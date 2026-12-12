@@ -13,6 +13,18 @@ else
 fi
 tmp=$(mktemp -d "$build"/wf.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+# CTest only shows captured output on failure. Report silent grep, test and
+# awk failures with the exact assertion and a bounded fixture preview.
+diagnose() {
+    local status=$1 line=$2 command=$3 file=$4
+    printf 'native.sh:%s (exit %s): %s\n' "$line" "$status" "$command" >&2
+    if [[ $file == "$tmp/"* && -f $file ]]; then
+        head -c 512 "$file" >&2 || :
+        printf '\n' >&2
+    fi
+    exit "$status"
+}
+trap 'diagnose "$?" "$LINENO" "$BASH_COMMAND" "$_"' ERR
 reject() {
     local code=0
     "$exe" "$@" >"$tmp/out" 2>"$tmp/error" || code=$?

@@ -99,3 +99,84 @@ def test_unreachable_science_service_reads_as_no_runtime(monkeypatch):
     assert capabilities.runtime() == {}
     assert capabilities.vc_reader_ready() is False
     assert capabilities.host_accelerators()["cuda"]["available"] is False
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters", "required"),
+    [
+        ("wf.run", {"surface_output": "native", "flattening_method": "slim", "until": "render"}, True),
+        ("wf.run", {"surface_output": "native", "flattening_method": "slim", "until": "field"}, False),
+        ("wf.run", {"surface_output": "atlas", "flattening_method": "default"}, False),
+        ("wf.export_sheets", {"flattening_solver": "lscm", "scope": "sheet"}, False),
+        ("wf.scroll_render_ct", {"flattening_method": "default"}, False),
+        ("wf.scroll_render_ct", {}, True),
+        ("wf.export_sheets", {}, True),
+    ],
+)
+def test_cuda_slim_preflight_checks_only_routes_that_execute_it(monkeypatch, operation, parameters, required):
+    from studio_api.services import capabilities
+
+    monkeypatch.setattr(capabilities, "runtime", lambda: {"flatboi": "/historical/AppRun", "torch": ["2", True, False]})
+    issue = capabilities.flattening_runtime_issue(operation, parameters)
+    assert (issue.code if issue else None) == ("FLATTEN_RUNTIME_UNAVAILABLE" if required else None)
+
+
+def test_cuda_slim_disabled_without_cli_environment():
+    from studio_science import probes
+
+    assert probes._cuda_slim(None) is None
+    assert probes._cuda_slim("/missing/cli/python") is None
+
+
+@pytest.mark.parametrize(
+    ("parameters", "code"),
+    [
+        ({"stages": "ct", "scope": "sheet", "flattening_solver": "slim"}, None),
+        ({"stages": "uv"}, "FLATTEN_BACKEND_UNSUPPORTED"),
+        ({"stages": "uv", "scope": "sheet", "flattening_solver": "lscm"}, None),
+        ({"stages": "uv", "scope": "sheet", "flattening_solver": "slim"}, "FLATTEN_BACKEND_UNSUPPORTED"),
+    ],
+)
+def test_cpu_matrix_uv_and_render_only_admission(monkeypatch, parameters, code):
+    from studio_api.services import capabilities
+
+    def unexpected():
+        pytest.fail("matrix stages must not run the native CUDA solver")
+
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", unexpected)
+    issue = capabilities.flattening_runtime_issue("wf.export_sheets", parameters)
+    assert (issue.code if issue else None) == code
+
+
+@pytest.mark.parametrize(
+    "settings,code",
+    [
+        ({}, "FLATTEN_RUNTIME_UNAVAILABLE"),
+        ({"flattening_solver": "slim", "scope": "sheet"}, "FLATTEN_BACKEND_UNSUPPORTED"),
+        ({"flattening_solver": []}, "FLATTEN_CONFIG_UNAVAILABLE"),
+        ({"stages": "invalid"}, "FLATTEN_CONFIG_UNAVAILABLE"),
+        ({"flattening_solver": "lscm", "scope": "sheet"}, None),
+    ],
+)
+def test_chained_export_validates_uploaded_cli_route(monkeypatch, settings, code):
+    from studio_api.services import capabilities
+
+    def read(name, path):
+        assert name == "probe.flatten_settings" and path == "/managed/settings.yaml"
+        return settings
+
+    monkeypatch.setattr(capabilities.science, "call", read)
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: None)
+    issue, sha = capabilities.flattening_runtime(
+        "wf.prepared_mesh", {"then_flatten": "/out", "flatten_cli_config": "/managed/settings.yaml"}
+    )
+    assert (issue.code if issue else None) == code and sha is None
+
+
+@pytest.mark.parametrize("operation", ["wf.surface_export", "wf.surface_atlas", "wf.surface_probe"])
+def test_historical_surface_apprun_cannot_be_launched_in_studio(operation):
+    from studio_api.services import capabilities
+
+    issue = capabilities.flattening_runtime_issue(operation, {"app_run": "/managed/AppRun"})
+    assert issue.code == "FLATTEN_BACKEND_UNSUPPORTED"
+    assert capabilities.flattening_runtime_issue("wf.surface_export", {}) is None

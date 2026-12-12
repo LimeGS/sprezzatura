@@ -2,10 +2,10 @@
 
 This experimental backend implements the historical Flatboi symmetric-Dirichlet
 SLIM iteration in FP64 on CUDA. It accepts small numerical differences; it does
-not promise bitwise CPU equivalence. The default remains the historical CPU
-backend. Integration covers the native sheet and chart exporters, including the
+not promise bitwise CPU equivalence. The Sprezzatura native exporter selects this GPU backend by default.
+The original measured checkout selected it through `WINDING_SLIM_BACKEND=cuda`. Integration covers the native sheet and chart exporters, including the
 default `export-sheets` route through `scroll render-ct`. The separate experimental
-matrix/checkpoint binaries retain their existing backend selection.
+matrix/checkpoint binaries require explicit historical CPU selection.
 
 ## Installation and selection
 
@@ -23,8 +23,8 @@ winding-field export-sheets --mesh-bundle /data/mesh-bundle \
 
 Use the frame, spacing, pitch and level appropriate to the actual bundle. The
 example paths are placeholders. `WINDING_SLIM_BACKEND=flatboi` selects CPU again.
-Optional CUDA packages are pinned in `pyproject.toml`; installing the extra does
-not change the default. The kernel source ships in the Python wheel. No custom
+Optional CUDA packages are pinned in `pyproject.toml`; installing the extra provides
+the runtime for the default native route. The kernel source ships in the Python wheel. No custom
 modification of the system driver or `LD_LIBRARY_PATH` is required. Missing CUDA
 or dependencies are errors when explicitly selecting this backend.
 

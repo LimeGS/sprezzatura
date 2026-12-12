@@ -24,10 +24,9 @@ bundle, field or saved run) and `prepared mesh --then-flatten`. Each connected
 piece of a level is flattened as one map
 (`flattening/native_global.py::flatten_sheet`): handles set aside, holes kept,
 the ends of a wrap seamed, an LSCM seed (the unrolled map when LSCM folds or the
-solve ends too stretched), one Flatboi SLIM solve, a stretch gate, and the chart
-route for a piece that still fails. By default it uses Flatboi (Linux x86_64);
-elsewhere `export-sheets` falls back to the LSCM matrix lane. An optional CUDA
-backend for the native route is described below.
+solve ends too stretched), one resident CUDA SLIM solve, a stretch gate, and the
+chart route for a piece that still fails. On Linux x86_64 this route requires
+CUDA 12 and the `cuda-slim` extra. Other platforms default to the LSCM matrix lane.
 
 `export-sheets` runs every level of its source through `scroll render-ct` itself,
 not a copy of it, so a level gives the same map from either command:
@@ -51,14 +50,16 @@ are refused with the flag to use. Exit code 4 with a WARNING on stderr, as for
 identity) and, with `--resume`, `--extra-surface-seconds N` continue a level that
 paused at `TIME_LIMIT`; levels that finished or never started are not extended.
 
-## Optional CUDA SLIM for the native route
+## Resident CUDA SLIM for the native route
 
-On a Linux NVIDIA host, install `.[cuda-slim]` and set
-`WINDING_SLIM_BACKEND=cuda` before running the normal native export command.
-This selects the experimental FP64 GPU implementation for both sheet and chart
-scope. It accepts small numerical differences from historical Flatboi and records
-a distinct backend identity, so use a fresh output directory when switching.
-The default remains CPU. See [implementation, benchmarks and limitations](../tools/flatboi-recovery/slim-cuda.md).
+Install `.[cuda-slim]` on a compatible NVIDIA host. Native sheet and chart
+SLIM select resident FP64 CUDA by default. `WINDING_SLIM_BACKEND=cuda` makes
+that choice explicit. The run records recipe `cuda-resident-fp64-v1`, source,
+device and library versions. A run ending at the field or mesh stage needs no
+CUDA device for SLIM. The first flattening step binds its runtime in
+`surfaces/CUDA-SLIM.json`; later steps verify it before reusing UVs.
+Missing CUDA at flattening raises an error. Use a fresh output
+when switching backends. See [implementation, benchmarks and limitations](../tools/flatboi-recovery/slim-cuda.md).
 
 ## Experimental lanes
 
@@ -90,7 +91,7 @@ winding-field export-sheets --mesh-bundle runs/paris4-flags-W-60 \
 Replace CT path/level with the **actual calibrated dataset**, not the field's
 coarse Zarr. The pitch/memory above are an explicit example, not measured
 full-scroll settings or the user's production flattening recipe. Reuse your
-approved values. LSCM needs no native Flatboi; SLIM always runs Flatboi (Linux
+approved values. Matrix LSCM needs no Flatboi. Explicit matrix SLIM uses historical Flatboi (Linux
 x86_64; see [SLIM runtime](#slim-runtime-flatboi)) with Linux admission. Complete mappings, automatic values and file/flag
 precedence are in [CLI-FLAGS](CLI-FLAGS.md).
 
@@ -153,8 +154,10 @@ not CT texturing or a different flattening algorithm.
 
 ## SLIM runtime (Flatboi)
 
-SLIM means Flatboi's symmetric-Dirichlet optimizer in every pipeline (native runs,
-`export-sheets` patches and sheets). The default runtime is the hash-pinned VC3D
+Set `WINDING_SLIM_BACKEND=flatboi` to reproduce a historical native export
+or to run the separate checkpointed matrix and patch solvers. An explicit
+historical launcher or recipe also selects those legacy solvers when the
+backend variable is unset. Historical CPU uses the hash-pinned VC3D
 AppImage in [native provenance](../provenance/flatboi.json) (recipe `historical`),
 which bundles its own libraries and loader. When no `app_run` is given it is
 resolved in this order:
@@ -182,7 +185,7 @@ hash in the export identity. Start with a fresh output directory. See the
 New `winding-field run` and `plan` requests with `--surface-output native`
 default to `--flattening-method slim` on Linux x86_64 (`default` elsewhere), and
 native SLIM defaults to `--flattening-scope sheet`: each edge-connected piece is cut to
-a disk, seeded with a global LSCM and solved by one Flatboi SLIM call, so there are no
+a disk, seeded with a global LSCM and solved by one native SLIM call, so there are no
 welded chart seams (same route as `scroll render-ct`, see docs/SCROLL.md). A piece that
 cannot be flattened whole uses the chart route below and is listed in `LEVEL.json`
 `sheet_flatten.fallback`. A piece with holes keeps them (no cut from a hole to the
@@ -210,12 +213,12 @@ whole run; runs created before 2.0.0 keep their saved chart scope on resume.
 With `--flattening-scope charts`, each
 bounded local chart gets the existing near-planar projection or LSCM seed; seeded
 charts from consecutive face batches (up to 65,536 faces) are then optimized together
-by **one Flatboi call** (symmetric Dirichlet, at most 200 iterations, tolerance 1e−6).
+by **one SLIM batch solve** (symmetric Dirichlet, at most 200 iterations, tolerance 1e−6).
 Charts are laid out in disjoint UV boxes for the call; translation does not change
 the energy, and overlapping seeds would make the solve ~30× slower.
 
 Seeds and optimized UVs must pass the unchanged finite, positive-area,
-non-overlap and edge-stretch gates (0.25–4). A chart whose Flatboi result fails is
+non-overlap and edge-stretch gates (0.25–4). A chart whose SLIM result fails is
 split and re-solved; one that cannot be split further is recorded as failed. A native
 failure (for example PaStiX's negative diagonal) bisects the batch until the failing
 chart is isolated. There is no silent fallback to seed UVs. Exact source geometry/IDs
@@ -234,7 +237,7 @@ method on those branches keeps their historical behavior. Mesh-derived TIFFs are
 always added to native renders.
 
 The CLI saves the resolved method in `RUN.json`; native identities bind the
-solver (`flatboi-slim`), recipe, launcher/binary hashes, iteration bound, tolerance
+solver (`cuda-slim` or historical `flatboi-slim`), recipe, runtime identity, iteration bound, tolerance
 and batch size. Implementation/runtime changes require the original package or a new
 output. Completed charts are verified/reused; interruption within a SLIM group restarts
 only that uncommitted group on continuation.
@@ -590,7 +593,7 @@ were removed in 2.0.0; import and run the modules below as `winding_field.flatte
 |---|---|---|
 | `selection` | — | Valid `--flattening-method`, `--flattening-solver`, `--scope` and export method names |
 | `lscm` | — | Shared libigl LSCM primitive; every LSCM solve goes through it |
-| `flatboi`, `flatboi_checkpoint` | `flatboi_checkpoint` | Flatboi SLIM runtime, batched solves, checkpointed batches (only SLIM backend) |
+| `flatboi`, `flatboi_checkpoint` | `flatboi_checkpoint` | Flatboi SLIM runtime, batched solves, historical checkpointed batches and the shared native chart/sheet batch dispatcher |
 | `native_charts` | `native_geometry` | Native-run local charts, seam welding, assembly |
 | `native_sheet` | `native_global` | Cut-to-disk, mean-value and ARAP whole-sheet maps |
 | `handles` | — | Short loop per handle of a sheet piece; faces set aside around each tunnel |

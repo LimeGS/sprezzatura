@@ -151,7 +151,7 @@ def _stopped_run(client, headers, project_id, worker):
     return run_id
 
 
-def test_resume_can_change_its_own_flags(client, headers, project_id, worker):
+def test_resume_can_change_its_own_flags(client, headers, project_id, worker, cuda_slim_science):
     run_id = _stopped_run(client, headers, project_id, worker)
     detail = _get(client, headers, project_id, run_id)
     assert set(detail["resume_parameters"]) == {"device", "extra_surface_seconds", "offline", "set"}
@@ -189,7 +189,9 @@ def _mesh_plan(client, headers, project_id, recipe="prepared.mesh", parameters=N
     )
 
 
-def test_then_flatten_is_a_checkbox_and_studio_assigns_the_directory(client, headers, project_id, worker):
+def test_then_flatten_is_a_checkbox_and_studio_assigns_the_directory(
+    client, headers, project_id, worker, cuda_slim_science
+):
     schema = client.get("/v1/recipes/prepared.mesh", headers=headers).json()["parameters"]["properties"]
     assert schema["then_flatten"]["type"] == "boolean"
     response = _mesh_plan(client, headers, project_id, parameters={"then_flatten": True})
@@ -247,7 +249,9 @@ def _moveable_run(client, headers, project_id, worker, stages=("prepare", "fibre
     return run_id, output
 
 
-def test_resume_can_move_a_run_to_another_device_before_its_field(client, headers, project_id, worker):
+def test_resume_can_move_a_run_to_another_device_before_its_field(
+    client, headers, project_id, worker, cuda_slim_science
+):
     run_id, _ = _moveable_run(client, headers, project_id, worker, device="cuda:0")
     response = _resume(client, headers, project_id, run_id, {"parameters": {"device": "cpu"}})
     assert response.status_code == 202, response.text

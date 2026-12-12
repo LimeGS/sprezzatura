@@ -274,6 +274,7 @@ def test_public_ct_uses_the_shared_catalog_not_client_geometry(client, headers, 
     from studio_api.services import coverage
 
     source = "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0175A/volumes/20250521115057-8.640um-1.2m-116keV-masked.zarr"
+    from winding_field.ct_reader import runtime_identity
     from winding_field.util import digest
 
     array = {"zarr_format": 2, "shape": [100, 120, 140]}
@@ -284,6 +285,8 @@ def test_public_ct_uses_the_shared_catalog_not_client_geometry(client, headers, 
         "spacing_xyz": [8.64] * 3,
         "origin_xyz": [0.0] * 3,
         "metadata_sha256": digest([{}, array]),
+        "backend": "vc_reader-zarr-v2-checked-v1",
+        "native_runtime": runtime_identity(),
     }
     manifest = settings().import_root_paths[-1] / "public.json"
     manifest.write_text(
@@ -331,7 +334,7 @@ def test_old_ready_plan_is_rechecked_at_run_creation(client, headers, project_id
 
     path, revision = ct
     custom = lasagna(client, headers, project_id, path, [[10, 20, 30, 40, 50, 20]])
-    parameters = {"roi": [0, 100, 0, 120, 0, 140]}
+    parameters = {"roi": [0, 100, 0, 120, 0, 140], "until": "field"}
     body = {
         "recipe_id": "ct.run.lasagna.qual-v2.native",
         "parameters": parameters,
@@ -433,3 +436,35 @@ def test_accepted_lasagna_binding_opens_in_the_actual_cli_reader(client, headers
     with closing(Volume(source, cache=config["cache"], cache_bytes=0, reserve_bytes=0)) as volume:
         with LasagnaInput(volume, settings().data_root / "native-reader-run", config):
             pass  # Opening the real reader checks the full CT identity and channel grids.
+
+
+def test_reader_identity_required_for_lasagna(client, headers, project_id, ct):
+    from contextlib import closing
+
+    from studio_science import geometry
+    from winding_field.io import Volume
+
+    source, _ = ct
+    with closing(Volume(source, cache=settings().data_root / "ct-check", cache_bytes=0, reserve_bytes=0)) as volume:
+        expected = volume.identity
+    assert geometry.ct_frame(str(source), {}) == expected
+    for key in ("backend", "native_runtime"):
+        missing = dict(expected)
+        missing.pop(key)
+        stale = "stale" if key == "backend" else {**expected[key], "extension_sha256": "0" * 64}
+        for changed in (missing, {**expected, key: stale}):
+            manifest = settings().import_root_paths[-1] / f"invalid-{key}.json"
+            manifest.write_text(json.dumps({"version": 2, "ct_source": changed}))
+            with pytest.raises(ValueError, match="Volume.identity"):
+                geometry.lasagna_boxes(str(manifest), expected)
+
+
+def test_ct_frame_requires_python_reader_api(ct, monkeypatch):
+    import sys
+
+    from studio_science import geometry
+
+    source, _ = ct
+    monkeypatch.setitem(sys.modules, "vc_reader.reader", None)
+    with pytest.raises(ValueError, match="native CT reader"):
+        geometry.ct_frame(str(source), {})

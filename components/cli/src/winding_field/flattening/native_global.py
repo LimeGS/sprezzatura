@@ -4,7 +4,7 @@ The chart route flattens ~1,000-face charts and welds each one to a single paren
 every other seam becomes a cut, and drift between charts opens those cuts into gaps or
 overlaps in the rendered sheet. This route flattens each edge-connected piece of the
 mesh as ONE map instead: it is cut to a topological disk (``cut_component``), seeded
-with a global LSCM (mean-value when LSCM folds) and optimized by one Flatboi SLIM
+with a global LSCM (mean-value when LSCM folds) and optimized by one native SLIM
 solve (symmetric Dirichlet). The global UV is then stored as ordinary MAPPED raster
 charts that already agree on every shared vertex, so nothing is welded and the only
 seams are the explicit disk cuts. The existing rasterizer, CT sampling and TIFXYZ
@@ -1134,7 +1134,7 @@ def flatten_sheet(
     offline=False,
     workers=1,
     main_only=False,
-    native_recipe="historical",
+    native_recipe=None,
 ):
     """Flatten every edge-connected piece of a single-level mesh as one map.
 

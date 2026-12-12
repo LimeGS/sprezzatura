@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import socket
 from pathlib import Path
 
 import numpy as np
@@ -286,8 +287,20 @@ def test_stream_registration_is_metadata_only_managed_and_admitted(client, heade
 
     from tests.unit.test_zarr_field import URL, bundle
 
+    # The in-memory HTTP fixture has no network. Exercise real URL checks against
+    # a deterministic DNS answer for this one host, as in test_zarr_field.
+    addresses = []
+
+    def resolve(host, port, *, type):
+        assert (host, port, type) == ("huggingface.co", 443, socket.SOCK_STREAM)
+        addresses.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("18.1.2.3", 443))]
+
     _, transport, _, _, _ = bundle()
-    descriptor = zarr_field.inspect_stream(URL, client=transport)
+    with monkeypatch.context() as context, transport:
+        context.setattr(socket, "getaddrinfo", resolve)
+        descriptor = zarr_field.inspect_stream(URL, client=transport)
+    assert addresses
     inspected = []
 
     def inspect(url):

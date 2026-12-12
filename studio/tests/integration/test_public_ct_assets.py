@@ -67,7 +67,7 @@ def test_uncatalogued_scan_runs_without_adding_a_ct_asset(client, headers, proje
         headers,
         project_id,
         "not-catalogued",
-        {"scroll": "PHerc9999Z", "scan": "20250101000000", "ct_mode": "stream"},
+        {"scroll": "PHerc9999Z", "scan": "20250101000000", "ct_mode": "stream", "until": "field"},
     )
     assert catalog_ct_assets(client, headers, project_id) == []
 

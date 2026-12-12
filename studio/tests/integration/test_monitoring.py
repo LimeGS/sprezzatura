@@ -622,7 +622,7 @@ def test_resumed_attempt_waits_for_fresh_metadata_and_reads_only_new_child_outpu
     with SessionLocal() as db:
         model = db.get(Run, run["id"])
         model.operation_id = "wf.run"
-        model.frozen_request = {**model.frozen_request, "__resume_parameters": {"run": str(output)}}
+        model.frozen_request = {**model.frozen_request, "until": "field", "__resume_parameters": {"run": str(output)}}
         db.commit()
     assignment = claim(client, worker)
     assert assignment is not None

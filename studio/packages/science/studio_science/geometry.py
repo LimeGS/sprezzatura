@@ -174,7 +174,21 @@ def _ct_frame(source, parameters):
         factor = np.full(3, parameters["voxel_um"])
     spacing, origin = spacing * factor, origin * factor
     _require(np.isfinite([spacing, origin]).all() and (spacing > 0).all(), "Invalid CT physical geometry.")
+    # Compute this in the science image. Never trust a reader ID from a manifest.
+    try:
+        from vc_reader.reader import ArrayMeta, ObjectStore, ZarrReader, decode_chunk
+        from winding_field.ct_reader import runtime_identity
+
+        _require(
+            all(callable(api) for api in (ArrayMeta, ObjectStore, ZarrReader, decode_chunk)),
+            "Incomplete native CT reader API.",
+        )
+        native_runtime = runtime_identity()
+    except (ImportError, OSError) as error:
+        raise ValueError("Current CLI and native CT reader required for CT identity.") from error
     return {
+        "backend": "vc_reader-zarr-v2-checked-v1",
+        "native_runtime": native_runtime,
         "source": source,
         "shape": shape,
         "spacing_xyz": spacing[::-1].tolist(),

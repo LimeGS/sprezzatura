@@ -23,7 +23,7 @@ STAGE_EPOCHS = {
     "field": 1,
     "mesh": 1,
     "flatten": 1,
-    "surfaces": 1,
+    "surfaces": 2,
     "original": 1,
     "tifxyz": 1,
 }

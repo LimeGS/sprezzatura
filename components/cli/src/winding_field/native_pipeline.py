@@ -31,16 +31,23 @@ def _root(run):
     return run, root
 
 
-def _settings(config, parameterizer=None):
+def _settings(config, parameterizer=None, *, resolve_runtime=True):
     from .flattening.native_charts import solver_identity
 
+    if parameterizer is None:
+        method = config.get("flattening_method", "default")
+        parameterizer = (
+            solver_identity(method)
+            if resolve_runtime
+            else solver_identity(method, resolve_runtime=False)
+        )
     result = dict(
         coverage_target=config.get("coverage_target", 1.0),
         surface_time_limit_s=config.get("surface_time_limit_s", 1800.0),
         chart_faces=config.get("chart_faces", 1024),
         mesh_tile=config.get("mesh_tile", 64),
         export_tifxyz=config.get("export_tifxyz", False),
-        parameterizer=parameterizer or solver_identity(config.get("flattening_method", "default")),
+        parameterizer=parameterizer,
     )
     if (
         type(result["coverage_target"]) not in (int, float)
@@ -56,7 +63,7 @@ def _settings(config, parameterizer=None):
         raise ValueError("flattening_scope must be charts or sheet")
     if scope == "sheet":
         # Opt-in: recorded only when enabled, so chart-scope identities are unchanged.
-        if result["parameterizer"]["solver"] != "flatboi-slim":
+        if result["parameterizer"]["solver"] not in {"cuda-slim", "flatboi-slim"}:
             raise ValueError("flattening_scope sheet requires flattening_method slim")
         result["flattening_scope"] = "sheet"
         result["parameterizer"] = dict(
@@ -189,8 +196,12 @@ def _geometry_and_render(
     from .native_render import render
 
     target = settings["coverage_target"]
-    method = "slim" if settings["parameterizer"]["solver"] == "flatboi-slim" else "default"
-    recipe = settings["parameterizer"].get("recipe", "historical")
+    method = (
+        "slim"
+        if settings["parameterizer"]["solver"] in {"cuda-slim", "flatboi-slim"}
+        else "default"
+    )
+    recipe = settings["parameterizer"].get("recipe")
     available = target
     sheet = settings.get("flattening_scope") == "sheet"
     uv_ready = sheet and store.get("turn_uv_ready", False)
@@ -242,7 +253,7 @@ def _geometry_and_render(
                 store,
                 settings["chart_faces"],
                 until=available,
-                # SLIM amortizes Flatboi startup over a full face group per call.
+                # SLIM amortizes solver setup over a full face group per call.
                 max_batches=4
                 if method == "default"
                 else max(4, SLIM_BATCH_FACES // settings["chart_faces"]),
@@ -415,9 +426,12 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
     from .workflow import open_volume
 
     run, root = _root(run)
-    settings = _settings(config)
     if until not in ("mesh", "flatten", "assemble", "render"):
         raise ValueError("invalid native final stage")
+    # Mesh extraction can run on a CPU host. Bind the device before the first UV work.
+    recorded_settings = _settings(config, resolve_runtime=False)
+    receipt_name = recorded_settings["parameterizer"].get("runtime_receipt")
+    settings = _settings(config) if receipt_name and until != "mesh" else recorded_settings
     started_epoch = started_epoch or time.time()
     token = token or uuid.uuid4().hex
     allowance = float(_read(root / "ALLOWANCE.json", {}).get("extra_seconds", 0.0))
@@ -438,7 +452,7 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
                 field_sha256=file_sha(run / "FIELD.json"),
                 source=source.identity,
                 ct=volume.identity,
-                settings=settings,
+                settings=recorded_settings,
                 requested_levels=config.get("levels"),
                 implementation_sha256=__import__(
                     "winding_field.workflow", fromlist=["implementation_sha"]
@@ -459,6 +473,19 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
                 atomic_json(root / "LEVELS.json", levels)
                 identity = dict(identity, levels=levels)
                 atomic_json(root / "NATIVE.json", identity)
+            runtime = None
+            if receipt_name and until != "mesh":
+                receipt = root / receipt_name
+                if receipt.is_symlink():
+                    raise ValueError("symlink in CUDA SLIM runtime receipt")
+                runtime = settings["parameterizer"]
+                if receipt.exists():
+                    if _read(receipt) != runtime:
+                        raise ValueError("CUDA SLIM runtime changed")
+                elif only is not None or any(root.glob("level-*/" + receipt_name)):
+                    raise ValueError("missing CUDA SLIM runtime receipt")
+                else:
+                    atomic_json(receipt, runtime)
             if only is None:
                 _parallel_levels(run, root, config, levels, until, token)
             for index, level in enumerate(levels):
@@ -528,6 +555,14 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
                         store.register("meshes/" + name)
                     if until == "mesh":
                         continue
+                    if runtime:
+                        # The level journal also verifies its copy on every resume.
+                        level_receipt = store.path(receipt_name)
+                        if not level_receipt.exists():
+                            os.link(receipt, level_receipt)
+                        elif _read(level_receipt) != runtime:
+                            raise ValueError("CUDA SLIM runtime changed")
+                        store.register(receipt_name)
                     with MeshReader(mesh) as reader:
                         if reader.manifest["identity"]["source"] != source.identity:
                             raise ValueError("native mesh source differs")
@@ -562,6 +597,8 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
             producer="native-mesh-v1",
             identity_sha256=digest(identity),
         )
+        if runtime:
+            result["slim_runtime_sha256"] = file_sha(receipt)
         target = run / "SURFACES.json"
         old = _read(target)
         if old is not None and old != result:
@@ -746,7 +783,7 @@ def _supervise(command, root, seconds, stop=None, token=None, prior=0.0, level=0
 
 
 def run_native(run, config, stop=None, until="render", extra_seconds=0):
-    settings = _settings(config)
+    settings = _settings(config, resolve_runtime=False)
     if (
         type(extra_seconds) not in (int, float)
         or not math.isfinite(extra_seconds)

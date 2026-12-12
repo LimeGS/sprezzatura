@@ -36,7 +36,7 @@ runs the Studio server, not in the UI. Full operating guide: `docs/RUNBOOK.md` i
 
 ## Worker and job containers
 
-Every CLI job runs in the pinned CLI image (`deploy/cli-image.env`: repository, tag and `@sha256` digest).
+Every CLI job uses the candidate image selected by `WINDING_FIELD_CLI_IMAGE`. Production requires its qualified registry digest.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -58,7 +58,6 @@ Other worker variables: `STUDIO_API_URL`, `STUDIO_WORKER_NAME`, `STUDIO_WORKER_P
 | `STUDIO_SCIENCE_GPUS` | GPUs visible to its torch/CUDA probe (default `all`) |
 | `STUDIO_SCIENCE_MOUNTS` | extra read-only binds for the science container |
 | `STUDIO_PREVIEW_HOST` / `STUDIO_PREVIEW_PORT` | where it listens |
-| `STUDIO_FLATBOI_APP_RUN` | Flatboi (SLIM) runtime inside the image (default `/opt/vc3d/AppRun`) |
 
 ## Local stack (`tools/local_stack.sh`)
 

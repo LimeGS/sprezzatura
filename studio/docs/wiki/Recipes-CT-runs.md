@@ -252,7 +252,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=qual-v2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -399,7 +399,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=sd2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -546,7 +546,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=qual-v2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -693,7 +693,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=sd2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -840,7 +840,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=classical`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -987,7 +987,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=qual-v2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -1134,7 +1134,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=sd2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -1281,7 +1281,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=qual-v2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -1428,7 +1428,7 @@ Start it:
 - Recipe presets: `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=sd2`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 
 Start it:
 
@@ -1722,7 +1722,7 @@ Start it:
 - Recipe presets: `bounded_preparation=True`, `ct_mode=auto`, `device=auto`, `flattening_method=slim`, `prediction=qual-v2`, `stride=1`, `surface_output=native`, `until=render`
 - `field_prior` can be an earlier run: a completed `wf.run` run, `input_revisions: {"field_prior": "run:<id>"}` (it must have finished its field: `FIELD.json`)
 - `lasagna_input` can be an earlier run: a completed `wf.scroll_counted_density` run, `input_revisions: {"lasagna_input": "run:<id>"}`
-- Runtime: cuda `False`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cpu`
+- Runtime: cuda `True`, isolated_python `3.14 for Lasagna inference`, models `['lasagna', 'qual-v2']`, requires `['winding-field-cli', 'winding-field-experiments', 'torch', 'scipy', 'scikit-image']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 - Note: ROI origin must be a multiple of 4 to preserve global seed parity.
 
 Start it:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import signal
 import socket
@@ -49,6 +50,19 @@ CONTAINER_ENV = (
     "LC_ALL",
 )
 DOCKER_TIMEOUT = 15
+
+
+CUDA_SLIM_EXEC = """
+import os, sys
+from winding_field.flattening import slim_cuda
+from winding_field.flattening.flatboi import native_slim_recipe
+
+os.environ.pop("WINDING_SLIM_BACKEND", None)
+if native_slim_recipe() != slim_cuda.RECIPE or slim_cuda.identity()["source_sha256"] != sys.argv[1]:
+    raise SystemExit("Worker CUDA SLIM identity differs from the planned solver")
+os.environ["WINDING_SLIM_BACKEND"] = "cuda"
+os.execv(sys.executable, [sys.executable, "-I", "-m", "winding_field", *sys.argv[2:]])
+"""
 
 
 class RuntimeImageRequired(ValueError):
@@ -240,6 +254,8 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "-e",
         "NVIDIA_DRIVER_CAPABILITIES=compute,utility",
         "-e",
+        "WINDING_SLIM_BACKEND=cuda",
+        "-e",
         "TMPDIR=/tmp",
         "-e",
         "HOME=/tmp",
@@ -258,7 +274,15 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
     for key in CONTAINER_ENV:
         if env.get(key):
             args += ["-e", key]
-    args += [image, *tail]
+    # Recheck the image that executes the job. The science service can use a
+    # different image or device from the worker. A stale CLI must stop before
+    # opening any inputs or publishing a different solver's output.
+    if expected := env.get("STUDIO_CUDA_SLIM_SHA256"):
+        if not re.fullmatch(r"[a-f0-9]{64}", expected) or not env.get("STUDIO_WORKER_CONTAINER_GPUS"):
+            raise RuntimeImageRequired("CUDA SLIM requires its source hash and a configured worker GPU")
+        args += ["--entrypoint", "/opt/winding-field/bin/python", image, "-I", "-c", CUDA_SLIM_EXEC, expected, *tail]
+    else:
+        args += [image, *tail]
     return args
 
 

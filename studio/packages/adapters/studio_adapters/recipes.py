@@ -77,7 +77,12 @@ for source, title, extra in (
             "Full resumable CT run ending in native surfaces.",
             defaults={**CT_RUN, **extra, "prediction": predictor},
             compatibility=("ct_source", "prediction_inputs"),
-            runtime_requirements=CT_RUN_RUNTIME,
+            runtime_requirements={
+                **CT_RUN_RUNTIME,
+                "runtime_profile": "cuda",
+                "cuda": True,
+                "slim_backend": "cuda-resident-fp64-v1",
+            },
             terminal="native surfaces",
         )
 
@@ -89,7 +94,12 @@ _recipe(
     "Bounded native preparation with endpoint-aligned coarse observations.",
     defaults={**CT_RUN, "bounded_preparation": True, "stride": 1},
     compatibility=("ct_source", "bounded_preparation"),
-    runtime_requirements=CT_RUN_RUNTIME,
+    runtime_requirements={
+        **CT_RUN_RUNTIME,
+        "runtime_profile": "cuda",
+        "cuda": True,
+        "slim_backend": "cuda-resident-fp64-v1",
+    },
     terminal="native surfaces",
     notes=("ROI origin must be a multiple of 4 to preserve global seed parity.",),
 )
@@ -211,7 +221,12 @@ _recipe(
     "scroll",
     "Flatten and render one mesh level against the original CT at its own pitch.",
     required=("mesh", "source"),
-    runtime_requirements=SCROLL_RUNTIME,
+    runtime_requirements={
+        **SCROLL_RUNTIME,
+        "runtime_profile": "cuda",
+        "cuda": True,
+        "slim_backend": "cuda-resident-fp64-v1",
+    },
     terminal="CT render",
     notes=("mesh: one level of a completed prepared-mesh run (run:<id>/level-0000).",),
 )
@@ -339,11 +354,11 @@ _recipe(
     "wf.export_sheets",
     "export",
     "The CLI's default: every level through scroll render-ct (handles set aside, holes kept, "
-    "wrap ends seamed, LSCM or unrolled seed, Flatboi SLIM, stretch gate, chart fallback).",
+    "wrap ends seamed, LSCM or unrolled seed, native FP64 CUDA SLIM, stretch gate, chart fallback).",
     defaults={"level": 0},
     required=("source", "output"),
     compatibility=("export_flattening",),
-    runtime_requirements={"runtime_profile": "cpu", "requires_app_run": True},
+    runtime_requirements={"runtime_profile": "cuda", "requires": ["cuda-resident-fp64-v1", "cuDSS"]},
     terminal="native-sheet",
 )
 for solver in ("lscm", "slim"):
@@ -359,7 +374,7 @@ for solver in ("lscm", "slim"):
             compatibility=("export_flattening",),
             runtime_requirements={
                 "runtime_profile": "cpu",
-                "requires_app_run": solver == "slim",
+                "historical_flatboi_only": solver == "slim",
                 "requires": ["ct"] if scope == "patches" else [],
             },
             terminal=f"{solver}/{scope}",
@@ -374,7 +389,7 @@ _recipe(
     "render-ct sheet route. No source, level, voxel size or solver/scope: the run fixes them.",
     required=("run", "output", "levels"),
     compatibility=("export_flattening",),
-    runtime_requirements={"runtime_profile": "cpu", "requires_app_run": True},
+    runtime_requirements={"runtime_profile": "cuda", "requires": ["cuda-resident-fp64-v1", "cuDSS"]},
     terminal="native-sheet",
     notes=("run: a completed wf.run of this project (run:<id>); levels are raw field isovalues.",),
 )

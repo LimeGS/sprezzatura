@@ -11,20 +11,19 @@ modified.
 
 | Flattening algorithm | Variable sent | Domain | Recipe used |
 |---|---|---|---|
-| Default sheet route · SLIM (render-ct) | `solver=native` | Whole sheet | `export.sheets.native` |
-| Experimental · SLIM matrix | `solver=slim` | `scope` = Whole sheet (`sheet`) or Patches (`patches`) | `export.sheets.slim.sheet` with `flattening_solver`, `scope` |
-| Experimental · LSCM matrix | `solver=lscm` | same | same |
+| Native sheet · CUDA SLIM (FP64) | `solver=native` | Whole sheet | `export.sheets.native` |
+| Experimental · LSCM matrix | `solver=lscm` | Whole sheet or patches | Explicit LSCM with the selected scope |
 
 3. **Launch**. Studio fills `source` (the field run's original CT), `voxel_um` and `mesh_bundle`. The page
 then shows the flattening job and its outputs.
 
-Use the default route unless you are comparing lanes. The experimental lanes have no fallback when they fail.
+The native sheet route uses FP64 CUDA SLIM. LSCM runs on CPU. Studio rejects new matrix SLIM requests with `FLATTEN_BACKEND_UNSUPPORTED`.
 
 API: `POST /v1/projects/{project_id}/mesh-flatten` with `{"run_id": "<extraction run>", "solver": "native",
 "scope": "sheet"}` (MCP `flatten_mesh`).
 
 Errors: `MESH_NOT_READY` (the extraction has not finished or has no receipt), `FLATTEN_CT_UNAVAILABLE` (the original
-CT of the field run is not available), `FLATTEN_RUNTIME_UNAVAILABLE` (SLIM needs the Flatboi runtime in the CLI
+CT of the field run is not available), `FLATTEN_RUNTIME_UNAVAILABLE` (SLIM needs the CUDA FP64 solver and cuDSS in the CLI
 image), `FLATTEN_OPTIONS_INVALID`.
 
 Every `export-sheets` variable: [Export](Recipes-Export).

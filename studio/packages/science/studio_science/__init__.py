@@ -23,6 +23,7 @@ REGISTRY = {
     "mesh.describe": ("mesh", "describe", False),
     "mesh.render": ("mesh", "render", True),
     "probe.runtime": ("probes", "runtime", False),
+    "probe.flatten_settings": ("probes", "flatten_settings", False),
     "probe.lasagna": ("probes", "lasagna", False),
     "probe.field_continuation": ("probes", "field_continuation", False),
     "stream.inspect": ("stream", "inspect", False),

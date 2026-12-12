@@ -68,3 +68,11 @@ def worker(client) -> dict:
     )
     assert response.status_code == 201, response.text
     return {"X-Worker-Token": response.json()["token"], "worker_id": response.json()["worker_id"]}
+
+
+@pytest.fixture()
+def cuda_slim_science(monkeypatch):
+    """Simulate a qualified science response only for control-plane tests that reach native surfaces."""
+    from studio_api.services import capabilities
+
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "e" * 64)

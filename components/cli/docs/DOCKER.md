@@ -95,10 +95,12 @@ Intentional differences:
 - The helper creates Python 3.12.12/3.14.0 environments when absent. Host quick
   and manual paths first bootstrap CLI/uv using system Python 3.12; existing
   interpreters are not replaced. Docker pins both Python patch versions.
-- Both install the `plot`/`tifxyz` Python extras. Docker alone packages the native
-  Flatboi AppImage, prebuilt accelerators, graphics libraries and container user.
-  Sharing the core recipe does not make resolved inventories byte-identical
-  or add native Flatboi to a host installation.
+- Both install the `plot` and `tifxyz` Python extras. The CUDA 12.8 CLI
+  environment adds resident FP64 SLIM with CuPy and cuDSS. The host installer
+  checks the installed Torch CUDA version before adding this profile. The CPU
+  and Lasagna environments keep their own dependency sets.
+- The production images include prebuilt TIFXYZ accelerators and disable
+  automatic provisioning of the historical Flatboi AppImage.
 
 Docker calls the helper's `dependencies` phase before copying application source
 and its `application` phase afterward, preserving dependency-layer caching.
@@ -128,15 +130,16 @@ Release gate for fixable critical/high findings:
 docker scout cves <image> --only-fixed --only-severity critical,high --exit-code
 ```
 
-Builds download pinned source archives, hash-locked Python dependencies and the
-[official Villa AppImage](../provenance/flatboi.json). Base images and uv are
-digest-pinned; Ubuntu dependencies come from the 2026-11-21 snapshot. The full
-AppImage runtime is extracted at `/opt/vc3d`; FUSE is unnecessary.
+Builds download pinned source archives and hash-locked Python packages. Base
+images and uv are digest-pinned. Ubuntu dependencies come from the 2026-11-21
+snapshot. The CUDA image uses the toolkit libraries pinned by PyTorch cu128.
+The original Colab benchmark used the separate CUDA 12.9 environment recorded
+in [the SLIM measurements](../tools/flatboi-recovery/slim-cuda.md).
 
-The July Villa archive contains exactly the existing `historical` Flatboi binary.
-November releases removed OBJ input support and cannot replace it in these
-source-preserving workflows. The default `installed-2f89bfc9` recipe still
-requires its original binary; explicitly select `historical` in these images.
+The CPU test derivative provisions the pinned historical runtime for reference
+tests. For an explicitly requested historical operation in a production
+container, mount the compatible extracted runtime read-only at `/opt/vc3d`.
+Use the binary/hash and libraries declared by that historical recipe.
 
 Models download separately through the CLI with the repository's pinned revision
 and SHA256 checks. Installed inventories, source provenance, dependency locks,
@@ -271,7 +274,7 @@ does not remove that cost.
 | Constant-W stages | Existing [constant-sheet](CONSTANT-SHEET.md) commands, with `--native-recipe historical` for flatten/import |
 | Atlas, TIFXYZ, probes and verification | Existing commands are installed in both images; run `wf --help` |
 
-For matrix SLIM settings, include:
+For an explicit historical matrix SLIM replay with that runtime mounted, include:
 
 ```json
 {
@@ -355,7 +358,7 @@ Two limitations matter when choosing an export:
   success does not establish support for arbitrary curved fields. Inspect the
   current export's result and use [its verification protocol](FORMATS.md#direct-tifxyz-experimental).
 - The bundled July `vc_tifxyz2obj` converter retained only 66,305 of 66,821 valid
-  fixture nodes in its external readback test. The archive is used for Flatboi,
+  fixture nodes in its external readback test. The historical test archive is used for Flatboi,
   not as proof of a lossless TIFXYZ round trip. UVW's float64 TIFFs also face
   [downstream float32 conversion](UVW.md#products).
 
@@ -383,3 +386,10 @@ for backend in cpu cu128; do
     --override docker/lasagna-overrides.txt -o "docker/lasagna-$backend.txt"
 done
 ```
+
+The cu128 CLI syncs an additional `docker/slim-cu128.txt` lock. Its three
+omitted dependencies are supplied by `docker/cli-cu128.txt` in the same sync.
+Use the uv command recorded at the top of the supplemental lock to regenerate
+it. Device-free builds verify the installed distributions. On a GPU owner run,
+`python /opt/runtime-provenance/docker/verify-runtime.py --variant cu128 --gpu`
+executes a small FP64 SLIM solve and requires finite, decreasing energy.

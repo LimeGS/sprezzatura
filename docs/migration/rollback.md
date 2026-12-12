@@ -1,0 +1,57 @@
+# Recovery and rollback
+
+No production environment, remote branch, registry or original data was modified.
+Preserve the current checkout and create a separate worktree at the immutable
+snapshot with `git worktree add --detach ../sp-import 6413a51647ddc15fd644cb1b91fb347265f32d90`.
+Verify each imported tree with `git rev-parse HEAD:components/core`,
+`git rev-parse HEAD:components/cli` and `git rev-parse HEAD:studio` in that worktree.
+Compare against provenance/sources.lock.json. The original software and its
+historical pins remain available in that checkout. This recovers source only.
+
+The pilot writes a different format. Never open an original run with the pilot.
+For a trusted, stopped pilot run make a private copy, retain the known-good
+generation ID and exact binary, and follow [native recovery](../native.md).
+The tested procedure restored a paused CURRENT on a copy of a completed
+session, verified the paused field, resumed it and compared CURRENT and the
+published result with the original. A checksum cannot authenticate an untrusted writer.
+
+For Studio, retain database, managed files, receipt versions and image digests
+together. Run the original backup and restore-test in an isolated deployment
+before attempting an upgrade. Do not auto-relaunch lost attempts. Production
+recovery, old CT checkpoints and multi-block migration remain unqualified.
+
+## Disposable database recovery
+
+For PostgreSQL, use the Studio environment variable for the connection and
+percent-encode reserved characters in credentials. The backup command converts
+the psycopg dialect to libpq syntax. Keep secrets out of command arguments and
+logs. Use a private passfile when possible. Empty dumps are rejected. A passing
+restore-test for PostgreSQL checks archive hashes only. Restore the extracted
+database/studio.sql using psql with ON_ERROR_STOP in a fresh isolated database.
+Compare schema, row data, migration head and managed file hashes before switching
+any clients. Keep all writers stopped during coordinated snapshots and recovery.
+The delivered evidence/postgres/hardened directory records a synthetic restore,
+including schema/data comparisons and physical checksum verification. The old
+source checkout needs a libpq URL override just for backup. For SQLite the
+restore-test also ran integrity_check and checked required tables. Corruption
+of the synthetic payload was rejected. No live database was restored.
+
+## CUDA SLIM and historical UV runs
+
+Record the originating CLI revision, solver recipe and dependency versions
+alongside the stopped run and any image or binary hashes. In the resident
+CUDA exporter the first flattening step records the runtime in
+`surfaces/CUDA-SLIM.json`. Later flattening checks it before reusing UVs.
+Keep this file together with the rest of the export and journal. A mesh-only
+run can resume to flattening when its original recipe can bind a compatible GPU.
+
+The CLI changed the workflow compatibility epoch of `surfaces` from 1 to 2.
+The `mesh` and `flatten` epochs remain at 1. An older run with pending
+`surfaces` may therefore be refused even if its mesh is complete. Preserve
+that refusal and its receipt. For recovery, use a copy of the stopped run,
+the originating CLI and its actual runtime. For a historical Flatboi export,
+restore the pinned launcher, binary and recipe. When testing that path with
+the new CLI, select `WINDING_SLIM_BACKEND=flatboi` explicitly. A backend
+override does not replace the recorded workflow epoch or numerical identity.
+For CUDA processing of the same data, create a fresh output and keep the
+existing checked products available until both outputs have been compared.

@@ -6,6 +6,10 @@ from importlib.metadata import distribution
 _LIB = None
 
 
+class NumericalError(RuntimeError):
+    """An input-specific factorization or UV failure eligible for geometric recovery."""
+
+
 def library():
     global _LIB
     if _LIB is not None:
@@ -123,7 +127,7 @@ class Factor:
             )
         )
         if info.value:
-            raise RuntimeError(f"cuDSS numerical error {info.value}")
+            raise NumericalError(f"cuDSS numerical error {info.value}")
 
     def close(self):
         for key in ("matrix", "rhs", "solution"):

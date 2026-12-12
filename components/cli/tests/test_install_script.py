@@ -100,6 +100,8 @@ elif name=='python3.12':
     assert args[:2]==['-m','venv'];dest=Path(args[2]);(dest/'bin').mkdir(parents=True)
     (dest/'bin/python').symlink_to(Path(__file__).resolve())
     (dest/'bin/activate').write_text('export VIRTUAL_ENV='+shlex.quote(str(dest.absolute()))+'\\nexport PATH="$VIRTUAL_ENV/bin:$PATH"\\n')
+elif name=='python' and args==['-c','import torch; print(torch.version.cuda or "")']:
+    print(os.environ.get('INSTALL_TORCH_CUDA',''))
 elif name=='python' and args and args[0].endswith('verify-core.py'):
     if args[1]=='--install-url':print(json.load(open(args[2]))['install_url'])
 elif name=='python':
@@ -566,3 +568,39 @@ printf 'CALLER_ALIVE\\n'
     assert result.returncode == 0, result.stderr
     assert "CALLER_ALIVE" in result.stdout
     assert "activated in this shell" not in result.stdout
+
+
+@pytest.mark.parametrize("backend", ["cpu", "cu128"])
+def test_locked_resident_slim_is_scoped_to_cuda_cli(installer, backend):
+    run, _, _, log = installer
+    result = run(content=f'bash "$INSTALL_RUNTIME" {backend} cli lasagna dependencies\n')
+    assert result.returncode == 0, result.stderr
+    syncs = [
+        call
+        for line in log.read_text().splitlines()
+        if (call := json.loads(line))[:3] == ["uv", "pip", "sync"]
+    ]
+    assert len(syncs) == 2
+    lock = str(ROOT / "docker/slim-cu128.txt")
+    assert (lock in syncs[0]) == (backend == "cu128")
+    assert lock not in syncs[1]
+
+
+def test_production_image_does_not_fetch_flatboi():
+    assert "vc3d.AppImage" not in (ROOT / "Dockerfile").read_text()
+    assert "check_flatboi" not in (ROOT / "docker/verify-runtime.py").read_text()
+    assert "!tools/verify-core.py" in (ROOT / ".dockerignore").read_text().splitlines()
+
+
+def test_auto_installs_slim_for_cu128_torch(installer):
+    run, _, _, log = installer
+    result = run(
+        content='bash "$INSTALL_RUNTIME" auto cli lasagna dependencies\n', INSTALL_TORCH_CUDA="12.8"
+    )
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    lock = str(ROOT / "docker/slim-cu128.txt")
+    (call,) = [call for call in calls if lock in call]
+    assert call[:3] == ["uv", "pip", "install"] and "--require-hashes" in call
+    assert call[call.index("--python") + 1].endswith("/cli/bin/python")
+    assert ["uv", "pip", "check", "--python", call[call.index("--python") + 1]] in calls

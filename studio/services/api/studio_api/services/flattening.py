@@ -19,7 +19,7 @@ PROCESS_TREE_GIB = 22.0
 DISK_RESERVE_GIB = 8.0
 
 
-def config(metadata, *, app_run: str | None = None):
+def config(metadata):
     """The flattening matrix every mesh of this publication shares."""
     frame = metadata.get("frame")
     origin = metadata.get("origin_xyz")
@@ -42,7 +42,6 @@ def config(metadata, *, app_run: str | None = None):
         "memory_gib": MEMORY_GIB,
         "process_tree_gib": PROCESS_TREE_GIB,
         "disk_reserve_gib": DISK_RESERVE_GIB,
-        **({"app_run": app_run} if app_run else {}),
     }
 
 
@@ -117,13 +116,11 @@ def launch(session, run, root: Path, chosen, *, actor, settings, correlation_id)
     source, ct_voxel = ct_source(session, run) or (None, None)
     if source is None:
         raise ApiError(409, "FLATTEN_CT_UNAVAILABLE", "Flattening requires the original CT volume of the field run.")
-    from .capabilities import flatboi_app_run
+    from .capabilities import flattening_runtime_issue
 
-    app_run = flatboi_app_run() if chosen["solver"] in {"native", "slim"} else None
-    if chosen["solver"] in {"native", "slim"} and not app_run:
-        raise ApiError(
-            409, "FLATTEN_RUNTIME_UNAVAILABLE", "SLIM flattening needs the pinned Flatboi runtime in the CLI image."
-        )
+    parameters = {} if chosen["solver"] == "native" else {"flattening_solver": chosen["solver"]}
+    if issue := flattening_runtime_issue("wf.export_sheets", parameters):
+        raise ApiError(409, issue.code, issue.message)
     from ..schemas import RunCreate
     from .runs import create_run
 
@@ -138,11 +135,11 @@ def launch(session, run, root: Path, chosen, *, actor, settings, correlation_id)
         matrix = None
         payload = RunCreate(name=name, recipe_id=NATIVE_RECIPE, parameters=common)
     else:
-        matrix = publish(config(receipt.get("metadata") or {}, app_run=app_run), settings.data_root)
+        matrix = publish(config(receipt.get("metadata") or {}), settings.data_root)
         payload = RunCreate(
             name=name,
             # One matrix recipe; the chosen solver/scope parameters override its defaults.
-            recipe_id="export.sheets.slim.sheet",
+            recipe_id=f"export.sheets.lscm.{chosen['scope']}",
             parameters={
                 **common,
                 "flattening_config": str(matrix),

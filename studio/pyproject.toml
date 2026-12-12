@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8,<9", "pytest-cov>=5,<7"]
-dev = ["ruff>=0.17,<0.18", "openapi-spec-validator>=0.7"]
+dev = ["ruff>=0.17,<0.18"]
 
 [tool.setuptools]
 package-dir = { studio_api = "services/api/studio_api", studio_contracts = "packages/contracts/studio_contracts", studio_adapters = "packages/adapters/studio_adapters", studio_scheduler = "services/scheduler/studio_scheduler", studio_worker = "services/worker/studio_worker", studio_preview = "services/preview/studio_preview", studio_science = "packages/science/studio_science" }

@@ -483,6 +483,16 @@ cli,docker/lasagna.in,lasagna,python-container,torch,torch==2.10.0,unknown,unkno
 cli,docker/lasagna.in,lasagna,python-container,torchvision,torchvision==0.25.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,vesuvius-lasagna,vesuvius-lasagna @ https://github.com/ScrollPrize/villa/archive/b29f310957c7b29e7d332f9876e0e487819cfaa3.tar.gz#subdirectory=lasagna,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,wandb,wandb==0.31.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.in,slim-cu128,python-container,cuda-toolkit,cuda-toolkit==12.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.in,slim-cu128,python-container,cupy-cuda12x,cupy-cuda12x==13.6.0,unknown,unknown,1,src/winding_field/flattening/slim_cuda.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.in,slim-cu128,python-container,fastrlock,fastrlock==0.8.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.in,slim-cu128,python-container,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvcc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.in,slim-cu128,python-container,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.txt,slim-cu128,python-container,cuda-toolkit,cuda-toolkit==12.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.txt,slim-cu128,python-container,cupy-cuda12x,cupy-cuda12x==13.6.0,unknown,unknown,1,src/winding_field/flattening/slim_cuda.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.txt,slim-cu128,python-container,fastrlock,fastrlock==0.8.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.txt,slim-cu128,python-container,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvcc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,docker/slim-cu128.txt,slim-cu128,python-container,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,provenance/core.json,provenance,upstream,core,16b95c1b9d6879c9128b86315ba09368a0c8f649,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,provenance/flatboi.json,provenance,upstream,flatboi,fc25b4d1f160b494eee5e5f69726df2c1008bf26,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,provenance/lasagna.json,inference,model,scrollprize/lasagna/model_current.pt,de45f01147adea9f4ad0f621b1ccd885a1f03760,unknown,558287587,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -858,7 +868,6 @@ studio,apps/web/package.json,devDependencies,npm-direct,typescript,^5.7.0,Apache
 studio,apps/web/package.json,devDependencies,npm-direct,vite,^6.0.0,MIT,unknown,1,apps/web/vite.config.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,build,python-direct,setuptools,setuptools>=77,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,build,python-direct,wheel,wheel,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,dev,python-direct,openapi-spec-validator,openapi-spec-validator>=0.7,unknown,unknown,0,,,generated-client and schema parity,NOT_RUN
 studio,pyproject.toml,dev,python-direct,ruff,"ruff>=0.17,<0.18",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,Pillow,"Pillow>=10,<13",unknown,unknown,6,packages/contracts/studio_contracts/zarr2.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,PyJWT,"PyJWT[crypto]>=2.9,<3",unknown,unknown,1,services/api/studio_api/auth.py,nested,retain / clean profile test and product parity,NOT_RUN
@@ -900,9 +909,7 @@ studio,uv.lock,all-markers,python-lock,httpx-sse,0.4.3,unknown,unknown,0,,,retai
 studio,uv.lock,all-markers,python-lock,idna,3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,iniconfig,2.3.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,jsonschema,4.26.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,jsonschema-path,0.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,jsonschema-specifications,2025.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,lazy-object-proxy,1.13.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,mako,1.4.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,markupsafe,3.0.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,mcp,1.30.0,unknown,unknown,1,services/api/studio_api/mcp_server.py,module,retain / clean profile test and product parity,NOT_RUN
@@ -911,11 +918,8 @@ studio,uv.lock,all-markers,python-lock,numcodecs,0.16.6,unknown,unknown,4,packag
 studio,uv.lock,all-markers,python-lock,numcodecs,0.17.1,unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numpy,2.4.6,unknown,unknown,20,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numpy,2.5.4,unknown,unknown,20,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,openapi-schema-validator,0.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,openapi-spec-validator,0.9.0,unknown,unknown,0,,,generated-client and schema parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,opentelemetry-api,1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,packaging,26.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,pathable,0.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pillow,12.3.0,unknown,unknown,6,packages/contracts/studio_contracts/zarr2.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pluggy,1.7.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,psycopg,3.3.9,unknown,unknown,0,,,PostgreSQL profile / migration and restore,NOT_RUN
@@ -933,10 +937,8 @@ studio,uv.lock,all-markers,python-lock,python-multipart,0.0.33,unknown,unknown,0
 studio,uv.lock,all-markers,python-lock,pywin32,312,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pyyaml,6.0.3,unknown,unknown,1,tests/unit/test_docker_deployment.py,module,optional YAML / strict JSON and legacy recipes,NOT_RUN
 studio,uv.lock,all-markers,python-lock,referencing,0.37.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,rfc3339-validator,0.1.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,rpds-py,2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,ruff,0.17.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,six,1.17.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sqlalchemy,2.0.57,unknown,unknown,41,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sse-starlette,3.7.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,starlette,1.10.0,unknown,unknown,4,services/api/studio_api/main.py,module,retain / clean profile test and product parity,NOT_RUN

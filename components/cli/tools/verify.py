@@ -227,6 +227,9 @@ PROBES = dict(flags=probe_flags, golden=probe_golden, donor=probe_donor, reuse=p
 
 def run_probe(name, tree, work):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tree / "src"), str(tree / "tests")]))
+    if name == "golden":
+        # Compare the frozen historical CPU implementation byte for byte.
+        env["WINDING_SLIM_BACKEND"] = "flatboi"
     command = [sys.executable, str(Path(__file__).resolve()), "--probe", name, "--work", str(work)]
     done = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
     if done.returncode:
@@ -284,15 +287,21 @@ def cli(tree, *args, cwd):
     )
 
 
-def flatboi_available():
+def slim_runtime():
     sys.path.insert(0, str(REPO / "src"))
     try:
         from winding_field.flattening import flatboi
 
-        flatboi.resolve_app_run(offline=True)
-        return True
-    except Exception:
-        return False
+        recipe = flatboi.native_slim_recipe()
+        if recipe == "cuda-resident-fp64-v1":
+            from winding_field.flattening import slim_cuda
+
+            slim_cuda.identity()
+        else:
+            flatboi.native_slim_app(None, recipe, offline=True)
+        return recipe, None
+    except (ImportError, ValueError, OSError, RuntimeError) as error:
+        return None, str(error)
     finally:
         sys.path.remove(str(REPO / "src"))
 
@@ -357,9 +366,12 @@ def step_flags(step, ctx):
     if error:
         return step.warn(f"baseline inventory failed: {error[-500:]}")
     approved = ctx["approved"].get("flags", {})
-    removed = sorted(set(base) - set(head) - set(approved))
+    missing = set(base) - set(head)
+    removed = sorted(missing - set(approved))
     step.evidence.update(
-        options=len(head), added=sorted(set(head) - set(base)), approved_removals=sorted(approved)
+        options=len(head),
+        added=sorted(set(head) - set(base)),
+        approved_removals=sorted(missing.intersection(approved)),
     )
     if removed:
         step.fail(f"{len(removed)} public flags/commands/choices removed", removed=removed)
@@ -418,10 +430,14 @@ def step_e2e_native(step, ctx):
         from winding_field.demo import synthetic
 
         synthetic(ct)
-    method = "slim" if flatboi_available() else "default"
-    if method == "default":
-        message = "Flatboi runtime unavailable: native SLIM not exercised"
-        if os.environ.get("WINDING_REQUIRE_FLATBOI") == "1":
+    recipe, error = slim_runtime()
+    method = "slim" if recipe else "default"
+    if error is not None:
+        message = f"Requested SLIM runtime unavailable: {error}"
+        if (
+            os.environ.get("WINDING_REQUIRE_CUDA") == "1"
+            or os.environ.get("WINDING_REQUIRE_FLATBOI") == "1"
+        ):
             return step.fail(message)
         step.warn(message)
     run = work / f"native-{method}"
@@ -443,8 +459,29 @@ def step_e2e_native(step, ctx):
     step.evidence.update(method=method, solver=solver, levels=len(levels))
     if not levels:
         step.fail("no native level published")
-    if method == "slim" and solver != "flatboi-slim":
-        step.fail(f"SLIM run recorded solver {solver!r}")
+    if method == "slim":
+        parameterizer = native["settings"]["parameterizer"]
+        expected = "cuda-slim" if recipe == "cuda-resident-fp64-v1" else "flatboi-slim"
+        if solver != expected or parameterizer["recipe"] != recipe:
+            step.fail(f"SLIM run recorded an unexpected solver or recipe: {parameterizer!r}")
+        if expected == "cuda-slim":
+            receipt = run / "surfaces/CUDA-SLIM.json"
+            surfaces = json.loads((run / "SURFACES.json").read_bytes())
+            if not receipt.is_file():
+                return step.fail("CUDA SLIM run did not publish its runtime receipt")
+            raw = receipt.read_bytes()
+            runtime = json.loads(raw)
+            if (
+                hashlib.sha256(raw).hexdigest() != surfaces.get("slim_runtime_sha256")
+                or runtime.get("backend") != "cuda-resident"
+                or runtime.get("recipe") != recipe
+                or not runtime.get("source_sha256")
+                or not runtime.get("gpu")
+            ):
+                step.fail("CUDA SLIM run lacks a matching device and solver receipt")
+        step.evidence.update(
+            recipe=parameterizer["recipe"], backend=parameterizer.get("backend", "flatboi")
+        )
 
 
 def step_cross_version(step, ctx):

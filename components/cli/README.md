@@ -10,7 +10,7 @@
 
 Build a winding field from scroll CT, then extract meshes and CT-textured surfaces.
 Defaults: Lasagna surface observations, Qual V2 fibres/splines and native surfaces
-flattened with Flatboi SLIM. Saved stages let you stop and continue later.
+flattened with resident FP64 CUDA SLIM on the native GPU route. Saved stages let you stop and continue later.
 
 Start with **1 → 2 → 4**: install, run the demo, then a small region. Use **3**
 for a full scroll only when its plan fits your resources; **5** resumes work,
@@ -385,10 +385,10 @@ masks in `level-*/component-*/`. The saved run configuration selects the branch.
 
 New native `run`/`plan` requests default to `--flattening-method slim` on Linux
 x86_64 (`default` elsewhere) with `--flattening-scope sheet`: each connected piece is
-one global LSCM + Flatboi SLIM map, without welded chart seams. `--flattening-scope
-charts` keeps the local charts (projection/LSCM seed, batches optimized by the pinned
-Flatboi SLIM, seam assembly). Docker bundles Flatboi; host installs fetch and
-verify it on first use. Select `--flattening-method default` for the historical
+one global LSCM + CUDA SLIM map. `--flattening-scope charts` uses projection/LSCM
+seeds and optimizes chart batches on the GPU. Install `.[cuda-slim]` on a
+CUDA 12 Linux x86_64 host. For a historical CPU reference, explicitly set
+`WINDING_SLIM_BACKEND=flatboi` and provision the pinned runtime. Select `--flattening-method default` for the historical
 local mapping or `original` for global LSCM. Explicit `slim` is native-only;
 atlas/direct-field TIFXYZ retain their previous defaults. Add `--level-workers N`
 to compute N W levels in parallel processes (each needs its own memory; outputs
@@ -412,7 +412,7 @@ Choose more levels with `--levels 0.15 1.15`. A level outside the field fails
 with `empty native surface`. The command uses the saved field and CT metadata and
 flattens every level with the default sheet route, the same one as `run` and
 `scroll render-ct`: handles set aside, holes kept, wrap ends seamed, an LSCM or
-unrolled seed, one Flatboi SLIM solve per piece, a stretch gate and a chart
+unrolled seed, one CUDA SLIM solve per piece, a stretch gate and a chart
 fallback (Linux x86_64). TIFXYZ coordinates are in the CT voxel frame, as VC3D
 reads them.
 
@@ -611,7 +611,7 @@ Use `--lasagna-cos-downsample`, `--lasagna-grad-mag-downsample`,
 | `--stride` / `--field-spacing-um` | Observation sampling / independent solve-grid pitch; bounded preparation uses endpoint-aligned spacing |
 | `--lasagna-input FILE` / `--lasagna-geometry FILE` | Import local surface predictions / explicit base-grid calibration; combinable with `--bounded-preparation` when `--fibres` supplies the fibre set |
 | `--surface-output native\|atlas\|tifxyz` | Native default / legacy charts and gallery / experimental direct-field export |
-| `--flattening-method slim\|default` | Native local Flatboi SLIM (new-run default on Linux x86_64) / historical local mapping (default elsewhere) |
+| `--flattening-method slim\|default` | Native resident FP64 CUDA SLIM (new-run default on Linux x86_64) / historical local mapping (default elsewhere) |
 | `--flattening-method original --flattening-config FILE` | Global LSCM with explicit output frame; independent of field resolution |
 | (always) | Mesh-derived XYZ TIFFs with native or original renders; 2.0 removed `--export-tifxyz`/`--no-export-tifxyz` |
 | `--no-ct-texture` | Native only: flatten and write TIFXYZ without sampling CT for the texture |

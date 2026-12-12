@@ -47,7 +47,8 @@ def export_existing(args):
     from ..workflow import implementation_sha
     from ..export_settings import field_request, flattening_request
 
-    cfg = settings(flattening_request(args), args.flattening_solver, args.scope)
+    request = flattening_request(args)
+    cfg = settings(request, args.flattening_solver, args.scope)
     if args.mesh_bundle and args.levels:
         raise ValueError("mesh bundle already binds levels; omit --levels")
     descriptor = field_request(args)
@@ -63,7 +64,12 @@ def export_existing(args):
     stages = getattr(args, "stages", "all")
     native = None
     if cfg["flattening_solver"] in FLATBOI_SOLVERS and stages != "ct":
+        from .flatboi import require_historical_backend
         from .flatboi_checkpoint import require_cgroup
+
+        require_historical_backend(
+            "Matrix SLIM", app_run=request.get("app_run"), recipe=request.get("native_recipe")
+        )
 
         native = p.check_flatboi(cfg.get("app_run"), cfg["native_recipe"])
         require_cgroup()

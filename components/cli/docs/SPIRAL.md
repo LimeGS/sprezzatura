@@ -278,7 +278,7 @@ feathering collar, `0` native turn).
 
 The cylindrical `theta x Z` grid is an unwrap, good for quick inspection but stretched
 and single-valued across S-folds. `export-sheets` flattens every turn or combined sheet's
-true 3D manifold mesh (`surface.npz`) directly on the default route (native sheet, Flatboi
+true 3D manifold mesh (`surface.npz`) directly on the default route (native sheet, resident CUDA
 SLIM, with umbilicus-guided unroll seeding) when given an `extract-spiral` output directory,
 a `turns/` / `turns_spliced/` / `sheets/` / `sheets_spliced/` variant folder, or an
 individual turn/sheet folder:

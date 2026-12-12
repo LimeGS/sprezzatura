@@ -770,10 +770,6 @@ def run(
         from .flattening.original_pipeline import settings
 
         settings(config.get("original_request"))
-    elif config.get("surface_output") == "native":
-        from .native_pipeline import _settings
-
-        _settings(config)
     path = stage_path(config)
     terminal = path[-1][0]
     until = until or terminal
@@ -793,6 +789,10 @@ def run(
         )
     if until not in dict(path):
         raise ValueError("invalid final stage for selected surface output")
+    if terminal == "surfaces":
+        from .native_pipeline import _settings
+
+        _settings(config, resolve_runtime=until == "surfaces" and native_until != "mesh")
     config = dict(config)
     output = Path(config["output"]).expanduser()
     if not resume and output.is_symlink():

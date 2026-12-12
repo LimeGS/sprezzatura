@@ -264,3 +264,24 @@ def surface_rule_issues(operation_id: str, parameters: dict) -> list[Issue]:
             Issue("TILE_RANGES_UNSUPPORTED", "tile_ranges applies to mesh and surfaces, not render", "tile_ranges")
         )
     return issues
+
+
+def requires_cuda_slim(operation_id: str, parameters: dict) -> bool:
+    if (
+        operation_id == "wf.prepared_mesh"
+        and parameters.get("then_flatten")
+        and not parameters.get("flatten_cli_config")
+    ):
+        return True
+    if operation_id == "wf.export_sheets":
+        return parameters.get("stages", "all") == "all" and not any(
+            parameters.get(key) for key in ("scope", "flattening_solver", "flattening_method")
+        )
+    if operation_id == "wf.scroll_render_ct":
+        return parameters.get("flattening_method", "slim") == "slim"
+    return (
+        operation_id in {"wf.run", "wf.flatten", "wf.assemble", "wf.render", "wf.resume"}
+        and (operation_id != "wf.run" or parameters.get("until") not in {"prepare", "fibres", "field", "mesh"})
+        and parameters.get("surface_output", "native") == "native"
+        and parameters.get("flattening_method", "slim") == "slim"
+    )

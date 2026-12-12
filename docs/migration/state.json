@@ -1,1 +1,384 @@
-{"campaign":"20261211-main-01","phase":"P00","next":"P01","qualified":false}
+{
+  "campaign": "20261211-main-01",
+  "phase": "P01",
+  "next": "P01",
+  "qualified": false,
+  "branch": "migration/p03-control",
+  "last_verified_code_commit": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+  "scope": "Python and native CPU checkpoint at 86e26d3, plus CLI CUDA SLIM dispatch and CPU-side image checks at 3a355a4. Qualification follows the specific revision, data and backend in each receipt. The integrated tree and installed artifacts are identified under integrated_candidate.",
+  "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
+  "source_lock": "provenance/sources.lock.json",
+  "component_tree_lock": "provenance/import.json",
+  "counts_scope": "One current disposition per explicitly listed check group. Earlier attempts remain in evidence. Test cases, phase gates and skipped pytest cases are counted separately.",
+  "counts": {
+    "PASS": 22,
+    "FAIL": 4,
+    "INCONCLUSIVE": 4,
+    "BLOCKED": 5,
+    "NOT_RUN": 4
+  },
+  "checks": {
+    "source-inventory": {
+      "status": "PASS",
+      "summary": "Six Git identities and 1120 imported paths.",
+      "artifacts": {
+        "evidence/source-check.json": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
+        "evidence/catalog-check.json": "7633ea04fe1f1d2d5936131c1ae1110c3db647ebaf69429caeac4bd9bf71d6eb"
+      }
+    },
+    "core-original-verifier": {
+      "status": "PASS",
+      "summary": "Five historical steps passed.",
+      "artifacts": {
+        "evidence/core.json": "fb09385b940e35cbcc9dc94f57f1298a0de335437a28fcb9170994cb7bce7d03"
+      }
+    },
+    "core-integrated-cpu": {
+      "status": "PASS",
+      "summary": "1664 passed, coverage 93.04%.",
+      "artifacts": {
+        "evidence/sp-core-isolated.log": "4b16fdcb1186aaeadd67b9fb4a2d64ce47ed53fe0773cb37ee5bbebd05eff7f3"
+      }
+    },
+    "root-fast-checks": {
+      "status": "PASS",
+      "summary": "36 root unit tests and the historical contract and source checks.",
+      "artifacts": {
+        "evidence/latest-check/result.json": "3dfed90645c69dc9f1ba9ac44ea45959014225ec0aeab26120dd26acb44d4230"
+      }
+    },
+    "native-oracle-and-resume": {
+      "status": "PASS",
+      "summary": "Three paired CPU float64 cases with exact residual and support checks. Two interrupted runs reproduced identical checkpoint bytes.",
+      "artifacts": {
+        "evidence/final-pilot/result.json": "672b2d6be0ba2e94a622337c1920e66ffa8004bec83743a1d27e31780025c4cb",
+        "evidence/core-reference/result.json": "e6e56c3d6b1155abc7a29fcb9b6a5f0f3f97532d02202ec15c0dd44211a119cf"
+      }
+    },
+    "native-rollback": {
+      "status": "PASS",
+      "summary": "Recovered verified saved generation, resumed on a copy and compared output.",
+      "artifacts": {
+        "evidence/full.json": "2a66887ceff5ef051d0049e27f6718d0927d4ae3d3c96ea3b5915a48754eab50",
+        "evidence/paused.json": "8bf07c2c57f22c8338126ef1324ffc34bd5c869ca60eebf271a6b88e3b45ca17",
+        "evidence/restored.json": "8bf07c2c57f22c8338126ef1324ffc34bd5c869ca60eebf271a6b88e3b45ca17",
+        "evidence/rerun.json": "2a66887ceff5ef051d0049e27f6718d0927d4ae3d3c96ea3b5915a48754eab50"
+      }
+    },
+    "cli-historical-preflight": {
+      "status": "PASS",
+      "summary": "67 passed, 1 skipped.",
+      "artifacts": {
+        "evidence/sp-cli-preflight.log": "4aec3262e874b8f6a3b7e323220ef2cfbfddb437c06b96f2b58ca97466294167"
+      }
+    },
+    "cli-seven-science-modules": {
+      "status": "PASS",
+      "summary": "87 passed, 2 skipped.",
+      "artifacts": {
+        "evidence/sp-cli-targeted.log": "9304c266a7a47d80494422518418fad192dcdb522cc61dffb7d97a9b25def6dd"
+      }
+    },
+    "cli-reference-demo-resume": {
+      "status": "PASS",
+      "summary": "Demo and cross-version passed with core.matches_pin true after pinned vc-reader wheel install.",
+      "artifacts": {
+        "evidence/cli-vc.json": "27c1a59829b651f7cf99a7483a80a812bff4d21722678543c654022ec2803091",
+        "evidence/vc-reader/verify.log": "1e769ac0f90cf9f55d4089ab72d14702f68204b90cae1710b3f2d40bf2c99391"
+      }
+    },
+    "cli-historical-golden": {
+      "status": "FAIL",
+      "summary": "Resource admission reported zero available bytes because effective cgroup limits were unavailable.",
+      "artifacts": {
+        "evidence/cli.json": "d4b1524636e8bab745536fce9e6081cdbc83e0ded5aeada8c80e9d9e03acc3b7"
+      }
+    },
+    "cli-historical-native": {
+      "status": "INCONCLUSIVE",
+      "summary": "Verifier WARN. LSCM executed, historical SLIM comparison unavailable.",
+      "artifacts": {
+        "evidence/cli-vc.json": "27c1a59829b651f7cf99a7483a80a812bff4d21722678543c654022ec2803091"
+      }
+    },
+    "studio-host-matrix": {
+      "status": "INCONCLUSIVE",
+      "summary": "59 host operations, 55 historical, 0 qualified in a candidate image.",
+      "artifacts": {
+        "evidence/host-final.json": "7d7dd30342ae4aaa9af7ec2f7e2c9705f6c9a96ffad48cd21dac19827f60914e"
+      }
+    },
+    "studio-python-installed": {
+      "status": "PASS",
+      "summary": "806 passed, 85 warnings. Current local science libraries and explicit historical B contract.",
+      "artifacts": {
+        "evidence/sp-studio-isolated.log": "395d87e65e63e52e0926e0dca50102b263055fdf7c0a1a08afefb7b0bf75a9fd"
+      }
+    },
+    "studio-control-contracts": {
+      "status": "PASS",
+      "summary": "84 passed and live generated TypeScript client matched.",
+      "artifacts": {
+        "evidence/control-final.log": "22a2ad00eddea6b83e5b088665aed294f53f64d4759600c7bad0a9caae29d10b",
+        "evidence/openapi-relocate.log": "df09943911ffa21464f7c3a2b95c87360f36cb442a2e07f0a69e12190f9b695f"
+      }
+    },
+    "studio-sqlite-recovery": {
+      "status": "PASS",
+      "summary": "Archive sustained integrity_check; mutated payload rejected.",
+      "artifacts": {
+        "evidence/sqlite-restore.log": "60f1a91e6ef461379936f4a8d139b69a661655c637398d83e8b5f2ebb7e6d938",
+        "evidence/sqlite-negative.log": "730a1dcd97954f791e25a54b2d7d8302191bd3617eb72640525c848f837a15a3"
+      }
+    },
+    "studio-postgres-recovery": {
+      "status": "PASS",
+      "summary": "Two independent restores, 37 tables and all rows matched, 6403 blocks without checksum errors.",
+      "artifacts": {
+        "evidence/postgres/hardened/README.md": "7d19e1d3e477e9965393d8194a841f4cea4f033c88555e44e5a3fd8f6b12e886",
+        "evidence/postgres/hardened/restore.log": "e994b86373c626b07d583a5c58574ef5c7d2914d1d93a538d00c4ac12fb50b46",
+        "evidence/postgres/hardened/checksums.log": "d7b613552433b2d91d9151a88edf46c2da25452c290caaa0e2f6eaa8f6585ff3"
+      }
+    },
+    "lean-build-and-axioms": {
+      "status": "PASS",
+      "summary": "37 build targets, audit of 280 declarations.",
+      "artifacts": {
+        "evidence/sp-lean-build.log": "4219ec2d0c0c4bfb61c09a4a4f7add62a12959f59b2fb1307c088b832bd28f19",
+        "evidence/sp-lean-axioms.log": "edd0e033421c1ad4b85def7799c917a00e8e0df21d8a995533b8057f25d1a12d"
+      }
+    },
+    "lean-certificate-bridge": {
+      "status": "FAIL",
+      "summary": "94/96 distinct tests passed across runs. Two still failed on isolated retry with inconclusive kernel verdict and empty kernel diagnostic.",
+      "artifacts": {
+        "evidence/sp-lean-bridge.log": "536e50ad11e783ee5c09b84ab98bbb80880730dd08fe2d8ade57fcb62ec42ed9",
+        "evidence/sp-lean-repeat.log": "03c0bea527abebc2b5393ae69835dd4fe566fcabe11c653928a60ae0ca29d81a",
+        "evidence/sp-lean-isolated.log": "952a396c7245e22074e6fb2e90e77dcb9e11aaf75acc3cd4131469d0652d83cc"
+      }
+    },
+    "schwarz-python-decoded": {
+      "status": "PASS",
+      "summary": "4x4x8, FP32 and FP64 versus dense reference.",
+      "artifacts": {
+        "evidence/schwarz-precision.json": "cfc886d33bff3616ae789fc19ab90b90c3f9063d2869f4a4fa45575a73f8298b"
+      }
+    },
+    "ramp-adapter-measurement": {
+      "status": "PASS",
+      "summary": "Ten balanced warm-cache pairs met the process timing screen; no production solver claim.",
+      "artifacts": {
+        "evidence/ramp-v3/lock.json": "e3ee5827ffed043c15295afa74c277906cf138ee693dfd222168e6199555de28",
+        "evidence/ramp-v3/report.json": "33debf05061bd086b90a7fba6a47fb5b7e2c3a422a0159e6d64742aacadbf57a",
+        "evidence/ramp-v3/seal.json": "d9c7e06b96d455f9a11154b2a66750a8fc1093b60c20f73b07bcb8d4e0e50c5b"
+      }
+    },
+    "gpu-slim-hardware": {
+      "status": "BLOCKED",
+      "summary": "No NVIDIA runtime/device in this campaign. Kernel parity, UV quality, speed and memory for the candidate absent.",
+      "artifacts": {
+        "evidence/doctor.json": "cf909b9ebaf3afdaab465ec63282355b9393ab2e67bf09f6ddaf7a1c9f111584"
+      }
+    },
+    "multigpu": {
+      "status": "BLOCKED",
+      "summary": "Multi-GPU runtime unavailable.",
+      "artifacts": {
+        "evidence/doctor.json": "cf909b9ebaf3afdaab465ec63282355b9393ab2e67bf09f6ddaf7a1c9f111584"
+      }
+    },
+    "oci-studio-contract": {
+      "status": "BLOCKED",
+      "summary": "Docker daemon/image and integrated service identities unavailable.",
+      "artifacts": {
+        "evidence/doctor.json": "cf909b9ebaf3afdaab465ec63282355b9393ab2e67bf09f6ddaf7a1c9f111584",
+        "evidence/host-final.json": "7d7dd30342ae4aaa9af7ec2f7e2c9705f6c9a96ffad48cd21dac19827f60914e"
+      }
+    },
+    "real-scroll-qualification": {
+      "status": "BLOCKED",
+      "summary": "No authorized external CT/weights and matched real product fixtures supplied to the campaign.",
+      "artifacts": {}
+    },
+    "full-cli-suite": {
+      "status": "NOT_RUN",
+      "summary": "Full original and integrated CLI suites pending.",
+      "artifacts": {}
+    },
+    "playwright-oidc-stack": {
+      "status": "NOT_RUN",
+      "summary": "Live browser, OIDC, isolated full-stack launch and production image qualification pending.",
+      "artifacts": {}
+    },
+    "macos-arm64": {
+      "status": "NOT_RUN",
+      "summary": "Portable install and execution on macOS arm64 pending.",
+      "artifacts": {}
+    },
+    "release": {
+      "status": "NOT_RUN",
+      "summary": "Final source freeze, qualified runtime lock, release checks and merge pending.",
+      "artifacts": {}
+    },
+    "cli-native-slim-dispatch": {
+      "status": "PASS",
+      "revision": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
+      "summary": "CPU-side focused tests: 68 passed and 15 skipped. Unset backend selects the resident CUDA route for native SLIM. Missing capability fails at flattening.",
+      "artifacts": {
+        "evidence/slim/cli-focused.log": "ec9bb70f75c7f07582f85a3100d39d19626d29fe2fa69bfc330a0de68ee416bf",
+        "evidence/slim/integrated-source/source.json": "459436b48eb1558f08a9ab3afe630464e48f5a3fad1c98e74a65f8010881e203"
+      }
+    },
+    "cli-broad-resource-comparison": {
+      "status": "FAIL",
+      "revision": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
+      "summary": "Reference and candidate each had 37 failed, 21 passed and six skipped, with identical failed node IDs. Effective system memory constraints unavailable.",
+      "artifacts": {
+        "evidence/slim/cli-broad-paired.json": "334aa794563e361cc46715fdd6473d006dd680b29d8c2b9d6323ac94b61547ab"
+      }
+    },
+    "cli-image-definitions": {
+      "status": "PASS",
+      "revision": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
+      "summary": "71 passed and one skipped. Dependency and build-definition checks for CPU and CUDA variants. No candidate GPU kernel or OCI execution in this group.",
+      "artifacts": {
+        "evidence/slim/sp-image-green.log": "43d2c97a596a3670f3f95e18501317f1e7a0f4af70b083f827eadade677ee745",
+        "evidence/slim/sp-image-hashes.json": "9abdf04247f24ec8e25b84d0a340dd1bf124964ccbc25a17873922feb292c050"
+      }
+    },
+    "cli-slim-host-contract": {
+      "status": "INCONCLUSIVE",
+      "revision": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
+      "summary": "Host introspection after CUDA SLIM selection gave 59 operations and 39 root commands. Image capture remains pending.",
+      "artifacts": {
+        "evidence/slim/host.json": "84a7641da33e92c8742926e7685bd3d5aeb6674399df2375712224791e9cd0a1"
+      }
+    },
+    "integrated-candidate-pilot": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Clean integrated code. 41 root unit tests, native and independent numerical oracles, frozen imports, history and catalog passed.",
+      "artifacts": {
+        "evidence/slim/final-root/result.json": "dcd501e57a3df0a7a20b49f98ebcf97a146b638f70417b6e1317a2a83fffe927",
+        "evidence/slim/origins.json": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
+        "evidence/slim/catalog.json": "45509d62360db4330cf599c155a49b7adab76f0d93e76ce8e6ed2d808fc75309"
+      }
+    },
+    "candidate-distributions": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Built the local core, CLI and Studio wheels and sdists, checked source trees, and installed the wheels from the archive inputs.",
+      "artifacts": {
+        "evidence/gpu-packages.json": "96b9836db6acc126d11e0f7140a81ccb221ee5dd3c4da393d13909a372afea57",
+        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
+      }
+    },
+    "candidate-wheel-slim-tests": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Installed CLI suite: 10 passed and four skipped. Hardware validation awaits an NVIDIA device.",
+      "artifacts": {
+        "evidence/candidate-wheel-slim-tests.log": "de7747a3578a6a49d83e8ee50c0371e2cc4ac60f580ea4d1133a4d79bdaa11f6"
+      }
+    },
+    "candidate-installed-slim-hardware": {
+      "status": "BLOCKED",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "The installed candidate rejected the GPU check because CuPy was absent on this CPU host. A real solve remains outstanding.",
+      "artifacts": {
+        "evidence/installed-cuda-check.log": "fd65ce447b876a702994103bcddb56148ad11847bc82350f944498f9efd337d4",
+        "evidence/slim/installed-studio-cpu-probe.json": "f610779b611eac97fbd8961a0c1367124ebccd4233f1787d539b6fc38de1cd25"
+      }
+    },
+    "candidate-cli-verifier": {
+      "status": "FAIL",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Review, comparison of 1482 flags, demo and cross-version resume passed. The golden probe reported zero effective memory headroom. Native end-to-end reported WARN after using LSCM only.",
+      "artifacts": {
+        "evidence/slim/integrated-source/source.json": "459436b48eb1558f08a9ab3afe630464e48f5a3fad1c98e74a65f8010881e203",
+        "evidence/slim/integrated-source/assessment.json": "0d28e64cd43d65cd757301b25fc2c69ac8037cccea37fa9c484bc69b7a40690f",
+        "evidence/slim/integrated-source/receipt.json": "471d66352369a4c2e3a4bf974a2fe2d5f4d4cc2e5861ffc51a2482f0b24ec4b9"
+      }
+    },
+    "candidate-studio-installed-suite": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "834 passed, 85 warnings in 71.94s (0:01:11). Installed candidate core, CLI and Studio wheels, saved historical B contract for fixture tests. No Docker/NVIDIA deployment.",
+      "artifacts": {
+        "evidence/slim/studio-installed.log": "24ff03a6eda40b83409aa1bfabdbe83d9e4c0d2a07e67f7a55bb8d57977e7594",
+        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
+      }
+    },
+    "candidate-studio-source-suite": {
+      "status": "INCONCLUSIVE",
+      "summary": "Source suite had one intermittent monitoring failure. The targeted test and full installed suite passed.",
+      "artifacts": {
+        "evidence/slim/studio-source-monitor.json": "271b25f34fc5b3846f3ba3cbcbca1b96ff184f4521dd9c16df4e109c3f6eb1fe"
+      }
+    }
+  },
+  "next_commands": [
+    {
+      "where": "candidate root",
+      "command": "make sources-check && make deps-audit && make verify-pilot"
+    },
+    {
+      "where": "historical CLI with effective cgroup limits",
+      "command": "python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e"
+    },
+    {
+      "where": "candidate CLI on a provisioned NVIDIA runner",
+      "command": "WINDING_REQUIRE_CUDA=1 python -m pytest -q tests/test_slim_cuda.py"
+    },
+    {
+      "where": "candidate root, WINDING_SLIM_BACKEND unset, on a CUDA runner with candidate CLI installed",
+      "command": "make test-slim-cuda PYTHON=/path/to/cli/bin/python"
+    }
+  ],
+  "rollback": "docs/migration/rollback.md",
+  "historical_gpu_slim": {
+    "source": "components/cli/tools/flatboi-recovery/slim-cuda-observations.json",
+    "sha256": "0c0373326eae4b34705feda1c935395321ca2ea997619179f491cdcc497cfc99",
+    "upstream_date": "2026-12-10",
+    "hardware": "NVIDIA L4, 23034 MiB, 580.82.07",
+    "phase": "whole_sheet",
+    "comparison": "Improved historical CPU and CUDA implementations on the L4 host",
+    "cases": {
+      "1447": {
+        "median_seconds": {
+          "historical": 12.185498263000227,
+          "cuda": 1.1242083429997365
+        },
+        "speedup": 10.839181490581664
+      },
+      "0306B": {
+        "median_seconds": {
+          "historical": 23.38935676499932,
+          "cuda": 2.3336300460005077
+        },
+        "speedup": 10.022735525318238
+      }
+    },
+    "candidate_gpu_run": "BLOCKED"
+  },
+  "cli_candidate": {
+    "monorepo": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
+    "cli_tree": "0994903287fa59b8b851d6a151d75e377dcc8a37",
+    "linux_native_slim_default": "cuda-resident-fp64-v1",
+    "surfaces_epoch": 2,
+    "previous_surfaces_epoch": 1,
+    "gpu_runtime_receipt": "surfaces/CUDA-SLIM.json",
+    "hardware_status": "BLOCKED"
+  },
+  "integrated_candidate": {
+    "monorepo": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+    "component_trees": {
+      "core": "cf323dfb88c853c37ab8455d35453526a6cca561",
+      "cli": "0994903287fa59b8b851d6a151d75e377dcc8a37",
+      "studio": "ab915ebc59d63dec6e82cb57cd8f128aa2e69aeb"
+    },
+    "studio_installed_suite": "834 passed, 85 warnings in 71.94s (0:01:11)",
+    "contract_image": "NOT_RUN",
+    "full_gpu_execution": "BLOCKED"
+  }
+}

@@ -283,7 +283,15 @@ def core_result(path: Path, problem: Problem) -> dict:
     )
 
 
-def decoded(root: Path, identity: str, size: int) -> tuple[bytes, list[float]]:
+def decoded(
+    root: Path,
+    identity: str,
+    size: int,
+    *,
+    iterations: int,
+    budget: int,
+    anchors: tuple[tuple[int, float], ...],
+) -> tuple[bytes, list[float]]:
     digest = (root / "CURRENT").read_text()
     if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         raise ValueError("invalid checkpoint pointer")
@@ -291,7 +299,9 @@ def decoded(root: Path, identity: str, size: int) -> tuple[bytes, list[float]]:
     if sha(data) != digest:
         raise ValueError("corrupt checkpoint")
     lines = data.decode("ascii").splitlines()
-    if len(lines) != 4 or lines[0].split()[:2] != ["WFPCG1", identity]:
+    if type(iterations) is not int or not 0 <= iterations <= budget:
+        raise ValueError("invalid iteration cursor")
+    if len(lines) != 4 or lines[0] != f"WFPCG1 {identity} {iterations}":
         raise ValueError("checkpoint identity mismatch")
     if any(len(line.split()) != size for line in lines[1:]):
         raise ValueError("checkpoint dimensions differ")
@@ -299,7 +309,10 @@ def decoded(root: Path, identity: str, size: int) -> tuple[bytes, list[float]]:
         math.isfinite(float(value)) for row in lines[1:] for value in row.split()
     ):
         raise ValueError("non-finite checkpoint value")
-    return data, list(map(float, lines[1].split()))
+    field, residual, direction = [list(map(float, line.split())) for line in lines[1:]]
+    if any(field[i] != v or residual[i] != 0 or direction[i] != 0 for i, v in anchors):
+        raise ValueError("invalid checkpoint anchor")
+    return data, field
 
 
 def native_result(binary: Path, name: str) -> dict:
@@ -350,18 +363,30 @@ def native_result(binary: Path, name: str) -> dict:
                 raise ValueError("native identity mismatch")
             return receipt
 
+        def saved(run_id: str, receipt: dict, budget: int) -> bytes:
+            payload, field = decoded(
+                root / run_id,
+                identity,
+                size,
+                iterations=receipt["iterations"],
+                budget=budget,
+                anchors=case(name).anchors,
+            )
+            if receipt["field"] != field:
+                raise ValueError("checkpoint and reported field differ")
+            return payload
+
         solved = run("solve", "continuous", "100")
         verified = run("verify", "continuous")
-        payload, field = decoded(root / "continuous", identity, size)
-        if verified["field"] != field:
-            raise ValueError("checkpoint and reported field differ")
+        payload = saved("continuous", verified, 100)
         results = [solved]
         if name != "constant":
             partial = run("solve", "resumed", "1")
             if partial["converged"] is not False or partial["iterations"] != 1:
                 raise ValueError("expected a single, incomplete iteration")
+            saved("resumed", partial, 1)
             results.extend([run("resume", "resumed", "99"), run("verify", "resumed")])
-            if decoded(root / "resumed", identity, size)[0] != payload:
+            if saved("resumed", results[-1], 100) != payload:
                 raise ValueError("restart changed checkpoint bytes")
         for result in results:
             if any(

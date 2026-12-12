@@ -232,6 +232,9 @@ def import_checkpoint(
 
 
 def run(args, *, guard=lambda: None):
+    from .flatboi import require_historical_backend
+
+    require_historical_backend("Checkpointed SLIM", app_run=args.app_run, recipe=args.native_recipe)
     if (
         not 1 <= args.batch_iterations <= args.iterations <= 200
         or not math.isfinite(args.hours)

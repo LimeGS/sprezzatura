@@ -5,9 +5,12 @@
 # - api / scheduler: orchestration only (they never import the scientific code);
 # - worker: launches each CLI job as `docker run <CLI image>` through the
 #   mounted docker socket; it never executes the CLI in its own process tree.
-ARG CLI_IMAGE=ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110
+ARG CLI_IMAGE
 FROM ${CLI_IMAGE}
 USER 0:0
+
+# Verify candidate routing without requiring a GPU on the builder.
+RUN env -u WINDING_SLIM_BACKEND /opt/winding-field/bin/python -I -c "from winding_field.flattening import slim_cuda; from winding_field.flattening.flatboi import native_slim_recipe; assert native_slim_recipe() == slim_cuda.RECIPE == 'cuda-resident-fp64-v1'"
 
 # Static docker client for the worker (verified by checksum; no daemon in this image).
 ARG DOCKER_CLI_VERSION=27.3.1
@@ -20,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json \
     WINDING_FIELD_CLI_BIN=/opt/winding-field/bin/winding-field \
     WINDING_FIELD_CLI_PYTHON=/opt/winding-field/bin/python \
-    STUDIO_FLATBOI_APP_RUN=/opt/vc3d/AppRun
+    WINDING_SLIM_BACKEND=cuda
 
 WORKDIR /app
 

@@ -33,9 +33,9 @@ def test_completed_mesh_creates_the_export_run_with_a_studio_config(client, head
     from studio_api.services import capabilities, flattening
     from test_mesh_extraction import asset, claim
 
-    monkeypatch.setattr(capabilities, "flatboi_app_run", lambda: "/runtime/AppRun")
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: None)
     source, _ = asset(project_id)
-    body = flatten_request(source, flatten=True, tifxyz=True, solver="slim", scope="sheet")
+    body = flatten_request(source, flatten=True, tifxyz=True, solver="lscm", scope="sheet")
     created = client.post(
         f"/v1/projects/{project_id}/runs",
         headers={**headers, "Idempotency-Key": "flatten-once"},
@@ -60,14 +60,14 @@ def test_completed_mesh_creates_the_export_run_with_a_studio_config(client, head
         assert record["status"] == "created", record
         export = session.get(Run, record["run_id"])
         parameters = export.request["parameters"]
-        assert parameters["flattening_solver"] == "slim" and parameters["scope"] == "sheet"
+        assert parameters["flattening_solver"] == "lscm" and parameters["scope"] == "sheet"
         assert "export_tifxyz" not in parameters  # CLI 2.0 always writes TIFXYZ
         assert parameters["source"] == "https://example.org/ct.zarr" and parameters["voxel_um"] == 8.64
         assert parameters["mesh_bundle"].endswith("cli-output")
         matrix = json.loads(Path(parameters["flattening_config"]).read_text())
         assert matrix["output_frame"]["voxel_um"] == 1
         assert matrix["pitch_um"] == 19.2 and matrix["disk_reserve_gib"] == 8
-        assert matrix["app_run"] == "/runtime/AppRun"
+        assert "app_run" not in matrix
         assert export.state == "QUEUED"
 
 
@@ -78,7 +78,7 @@ def test_mesh_without_a_ct_source_records_why_flattening_was_not_created(
     from studio_api.services import capabilities
     from test_mesh_extraction import asset, claim
 
-    monkeypatch.setattr(capabilities, "flatboi_app_run", lambda: "/runtime/AppRun")
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "1" * 64)
     source, _ = asset(project_id)
     body = flatten_request(source, flatten=True)
     created = client.post(
@@ -104,13 +104,13 @@ def test_config_is_content_addressed_and_rejects_missing_frame(tmp_path):
     from studio_api.errors import ApiError
     from studio_api.services import flattening
 
-    value = flattening.config({"frame": "frame", "origin_xyz": [0, 0, 1.5], "voxel_um": 1.0}, app_run="/runtime/AppRun")
+    value = flattening.config({"frame": "frame", "origin_xyz": [0, 0, 1.5], "voxel_um": 1.0})
     first = flattening.publish(value, tmp_path)
     second = flattening.publish(value, tmp_path)
     assert first == second and first.parent.name == "flattening-configs"
     assert json.loads(first.read_text())["output_frame"]["origin_xyz_um"] == [0, 0, 1.5]
     with pytest.raises(ApiError):
-        flattening.config({"frame": "", "origin_xyz": [0, 0, 0], "voxel_um": 1.0}, app_run="/runtime/AppRun")
+        flattening.config({"frame": "", "origin_xyz": [0, 0, 0], "voxel_um": 1.0})
 
 
 def completed_mesh(client, headers, project_id, worker, key):
@@ -158,7 +158,7 @@ def test_standalone_flattener_flattens_a_finished_extraction(client, headers, pr
 def test_flattener_defaults_to_the_cli_default_sheet_route(client, headers, project_id, worker, monkeypatch):
     from studio_api.services import capabilities, flattening
 
-    monkeypatch.setattr(capabilities, "flatboi_app_run", lambda: "/runtime/AppRun")
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "1" * 64)
     mesh_run = completed_mesh(client, headers, project_id, worker, "extract-then-default")
     monkeypatch.setattr(flattening, "ct_source", lambda session, source_run: ("https://example.org/ct.zarr", 8.64))
     url = f"/v1/projects/{project_id}/mesh-flatten"
@@ -171,6 +171,10 @@ def test_flattener_defaults_to_the_cli_default_sheet_route(client, headers, proj
         # No matrix selection and no matrix config: export-sheets takes its default route.
         assert not {"flattening_solver", "scope", "flattening_method", "flattening_config"} & set(parameters)
         assert parameters["source"] == "https://example.org/ct.zarr" and parameters["voxel_um"] == 8.64
+    from test_mesh_extraction import claim
+
+    assignment = claim(client, worker)
+    assert assignment["env"]["STUDIO_CUDA_SLIM_SHA256"] == "1" * 64
     refused = client.post(url, headers=headers, json={"run_id": mesh_run, "solver": "native", "scope": "patches"})
     assert refused.status_code == 422
 
@@ -213,3 +217,31 @@ def test_follow_up_always_exports_tifxyz(client, headers, project_id, worker, mo
         record = (session.get(Attempt, assignment["attempt_id"]).supervisor or {})["followups"]
         assert record["status"] == "created", record
         assert "export_tifxyz" not in session.get(Run, record["run_id"]).request["parameters"]
+
+
+def test_mesh_cpu_with_historical_flatboi_refuses_native_slim(client, headers, project_id, monkeypatch):
+    from studio_api.services import capabilities
+    from test_mesh_extraction import asset
+
+    source, _ = asset(project_id)
+    monkeypatch.setattr(capabilities, "runtime", lambda: {"flatboi": "/historical/AppRun", "gpus": []})
+    response = client.post(
+        f"/v1/projects/{project_id}/plans", headers=headers, json=flatten_request(source, flatten=True)
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "FLATTEN_RUNTIME_UNAVAILABLE"
+
+
+def test_mesh_matrix_slim_never_changes_algorithm(client, headers, project_id, monkeypatch):
+    from studio_api.services import capabilities
+    from test_mesh_extraction import asset
+
+    source, _ = asset(project_id)
+    monkeypatch.setattr(capabilities, "runtime", lambda: {"flatboi": "/historical/AppRun"})
+    response = client.post(
+        f"/v1/projects/{project_id}/plans",
+        headers=headers,
+        json=flatten_request(source, flatten=True, solver="slim", scope="patches"),
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "FLATTEN_BACKEND_UNSUPPORTED"

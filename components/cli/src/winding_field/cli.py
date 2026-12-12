@@ -715,7 +715,7 @@ def main(argv=None):
         p.add_argument(
             "--flattening-method",
             choices=list(RUN_METHODS),
-            help="slim: Flatboi SLIM (default for new native runs on Linux x86_64), default: tangent projection/LSCM charts, original: global LSCM; independent of field resolution",
+            help="slim: resident FP64 CUDA SLIM (default for new native runs on Linux x86_64), default: tangent projection/LSCM charts, original: global LSCM; independent of field resolution",
         )
         p.add_argument(
             "--flattening-scope",
@@ -1340,10 +1340,10 @@ def main(argv=None):
         "experimental matrix and historical lanes by flag",
         description="Export flattened CT and TIFXYZ from a field, a mesh or a saved run. "
         "Default (Linux x86_64): every level goes through the scroll render-ct sheet route "
-        "(handles set aside, holes kept, wrap ends seamed, LSCM or unrolled seed, Flatboi SLIM, "
+        "(handles set aside, holes kept, wrap ends seamed, LSCM or unrolled seed, CUDA SLIM, "
         "stretch gate, chart fallback), one level-NNNN render-ct output per level. "
         "Experimental lanes, selected explicitly: --flattening-solver/--scope (matrix: "
-        "cut_component with its own seed; also the default where Flatboi cannot run) and "
+        "cut_component with its own seed; LSCM is the platform default outside Linux x86_64) and "
         "--flattening-method original|patches (historical recipes). Outputs remain diagnostic.",
     )
     inputs = p.add_mutually_exclusive_group()
@@ -1383,7 +1383,7 @@ def main(argv=None):
     p.add_argument("--output", required=True, help="sheet export directory")
     p.add_argument(
         "--flattening-config",
-        help="optional JSON: output_frame and render settings; explicit flags override; slim requires app_run",
+        help="optional JSON: output_frame and render settings; explicit flags override",
     )
     p.add_argument(
         "--flattening-method",
@@ -1396,7 +1396,7 @@ def main(argv=None):
         choices=list(SOLVERS),
         help="experimental matrix lane: lscm-slim (global LSCM seed, then Flatboi SLIM), "
         "lscm, or slim (Flatboi from a mean-value seed); without it and --scope the "
-        "render-ct sheet route runs (lscm matrix where Flatboi cannot run)",
+        "native CUDA sheet route runs on Linux x86_64. Matrix SLIM requires an explicit historical runtime",
     )
     p.add_argument(
         "--scope",
@@ -2144,7 +2144,7 @@ def main(argv=None):
                 # Default: every level through the scroll render-ct sheet route.
                 from .flattening.native_export import export_existing
             else:
-                # Experimental matrix lane (also the default where Flatboi cannot run).
+                # Experimental matrix lane (LSCM is the platform default outside Linux x86_64).
                 from .flattening.selection import DEFAULT_SCOPE, default_solver
 
                 args.flattening_solver = args.flattening_solver or default_solver()

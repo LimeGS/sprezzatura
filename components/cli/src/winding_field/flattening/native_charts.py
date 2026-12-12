@@ -26,7 +26,7 @@ def _solver():
     return igl
 
 
-def solver_identity(method="default"):
+def solver_identity(method="default", *, resolve_runtime=True):
     if method not in ("default", "slim"):
         raise ValueError("invalid native flattening method")
     if method == "slim":
@@ -55,9 +55,17 @@ def solver_identity(method="default"):
             batch_faces=SLIM_BATCH_FACES,
         )
         if recipe == "cuda-resident-fp64-v1":
+            result.update(solver="cuda-slim", backend="cuda-resident")
+            if not resolve_runtime:
+                return dict(result, runtime_receipt="CUDA-SLIM.json")
             from .slim_cuda import identity
 
-            result.update(identity())
+            try:
+                result.update(identity())
+            except (ImportError, OSError, RuntimeError) as error:
+                raise RuntimeError(
+                    f"CUDA SLIM requires a working CUDA 12 device and the cuda-slim extra: {error}"
+                ) from error
         else:
             result.update(launcher_sha256=LAUNCHER_SHA, binary_sha256=NATIVE_RECIPES[recipe])
     return result
@@ -172,9 +180,9 @@ def _project(vertices, faces):
 
 
 def _slim_batch(items, app_run, check=None, minimum=64):
-    """Flatboi SLIM for many seeded charts at once; invalid outputs are split and retried.
+    """Batched SLIM for many seeded charts at once; invalid outputs are split and retried.
 
-    ``items`` are ``(component, piece)`` pairs whose ``_pieces`` tuple has a valid seed UV. A chart whose Flatboi result fails
+    ``items`` are ``(component, piece)`` pairs whose ``_pieces`` tuple has a valid seed UV. A chart whose solver result fails
     the native gates is split in halves, reseeded and solved in a follow-up call; charts that
     cannot be split further are returned with an empty UV and the error, never the seed.
     """
@@ -206,7 +214,7 @@ def _slim_batch(items, app_run, check=None, minimum=64):
                 if uv is None:
                     raise ValueError(receipt["error"])
                 if not np.isfinite(uv).all():
-                    raise ValueError("Flatboi returned non-finite UVs")
+                    raise ValueError("SLIM returned non-finite UVs")
                 uv = uv - uv.min(0)
                 quality = dict(
                     _validate(v, f, uv),
@@ -298,13 +306,13 @@ def flatten_mesh(
     method="default",
     app_run=None,
     offline=False,
-    native_recipe="historical",
+    native_recipe=None,
 ):
     """Chart the source mesh in face-ID order.
 
     ``default`` seeds (tangent projection or LSCM) are committed per face batch. ``slim``
     accumulates seeded charts over face batches (up to ``SLIM_BATCH_FACES``) and optimizes
-    them with one Flatboi call before committing the whole group and its cursor.
+    them with one native SLIM call before committing the whole group and its cursor.
     """
     if type(chart_faces) is not int or not 1 <= chart_faces <= 8192:
         raise ValueError("chart_faces must be1..8192")

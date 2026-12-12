@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from benchmarks import paired
 
@@ -67,6 +68,18 @@ print(json.dumps(dict(status="PASS" if src.read_bytes()==dst.read_bytes() else "
         self.assertEqual(len((self.folder / "samples.csv").read_text().splitlines()), 5)
         with self.assertRaises(FileExistsError):
             paired.run(self.lock, self.folder)
+        with (
+            patch.object(paired, "__file__", str(self.lock)),
+            self.assertRaisesRegex(ValueError, "harness drift"),
+        ):
+            paired.report(self.folder)
+        host = self.folder / "host.json"
+        original = host.read_bytes()
+        host.chmod(0o644)
+        host.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "host drift"):
+            paired.report(self.folder)
+        host.write_bytes(original)
         records = self.folder / "samples.json"
         data = json.loads(records.read_text())
         data["samples"][0]["run"]["elapsed_ns"] += 1
@@ -117,7 +130,8 @@ print(json.dumps(dict(status="PASS" if src.read_bytes()==dst.read_bytes() else "
                     "pair": pair,
                     "role": role,
                     "status": "PASS",
-                    "run": {"elapsed_ns": elapsed},
+                    "run": {"elapsed_ns": elapsed - 1},
+                    "check": {"elapsed_ns": 1},
                     "artifacts": "case",
                 }
             )
@@ -129,7 +143,7 @@ print(json.dumps(dict(status="PASS" if src.read_bytes()==dst.read_bytes() else "
         self.assertFalse(stats["promoted"])
         for row in rows:
             if row["role"] == "candidate":
-                row["run"]["elapsed_ns"] = 15
+                row["run"]["elapsed_ns"] = 14
         regression = paired.summarize(self.spec, rows)
         self.assertFalse(regression["non_regression"])
         self.assertEqual(regression["metrics"]["reduction_pct"]["median"], -50)

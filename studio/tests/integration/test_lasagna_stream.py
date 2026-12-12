@@ -198,7 +198,7 @@ def test_streaming_plans_require_native_reader_and_bounded_cache(
         json={
             "recipe_id": "ct.run.lasagna.qual-v2.native",
             "input_revisions": {"source": revision, "lasagna_input": custom},
-            "parameters": {"cache_gib": budget},
+            "parameters": {"cache_gib": budget, "until": "field"},
         },
     )
     assert response.status_code == 201, response.text

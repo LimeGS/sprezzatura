@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sprezzatura"
+version = "0.0.1.dev0"
+description = "Private WFROWS1 CPU pilot. Requires sprezzatura-native on PATH."
+requires-python = ">=3.11,<3.13"
+dependencies = []
+classifiers = ["Private :: Do Not Upload"]
+
+[project.scripts]
+sprezzatura = "sprezzatura.cli:main"
+
+[tool.setuptools.package-data]
+sprezzatura = ["py.typed"]

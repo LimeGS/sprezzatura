@@ -137,3 +137,176 @@ def test_disconnected_chart_batch_matches_reference(cuda_runtime):
     assert receipt["energy_last"] == pytest.approx(reference["energy_last"], rel=1e-8)
     for cpu, gpu in zip(expected, actual):
         np.testing.assert_allclose(gpu, cpu, atol=1e-6, rtol=1e-7)
+
+
+def test_new_sheet_and_chart_settings_choose_cuda(monkeypatch):
+    from winding_field.flattening import flatboi, slim_cuda
+    from winding_field.native_pipeline import _settings
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setenv("WINDING_FLATBOI_APP_RUN", "/unused/cache")
+    monkeypatch.setattr(
+        slim_cuda, "identity", lambda: dict(backend="cuda-resident", recipe=slim_cuda.RECIPE)
+    )
+    for scope in ("sheet", "charts"):
+        settings = _settings(dict(flattening_method="slim", flattening_scope=scope))
+        parameterizer = settings["parameterizer"]
+        assert parameterizer["solver"] == "cuda-slim"
+        assert parameterizer["backend"] == "cuda-resident"
+        assert isinstance(flatboi.native_slim_app(None, parameterizer["recipe"]), Backend)
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "flatboi")
+    assert _settings(dict(flattening_method="slim"))["parameterizer"]["recipe"] == "historical"
+
+
+def test_cuda_runtime_failure_does_not_launch_a_reference(monkeypatch):
+    from winding_field.flattening import flatboi, slim_cuda
+    from winding_field.native_pipeline import _settings
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+
+    def unavailable():
+        raise ModuleNotFoundError("cupy")
+
+    monkeypatch.setattr(slim_cuda, "identity", unavailable)
+    monkeypatch.setattr(flatboi, "resolve_app_run", lambda *a, **kw: pytest.fail("CPU fallback"))
+    with pytest.raises(RuntimeError, match="cuda-slim"):
+        _settings(dict(flattening_method="slim"))
+
+
+def test_matrix_slim_needs_an_explicit_reference_backend(monkeypatch, tmp_path, capsys):
+    from winding_field.cli import main
+    from winding_field.flattening import patches
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setattr(patches, "check_flatboi", lambda *a, **kw: pytest.fail("CPU fallback"))
+    assert (
+        main(
+            [
+                "export-sheets",
+                "--mesh-bundle",
+                str(tmp_path / "unused"),
+                "--source",
+                "unused",
+                "--flattening-solver",
+                "slim",
+                "--scope",
+                "sheet",
+                "--output-frame-id",
+                "test",
+                "--output-origin-xyz-um",
+                "0",
+                "0",
+                "0",
+                "--output-voxel-um",
+                "1",
+                "--output",
+                str(tmp_path / "out"),
+            ]
+        )
+        == 1
+    )
+    assert "WINDING_SLIM_BACKEND=flatboi" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_cuda_smoke_propagates_solver_failure(monkeypatch):
+    from winding_field.flattening import flatboi
+
+    def failed(*args, **kwargs):
+        raise RuntimeError("cuDSS solve failed")
+
+    monkeypatch.setattr(flatboi, "solve_batch", failed)
+    with pytest.raises(RuntimeError, match="cuDSS solve failed"):
+        flatboi.smoke_test(Backend())
+
+
+def test_selected_backend_reaches_cuda_batch_without_appimage(monkeypatch):
+    from winding_field import native_patches
+    from winding_field.flattening import flatboi, slim_cuda
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setattr(native_patches, "admit_memory", lambda *a, **kw: None)
+    monkeypatch.setattr(flatboi, "resolve_app_run", lambda *a, **kw: pytest.fail("CPU fallback"))
+    calls = []
+
+    def solve(vertices, faces, seeds, **kw):
+        calls.append(kw)
+        return dict(
+            uv=seeds, energies=[4.0], iterations=1, converged=True, setup_s=0.0, iteration_s=[]
+        )
+
+    monkeypatch.setattr(slim_cuda, "solve", solve)
+    vertices = np.eye(3)
+    faces = np.array([[0, 1, 2]])
+    seed = vertices[:, :2].copy()
+    outputs, receipt = flatboi.solve_batch(
+        [(vertices, faces, seed)], flatboi.native_slim_app(None), iterations=2
+    )
+    assert calls[0]["iterations"] == 2
+    assert receipt["backend"] == "cuda-resident" and receipt["precision"] == "float64"
+    np.testing.assert_array_equal(outputs[0], seed)
+
+
+def test_field_only_run_with_native_slim_never_probes_cuda(monkeypatch, tmp_path):
+    from test_field_extension import _workflow_case
+    from winding_field import workflow
+    from winding_field.flattening import slim_cuda
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setattr(slim_cuda, "identity", lambda: pytest.fail("unexpected GPU probe"))
+    config = _workflow_case(tmp_path, "native", 1)
+    config.update(surface_output="native", flattening_method="slim", reserve_bytes=0)
+    result = workflow.run(config, until="field")
+    assert "field" in result["stages"]
+
+
+def test_mesh_only_can_resume_on_cuda_and_pins_runtime_before_flatten(monkeypatch, tmp_path):
+    from test_native_runtime import field_case
+    from winding_field import native_pipeline
+    from winding_field.flattening import slim_cuda
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setattr(slim_cuda, "identity", lambda: pytest.fail("unexpected GPU probe"))
+    run, config = field_case(tmp_path, levels=(0.5,))
+    config["flattening_method"] = "slim"
+    assert native_pipeline.work(run, config, until="mesh")["reason"] == "STAGE_LIMIT"
+    runtime = dict(backend="cuda-resident", recipe=slim_cuda.RECIPE, gpu="example GPU")
+    monkeypatch.setattr(slim_cuda, "identity", lambda: runtime.copy())
+    consumers = []
+
+    def consume(reader, store, volume, settings, pitch, until, **kwargs):
+        consumers.append(settings["parameterizer"])
+
+    monkeypatch.setattr(native_pipeline, "_geometry_and_render", consume)
+    assert native_pipeline.work(run, config, until="flatten")["until"] == "flatten"
+    assert consumers[0]["gpu"] == "example GPU"
+    runtime["gpu"] = "different GPU"
+    with pytest.raises(ValueError, match="CUDA SLIM runtime changed"):
+        native_pipeline.work(run, config, until="flatten")
+    assert len(consumers) == 1
+
+
+def test_cuda_device_loss_after_smoke_aborts_chart_work(monkeypatch):
+    from winding_field import native_patches
+    from winding_field.flattening import native_charts, slim_cuda
+
+    monkeypatch.setattr(native_patches, "admit_memory", lambda *a, **kw: None)
+
+    def lost_device(*args, **kwargs):
+        raise RuntimeError("device lost")
+
+    monkeypatch.setattr(slim_cuda, "solve", lost_device)
+    vertices = np.eye(3)
+    faces = np.array([[0, 1, 2]])
+    item = (vertices, faces, vertices[:, :2].copy(), np.arange(1), np.arange(3), {})
+    with pytest.raises(OSError, match="device lost"):
+        native_charts._slim_batch([(0, item)], Backend())
+
+
+def test_explicit_cuda_rejects_conflicting_historical_receipt(monkeypatch):
+    from winding_field.flattening import flatboi
+
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "cuda")
+    monkeypatch.setattr(flatboi, "resolve_app_run", lambda *a, **kw: pytest.fail("CPU fallback"))
+    with pytest.raises(ValueError, match="historical"):
+        flatboi.native_slim_app(None, "historical")

@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {"cache", "dev"}
@@ -48,7 +49,31 @@ def _dump_database(url: str, directory: Path) -> dict:
             source.close()
         return {"kind": "sqlite", "file": target.name, "sha256": _sha256(target), "bytes": target.stat().st_size}
 
-    if url.startswith("postgresql"):
+    if url.startswith(("postgresql://", "postgresql+psycopg://")):
+        # Compose uses a SQLAlchemy dialect. pg_dump expects a libpq URI.
+        url = "postgresql://" + url.split("://", 1)[1]
+        parsed = urlsplit(url)
+        if "#" in url or url.count("@") != int("@" in parsed.netloc):
+            raise SystemExit("percent-encode reserved characters in PostgreSQL credentials")
+        env = os.environ.copy()
+        env.pop("STUDIO_DATABASE_URL", None)
+        if parsed.password is not None:
+            env["PGPASSWORD"] = unquote(parsed.password, errors="strict")
+            user, _, hosts = parsed.netloc.rpartition("@")
+            url = parsed._replace(netloc=user.partition(":")[0] + "@" + hosts).geturl()
+        # Keep the raw encoding and order of other libpq options.
+        if parsed.query:
+            options = []
+            for option in parsed.query.split("&"):
+                key, equals, value = option.partition("=")
+                if unquote(key) == "sslpassword":
+                    raise SystemExit("sslpassword is unsupported for command-line backups")
+                if equals and unquote(key) == "password":
+                    env["PGPASSWORD"] = unquote(value, errors="strict")
+                else:
+                    options.append(option)
+            url = url.partition("?")[0] + ("?" + "&".join(options) if options else "")
+
         pg_dump = shutil.which("pg_dump")
         if pg_dump is None:
             raise SystemExit("pg_dump is required to back up a PostgreSQL Studio database")
@@ -56,11 +81,14 @@ def _dump_database(url: str, directory: Path) -> dict:
         with target.open("wb") as stream:
             result = subprocess.run(
                 [pg_dump, "--no-owner", "--no-privileges", "--format=plain", url],
+                env=env,
                 stdout=stream,
                 stderr=subprocess.PIPE,
             )
         if result.returncode != 0:
-            raise SystemExit(f"pg_dump failed: {result.stderr.decode(errors='replace')[:400]}")
+            raise SystemExit(f"pg_dump failed with exit code {result.returncode}")
+        if not target.stat().st_size:
+            raise SystemExit("pg_dump produced an empty dump")
         return {"kind": "postgresql", "file": target.name, "sha256": _sha256(target), "bytes": target.stat().st_size}
 
     raise SystemExit(f"unsupported database URL scheme: {url.split(':', 1)[0]}")

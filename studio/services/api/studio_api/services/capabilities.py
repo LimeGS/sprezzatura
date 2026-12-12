@@ -8,10 +8,13 @@ CLI runtime and runs no probe itself.
 from __future__ import annotations
 
 import os
+import re
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from studio_adapters.base import Capabilities, Issue
+from studio_adapters.field_rules import requires_cuda_slim
+from studio_adapters.registry import get_adapter
 
 from ..errors import ApiError
 from ..models import RuntimeProfile
@@ -27,9 +30,61 @@ def runtime() -> dict:
         return {}
 
 
-def flatboi_app_run() -> str | None:
-    """Flatboi launcher path inside the CLI image, as probed there; None when absent."""
-    return runtime().get("flatboi")
+def cuda_slim_sha256() -> str | None:
+    """The GPU solver's sources as reported after a successful solve in the science image."""
+    proof = runtime().get("cuda_slim")
+    if not isinstance(proof, dict) or (proof.get("backend"), proof.get("recipe"), proof.get("precision")) != (
+        "cuda-resident",
+        "cuda-resident-fp64-v1",
+        "float64",
+    ):
+        return None
+    sha = proof.get("source_sha256")
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) else None
+
+
+def flattening_runtime(operation_id: str, parameters: dict) -> tuple[Issue | None, str | None]:
+    if operation_id == "wf.prepared_mesh" and parameters.get("then_flatten") and parameters.get("flatten_cli_config"):
+        try:
+            parameters = science.call("probe.flatten_settings", path=parameters["flatten_cli_config"])
+            choices = get_adapter("wf.export_sheets").contract["parameters"]
+            if not isinstance(parameters, dict) or any(
+                key not in {"flattening_method", "flattening_solver", "scope", "stages"}
+                or value not in choices[key]["choices"]
+                for key, value in parameters.items()
+            ):
+                raise ValueError("Invalid flattening settings")
+        except (ApiError, OSError, ValueError):
+            return Issue("FLATTEN_CONFIG_UNAVAILABLE", "Cannot inspect the chained export settings."), None
+        operation_id = "wf.export_sheets"
+    if (
+        operation_id in {"wf.constant_sheet_flatten", "wf.surface_atlas", "wf.surface_probe"}
+        or operation_id == "wf.surface_export"
+        and parameters.get("app_run")
+        or operation_id == "wf.export_sheets"
+        and parameters.get("stages") != "ct"
+        and (
+            parameters.get("flattening_solver") in {"slim", "lscm-slim"}
+            or (parameters.get("scope") or parameters.get("stages") == "uv")
+            and not parameters.get("flattening_solver")
+            or parameters.get("flattening_method") == "patches"
+        )
+    ):
+        return Issue(
+            "FLATTEN_BACKEND_UNSUPPORTED",
+            "This historical flattening route requires Flatboi. Choose the native CUDA SLIM sheet route or explicit LSCM.",
+        ), None
+    if requires_cuda_slim(operation_id, parameters):
+        if key := cuda_slim_sha256():
+            return None, key
+        return Issue(
+            "FLATTEN_RUNTIME_UNAVAILABLE", "Native SLIM requires a working CUDA FP64 and cuDSS solver in the CLI image."
+        ), None
+    return None, None
+
+
+def flattening_runtime_issue(operation_id: str, parameters: dict) -> Issue | None:
+    return flattening_runtime(operation_id, parameters)[0]
 
 
 def _torch_state(value: dict | None = None) -> tuple[str, bool, bool] | None:
@@ -45,6 +100,12 @@ def _lasagna_runtime_error(lasagna_python: str | None) -> str | None:
 
 
 def run_runtime_issue(operation_id: str, parameters: dict, capabilities: Capabilities) -> Issue | None:
+    if issue := flattening_runtime_issue(operation_id, parameters):
+        return issue
+    return lasagna_runtime_issue(operation_id, parameters)
+
+
+def lasagna_runtime_issue(operation_id: str, parameters: dict) -> Issue | None:
     if operation_id != "wf.run" or parameters.get("lasagna_input"):
         return None
     if not parameters.get("fibres") and parameters.get("prediction", "classical") == "classical":

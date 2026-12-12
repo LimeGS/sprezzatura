@@ -23,7 +23,7 @@ import torch
 from vc_reader import _reader  # noqa: F401
 from vc_reader.reader import ObjectStore, decode_chunk
 from winding_field.lasagna import runtime_identity
-from winding_field.flattening.patches import check_flatboi
+from winding_field.flattening import slim_cuda
 
 assert torch.__version__ == "2.10.0+" + args.variant, "unexpected CLI Torch build"
 assert torch.version.cuda == ("12.8" if args.variant == "cu128" else None)
@@ -96,7 +96,32 @@ for dist in metadata.distributions():
     direct = json.loads(dist.read_text("direct_url.json") or "{}")
     assert not direct.get("dir_info", {}).get("editable"), dist.metadata["Name"] + " is editable"
 
-native = check_flatboi("/opt/vc3d/AppRun", "historical")
+native = {"recipe": slim_cuda.RECIPE, "installed": args.variant == "cu128", "executed": False}
+for package, version in {
+    "cupy-cuda12x": "13.6.0",
+    "nvidia-cudss-cu12": "1.0.0.35",
+    "nvidia-cuda-nvcc-cu12": "12.8.93",
+}.items():
+    if args.variant == "cu128":
+        assert metadata.version(package) == version, f"wrong {package} in CUDA profile"
+    else:
+        try:
+            metadata.distribution(package)
+        except metadata.PackageNotFoundError:
+            continue
+        raise AssertionError(f"{package} in CPU profile")
+
+if args.gpu:
+    from winding_field.flattening.flatboi import native_slim_recipe
+
+    assert args.variant == "cu128" and native_slim_recipe() == slim_cuda.RECIPE
+    vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.1], [1.0, 1.0, 0.0]])
+    faces = np.array([[0, 1, 2], [1, 3, 2]])
+    result = slim_cuda.solve(vertices, faces, vertices[:, :2] * [1.3, 0.7], iterations=10)
+    energies = result["energies"]
+    assert result["iterations"] >= 1 and np.isfinite(energies).all() and energies[-1] < energies[0]
+    native.update(slim_cuda.identity(), executed=True, iterations=result["iterations"])
+
 lasagna = runtime_identity()
 assert lasagna["python"] == "3.14.0", "unexpected Lasagna Python"
 probe = """

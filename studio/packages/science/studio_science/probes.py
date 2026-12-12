@@ -100,10 +100,37 @@ def _vc_reader_ready(python: str | None) -> bool:
         return False
 
 
-def _flatboi() -> str | None:
-    """The pinned Flatboi launcher bundled in this image (SLIM flattening), if present."""
-    app_run = os.environ.get("STUDIO_FLATBOI_APP_RUN") or "/opt/vc3d/AppRun"
-    return app_run if os.path.isfile(app_run) and os.access(app_run, os.X_OK) else None
+CUDA_SLIM_PROBE = """
+import json
+import os
+import numpy as np
+from winding_field.flattening import slim_cuda
+from winding_field.flattening.flatboi import native_slim_recipe
+
+# Check the CLI build itself. Older images accepted the selector only as an override.
+os.environ.pop("WINDING_SLIM_BACKEND", None)
+if native_slim_recipe() != slim_cuda.RECIPE:
+    raise SystemExit(1)
+identity = slim_cuda.identity()
+vertices = np.array([[0., 0., 0.], [1., 0., .1], [0., 1., .2], [1., 1., 0.]])
+faces = np.array([[0, 1, 2], [1, 3, 2]])
+solved = slim_cuda.solve(vertices, faces, vertices[:, :2].copy(), iterations=2)
+if not np.isfinite(solved['uv']).all() or not np.isfinite(solved['energies']).all():
+    raise SystemExit(1)
+print(json.dumps(identity))
+"""
+
+
+def _cuda_slim(python: str | None) -> dict | None:
+    """A cached, real tiny solve in the CLI environment exercises kernels and cuDSS."""
+    if not python:
+        return None
+    try:
+        result = subprocess.run([python, "-I", "-c", CUDA_SLIM_PROBE], capture_output=True, text=True, timeout=60)
+        value = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def runtime(refresh: bool = False) -> dict:
@@ -123,10 +150,27 @@ def runtime(refresh: bool = False) -> dict:
         "system": platform.system(),
         "machine": platform.machine(),
         "image": os.environ.get("STUDIO_CLI_IMAGE") or None,
-        "flatboi": _flatboi(),
+        "cuda_slim": _cuda_slim(python),
     }
     _CACHE[(python, console)] = (now, value)
     return value
+
+
+def flatten_settings(path: str) -> dict:
+    """Resolve route flags with the same JSON/YAML reader as the chained CLI export."""
+    python, _ = cli_paths()
+    if not python:
+        raise ValueError("No CLI interpreter to read flattening settings")
+    script = """
+import json, sys
+from winding_field.cli_settings import read_settings
+settings = read_settings(sys.argv[1])
+print(json.dumps({k: settings[k] for k in ("flattening_method", "flattening_solver", "scope", "stages") if k in settings}))
+"""
+    result = subprocess.run([python, "-I", "-c", script, path], capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise ValueError("The CLI could not read the chained export settings")
+    return json.loads(result.stdout)
 
 
 LASAGNA_SCRIPT = """

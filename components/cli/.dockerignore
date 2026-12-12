@@ -14,6 +14,7 @@
 !docker/**
 !tools/
 !tools/install-runtime.sh
+!tools/verify-core.py
 !tools/ubuntu-packages.txt
 **/__pycache__
 **/*.pyc

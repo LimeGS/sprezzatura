@@ -3,7 +3,7 @@
 from pathlib import Path
 import time
 import numpy as np
-from ._cudss import Factor, library
+from ._cudss import Factor, NumericalError, library
 
 _MODULE = None
 
@@ -213,13 +213,13 @@ def solve(
         output = cp.asnumpy(uv).reshape(n, 2)
         iteration_seconds = time.perf_counter() - loop_start
         if not np.isfinite(output).all():
-            raise RuntimeError("CUDA SLIM returned nonfinite UV coordinates")
+            raise NumericalError("CUDA SLIM returned nonfinite UV coordinates")
         output -= output.min(axis=0)
         final_triangles = output[faces]
         edges = final_triangles[:, 1:] - final_triangles[:, :1]
         final_det = edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0]
         if np.any(final_det <= 0):
-            raise RuntimeError("CUDA SLIM returned an inverted or collapsed triangle")
+            raise NumericalError("CUDA SLIM returned an inverted or collapsed triangle")
         durations = {}
         if profile:
             for i, name in enumerate(("local_and_assembly", "factor_and_solve", "line_search")):

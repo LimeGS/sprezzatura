@@ -102,3 +102,18 @@ def test_approvals_are_explicit_and_reasoned():
 def test_every_step_is_documented_in_the_skill(name):
     skill = (ROOT / ".claude/skills/verify/SKILL.md").read_text()
     assert f"`{name}`" in skill
+
+
+def test_flag_approvals_apply_only_to_observed_removals(monkeypatch, tmp_path):
+    inventories = iter([["kept", "removed", "unapproved"], ["kept", "added"]])
+    monkeypatch.setattr(verify, "run_probe", lambda *args: (next(inventories), None))
+    step = verify.Step("flags")
+    verify.step_flags(
+        step,
+        dict(
+            base_tree=tmp_path, work=tmp_path, approved={"flags": {"removed": "x", "absent": "y"}}
+        ),
+    )
+    assert step.evidence["approved_removals"] == ["removed"]
+    assert step.evidence["removed"] == ["unapproved"]
+    assert step.status == "FAIL"

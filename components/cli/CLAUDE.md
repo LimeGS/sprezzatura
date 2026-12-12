@@ -19,7 +19,7 @@
 - `src/winding_field/surface_render.py` is hash-pinned: never edit or format it.
 - `src/winding_field/_vendor` is vendored: do not format it.
 - Flattening lives in `src/winding_field/flattening/` (see docs/FLATTENING.md, Code
-  layout). LSCM only through `flattening/lscm.py`; SLIM only through Flatboi.
+  layout). LSCM only through `flattening/lscm.py`; Use resident CUDA SLIM through the existing native batch dispatcher. Keep historical Flatboi recipes explicit.
 - Do not merge pull requests unless the user asks explicitly.
 - After a history rewrite on GitHub, re-clone or reset to `origin/main`; never push from
   an old clone.

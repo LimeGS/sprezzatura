@@ -99,7 +99,32 @@ class TestOracle(unittest.TestCase):
             digest = o.sha(payload)
             (root / "CURRENT").write_text(digest)
             (root / digest).write_bytes(payload)
-            self.assertEqual(o.decoded(root, "test", 1)[1], [1.0])
+            self.assertEqual(
+                o.decoded(root, "test", 1, iterations=0, budget=1, anchors=((0, 1.0),))[
+                    1
+                ],
+                [1.0],
+            )
             (root / digest).write_bytes(payload[:-1])
             with self.assertRaisesRegex(ValueError, "corrupt"):
-                o.decoded(root, "test", 1)
+                o.decoded(root, "test", 1, iterations=0, budget=1, anchors=((0, 1.0),))
+
+    def test_rehashed_bad_cursor_or_anchor(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for cursor, r, p in [
+                ("", 0, 0),
+                ("0", 0, 0),
+                ("01", 0, 0),
+                ("1 2", 0, 0),
+                ("1", 1, 0),
+                ("1", 0, 1),
+            ]:
+                payload = f"WFPCG1 test {cursor}\n1\n{r}\n{p}\n".encode()
+                digest = o.sha(payload)
+                (root / "CURRENT").write_text(digest)
+                (root / digest).write_bytes(payload)
+                with self.assertRaises(ValueError):
+                    o.decoded(
+                        root, "test", 1, iterations=1, budget=1, anchors=((0, 1.0),)
+                    )

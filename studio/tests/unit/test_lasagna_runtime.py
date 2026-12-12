@@ -14,9 +14,9 @@ from studio_science import probes
     [
         ("wf.demo", {"prediction": "qual-v2"}),
         ("wf.prepared_surfaces", {}),
-        ("wf.run", {"prediction": "classical"}),
-        ("wf.run", {"prediction": "qual-v2", "lasagna_input": "/managed/manifest.json"}),
-        ("wf.resume", {"prediction": "qual-v2"}),
+        ("wf.run", {"prediction": "classical", "until": "field"}),
+        ("wf.run", {"prediction": "qual-v2", "until": "field", "lasagna_input": "/managed/manifest.json"}),
+        ("wf.resume", {"prediction": "qual-v2", "surface_output": "atlas"}),
     ],
 )
 def test_operations_not_requiring_new_lasagna_inference_skip_probe(monkeypatch, operation, parameters):

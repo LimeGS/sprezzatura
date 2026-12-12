@@ -1,6 +1,6 @@
-"""Flatboi (VC3D) SLIM: pinned runtime provisioning and batched multi-chart solves.
+"""Batched SLIM dispatch and provisioning for the historical CPU reference.
 
-SLIM in every pipeline is Flatboi's symmetric-Dirichlet optimizer. The runtime is the
+The native chart and sheet solvers use resident FP64 CUDA by default. The CPU reference uses the
 hash-pinned VC3D AppImage recorded in ``provenance/flatboi.json`` (recipe ``historical``):
 the AppImage bundles its own libraries and loader, so it runs on any Linux x86_64 host.
 A bare binary without those libraries (the vendored ``installed-2f89bfc9`` copy) is only
@@ -49,7 +49,7 @@ def supported_platform():
 def require_supported_platform():
     if not supported_platform():
         raise ValueError(
-            "SLIM flattening uses Flatboi, which is available only on Linux x86_64; "
+            "native SLIM requires Linux x86_64; "
             "use --flattening-method default (LSCM) on this platform"
         )
 
@@ -59,25 +59,47 @@ def cache_root():
     return Path(configured or "~/.cache/winding-field/flatboi").expanduser()
 
 
-def native_slim_recipe():
-    backend = os.environ.get("WINDING_SLIM_BACKEND", "flatboi")
+def selected_backend():
+    backend = os.environ.get("WINDING_SLIM_BACKEND", "cuda")
     if backend not in {"flatboi", "cuda"}:
         raise ValueError("WINDING_SLIM_BACKEND must be flatboi or cuda")
-    if backend == "cuda":
+    return backend
+
+
+def require_historical_backend(route, *, app_run=None, recipe=None):
+    """An explicit historical launcher or recipe is valid unless CUDA was requested."""
+    if selected_backend() == "flatboi":
+        return
+    if "WINDING_SLIM_BACKEND" not in os.environ and (app_run or recipe):
+        return
+    raise ValueError(
+        f"{route} uses the historical Flatboi checkpoint runtime. "
+        "Use the native sheet or chart route for CUDA SLIM, or set "
+        "WINDING_SLIM_BACKEND=flatboi for historical reproduction."
+    )
+
+
+def native_slim_recipe():
+    if selected_backend() == "cuda":
         from .slim_cuda import RECIPE
 
         return RECIPE
     return "historical-preview64" if os.environ.get("WINDING_FLATBOI_PREVIEW64") else "historical"
 
 
-def native_slim_app(app_run, recipe, *, offline=False):
+def native_slim_app(app_run, recipe=None, *, offline=False):
     """Resolve the install corresponding to the recipe recorded in the native export."""
     from .patches import check_flatboi
 
+    if recipe is None:
+        recipe = native_slim_recipe()
     if recipe == "cuda-resident-fp64-v1":
+        if app_run is not None:
+            raise ValueError("CUDA SLIM does not accept a Flatboi AppRun")
         from .slim_cuda import Backend
 
         return Backend()
+    require_historical_backend("Native SLIM", app_run=app_run, recipe=recipe)
     if recipe == "historical-preview64":
         app_run = app_run or os.environ.get("WINDING_FLATBOI_PREVIEW64")
         if not app_run:
@@ -169,7 +191,7 @@ def _write_obj(path, vertices, uv, faces):
 def solve_batch(
     charts, app_run, *, iterations=200, tolerance=1e-6, check=None, threads=1, timeout=1800.0
 ):
-    """Run one Flatboi SLIM solve over many disconnected charts.
+    """Run one SLIM solve over many disconnected charts on the selected backend.
 
     ``charts`` is a sequence of ``(vertices, faces, seed_uv)`` with local indices. Each chart
     keeps its own seed; Flatboi's energy is separable across components. Returns per-chart
@@ -201,19 +223,25 @@ def solve_batch(
     from .slim_cuda import Backend
 
     if isinstance(app_run, Backend):
-        from .slim_cuda import solve
+        from .slim_cuda import NumericalError, solve
         from ..native_patches import admit_memory
 
         admit_memory(1536 * len(faces) + 128 * len(vertices), phase="CUDA SLIM host topology")
-        solved = solve(
-            vertices,
-            faces,
-            seeds,
-            iterations=iterations,
-            tolerance=tolerance,
-            check=check,
-            timeout=timeout,
-        )
+        try:
+            solved = solve(
+                vertices,
+                faces,
+                seeds,
+                iterations=iterations,
+                tolerance=tolerance,
+                check=check,
+                timeout=timeout,
+            )
+        except NumericalError:
+            raise  # A different seed or a smaller chart may succeed.
+        except RuntimeError as error:
+            # Retrying a device or driver failure as bad geometry could publish an empty map.
+            raise OSError(f"CUDA SLIM runtime failed: {error}") from error
         uv, energies = solved["uv"], solved["energies"]
         receipt = dict(
             steps=solved["iterations"],
@@ -301,13 +329,17 @@ def solve_batch(
 
 
 def smoke_test(app_run):
-    """Solve one tiny chart so a Flatboi that cannot start fails before any real work."""
+    """Solve one tiny chart to validate the selected runtime before processing geometry."""
     vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.1], [1.0, 1.0, 0.0]])
     faces = np.array([[0, 1, 2], [1, 3, 2]])
     try:
         solve_batch([(vertices, faces, vertices[:, :2].copy())], app_run, iterations=2)
     except RuntimeError:
-        pass  # a numerical outcome on this toy chart says nothing about the runtime
+        from .slim_cuda import Backend
+
+        if isinstance(app_run, Backend):
+            raise
+        # Historical CPU recipes can reject the toy mesh after launching successfully.
     return app_run
 
 

@@ -1175,7 +1175,12 @@ def read_level(reader, level, *, memory_gib, workspace=None):
 
 
 def export_mesh(mesh_path, out, volume, request, *, export_tifxyz=False, stop=lambda: False):
+    from .flatboi import require_historical_backend
+
     cfg = settings(request)
+    require_historical_backend(
+        "Patch SLIM", app_run=request.get("app_run"), recipe=request.get("native_recipe")
+    )
     native = check_flatboi(cfg.get("app_run"), cfg["native_recipe"])
     frame = cfg["output_frame"]
     out = Path(out)
@@ -1598,7 +1603,13 @@ def export_existing(args):
         raise ValueError(
             "patch export does not resume; use a fresh output (source meshes remain immutable)"
         )
-    cfg = settings(flattening_request(args))
+    from .flatboi import require_historical_backend
+
+    request = flattening_request(args)
+    cfg = settings(request)
+    require_historical_backend(
+        "Patch SLIM", app_run=request.get("app_run"), recipe=request.get("native_recipe")
+    )
     check_flatboi(cfg.get("app_run"), cfg["native_recipe"])
     # Validate the wrapper before creating CT caches or output.
     with open_mesh(args.mesh_bundle):

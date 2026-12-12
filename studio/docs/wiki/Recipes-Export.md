@@ -25,7 +25,7 @@ How to read the tables: see [[Recipes]].
 - Required: `flattening_config`, `output`, `source`
 - Recipe presets: `flattening_solver=lscm`, `level=0`, `scope=patches`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires `['ct']`, requires_app_run `False`, runtime_profile `cpu`
+- Runtime: historical_flatboi_only `False`, requires `['ct']`, runtime_profile `cpu`
 
 Start it:
 
@@ -103,7 +103,7 @@ Start it:
 - Required: `flattening_config`, `output`, `source`
 - Recipe presets: `flattening_solver=lscm`, `level=0`, `scope=sheet`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires `[]`, requires_app_run `False`, runtime_profile `cpu`
+- Runtime: historical_flatboi_only `False`, requires `[]`, runtime_profile `cpu`
 
 Start it:
 
@@ -176,12 +176,12 @@ Start it:
 
 - Recipe id: `export.sheets.native`
 - CLI command: `wf export-sheets` (operation `wf.export_sheets`)
-- What it does: The CLI's default: every level through scroll render-ct (handles set aside, holes kept, wrap ends seamed, LSCM or unrolled seed, Flatboi SLIM, stretch gate, chart fallback).
+- What it does: The CLI's default: every level through scroll render-ct (handles set aside, holes kept, wrap ends seamed, LSCM or unrolled seed, native FP64 CUDA SLIM, stretch gate, chart fallback).
 - Result: native-sheet
 - Required: `output`, `source`
 - Recipe presets: `level=0`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires_app_run `True`, runtime_profile `cpu`
+- Runtime: requires `['cuda-resident-fp64-v1', 'cuDSS']`, runtime_profile `cuda`
 
 Start it:
 
@@ -414,7 +414,7 @@ Start it:
 - Result: native-sheet
 - Required: `levels`, `output`, `run`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires_app_run `True`, runtime_profile `cpu`
+- Runtime: requires `['cuda-resident-fp64-v1', 'cuDSS']`, runtime_profile `cuda`
 - Note: run: a completed wf.run of this project (run:<id>); levels are raw field isovalues.
 
 Start it:
@@ -493,7 +493,7 @@ Start it:
 - Required: `flattening_config`, `output`, `source`
 - Recipe presets: `flattening_solver=slim`, `level=0`, `scope=patches`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires `['ct']`, requires_app_run `True`, runtime_profile `cpu`
+- Runtime: historical_flatboi_only `True`, requires `['ct']`, runtime_profile `cpu`
 
 Start it:
 
@@ -571,7 +571,7 @@ Start it:
 - Required: `flattening_config`, `output`, `source`
 - Recipe presets: `flattening_solver=slim`, `level=0`, `scope=sheet`
 - `run` can be an earlier run: a completed `wf.run` run, `input_revisions: {"run": "run:<id>"}` (it must have finished its field: `FIELD.json`)
-- Runtime: requires `[]`, requires_app_run `True`, runtime_profile `cpu`
+- Runtime: historical_flatboi_only `True`, requires `[]`, runtime_profile `cpu`
 
 Start it:
 

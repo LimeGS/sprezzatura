@@ -6,10 +6,11 @@ import pytest
 
 
 @pytest.fixture
-def flatboi_app():
+def flatboi_app(monkeypatch):
     """Real pinned Flatboi runtime; CI sets WINDING_REQUIRE_FLATBOI=1 so absence fails."""
     from winding_field.flattening import flatboi
 
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "flatboi")
     required = os.environ.get("WINDING_REQUIRE_FLATBOI") == "1"
     if not flatboi.supported_platform():
         if required:

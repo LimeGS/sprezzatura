@@ -200,8 +200,7 @@ export function MeshFlattenerScreen() {
                     value={solver}
                     onChange={(event) => setSolver(event.target.value)}
                   >
-                    <option value="native">Default sheet route · SLIM (render-ct)</option>
-                    <option value="slim">Experimental · SLIM matrix</option>
+                    <option value="native">Native sheet · CUDA SLIM (FP64)</option>
                     <option value="lscm">Experimental · LSCM matrix</option>
                   </Select>
                 </Field>
@@ -218,9 +217,8 @@ export function MeshFlattenerScreen() {
                 </Field>
               </div>
               <p className="text-xs text-muted-foreground">
-                The default sheet route is the CLI default (the same route as render-ct): one SLIM map per connected
-                piece, TIFXYZ in the CT voxel frame. The matrix lanes are experimental; Studio builds their config from
-                the mesh publication frame. SLIM needs the pinned Flatboi runtime; LSCM runs internally.
+                CUDA SLIM produces one UV map per connected piece and exports TIFXYZ in the CT voxel frame. The
+                experimental LSCM solver uses the mesh publication frame and runs on CPU.
               </p>
             </div>
           </Panel>

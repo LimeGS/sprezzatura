@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["phase","case","reference","candidate","inputs","platform","requested_backend","effective_backend","verifier","command","output","duration_seconds","criterion","metrics","artifacts","status"],
+  "properties": {
+    "phase": {"type":"string","pattern":"^P(0[0-9]|1[0-2])$"},
+    "case": {"type":"string","minLength":1},
+    "reference": {"type":"string","minLength":1},
+    "candidate": {"type":"string","pattern":"^[a-f0-9]{40}$"},
+    "inputs": {"type":"object","minProperties":1,"additionalProperties":{"$ref":"#/$defs/sha"}},
+    "platform":{"type":"object","required":["machine","platform","python"]},
+    "requested_backend":{"type":"string"},
+    "effective_backend":{"type":["string","null"]},
+    "verifier":{"$ref":"#/$defs/sha"},
+    "command":{"type":"array","minItems":1,"items":{"type":"string"}},
+    "output":{"type":"string"},
+    "duration_seconds":{"type":["number","null"],"minimum":0},
+    "criterion":{"type":"string","minLength":1},
+    "metrics":{"type":"object"},
+    "artifacts":{"type":"object","additionalProperties":{"$ref":"#/$defs/sha"}},
+    "status":{"enum":["PASS","FAIL","BLOCKED","INCONCLUSIVE","NOT_RUN"]}
+  },
+  "$defs":{"sha":{"type":"string","pattern":"^[a-f0-9]{64}$"}}
+}

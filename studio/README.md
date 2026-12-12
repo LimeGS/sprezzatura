@@ -43,8 +43,10 @@ never paste tokens into commands or URLs.
 **1. Build:**
 
 ```bash
-git clone https://github.com/LimeGS/winding-field-studio.git
-cd winding-field-studio
+# From the integrated repository root, build the local candidate.
+(cd components/cli && docker buildx bake --load cuda)
+cd studio
+export WINDING_FIELD_CLI_IMAGE=winding-field:cuda
 docker compose build
 ```
 
@@ -58,6 +60,7 @@ sudo install -d -o 10001 -g 10001 /srv/winding-field-studio/data
   set -o noclobber
   docker compose run --rm --no-deps -T --entrypoint python api -c \
     'import secrets; print("\n".join(k+"="+secrets.token_hex(32) for k in ("POSTGRES_PASSWORD","STUDIO_WORKER_TOKEN","STUDIO_PREVIEW_TOKEN")))' > .env
+  echo "WINDING_FIELD_CLI_IMAGE=$WINDING_FIELD_CLI_IMAGE" >> .env
   echo "DOCKER_GID=$(getent group docker | cut -d: -f3)" >> .env
 )
 ```
@@ -88,14 +91,15 @@ Runs the API, scheduler and worker as host processes; science still runs only in
 containers, so Docker is required. Have Node.js 22 and npm available, then:
 
 ```bash
-git clone https://github.com/LimeGS/winding-field-studio.git && bash winding-field-studio/tools/install.sh
+cd studio && bash tools/install.sh
 ```
 
-Set the two images in `winding-field-studio/.studio-runtime.sh` (the pinned CLI
+Set the two images in `.studio-runtime.sh` (the pinned CLI
 image, and the Studio image from `docker compose build` or `deploy/Dockerfile`):
 
 ```bash
-export WINDING_FIELD_CLI_IMAGE="$(bash tools/cli_image.sh)"   # published digest, or a local build
+(cd ../components/cli && docker buildx bake --load cuda)
+export WINDING_FIELD_CLI_IMAGE=winding-field:cuda   # local candidate
 export STUDIO_SCIENCE_IMAGE=winding-field-studio-backend:local
 ```
 
@@ -265,9 +269,9 @@ never regenerated during installation.
 ## Versions
 
 winding-field, winding-field-cli and Studio are released together under one version
-number. Studio pins the CLI image by digest together with its frozen parser contract
-(`deploy/cli-image.env`, `cli-contract.snapshot.json`), and the CLI pins the core
-revision it was built with. A new CLI version reaches Studio only through a reviewed
+number in the historical release. Studio retains that parser contract in
+`cli-contract.snapshot.json` and its oracle image in `deploy/cli-image.env`.
+This candidate requires an explicit CLI image, with a qualified registry digest in production. A new CLI version reaches Studio only through a reviewed
 re-freeze of the contract ([contract workflow](docs/RUNBOOK.md#contract-drift)).
 
 ## Related projects

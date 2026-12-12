@@ -6,12 +6,13 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import tomllib
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
+IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
 MAP = ROOT / "docs/migration/files.csv"
 
 
@@ -41,10 +42,10 @@ def rows(records):
         yield name, mode, kind, oid, int(size)
 
 
-def inspect(base, materialized, ref, source):
+def inspect(base, materialized, ref, count):
     raw = git(base, "ls-tree", "-r", "-l", "-z", ref)
     entries = list(rows(raw))
-    check(len(entries) == source["files"], f"count {ref}")
+    check(len(entries) == count, f"count {ref}")
     if materialized:
         for name, mode, _, oid, size in entries:
             path = materialized / name
@@ -68,7 +69,21 @@ def inventory(external=None):
     table = io.StringIO(newline="")
     out = csv.writer(table, lineterminator="\n")
     out.writerow(
-        "repository commit path mode type oid bytes owner destination action rationale test status".split()
+        [
+            "repository",
+            "commit",
+            "path",
+            "mode",
+            "type",
+            "oid",
+            "bytes",
+            "owner",
+            "destination",
+            "action",
+            "rationale",
+            "test",
+            "status",
+        ]
     )
     counts = {}
     for key, src in LOCK["sources"].items():
@@ -91,16 +106,41 @@ def inventory(external=None):
             disk = base if prefix else None
         elif prefix:
             base = ROOT
-            ref = "HEAD:" + prefix
+            ref = IMPORT["snapshot"] + ":" + prefix
+            active = "HEAD:" + prefix
+            check(
+                git(base, "rev-parse", active).decode().strip()
+                == IMPORT["active_trees"][key],
+                f"active tree drift {key}",
+            )
+            inspect(base, ROOT / prefix, active, IMPORT["active_file_counts"][key])
+            actual_delta = (
+                git(
+                    base,
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    IMPORT["snapshot"],
+                    "HEAD",
+                    "--",
+                    prefix,
+                )
+                .decode()
+                .split("\0")[:-1]
+            )
+            check(
+                actual_delta == IMPORT["adaptations"].get(key, []),
+                f"unreviewed delta {key}",
+            )
             tree = git(base, "rev-parse", "--verify", ref).decode().strip()
-            disk = ROOT / prefix
+            disk = None
             check(
                 not git(ROOT, "status", "--porcelain", "--", prefix), f"dirty {prefix}"
             )
         else:
             continue
         check(tree == src["tree"], f"tree {key}")
-        entries = inspect(base, disk, ref, src)
+        entries = inspect(base, disk, ref, src["files"])
         counts[key] = len(entries)
         version = tomllib.loads(
             git(
@@ -162,12 +202,12 @@ def main():
     check(MAP.read_bytes() == content.encode(), "migration map mismatch")
     print(
         json.dumps(
-            dict(
-                status="PASS",
-                scope="origins" if args.sources else "snapshot",
-                files=counts,
-                sha256=hashlib.sha256(content.encode()).hexdigest(),
-            )
+            {
+                "status": "PASS",
+                "scope": "origins" if args.sources else "snapshot",
+                "files": counts,
+                "sha256": hashlib.sha256(content.encode()).hexdigest(),
+            }
         )
     )
 

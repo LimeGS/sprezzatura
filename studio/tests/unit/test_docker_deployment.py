@@ -13,16 +13,6 @@ def _cli_release():
     return {k: v.strip("'") for k, v in (line.split("=", 1) for line in lines if line and not line.startswith("#"))}
 
 
-def _published_cli():
-    """Defaults name the published release: by digest once pinned, else by its CUDA tag."""
-    release = _cli_release()
-    if release["CLI_DIGEST"]:
-        assert re.fullmatch(r"sha256:[0-9a-f]{64}", release["CLI_DIGEST"])
-        return f"{release['CLI_REPOSITORY']}@{release['CLI_DIGEST']}"
-    assert re.fullmatch(r"\d+\.\d+\.\d+", release["CLI_TAG"])
-    return f"{release['CLI_REPOSITORY']}:{release['CLI_TAG']}"
-
-
 def test_cli_release_builds_from_an_immutable_commit():
     release = _cli_release()
     # ghcr.io tags: <version> is the CUDA build, <version>-cpu the CPU one.
@@ -38,7 +28,8 @@ def test_cli_release_builds_from_an_immutable_commit():
 
 def test_backend_inherits_pinned_cli_and_isolates_studio():
     dockerfile = (ROOT / "deploy/Dockerfile").read_text()
-    assert f"ARG CLI_IMAGE={_published_cli()}" in dockerfile
+    assert "ARG CLI_IMAGE\n" in dockerfile
+    assert "native_slim_recipe() == slim_cuda.RECIPE" in dockerfile
     assert "FROM ${CLI_IMAGE}" in dockerfile
     assert "uv venv --python /opt/winding-field/bin/python /opt/studio" in dockerfile
     assert "uv pip install --python /opt/studio/bin/python" in dockerfile
@@ -60,7 +51,10 @@ def test_compose_runs_cli_jobs_and_science_only_in_containers():
     assert "WINDING_FIELD_CLI_BIN" not in compose and "WINDING_FIELD_CLI_PYTHON" not in compose
     assert "STUDIO_WORKER_ALLOWED_EXECUTABLES" not in compose
     worker = services["worker"]
-    assert _published_cli() in worker["environment"]["STUDIO_WORKER_CONTAINER_IMAGE"]
+    required_image = worker["environment"]["STUDIO_WORKER_CONTAINER_IMAGE"]
+    assert required_image.startswith("${WINDING_FIELD_CLI_IMAGE:?")
+    assert services["preview"]["environment"]["STUDIO_CLI_IMAGE"] == required_image
+    assert config["x-studio"]["build"]["args"]["CLI_IMAGE"] == required_image
     assert "/var/run/docker.sock:/var/run/docker.sock" in worker["volumes"]
     # Studio always uses CUDA: CLI jobs get the GPUs and the science service reserves them.
     assert worker["environment"]["STUDIO_WORKER_CONTAINER_GPUS"] == "${STUDIO_WORKER_CONTAINER_GPUS:-all}"

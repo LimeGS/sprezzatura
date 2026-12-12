@@ -120,7 +120,7 @@ Start it:
 - Result: CT render
 - Required: `mesh`, `output`, `render_pitch_um`, `source`
 - `mesh` can be an earlier run: a completed `wf.prepared_mesh` run, `input_revisions: {"mesh": "run:<id>"}`
-- Runtime: requires `['winding-field-cli']`, runtime_profile `cpu`
+- Runtime: cuda `True`, requires `['winding-field-cli']`, runtime_profile `cuda`, slim_backend `cuda-resident-fp64-v1`
 - Note: mesh: one level of a completed prepared-mesh run (run:<id>/level-0000).
 
 Start it:

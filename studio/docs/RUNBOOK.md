@@ -107,8 +107,9 @@ Worker container settings:
 Each attempt also mounts its workspace and output read-write, and
 `STUDIO_DATA_ROOT`, `WINDING_CT_ROOTS` and absolute argument paths read-only.
 STOP/force-stop use `docker kill` on `studio-attempt-<id>`; a restarted worker
-kills containers labelled with its name. Flatboi (SLIM) is the
-`/opt/vc3d/AppRun` probed inside the image (`STUDIO_FLATBOI_APP_RUN`).
+kills containers labelled with its name. Native SLIM requires the candidate CLI, a working FP64 CUDA device, CuPy and cuDSS. The
+science service runs a small solve. Before launching the CLI, the worker checks the
+solver source hash and CUDA identity inside the selected job image.
 
 `WINDING_FIELD_CLI_ROOT` and `WINDING_FIELD_CORE_ROOT` locate the checkouts whose
 git state the contract freeze records; the parsers themselves are introspected in
@@ -158,30 +159,20 @@ installation's data. No scientific host environment or Docker socket is mounted.
 If an old stack uses generated secrets, keep them; changing `POSTGRES_PASSWORD`
 in `.env` does not change an existing database's password.
 
-The backend inherits the official CLI base by digest. Override it only with a
-qualified published successor and rebuild while stopped, after backup:
+Studio requires an explicit candidate CLI image for the science service build and every worker job.
+For local qualification, build the integrated CLI from this checkout, then rebuild Studio from the same image:
 
 ```bash
-# In .env: WINDING_FIELD_CLI_IMAGE=ghcr.io/limegs/winding-field-cli@sha256:<qualified-digest>
+(cd ../components/cli && docker buildx bake --load cuda)
+export WINDING_FIELD_CLI_IMAGE=winding-field:cuda
 docker compose build
+docker compose up -d
 ```
 
-`deploy/cli-image.env` names the CLI release (now 2.0.3, `ghcr.io/limegs/winding-field-cli:2.0.3`,
-pinned by digest). `tools/dev_up.sh` runs
-`tools/cli_image.sh`, which pulls the published CUDA image and pins it by registry
-digest; if ghcr.io does not have it yet (or the registry is unreachable) it
-builds the image on this host from the release commit as `winding-field-cli:2.0.3-cuda-local`
-with the CLI's CUDA build arguments (slow the first time; later starts reuse it). An explicit
-`WINDING_FIELD_CLI_IMAGE` (environment or `.env`) always wins. Plain
-`docker compose up` without the script uses the release tag.
-
-The base includes Flatboi SLIM; protected-streaming compatibility still
-needs qualification in the actual runtime. Native
-install likewise depends on the actual CLI capabilities; neither package setup
-nor `/readyz` proves all scientific workflows are available. Studio always uses
-the CUDA image and requests the host GPUs; this needs Docker GPU access (NVIDIA
-Container Toolkit) and a CUDA 12.8-compatible driver, never a requirement override
-or automatic driver installation.
+The historical release listed in `deploy/cli-image.env` predates native CUDA SLIM.
+The Studio build checks the selected CLI's default recipe. The science service then exercises the solver on the device.
+Production requires a qualified registry digest in `WINDING_FIELD_CLI_IMAGE`; local image tags are for development.
+GPU execution requires NVIDIA Container Toolkit and a CUDA 12.8-compatible driver.
 
 ## Production deployment
 

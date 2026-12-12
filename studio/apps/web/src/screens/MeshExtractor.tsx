@@ -1023,8 +1023,7 @@ export function MeshExtractorScreen() {
                       value={solver}
                       onChange={(event) => setSolver(event.target.value)}
                     >
-                      <option value="native">Default sheet route · SLIM (render-ct)</option>
-                      <option value="slim">Experimental · SLIM matrix</option>
+                      <option value="native">Native sheet · CUDA SLIM (FP64)</option>
                       <option value="lscm">Experimental · LSCM matrix</option>
                     </Select>
                   </Field>

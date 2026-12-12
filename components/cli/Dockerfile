@@ -25,7 +25,7 @@ RUN mkdir -p /scratch && test "$TARGETARCH" = amd64 && \
     retry apt-get update -o APT::Update::Error-Mode=any && \
     retry env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates $(cat /opt/runtime-provenance/tools/ubuntu-packages.txt) \
-      libglx0 libopengl0 libglib2.0-0 libfreetype6 libfontconfig1 squashfs-tools && \
+      libglx0 libopengl0 libglib2.0-0 libfreetype6 libfontconfig1 && \
     mkdir -p /opt/runtime-provenance /scratch && \
     dpkg-query -W > /opt/runtime-provenance/os-packages.txt && \
     rm -rf /var/lib/apt/lists/*
@@ -34,11 +34,6 @@ COPY docker/*-cpu.txt docker/*-cu128.txt docker/build-constraints.txt /opt/runti
 COPY tools/install-runtime.sh tools/verify-core.py /opt/runtime-provenance/tools/
 RUN bash /opt/runtime-provenance/tools/install-runtime.sh "$TORCH_VARIANT" /opt/winding-field /opt/lasagna dependencies
 COPY provenance /opt/runtime-provenance/sources
-RUN python -c 'import json,urllib.request; p=json.load(open("/opt/runtime-provenance/sources/flatboi.json")); urllib.request.urlretrieve(p["url"],"/scratch/vc3d.AppImage")' && \
-    python -c 'import hashlib,json; p=json.load(open("/opt/runtime-provenance/sources/flatboi.json")); assert hashlib.file_digest(open("/scratch/vc3d.AppImage","rb"),"sha256").hexdigest()==p["sha256"]' && \
-    unsquashfs -no-progress -d /opt/vc3d -o 944632 /scratch/vc3d.AppImage && \
-    rm /scratch/vc3d.AppImage
-
 WORKDIR /build
 COPY pyproject.toml README.md LICENSE THIRD_PARTY.md ./
 COPY licenses ./licenses
@@ -118,7 +113,7 @@ COPY --from=uv /uv /usr/local/bin/uv
 # One copy preserves hardlinks across the two isolated Python environments.
 COPY --from=assembly /opt /opt
 COPY --from=assembly /cuda-runtime/ /usr/local/
-ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy UV_NO_CACHE=1 \
+ENV WINDING_FLATBOI_OFFLINE=1 UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy UV_NO_CACHE=1 \
     OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 \
     HOME=/home/worker XDG_CACHE_HOME=/cache TMPDIR=/scratch \
     PATH=/opt/winding-field/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

@@ -1,0 +1,104 @@
+# Native prepared-row pilot
+
+This isolated CPU pilot exercises a small, global, explicit-gauge FP64 least-squares
+problem. Its checkpoint is private to this pilot. Do not point it at a Studio run
+or an existing solver workspace. No default scientific backend changes.
+
+## Build and run
+
+Use C++20, CMake 3.20 or later and the OpenSSL 3.x development package on a
+local POSIX filesystem with directory flock and fsync. The reference build
+used GCC 14.2 and OpenSSL 3.5.10. Only libcrypto from OpenSSL is requested,
+for SHA-256 through EVP. Reusing the system implementation avoids embedding
+a hash implementation. The tradeoff is a native runtime dependency. Pin the
+exact system build for each release before qualifying or distributing it.
+The library and executable use no Python, CUDA, inference or geometry packages.
+
+```sh
+cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native --parallel 2
+ctest --test-dir build/native --output-on-failure
+cmake --install build/native --prefix "$PWD/build/runtime"
+exe=build/runtime/bin/sprezzatura-native
+casefile=tests/native/ramp.rows
+work=$(mktemp -d)
+"$exe" inspect "$casefile"
+"$exe" plan "$casefile"
+"$exe" solve "$casefile" "$work/session" 1
+"$exe" resume "$casefile" "$work/session" 7
+"$exe" verify "$casefile" "$work/session"
+```
+
+Expect a one-iteration budget stop, followed by a field near [2, 3, 4, 5].
+Use a fresh working directory for each new run. To test the direct compiler
+build use `bash tests/native.sh build/direct`. For ASan and UBSan configure
+a separate Debug build with `-DWF_SANITIZE=ON`. Tests use Bash, standard
+file utilities and, on Linux, flock from util-linux.
+
+## WFROWS1
+
+The stream is ASCII decimal text, independent of endianness, with whitespace
+separators. Integers are unsigned. Floating tokens are finite binary64 values
+in the general format accepted by C++ from_chars, without leading plus. The pilot rejects subnormal inputs, subnormal
+intermediates and products or quotients rounded to zero from nonzero operands.
+Every index is zero-based. The full (Z,Y,X) grid is active. Index
+`(z*Y+y)*X+x` references an unknown in turns. This is an already assembled
+problem. Fold spacing and observation scaling into coefficients and targets
+before writing. No implicit gauge, centering, clipping or physical units
+conversion occurs.
+
+1. Header `WFROWS1 Z Y X A M`.
+2. A unique hard anchors, each `index value`.
+3. M rows, each `weight target K index_1 coefficient_1 ... index_K coefficient_K`.
+   Each row has strictly positive weight, K positive, unique indices and nonzero
+   coefficients. Every free node must have a positive diagonal.
+
+Maximum 24 MiB, 128 bytes per token, 65,536 nodes, 131,072 rows and 262,144
+terms total. The input must be a regular file. The canonical writer
+(`canonical INPUT`) sorts anchors by index and preserves row and term order.
+It uses one header, anchor or row per LF-terminated line, single spaces and
+17 significant digits in classic-locale defaultfloat. The problem identifier
+is the lowercase SHA-256 of those bytes. Source path and session directory
+are excluded.
+
+The objective is the sum of weight times squared row misfit. Fixed values
+enter the right-hand side through exact elimination. Jacobi PCG starts at
+zero on free nodes. A fresh free residual AᵀW(b−Ax) is evaluated after
+every step and after reloading the checkpoint. Convergence requires its
+Euclidean norm to be at most 1e-12 times the initial norm, with unit scale
+for a zero initial norm. The test concerns stationarity. Callers must supply
+a well-scaled system with positive definite reduced normal matrix. The pilot
+does not certify rank, forward error or physical correctness. Extreme
+arithmetic, singularity or lack of progress can prevent convergence.
+
+## WFPCG1 and recovery
+
+`solve` creates a directory. A finite iteration budget including zero is the
+pause mechanism. `resume` supplies an additional budget. Maximum total
+1,000,000 iterations. Both commands return 0 on durable checkpoint and
+successful reload even if unconverged. Check JSON `converged` before using
+any field. `verify` uses a shared reader lock and returns 2 for an
+unconverged state, 0 for convergence. Errors return 1 with a diagnostic.
+No success implies physical review. Inspect and plan report the same
+single available strategy.
+
+One exclusive directory lock spans each update. Each immutable generation
+has a header `WFPCG1 problem_sha256 iterations` followed by full field,
+recurrence residual and direction vectors as round-trip decimal text.
+The generation filename is its SHA-256. The writer syncs a staging file,
+renames it, syncs the directory and repeats that protocol for the CURRENT
+pointer. After interruption, resume from the last published pointer.
+Without a valid CURRENT, preserve the directory and start fresh elsewhere.
+To roll back deliberately, copy a quiescent session, put the known earlier
+64-character generation name without a newline in the copy's CURRENT,
+and verify it against the original problem before resuming. Never edit
+the original. Hashes detect accidental corruption. A trusted private
+directory and trustworthy inputs are required, since checksums do not
+authenticate a writer. Keep the same build, architecture and floating-point
+environment across resumes.
+
+Pending work includes cancellation, crash and resource fault injection,
+legacy checkpoint conversion, out-of-core Schwarz, richer masks and group
+semantics, Python bindings and cross-platform qualification. The tests here
+cover only explicit prepared rows, restart and rejection. Numerical
+comparisons require an independent oracle.

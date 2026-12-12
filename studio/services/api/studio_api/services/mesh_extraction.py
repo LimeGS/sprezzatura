@@ -304,15 +304,14 @@ def prepare(session, project_id, parameters):
         or followups.get("scope", "sheet") not in {"sheet", "patches"}
     ):
         raise ApiError(422, "MESH_FOLLOWUPS_INVALID", "Flattening follow-up settings are invalid.")
-    if (
-        followups
-        and followups.get("flatten") is True
-        and followups.get("solver", "native") in {"native", "slim"}
-        and not _flatboi_app_run()
-    ):
-        raise ApiError(
-            422, "FLATTEN_RUNTIME_UNAVAILABLE", "SLIM flattening needs the pinned Flatboi runtime in the CLI image."
-        )
+    if followups and followups.get("flatten"):
+        from .capabilities import flattening_runtime_issue
+
+        solver = followups.get("solver", "native")
+        if issue := flattening_runtime_issue(
+            "wf.export_sheets", {} if solver == "native" else {"flattening_solver": solver}
+        ):
+            raise ApiError(422, issue.code, issue.message)
     source = resolve_source(session, project_id, parameters.get("source_id"), lock=True)
     if source["diagnostic"] and parameters.get("diagnostic_ack") is not True:
         raise ApiError(
@@ -360,12 +359,6 @@ def prepare(session, project_id, parameters):
     if field["kind"] == "chunks":
         field["support_policy"] = policy
     return source, dict(schema="winding-surfaces-v1", field=field, geometry=chosen, levels=levels, execution=execution)
-
-
-def _flatboi_app_run():
-    from .capabilities import flatboi_app_run
-
-    return flatboi_app_run()
 
 
 def check_frozen(session, project_id, source):

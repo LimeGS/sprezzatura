@@ -10,7 +10,7 @@ x-studio: &studio
     context: .
     dockerfile: deploy/Dockerfile
     args:
-      CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:-ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110}
+      CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
   environment: &studio-env
     STUDIO_ENV: ${STUDIO_ENV:-dev}
     STUDIO_DATABASE_URL: postgresql+psycopg://studio:${POSTGRES_PASSWORD:-studio}@db:5432/studio
@@ -85,7 +85,7 @@ services:
       <<: *studio-env
       STUDIO_PREVIEW_HOST: 0.0.0.0
       STUDIO_PREVIEW_PORT: 8010
-      STUDIO_CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:-ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110}
+      STUDIO_CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
     volumes:
       - ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}:${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}:ro
     deploy:
@@ -111,7 +111,7 @@ services:
       STUDIO_WORKER_NAME: ${STUDIO_WORKER_NAME:-compose-worker}
       STUDIO_WORKER_BOOTSTRAP_TOKEN: ${STUDIO_WORKER_TOKEN:-dev-worker-token-change-me}
       # Each CLI job is a sibling container of this pinned image.
-      STUDIO_WORKER_CONTAINER_IMAGE: ${WINDING_FIELD_CLI_IMAGE:-ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110}
+      STUDIO_WORKER_CONTAINER_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
       STUDIO_WORKER_CONTAINER_USER: "10001:10001"
       STUDIO_WORKER_CONTAINER_NETWORK: bridge
       STUDIO_WORKER_CONTAINER_MOUNTS: ${STUDIO_WORKER_CONTAINER_MOUNTS:-}

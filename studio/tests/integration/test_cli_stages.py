@@ -246,3 +246,30 @@ def test_counted_density_manifest_feeds_later_runs_as_a_file_reference(client, h
             resolve_run_reference(db, project_id, f"run:{run_id}/missing.json", ("wf.scroll_counted_density",))
         with pytest.raises(Exception):
             resolve_run_reference(db, project_id, f"run:{run_id}/counted.lasagna.json", ("wf.run",))
+
+
+@pytest.mark.parametrize(
+    "stage,saved,blocked",
+    [
+        ("wf.flatten", {"surface_output": "native"}, False),
+        ("wf.flatten", {"surface_output": "atlas", "flattening_method": "default"}, False),
+        ("wf.assemble", {"surface_output": "native", "flattening_method": "slim"}, True),
+        ("wf.render", {"surface_output": "native", "flattening_method": "slim"}, True),
+    ],
+)
+def test_stage_rechecks_saved_flattening_route_at_claim(
+    client, headers, project_id, worker, monkeypatch, stage, saved, blocked
+):
+    from studio_api.services import capabilities
+
+    run_id, output = _host(client, headers, project_id, worker, "wf.run", "surface-stage")
+    (output / "RUN.json").write_text(json.dumps({"config": saved, "status": "COMPLETE"}))
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: None)
+    response = _act(client, headers, project_id, run_id, {"operation_id": stage})
+    assert response.status_code == 202, response.text
+    assignment = claim(client, worker)
+    assert (assignment is None) == blocked
+    if blocked:
+        assert _get(client, headers, project_id, run_id)["state"] == "BLOCKED"
+    else:
+        assert "STUDIO_CUDA_SLIM_SHA256" not in assignment["env"]

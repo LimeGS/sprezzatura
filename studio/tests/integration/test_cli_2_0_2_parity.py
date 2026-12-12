@@ -65,7 +65,7 @@ def test_spiral_crossings_preflight_refuses_what_the_cli_refuses(client, headers
     assert code in {issue["code"] for issue in plan["preflight"]["errors"]}, plan["preflight"]
 
 
-def test_resume_set_passes_one_flag_per_setting(client, headers, project_id, worker):
+def test_resume_set_passes_one_flag_per_setting(client, headers, project_id, worker, cuda_slim_science):
     run_id = _stopped_run(client, headers, project_id, worker)
     detail = _get(client, headers, project_id, run_id)
     assert detail["resume_parameters"]["set"]["type"] == "array"
@@ -86,7 +86,7 @@ def test_resume_set_refuses_what_is_not_key_value(client, headers, project_id, w
     assert response.json()["error"]["code"] == "INVALID_RESUME"
 
 
-def test_export_sheets_resume_can_add_surface_seconds(client, headers, project_id, worker):
+def test_export_sheets_resume_can_add_surface_seconds(client, headers, project_id, worker, cuda_slim_science):
     run_id, output = _host(client, headers, project_id, worker, "wf.export_sheets", "sheets", state="STOPPED")
     with SessionLocal() as db:
         saved = db.get(Run, run_id)
@@ -145,7 +145,7 @@ def _recipe_plan(client, headers, project_id, recipe_id, parameters, inputs):
     )
 
 
-def test_export_sheets_reads_a_studio_field_run(client, headers, project_id, worker):
+def test_export_sheets_reads_a_studio_field_run(client, headers, project_id, worker, cuda_slim_science):
     run_id, output = _field_run(client, headers, project_id, worker)
     recipe = client.get("/v1/recipes/export.sheets.run", headers=headers).json()
     assert recipe["run_references"]["run"] == ["wf.run"]

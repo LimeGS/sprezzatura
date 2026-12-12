@@ -57,11 +57,22 @@ if [[ "$phase" != application ]]; then
         # Additive installs preserve user packages; image-only sync uses frozen locks.
         "$uv" pip install --python "$cli/bin/python" "${options[@]}" \
             --constraint "$root/docker/cli.in" --requirements "$PWD/pyproject.toml" --extra plot --extra tifxyz
+        # Install the resident solver only for the CUDA 12.8 Torch profile.
+        # Other Torch variants keep their own runtime libraries.
+        torch_cuda=$("$cli/bin/python" -c 'import torch; print(torch.version.cuda or "")')
+        if [[ "$torch_cuda" == 12.8 ]]; then
+            "$uv" pip install --python "$cli/bin/python" --require-hashes --no-deps -r "$root/docker/slim-cu128.txt"
+            "$uv" pip check --python "$cli/bin/python"
+        fi
         "$uv" pip install --python "$lasagna/bin/python" "${options[@]}" \
             --constraint "$root/docker/cli.in" --override "$root/docker/lasagna-overrides.txt" \
             --requirements "$root/docker/lasagna.in"
     else
-        "$uv" pip sync --python "$cli/bin/python" --require-hashes "${options[@]}" "$root/docker/cli-$backend.txt"
+        slim=()
+        if [[ "$backend" == cu128 ]]; then
+            slim+=("$root/docker/slim-cu128.txt")
+        fi
+        "$uv" pip sync --python "$cli/bin/python" --require-hashes "${options[@]}" "${slim[@]}" "$root/docker/cli-$backend.txt"
         "$uv" pip sync --python "$lasagna/bin/python" --require-hashes "${options[@]}" "$root/docker/lasagna-$backend.txt"
     fi
 fi

@@ -1,0 +1,12 @@
+# Sprezzatura prepared CPU pilot
+
+Private development distribution for Python 3.11 and 3.12 on POSIX systems.
+Install the matching `sprezzatura-native` executable from the same source
+revision separately, with its OpenSSL 3.x runtime. Set PATH to its directory.
+The Python adapter has no third-party runtime dependencies.
+
+Run `sprezzatura --help` for the available commands. Use only trusted WFROWS1
+inputs and new private session directories. Inspect `converged` before
+consuming any output. The pilot supports global Jacobi PCG in float64 on CPU.
+See docs/sdk.md and docs/native.md in the repository for examples, numerical
+assumptions and recovery. Keep this distribution private.

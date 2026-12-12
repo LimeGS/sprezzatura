@@ -315,7 +315,7 @@ the remaining repeated decodes (25.0 s against 33.8 s on the first 1,612 tiles).
   charts opens those cuts into gaps or overlapping (blanked, `ambiguous_xyz`) pixels.
   `sheet` flattens each edge-connected piece as **one map**: it is cut to a disk
   (a closed winding is opened along one seam), seeded with a global LSCM and optimized
-  by one Flatboi SLIM solve, then stored as raster charts that already agree on every
+  by one resident CUDA SLIM solve by default, then stored as raster charts that already agree on every
   shared vertex. There is nothing to weld; the only seams are the disk cuts, and +v
   follows world +Z on every level. A piece that cannot be flattened whole (a failed
   or folded solve) uses the chart route under its own component and is listed in
@@ -323,7 +323,7 @@ the remaining repeated decodes (25.0 s against 33.8 s on the first 1,612 tiles).
   percentiles are in `sheet_flatten.pieces`. It needs `--flattening-method slim`. Pieces
   are cut and seeded before any is solved; while that runs, `STATUS.json` → `sheet_progress`
   (also in `work.sqlite` state) counts `prepared` and `finished` pieces out of
-  `pieces`. Pieces without a whole-sheet seed share Flatboi calls (up to 65,536
+  `pieces`. Pieces without a whole-sheet seed share native SLIM batch solves (up to 65,536
   faces each). `--flatten-workers N` cuts and seeds pieces in N processes with the
   same result as 1; keep 1 when many levels run at once, since each level already
   uses a core. Pass

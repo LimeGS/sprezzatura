@@ -142,7 +142,12 @@ class OperationAdapter:
 
     def runtime_requirements(self, parameters: dict) -> dict:
         device = str(parameters.get("device") or "cpu").split(":")[0]
-        return {"runtime_profile": device, "cuda": device == "cuda", "mps": device == "mps", "native_tools": []}
+        from .field_rules import requires_cuda_slim
+
+        requirements = {"runtime_profile": device, "cuda": device == "cuda", "mps": device == "mps", "native_tools": []}
+        if requires_cuda_slim(self.operation_id, parameters):
+            requirements["slim_backend"] = "cuda-resident-fp64-v1"
+        return requirements
 
     # -- lifecycle ------------------------------------------------------
     def preflight(self, request: dict, capabilities: Capabilities) -> PreflightResult:

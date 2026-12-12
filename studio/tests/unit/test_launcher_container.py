@@ -33,6 +33,7 @@ def test_every_cli_operation_is_containerized(argv):
     out = containerize(argv, ENV, WORK, output_path=str(OUT))
     assert out[:4] == ["docker", "run", "--rm", "--init"]
     assert out[out.index("--name") + 1] == "studio-attempt-attempt-1"
+    assert "WINDING_SLIM_BACKEND=cuda" in out
     assert "studio.worker=worker-a" in out and "studio.operation=wf.field" in out
     assert out[out.index(IMAGE) + 1 :] == launcher.cli_tail(argv)
     assert not any("/host/venv" in item or item == "/opt/python" for item in out)
@@ -213,3 +214,33 @@ def test_memory_limits_apply_only_when_configured():
     assert limited[limited.index("--memory") + 1] == "21g"
     assert limited[limited.index("--memory-swap") + 1] == "64g"
     assert limited.index("--memory") < limited.index(IMAGE)
+
+
+def test_cuda_slim_worker_checks_actual_image_and_requires_gpu():
+    requested = ["winding-field", "export-sheets", "--output", str(OUT)]
+    env = {**ENV, "STUDIO_CUDA_SLIM_SHA256": "e" * 64}
+    with pytest.raises(RuntimeImageRequired):
+        containerize(requested, env, WORK)
+    out = containerize(requested, {**env, "STUDIO_WORKER_CONTAINER_GPUS": "device=0"}, WORK)
+    assert out[out.index("--entrypoint") + 1] == "/opt/winding-field/bin/python"
+    assert out[out.index(IMAGE) + 1 :] == ["-I", "-c", launcher.CUDA_SLIM_EXEC, "e" * 64, *requested[1:]]
+
+
+@pytest.mark.parametrize("recipe,identity", [("historical", "a" * 64), ("cuda-resident-fp64-v1", "b" * 64)])
+def test_worker_exec_refuses_replaced_solver_before_running_cli(monkeypatch, recipe, identity):
+    import sys
+    from types import ModuleType
+
+    package = ModuleType("winding_field.flattening")
+    package.slim_cuda = ModuleType("slim_cuda")
+    package.slim_cuda.RECIPE = "cuda-resident-fp64-v1"
+    package.slim_cuda.identity = lambda: {"source_sha256": identity}
+    dispatch = ModuleType("winding_field.flattening.flatboi")
+    dispatch.native_slim_recipe = lambda: recipe
+    monkeypatch.setitem(sys.modules, "winding_field.flattening", package)
+    monkeypatch.setitem(sys.modules, "winding_field.flattening.flatboi", dispatch)
+    monkeypatch.setattr(sys, "argv", ["-c", "a" * 64, "export-sheets"])
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "cuda")
+    monkeypatch.setattr(os, "execv", lambda *args: pytest.fail("a changed worker image must not start the CLI"))
+    with pytest.raises(SystemExit, match="identity differs"):
+        exec(launcher.CUDA_SLIM_EXEC, {})

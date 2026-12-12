@@ -169,12 +169,31 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         # only accepts its own contract flags.
         parameters = {k: v for k, v in parameters.items() if k in adapter.contract["parameters"]}
 
-    from .capabilities import build_capabilities, run_runtime_issue
+    from .capabilities import build_capabilities, flattening_runtime, lasagna_runtime_issue
+    from .monitoring import Metadata
 
+    surface_operation = adapter.operation_id
+    surface_parameters = parameters
+    if resume_payload or stage:
+        surface_parameters = {**(run.frozen_request or {}), **parameters}
+        if surface_operation in {"wf.resume", "wf.flatten", "wf.assemble", "wf.render"}:
+            # The CLI reads RUN.json on stage/resume; old receipts may predate Studio.
+            state = Metadata(run_output_path(run.id)).read("RUN.json")
+            if isinstance(saved_config := state.get("config"), dict):
+                surface_parameters = {
+                    **surface_parameters,
+                    "surface_output": saved_config.get("surface_output", "atlas"),
+                    "flattening_method": saved_config.get("flattening_method", "default"),
+                }
+            if surface_operation == "wf.resume" and state.get("preparation_only"):
+                surface_operation = "wf.field"
     capabilities: Capabilities = build_capabilities(session)
     preflight = adapter.preflight(parameters, capabilities)
-    if preflight.ok and (issue := run_runtime_issue(adapter.operation_id, parameters, capabilities)):
-        preflight.errors.append(issue)
+    surface_sha = None
+    if preflight.ok:
+        issue, surface_sha = flattening_runtime(surface_operation, surface_parameters)
+        if issue or (issue := lasagna_runtime_issue(adapter.operation_id, parameters)):
+            preflight.errors.append(issue)
     if not preflight.ok:
         run.state = "BLOCKED"
         run.execution_state = "BLOCKED"
@@ -202,6 +221,8 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
     last_no = session.scalar(select(func.max(Attempt.attempt_no)).where(Attempt.run_id == run.id)) or 0
     try:
         compiled = adapter.compile(parameters, digest({"run": run.id}))
+        if surface_sha:
+            compiled.env["STUDIO_CUDA_SLIM_SHA256"] = surface_sha
         if (run.frozen_request or {}).get("__mesh_source"):
             from .mesh_extraction import compile_mesh
 

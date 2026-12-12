@@ -156,7 +156,7 @@ def freeze(spec: dict, target: Path) -> str:
         "spec": spec,
         "hashes": identity(spec),
         "policy": POLICY,
-        "schema": "paired/v1",
+        "schema": "paired/v2",
     }
     key = fingerprint(protocol)
     publish(target, {"protocol": protocol, "sha256": key})
@@ -167,7 +167,7 @@ def check(lock: dict) -> dict:
     protocol = lock["protocol"]
     require(fingerprint(protocol) == lock["sha256"], "lock digest mismatch")
     require(
-        protocol["policy"] == POLICY and protocol["schema"] == "paired/v1",
+        protocol["policy"] == POLICY and protocol["schema"] == "paired/v2",
         "unsupported protocol",
     )
     return protocol
@@ -201,7 +201,7 @@ def host() -> dict:
         "cache": "warm; no global flush",
         "temperature": None,
         "energy": None,
-        "timing": "process start through adapter exit including publication; external verification excluded",
+        "timing": "adapter process including publication plus independent verifier process, nanoseconds; harness integrity checks excluded",
     }
 
 
@@ -343,7 +343,9 @@ def summarize(spec: dict, records: list[dict]) -> dict:
         a, b = records[i : i + 2]
         if a["stage"] != "sample" or a["status"] != "PASS" or b["status"] != "PASS":
             continue
-        times = {r["role"]: r["run"]["elapsed_ns"] for r in (a, b)}
+        times = {
+            r["role"]: r["run"]["elapsed_ns"] + r["check"]["elapsed_ns"] for r in (a, b)
+        }
         q = times["candidate"] / times["reference"]
         pairs.append(
             {
@@ -399,7 +401,9 @@ def summarize(spec: dict, records: list[dict]) -> dict:
 def report(folder: Path) -> dict:
     lock = load(folder / "lock.json")
     protocol = check(lock)
+    require(protocol["hashes"]["harness"] == digest(Path(__file__)), "harness drift")
     records = load(folder / "samples.json")
+    require(records["host_sha256"] == digest(folder / "host.json"), "host drift")
     require(records["lock_sha256"] == lock["sha256"], "wrong campaign")
     require(
         fingerprint(records) == load(folder / "seal.json")["samples_sha256"],
@@ -430,20 +434,31 @@ def run(path: Path, folder: Path, case: str | None = None) -> dict:
     folder.mkdir()
     publish(folder / "lock.json", lock)
     publish(folder / "host.json", host())
+    host_sha = digest(folder / "host.json")
     rows = []
     for i, (stage, pair, role) in enumerate(schedule(spec)):
         directory = folder / f"{i:05d}-{stage}-{pair}-{role}"
         row = sample(protocol, directory, stage, pair, role)
         publish(directory / "sample.json", row)
         rows.append(row)
-    records = {"lock_sha256": lock["sha256"], "samples": rows}
+    records = {"lock_sha256": lock["sha256"], "host_sha256": host_sha, "samples": rows}
     publish(folder / "samples.json", records)
     publish(folder / "seal.json", {"samples_sha256": fingerprint(records)})
     result = report(folder)
     publish(folder / "report.json", result)
     with (folder / "samples.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["stage", "pair", "role", "status", "elapsed_ns", "artifacts"])
+        writer.writerow(
+            [
+                "stage",
+                "pair",
+                "role",
+                "status",
+                "adapter_ns",
+                "verification_ns",
+                "artifacts",
+            ]
+        )
         for row in rows:
             writer.writerow(
                 [
@@ -452,6 +467,7 @@ def run(path: Path, folder: Path, case: str | None = None) -> dict:
                     row["role"],
                     row["status"],
                     row.get("run", {}).get("elapsed_ns"),
+                    row.get("check", {}).get("elapsed_ns"),
                     row["artifacts"],
                 ]
             )

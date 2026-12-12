@@ -1,7 +1,7 @@
 """``export-sheets`` default: every level through the ``scroll render-ct`` sheet route.
 
 The route that flattened PHerc0175A W −66 (handles set aside, holes kept, wrap ends
-seamed, LSCM then unrolled seed, one Flatboi SLIM solve per piece, stretch gate, chart
+seamed, LSCM then unrolled seed, one native SLIM solve per piece, stretch gate, chart
 fallback; :func:`winding_field.flattening.native_global.flatten_sheet`) is the default
 in every lane. ``run``/``plan`` and ``scroll render-ct`` already use it; this module
 makes ``export-sheets`` (and so ``prepared mesh --then-flatten``) use it too, by running
@@ -29,7 +29,7 @@ GEOMETRY_KEYS = ("frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx", 
 
 
 def available():
-    """The route needs Flatboi SLIM, which runs on Linux x86_64 only."""
+    """The native SLIM route is supported on Linux x86_64."""
     from .flatboi import supported_platform
 
     return supported_platform()
@@ -426,7 +426,7 @@ def export_existing(args):
         )
     if not available():
         raise ValueError(
-            "the default native sheet route needs Flatboi SLIM (Linux x86_64); elsewhere "
+            "the default native sheet route requires Linux x86_64; elsewhere "
             "choose --flattening-solver lscm --scope sheet"
         )
     request = _request(args)

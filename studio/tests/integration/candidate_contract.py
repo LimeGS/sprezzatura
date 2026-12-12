@@ -1,6 +1,9 @@
 """Run explicitly against the integrated contract via make test-candidate-api."""
 
 import json
+import os
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,7 +12,9 @@ from studio_adapters.registry import registry
 from studio_api.db import SessionLocal
 from studio_api.models import Membership
 from studio_api.settings import settings
+from studio_contracts.digests import file_sha256
 from studio_contracts.snapshot import load_contract
+from studio_worker.launcher import validate_cli_argv
 from test_cli_stages import _host
 from test_mcp import call
 from test_resources_flow import npy_bytes, process_imports, upload_bytes
@@ -205,3 +210,83 @@ def test_admin_experiment_cannot_be_launched_by_operator(client, headers, projec
     assert client.post(f"{item}/launch", headers=limited).status_code == 403
     assert client.get(item, headers=limited).json()["state"] == "FROZEN"
     assert client.post(url, headers=limited, json=body).status_code == 403
+
+
+def test_mcp_cpu_demo_publishes_installed_cli_receipts(client, headers, project_id, worker, capsys):
+    """Exercise a host wheel with the actual claim. Production workers still require a pinned image."""
+    path = {"project_id": project_id}
+    body = {"recipe_id": "ct.demo.classical", "parameters": {"device": "cpu"}, "input_revisions": {}}
+    plan = call(client, "create_plan", {"path": path, "body": body})["structuredContent"]
+    assert plan["status"] == 201 and plan["body"]["state"] == "READY", plan
+    project = f"/v1/projects/{project_id}"
+    saved = client.post(
+        project + "/runs",
+        headers=headers,
+        json={**body, "plan_id": plan["body"]["id"], "name": "Installed CPU demo"},
+    )
+    assert saved.status_code == 202, saved.text
+    run_id = saved.json()["id"]
+    job = claim(client, worker)
+    assert job["run_id"] == run_id and job["operation_id"] == "wf.demo"
+    workspace = Path(job["workspace"])
+    output = Path(job["output_path"])
+    assert output == workspace / "cli-output" and workspace.resolve().is_relative_to(settings().data_root.resolve())
+    argv = validate_cli_argv(job["argv"])
+    assert argv[0] == "demo"
+    assert argv[argv.index("--device") + 1] == "cpu"
+    assert argv[argv.index("--prediction") + 1] == "classical"
+    assert argv[argv.index("--output") + 1] == str(output)
+    # Only this disposable test harness substitutes a process for the container boundary.
+    python = os.environ["WINDING_FIELD_CLI_PYTHON"]
+    subprocess.run(
+        [python, "-I", "-m", "winding_field", *argv],
+        check=True,
+        cwd=workspace,
+        env=os.environ
+        | {"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"},
+    )
+    assert (output / "index.html").stat().st_size > 0
+    run = json.loads((output / "RUN.json").read_bytes())
+    field = json.loads((output / "FIELD.json").read_bytes())
+    assert run["status"] == "COMPLETE" and field["status"] == "FIELD_READY"
+    assert run["config"]["device"] == "cpu"
+    assert run["stages"]["field"]["receipt"] == "FIELD.json"
+    field_sha = file_sha256(output / "FIELD.json")
+    assert run["stages"]["field"]["sha256"] == field_sha
+    assert field["checkpoint_sha256"] == file_sha256(output / "field" / "CHECKPOINT.json")
+    done = client.post(
+        f"/v1/workers/attempts/{job['attempt_id']}/complete",
+        headers={"X-Worker-Token": worker["X-Worker-Token"]},
+        json={"exit_code": 0, "killed": False},
+    )
+    assert done.status_code == 200, done.text
+    result = client.get(f"{project}/runs/{run_id}", headers=headers).json()
+    assert (result["state"], result["publication_state"], result["physical_review"]) == (
+        "COMPLETED",
+        "PUBLISHED",
+        "UNVALIDATED",
+    )
+    assert result["latest_attempt"]["observation"]["receipts"]["field"] == field
+    assert result["numerical_state"] == ("RECORDED" if field["solver"]["local_solves_converged"] else "NOT_CONVERGED")
+    query = {"run_id": run_id, "kind": "field_receipt"}
+    rest = client.get(project + "/artifacts", params=query, headers=headers)
+    mcp = call(client, "list_artifacts", {"path": path, "query": query})["structuredContent"]
+    assert mcp["status"] == rest.status_code == 200
+    assert mcp["body"] == rest.json()
+    (artifact,) = mcp["body"]["artifacts"]
+    assert artifact["verified"] and artifact["relative_path"] == "FIELD.json" and artifact["sha256"] == field_sha
+    with capsys.disabled():
+        print(
+            json.dumps(
+                {
+                    "scope": "studio-host-cpu-demo",
+                    "status": "PASS",
+                    "contract": load_contract().data["contract_digest"],
+                    "field_sha256": field_sha,
+                    "checkpoint_sha256": field["checkpoint_sha256"],
+                    "numerical_state": result["numerical_state"],
+                    "physical_review": result["physical_review"],
+                }
+            ),
+            flush=True,
+        )

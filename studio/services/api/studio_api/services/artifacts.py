@@ -113,6 +113,10 @@ def _run_state(observation: Observation, exit_code: int | None) -> str:
         "CANCELLED": "CANCELLED",
         "RUNNING": "RUNNING",
     }
+    # A status-only legacy receipt can explain the process exit but cannot
+    # prove that a product was published.
+    if observation.execution_state in {"COMPLETE", "COMPLETED"} and observation.publication_state == "UNVERIFIED":
+        return "EXITED_NO_RECEIPT"
     if observation.execution_state in mapping:
         return mapping[observation.execution_state]
     if observation.execution_state == "EXITED":

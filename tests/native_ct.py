@@ -178,6 +178,32 @@ class Sampling(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid native CT crop request"):
             candidate._sample_native_blocks(Broken(), *args)
 
+    def test_dense_crop_rejects_bad_reader_and_changed_sampler(self):
+        class Volume:
+            dtype = np.dtype("u2")
+            shape = (8, 8, 8)
+            chunks = (4, 4, 4)
+            returned_dtype = np.dtype("u1")
+
+            def read(self, lo, hi):
+                return np.zeros(tuple(np.subtract(hi, lo)), dtype=self.returned_dtype)
+
+        volume = Volume()
+        args = (
+            volume,
+            np.array([[[1.0, 1.0, 1.0], [4.0, 4.0, 4.0]]]),
+            np.array([[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]]),
+            np.array([0.0]),
+            np.zeros(3),
+            np.ones(3),
+            library,
+        )
+        with self.assertRaisesRegex(ValueError, "wrong crop"):
+            candidate._sample_blocks(*args, candidate._sha(library))
+        volume.returned_dtype = volume.dtype
+        with self.assertRaisesRegex(ValueError, "sampler changed"):
+            candidate._sample_blocks(*args, "wrong")
+
     def test_tiled_zarr_local_and_http(self):
         import hashlib
         import threading
@@ -253,7 +279,16 @@ class Sampling(unittest.TestCase):
                     )
                 )
 
-            check(source)
+            # Each depth and chunk group must reuse one library binding.
+            with (
+                patch.object(
+                    candidate, "_stack_kernel", wraps=candidate._stack_kernel
+                ) as load,
+                patch.object(candidate, "_sha", wraps=candidate._sha) as digest,
+            ):
+                check(source)
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(digest.call_count, 2)
             check(source, native_crops=True)
             with self.assertRaisesRegex(ValueError, "physical geometry"):
                 candidate.sample_zarr(

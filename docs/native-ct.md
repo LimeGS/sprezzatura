@@ -111,7 +111,12 @@ The Zarr physical origin and spacing in micrometres must equal the CT
 metadata in world units multiplied by `voxel_um`. Points are transformed
 once into global fractional indices. Each group requests at most 33 samples
 per axis including the forward interpolation neighbour. The underlying
-reader decodes source chunks and enforces its own byte limits. Missing
+reader decodes source chunks and enforces its own byte limits. The Python
+planner binds the dense kernel once for the whole request and reuses it
+across all crops and offsets. It hashes the trusted library before the
+gather and again before accepting results. Both planners reject any crop
+whose shape or scalar type differs from the requested box and source.
+Keep the library and its path immutable throughout the operation. Missing
 local chunks are errors. The sampler keeps the raster and result stack in
 memory. The CLI's bounded ledger records each consumed chunk and rechecks
 it before publication. This is a per-chunk snapshot. A live remote source

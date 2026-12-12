@@ -4,17 +4,24 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
-# The installed science interpreter runs with -I, without the checkout on sys.path.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
-from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
+if __package__:
+    from .sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
+    from .verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
+else:
+    # The science interpreter uses -I, without the checkout on sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
+    from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
+RECORDED = ROOT / "docs/migration/evidence/20261212-cpu.json"
+RECORDED_SHA256 = "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec"
 VERIFIER = ROOT / "components/cli/tools/verify.py"
 # Reviewed CPU-only golden probe from #10 (c800023). Only the reviewed CPU paths are allowed.
 VERIFIER_SHA256 = "6a902b7721ec4c85b761bb868bb63081fc1f8c4c282ddc846af1f052c3ebe83c"
@@ -147,7 +154,67 @@ def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> dict:
         return json.loads(output.strip().splitlines()[-1])
 
 
-def verify(output: Path) -> int:
+def recorded_products(identity: dict) -> dict:
+    """Load the reviewed Linux receipt before importing any candidate sources."""
+    data = RECORDED.read_bytes()
+    if hashlib.sha256(data).hexdigest() != RECORDED_SHA256:
+        raise ValueError("CPU reference receipt digest changed")
+    record = json.loads(data)
+    prior = record["golden"]
+    if (
+        sys.platform != "linux"
+        or platform.machine() != record["platform"]["architecture"]
+    ):
+        raise ValueError("recorded CPU comparison requires Linux x86_64")
+    for field in (
+        "python",
+        "campaign",
+        "baseline",
+        "current",
+        "current_upstream",
+        "verifier_sha256",
+        "source_commits",
+        "current_commits",
+    ):
+        if identity[field] != prior["source"][field]:
+            raise ValueError(f"CPU reference changed: {field}")
+    return prior["baseline"]
+
+
+def compare(results: dict, failures: dict, expected: dict | None) -> dict:
+    before, current, after = (
+        results[role] for role in ("baseline", "current", "candidate")
+    )
+    identical = sorted(
+        k
+        for k in before.keys() & current.keys() & after.keys()
+        if before[k] == current[k] == after[k]
+    )
+    differences = {}
+    if expected is not None:
+        for side, products in results.items():
+            changed = sorted(
+                k
+                for k in expected.keys() | products.keys()
+                if k not in expected or k not in products or products[k] != expected[k]
+            )
+            if changed:
+                differences[side] = changed
+    passed = (
+        not failures
+        and not differences
+        and before.keys() == current.keys() == after.keys() == CPU_OUTPUTS
+        and same_outputs({**results, "identical": identical}, CPU_OUTPUTS)
+    )
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "identical": identical,
+        "recorded_receipt_sha256": RECORDED_SHA256 if expected is not None else None,
+        "recorded_differences": differences,
+    }
+
+
+def verify(output: Path, *, recorded: bool = False) -> int:
     output = output.resolve()
     if output.is_relative_to(ROOT):
         raise ValueError("output must be outside the checkout")
@@ -156,6 +223,7 @@ def verify(output: Path) -> int:
     if hashlib.sha256(verifier).hexdigest() != VERIFIER_SHA256:
         raise ValueError("CLI verifier differs from the reviewed CPU probe")
     identity = identities()
+    expected = recorded_products(identity) if recorded else None
     results = {}
     failures = {}
     for side, reference in (
@@ -167,20 +235,9 @@ def verify(output: Path) -> int:
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
-    before, after = results["baseline"], results["candidate"]
-    results["identical"] = sorted(
-        k
-        for k in before.keys() & after.keys() & results["current"].keys()
-        if before[k] == results["current"][k] == after[k]
-    )
-    passed = (
-        not failures
-        and before.keys() == results["current"].keys() == after.keys() == CPU_OUTPUTS
-        and same_outputs(results, CPU_OUTPUTS)
-    )
     receipt = {
         "scope": "golden-cpu",
-        "status": "PASS" if passed else "FAIL",
+        **compare(results, failures, expected),
         "source": identity,
         "resource_failures": failures,
         **results,
@@ -189,10 +246,16 @@ def verify(output: Path) -> int:
         json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     )
     print(json.dumps(receipt))
-    return 0 if passed else 1
+    return 0 if receipt["status"] == "PASS" else 1
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    raise SystemExit(verify(parser.parse_args().output))
+    parser.add_argument(
+        "--recorded",
+        action="store_true",
+        help="also require the pinned Linux CI product digests",
+    )
+    args = parser.parse_args()
+    raise SystemExit(verify(args.output, recorded=args.recorded))

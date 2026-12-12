@@ -6,7 +6,7 @@ The root `make verify-lean` campaign checks the wheel and source distribution
 independently. The command emits a JSON summary. Proof ZIP files are
 temporary. Preserve the summary together with distribution hashes.
 
-All four sessions solve the same integer problem. The anchor is 2 and the
+The first four sessions solve the same integer problem. The anchor is 2 and the
 three differences from it are 1, 2 and 3. The independent specification
 has one observation per free node. The checker decodes the native generation
 without the solver, checks the requested solver, cursor and problem digest,
@@ -14,6 +14,18 @@ and requires full finite support in all three vectors. The expected field is
 exactly (2, 3, 4, 5). The installed verifier publishes the kernel-checked
 owner proofs and global composition. The harness rechecks publication
 hashes and demands one distinct proof for each contiguous singleton range.
+
+The two paged Schwarz sessions publish the zero-sweep field (2, 0, 0, 0)
+and resume to sweep one in a fresh process. Their initial weighted energy
+and squared free residual are both 50. Both vanish at the solution. The
+coupled PCG fixture resumes from iteration one to two under its own model.
+For each restart the checker compares exact model metrics with the report,
+matches each commit event to the generation and objective, and checks that
+a repeated absolute target leaves the report and generation unchanged and
+emits no further event. The resumed generation must match an uninterrupted
+solve byte for byte. The `generations` array records both checkpoint hashes.
+The installed verifier receives the decoded final field from the restarted
+session for these three cases.
 
 The installed verifier must reject a different objective under the original
 request and a truncated volume before publication. A unit perturbation on

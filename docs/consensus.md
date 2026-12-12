@@ -76,3 +76,23 @@ own vector. A restricted operator owns its rows independently. The
 [C interface](../engine/include/wf/consensus.h) uses caller-owned buffers
 and one release per successful creation or restriction. Do not free a handle
 while another thread uses it.
+
+## Installed CPU comparison
+
+Build both `grid_test` and `wf_solver` in the same directory. Use the scientific
+environment with the matching SDK and Core installed.
+
+```sh
+cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/grid --target grid_test wf_solver --parallel 2
+"$SCIENCE_PYTHON" -I tests/native_grid.py build/grid/grid_test
+```
+
+The fixture compares sparse products, centered weights, the normal matrix,
+diagonal, right hand side and residuals against Core in FP64. An independent
+dense calculation expands each group into weighted pair differences. It checks
+the energy, every matrix column and the right hand side before and after
+restriction. Two exterior fields exercise a group member with no local nodes.
+A zero-mass group, a singleton and an absolute observation share the same
+fixture. All comparisons use exact equality on small dyadic inputs. This covers
+the quadratic CPU operator only.

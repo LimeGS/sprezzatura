@@ -155,10 +155,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/locked-uv
           key: ${{ steps.cpu-cache.outputs.cache-primary-key }}
-      - name: Compare native grid operators with installed Core
+      - name: Compare grid operators, consensus and restrictions with installed Core
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/grid" --target grid_test --parallel 2
+          cmake --build "$RUNNER_TEMP/grid" --target grid_test wf_solver --parallel 2
           "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test"
       - name: Compare CT masks and values with the installed scientific CLI
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
@@ -184,7 +184,7 @@ jobs:
           if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
               raise SystemExit("incomplete installed CLI replay")
           PY
-      - name: Verify Studio with the installed CPU candidate and frozen host contract
+      - name: Verify Studio, MCP and the installed CLI demo with the frozen host contract
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         working-directory: studio
         run: |
@@ -201,14 +201,7 @@ jobs:
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
       - name: Compare the nine CPU products with both frozen references
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
-        run: '"$SCIENCE_PYTHON" -I tools/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"'
-      - name: Check the installed CPU demonstration outside the checkout
-        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
-        working-directory: ${{ runner.temp }}
-        run: |
-          "$SCIENCE_PYTHON" -I -m winding_field demo --device cpu --output demo
-          test -s demo/index.html
-          "$SCIENCE_PYTHON" -I -c 'import json, sys; sys.exit(json.load(open("demo/RUN.json"))["status"] != "COMPLETE")'
+        run: '"$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"'
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         working-directory: components/cli

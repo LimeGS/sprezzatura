@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
-
-from studio_contracts.digests import file_sha256
 
 from .base import Observation, OperationAdapter, Publication
 
@@ -69,9 +68,21 @@ REQUIRED_KEYS = {
 SKIP_DIRS = {"field", "maps", "coarse", "pairs", "cache", "scratch", "node_modules", ".git"}
 
 
+def _valid_shape(name: str, payload) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if name not in {"RUN.json", "FIELD.json"}:
+        return True
+    # Older receipts may have only a status. They still provide diagnostics.
+    if "status" in payload and (not isinstance(payload["status"], str) or not payload["status"].strip()):
+        return False
+    keys = ("config", "stages") if name == "RUN.json" else ("geometry",)
+    return all(key not in payload or isinstance(payload[key], dict) for key in keys)
+
+
 def _classify(name: str, payload) -> str:
     declared = RECEIPT_NAMES.get(name)
-    if not isinstance(payload, dict):
+    if not _valid_shape(name, payload):
         return "unknown_receipt"
     if declared == "run_receipt" and {"status", "config", "stages"} <= set(payload):
         return declared
@@ -107,7 +118,8 @@ def _read_candidate(path: Path, root: Path) -> Publication | None:
                 reason="receipt exceeds read budget; raw file preserved",
             )
         raw = path.read_bytes()
-        sha = file_sha256(path)
+        size = len(raw)
+        sha = hashlib.sha256(raw).hexdigest()
     except OSError:
         return None
     try:
@@ -124,7 +136,7 @@ def _read_candidate(path: Path, root: Path) -> Publication | None:
         )
     kind = _classify(path.name, payload)
     required = REQUIRED_KEYS.get(kind)
-    verified = True if required is None else required <= set(payload)
+    verified = kind != "unknown_receipt" and (required is None or required <= set(payload))
     if verified and kind == "spiral_calibration":
         verified = payload["schema"] == "winding-spiral-calibration-v1" and isinstance(payload["umbilicus"], dict)
     if verified and kind == "field_correction":
@@ -143,14 +155,14 @@ def _read_candidate(path: Path, root: Path) -> Publication | None:
             and isinstance(payload["pieces"], list)
         )
     raw_meta = None
-    if not verified or kind == "unknown_receipt":
+    if not verified:
         raw_meta = {"payload": payload, "note": "unknown schema preserved raw; interpretation blocked"}
     return Publication(
         relative_path=str(path.relative_to(root)),
         sha256=sha,
         bytes=size,
         kind=kind,
-        schema=payload.get("schema") if isinstance(payload, dict) else None,
+        schema=payload["schema"] if isinstance(payload, dict) and isinstance(payload.get("schema"), str) else None,
         verified=verified,
         raw_interpretation=raw_meta,
         reason=None if verified else f"missing required keys for {kind}",
@@ -203,7 +215,8 @@ def _load(path: Path) -> dict | None:
     try:
         if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_RECEIPT_BYTES:
             return None
-        return json.loads(path.read_bytes())
+        payload = json.loads(path.read_bytes())
+        return payload if _valid_shape(path.name, payload) else None
     except (OSError, ValueError):
         return None
 

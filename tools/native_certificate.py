@@ -225,39 +225,41 @@ def exact_metrics(model, vector):
     return energy, sum(r**2 for r in residual)
 
 
-def recover_coupled(binary, problem, folder, args):
-    """Bind both durable generations to the exact weighted model and events."""
+def recover(binary, problem, folder, tag, args, model, rows):
+    """Compare committed states against the exact model and an uninterrupted solve."""
+    if tag.startswith("WFSCHWARZ"):
+        event = "SweepCommitted"
+        steps = ((0, (2, 0, 0, 0)), (1, (2, 3, 4, 5)))
+    else:
+        event = "IterationCommitted"
+        steps = ((1, (1, 1.5, 0)), (2, (1, 2, -1)))
+    count = math.prod(model["shape_zyx"])
     generations = []
-    for cursor, op, expected in (
-        (1, "solve", (1, 1.5, 0)),
-        (2, "resume-to", (1, 2, -1)),
-    ):
-        result = subprocess.run(
-            [binary, *args, op, problem, folder, str(cursor)],
-            capture_output=True,
-            check=True,
-        )
-        generation, vector = decode(
-            folder, "WFPCG1", rows=COUPLED_ROWS, count=3, cursor=cursor
-        )
+    for op, (cursor, expected) in zip(("solve", "resume-to"), steps, strict=True):
+        command = [binary, *args, "--events", op, problem, folder, str(cursor)]
+        result = subprocess.run(command, capture_output=True, check=True)
+        generation, vector = decode(folder, tag, rows=rows, count=count, cursor=cursor)
         require(vector == expected, "unexpected recovered field")
-        require(
-            _canonical(_load(result.stderr))
-            == _canonical(
-                {
-                    "event": "IterationCommitted",
-                    "iterations": cursor,
-                    "generation_sha256": generation,
-                    "problem_sha256": digest(COUPLED_ROWS),
-                }
-            ),
-            "commit notification mismatch",
-        )
+        if cursor == 0:
+            require(not result.stderr, "initial state emitted a commit notification")
+        else:
+            require(
+                _canonical(_load(result.stderr))
+                == _canonical(
+                    {
+                        "event": event,
+                        "iterations": cursor,
+                        "generation_sha256": generation,
+                        "problem_sha256": digest(rows),
+                    }
+                ),
+                "commit notification mismatch",
+            )
         report = _load(result.stdout)
-        energy, residual_sq = exact_metrics(COUPLED_SPEC, vector)
+        energy, residual_sq = exact_metrics(model, vector)
         require(
             report["field"] == list(vector)
-            and report["problem_sha256"] == digest(COUPLED_ROWS)
+            and report["problem_sha256"] == digest(rows)
             and report["iterations"] == cursor
             and report["energy"] == energy
             and report["residual_norm"] == math.sqrt(residual_sq)
@@ -265,14 +267,21 @@ def recover_coupled(binary, problem, folder, args):
             "recovery disagrees with exact observation model",
         )
         generations.append(generation)
-    uninterrupted = folder.with_name("uninterrupted")
+
+    # A consumer can lose the final acknowledgement and repeat its target.
+    replay = subprocess.run(command, capture_output=True, check=True)
+    require(
+        not replay.stderr and replay.stdout == result.stdout,
+        "repeated target changed the report or emitted a second event",
+    )
+    uninterrupted = folder.with_name(folder.name + "-uninterrupted")
     subprocess.run(
-        [binary, "solve", problem, uninterrupted, "2"],
+        [binary, *args, "solve", problem, uninterrupted, str(cursor)],
         check=True,
         stdout=subprocess.DEVNULL,
     )
     require(
-        decode(uninterrupted, "WFPCG1", rows=COUPLED_ROWS, count=3, cursor=2)[0]
+        decode(uninterrupted, tag, rows=rows, count=count, cursor=cursor)[0]
         == generations[-1],
         "restart generation differs",
     )
@@ -284,7 +293,7 @@ def check_fixture(binary, root, script, *, recovery):
 
     if recovery:
         model, rows, block_nodes = COUPLED_SPEC, COUPLED_ROWS, 2
-        solvers = [("WFPCG1", ["--events"])]
+        solvers = [("WFPCG1", [])]
     else:
         model, rows, block_nodes = SPEC, ROWS, 1
         solvers = [
@@ -315,9 +324,16 @@ def check_fixture(binary, root, script, *, recovery):
     request_hash = digest(req.read_bytes())
     for tag, args in solvers:
         folder = root / tag
-        if recovery:
-            generations = recover_coupled(binary, problem, folder, args)
-            generation, vector = decode(folder, tag, rows=rows, count=3, cursor=2)
+        generations = []
+        if recovery or tag.startswith("WFSCHWARZ"):
+            generations = recover(binary, problem, folder, tag, args, model, rows)
+            generation, vector = decode(
+                folder,
+                tag,
+                rows=rows,
+                count=math.prod(model["shape_zyx"]),
+                cursor=2 if recovery else 1,
+            )
             require(generation == generations[-1], "recovered checkpoint changed")
         else:
             subprocess.run(
@@ -380,7 +396,7 @@ def check_fixture(binary, root, script, *, recovery):
             cases.append(
                 {
                     "solver": tag,
-                    **({"generations": generations} if recovery else {}),
+                    **({"generations": generations} if generations else {}),
                     "checkpoint_sha256": generation,
                     "tampered": tamper,
                     "receipt": receipt,

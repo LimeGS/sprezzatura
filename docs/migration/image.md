@@ -93,3 +93,9 @@ registry digest for capture. `SDK_PROFILE` defaults to a directory named
 `profiles` next to `distributions`. The preview checks the captured variant,
 SDK and engine identity again during the build. Preview availability does
 not enable native prepared jobs. They require separate recovery validation.
+
+Both native image variants build the CPU sampler alongside the solver.
+Use the installed `/opt/winding-field/lib/libwf_ct.so` with the
+[SDK sampler](../native-ct.md). The runtime checks both library files
+against the digests recorded during image assembly. Regenerate image
+contracts from the new build before selecting it for Studio.

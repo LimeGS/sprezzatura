@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import EngineError, Session, inspect
+from .diagnostics import PROFILE_NAMES, inventory
 
 
 def _payload(result):
@@ -17,16 +18,8 @@ def _payload(result):
     return data
 
 
-def _doctor(args):
+def _cpu_probe(args):
     """Check the requested executable and optional shared library using a known field."""
-    if (
-        args.block_size is not None
-        or args.workers is not None
-        or args.coarse_factor
-        or args.amg
-        or args.spill_rows
-    ):
-        raise ValueError("doctor uses a fixed CPU probe without solver overrides")
     probe = b"WFROWS1 1 1 2 1 1\n0 1\n1 2 2 0 -1 1 1\n"
     with TemporaryDirectory() as tmp:
         problem = Path(tmp) / "input.rows"
@@ -53,6 +46,28 @@ def _doctor(args):
             "executable": "PASS",
             "shared_solver": "PASS" if args.library else "NOT_RUN",
         }
+
+
+def _doctor(args) -> tuple[dict, int]:
+    if (
+        args.block_size is not None
+        or args.workers is not None
+        or args.coarse_factor
+        or args.amg
+        or args.spill_rows
+    ):
+        raise ValueError("doctor uses a fixed CPU probe without solver overrides")
+    if not args.profile:
+        return _cpu_probe(args), 0
+    profiles = inventory(args.profile)
+    needs_solver = bool({"solver", "prepared", "all"}.intersection(args.profile))
+    if needs_solver or args.library:
+        try:
+            profiles["solver"] = {"status": "PASS", **_cpu_probe(args)}
+        except (ValueError, EngineError, OSError) as exc:
+            profiles["solver"] = {"status": "FAIL", "error": str(exc)}
+    failed = any(row["status"] not in ("DETECTED", "PASS") for row in profiles.values())
+    return {"profiles": profiles}, int(failed)
 
 
 def main() -> int:
@@ -93,6 +108,13 @@ def main() -> int:
         type=Path,
         help="also test the matching trusted libwf_solver shared object",
     )
+    diagnosis.add_argument(
+        "--profile",
+        action="append",
+        choices=PROFILE_NAMES,
+        help="inspect local distribution metadata without loading runtimes "
+        "(repeatable, solver and prepared also run the CPU probe)",
+    )
     for name in (
         "inspect",
         "plan",
@@ -111,8 +133,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "doctor":
         try:
-            print(json.dumps(_doctor(args)))
-            return 0
+            report, status = _doctor(args)
+            print(json.dumps(report))
+            return status
         except (ValueError, EngineError, OSError) as exc:
             print(json.dumps({"error": str(exc)}))
             return 1

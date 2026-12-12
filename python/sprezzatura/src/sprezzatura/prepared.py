@@ -62,36 +62,39 @@ def _confirm_inputs(path, config):
         raise ValueError("recipe or prepared input changed during solve")
 
 
-def _stencils(rows, max_rows):
+def _stencils(rows, max_rows, *, spill=False):
     """Eliminate weighted means by pair differences, never by clipping a group."""
     if rows is None:
         return
+    import numpy as np
+
     matrix = rows.matrix
-    groups = {}
+    # Core already maps dense group IDs to weighted source rows in CSR order.
+    # Count the pairs before allocating even a single group's index tuple.
+    members = rows.members
+    pending = _storage(members.shape[0], bool, spill)
+    pending.fill(False)
     count = 0
-    for i, (group, weight) in enumerate(zip(rows.groups, rows.weights, strict=True)):
+    for group, weight in zip(rows.groups, rows.weights, strict=True):
         if not weight:
             continue
         if group < 0:
             count += 1
-        else:
-            group_rows = groups.setdefault(int(group), [])
-            count += len(group_rows)
-            group_rows.append(i)
+        elif not pending[group]:
+            pending[group] = True
+            start, end = members.indptr[group : group + 2]
+            size = np.count_nonzero(members.data[start:end])
+            count += size * (size - 1) // 2
         if count > max_rows:
             raise ValueError("expanded constraint row budget exceeded")
 
     def terms(i):
         start, end = matrix.indptr[i : i + 2]
-        return {
-            int(k): float(c)
-            for k, c in zip(
-                matrix.indices[start:end], matrix.data[start:end], strict=True
-            )
-        }
+        for k, c in zip(matrix.indices[start:end], matrix.data[start:end], strict=True):
+            yield int(k), float(c)
 
     def encode(weight, target, coefficients):
-        live = [(k, _scalar(c)) for k, c in coefficients.items() if c]
+        live = [(k, _scalar(c)) for k, c in coefficients if c]
         if not live:
             if target:
                 raise ValueError(
@@ -108,16 +111,26 @@ def _stencils(rows, max_rows):
             record = encode(float(rows.weights[i]), float(rows.targets[i]), terms(i))
             if record:
                 yield record
-    for indices in groups.values():
+    if not len(pending):
+        return
+
+    # Preserve the first positive-weight encounter order, which can differ
+    # from numeric group order. CSR columns are the original row positions.
+    for group, weight in zip(rows.groups, rows.weights, strict=True):
+        if group < 0 or not weight or not pending[group]:
+            continue
+        pending[group] = False
+        start, end = members.indptr[group : group + 2]
+        indices = tuple(int(i) for i in members.indices[start:end] if rows.weights[i])
         total = math.fsum(float(rows.weights[i]) for i in indices)
         for i, j in combinations(indices, 2):
-            coeff = terms(i)
-            for k, c in terms(j).items():
+            coeff = dict(terms(i))
+            for k, c in terms(j):
                 coeff[k] = coeff.get(k, 0.0) - c
             low, high = sorted((float(rows.weights[i]), float(rows.weights[j])))
             weight = low * (high / total)
             record = encode(
-                weight, float(rows.targets[i]) - float(rows.targets[j]), coeff
+                weight, float(rows.targets[i]) - float(rows.targets[j]), coeff.items()
             )
             if record:
                 yield record
@@ -156,7 +169,7 @@ def _anchors(fixed, shape, spill):
 def _storage(count, dtype, spill):
     import numpy as np
 
-    if not spill:
+    if not spill or not count:
         return np.empty(count, dtype=dtype)
     # On POSIX the mapping owns the unlinked temporary file after close.
     with tempfile.TemporaryFile() as file:
@@ -273,7 +286,7 @@ def _write(stream, inputs, spacing, spill):
     rows = constraints.restrict(lo, shape, exterior) if constraints else None
     count = 0
     with tempfile.TemporaryFile() as extra:
-        for width, line in _stencils(rows, row_cap - edges):
+        for width, line in _stencils(rows, row_cap - edges, spill=spill):
             remaining -= width
             if remaining < 0:
                 raise ValueError("prepared term budget exceeded")
@@ -281,6 +294,8 @@ def _write(stream, inputs, spacing, spill):
             count += 1
             if extra.tell() > byte_cap:
                 raise ValueError("prepared constraint byte limit exceeded")
+        # Release the full-grid CSR and diagonal before processing NPY crops.
+        del rows
         anchors = sum(1 for _ in _anchors(fixed, shape, spill))
         stream.write(
             f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {anchors} {edges + count}\n".encode(

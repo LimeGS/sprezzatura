@@ -53,6 +53,50 @@ source mask. This operation cannot determine the writing face, ink or
 physical quality. Remote and compressed CT readers remain in the existing
 CLI. Omit `WF_CT` to retain the regular build.
 
+## Python and notebooks
+
+Install the [SDK](sdk.md) in the notebook kernel and use an absolute path to
+the trusted sampler build. Importing `sprezzatura.sampling` requires only
+the standard library. Reading arrays requires NumPy. Only Zarr calls need
+the installed scientific CLI and its reader.
+
+```python
+import json
+from pathlib import Path
+from sprezzatura.sampling import read_grid, sample_npy, sample_zarr
+
+points, normals = read_grid("surface/grid.npz")
+metadata = json.loads(Path("ct.json").read_text())
+sampling = dict(frame="local", voxel_um=9.6, library=Path("build/ct/libwf_ct.so").resolve())
+offsets = [-4, 0, 4]
+values, valid, receipt = sample_npy(
+    "ct.npy", metadata, points, normals, offsets, support="support.npy", **sampling
+)
+print(receipt["status"], receipt["valid_samples_per_layer"])
+```
+
+Omit `support` when there is no separate CT mask. An explicit support file
+takes precedence over the support array in metadata. For an existing
+in-memory CT array use `sample_ct_stack` with the array in place of the NPY
+path and any boolean support array in `metadata["support"]`. To sample the
+same grid from a matching Zarr source, use the same physical metadata
+without a support array.
+
+```python
+values, valid, receipt = sample_zarr(
+    "scan.zarr", metadata, points, normals, offsets,
+    cache=Path("cache"), level=0, native_crops=True, **sampling
+)
+```
+
+Each call returns Float32 values and a boolean mask ordered by depth layer,
+height and width, plus a receipt. Check for `NO_COVERAGE` before using the
+arrays. These calls allocate results in memory and skip the full NPY file
+hash pass. For audited publication use `python -I -m sprezzatura.sampling`
+with the command arguments above. The checkout entry point
+`tools/native_ct.py` uses the same implementation. Its `source_sha256`
+digest identifies the SDK sampling module.
+
 ## Zarr v2 with the installed CLI reader
 
 Use `--zarr /path/to/scan --cache /path/to/cache --level 0` in place of

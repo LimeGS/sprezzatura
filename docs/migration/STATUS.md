@@ -25,6 +25,27 @@ commits. [Import records](../../provenance/import.json) pin the locally adapted 
 See [state.json](state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
 the private delivery for the commands and exact scope of individual runs.
 
+## SDK and native operators · 2026-12-12
+
+Branch `integration/native-operators` builds on PR 9 at `93d1787`.
+That earlier revision passed seven hosted jobs. Its evidence does not
+qualify the new branch. This work has received static review only.
+
+* P04 adds [profile diagnostics](../diagnostics.md) and the installed
+  [CT sampling module](../native-ct.md).
+* P06 exposes [grid operations](../grid.md) and [group consensus](../consensus.md)
+  through C and Python. Existing solver selection and checkpoint formats
+  are unchanged. Sparse consensus is a standalone operator.
+* P07 reuses CSR membership during prepared export. Input NPZ and the
+  full CSR restriction still require memory. See [limits](../prepared-spill.md).
+* P09 includes the CT library in the native CPU and CUDA image definitions.
+  Image builds and runtime validation remain outstanding.
+* CI reuses locked CPU builds and cancels superseded PR runs. No speedup
+  measurement is available for this change.
+
+Before promotion, compare operators with Core, verify restart and CT parity,
+and collect the remaining phase evidence from the exact candidate build.
+
 ## Integration update · 2026-12-12
 
 [PR 9](https://github.com/LimeGS/sprezzatura/pull/9) builds on main at

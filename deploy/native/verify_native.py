@@ -45,14 +45,16 @@ def verify(provenance):
         or sha(binary) != digest
     ):
         raise ValueError("unexpected native executable")
+    for name in ("libwf_solver", "libwf_ct"):
+        path = prefix / "lib" / f"{name}.so"
+        expected = (provenance / f"{name}.sha256").read_text().split()[0]
+        if (
+            path.is_symlink()
+            or not path.resolve().is_relative_to(prefix)
+            or sha(path) != expected
+        ):
+            raise ValueError(f"unexpected native library: {name}")
     library = prefix / "lib/libwf_solver.so"
-    expected = (provenance / "libwf_solver.sha256").read_text().split()[0]
-    if (
-        library.is_symlink()
-        or not library.resolve().is_relative_to(prefix)
-        or sha(library) != expected
-    ):
-        raise ValueError("unexpected native solver library")
     context = json.loads((provenance / "science.json").read_bytes())
     record = context["sdk"]
     dist = importlib.metadata.distribution("sprezzatura")

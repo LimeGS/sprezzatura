@@ -12,7 +12,7 @@ if(NOT OPENSSL_VERSION VERSION_LESS 4)
 endif()
 option(WF_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
 add_library(wf_cpu STATIC engine/src/solvers/prepared.cpp engine/src/solvers/amg.cpp engine/src/storage/session.cpp)
-target_sources(wf_cpu PRIVATE engine/src/solvers/grid.cpp)
+target_sources(wf_cpu PRIVATE engine/src/solvers/grid.cpp engine/src/solvers/consensus.cpp)
 target_compile_features(wf_cpu PUBLIC cxx_std_20)
 target_include_directories(wf_cpu PUBLIC engine/include)
 target_link_libraries(wf_cpu PRIVATE OpenSSL::Crypto Threads::Threads)
@@ -57,8 +57,15 @@ endif()
 
 # The executable and the in-process SDK share the same arithmetic.
 set_target_properties(wf_cpu PROPERTIES POSITION_INDEPENDENT_CODE ON)
-add_library(wf_solver SHARED engine/src/solvers/binding.cpp)
+add_library(wf_solver SHARED
+  engine/src/solvers/binding.cpp
+  engine/src/solvers/grid_binding.cpp
+  engine/src/solvers/consensus_binding.cpp)
 target_link_libraries(wf_solver PRIVATE wf_cpu)
 wf_flags(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)
-install(FILES engine/include/wf/solver.h DESTINATION include/wf)
+install(FILES engine/include/wf/solver.h engine/include/wf/grid.h engine/include/wf/consensus.h
+        DESTINATION include/wf)
+install(TARGETS wf_cpu ARCHIVE DESTINATION lib)
+install(FILES engine/include/wf/prepared.hpp engine/include/wf/grid.hpp engine/include/wf/consensus.hpp
+        DESTINATION include/wf)

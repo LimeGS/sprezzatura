@@ -44,9 +44,12 @@ never paste tokens into commands or URLs.
 
 ```bash
 # From the integrated repository root, build the local candidate.
-(cd components/cli && docker buildx bake --load cuda)
 cd studio
-export WINDING_FIELD_CLI_IMAGE=winding-field:cuda
+export PACKAGES="$(mktemp -d)/distributions"
+(cd .. && make test-packages OUT="$PACKAGES" && python tools/build_image.py "$PACKAGES" --variant cuda)
+export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
+make freeze-contract PY=python3
+make contract-check PY=python3
 docker compose build
 ```
 
@@ -98,8 +101,8 @@ Set the two images in `.studio-runtime.sh` (the pinned CLI
 image, and the Studio image from `docker compose build` or `deploy/Dockerfile`):
 
 ```bash
-(cd ../components/cli && docker buildx bake --load cuda)
-export WINDING_FIELD_CLI_IMAGE=winding-field:cuda   # local candidate
+# Use the CLI build from step 1, with the same source commit.
+export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
 export STUDIO_SCIENCE_IMAGE=winding-field-studio-backend:local
 ```
 

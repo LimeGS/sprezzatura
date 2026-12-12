@@ -31,7 +31,8 @@ COPY pyproject.toml alembic.ini ./
 COPY packages ./packages
 COPY services ./services
 COPY migrations ./migrations
-COPY cli-contract.snapshot.json runtime-capabilities.json workflow-inventory.json ./
+COPY deploy/candidate/ ./
+RUN /opt/winding-field/bin/python -I -c "import json, pathlib; lock=json.loads(pathlib.Path('runtime.lock.json').read_bytes()); science=json.loads(pathlib.Path('/opt/runtime-provenance/science.json').read_bytes()); assert all(lock[name][key]==science[name][key] for name in ('cli','core') for key in ('source_tree','version','sha256')) and lock['revision']==science['revision']"
 
 RUN uv venv --python /opt/winding-field/bin/python /opt/studio \
     && uv pip install --python /opt/studio/bin/python . \

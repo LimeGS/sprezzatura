@@ -38,6 +38,7 @@ def capabilities(session: DbSession, principal: CurrentPrincipal) -> dict:
     runtime = snapshot.get("runtime") or {}
     return {
         "contract_digest": contract.digest,
+        "runtime_identity": snapshot.get("runtime_identity"),
         "cli": {
             "commit": (snapshot.get("cli") or {}).get("git", {}).get("commit"),
             "dirty": (snapshot.get("cli") or {}).get("git", {}).get("dirty"),

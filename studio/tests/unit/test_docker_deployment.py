@@ -38,7 +38,9 @@ def test_backend_inherits_pinned_cli_and_isolates_studio():
     assert "ENTRYPOINT []" in dockerfile
     assert "USER 10001:10001" in dockerfile
     assert "STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json" in dockerfile
-    assert "COPY cli-contract.snapshot.json runtime-capabilities.json workflow-inventory.json ./" in dockerfile
+    assert "COPY deploy/candidate/ ./" in dockerfile
+    assert "COPY cli-contract.snapshot.json" not in dockerfile
+    assert "/opt/runtime-provenance/science.json" in dockerfile
     assert "STUDIO_WORKER_ALLOWED_EXECUTABLES" not in dockerfile
     assert re.search(r"ARG DOCKER_CLI_SHA256=[0-9a-f]{64}", dockerfile)
 

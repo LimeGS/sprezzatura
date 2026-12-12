@@ -193,8 +193,8 @@ test.beforeEach(async ({ page }) => {
 test("catalog and resources render the frozen contract and the imported revision", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "The frozen contract, made operable" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Frozen operations · 45" })).toBeVisible();
-  await expect(page.getByText("45", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Frozen operations · 59" })).toBeVisible();
+  await expect(page.getByText("59", { exact: true }).first()).toBeVisible();
 
   await page
     .getByRole("link", { name: /Resources/ })

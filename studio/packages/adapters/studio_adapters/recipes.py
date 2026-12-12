@@ -14,7 +14,7 @@ from typing import Any
 
 from .base import Capabilities, Issue, PreflightResult
 from .registry import get_adapter
-from .stages import RUN_REFERENCES
+from .stages import RUN_REFERENCES, SPIRAL_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -195,7 +195,7 @@ _recipe(
     "wf.scroll_plan",
     "scroll",
     "Split a scroll into overlapping field tiles on one global grid, from a completed coarse CT run.",
-    required=("source", "fibres", "lasagna_input", "coarse"),
+    required=("source", "fibres"),
     runtime_requirements=SCROLL_RUNTIME,
     terminal="tile plan",
     notes=(
@@ -417,6 +417,48 @@ _recipe(
     runtime_requirements={"runtime_profile": "cpu", "requires": ["ct"]},
     terminal="patches",
 )
+
+for recipe_id, title, operation, description, required in (
+    (
+        "spiral.calibrate",
+        "Calibrate spiral",
+        "wf.calibrate_spiral",
+        "Estimate the umbilicus, handedness and sheet step for a field.",
+        (),
+    ),
+    (
+        "field.correct",
+        "Fit field correction",
+        "wf.correct_field",
+        "Fit a correction from AFV fibres or verified surface patches.",
+        (),
+    ),
+    (
+        "spiral.extract",
+        "Extract spiral turns",
+        "wf.extract_spiral",
+        "Extract an inclusive pair of turn bounds from a calibrated field.",
+        ("turns",),
+    ),
+    (
+        "range.cut",
+        "Cut range into pieces",
+        "wf.cut_range",
+        "Partition a completed range into lattice windows with optional overlap.",
+        ("range",),
+    ),
+):
+    if operation in SPIRAL_OPERATIONS:
+        _recipe(
+            recipe_id,
+            title,
+            operation,
+            "range",
+            description,
+            required=required,
+            terminal="operation",
+            notes=(RESEARCH_NOTE,),
+        )
 
 # -- ranges --------------------------------------------------------------
 _recipe(
@@ -859,6 +901,11 @@ def recipe_payload(recipe: Recipe) -> dict:
     adapter = get_adapter(recipe.operation_id)
     parameters = adapter.parameter_schema()
     properties = parameters.get("properties", {})
+    if recipe.operation_id in SPIRAL_OPERATIONS:
+        # Cache and resumption are managed by the worker rather than new-run inputs.
+        for name in ("cache", "resume"):
+            if name in properties:
+                properties[name]["readOnly"] = True
     for name, value in recipe.defaults.items():
         if value != "$required" and name in properties:
             properties[name]["default"] = value

@@ -32,6 +32,10 @@ RECEIPT_NAMES = {
     "PATCHES.json": "patches_receipt",
     "FAILED.json": "failure_receipt",
     "RANGE.json": "range_receipt",
+    "SPIRAL-CALIBRATION.json": "spiral_calibration",
+    "CORRECTION.json": "field_correction",
+    "SPIRAL.json": "spiral_turns",
+    "PIECES.json": "range_pieces",
     "UVW.json": "uvw_receipt",
     "ATLAS.json": "atlas_receipt",
     "SHEET.json": "sheet_receipt",
@@ -52,6 +56,10 @@ REQUIRED_KEYS = {
     "tifxyz_marker": {"status"},
     "tifxyz_receipt": {"levels"},
     "range_receipt": {"status"},
+    "spiral_calibration": {"schema", "settings", "umbilicus", "apply_estimates"},
+    "field_correction": {"schema", "status", "binding", "score", "sha256"},
+    "spiral_turns": {"status", "version", "recipe_sha256", "turns_requested", "turns_written", "per_turn"},
+    "range_pieces": {"schema", "status", "faces", "pieces"},
     "uvw_receipt": {"status"},
     "atlas_receipt": {"files"},
     "sheet_receipt": {"w"},
@@ -117,6 +125,23 @@ def _read_candidate(path: Path, root: Path) -> Publication | None:
     kind = _classify(path.name, payload)
     required = REQUIRED_KEYS.get(kind)
     verified = True if required is None else required <= set(payload)
+    if verified and kind == "spiral_calibration":
+        verified = payload["schema"] == "winding-spiral-calibration-v1" and isinstance(payload["umbilicus"], dict)
+    if verified and kind == "field_correction":
+        verified = payload["schema"] == "winding-field-correction-v1" and payload["status"] in ("GAIN", "NO_GAIN")
+    if verified and kind == "spiral_turns":
+        verified = (
+            payload["version"] == "spiral-grid-v1"
+            and payload["status"] in ("SPIRAL_READY", "EMPTY")
+            and isinstance(payload["per_turn"], list)
+            and len(payload["per_turn"]) == payload["turns_written"]
+        )
+    if verified and kind == "range_pieces":
+        verified = (
+            payload["schema"] == "winding-range-pieces-v1"
+            and payload["status"] in ("PIECES_READY", "EMPTY")
+            and isinstance(payload["pieces"], list)
+        )
     raw_meta = None
     if not verified or kind == "unknown_receipt":
         raw_meta = {"payload": payload, "note": "unknown schema preserved raw; interpretation blocked"}

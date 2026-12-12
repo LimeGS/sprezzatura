@@ -49,7 +49,7 @@ def _validate_one(name: str, spec: dict, value: Any, errors: list[Issue]) -> Any
         ):
             errors.append(Issue("INVALID_ROI", f"{name} must be six non-negative half-open bounds", path))
         return value
-    if kind in {"float_list", "list"}:
+    if kind in {"float_list", "int_list", "list"}:
         if not isinstance(value, (list, tuple)):
             errors.append(Issue("INVALID_TYPE", f"{name} must be a list", path))
             return value
@@ -62,6 +62,15 @@ def _validate_one(name: str, spec: dict, value: Any, errors: list[Issue]) -> Any
             and len(value) % nargs
         ):
             errors.append(Issue("INVALID_TYPE", f"{name} takes groups of {nargs} values", path))
+        if kind in {"float_list", "int_list"}:
+            if (nargs == "+" and not value) or (
+                isinstance(nargs, int) and spec.get("action") != "append" and len(value) != nargs
+            ):
+                errors.append(Issue("INVALID_TYPE", f"{name} has the wrong number of values", path))
+            if kind == "int_list":
+                if not all(_is_int(item) for item in value):
+                    errors.append(Issue("INVALID_TYPE", f"{name} must contain integers", path))
+                return list(value)
         item_kind = "float" if kind == "float_list" else "str"
         for index, item in enumerate(value):
             if item_kind == "float" and (

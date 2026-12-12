@@ -1,6 +1,6 @@
 """Field-solver settings the CLI refuses, checked before a plan is accepted.
 
-Mirrors ``winding_field.config.validate_config`` (CLI 2.0.3, 165449d) for the
+Mirrors ``winding_field.config.validate_config`` for the
 Schwarz, colour-batch, prior, orientation, disk-estimate and flattening-scope flags, plus the memory checks the
 CLI makes when the field stage starts (``field.memory_plan``), so a plan that
 the CLI would refuse is refused in preflight with the same reason instead of
@@ -10,6 +10,7 @@ failing as a run. Only operations whose frozen parser has these parameters
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -39,16 +40,116 @@ def local_devices(value: Any) -> list[str] | None:
     return None
 
 
+def winding_surface(parameters: dict) -> bool:
+    if parameters.get("surface_model") is not None:
+        return parameters["surface_model"] == "winding-surface"
+    return parameters.get("prediction") == "winding-surface" or bool(
+        parameters.get("winding_tiles") or parameters.get("winding_model_path")
+    )
+
+
+def _model_issues(operation_id: str, parameters: dict) -> list[Issue]:
+    issues = []
+    tiles = ("winding_model_path", "winding_tile_size", "winding_tile_stride")
+    winding_flags = (
+        *tiles,
+        "winding_tiles",
+        "phase_pair_weight",
+        "max_phase_span_turns",
+        "embedding_pair_weight",
+        "embedding_min_cosine",
+        "afv_cut_phase_turns",
+        "afv_cut_min_cosine",
+    )
+    scroll = operation_id == "wf.scroll_plan"
+    winding = parameters.get("surface_model") == "winding-surface" if scroll else winding_surface(parameters)
+    if not winding:
+        if scroll and (not parameters.get("coarse") or not parameters.get("lasagna_input")):
+            issues.append(
+                Issue(
+                    "LASAGNA_INPUT_REQUIRED", "Lasagna scroll plans require a coarse field and Lasagna input.", "coarse"
+                )
+            )
+        if (
+            any(_set(parameters, name) for name in winding_flags)
+            or parameters.get("prediction") == "winding-surface"
+            or parameters.get("field_orientation") == "tile-sync"
+        ):
+            issues.append(Issue("WINDING_REQUIRED", "Select winding-surface to use these options.", "surface_model"))
+        return issues
+    if any(
+        _set(parameters, name)
+        for name in parameters
+        if name.startswith("lasagna_")
+        and (
+            name in ("lasagna_input", "lasagna_geometry", "lasagna_model_path", "lasagna_python")
+            or name.endswith("_downsample")
+        )
+    ):
+        issues.append(
+            Issue(
+                "WINDING_LASAGNA_CONFLICT",
+                "Winding-surface conflicts with Lasagna inputs or inference options.",
+                "surface_model",
+            )
+        )
+    if parameters.get("winding_tiles") and any(_set(parameters, name) for name in tiles):
+        issues.append(Issue("WINDING_TILES_CONFLICT", "Choose imported tiles or model inference.", "winding_tiles"))
+    stride = parameters.get("winding_tile_stride")
+    size = parameters.get("winding_tile_size", 192)
+    if (
+        not _is_int(size)
+        or not 16 <= size <= 512
+        or (stride is not None and (not _is_int(stride) or not 8 <= stride < size))
+    ):
+        issues.append(
+            Issue(
+                "WINDING_TILE_SIZE",
+                "Tile size must be 16–512. Stride must be at least 8 and below tile size.",
+                "winding_tile_stride",
+            )
+        )
+    return issues
+
+
+def _long_pair_issues(parameters: dict) -> list[Issue]:
+    lags = parameters.get("fibre_long_lags_um")
+    if lags is None and parameters.get("fibre_long_weight") is None:
+        return []
+    if (
+        not isinstance(lags, (list, tuple))
+        or not lags
+        or not all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in lags)
+        or any(left >= right for left, right in zip(lags, lags[1:]))
+    ):
+        return [
+            Issue(
+                "LONG_PAIR_LAGS", "Enter strictly increasing positive fibre lags in micrometres.", "fibre_long_lags_um"
+            )
+        ]
+    weight = parameters.get("fibre_long_weight", parameters.get("fibre_weight", 1.0))
+    if type(weight) not in (int, float) or not math.isfinite(weight) or weight <= 0:
+        return [Issue("LONG_PAIR_WEIGHT", "Long fibre pairs require a positive finite weight.", "fibre_long_weight")]
+    scope = parameters.get("field_pair_scope", "global" if parameters.get("field_coarse_factor") else "block")
+    if scope != "global" or parameters.get("field_scope") == "supported" or parameters.get("bounded_preparation"):
+        return [
+            Issue("LONG_PAIR_SCOPE", "Use global pairs, the full field and unbounded preparation.", "field_pair_scope")
+        ]
+    return []
+
+
 def field_rule_issues(operation_id: str, parameters: dict, capabilities: Capabilities | None = None) -> list[Issue]:
+    if operation_id == "wf.scroll_plan":
+        return _model_issues(operation_id, parameters)
     if operation_id not in FIELD_OPERATIONS:
         return []
-    issues: list[Issue] = []
+    issues = _model_issues(operation_id, parameters) + _long_pair_issues(parameters)
 
     def refuse(code: str, message: str, field: str) -> None:
         issues.append(Issue(code, message, field))
 
     # --flattening-scope sheet (CLI 2.0.1, cli.py): native surfaces flattened by SLIM; an
-    # unset method resolves to SLIM for native output where Flatboi runs.
+    # unset method resolves to SLIM on supported Linux native exports.
     if parameters.get("flattening_scope") == "sheet" and (
         parameters.get("surface_output", "native") != "native"
         or parameters.get("flattening_method") not in (None, "slim")
@@ -240,6 +341,31 @@ def export_run_issues(parameters: dict) -> list[Issue]:
 def surface_rule_issues(operation_id: str, parameters: dict) -> list[Issue]:
     """``prepared mesh|render|surfaces|ranges`` share one parser; the CLI refuses flags
     that belong to another action (surface_workflow.main, CLI #134)."""
+    if operation_id in {"wf.calibrate_spiral", "wf.correct_field", "wf.extract_spiral"}:
+        issues = []
+        if not any(parameters.get(name) for name in ("config", "field_path", "field_url")):
+            issues.append(
+                Issue("FIELD_REQUIRED", "Provide a field recipe, a local field revision or a field URL.", "config")
+            )
+        if operation_id == "wf.correct_field" and not (
+            parameters.get("fibres_afv") or parameters.get("verified_patches")
+        ):
+            issues.append(Issue("CORRECTION_INPUT", "Supply AFV fibres, verified patches or both.", "fibres_afv"))
+        turns = parameters.get("turns")
+        if (
+            isinstance(turns, (list, tuple))
+            and len(turns) == 2
+            and all(_is_int(v) for v in turns)
+            and turns[0] > turns[1]
+        ):
+            issues.append(Issue("TURN_ORDER", "First turn must be at most the last turn.", "turns"))
+        return issues
+    if operation_id == "wf.cut_range":
+        issues = []
+        for name, minimum in [("z_samples", 2), ("overlap_ticks", 0)]:
+            if _set(parameters, name) and (not _is_int(parameters[name]) or parameters[name] < minimum):
+                issues.append(Issue("CUT_LIMIT", f"{name} must be at least {minimum}.", name))
+        return issues
     if operation_id == "wf.export_spiral_crossings":
         return spiral_crossings_issues(parameters)
     if operation_id == "wf.export_sheets":

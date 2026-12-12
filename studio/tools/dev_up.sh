@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 if docker info >/dev/null 2>&1; then
-  # Published CLI image by digest, or a local build when ghcr.io does not have it.
+  # Use the same explicit CLI image used to generate the Studio runtime lock.
   WINDING_FIELD_CLI_IMAGE="$(tools/cli_image.sh)"
   export WINDING_FIELD_CLI_IMAGE
   echo "CLI image: $WINDING_FIELD_CLI_IMAGE"

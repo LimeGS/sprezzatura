@@ -76,15 +76,17 @@ export function CatalogScreen() {
         />
         <Stat
           label="CLI checkout"
-          value={<span className="font-mono text-sm">{caps.cli.commit.slice(0, 10)}</span>}
-          detail={caps.cli.dirty ? "dirty worktree (recorded)" : "clean worktree"}
+          value={<span className="font-mono text-sm">{caps.cli.commit?.slice(0, 10) ?? "unrecorded"}</span>}
+          detail={
+            !caps.cli.commit ? "No checkout metadata" : caps.cli.dirty ? "dirty worktree (recorded)" : "clean worktree"
+          }
           tone={caps.cli.dirty ? "warn" : "neutral"}
         />
         <Stat
           label="Core pin"
-          value={caps.core.matches_pinned_revision ? "matched" : "drifted"}
-          detail={caps.core.pinned_revision.slice(0, 12)}
-          tone={caps.core.matches_pinned_revision ? "good" : "bad"}
+          value={!caps.core.pinned_revision ? "unrecorded" : caps.core.matches_pinned_revision ? "matched" : "drifted"}
+          detail={caps.core.pinned_revision?.slice(0, 12) ?? "No revision metadata"}
+          tone={!caps.core.pinned_revision ? "neutral" : caps.core.matches_pinned_revision ? "good" : "bad"}
         />
         <Stat
           label="Accelerators"

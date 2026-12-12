@@ -316,7 +316,19 @@ def build_plan(
     )
 
     blocked = FORBIDDEN_PARAMETERS | OPERATION_FORBIDDEN_PARAMETERS.get(recipe.operation_id, set())
-    if forbidden := sorted(blocked & set(parameters or {})):
+    from studio_adapters.stages import SPIRAL_OPERATIONS
+
+    protected = {"winding_tiles", "winding_model_path", "support_mask", "correction"}
+    if recipe.operation_id in SPIRAL_OPERATIONS:
+        protected.update(name for name, spec in adapter.contract["parameters"].items() if spec["value_kind"] == "path")
+    if protected & set(parameters or {}):
+        raise ApiError(
+            422,
+            "SERVER_OWNED_PATH",
+            "Select an input revision or a completed producer instead of a file path.",
+            field_path="parameters",
+        )
+    if forbidden := sorted(blocked & (set(parameters or {}) | set(input_revisions or {}))):
         raise ApiError(
             422,
             "PARAMETER_NOT_ALLOWED",
@@ -331,7 +343,7 @@ def build_plan(
     if any(name in RUN_REFERENCES.get(recipe.operation_id, {}) for name in parameters or {}):
         raise ApiError(422, "SERVER_OWNED_PATH", "select the producing run instead of a path", field_path="parameters")
     if any(name in parameters for name in OUTPUT_PARAMETERS | {"run", "field_run"} | REUSE_PATH_PARAMETERS) or any(
-        name in input_revisions for name in REUSE_PATH_PARAMETERS | {"reuse_run_id"}
+        name in input_revisions for name in REUSE_PATH_PARAMETERS | OUTPUT_PARAMETERS | {"reuse_run_id"}
     ):
         raise ApiError(
             422,
@@ -501,6 +513,7 @@ def build_plan(
         "input_revisions": dict(input_revisions or {}),
         "resolved_inputs": resolved,
         "contract_digest": adapter.contract and _contract_digest(adapter),
+        "runtime_identity": get_adapter_identity(),
         "preflight": {
             "ok": preflight.ok,
             "errors": [issue.as_dict() for issue in preflight.errors],
@@ -605,6 +618,12 @@ def build_plan(
     return plan
 
 
+def get_adapter_identity():
+    from studio_contracts.snapshot import load_contract
+
+    return load_contract().data.get("runtime_identity")
+
+
 def _contract_digest(adapter) -> str:
     from studio_contracts.snapshot import load_contract
 
@@ -689,6 +708,13 @@ def require_ready_plan(session: Session, project_id: str, plan_id: str) -> Plan:
         plan.state = "EXPIRED"
         raise ApiError(409, "PLAN_EXPIRED", "the plan expired; revalidate before starting a run")
     payload = plan.payload or {}
+    from studio_contracts.snapshot import contract_version
+
+    if (
+        payload.get("contract_digest") != contract_version()
+        or payload.get("runtime_identity") != get_adapter_identity()
+    ):
+        raise ApiError(409, "PLAN_CONTRACT_CHANGED", "The CLI contract changed. Submit a new plan.")
     from .prepared_assets import expand_request
 
     _, effective_inputs = expand_request(
@@ -739,4 +765,6 @@ def frozen_request_for_run(plan: Plan, run: Run) -> dict:
         merged["__reuse_source"] = reuse
     if source := (plan.payload or {}).get("mesh_source"):
         merged["__mesh_source"] = source
+    if identity := (plan.payload or {}).get("runtime_identity"):
+        merged["__runtime_identity"] = identity
     return merged

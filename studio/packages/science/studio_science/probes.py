@@ -140,7 +140,10 @@ def runtime(refresh: bool = False) -> dict:
     cached = _CACHE.get((python, console))
     if not refresh and cached and now - cached[0] < RUNTIME_TTL:
         return cached[1]
+    from studio_contracts.snapshot import load_contract
+
     value = {
+        "runtime_identity": load_contract().data.get("runtime_identity"),
         "python_executable": python,
         "cli_executable": console,
         "torch": _torch_state(python),

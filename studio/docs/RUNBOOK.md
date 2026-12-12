@@ -111,9 +111,7 @@ kills containers labelled with its name. Native SLIM requires the candidate CLI,
 science service runs a small solve. Before launching the CLI, the worker checks the
 solver source hash and CUDA identity inside the selected job image.
 
-`WINDING_FIELD_CLI_ROOT` and `WINDING_FIELD_CORE_ROOT` locate the checkouts whose
-git state the contract freeze records; the parsers themselves are introspected in
-the image (`--image`, default `WINDING_FIELD_CLI_IMAGE`).
+The integrated capture reads the CLI and core Git trees from the monorepo, compares them with the installed wheel manifests and introspects the parser inside the selected Docker image by immutable local ID. The registry digest is recorded separately when present. The historical snapshot in the Studio root is reserved for compatibility tests.
 
 ## Contract drift
 
@@ -122,10 +120,9 @@ make contract-check     # compare parser surface and provenance to the snapshot
 make client-check       # generated TypeScript client matches OpenAPI
 ```
 
-When the CLI checkout moves, review the parser diff, re-run
-`make contract-check`, then re-freeze explicitly with
-`.venv/bin/studio-freeze-contract --image <cli-image@sha256:...>`. Commit the refreshed snapshot, inventory,
-capabilities and coverage matrix together. Never edit the snapshot by hand.
+Use an isolated Studio Python with the installed candidate adapters and contracts. Set `PY` to that interpreter and `PACKAGES` to the distribution directory. For a fresh capture, archive the previous `deploy/candidate` directory and run `make freeze-contract`. This creates the snapshot, lock, coverage matrix, inventory and runtime candidates together. Keep them together when rebuilding the services. Run `make runtime-check` with the original wheel directory. Never edit the snapshot by hand.
+
+For a CPU-only preflight, `make test-candidate-api CLI_PYTHON=/absolute/path/to/cli/python` introspects a locally installed CLI in an isolated subprocess. This tests the 59 API routes, new typed recipes, MCP permissions, rejected requests, simulated worker claims and receipt discovery. Its temporary parser capture cannot qualify an image or a scientific output.
 
 ## Workers and runtime profiles
 
@@ -163,8 +160,11 @@ Studio requires an explicit candidate CLI image for the science service build an
 For local qualification, build the integrated CLI from this checkout, then rebuild Studio from the same image:
 
 ```bash
-(cd ../components/cli && docker buildx bake --load cuda)
-export WINDING_FIELD_CLI_IMAGE=winding-field:cuda
+export PACKAGES="$(mktemp -d)/distributions"
+(cd .. && make test-packages OUT="$PACKAGES" && python tools/build_image.py "$PACKAGES" --variant cuda)
+export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
+make freeze-contract PY=python3
+make contract-check PY=python3
 docker compose build
 docker compose up -d
 ```

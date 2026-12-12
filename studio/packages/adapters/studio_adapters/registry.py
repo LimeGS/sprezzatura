@@ -8,7 +8,15 @@ from studio_contracts.snapshot import load_contract
 
 from .base import OperationAdapter
 
-NEW = {"wf.run", "wf.demo", "wf.join_ranges"}
+NEW = {
+    "wf.run",
+    "wf.demo",
+    "wf.join_ranges",
+    "wf.calibrate_spiral",
+    "wf.correct_field",
+    "wf.extract_spiral",
+    "wf.cut_range",
+}
 MUTATING = {"wf.prepare", "wf.fibres", "wf.field", "wf.mesh", "wf.flatten", "wf.assemble", "wf.render", "wf.resume"}
 READ_ONLY = {
     "wf.inspect",
@@ -105,6 +113,10 @@ SCREEN = {
     "wf.export_spiral_crossings": "Surfaces / Atlas",
     "wf.extract_range": "Surfaces / Atlas",
     "wf.join_ranges": "Surfaces / Atlas",
+    "wf.calibrate_spiral": "Plan",
+    "wf.correct_field": "Plan",
+    "wf.extract_spiral": "Plan",
+    "wf.cut_range": "Plan",
     "wf.tifxyz": "Surfaces / Atlas",
     "wf.verify_tifxyz": "Surfaces / Atlas",
     "wf.surface_export": "Surfaces / Atlas",

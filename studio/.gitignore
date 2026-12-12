@@ -17,6 +17,7 @@ build/
 tmp/
 studio-data/
 artifacts-local/
+deploy/candidate/
 test-results/
 playwright-report/
 contract/cli-contract.snapshot.json.tmp

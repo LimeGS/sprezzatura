@@ -8,6 +8,13 @@ from dataclasses import asdict
 from . import EngineError, Session, inspect
 
 
+def _payload(result):
+    data = asdict(result)
+    if data.get("coarse_factor") is None:
+        data.pop("coarse_factor", None)
+    return data
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", default="sprezzatura-native")
@@ -19,6 +26,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--workers", type=int, default=1, help="guarded Schwarz workers (1..32)"
+    )
+    parser.add_argument(
+        "--coarse-factor",
+        action="append",
+        type=int,
+        help="trilinear Schwarz coarse grid spacing (2..65536)",
     )
     parser.add_argument(
         "--spill-rows",
@@ -42,6 +55,9 @@ def main() -> int:
         if name in ("solve", "resume", "resume-to"):
             command.add_argument("iterations", type=int)
     args = parser.parse_args()
+    if args.coarse_factor and len(args.coarse_factor) != 1:
+        parser.error("duplicate --coarse-factor")
+    factor = args.coarse_factor[0] if args.coarse_factor else None
     try:
         if args.command in ("inspect", "plan"):
             result = inspect(
@@ -50,9 +66,10 @@ def main() -> int:
                 executable=args.executable,
                 block_size=args.block_size,
                 workers=args.workers,
+                coarse_factor=factor,
                 spill_rows=args.spill_rows,
             )
-            print(json.dumps(asdict(result)))
+            print(json.dumps(_payload(result)))
             return 0
         session = Session(
             args.problem,
@@ -61,6 +78,7 @@ def main() -> int:
             executable=args.executable,
             block_size=args.block_size,
             workers=args.workers,
+            coarse_factor=factor,
             spill_rows=args.spill_rows,
         )
         if args.command == "solve":
@@ -75,7 +93,7 @@ def main() -> int:
             receipt = session.verify()
         print(
             json.dumps(
-                asdict(receipt) | {"binary_sha256": session.binary_sha256},
+                _payload(receipt) | {"binary_sha256": session.binary_sha256},
                 allow_nan=False,
             )
         )

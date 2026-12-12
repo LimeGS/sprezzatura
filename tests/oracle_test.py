@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tools import oracle as o
+from tools.schwarz_oracle import sweep_error
 
 
 class TestOracle(unittest.TestCase):
@@ -17,6 +18,10 @@ class TestOracle(unittest.TestCase):
     def compare(self, field, **kw):
         params = {"shape": self.p.shape, "mask": self.m["mask"], "units": "turns"}
         return o.compare(self.p, self.ref, self.m, field, **(params | kw))
+
+    def test_nonfinite_transfer(self):
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            sweep_error([0, 0], [0, 1], [0, math.nan])
 
     def test_frozen_cases(self):
         for name in o.CASES:

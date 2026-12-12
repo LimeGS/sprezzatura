@@ -42,7 +42,8 @@ public:
     std::string canonical() const;
     std::size_t nodes() const { return diagonal_.size(); }
     std::size_t rows() const;
-    void partition(std::size_t width, std::size_t workers = 1);
+    void partition(std::size_t width, std::size_t workers = 1, std::size_t factor = 0);
+    std::size_t coarse_factor() const { return factor_; }
     const std::vector<std::size_t>& batch_ends() const { return batch_ends_; }
     std::size_t block_size() const { return block_size_; }
     std::size_t blocks() const { return incidence_.size(); }
@@ -63,6 +64,9 @@ private:
     std::size_t block_size_ = 0;
     std::vector<std::vector<std::size_t>> incidence_;
     std::vector<std::size_t> batch_ends_;
+    std::size_t factor_ = 0, coarse_nodes_ = 0;
+    std::vector<std::vector<Term>> transfer_;
+    void correct_coarse(Vector& field) const;
     void sweep(Vector& field) const;
     void correct_block(Vector& field, std::size_t block) const;
     long double energy_delta(const Vector& field, const Vector& old, std::size_t block) const;

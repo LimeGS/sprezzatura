@@ -62,7 +62,8 @@ std::string encode(const Problem& p, const State& s) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(17);
-    if (p.block_size()) out << "WFSCHWARZ1 " << p.block_size() << ' ';
+    if (p.coarse_factor()) out << "WFSCHWARZ2 " << p.block_size() << ' ' << p.coarse_factor() << ' ';
+    else if (p.block_size()) out << "WFSCHWARZ1 " << p.block_size() << ' ';
     else out << "WFPCG1 ";
     out << p.digest() << ' ' << s.iterations << '\n';
     for (const auto* v : {&s.field, &s.residual, &s.direction}) {
@@ -161,7 +162,10 @@ State Session::load(const Problem& p, std::string* generation) const {
     in >> tag;
     if (p.block_size()) {
         std::size_t width;
-        if (tag != "WFSCHWARZ1" || !(in >> width) || width != p.block_size())
+        std::size_t factor;
+        if (tag != (p.coarse_factor() ? "WFSCHWARZ2" : "WFSCHWARZ1")
+            || !(in >> width) || width != p.block_size()
+            || (p.coarse_factor() && (!(in >> factor) || factor != p.coarse_factor())))
             throw std::runtime_error("incompatible Schwarz partition");
     } else if (tag != "WFPCG1") {
         throw std::runtime_error("incompatible solver");

@@ -309,7 +309,8 @@ Report Problem::verify(const State& s) const {
     return {residual, divide(residual, scale_), energy, residual <= multiply(tolerance, scale_)};
 }
 
-void Problem::partition(std::size_t width, std::size_t workers) {
+void Problem::partition(std::size_t width, std::size_t workers, std::size_t factor) {
+    require(!factor || (factor >= 2 && factor <= max_nodes), "invalid coarse factor");
     require(workers > 0 && workers <= 32, "workers must be in [1,32]");
     require(width > 0 && width <= nodes(), "invalid block size");
     std::vector<std::vector<std::size_t>> incidence((nodes() + width - 1) / width);
@@ -337,6 +338,38 @@ void Problem::partition(std::size_t width, std::size_t workers) {
         for (auto row : indices) last[row] = b + 1;
     }
     ends.push_back(incidence.size());
+    // Tensor product of the three endpoint-inclusive linear interpolants.
+    // Anchors have empty rows in P, but remain in the fine residual.
+    std::vector<std::vector<Term>> transfer;
+    std::size_t size = 1;
+    if (factor) {
+        transfer.resize(nodes());
+        for (std::size_t i = 0; i < nodes(); ++i)
+            if (!fixed_[i]) transfer[i].push_back({0, 1});
+        auto stride = nodes();
+        for (auto n : shape_) {
+            stride /= n;
+            const auto count = 1 + (n - 1 + factor - 1) / factor;
+            size *= count;
+            for (std::size_t i = 0; i < nodes(); ++i) {
+                const auto x = (i / stride) % n;
+                const auto left = x / factor;
+                const auto span = std::min(factor, n - 1 - left * factor);
+                const double t = span ? static_cast<double>(x % factor) / span : 0;
+                auto& terms = transfer[i];
+                const auto length = terms.size();
+                for (std::size_t k = 0; k < length; ++k) {
+                    const auto index = terms[k].index * count + left;
+                    const auto c = terms[k].coefficient;
+                    terms[k] = {index + (t == 1), c * (t == 1 ? 1 : 1 - t)};
+                    if (t > 0 && t < 1) terms.push_back({index + 1, c * t});
+                }
+            }
+        }
+    }
+    factor_ = factor;
+    coarse_nodes_ = size;
+    transfer_ = std::move(transfer);
     batch_ends_ = std::move(ends);
     block_size_ = width;
     incidence_ = std::move(incidence);
@@ -345,11 +378,13 @@ void Problem::partition(std::size_t width, std::size_t workers) {
 long double Problem::energy_delta(const Vector& field, const Vector& old, std::size_t block) const {
     // Form the difference before summing. Subtracting rounded objective
     // totals loses the sign near a nonzero least-squares minimum.
-    const auto begin = block * block_size_;
+    const bool global = block == blocks();
+    const auto begin = global ? 0 : block * block_size_;
     long double change = 0;
     RowCursor buffer;
-    for (auto j : incidence_[block]) {
-        const auto& row = row_at(j, buffer);
+    const auto count = global ? rows() : incidence_[block].size();
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto& row = row_at(global ? k : incidence_[block][k], buffer);
         long double residual = -static_cast<long double>(row.target);
         long double update = 0;
         for (auto [i, c] : row.terms) {
@@ -408,7 +443,59 @@ void Problem::correct_block(Vector& field, std::size_t block) const {
     }
 }
 
+void Problem::correct_coarse(Vector& field) const {
+    // Solve min || W^(1/2) (R P e - (b - R x)) || without forming a
+    // dense normal matrix. Merge repeated columns before computing Jacobi.
+    Problem coarse;
+    if (file_) coarse.file_ = std::make_shared<RowFile>();
+    coarse.anchors_.resize(coarse_nodes_);
+    coarse.diagonal_.resize(coarse_nodes_);
+    std::vector<std::size_t> seen(coarse_nodes_, rows()), position(coarse_nodes_);
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
+        Row projected{row.weight, 0, {}};
+        double product = 0;
+        for (auto [i, c] : row.terms) {
+            product = checked(product + multiply(c, field[i]));
+            for (auto [k, w] : transfer_[i]) {
+                if (seen[k] != j) {
+                    seen[k] = j;
+                    position[k] = projected.terms.size();
+                    projected.terms.push_back({k, 0});
+                }
+                auto& value = projected.terms[position[k]].coefficient;
+                value = checked(value + multiply(c, w));
+            }
+        }
+        std::erase_if(projected.terms, [](Term t) { return t.coefficient == 0; });
+        if (projected.terms.empty()) continue;
+        projected.target = checked(row.target - product);
+        for (auto [k, c] : projected.terms) {
+            auto& d = coarse.diagonal_[k];
+            d = checked(d + multiply(multiply(row.weight, c), c));
+        }
+        if (file_) coarse.file_->append(projected);
+        else coarse.rows_.push_back(std::move(projected));
+    }
+    if (coarse.file_) coarse.file_->seal();
+    for (double d : coarse.diagonal_) coarse.fixed_.push_back(d == 0);
+    auto initial = coarse.initial();
+    coarse.scale_ = norm(initial.residual);
+    if (coarse.scale_ == 0) return;
+    const auto step = coarse.advance(std::move(initial), std::min<std::size_t>(64, coarse_nodes_));
+    Vector candidate = field;
+    for (std::size_t i = 0; i < nodes(); ++i) {
+        double delta = 0;
+        for (auto [k, w] : transfer_[i])
+            delta = checked(delta + multiply(w, step.field[k]));
+        if (!fixed_[i]) candidate[i] = checked(field[i] + delta);
+    }
+    if (energy_delta(candidate, field, blocks()) < 0) field.swap(candidate);
+}
+
 void Problem::sweep(Vector& field) const {
+    if (factor_) correct_coarse(field);
     std::size_t first = 0;
     std::vector<std::future<void>> jobs;
     for (const auto end : batch_ends_) {
@@ -437,7 +524,25 @@ State Problem::advance(State s, std::size_t budget) const {
             ++s.iterations;
             s.residual = evaluate(s.field, false);
             s.direction = precondition(s.residual);
-            if (norm(s.residual) <= multiply(tolerance, scale_)) break;
+            const auto residual_norm = norm(s.residual);
+            if (residual_norm > multiply(tolerance, scale_)) continue;
+            // Adding the local correction to a prolonged field can lose the
+            // last bit even for a diagonal system. Try one Jacobi refinement
+            // at convergence, retaining both the energy and residual guards.
+            if (factor_ && residual_norm > 0) {
+                Vector candidate = s.field;
+                for (std::size_t i = 0; i < nodes(); ++i)
+                    if (!fixed_[i]) candidate[i] = checked(candidate[i] + s.direction[i]);
+                if (energy_delta(candidate, s.field, blocks()) < 0) {
+                    auto residual = evaluate(candidate, false);
+                    if (norm(residual) < residual_norm) {
+                        s.field.swap(candidate);
+                        s.residual.swap(residual);
+                        s.direction = precondition(s.residual);
+                    }
+                }
+            }
+            break;
         }
         return s;
     }

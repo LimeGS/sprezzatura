@@ -31,6 +31,27 @@ build refuses those inputs before publication. The SDK rejects a contradictory
 successful report above tolerance plus one ULP. Rejections are tested. Keep the
 same trusted binary on resume. See [native limits](../native.md).
 
+## Two-level Schwarz measurements
+
+[The harness](../../benchmarks/coarse.py) ran on one Linux CPU with two
+warmup pairs then ten balanced pairs per prepared 12-node problem.
+Timing includes process startup, all durable sweep publications, reload and
+in-process comparison against a precomputed exact rational solution.
+The ratio is paired two-level over one-level time. Intervals use the
+paired bootstrap. The executable and block widths are fixed within each
+pair. Factor 2 is experimental. These runs say little about larger grids,
+physical disk latency or GPU throughput.
+
+| Case | One level median ms | Two levels median ms | Median ratio | 95% interval | Timing gate |
+|---|---:|---:|---:|---:|---|
+| ramp | 18.511 | 4.250 | 0.230 | 0.223–0.239 | PASS |
+| coupled | 7.672 | 5.054 | 0.657 | 0.641–0.674 | PASS |
+
+See evidence/multiscale for protocols, samples and verification records.
+The 45-node reference uses the frozen Python CoarseSpace on the rational
+normal matrix and performs ordered scalar updates. The complete historical
+persistent solver is outside this comparison.
+
 ## Exploratory measurements
 
 One warm-cache Linux x86-64 process campaign used two warmup pairs followed

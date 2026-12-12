@@ -22,6 +22,32 @@ reject() {
     fi
 }
 ramp=$root/tests/native/ramp.rows
+reject --coarse-factor 2 inspect "$ramp"
+reject --block-size 1 --coarse-factor 1 inspect "$ramp"
+reject --block-size 1 --coarse-factor 65537 inspect "$ramp"
+reject --block-size 1 --coarse-factor 2 --coarse-factor 2 inspect "$ramp"
+# Both coarse endpoints fixed and the second-difference row cancels under P.
+cat >"$tmp/cancel" <<'ROWS'
+WFROWS1 1 1 5 2 4
+0 2
+4 -1
+1 0 3 1 1 2 -2 3 1
+1 1 1 1 1
+1 2 1 2 1
+1 3 1 3 1
+ROWS
+"$exe" --block-size 1 --coarse-factor 4 --spill-rows solve "$tmp/cancel" "$tmp/coarse" 50 >"$tmp/result"
+grep -q '"converged":true' "$tmp/result"
+reject --block-size 1 resume "$tmp/coarse" 1
+# A rounded correction from a nonzero coarse field previously left node 18
+# one ulp above its exact value on this diagonal problem.
+{
+    echo "WFROWS1 1 1 20 0 20"
+    for ((i=0;i<20;i++)); do echo "1 $((i%17)) 1 $i 1"; done
+} >"$tmp/diagonal"
+"$exe" --block-size 2 --coarse-factor 2 solve "$tmp/diagonal" "$tmp/refine" 1 >"$tmp/result"
+grep -Fq '"field":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0,1,2]' "$tmp/result"
+
 "$exe" canonical "$ramp" > "$tmp/canonical"
 cmp "$ramp" "$tmp/canonical"
 "$exe" solve "$ramp" "$tmp/run" 1 > "$tmp/paused"

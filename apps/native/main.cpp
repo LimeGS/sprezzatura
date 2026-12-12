@@ -24,7 +24,7 @@ std::size_t count(std::string_view text) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    std::size_t width = 0, workers = 0;
+    std::size_t width = 0, workers = 0, factor = 0;
     bool spill = false, events = false;
     while (argc > 2) {
         const std::string_view flag(argv[1]);
@@ -36,16 +36,18 @@ int main(int argc, char** argv) try {
             ++argv;
             continue;
         }
-        if (flag != "--workers" && flag != "--block-size") break;
-        auto& option = flag == "--workers" ? workers : width;
+        if (flag != "--coarse-factor" && flag != "--workers" && flag != "--block-size") break;
+        auto& option = flag == "--coarse-factor" ? factor : flag == "--workers" ? workers : width;
         if (option) throw std::invalid_argument("duplicate option");
         option = count(argv[2]);
-        if (!option) throw std::invalid_argument("zero block size or worker count");
+        if (!option) throw std::invalid_argument("zero option value");
         argc -= 2;
         argv += 2;
     }
     if (workers && !width) throw std::invalid_argument("--workers requires --block-size");
+    if (factor && !width) throw std::invalid_argument("--coarse-factor requires --block-size");
     constexpr auto usage =
+        "Optional --coarse-factor N (2..65536) adds a trilinear Galerkin solve before each sweep.\n"
         "Optional --spill-rows uses an anonymous file for sparse rows.\n"
         "Optional --workers N (1..32) enables guarded Schwarz batches. Use schedule INPUT to list exclusive batch ends.\n"
         "Optional --block-size N before the command selects multiplicative Schwarz (budget in sweeps).\n"
@@ -66,7 +68,7 @@ int main(int argc, char** argv) try {
     if (events && (!width || info || read_only))
         throw std::invalid_argument("--events requires a Schwarz solve or resume");
     auto problem = wf::Problem::parse(wf::read_problem(argv[2]), spill);
-    if (width) problem.partition(width, workers ? workers : 1);
+    if (width) problem.partition(width, workers ? workers : 1, factor);
     if (op == "schedule") {
         if (!width) throw std::invalid_argument("schedule requires --block-size");
         std::cout << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
@@ -85,6 +87,7 @@ int main(int argc, char** argv) try {
         if (width) std::cout << R"(multiplicative-schwarz","block_size":)" << width
                              << R"(,"blocks":)" << problem.blocks();
         else std::cout << R"(jacobi-pcg")";
+        if (factor) std::cout << R"(,"coarse_factor":)" << factor;
         std::cout << R"(,"problem_sha256":")"
                   << problem.digest() << R"(","nodes":)" << problem.nodes()
                   << R"(,"rows":)" << problem.rows() << R"(,"rtol":)" << wf::tolerance;

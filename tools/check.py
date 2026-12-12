@@ -92,6 +92,7 @@ def commands(binary, core, case):
             py,
             "tools/schwarz_oracle.py",
             str(binary or ROOT / "build/pilot/sprezzatura-native"),
+            *(["--core", str(core)] if core else []),
         ],
         "oracle": [
             py,

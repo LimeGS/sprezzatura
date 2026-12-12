@@ -1,7 +1,7 @@
 # Sprezzatura integration · 20261211-main-01
 
 **Private checkpoint. Release qualification is open.** The code under review is
-`93b0ec03d45e98450995c4b0c35109f3c3733aa8` on `migration/p07-guarded`.
+`7fb48a7cbfcd795c7546f45cd74d3e94d9ff6f4e` on `migration/p07-multiscale`.
 P01 remains the first unmet gate. All three products still rely on Python
 for parts of the original workflow. The autonomous engine covers prepared
 CPU problems only. No deployment or remote write was performed.
@@ -11,14 +11,14 @@ CPU problems only. No deployment or remote write was performed.
 | Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
 | CLI 2.1.0 | Git tree `ae6bfd368340ffc3a9488778024ba37b55efef0f` |
 | Studio 2.0.0 | Git tree `0a1c9d1788f0bf004d620c5934021fd16bbed85c` |
-| Native Linux x86-64 | SHA-256 `4204f872f4e013797b82fe739b02dad3bbad0c6b46f95fc3d26af00f678b4d54` |
+| Native Linux x86-64 | SHA-256 `081507892dde405bd9883f64e13d02e03323fdf647480dc0a17438c5dc8f5594` |
 | SDK 0.0.1.dev0 | Python 3.11/3.12 standard library and the matching executable |
 
 The source lock records the original Git commits. The local distribution
 index binds the active trees to individual wheel and archive hashes. A second
 build reproduced all three wheel hashes. All extracted source files matched,
 although compressed source archive bytes differed. Scope and receipts are
-in [state.json](state.json) and the delivery's evidence/guarded and evidence/integration directories. The Core, CLI and Studio trees are unchanged from 3343ea1.
+in [state.json](state.json) and the delivery's evidence/multiscale directory and earlier guarded and integration directories. The Core, CLI and Studio trees are unchanged from 3343ea1.
 
 ## Phase status
 
@@ -31,12 +31,29 @@ in [state.json](state.json) and the delivery's evidence/guarded and evidence/int
 | P04 | The command registry, public core imports, lazy optional dependencies, stage identity checks and observation SDK are integrated. Remaining CLI business logic and notebooks still require migration to the shared SDK. |
 | P05 | Native locked snapshots, absolute budgets, stop signals, sweep notifications and replay checks passed. Event consumer reconciliation is still required. Cross-format compatibility and the full cache, prefetch and concurrency matrix remain open. |
 | P06 | C++20 FP64 Jacobi PCG handles WFROWS1. The full operator and precision matrix and macOS arm64 remain open. |
-| P07 | Guarded batches preserve distant coupling order. Global and restricted rows can use temporary files. The full field, diagonal and indices remain resident. Coarse hierarchy, volume streaming and tiles equivalence remain open. |
+| P07 | Guarded batches preserve distant coupling order. Global and restricted rows can use temporary files. The full field, diagonal and indices remain resident. Two-level trilinear correction and scale-bound restart passed on prepared rows. Full-volume streaming, mixed-precision storage, coarse support policies and tiles equivalence remain open. |
 | P08 | The candidate selects the project's resident FP64 CUDA SLIM and cuDSS for native Linux flattening. Hardware execution, GPU field solver migration and multi-GPU qualification remain open. |
 | P09 | Full-support observations convert to prepared rows. CT preparation, extraction, UV and TIFXYZ still require native migration and comparison on real inputs. |
-| P10 | 280 declarations audited. All 153 selected checks passed in groups. Both installed distribution smoke tests passed. Isolating the source distribution run resolved the previous memory interruption. Lean certified four-node native PCG and Schwarz fields and withheld certification after perturbation. General correspondence to every operator remains open. |
+| P10 | 280 declarations audited. All 153 selected checks passed in groups. Both installed distribution smoke tests passed. Isolating the source distribution run resolved the previous memory interruption. Lean certified four-node native PCG and both Schwarz fields and withheld certification after perturbation. General correspondence to every operator remains open. |
 | P11 | Installed Studio passed 841 Python tests and 27 host candidate cases. All 22 selected local browser tests passed including empty audit history. The full browser suite encountered unavailable remote scan data. Live OIDC, worker images and production CT runs remain open. |
 | P12 | Local bundle, package hashes and rollback are available. The production release remains blocked. |
+
+## Two-level pilot
+
+The [opt-in correction](../native.md) reduced sweeps on the frozen 12-node
+ramp from 286 to 1 and on the coupled case from 66 to 12 at width 4
+and 63 to 12 at width 5. All eight one-level and two-level runs passed
+the rational checks. At 45 nodes, one full sweep differed by at most
+1.544e-15 turns from rational projection and 2.221e-15 turns from a
+reference using the frozen Python transfer and direct sparse solve.
+These checks exercise prepared rows. Legacy block storage, sampled pairs,
+AMG and real scroll data need separate evidence.
+
+The first large diagonal comparison missed eight exact values by at most
+4.441e-16 turns. A guarded final refinement resolved them. Regression
+tests also cover duplicate CLI factors, the legacy response shape and
+nonfinite numerical references. The final SDK passed 17 installed tests.
+Earlier development results are under evidence/multiscale/initial.
 
 ## Numerical scope
 
@@ -44,8 +61,8 @@ In three FP64 PCG cases the largest difference against the frozen Python
 solver was 2.665e-15 turns. Four ordered Schwarz cases passed the independent
 oracle. The largest error against the exact solution was 3.5742964144e-11
 turns on the ramp at ZYX (0, 0, 2). The worst relative residual was
-9.52678e-13. Restarted and continuous results agreed. A separate diagonal
-case solved 65,536 nodes in 512 blocks with zero residual and 14,096 KiB
+9.52678e-13. Restarted and continuous results agreed. A two-level diagonal
+case solved 65,536 nodes in 512 blocks with zero residual and 16,428 KiB
 peak RSS under a 128 MiB address-space cap. Its dense matrix alone would
 require 32 GiB. This case exercises sparse storage only. End-to-end real CT
 speed and GPU memory remain unmeasured.

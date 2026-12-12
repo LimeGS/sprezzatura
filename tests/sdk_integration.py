@@ -222,6 +222,66 @@ class SDK(unittest.TestCase):
             self.assertEqual(advanced.iterations, 2)
             self.assertEqual(session.extend_budget(2), advanced)
 
+    def test_coarse_cli(self):
+        prefix = ["sprezzatura", "--block-size", "4"]
+        command = ["inspect", self.problem]
+        factor = ["--coarse-factor", "2"]
+        legacy = json.loads(subprocess.check_output(prefix + command))
+        self.assertNotIn("coarse_factor", legacy)
+        current = json.loads(subprocess.check_output(prefix + factor + command))
+        self.assertEqual(current, legacy | {"coarse_factor": 2})
+        repeated = subprocess.run(
+            prefix + factor + factor + command, check=False, capture_output=True
+        )
+        self.assertEqual(repeated.returncode, 2)
+        self.assertIn(b"duplicate --coarse-factor", repeated.stderr)
+
+    def test_coarse_resume(self):
+        def session(factor, **kwargs):
+            return sp.Session(
+                self.problem,
+                self.workspace,
+                backend="cpu",
+                block_size=4,
+                coarse_factor=factor,
+                **kwargs,
+            )
+
+        first = session(2).solve(1)
+        self.assertEqual(first.coarse_factor, 2)
+        self.assertLess(first.energy, self.session_energy())
+        pointer = (self.workspace / "CURRENT").read_text()
+        self.assertTrue(
+            (self.workspace / pointer).read_bytes().startswith(b"WFSCHWARZ2 4 2 ")
+        )
+        for factor in (None, 3):
+            with self.assertRaises(sp.EngineError):
+                session(factor).resume(1)
+            self.assertEqual((self.workspace / "CURRENT").read_text(), pointer)
+        resumed = session(2, workers=3, spill_rows=True).extend_budget(100)
+        self.assertTrue(resumed.converged)
+        self.assertEqual(session(2).snapshot().coarse_factor, 2)
+        other = sp.Session(
+            self.problem,
+            self.root / "whole",
+            backend="cpu",
+            block_size=4,
+            coarse_factor=2,
+        )
+        self.assertEqual(resumed, other.solve(100))
+        with self.assertRaises(sp.EngineError):
+            sp.inspect(self.problem, backend="cpu", coarse_factor=2)
+        for factor in (True, 1, 0, 65537, 2.0):
+            with self.assertRaises(sp.EngineError):
+                session(factor)
+
+    def session_energy(self):
+        return (
+            sp.Session(self.problem, self.root / "zero", backend="cpu", block_size=4)
+            .solve(0)
+            .energy
+        )
+
     def test_reject_inconsistent_schwarz_vectors(self):
         session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
         session.solve(1)

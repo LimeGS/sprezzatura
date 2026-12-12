@@ -79,8 +79,7 @@ pause mechanism. `resume` supplies an additional budget. Maximum total
 successful reload even if unconverged. Check JSON `converged` before using
 any field. `verify` uses a shared reader lock and returns 2 for an
 unconverged state, 0 for convergence. Errors return 1 with a diagnostic.
-No success implies physical review. Inspect and plan report the same
-single available strategy.
+No success implies physical review. Inspect and plan report the selected strategy.
 
 One exclusive directory lock spans each update. Each immutable generation
 has a header `WFPCG1 problem_sha256 iterations` followed by full field,
@@ -133,6 +132,39 @@ writer lock. A crash within a sweep replays that sweep from CURRENT.
 Use the same method and partition on resume and verify. Previous WFPCG1
 sessions use the default method. Immutable generations require disk space
 proportional to the number of sweeps times the field size.
+
+## Two-level Schwarz
+
+Use the same options on each command for a given workspace.
+
+```sh
+"$exe" --block-size 4 --coarse-factor 2 solve "$casefile" "$work/two" 1
+"$exe" --block-size 4 --coarse-factor 2 --spill-rows resume "$casefile" "$work/two" 127
+"$exe" --block-size 4 --coarse-factor 2 verify "$casefile" "$work/two"
+```
+
+The SDK accepts `coarse_factor=2` with `block_size=4`. Supply a spacing
+from 2 to 65536 fine indices. The last index on each axis is always kept.
+The transfer P interpolates from the tensor grid at free nodes and is zero
+at fixed nodes. For row matrix R, weights W and current field x, the
+correction solves the weighted least-squares problem with rows R P and
+targets b − R x. Repeated coarse coefficients within a row are combined.
+Zero diagonal columns receive zero correction. Jacobi PCG is capped at
+64 iterations or the coarse dimension, whichever is smaller. The native
+path does not implement positive diagonal flooring or AMG. The prolonged
+FP64 candidate must decrease the global objective before local solves.
+At a nonzero converged residual, the two-level path attempts one final
+diagonally preconditioned residual correction within the same sweep. It
+requires a strict decrease in both global energy and residual norm to keep
+the rounded field. The transfer is resident. Projected rows honor `--spill-rows`.
+
+The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
+Changing or omitting the factor invalidates a restart. A coarse correction
+and all local steps share a single publication boundary. See
+[decision 0007](migration/decisions/0007-coarse.md).
+Run `python benchmarks/coarse.py "$exe" "$work/measurements"` for the
+paired synthetic comparison with one-level Schwarz. Both sides include
+durable publication and an independent rational check.
 
 ## Guarded parallel execution
 

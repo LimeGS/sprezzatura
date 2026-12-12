@@ -68,6 +68,10 @@ def check(binary, root, script):
     cases = []
     for tag, args in (
         ("WFPCG1", []),
+        (
+            "WFSCHWARZ2 1 2",
+            ["--block-size", "1", "--coarse-factor", "2", "--spill-rows"],
+        ),
         ("WFSCHWARZ1 1", ["--block-size", "1", "--workers", "4", "--spill-rows"]),
     ):
         folder = root / tag

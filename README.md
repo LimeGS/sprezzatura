@@ -11,7 +11,7 @@ Use a full Git checkout with the snapshot commit in its history. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh
-git clone -b migration/p07-guarded Sprezzatura.bundle sprezzatura
+git clone -b migration/p07-multiscale Sprezzatura.bundle sprezzatura
 cd sprezzatura
 git status --short
 make doctor

@@ -8,7 +8,7 @@ import math
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -95,6 +95,7 @@ class VerificationReport(SolvePlan):
 class SchwarzPlan(SolvePlan):
     block_size: int
     blocks: int
+    coarse_factor: int | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -102,6 +103,13 @@ class SchwarzPlan(SolvePlan):
             self.method != "multiplicative-schwarz"
             or type(self.block_size) is not int
             or not 1 <= self.block_size <= self.nodes
+            or (
+                self.coarse_factor is not None
+                and (
+                    type(self.coarse_factor) is not int
+                    or not 2 <= self.coarse_factor <= 65536
+                )
+            )
             or type(self.blocks) is not int
             or self.blocks != (self.nodes + self.block_size - 1) // self.block_size
         ):
@@ -142,9 +150,20 @@ def _call(
     *args: str,
     block_size: int | None = None,
     workers: int = 1,
+    coarse_factor: int | None = None,
     spill_rows: bool = False,
 ) -> dict:
     options = [] if block_size is None else ["--block-size", str(block_size)]
+    if coarse_factor is not None:
+        if (
+            block_size is None
+            or type(coarse_factor) is not int
+            or not 2 <= coarse_factor <= 65536
+        ):
+            raise ValueError(
+                "coarse_factor requires Schwarz and an integer in [2,65536]"
+            )
+        options.extend(["--coarse-factor", str(coarse_factor)])
     if type(workers) is not int or not 1 <= workers <= 32:
         raise ValueError("workers must be an integer in [1,32]")
     if workers != 1:
@@ -192,6 +211,7 @@ def inspect(
     executable: str | Path = "sprezzatura-native",
     block_size: int | None = None,
     workers: int = 1,
+    coarse_factor: int | None = None,
     spill_rows: bool = False,
 ) -> SolvePlan:
     """Inspect without creating a run directory."""
@@ -207,6 +227,7 @@ def inspect(
             Path(problem),
             block_size=block_size,
             workers=workers,
+            coarse_factor=coarse_factor,
             spill_rows=spill_rows,
         )
         if block_size is None:
@@ -214,7 +235,7 @@ def inspect(
                 raise ValueError("unexpected solver")
             return SolvePlan(**data)
         result = SchwarzPlan(**data)
-        if result.block_size != block_size:
+        if result.block_size != block_size or result.coarse_factor != coarse_factor:
             raise ValueError("unexpected partition")
         return result
     except (ValueError, TypeError) as exc:
@@ -233,6 +254,7 @@ class Session:
         executable: str | Path = "sprezzatura-native",
         block_size: int | None = None,
         workers: int = 1,
+        coarse_factor: int | None = None,
         spill_rows: bool = False,
     ) -> None:
         self._binary = _resolve(executable, backend)
@@ -245,9 +267,11 @@ class Session:
             executable=self._binary,
             block_size=block_size,
             workers=workers,
+            coarse_factor=coarse_factor,
             spill_rows=spill_rows,
         )
         self._workers = workers
+        self._coarse_factor = coarse_factor
         self._spill_rows = spill_rows
         self._block_size = block_size
         self._input_sha = _sha(self._problem)
@@ -274,6 +298,7 @@ class Session:
             *args,
             block_size=self._block_size,
             workers=self._workers,
+            coarse_factor=self._coarse_factor,
             spill_rows=self._spill_rows,
         )
         try:

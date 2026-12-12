@@ -17,7 +17,7 @@ $(CAMPAIGNS):
 	@$(PYTHON) tools/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/test_profiles.py --output "$(OUT)"
+	@$(PYTHON) tools/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
 doctor check-fast:
 	@$(PYTHON) tools/check.py $@

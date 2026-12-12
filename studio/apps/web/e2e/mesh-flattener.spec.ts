@@ -44,8 +44,8 @@ test.describe("Mesh flattener", () => {
           sheets: [],
           truncated: false,
           meshes: [
-            { path: "level-0000/mesh.obj", bytes: 10 },
-            { path: "level-0001/mesh.obj", bytes: 10 },
+            { path: "level-0000.obj", bytes: 10 },
+            { path: "level-0001.obj", bytes: 10 },
           ],
         },
       }),
@@ -65,9 +65,9 @@ test.describe("Mesh flattener", () => {
     await expect(nav.getByRole("link", { name: "Mesh extractor" })).not.toHaveAttribute("aria-current", "page");
     const launch = page.getByRole("button", { name: "Start flattening", exact: true });
     await expect(launch).toBeDisabled();
-    expect(queries).toContain("wf.prepared_mesh");
     const picker = page.getByLabel("Mesh extraction", { exact: true });
     await expect(picker.locator("option[value=mesh-running]")).toBeDisabled();
+    expect(queries).toContain("wf.prepared_mesh");
     await picker.selectOption("mesh-done");
     await expect(page.getByText("2 OBJ", { exact: true })).toBeVisible();
     await expect(page.getByLabel(/Save as TIFXYZ/)).toBeChecked();
@@ -84,25 +84,47 @@ test.describe("Mesh flattener", () => {
     expect(posts[0].key).toBeTruthy();
   });
 
-  test("the extractor job links straight to the flattener", async ({ page }) => {
+  test("a linked extraction needs confirmed OBJ outputs before submitting native CUDA SLIM", async ({ page }) => {
     await installReferenceApi(page, "assets", "operator");
     await page.route(
       (url) => url.pathname.endsWith("/runs"),
       (route) => route.fulfill({ json: { runs: [finished], total: 1, next_cursor: null } }),
     );
-    await page.route("**/v1/projects/*/runs/mesh-done/outputs", (route) =>
-      route.fulfill({
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/v1/projects/*/runs/mesh-done/outputs", async (route) => {
+      await ready;
+      await route.fulfill({
         json: {
           run_id: finished.id,
           output_root: "",
           exists: true,
           sheets: [],
           truncated: false,
-          meshes: [{ path: "level-0000/mesh.obj", bytes: 10 }],
+          meshes: [{ path: "level-0000.obj", bytes: 10 }],
         },
-      }),
+      });
+    });
+    await page.route("**/v1/projects/*/mesh-flatten", (route) => route.fulfill({ status: 202, json: flatten }));
+    await page.route("**/v1/projects/*/runs/flatten-job", (route) => route.fulfill({ json: flatten }));
+    await page.route("**/v1/projects/*/runs/flatten-job/monitoring*", (route) =>
+      route.fulfill({ status: 404, json: {} }),
     );
     await page.goto("/mesh-flattener?run=mesh-done");
     await expect(page.getByLabel("Mesh extraction", { exact: true })).toHaveValue("mesh-done");
+    const launch = page.getByRole("button", { name: "Start flattening", exact: true });
+    try {
+      await expect(page.getByText("Checking extraction outputs…")).toBeVisible();
+      await expect(launch).toBeDisabled();
+    } finally {
+      release();
+    }
+    await expect(launch).toBeEnabled();
+    const submission = page.waitForRequest("**/v1/projects/*/mesh-flatten");
+    await launch.click();
+    expect((await submission).postDataJSON()).toEqual({ run_id: "mesh-done", solver: "native", scope: "sheet" });
+    await expect(page.getByRole("region", { name: "Submitted flattening" })).toBeVisible();
   });
 });

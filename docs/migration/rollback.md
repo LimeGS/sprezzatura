@@ -51,11 +51,10 @@ The CLI changed the workflow compatibility epoch of `surfaces` from 1 to 2.
 The `mesh` and `flatten` epochs remain at 1. An older run with pending
 `surfaces` may therefore be refused even if its mesh is complete. Preserve
 that refusal and its receipt. For recovery, use a copy of the stopped run,
-the originating CLI and its actual runtime. For a historical Flatboi export,
-restore the pinned launcher, binary and recipe. When testing that path with
-the new CLI, select `WINDING_SLIM_BACKEND=flatboi` explicitly. A backend
-override does not replace the recorded workflow epoch or numerical identity.
-For CUDA processing of the same data, create a fresh output and keep the
+the originating CLI and its actual runtime. Keep any historical Flatboi
+receipts with the frozen input. The integrated product excludes the old
+launcher and binary. A backend override cannot migrate an existing run.
+For CUDA SLIM processing of the same data, create a fresh output and keep the
 existing checked products available until both outputs have been compared.
 
 ## Integrated checkpoint

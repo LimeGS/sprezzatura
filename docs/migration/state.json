@@ -1,4 +1,12 @@
 {
+  "standalone_work": {
+    "studio_tree": "0dd4cf2d09f7c933dc99b135c9b9a914676a32ed",
+    "base": "112f2f76959ea15f7cf1da73dab9b7d991a5d25e",
+    "branch": "integration/standalone-cpu",
+    "qualified": false,
+    "next": "Inspect the Docker pilot receipt, per-side CPU measurements, generated client and Chromium fixture results. Keep full environment, live browser, device and data claims separate.",
+    "rollback": "Restore the matching PR 12 checkout and SDK in a fresh directory. The fixture uses disposable sessions."
+  },
   "installed_work": {
     "base": "66244e87e444d4197c94a3e2efafe33e75753e96",
     "component_trees": {
@@ -105,7 +113,7 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "integration/installed-evidence",
+  "branch": "integration/standalone-cpu",
   "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
   "scope": "The source cut and PR 11 import are verified. P01 remains open for full baseline qualification. Historical counts and receipts retain their original scope.",
   "github_snapshot_commit": "83ebab5daced5f7d63dacfbe1218f7d8d579906c",

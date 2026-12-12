@@ -31,16 +31,39 @@ jobs:
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
       - name: Verify Core, CLI and Studio in separate empty environments
         run: python -I tools/isolated_products.py "$RUNNER_TEMP/distributions"
-      - name: Check minimal SDK reproducibility, installation and both native build contexts
+      - name: Compare a Python-free runtime with the installed SDK and stage both image contexts
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
-          make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
+          make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles" BARE_RUNTIME=1
           for variant in cpu cuda; do
             python tools/build_image.py "$RUNNER_TEMP/distributions" --variant "$variant" \
               --native-profile "$RUNNER_TEMP/profiles" --stage-only "$RUNNER_TEMP/context-$variant"
           done
           make qualify PLAN=1 PYTHON=python
+  studio-web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: studio/apps/web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: studio/apps/web/package-lock.json
+      - name: Install locked frontend and build the production bundle
+        run: |
+          npm ci --no-audit --no-fund
+          npm run format:check
+          npm run build
+      - name: Exercise browser requests against the reference API fixtures
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts
   core-cpu:
     runs-on: ubuntu-latest
     strategy:
@@ -197,6 +220,7 @@ jobs:
           .venv/bin/python -I -c 'import vc_reader, winding_field'
           .venv/bin/ruff check .
           .venv/bin/ruff format --check .
+          make client-check
           .venv/bin/python -m pytest -q --tb=short
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
       - name: Compare the nine CPU products with both frozen references

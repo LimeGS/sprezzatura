@@ -131,7 +131,7 @@ def check_installed(probe, version, bootstrap):
             raise ValueError(f"unexpected SDK requirement {requirement}")
 
 
-def installed(temp, wheel, version, native):
+def installed(temp, wheel, version, native, *, bare_runtime=False):
     venv = temp / "env"
     scripts = venv / "bin"
     python = scripts / "python"
@@ -212,7 +212,20 @@ def installed(temp, wheel, version, native):
     count = re.search(r"Ran ([1-9]\d*) tests? in ", result.stderr)
     if not count or not result.stderr.rstrip().endswith("\nOK"):
         raise ValueError("SDK integration suite incomplete")
+    parity = None
+    if bare_runtime:
+        parity = json.loads(
+            run(
+                python, "-I", ROOT / "tools/runtime_parity.py", native, capture=True
+            ).stdout
+        )
+        if (
+            parity["binary_sha256"] != sha(native)
+            or parity["oracle"]["status"] != "PASS"
+        ):
+            raise ValueError("invalid standalone CPU receipt")
     return {
+        "bare_runtime": parity,
         "installed": probe,
         "bootstrap": bootstrap,
         "install_s": install_s,
@@ -223,7 +236,7 @@ def installed(temp, wheel, version, native):
     }
 
 
-def profile(output):
+def profile(output, *, bare_runtime=False):
     if output.is_relative_to(ROOT):
         raise ValueError("choose an output directory outside the checkout")
     output.mkdir(parents=True, exist_ok=False)
@@ -251,7 +264,15 @@ def profile(output):
     with tempfile.TemporaryDirectory() as td:
         temp = Path(td)
         data.update(rebuild(temp, dist, tree, epoch))
-        data.update(installed(temp, next(dist.glob("*.whl")), data["version"], native))
+        data.update(
+            installed(
+                temp,
+                next(dist.glob("*.whl")),
+                data["version"],
+                native,
+                bare_runtime=bare_runtime,
+            )
+        )
     if sha(native) != data["native_sha256"] or git("rev-parse", "HEAD") != head:
         raise ValueError("changed source revision or native binary")
     return data | {"status": "PASS"}
@@ -260,9 +281,15 @@ def profile(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    output = parser.parse_args().output.resolve()
+    parser.add_argument(
+        "--bare-runtime",
+        action="store_true",
+        help="compare a Docker scratch run with the installed SDK on Ubuntu x86-64",
+    )
+    args = parser.parse_args()
+    output = args.output.resolve()
     try:
-        receipt = profile(output)
+        receipt = profile(output, bare_runtime=args.bare_runtime)
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr)

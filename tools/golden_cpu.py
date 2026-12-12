@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from importlib import metadata
 from pathlib import Path
 
 if __package__:
@@ -111,7 +113,28 @@ def export_tree(root: Path, name: str, tree: str, *, reference: dict | None) -> 
     return target
 
 
-def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> dict:
+def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
+    argv = [sys.executable, "-I", "-B", script, "--probe", "golden", "--work", work]
+    # wait4 attributes RSS to this PID. RUSAGE_CHILDREN would carry past peaks
+    # across the three runs. A file avoids a full stdout pipe blocking wait4.
+    with tempfile.TemporaryFile(dir=work) as output:
+        start = time.monotonic()
+        with subprocess.Popen(argv, cwd=work, env=env, stdout=output) as process:
+            _, status, usage = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+            elapsed = time.monotonic() - start
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, argv)
+        output.seek(0)
+        products = json.loads(output.read().strip().splitlines()[-1])
+    rss = usage.ru_maxrss
+    return products, {
+        "wall_s": elapsed,
+        "peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024,
+    }
+
+
+def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> tuple[dict, dict]:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
         root = Path(directory)
@@ -145,13 +168,7 @@ def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> dict:
         }
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
-        output = subprocess.check_output(
-            [sys.executable, "-I", "-B", script, "--probe", "golden", "--work", work],
-            cwd=work,
-            env=env,
-            text=True,
-        )
-        return json.loads(output.strip().splitlines()[-1])
+        return measured_probe(script, work, env)
 
 
 def recorded_products(identity: dict) -> dict:
@@ -226,12 +243,13 @@ def verify(output: Path, *, recorded: bool = False) -> int:
     expected = recorded_products(identity) if recorded else None
     results = {}
     failures = {}
+    measurements = {}
     for side, reference in (
         ("baseline", LOCK),
         ("current", ACTIVE),
         ("candidate", None),
     ):
-        data = probe(identity[side], verifier, reference=reference)
+        data, measurements[side] = probe(identity[side], verifier, reference=reference)
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
@@ -239,6 +257,12 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         "scope": "golden-cpu",
         **compare(results, failures, expected),
         "source": identity,
+        "shared_runtime": {
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "installed": sorted((d.name, d.version) for d in metadata.distributions()),
+        },
+        "measurements": measurements,
         "resource_failures": failures,
         **results,
     }

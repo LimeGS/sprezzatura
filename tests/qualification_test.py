@@ -87,6 +87,9 @@ class Qualification(unittest.TestCase):
             self.assertIn("wf_solver", jobs["ct-build"].argv)
             self.assertIn("ct-build", jobs["profiles"].requires)
             self.assertEqual(
+                "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
+            )
+            self.assertEqual(
                 set(jobs["grid-reference"].requires),
                 {"grid-native", "installed-identity"},
             )

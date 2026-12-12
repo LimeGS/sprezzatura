@@ -35,6 +35,34 @@ build use `bash tests/native.sh build/direct`. For ASan and UBSan configure
 a separate Debug build with `-DWF_SANITIZE=ON`. Tests use Bash, standard
 file utilities and, on Linux, flock from util-linux.
 
+## Run without Python in the image
+
+On an Ubuntu x86-64 host with Docker, the root packaging environment and
+the release build above, run the installed SDK comparison from the repository
+root. Use a local Docker daemon that can bind mount the temporary directory.
+
+```sh
+run=$(mktemp -d)
+PATH="$PWD/build/native:$PATH" WF_SOLVER_LIBRARY="$PWD/build/native/libwf_solver.so" \
+  make test-profiles PYTHON=python OUT="$run/sdk" BARE_RUNTIME=1
+```
+
+The host stages a trusted binary in a scratch image with the glibc loader
+and an allowlist of native libraries. Unexpected runtime dependencies fail
+the build. Only the prepared fixture (read-only) and a fresh output directory
+are mounted. Each command runs as the caller with no network, a read-only
+root and no Linux capabilities. The temporary image tag is removed on exit.
+
+The coupled case fixes nodes 0 and 11 and includes rows spanning three
+blocks. The executable inspects and plans the input, stops at two sweeps,
+verifies the pause, resumes to a target of 128 and verifies convergence.
+The installed SDK runs the same problem continuously on the host. The
+report, generation and checkpoint bytes must agree. The independent
+rational oracle checks the field, anchors and residual. See
+`bare_runtime` in the resulting `summary.json`. This checks a small CPU
+fixture on the same host, without claiming cross-machine reproducibility
+or release-image qualification.
+
 ## WFROWS1
 
 The stream is ASCII decimal text, independent of endianness, with whitespace

@@ -3,6 +3,10 @@
 Notable changes to `winding-field`. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow the GitHub releases.
 
+## [Unreleased]
+
+- Added durable checkpoint snapshots, stored-payload verification, audited absolute sweep extensions and optional `solve_blocks(on_sweep=...)` decisions at published boundaries.
+
 ## [2.1.0] - 2026-12-09
 
 ### Added

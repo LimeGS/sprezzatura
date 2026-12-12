@@ -101,3 +101,60 @@ def test_resume_extends_a_finished_ordinary_run_and_refuses_after_later_stages(t
     (run / "RUN.json").write_text(json.dumps(state))
     with pytest.raises(ValueError, match="later stages"):
         workflow.run(state["config"], resume=True, until="field", field_sweeps=5)
+
+
+@pytest.mark.parametrize("failure", ["derived", "publication"])
+def test_failed_reopen_preserves_ordinary_field_receipt(tmp_path, monkeypatch, failure):
+    from field_store import BlockStore
+    from winding_field import field
+
+    root = prepared_run(tmp_path / "ordinary", shape=(6, 6, 16))
+    config = dict(sweeps=1, field_chunk=8, reserve_bytes=0)
+    assert field.solve(root, config)["status"] == "FIELD_READY"
+    before = {name: (root / name).read_bytes() for name in ("FIELD.json", "field/CHECKPOINT.json")}
+    if failure == "derived":
+        (root / "meshes").mkdir()
+        expected = ValueError
+    else:
+        original = BlockStore._publish
+
+        def fail(self, manifest, *args, **kwargs):
+            if manifest.get("sweep_extensions"):
+                raise OSError("extension publication failed")
+            return original(self, manifest, *args, **kwargs)
+
+        monkeypatch.setattr(BlockStore, "_publish", fail)
+        expected = OSError
+    with pytest.raises(expected, match="published field|extension publication"):
+        field.solve(root, config, sweep_target=2)
+    assert {name: (root / name).read_bytes() for name in before} == before
+    assert not list(root.glob("FIELD.sweeps-*.json"))
+
+
+def test_interrupted_after_extension_recovers_original_archive_exactly_once(tmp_path, monkeypatch):
+    from field_store import BlockStore
+    from winding_field import field
+
+    root = prepared_run(tmp_path / "ordinary", shape=(6, 6, 16))
+    config = dict(sweeps=1, field_chunk=8, reserve_bytes=0)
+    field.solve(root, config)
+    before = (root / "FIELD.json").read_bytes()
+    original = BlockStore._publish
+
+    def crash(self, manifest, *args, **kwargs):
+        if manifest.get("sweep_extensions"):
+            assert not (root / "FIELD.json").exists()
+            assert (root / "FIELD.sweeps-1.json").read_bytes() == before
+            original(self, manifest, *args, **kwargs)
+            raise OSError("after publication")
+        return original(self, manifest, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(BlockStore, "_publish", crash)
+        with pytest.raises(OSError, match="after publication"):
+            field.solve(root, config, sweep_target=2)
+    assert not (root / "FIELD.json").exists()
+    assert field.solve(root, config, sweep_target=2)["status"] == "FIELD_READY"
+    saved = json.loads((root / "field/CHECKPOINT.json").read_bytes())
+    assert len(saved["sweep_extensions"]) == 1
+    assert (root / "FIELD.sweeps-1.json").read_bytes() == before

@@ -859,7 +859,7 @@ def run(
             if "source" in state and state["source"].get("native_runtime") != runtime_identity():
                 raise ValueError("CT native runtime changed; resume with the original runtime")
             if field_sweeps is not None:
-                from .field_budget import effective_budget
+                from .field_budget import effective_budget, ensure_reopenable
 
                 if not (root / "field/CHECKPOINT.json").is_file():
                     raise ValueError("field sweep extension requires an existing checkpoint")
@@ -881,6 +881,7 @@ def run(
                         raise ValueError(
                             "field has later stages (" + ", ".join(later) + "); use a new output"
                         )
+                    ensure_reopenable(root)
                     # Reopen the ordinary field stage; field.solve archives the published
                     # FIELD.json and continues the checkpoint from its last sweep.
                     state["stages"].pop("field", None)

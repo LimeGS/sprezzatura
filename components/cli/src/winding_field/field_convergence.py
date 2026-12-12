@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from block_solver import solve_blocks
+from block_solver import SweepCommitted, solve_blocks
 from field_runtime import ResourceUnavailable
 from field_store import BlockStore, StorageBudgetError
 
@@ -117,7 +117,7 @@ def _checked(path):
 
 
 class Controller:
-    """Verify committed sweep snapshots inside the existing core's stop callback."""
+    """Journal decisions on the initial state and each durable sweep."""
 
     def __init__(self, run, settings, *, validate=None):
         if settings != policy(settings["max_sweeps"], settings["global_rtol"]):
@@ -164,15 +164,11 @@ class Controller:
         from . import global_residual
 
         checkpoint = Path(root) / "CHECKPOINT.json"
-        count = math.prod((n - 1) // chunk + 1 for n in shape)
         records = self.state["records"]
         advisor = options.get("observer")
 
-        def boundary():
-            if stop and stop():
-                self.reason = "PAUSED"
-                return True
-            saved = _read(checkpoint)
+        def boundary(event: SweepCommitted) -> bool:
+            saved = event.snapshot.manifest
             progress = saved["progress"]
             completed = progress.get("completed_sweeps", [])
             if records:
@@ -182,13 +178,8 @@ class Controller:
                     or digest(completed[: last["sweep"]]) != last["completed_sha256"]
                 ):
                     raise ValueError("completed sweep history differs from verification journal")
-            if (
-                not progress.get("initialization_done")
-                and not progress.get("solver")
-                or progress.get("solver")
-                and progress["next_block"] != count
-            ):
-                return False
+            if event.sweep != len(completed):
+                raise ValueError("checkpoint and sweep event differ")
             if self.validate:
                 self.validate()
             sweep = len(completed)
@@ -199,7 +190,7 @@ class Controller:
             else:
                 if sweep != (records[-1]["sweep"] + 1 if records else 0):
                     raise ValueError("missing convergence sweep verification")
-                sha = file_sha(checkpoint)
+                sha = event.snapshot.checkpoint_sha256
                 descriptor = dict(
                     kind="chunks",
                     path=str(checkpoint.resolve()),
@@ -264,16 +255,17 @@ class Controller:
                 records[-1]["reason"] = self._reason() or "CONTINUE"
                 _save(self.path, self.state)
             self.reason = self._reason()
-            return self.reason is not None
+            # At the absolute limit the solver already stops with SWEEP_BUDGET_REACHED.
+            return self.reason is not None and sweep < self.policy["max_sweeps"]
 
         solver = solve_blocks(
-            root, shape, chunk, identity, load, resume=True, stop=boundary, **options
+            root, shape, chunk, identity, load, resume=True, stop=stop, on_sweep=boundary, **options
         )
         if advisor is not None:
             from .field_advice import finish
 
             finish(advisor)
-        # Pin verification through publication, including the core's callback-free last sweep.
+        # Reacquire the writer lease and recheck the verified generation before publication.
         saved = _read(checkpoint)
         with BlockStore(
             root,
@@ -283,13 +275,12 @@ class Controller:
             resume=True,
             reserve_bytes=options["reserve_bytes"],
             max_bytes=options.get("max_bytes"),
-        ):
-            if solver["status"] == "SWEEP_BUDGET_REACHED":
-                boundary()
+        ) as store:
             if self.reason is None:
                 self.reason = "PAUSED"
-            saved = _read(checkpoint)
-            sha = file_sha(checkpoint)
+            published = store.snapshot()
+            saved = published.manifest
+            sha = published.checkpoint_sha256
             if self.reason != "PAUSED" and sha != records[-1]["checkpoint_sha256"]:
                 raise ValueError("verified checkpoint changed before publication")
             result = dict(

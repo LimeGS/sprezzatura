@@ -2,8 +2,8 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "active_trees": {
     "core": "aeefff15f74851626b94c84980da5e8a209749f8",
-    "cli": "ae6bfd368340ffc3a9488778024ba37b55efef0f",
-    "studio": "0a1c9d1788f0bf004d620c5934021fd16bbed85c"
+    "cli": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
+    "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
   },
   "adaptations": {
     "studio": [
@@ -20,6 +20,7 @@
       "studio/deploy/Dockerfile",
       "studio/deploy/cli-image.env",
       "studio/docker-compose.yml",
+      "studio/docs/ARCHITECTURE.md",
       "studio/docs/RUNBOOK.md",
       "studio/docs/wiki/Configuration.md",
       "studio/docs/wiki/Mesh-flattener.md",
@@ -35,6 +36,8 @@
       "studio/packages/adapters/studio_adapters/stages.py",
       "studio/packages/contracts/studio_contracts/candidate.py",
       "studio/packages/contracts/studio_contracts/freeze.py",
+      "studio/packages/contracts/studio_contracts/preview_identity.py",
+      "studio/packages/contracts/studio_contracts/profiles.py",
       "studio/packages/contracts/studio_contracts/snapshot.py",
       "studio/packages/science/studio_science/__init__.py",
       "studio/packages/science/studio_science/geometry.py",
@@ -52,6 +55,7 @@
       "studio/services/api/studio_api/services/worker_service.py",
       "studio/services/worker/studio_worker/launcher.py",
       "studio/services/worker/studio_worker/main.py",
+      "studio/services/worker/studio_worker/telemetry.py",
       "studio/tests/conftest.py",
       "studio/tests/integration/candidate_contract.py",
       "studio/tests/integration/test_cli_2_0_2_parity.py",
@@ -70,10 +74,15 @@
       "studio/tests/unit/test_install_script.py",
       "studio/tests/unit/test_lasagna_runtime.py",
       "studio/tests/unit/test_launcher_container.py",
+      "studio/tests/unit/test_local_stack.py",
+      "studio/tests/unit/test_native_capture.py",
+      "studio/tests/unit/test_service_profiles.py",
+      "studio/tests/unit/test_worker_telemetry.py",
       "studio/tools/backup.py",
       "studio/tools/cli_image.sh",
       "studio/tools/dev_up.sh",
       "studio/tools/install.sh",
+      "studio/tools/local_stack.sh",
       "studio/tools/test_candidate_api.py",
       "studio/uv.lock"
     ],
@@ -93,6 +102,7 @@
       "components/cli/docs/FIELD-ADVICE.md",
       "components/cli/docs/FIELD-CONVERGENCE.md",
       "components/cli/docs/FLATTENING.md",
+      "components/cli/docs/PREPARED.md",
       "components/cli/docs/SCROLL.md",
       "components/cli/docs/SPIRAL.md",
       "components/cli/src/winding_field/cli.py",
@@ -168,6 +178,6 @@
   "active_file_counts": {
     "core": 202,
     "cli": 532,
-    "studio": 395
+    "studio": 399
   }
 }

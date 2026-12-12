@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools.build_image import ROOT, build, stage, verify_payload
+from tools.build_image import ROOT, build, stage, stage_native, verify_payload
 
 
 class Image(unittest.TestCase):
@@ -87,6 +87,75 @@ class Image(unittest.TestCase):
         (self.root / "science.txt").write_text("-r malicious.txt\n")
         with self.assertRaisesRegex(ValueError, "wheel pins"):
             self.stage()
+
+    def test_prepared_module_cannot_be_shadowed(self):
+        from deploy.native.verify_native import verify_modules
+
+        sdk = self.root / "sprezzatura"
+        sdk.mkdir()
+        target = sdk / "prepared.py"
+        target.write_text("raise RuntimeError()")
+        members = ["sprezzatura/prepared.py"]
+        verify_modules(self.root, members)
+        (sdk / "prepared").mkdir()
+        (sdk / "prepared/__init__.py").write_text("raise RuntimeError()")
+        with self.assertRaisesRegex(ValueError, "shadowed SDK"):
+            verify_modules(self.root, members)
+
+    def test_reject_stale_native_profile(self):
+        record = {"profile": "sdk-cpu", "status": "PASS", "candidate": "a" * 40}
+        (self.root / "summary.json").write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "image revision"):
+            stage_native(self.root, {"revision": "b" * 40}, self.dest, self.dest)
+
+    def test_inconsistent_native_profile_version(self):
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        record = {
+            "profile": "sdk-cpu",
+            "status": "PASS",
+            "candidate": revision,
+            "version": "stale",
+        }
+        (self.root / "summary.json").write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "version"):
+            stage_native(self.root, {"revision": revision}, self.dest, self.dest)
+
+    def test_native_identity_requires_an_independent_binary_receipt(self):
+        image = "sha256:" + "b" * 64
+        context = {
+            "revision": "a" * 40,
+            "sdk": {"sha256": "d" * 64},
+            "native_sources": {"engine": "e" * 40},
+        }
+        receipt = {
+            "binary_sha256": "c" * 64,
+            "sdk_sha256": "d" * 64,
+            "native_sources": context["native_sources"],
+            "revision": context["revision"],
+            "status": "PASS",
+        }
+        for key in (*receipt, None):
+            observed = receipt.copy()
+            if key:
+                observed.pop(key)
+            with (
+                patch.object(subprocess, "run"),
+                patch.object(
+                    subprocess,
+                    "check_output",
+                    side_effect=[image, json.dumps(context), json.dumps(observed)],
+                ) as command,
+            ):
+                if key:
+                    with self.assertRaisesRegex(ValueError, "native runtime identity"):
+                        build(self.dest, "cpu", context)
+                else:
+                    result = build(self.dest, "cpu", context)
+                    self.assertEqual(result["native"], receipt)
+                    self.assertIn(image, command.call_args.args[0])
+                    self.assertIn("none", command.call_args.args[0])
 
     def test_image_receipt_checked_by_id(self):
         image = "sha256:" + "b" * 64

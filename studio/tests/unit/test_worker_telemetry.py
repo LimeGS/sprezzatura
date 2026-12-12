@@ -24,6 +24,7 @@ def test_proc_sampling_is_scoped_to_process_group_and_unsupported_is_explicit(tm
     assert result["rss_bytes"] > 0
     assert result["disk_free_bytes"] > 0
     assert result["scope"] == "process-group"
+    assert result["gpu_metrics_available"] is False
     assert json.dumps(result, allow_nan=False)
     (proc / "101/stat").write_text("malformed")
     result = sampler.sample()

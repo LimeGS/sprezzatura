@@ -1,6 +1,6 @@
 # Prepared CPU SDK pilot
 
-The private wheel supplies the typed Python facade and the `sprezzatura` command. It calls the separately installed [native pilot](native.md) as a subprocess. The executable owns parsing, planning, all numerical work and durable state. The SDK uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement CT preparation, the legacy CLI, Studio, GPU, tensor bindings or production checkpoints.
+The private wheel supplies the typed Python facade and the `sprezzatura` command. It calls the separately installed [native pilot](native.md) as a subprocess. The executable owns parsing, planning, all numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
 
 Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
 
@@ -63,3 +63,57 @@ with TemporaryDirectory() as parent:
 ```
 
 The CLI has the same argument order as the native commands. The `plan` and `inspect` commands both request the selected native strategy via inspection. A budget stop is a successful checkpoint. Before consuming any output, inspect `converged`. CLI verification of an incomplete session returns 2 and emits its JSON receipt. The Python method returns the incomplete report. The scientific result remains physically unassessed. A failed or incompatible native response raises `EngineError`. An engine may already have published before a receipt check fails. Preserve the directory and inspect a copy before proceeding.
+
+## Selecting the solver
+
+The `solver` extra names the standard-library WFROWS1 capability already
+included in the minimal installation. It has no additional Python requirements.
+The executable is installed separately. Use `amg=True` on `Session` or
+`--amg` before the SDK command to request smoothed-aggregation AMG-PCG.
+Only resident anchored graphs within the [native limits](native.md) qualify.
+Use the same solver on resume. The AMG receipt includes its hierarchy depth.
+An unsupported graph, spill request or partition fails explicitly.
+Use `spill_rows=True` and a block width for paged Schwarz.
+
+## Scientific NPY recipes
+
+For a checkout, first install the CPU executable as in [native.md](native.md).
+Use a prepared Python 3.12 scientific environment with the locked external
+requirements. The next commands install the three project distributions
+offline into that environment. Set `BUNDLE` to the unpacked delivery directory.
+The SDK has its own wheel and the scientific requirements file names the
+matching CLI and Core wheels. The legacy CLI installer alone omits the SDK.
+
+```sh
+export PATH="$BUNDLE/packages/native-linux-x86_64:$PATH"
+(cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r science.txt)
+python -m pip install --no-index --no-deps "$BUNDLE"/packages/sdk/*.whl
+python -I tools/installed_identity.py --root "$PWD"
+python -I tests/native_prepared.py
+```
+
+Run the following example in a new workspace using an original local
+[winding-field-run-v1 recipe](../components/cli/docs/PREPARED.md). The
+adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
+`amg` only for the bounded graph case. The default is Jacobi.
+
+```python
+from sprezzatura import PreparedRun
+
+run = PreparedRun("field.json", "native-run")
+initial = run.execute("build", iterations=1)
+if not initial["converged"]:
+    run.execute("resume", iterations=128)
+receipt = run.execute("verify")
+if receipt["converged"]:
+    surface_input = {key: receipt[key] for key in ("field", "geometry")}
+```
+
+The new iteration limit is absolute, with one unit per PCG iteration or
+committed Schwarz sweep. It replaces the reference solver's local sweep and
+iteration schedules. The native global objective has no local halo. Supply
+the same input, block width and coarse factor on every invocation. Do not
+reuse a saved Python request, resource override or supervisor setting.
+The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
+integrity and storage guarantees. The SDK command uses exit 2 on incomplete
+verification. The scientific CLI's `prepared verify` returns 3 in this case.

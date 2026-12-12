@@ -118,17 +118,11 @@ class FieldProblem:
         count = sum(n - n // axis for axis in self.shape_zyx) + len(self.pairs)
         lines = [f"WFROWS1 {nz} {ny} {nx} {len(self.anchors)} {count}"]
         lines.extend(f"{i} {v:.17g}" for i, v in self.anchors)
-        for i, gradient in enumerate(self.gradients_xyz):
-            for axis, (stride, length) in enumerate(((1, nx), (nx, ny), (nx * ny, nz))):
-                if i // stride % length == length - 1:
-                    continue
-                j = i + stride
-                weight = _mean(self.weights[i], self.weights[j])
-                mean = _mean(gradient[axis], self.gradients_xyz[j][axis])
-                target = _scalar(mean * self.spacing_xyz_um[axis])
-                if mean != 0 and target == 0:
-                    raise ValueError("unrepresentable observation")
-                lines.append(f"{weight:.17g} {target:.17g} 2 {i} -1 {j} 1")
+        lines.extend(
+            edge_rows(
+                self.shape_zyx, self.gradients_xyz, self.weights, self.spacing_xyz_um
+            )
+        )
         lines.extend(f"{w:.17g} 0 2 {i} 1 {j} -1" for i, j, w in self.pairs)
         return ("\n".join(lines) + "\n").encode("ascii")
 
@@ -141,3 +135,19 @@ class FieldProblem:
             os.fsync(staged.fileno())
             os.link(staged.name, target)
         return target
+
+
+def edge_rows(shape, gradients, weights, spacing):
+    """Rows in XYZ order from flattened, already validated binary64 samples."""
+    nz, ny, nx = shape
+    for i, gradient in enumerate(gradients):
+        for axis, (stride, length) in enumerate(((1, nx), (nx, ny), (nx * ny, nz))):
+            if i // stride % length == length - 1:
+                continue
+            j = i + stride
+            weight = _mean(weights[i], weights[j])
+            mean = _mean(gradient[axis], gradients[j][axis])
+            target = _scalar(mean * spacing[axis])
+            if mean != 0 and target == 0:
+                raise ValueError("unrepresentable observation")
+            yield f"{weight:.17g} {target:.17g} 2 {i} -1 {j} 1"

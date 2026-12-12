@@ -801,6 +801,43 @@ def _effective_request(args, sources):
     return saved
 
 
+def _run_native(args, sources):
+    """Keep the native opt-in path distinct from legacy checkpoint writers."""
+    allowed = {
+        "action",
+        "output",
+        "config",
+        "engine",
+        "_cli_config",
+        "prefetch",
+        "supervised",
+        "native_iterations",
+        "native_workers",
+        "native_block_size",
+        "native_coarse_factor",
+        "native_spill_rows",
+    }
+    if not args.config or args.prefetch or args.supervised or sources or set(vars(args)) - allowed:
+        raise ValueError(
+            "native requires --config without prepared overrides, prefetch or supervision"
+        )
+    try:
+        from sprezzatura import PreparedRun
+    except ImportError as error:
+        raise RuntimeError("install the matching sprezzatura SDK and native executable") from error
+    run = PreparedRun(
+        args.config,
+        args.output,
+        block_size=args.native_block_size,
+        coarse_factor=args.native_coarse_factor,
+        workers=1 if args.native_workers is None else args.native_workers,
+        spill_rows=args.native_spill_rows,
+    )
+    receipt = run.execute(args.action, args.native_iterations)
+    print(json.dumps(receipt, allow_nan=False))
+    return 3 if args.action == "verify" and not receipt["converged"] else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     tokens = list(sys.argv[1:] if argv is None else argv)
     if tokens and tokens[0] in {"mesh", "render", "surfaces", "ranges"}:
@@ -821,6 +858,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="owned worker, source binding and resource-only retries",
     )
+    parser.add_argument(
+        "--engine",
+        choices=("python", "native"),
+        metavar="python|native",
+        default="python",
+        help="native uses the installed Sprezzatura SDK and an explicit prepared JSON recipe",
+    )
+    parser.add_argument(
+        "--native-iterations",
+        type=int,
+        help="absolute native PCG iteration or Schwarz sweep budget",
+    )
+    parser.add_argument(
+        "--native-block-size", type=int, help="ordered Schwarz block width in flattened nodes"
+    )
+    parser.add_argument(
+        "--native-coarse-factor", type=int, help="optional trilinear correction spacing"
+    )
+    parser.add_argument("--native-workers", type=int, help="guarded Schwarz workers")
+    parser.add_argument(
+        "--native-spill-rows", action="store_true", help="use file-backed native rows"
+    )
     _request_flags(parser)
     from .cli_settings import parse_options
 
@@ -829,6 +888,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     from field_runtime import ResourceUnavailable
 
     try:
+        if args.engine == "native":
+            return _run_native(args, sources)
+        if args.native_spill_rows or any(
+            item is not None
+            for item in (
+                args.native_iterations,
+                args.native_block_size,
+                args.native_coarse_factor,
+                args.native_workers,
+            )
+        ):
+            raise ValueError("native options require --engine native")
         config = _effective_request(args, sources)
         if args.action == "verify":
             if args.supervised or args.prefetch:

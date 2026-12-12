@@ -9,6 +9,28 @@ For raw CT and model inference, use [the main pipeline](../README.md) instead.
 | NPY/chunk/remote Zarr v2 field or OBJ/NPZ mesh | `prepared surfaces` | Indexed mesh and geometry previews |
 | Existing indexed mesh | `prepared render` | Geometry PNGs, not CT images |
 
+The private integrated build also accepts an explicit CPU engine for a local
+`winding-field-run-v1` JSON recipe. This requires the matching SDK, science
+wheels and the `sprezzatura-native` executable on PATH. The historical
+`wf native-install` command alone does not provide this environment.
+
+```sh
+winding-field prepared build --engine native --config field.json --output native-run --native-iterations 1
+winding-field prepared resume --engine native --config field.json --output native-run --native-iterations 128
+winding-field prepared verify --engine native --config field.json --output native-run
+```
+
+The iteration limit is absolute. Verification returns 3 for a resumable
+unconverged run. Only a converged and independently checked generation has
+a `field` descriptor for `prepared surfaces`. Preserve its mask and use the
+returned `geometry` unchanged. Keep the original recipe and inputs, engine,
+partition and workspace across calls. Use a new output directory when
+changing the implementation. The native path supports CPU FP64 eager input,
+Jacobi PCG, bounded anchored graph AMG and ordered Schwarz with optional
+coarse correction. It rejects saved request wrappers, CLI overrides, legacy
+resource limits, prefetch and supervision. All instructions below for
+prepared field checkpoint files refer to the default Python engine.
+
 The CLI owns these workflows and calls the installed `winding-field` numerical
 library. Install them together using [the installation guide](../README.md).
 

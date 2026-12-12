@@ -3,19 +3,19 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "migration/p07-multiscale",
-  "last_verified_code_commit": "7fb48a7cbfcd795c7546f45cd74d3e94d9ff6f4e",
+  "branch": "migration/p01-cpu-integration",
+  "last_verified_code_commit": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
   "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate.",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "source_lock": "provenance/sources.lock.json",
   "component_tree_lock": "provenance/import.json",
   "counts_scope": "One disposition per named receipt group, including explicitly scoped prior results. Neither phase totals nor an aggregate pass rate.",
   "counts": {
-    "PASS": 45,
-    "FAIL": 7,
-    "INCONCLUSIVE": 7,
-    "BLOCKED": 6,
-    "NOT_RUN": 3
+    "PASS": 55,
+    "FAIL": 9,
+    "INCONCLUSIVE": 8,
+    "BLOCKED": 7,
+    "NOT_RUN": 5
   },
   "checks": {
     "source-inventory": {
@@ -811,16 +811,199 @@
         "evidence/multiscale/coupled/protocol.json": "2730c457340f07e7feffa9d68cdc3e7f34289f44e44180d480b8b200b69110c5",
         "evidence/multiscale/coupled/samples.json": "583d14974969d8e52f6959ef600cda1c9b9a64c36105a4591397058d520cd5a9"
       }
+    },
+    "cpu-integration-pilot": {
+      "status": "PASS",
+      "summary": "Clean edeb8a3 checkout, 83 root tests, provenance, catalog, independent native PCG and Schwarz checks. Release and sanitizer checks in development, leak detection disabled. Ruff on changed sources.",
+      "artifacts": {
+        "evidence/wave/asan-oracle.json": "dd14caa9ae0dc16dafde2a84ca2240ec1467ee4b252b392fbbf434103feb2fcb",
+        "evidence/wave/asan.log": "d42ff828f225bef9bd18b3172e925a5fd9d2dccf87e980e969be8e804394e752",
+        "evidence/wave/component-lint.log": "fe70fe309923b2aa9ed314810277750eb041c81b6e88f1a13709c8f7e4235c1f",
+        "evidence/wave/inventory-locked.log": "a5fdd71f34d2a3ff05b5668b5d2d2950fff2fec23b64333e16d50812ee374503",
+        "evidence/wave/last.log": "f474b832d9b70a9410991b8e538412c130f4ea4574d4b092ffb94b2c8d6c9274",
+        "evidence/wave/pilot-locked/SHA256": "28ebe6a1a74a420eb96c5a78ec0b59ff7bd3fe66ec7c148e8156a596b9cecad9",
+        "evidence/wave/pilot-locked/result.json": "e20259457d6b4acee583566855189bd090406c29fbecff0b84e8f67df6d2aeef"
+      }
+    },
+    "cpu-integration-packages": {
+      "status": "PASS",
+      "summary": "Installed payload verification, separately pinned original Core, staged distributions and 19 isolated SDK checks.",
+      "artifacts": {
+        "evidence/wave/identity-final.json": "4584a9ac633a85fc6726c3fc8aebcfa2a1329105f4077f511ebedac4c3e7263a",
+        "evidence/wave/packages.json": "002785882672d48c877e4d2edcca9107fa1dd9e7265787b3dd8a56c6177a21b2",
+        "evidence/wave/pinned-cli-core.log": "6bcbaac1979264757f416663fd538f720a0474e0dc7324f51fb4fb2e1a7ff411",
+        "evidence/wave/profiles/summary.json": "652c6dab785bc18bef376cfe8f3715191efdab09a617af32c3ebb57f67e94cf8",
+        "evidence/wave/profiles-locked.log": "16b4e02e986cc31e759c9acfa167788410c52be5bc323e4c0b3cd84bf9250963"
+      }
+    },
+    "cpu-integration-native-prepared": {
+      "status": "PASS",
+      "summary": "Eight installed prepared workflow tests, anchored field and mesh with independent residual. AMG on 12 anchored cases and tile merging against reference A.",
+      "artifacts": {
+        "evidence/wave/amg.json": "d70c6927b226003cad059384472507ee5a8b6590cb31f0c0c32048fa435f2ca3",
+        "evidence/wave/mesh.json": "07c7242a51a8efee1bd76d7bd4ae7d84b9e8eeec0edeb15e3bb47bbe1a6fba2e",
+        "evidence/wave/mesh.log": "f4ab6b839940d90cff5846496a619e53c13d48b66842c0b9f999a723556fd29f",
+        "evidence/wave/tiles-tests.log": "921b60a7fd52e978fbb551cacd29df2d6708879400278e1fcc70fceeb0c6f8e0",
+        "evidence/wave/tiles.json": "1db626553a5bdcbe594684b1cb6ae0b16ec95c77475bc175758737ea8756281c"
+      }
+    },
+    "cpu-integration-paged": {
+      "status": "PASS",
+      "summary": "Controlled child RSS at 96 MiB address cap fell from 39404 to 10848 KiB on the exact same prepared input. Paged recovery passed under a 20 MiB cap where the intermediate prototype failed.",
+      "artifacts": {
+        "evidence/wave/after96.json": "b666ca7d6eccc040cc6fda76cd5e294ae78ab6d0db5f385ed497cd47dc0d6fc2",
+        "evidence/wave/baseline-20.err": "20af4f7b886abce499c7c98013302ab5f2efd085f8232116df756680367c0778",
+        "evidence/wave/before96.json": "c658cc3de91f27566783eb64a824e56f50f2bea8825555d2c55a4cff3502fb45",
+        "evidence/wave/pre-stress.json": "c658cc3de91f27566783eb64a824e56f50f2bea8825555d2c55a4cff3502fb45",
+        "evidence/wave/row-streaming-native": "c52be3f561e4eae175e85fe326eab312c244999040fd3feb99b984124681f370",
+        "evidence/wave/scale.json": "3c59ae5f3d6467ca4636736fc36a03018ad8092540db8779afcde08c66843cdd",
+        "evidence/wave/scale.py": "d61926886ed71caedddde161639bcae24568eac1149187dd9f7a29c238c3c6c6",
+        "evidence/wave/scale96.py": "83debe57834ffcf8bfa618fee1d314011b116481191714abffabe7ee39c4cd15"
+      }
+    },
+    "cpu-integration-upgrade": {
+      "status": "PASS",
+      "summary": "Prepared PCG and Schwarz same-format recovery from previous binary on isolated copies.",
+      "artifacts": {
+        "evidence/wave/previous-native": "081507892dde405bd9883f64e13d02e03323fdf647480dc0a17438c5dc8f5594",
+        "evidence/wave/upgrade.json": "5655faa575a3e93e4be14b8f70d9e858b435d6efd3f1fb10a06ccfbc0d66cdd2"
+      }
+    },
+    "cpu-integration-resume": {
+      "status": "PASS",
+      "summary": "The separate clean-checkout `make test-resume` campaign passed all five jobs,\nincluding 171 Core and 102 CLI tests. It covers the selected restart contracts.\nThe cross-host surfaces failure is outside that selection.",
+      "artifacts": {
+        "evidence/wave/resume/SHA256": "5240f39077eeb32ea4207e3bc7bdb42db5cf2f4b24061abc61cb4f3791de86d8",
+        "evidence/wave/resume/cli-resume.json": "6711739233795cb63af2a5b128edc6eab944b5fd11db02f25a5c863e21fee440",
+        "evidence/wave/resume/cli-resume.log": "d2fe6c3882a36152204aa388887c03d1ff2d278e38931cc15d107a1870f50561",
+        "evidence/wave/resume/cli-resume.xml": "445eac81e95334c9d84e9178026bc23238379533b5143cc2ad28ef90f51bcf3c",
+        "evidence/wave/resume/core-resume.json": "614a246e3d7d6389af94315bb1493dabd1e57aadd39b6efebccce919a03fbead",
+        "evidence/wave/resume/core-resume.log": "33a1c27c7f118652e42878d81ccd833a0b0120a8a693dad1b7d6355faab86dd0",
+        "evidence/wave/resume/core-resume.xml": "e2988f2022d4531bfd32a2714cf2131357c3c6474d343ee856c0e83f7b89ce0a",
+        "evidence/wave/resume/installed-identity.json": "4844f12abc7c20d2b814c65e4beafdf277471847b98b0bb9354d86161e3e2e72",
+        "evidence/wave/resume/installed-identity.log": "4584a9ac633a85fc6726c3fc8aebcfa2a1329105f4077f511ebedac4c3e7263a",
+        "evidence/wave/resume/native.json": "d52e12f2c11602b209fe1b53e5c69eaa513d75180352c96a7dcfde9bcacbf9dc",
+        "evidence/wave/resume/native.log": "1d3463b9fe55260e6cf8a2b21771d04280ac8051c2ad8ad55eabd128a7e54194",
+        "evidence/wave/resume/result.json": "b8d4d8250e47ff2a8d02a3ac9e88a4ac0858db311fe52d2795357dc4cf391322",
+        "evidence/wave/resume/sdk-cli.json": "4650afa28c79cc47fd98d938c49c3a3cf14cab12e8356794ef5a8be312e182ba",
+        "evidence/wave/resume/sdk-cli.log": "41da4e88c8eead397ec6acb87c512805fdfcc6d088b22cded674cc92f752a470"
+      }
+    },
+    "cpu-integration-coarse": {
+      "status": "PASS",
+      "summary": "Ten paired times per synthetic case. No promotion.",
+      "artifacts": {
+        "evidence/wave/coarse.log": "e5d42194d47ab561fbf89a4c5311c317d41d586adab4f7e01ff8a6ee737f32f3",
+        "evidence/wave/coupled/protocol.json": "d335523792b01fafcb3c08145a686e9971beae4ce5174b6ff29caf6e234a6a7a",
+        "evidence/wave/coupled/report.json": "8b07ca664735cf336d3c8c3fbb924e82493234c49658c2a90ba3a8714529e7ce",
+        "evidence/wave/coupled/samples.json": "e5d0a41fa1dda1c85eeb4e8039b249a76200a13067c2c6f7a2b569d3e8275b26",
+        "evidence/wave/ramp/protocol.json": "473531d3bd77deb2affa23151e62ebdbdbfce818f44ece35b5c404ea6acf0f74",
+        "evidence/wave/ramp/report.json": "4b00d4ec20f1025251b8ad578fdea7abd4518349dc5dc314506e7e2394085804",
+        "evidence/wave/ramp/samples.json": "6d8ea30dad05c5f2936c3d74d6524b5f3fe1c003f50b43d1fba6fb9a830e493c"
+      }
+    },
+    "cpu-integration-lean": {
+      "status": "PASS",
+      "summary": "Six probes per installed distribution, three accepted and three perturbed fields rejected. PCG and Schwarz only.",
+      "artifacts": {
+        "evidence/wave/sdist-proof.json": "da573d71a00f520ee7b69881477112504bd6ca59224ab0d6331a04658b240643",
+        "evidence/wave/wheel-proof.json": "c8134c3972d27a79a33bac17b94dba10f3abca5ceaf24b3b37e0699a865e1379"
+      }
+    },
+    "cpu-integration-studio": {
+      "status": "PASS",
+      "summary": "870 installed tests at 00c74ce. 41 affected tests and 27 candidate cases on latest installed wheel. Host-only contract.",
+      "artifacts": {
+        "evidence/wave/api.log": "878dd41c746c03c61ecb42e516698fa3a2680a72aa42111ef9b14757bf8aeee0",
+        "evidence/wave/host2.log": "25e41ebc2257adb54efca1fe208b4754c3dbdb5ec29a8245f031e076b81e512a",
+        "evidence/wave/preflight.log": "d7a6627192d2ab94c6f61f81a410ab2bade6ed638e854d0296d1fba04a6a5cee",
+        "evidence/wave/preview.log": "2026c255ef6651a1c63d781a7ade7da31c72ce39833df67309a1351458c484d8",
+        "evidence/wave/studio-latest-candidate.log": "b5fafd3b7b2ac8b0cf39cc45abf76a632f83ffd84af75dbd4dc24039742fc167",
+        "evidence/wave/studio-ordered.log": "249de2d4a5542726bac25ab538c57ca04bdf12864901b07df46160f22e8ff5df"
+      }
+    },
+    "cpu-integration-image-inputs": {
+      "status": "PASS",
+      "summary": "CPU and CUDA contexts staged on host. Host payload checks and negative digest test only.",
+      "artifacts": {
+        "evidence/wave/reject.log": "8e2c65c9a78ae763ec2a282d7b8c09468fafe66fe4115d82baf6cb60e861265d",
+        "evidence/wave/stage-cpu.json": "8b8c6df90761337d12d937410d665212d096928c0b3b94ffe0bb1dabc61e5185",
+        "evidence/wave/stage-cuda.json": "8c0b6c8049654e74f77a78660993b04dc0915677d8cccd9ada1b923be324c91c",
+        "evidence/wave/verify-science-cpu.json": "8b8c6df90761337d12d937410d665212d096928c0b3b94ffe0bb1dabc61e5185",
+        "evidence/wave/verify-science-cuda.json": "8c0b6c8049654e74f77a78660993b04dc0915677d8cccd9ada1b923be324c91c",
+        "evidence/wave/verify-sdk-cpu.json": "e6e78e5b75c4f934f27bc688d870e1ee7698126778d14a2c9dba82b631862751",
+        "evidence/wave/verify-sdk-cuda.json": "e6e78e5b75c4f934f27bc688d870e1ee7698126778d14a2c9dba82b631862751"
+      }
+    },
+    "cpu-integration-images": {
+      "status": "NOT_RUN",
+      "summary": "No Docker daemon. Image execution, candidate capture and full worker resume require a disposable deployment.",
+      "artifacts": {
+        "evidence/wave/image-cpu.json": "58f7e0ed137665d1271fa87636d20c7a0dfa63056d484584734e929cfb2a6358",
+        "evidence/wave/image-cuda.json": "39e563b41268632e00cac3e9b22d90871f677cb18de14faeed9d3e713ac0d144"
+      }
+    },
+    "cpu-integration-cli": {
+      "status": "FAIL",
+      "summary": "Consolidated 3725 passed, 235 failed, 79 skipped across two CLI trees. All failures reproduced on frozen CLI with its original Core pin and matching test frames.",
+      "artifacts": {
+        "evidence/wave/cli-reference-replay.json": "486bc5b5c96c37f598c50e7d37d61e30ae522929d8e0a1b561d3a8173ad33799",
+        "evidence/wave/cli-tests.json": "9faf08db9dd8f28eb92cc55b240f6de5dbf2f86e8f75efb17ecc0705fad0ebac",
+        "evidence/wave/docs-cli.log": "3f1e250d239be65847a16573b957a990e4004952a612c486c8a92621b1b49eaa",
+        "evidence/wave/encoder.log": "841884dd53f12917f4f52970f33f255ea28c9bcdef689e4ed3d18ae40da2463e",
+        "evidence/wave/resume-isolated.log": "196b23ca29123b8791a58d3001a550733ef89c4cd6a68e6c317c78c25dbe3e24"
+      }
+    },
+    "cpu-integration-golden": {
+      "status": "FAIL",
+      "summary": "Six CPU product hashes matched. Identical memory admission failures on three original and candidate products.",
+      "artifacts": {
+        "evidence/wave/cli-verify-final/assessment.json": "a0d83bdb20ca10cfc6ef05d23c084a4606be5982cefff8d99e5cf003ce9bdf8d",
+        "evidence/wave/cli-verify-final/receipt.json": "977830b274cccec716237ac93f66e029ba99a8ec2acfaa9424a6bbbd9652c8d0",
+        "evidence/wave/cli-verify-final/source.json": "3d8af0683f7eb414f747a95130c58d0937d45d0b2b8b110daac6ce1dd1f96a26"
+      }
+    },
+    "cpu-integration-cli-recheck": {
+      "status": "INCONCLUSIVE",
+      "summary": "Cross-version resume passed. Native probe warned of missing CuPy and exercised LSCM. No resident SLIM evidence.",
+      "artifacts": {
+        "evidence/wave/cli-recheck/assessment.json": "960db9b0224cc5341ae26c2186a7ac553899a59a1de3f2ac927d65e86acdb60c",
+        "evidence/wave/cli-recheck/receipt.json": "00daa6f73323324cafffc6d233f3677194509644afc6b4a8b66947c8ac37e690",
+        "evidence/wave/cli-recheck/source.json": "9e505ffd6723f90c50c5517ac40ae26d7ad4105ec32c4671b886b6feb096bbf0"
+      }
+    },
+    "cpu-integration-qualification": {
+      "status": "BLOCKED",
+      "summary": "Matrix check exit 2 before updating status. Missing real candidate, external environments and independent product evidence.",
+      "artifacts": {
+        "evidence/wave/README.md": "a2442777408dd7b4ddc7ebd171c74856d714826f039edf2f11c7475eda4c875c",
+        "evidence/wave/matrix-locked.log": "dd37e9ba1639cbeb6a4b9b2143b28d4f77b4f5256d7cbe99c5eac04480acdb18"
+      }
+    },
+    "cpu-integration-plan": {
+      "status": "NOT_RUN",
+      "summary": "Plan only. No result for the 29-job qualification campaign.",
+      "artifacts": {
+        "evidence/wave/plan-locked.log": "c54ab5e4adceb3905cf24b39e1aa4951b58b375e9b757b59faf5c0596d0492f1"
+      }
     }
   },
   "next_commands": [
     {
-      "where": "candidate root",
-      "command": "make sources-check && make deps-audit && make verify-pilot"
+      "where": "original CLI checkout on isolated Linux with readable memory cgroup, disk reserve and pinned Core",
+      "command": "python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e"
     },
     {
-      "where": "historical CLI with effective cgroup limits",
-      "command": "python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e"
+      "where": "candidate root on that runner with REFERENCE_PYTHON set to the pinned interpreter and a fresh output path",
+      "command": "\"$REFERENCE_PYTHON\" tools/verify_cli_import.py --reference \"$CLI\" --output \"$OUT\" --steps review,flags,golden,e2e-demo,cross-version"
+    },
+    {
+      "where": "candidate root with separate interpreters and Lean as specified in docs/migration/qualification.md, fresh OUT",
+      "command": "make verify CORE=\"$CORE\" CLI=\"$CLI\" OUT=\"$OUT\""
+    },
+    {
+      "where": "isolated Studio and candidate images after following docs/migration/image.md and studio/docs/RUNBOOK.md",
+      "command": "make runtime-check && make contract-check && make test-studio && make e2e"
     },
     {
       "where": "candidate CLI on a provisioned NVIDIA runner",
@@ -858,8 +1041,8 @@
     "candidate_gpu_run": "BLOCKED"
   },
   "cli_candidate": {
-    "monorepo": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
-    "cli_tree": "ae6bfd368340ffc3a9488778024ba37b55efef0f",
+    "monorepo": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
+    "cli_tree": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
     "linux_native_slim_default": "cuda-resident-fp64-v1",
     "surfaces_epoch": 2,
     "previous_surfaces_epoch": 1,
@@ -877,7 +1060,7 @@
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED"
   },
-  "integrated_candidate": {
+  "multiscale_candidate": {
     "monorepo": "7fb48a7cbfcd795c7546f45cd74d3e94d9ff6f4e",
     "component_trees": {
       "core": "aeefff15f74851626b94c84980da5e8a209749f8",
@@ -888,5 +1071,17 @@
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED",
     "native_sha256": "081507892dde405bd9883f64e13d02e03323fdf647480dc0a17438c5dc8f5594"
+  },
+  "integrated_candidate": {
+    "monorepo": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
+    "component_trees": {
+      "core": "aeefff15f74851626b94c84980da5e8a209749f8",
+      "cli": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
+      "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
+    },
+    "studio_installed_suite": "870 passed, 85 warnings on 00c74ce. After 371d113, 41 affected tests and 27 API probes passed.",
+    "contract_image": "NOT_RUN",
+    "full_gpu_execution": "BLOCKED",
+    "native_sha256": "e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f"
   }
 }

@@ -103,7 +103,7 @@ image, and the Studio image from `docker compose build` or `deploy/Dockerfile`):
 ```bash
 # Use the CLI build from step 1, with the same source commit.
 export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
-export STUDIO_SCIENCE_IMAGE=winding-field-studio-backend:local
+export STUDIO_SCIENCE_IMAGE=winding-field-studio-preview:local
 ```
 
 ```bash

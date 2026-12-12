@@ -25,7 +25,7 @@ def main() -> int:
         help="multiplicative Schwarz nodes per block (budget in sweeps)",
     )
     parser.add_argument(
-        "--workers", type=int, default=1, help="guarded Schwarz workers (1..32)"
+        "--workers", type=int, default=None, help="guarded Schwarz workers (1..32)"
     )
     parser.add_argument(
         "--coarse-factor",
@@ -37,6 +37,12 @@ def main() -> int:
         "--spill-rows",
         action="store_true",
         help="store sparse rows in an anonymous file",
+    )
+    parser.add_argument(
+        "--amg",
+        action="count",
+        default=0,
+        help="resident algebraic multigrid PCG on supported anchored graphs",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     for name in (
@@ -55,6 +61,11 @@ def main() -> int:
         if name in ("solve", "resume", "resume-to"):
             command.add_argument("iterations", type=int)
     args = parser.parse_args()
+    if args.amg > 1 or (args.amg and args.workers is not None):
+        parser.error("specify --amg once, without --workers")
+    args.amg = bool(args.amg)
+    if args.workers is None:
+        args.workers = 1
     if args.coarse_factor and len(args.coarse_factor) != 1:
         parser.error("duplicate --coarse-factor")
     factor = args.coarse_factor[0] if args.coarse_factor else None
@@ -68,6 +79,7 @@ def main() -> int:
                 workers=args.workers,
                 coarse_factor=factor,
                 spill_rows=args.spill_rows,
+                amg=args.amg,
             )
             print(json.dumps(_payload(result)))
             return 0
@@ -80,6 +92,7 @@ def main() -> int:
             workers=args.workers,
             coarse_factor=factor,
             spill_rows=args.spill_rows,
+            amg=args.amg,
         )
         if args.command == "solve":
             receipt = session.solve(args.iterations)

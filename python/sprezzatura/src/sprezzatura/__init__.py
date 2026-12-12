@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from .prepared import PreparedRun as PreparedRun
 from .problem import FieldProblem as FieldProblem
 
 
@@ -36,7 +37,7 @@ def _number(value: object) -> bool:
 class SolvePlan:
     backend: Literal["cpu"]
     precision: Literal["float64"]
-    method: Literal["jacobi-pcg", "multiplicative-schwarz"]
+    method: Literal["jacobi-pcg", "multiplicative-schwarz", "amg-pcg"]
     problem_sha256: str
     nodes: int
     rows: int
@@ -46,13 +47,13 @@ class SolvePlan:
         if (
             self.backend != "cpu"
             or self.precision != "float64"
-            or self.method not in ("jacobi-pcg", "multiplicative-schwarz")
+            or self.method not in ("jacobi-pcg", "multiplicative-schwarz", "amg-pcg")
             or self.rtol != 1e-12
             or not re.fullmatch("[0-9a-f]{64}", self.problem_sha256)
             or type(self.nodes) is not int
-            or not 1 <= self.nodes <= 65536
+            or not 1 <= self.nodes <= 524288
             or type(self.rows) is not int
-            or not 0 <= self.rows <= 131072
+            or not 0 <= self.rows <= 2097152
         ):
             raise ValueError("unexpected native plan")
 
@@ -89,6 +90,34 @@ class VerificationReport(SolvePlan):
             self.rtol, math.inf
         ):
             raise ValueError("convergence contradicts reported residual")
+
+
+@dataclass(frozen=True)
+class AMGPlan(SolvePlan):
+    amg_levels: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (
+            self.method != "amg-pcg"
+            or type(self.amg_levels) is not int
+            or not 1 <= self.amg_levels <= 12
+            or self.nodes > 8192
+            or self.rows > 32768
+        ):
+            raise ValueError("invalid AMG plan")
+        # Every free degree has an independent row. The native hierarchy
+        # ends at 64 unknowns and every transition removes at least 10%.
+        remaining = min(self.nodes, self.rows)
+        for _ in range(self.amg_levels - 1):
+            if remaining <= 64:
+                raise ValueError("impossible AMG hierarchy depth")
+            remaining = 9 * remaining // 10
+
+
+@dataclass(frozen=True)
+class AMGReport(VerificationReport, AMGPlan):
+    """Committed PCG iterations with an algebraic multigrid preconditioner."""
 
 
 @dataclass(frozen=True)
@@ -132,6 +161,11 @@ class Snapshot(VerificationReport):
 
 
 @dataclass(frozen=True)
+class AMGSnapshot(Snapshot, AMGPlan):
+    """Verified AMG-PCG field and its committed generation."""
+
+
+@dataclass(frozen=True)
 class SchwarzSnapshot(Snapshot, SchwarzPlan):
     """Verified field and generation identity under one shared lock."""
 
@@ -152,6 +186,7 @@ def _call(
     workers: int = 1,
     coarse_factor: int | None = None,
     spill_rows: bool = False,
+    amg: bool = False,
 ) -> dict:
     options = [] if block_size is None else ["--block-size", str(block_size)]
     if coarse_factor is not None:
@@ -174,6 +209,10 @@ def _call(
         raise TypeError("spill_rows must be boolean")
     if spill_rows:
         options.append("--spill-rows")
+    if type(amg) is not bool or (amg and options):
+        raise ValueError("AMG requires resident PCG without a partition")
+    if amg:
+        options.append("--amg")
     proc = subprocess.run(
         [binary, *options, action, problem, *args],
         check=False,
@@ -213,12 +252,14 @@ def inspect(
     workers: int = 1,
     coarse_factor: int | None = None,
     spill_rows: bool = False,
+    amg: bool = False,
 ) -> SolvePlan:
     """Inspect without creating a run directory."""
     binary = _resolve(executable, backend)
     try:
         if block_size is not None and (
-            type(block_size) is not int or not 1 <= block_size <= 65536
+            type(block_size) is not int
+            or not 1 <= block_size <= (524288 if spill_rows else 65536)
         ):
             raise ValueError("invalid block size")
         data = _call(
@@ -229,7 +270,12 @@ def inspect(
             workers=workers,
             coarse_factor=coarse_factor,
             spill_rows=spill_rows,
+            amg=amg,
         )
+        if not spill_rows and (data["nodes"] > 65536 or data["rows"] > 131072):
+            raise ValueError("unexpected oversized resident plan")
+        if amg:
+            return AMGPlan(**data)
         if block_size is None:
             if data.get("method") != "jacobi-pcg":
                 raise ValueError("unexpected solver")
@@ -238,7 +284,7 @@ def inspect(
         if result.block_size != block_size or result.coarse_factor != coarse_factor:
             raise ValueError("unexpected partition")
         return result
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, KeyError) as exc:
         raise EngineError("incompatible engine or problem") from exc
 
 
@@ -256,6 +302,7 @@ class Session:
         workers: int = 1,
         coarse_factor: int | None = None,
         spill_rows: bool = False,
+        amg: bool = False,
     ) -> None:
         self._binary = _resolve(executable, backend)
         self._problem = Path(problem).absolute()
@@ -269,9 +316,11 @@ class Session:
             workers=workers,
             coarse_factor=coarse_factor,
             spill_rows=spill_rows,
+            amg=amg,
         )
         self._workers = workers
         self._coarse_factor = coarse_factor
+        self._amg = amg
         self._spill_rows = spill_rows
         self._block_size = block_size
         self._input_sha = _sha(self._problem)
@@ -300,6 +349,7 @@ class Session:
             workers=self._workers,
             coarse_factor=self._coarse_factor,
             spill_rows=self._spill_rows,
+            amg=self._amg,
         )
         try:
             if not isinstance(data.get("field"), list):
@@ -308,6 +358,8 @@ class Session:
             report = SchwarzReport if self._block_size else VerificationReport
             if action == "snapshot":
                 report = SchwarzSnapshot if self._block_size else Snapshot
+            if self._amg:
+                report = AMGSnapshot if action == "snapshot" else AMGReport
             result = report(**data)
             if any(
                 getattr(result, key) != value for key, value in vars(self.plan).items()

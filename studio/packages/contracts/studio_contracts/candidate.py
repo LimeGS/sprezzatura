@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+import tomllib
+import zipfile
 from pathlib import Path
 
-from . import freeze
+from . import freeze, profiles
+from .preview_identity import sdk_inventory
 
 CANDIDATE = Path("deploy/candidate")
 PROVENANCE = "/opt/runtime-provenance/science.json"
+NATIVE_INPUTS = ("CMakeLists.txt", "engine", "apps/native", "deploy/native")
+NATIVE_CHECK = "/opt/runtime-provenance/verify_native.py"
+NATIVE_BINARY = "/opt/winding-field/bin/sprezzatura-native"
 
 
 def build_snapshot(capture: dict, science: dict, image: str, image_id: str) -> dict:
@@ -65,6 +72,16 @@ def build_snapshot(capture: dict, science: dict, image: str, image_id: str) -> d
     }
 
 
+def _checked_source(repo: Path, revision: str, prefix: str, name: str) -> str:
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD:" + prefix], cwd=repo, text=True).strip()
+    if subprocess.check_output(["git", "status", "--porcelain", "--", prefix], cwd=repo):
+        raise ValueError(f"uncommitted {name} changes")
+    pinned = subprocess.check_output(["git", "rev-parse", f"{revision}:{prefix}"], cwd=repo, text=True).strip()
+    if tree != pinned:
+        raise ValueError(f"{name} source tree mismatch")
+    return tree
+
+
 def check_inputs(science: dict, dist: Path, repo: Path) -> None:
     if science.get("variant") != "cuda":
         raise ValueError("Studio requires the integrated CUDA image")
@@ -74,12 +91,8 @@ def check_inputs(science: dict, dist: Path, repo: Path) -> None:
     manifest = json.loads((dist / "packages.json").read_bytes())
     for name in ("cli", "core"):
         record = science[name]
-        prefix = f"components/{name}"
-        tree = subprocess.check_output(["git", "rev-parse", "HEAD:" + prefix], cwd=repo, text=True).strip()
-        if subprocess.check_output(["git", "status", "--porcelain", "--", prefix], cwd=repo):
-            raise ValueError(f"uncommitted {name} changes")
-        pinned_tree = subprocess.check_output(["git", "rev-parse", f"{revision}:{prefix}"], cwd=repo, text=True).strip()
-        if not (tree == pinned_tree == record["source_tree"] == manifest[name]["source_tree"]):
+        tree = _checked_source(repo, revision, f"components/{name}", name)
+        if not tree == record["source_tree"] == manifest[name]["source_tree"]:
             raise ValueError(f"{name} source tree mismatch")
         (wheel,) = (dist / name).glob("*.whl")
         if (
@@ -90,11 +103,85 @@ def check_inputs(science: dict, dist: Path, repo: Path) -> None:
             raise ValueError(f"{name} wheel mismatch")
 
 
-def capture_image(image: str, dist: Path) -> dict:
+def _native_identity(science: dict, image_id: str, profile: Path, repo: Path) -> dict:
+    """Validate the installed SDK and CPU engine without enabling Studio launches."""
+    revision = science["revision"]
+    sdk = science["sdk"]
+    receipt = json.loads((profile / "summary.json").read_bytes())
+    tree = _checked_source(repo, revision, "python/sprezzatura", "SDK")
+    version = tomllib.loads((repo / "python/sprezzatura/pyproject.toml").read_text())["project"]["version"]
+    if (
+        receipt.get("status") != "PASS"
+        or receipt.get("profile") != "sdk-cpu"
+        or receipt.get("candidate") != revision
+        or receipt.get("source_tree") != tree
+        or receipt.get("version") != version
+    ):
+        raise ValueError("SDK profile differs from the image revision")
+    (wheel,) = (profile / "dist").glob("*.whl")
+    digest = freeze._file_sha(wheel)
+    expected = {
+        "distribution": "sprezzatura",
+        "source_tree": tree,
+        "version": version,
+        "wheel": wheel.name,
+        "sha256": digest,
+    }
+    if (
+        wheel.name != f"sprezzatura-{version}-py3-none-any.whl"
+        or receipt["artifacts"][wheel.name]["sha256"] != digest
+        or any(sdk.get(k) != v for k, v in expected.items())
+    ):
+        raise ValueError("SDK wheel mismatch")
+    with zipfile.ZipFile(wheel) as archive:
+        files = {
+            item.filename: hashlib.sha256(archive.read(item)).hexdigest()
+            for item in archive.infolist()
+            if not item.is_dir() and item.filename != f"sprezzatura-{version}.dist-info/RECORD"
+        }
+    if sdk.get("files") != files or "sprezzatura/prepared.py" not in files:
+        raise ValueError("SDK payload mismatch")
+    sources = {p: _checked_source(repo, revision, p, p) for p in NATIVE_INPUTS}
+    if sources != science["native_sources"]:
+        raise ValueError("native source identity mismatch")
+
+    # Check the verifier before running it and measure the actual image binary.
+    # A CPU profile built on the host can use a different compiler.
+    command = freeze.image_argv(image_id, "/usr/bin/sha256sum", NATIVE_CHECK, NATIVE_BINARY)
+    hashes = subprocess.check_output(command, text=True, timeout=180).splitlines()
+    verifier = freeze._file_sha(repo / "deploy/native/verify_native.py")
+    if (
+        len(hashes) != 2
+        or hashes[0] != f"{verifier}  {NATIVE_CHECK}"
+        or not re.fullmatch(r"[a-f0-9]{64}  " + re.escape(NATIVE_BINARY), hashes[1])
+    ):
+        raise ValueError("native image verifier or binary mismatch")
+    command = freeze.image_argv(image_id, freeze.IMAGE_PYTHON, "-I", NATIVE_CHECK, "/opt/runtime-provenance")
+    observed = json.loads(subprocess.check_output(command, timeout=180))
+    native = {
+        "status": "PASS",
+        "revision": revision,
+        "native_sources": sources,
+        "sdk_sha256": digest,
+        "binary_sha256": hashes[1][:64],
+    }
+    if observed != native:
+        raise ValueError("native runtime identity mismatch")
+    return {
+        "sdk": expected,
+        "native": native,
+        "native_verifier_sha256": verifier,
+        "sdk_inventory_sha256": sdk_inventory(sdk),
+    }
+
+
+def capture_image(image: str, dist: Path, sdk_profile: Path | None = None) -> dict:
     if (
         not image
         or image.startswith("-")
-        or not re.fullmatch(r"sprezzatura-cli:cuda-[0-9a-f]{40}|[a-zA-Z0-9:._/-]+@sha256:[a-f0-9]{64}", image)
+        or not re.fullmatch(
+            r"sprezzatura-cli:cuda-[0-9a-f]{40}(?:-native)?|[a-zA-Z0-9:._/-]+@sha256:[a-f0-9]{64}", image
+        )
     ):
         raise ValueError("set WINDING_FIELD_CLI_IMAGE to the build output or a verified digest")
     (info,) = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))
@@ -105,13 +192,28 @@ def capture_image(image: str, dist: Path) -> dict:
         image_id, freeze.IMAGE_PYTHON, "-I", "/opt/runtime-provenance/docker/verify-science.py", PROVENANCE
     )
     science = json.loads(subprocess.check_output(receipt, timeout=180))
-    check_inputs(science, dist, Path.cwd().parent)
+    repo = Path.cwd().parent
+    check_inputs(science, dist, repo)
+    native = "sdk" in science
+    if native != ("native_sources" in science):
+        raise ValueError("incomplete native image provenance")
+    if "@" not in image:
+        expected = f"sprezzatura-cli:cuda-{science['revision']}" + ("-native" if native else "")
+        if image != expected:
+            raise ValueError("CLI image tag differs from the verified revision or profile")
+    elif image.split("@")[1] not in {d.split("@")[-1] for d in info.get("RepoDigests") or []}:
+        raise ValueError("CLI image digest not found in registry provenance")
+    if native and (info["Os"], info["Architecture"]) != ("linux", "amd64"):
+        raise ValueError("native image must target linux/amd64")
+    extra = _native_identity(science, image_id, sdk_profile or dist.parent / "profiles", repo) if native else {}
+
     # Execute the parser through the immutable ID, even if the local tag moves.
     _, capture = freeze.capture_contract(
         Path.cwd().parent / "components/cli", Path.cwd().parent / "components/core", image_id
     )
     snapshot = build_snapshot(capture, science, image, image_id)
     identity = snapshot["runtime_identity"]
+    identity.update(extra)
     identity["platform"] = info["Os"] + "/" + info["Architecture"]
     identity["registry_digests"] = sorted(info.get("RepoDigests") or [])
     return snapshot
@@ -119,6 +221,7 @@ def capture_image(image: str, dist: Path) -> dict:
 
 def generate(snapshot: dict, destination: Path) -> None:
     # Run in a fresh process, so the recipe registry binds to this new capture.
+    snapshot["runtime_identity"]["studio"] = profiles.export(Path.cwd(), destination)
     contract = destination / "cli-contract.snapshot.json"
     freeze.write_json(contract, snapshot)
     os.environ["STUDIO_CONTRACT_PATH"] = str(contract.resolve())
@@ -140,16 +243,56 @@ def generate(snapshot: dict, destination: Path) -> None:
     )
 
 
+def check_compose(config: dict, identity: dict) -> None:
+    # Only inspect selected fields. Never emit the resolved environment or its credentials.
+    services = config["services"]
+    names = {"api": "control", "scheduler": "control", "worker": "worker", "preview": "preview"}
+    if (
+        services["api"]["image"] != services["scheduler"]["image"]
+        or len({services[name]["image"] for name in names}) != 3
+    ):
+        raise ValueError("Studio service images must be separated by role")
+    for name, role in names.items():
+        service = services[name]
+        if service["build"]["target"] != role or service["build"]["args"]["CLI_IMAGE"] != identity["image"]:
+            raise ValueError(f"Studio {name} build target or CLI image differs from the lock")
+        env = service.get("environment", {})
+        if not env.get("STUDIO_ENV") or env["STUDIO_ENV"] != services["api"]["environment"]["STUDIO_ENV"]:
+            raise ValueError(f"Studio {name} deployment mode differs from the API")
+        if env.get("STUDIO_CONTRACT_PATH", "/app/cli-contract.snapshot.json") != "/app/cli-contract.snapshot.json":
+            raise ValueError(f"Studio {name} contract path is overridden")
+        if env.get("WINDING_SLIM_BACKEND", "cuda") != "cuda":
+            raise ValueError(f"Studio {name} CUDA SLIM backend is overridden")
+        for var in ("STUDIO_CLI_IMAGE", "STUDIO_WORKER_CONTAINER_IMAGE"):
+            if var in env and env[var] != identity["image"]:
+                raise ValueError(f"Studio {name} {var} differs from the lock")
+        if (
+            role == "worker"
+            and "STUDIO_WORKER_CONTAINER_IMAGE" not in env
+            or role == "preview"
+            and "STUDIO_CLI_IMAGE" not in env
+        ):
+            raise ValueError(f"Studio {name} CLI image is missing")
+        socket = any("/var/run/docker.sock" in (v.get("source"), v.get("target")) for v in service.get("volumes", []))
+        if socket != (role == "worker"):
+            raise ValueError(f"Studio {name} unexpected Docker socket policy")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=os.environ.get("WINDING_FIELD_CLI_IMAGE"))
     parser.add_argument("--packages", type=Path, required=True)
+    parser.add_argument("--sdk-profile", type=Path, default=os.environ.get("SDK_PROFILE") or None)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--compose", action="store_true")
     args = parser.parse_args()
-    snapshot = capture_image(args.image, args.packages)
+    snapshot = capture_image(args.image, args.packages, args.sdk_profile)
     with tempfile.TemporaryDirectory(dir=CANDIDATE.parent) as directory:
         temp = Path(directory)
         generate(snapshot, temp)
+        if args.compose:
+            config = json.loads(subprocess.check_output(["docker", "compose", "config", "--format", "json"]))
+            check_compose(config, snapshot["runtime_identity"])
         if args.check:
             for entry in temp.iterdir():
                 if entry.read_bytes() != (CANDIDATE / entry.name).read_bytes():

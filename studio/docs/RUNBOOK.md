@@ -164,7 +164,7 @@ export PACKAGES="$(mktemp -d)/distributions"
 (cd .. && make test-packages OUT="$PACKAGES" && python tools/build_image.py "$PACKAGES" --variant cuda)
 export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
 make freeze-contract PY=python3
-make contract-check PY=python3
+make contract-check runtime-check PY=python3
 docker compose build
 docker compose up -d
 ```
@@ -173,6 +173,34 @@ The historical release listed in `deploy/cli-image.env` predates native CUDA SLI
 The Studio build checks the selected CLI's default recipe. The science service then exercises the solver on the device.
 Production requires a qualified registry digest in `WINDING_FIELD_CLI_IMAGE`; local image tags are for development.
 GPU execution requires NVIDIA Container Toolkit and a CUDA 12.8-compatible driver.
+
+### Native image capture
+
+For an image built with `--native-profile`, use its exact
+`sprezzatura-cli:cuda-<revision>-native` tag or registry digest. Set
+`SDK_PROFILE` to the passing SDK profile, including `summary.json` and the
+wheel in `dist/`. By default Studio checks `profiles/` beside the directory
+specified by `PACKAGES`. Use the same profile for capture and verification.
+Studio checks the source revisions and SDK wheel, measures the verifier
+and engine in the pinned image, then runs an offline CPU solve and restart
+inside it. The lock binds those receipts to the image ID. Prepared native
+job submission remains disabled pending image and resume qualification.
+
+### Locked service builds
+
+Run the contract commands with uv 0.13.13 on PATH. Capture exports the role
+requirements from the frozen lock, including package hashes, to the same
+private candidate directory as the CLI identity. Rebuild all images after
+changing the contract or Studio sources. The Docker build rejects stale
+source and requirement hashes. Keep the prior locks, images and data
+together for rollback. The API and scheduler share the control target and
+retain NumPy, Pillow and numcodecs for bounded metadata and artifact readers.
+The worker image has HTTPX, a verified Docker client and only the launcher
+and contract reader. Only preview derives from the candidate CUDA image.
+Use `docker compose build` with BuildKit and qualify images on Linux amd64.
+Run `make runtime-check` to check the resolved Compose targets, CLI image
+overrides and Docker socket mounts. This checks intended service configuration.
+Record actual image IDs and verify live probes before promotion.
 
 ## Production deployment
 

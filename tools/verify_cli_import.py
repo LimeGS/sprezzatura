@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,33 @@ def git(repo, *args, env=None):
 CHECKS = ("review", "flags", "golden", "e2e-demo", "e2e-native", "cross-version")
 
 
+CPU_CHECKS = tuple(name for name in CHECKS if name != "e2e-native")
+CPU_OUTPUTS = {
+    "legacy.parameterize",
+    "native._lscm",
+    "native._pieces",
+    "original.make_map",
+    "matrix.lscm.patches",
+    "matrix.lscm.sheet",
+    "native_sheet.mean_value_map",
+    "native.pipeline.default.charts",
+    "field.solve.chunks",
+}
+HISTORICAL = "historical-slim"
+
+
+def same_outputs(step, keys):
+    identical = step.get("identical", [])
+    before = step.get("baseline", {})
+    after = step.get("candidate", {})
+    return all(
+        key in identical
+        and re.fullmatch("[a-f0-9]{64}", before.get(key, ""))
+        and before[key] == after.get(key)
+        for key in keys
+    )
+
+
 def assess(receipt, required, exported, baseline):
     if (
         receipt.get("head") != exported
@@ -30,33 +58,112 @@ def assess(receipt, required, exported, baseline):
     ):
         raise ValueError("unexpected CLI or core identity")
     steps = receipt["steps"]
-    if set(steps) != set(required) or not steps:
-        raise ValueError("incomplete CLI verification receipt")
-    pending = [name for name, result in steps.items() if result["status"] != "PASS"]
-    if "golden" in steps and "native.pipeline.slim.charts" not in steps["golden"].get(
-        "identical", []
+    if (
+        set(steps) != set(required)
+        or not steps
+        or not set(steps) <= {*CHECKS, HISTORICAL}
     ):
-        pending.append("historical native SLIM golden")
+        raise ValueError("incomplete CLI verification receipt")
+    if receipt["status"] not in {"PASS", "FAIL"}:
+        raise ValueError("unexpected verifier verdict")
+    pending = []
     flags = steps.get("flags", {})
+    cpu = set(CPU_CHECKS).intersection(required)
     if flags.get("approved_removals"):
         pending.append("review historical approved flags")
-    if "e2e-native" in steps and steps["e2e-native"].get("backend") != "cuda-resident":
-        pending.append("resident GPU SLIM execution")
-    if receipt["status"] == "FAIL" or any(
-        result["status"] == "FAIL" for result in steps.values()
-    ):
+    if "golden" in steps:
+        golden = steps["golden"]
+        if golden.get("resource_failures") or not same_outputs(golden, CPU_OUTPUTS):
+            pending.append("CPU golden products")
+    pending.extend(
+        name for name in CPU_CHECKS if name in steps and steps[name]["status"] != "PASS"
+    )
+    if any(steps[k]["status"] == "FAIL" for k in cpu):
+        cpu_status = "FAIL"
+    elif not cpu:
+        cpu_status = "NOT_RUN"
+    elif pending or cpu != set(CPU_CHECKS):
+        cpu_status = "INCONCLUSIVE"
+    else:
+        cpu_status = "PASS"
+
+    native = steps.get("e2e-native")
+    cuda_status = "NOT_RUN"
+    if native is not None:
+        if (
+            native["status"] == "PASS"
+            and native.get("method") == "slim"
+            and native.get("solver") == "cuda-slim"
+            and native.get("recipe") == "cuda-resident-fp64-v1"
+            and native.get("backend") == "cuda-resident"
+            and native.get("gpu")
+            and re.fullmatch("[a-f0-9]{64}", native.get("source_sha256", ""))
+            and re.fullmatch("[a-f0-9]{64}", native.get("runtime_sha256", ""))
+        ):
+            cuda_status = "PASS"
+        else:
+            cuda_status = "FAIL" if native["status"] == "FAIL" else "INCONCLUSIVE"
+            pending.append("resident GPU SLIM execution")
+
+    if "FAIL" in (cpu_status, cuda_status):
+        candidate_status = "FAIL"
+    elif cpu_status == cuda_status == "PASS":
+        candidate_status = "PASS"
+    else:
+        candidate_status = "INCONCLUSIVE"
+
+    control = steps.get(HISTORICAL)
+    historical_status = "NOT_RUN"
+    if control is not None:
+        if control["status"] == "PASS" and same_outputs(
+            control, {"native.pipeline.slim.charts"}
+        ):
+            historical_status = "PASS"
+        else:
+            historical_status = (
+                "FAIL" if control["status"] == "FAIL" else "INCONCLUSIVE"
+            )
+    failed = receipt["status"] == "FAIL" or any(
+        r["status"] == "FAIL" for r in steps.values()
+    )
+    if failed:
         status = "FAIL"
     elif pending:
         status = "INCONCLUSIVE"
     else:
         status = "PASS"
-    return {"status": status, "requested_steps": list(required), "outstanding": pending}
+
+    # CPU-only requests have a scoped exit code. The complete comparison also
+    # requires independent historical evidence. Never promote partial receipts.
+    if historical_status != "PASS" and (
+        control is not None or ("golden" in steps and native is not None)
+    ):
+        pending.append("historical native SLIM golden")
+        if status == "PASS":
+            status = "INCONCLUSIVE"
+    full = status if set(CHECKS).issubset(steps) or failed else "INCONCLUSIVE"
+    return {
+        "status": status,
+        "requested_steps": list(required),
+        "outstanding": pending,
+        "cpu": cpu_status,
+        "candidate_comparison": candidate_status,
+        "cuda": cuda_status,
+        "historical_slim": historical_status,
+        "full_comparison": full,
+    }
 
 
-def verify(reference, output, steps):
+def verify(reference, output, steps, historical_slim=False):
     required = CHECKS if steps is None else tuple(steps.split(","))
     if not set(required) <= set(CHECKS) or len(required) != len(set(required)):
         raise ValueError("unknown, empty or duplicate CLI check")
+    if historical_slim:
+        required = (*required, HISTORICAL)
+    elif os.environ.get("WINDING_REQUIRE_FLATBOI") == "1":
+        raise ValueError(
+            "the historical comparison requires explicit --historical-slim"
+        )
     sources = json.loads((ROOT / "provenance/sources.lock.json").read_text())["sources"]
     source = sources["cli"]
     reference_core = sources["cli_core"]["tree"]
@@ -145,6 +252,8 @@ def verify(reference, output, steps):
         ]
         if steps:
             command.extend(["--steps", steps])
+        if historical_slim:
+            command.append("--historical-slim")
         original = subprocess.run(command, cwd=repo, env=env, check=False).returncode
         receipt_path = output / "receipt.json"
         if not receipt_path.is_file():
@@ -172,7 +281,17 @@ if __name__ == "__main__":
         "--output", type=Path, required=True, help="new directory for receipts"
     )
     parser.add_argument("--steps", help="optional subset accepted by tools/verify.py")
+    parser.add_argument(
+        "--historical-slim",
+        action="store_true",
+        help="also require the historical CPU SLIM comparison",
+    )
     args = parser.parse_args()
     sys.exit(
-        verify(args.reference.resolve(strict=True), args.output.resolve(), args.steps)
+        verify(
+            args.reference.resolve(strict=True),
+            args.output.resolve(),
+            args.steps,
+            args.historical_slim,
+        )
     )

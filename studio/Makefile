@@ -1,6 +1,6 @@
 PY ?= .venv/bin/python
 # The CLI contract is captured inside this pinned image, never on the host.
-export WINDING_FIELD_CLI_IMAGE
+export WINDING_FIELD_CLI_IMAGE SDK_PROFILE
 export STUDIO_CONTRACT_PATH ?= $(CURDIR)/deploy/candidate/cli-contract.snapshot.json
 WEB := apps/web
 export STUDIO_DATA_ROOT ?= $(CURDIR)/studio-data
@@ -50,7 +50,7 @@ freeze-contract:
 
 runtime-check contract-check:
 	@test -n "$(PACKAGES)"
-	PYTHONPATH=packages/contracts:packages/adapters $(PY) -m studio_contracts.candidate --packages "$(PACKAGES)" --check
+	PYTHONPATH=packages/contracts:packages/adapters $(PY) -m studio_contracts.candidate --packages "$(PACKAGES)" --check $(if $(filter runtime-check,$@),--compose)
 
 client-check:
 	$(PY) tools/generate_client.py --check

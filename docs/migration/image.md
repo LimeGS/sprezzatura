@@ -67,3 +67,29 @@ If absent, the installer links the default path to the new environment. Keep
 that target when cleaning up old runs. The launcher selects the new runtime
 only after the doctor command succeeds. Keep a copy of the old
 `components/cli/.wf-runtime` and named environment to roll back.
+
+## Including the prepared CPU engine
+
+Build the SDK and both candidate contexts on the same clean code revision
+with the compiled native executable on PATH. A change in revision requires
+a new SDK receipt. Without `--stage-only` the command builds the image and
+checks the immutable local image ID.
+
+```sh
+make test-profiles OUT="$RUN/profiles"
+make test-packages OUT="$RUN/distributions"
+python tools/build_image.py "$RUN/distributions" --variant cpu --native-profile "$RUN/profiles" --stage-only "$RUN/cpu"
+python tools/build_image.py "$RUN/distributions" --variant cuda --native-profile "$RUN/profiles" --stage-only "$RUN/cuda"
+```
+
+The optional build compiles the CPU engine from tracked sources using
+CMake and OpenSSL development files from the Ubuntu snapshot. The image
+tool verifies the SDK wheel, entry points and the built executable, then
+solves and resumes a three-node problem offline. The engine built inside
+the image has its own hash. A CPU host rehearsal cannot certify the image.
+
+Studio accepts the CUDA native tag suffix `-native` or a matching immutable
+registry digest for capture. `SDK_PROFILE` defaults to a directory named
+`profiles` next to `distributions`. The preview checks the captured variant,
+SDK and engine identity again during the build. Preview availability does
+not enable native prepared jobs. They require separate recovery validation.

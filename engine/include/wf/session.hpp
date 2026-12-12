@@ -14,9 +14,13 @@ public:
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     State load(const Problem& problem, std::string* generation = nullptr) const;
+    PagedState load_paged(const Problem& problem, std::string* generation = nullptr) const;
+    std::string publish(const Problem& problem, const PagedState& state) const;
     std::string publish(const Problem& problem, const State& state) const;
 
 private:
+    template<class S> S load_state(const Problem& problem, std::string* generation) const;
+    template<class S> std::string publish_state(const Problem& problem, const S& state) const;
     int directory_;
     bool read_only_;
 };

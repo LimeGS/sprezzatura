@@ -156,9 +156,10 @@ request and an admin role. Pins protect resources from expiry.
 ## Deployment
 
 `docker-compose.yml` defines PostgreSQL, API, scheduler, preview, worker and
-the nginx-served web build. All Studio processes share one backend image
-built `FROM` the pinned CLI image; the worker mounts the docker socket and runs
-CLI jobs as sibling containers of the CLI image, with data bind-mounted at the
+the nginx-served web build. API and scheduler share the slim control image.
+Only preview builds `FROM` the pinned CUDA CLI image. Only the worker has
+the Docker client and socket. It starts CLI jobs as sibling containers of
+the CLI image, with data bind-mounted at the
 same absolute path (`STUDIO_HOST_DATA_ROOT`). Production settings refuse dev
 auth, missing HTTPS and weak or development worker/preview tokens. Host paths,
 extra mounts, memory limits and trusted MCP hosts are configuration, never

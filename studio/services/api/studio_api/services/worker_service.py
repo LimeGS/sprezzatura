@@ -394,6 +394,7 @@ def _store_telemetry(attempt: Attempt, payload: dict) -> None:
         ),
     )
     telemetry["scope"] = "process-group"
+    telemetry["gpu_metrics_available"] = value.get("gpu_metrics_available") is True
     telemetry["process_metrics_available"] = value.get("process_metrics_available") is True
     attempt.supervisor = {**(attempt.supervisor or {}), "telemetry": telemetry}
 

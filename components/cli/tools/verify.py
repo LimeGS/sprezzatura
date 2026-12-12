@@ -8,10 +8,11 @@
 Steps (see .claude/skills/verify/SKILL.md):
 
 - ``flags``: every public command/option/choice of the baseline still exists.
-- ``golden``: flattening and field outputs are byte-identical to the baseline.
+- ``golden``: CPU flattening and field outputs are byte-identical to the baseline.
+  Add ``--historical-slim`` to compare the explicit historical CPU SLIM runtime separately.
 - ``e2e-demo``: ``winding-field demo`` completes; ``resume`` leaves it byte-identical.
-- ``e2e-native``: native run stopped after ``field``, resumed to COMPLETE (SLIM through
-  Flatboi when the runtime is available, otherwise the default LSCM path).
+- ``e2e-native``: stop after ``field``, then resume with resident CUDA SLIM.
+  Unavailable CUDA yields a warning and a diagnostic LSCM run unless strict mode is set.
 - ``cross-version``: a run made by the baseline either resumes or is refused cleanly
   (never modified, never a traceback), and its imported stages are reusable via
   ``--reuse-from``.
@@ -113,10 +114,12 @@ def probe_flags(work):
 
 
 def probe_golden(work):
-    """Hashes of every flattening path and of field checkpoints."""
+    """Preserve CPU measurements and report every denied memory admission."""
     import numpy as np
+    from field_runtime import ResourceUnavailable
 
     results = {}
+    denied = {}
     from test_meshes import curved_strip
 
     v, f = curved_strip()
@@ -139,33 +142,26 @@ def probe_golden(work):
         req = request(root)
         if scope == "patches":
             req["max_patch_faces"] = 32
-        r = m.build_map(gv, gf, root / "map", m.settings(req, "lscm", scope))
+        name = f"matrix.lscm.{scope}"
+        try:
+            r = m.build_map(gv, gf, root / "map", m.settings(req, "lscm", scope))
+        except ResourceUnavailable as error:
+            denied[name] = dict(message=str(error), report=getattr(error, "report", None))
+            continue
         keys = ("uv", "faces", "parent", "world", "source_face_rows")
-        results[f"matrix.lscm.{scope}"] = _digest(*[r[k] for k in keys if k in r])
+        results[name] = _digest(*[r[k] for k in keys if k in r])
     sheet = _module("winding_field.flattening.native_sheet", "winding_field.native_global")
-    cut, _ = sheet.cut_component(v, f)
-    uv, _ = sheet.mean_value_map(cut, lambda: None, diagnostics=Path(work) / "mv")
-    results["native_sheet.mean_value_map"] = _digest(uv)
-
-    from test_native_runtime import field_case
-
-    from winding_field.native_pipeline import work as native
-
-    methods = ["default"]
     try:
-        _module("winding_field.flattening.flatboi").resolve_app_run(offline=True)
-        methods.append("slim")
-    except Exception:  # no runtime: the receipt shows the key as missing on both sides
-        pass
-    for method in methods:
-        run, config = field_case(Path(tempfile.mkdtemp(dir=work)), levels=(0.5,))
-        config["flattening_method"] = method
-        assert native(run, config)["status"] == "COMPLETE"
-        arrays = []
-        for path in sorted((run / "surfaces/level-0000/charts").glob("*.npz")):
-            with np.load(path) as z:
-                arrays += [z[k] for k in sorted(z.files)]
-        results[f"native.pipeline.{method}.charts"] = _digest(*arrays)
+        cut, _ = sheet.cut_component(v, f)
+        uv, _ = sheet.mean_value_map(cut, lambda: None, diagnostics=Path(work) / "mv")
+        results["native_sheet.mean_value_map"] = _digest(uv)
+    except ResourceUnavailable as error:
+        denied["native_sheet.mean_value_map"] = dict(
+            message=str(error), report=getattr(error, "report", None)
+        )
+    if denied:
+        results["_resource_failures"] = denied
+    results["native.pipeline.default.charts"] = _native_charts(work, "default")
 
     from test_field import prepared_run
 
@@ -178,6 +174,32 @@ def probe_golden(work):
         "".join(r["sha256"] for _, r in sorted(checkpoint["chunks"].items())).encode()
     ).hexdigest()
     return results
+
+
+def _native_charts(work, method):
+    import numpy as np
+    from test_native_runtime import field_case
+
+    from winding_field.native_pipeline import work as native
+
+    run, config = field_case(Path(tempfile.mkdtemp(dir=work)), levels=(0.5,))
+    config["flattening_method"] = method
+    if native(run, config)["status"] != "COMPLETE":
+        raise ValueError("incomplete native export")
+    arrays = []
+    for path in sorted((run / "surfaces/level-0000/charts").glob("*.npz")):
+        with np.load(path) as z:
+            arrays += [z[k] for k in sorted(z.files)]
+    if not arrays:
+        raise ValueError("no native charts were published")
+    return _digest(*arrays)
+
+
+def probe_historical_slim(work):
+    """Explicit offline historical comparison, independent of CPU and CUDA verdicts."""
+    os.environ["WINDING_SLIM_BACKEND"] = "flatboi"
+    _module("winding_field.flattening.flatboi").resolve_app_run(offline=True)
+    return {"native.pipeline.slim.charts": _native_charts(work, "slim")}
 
 
 def probe_donor(work):
@@ -225,7 +247,13 @@ def probe_reuse(work):
     return {name: stage.get("mode", "run") for name, stage in result["stages"].items()}
 
 
-PROBES = dict(flags=probe_flags, golden=probe_golden, donor=probe_donor, reuse=probe_reuse)
+PROBES = dict(
+    flags=probe_flags,
+    golden=probe_golden,
+    historical_slim=probe_historical_slim,
+    donor=probe_donor,
+    reuse=probe_reuse,
+)
 
 
 def science_paths(tree):
@@ -238,9 +266,6 @@ def science_paths(tree):
 
 def run_probe(name, tree, work):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([*science_paths(tree), str(tree / "tests")]))
-    if name == "golden":
-        # Compare the frozen historical CPU implementation byte for byte.
-        env["WINDING_SLIM_BACKEND"] = "flatboi"
     command = [sys.executable, str(Path(__file__).resolve()), "--probe", name, "--work", str(work)]
     done = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
     if done.returncode:
@@ -304,12 +329,11 @@ def slim_runtime():
         from winding_field.flattening import flatboi
 
         recipe = flatboi.native_slim_recipe()
-        if recipe == "cuda-resident-fp64-v1":
-            from winding_field.flattening import slim_cuda
+        if recipe != "cuda-resident-fp64-v1":
+            raise ValueError("e2e-native requires the resident CUDA SLIM backend")
+        from winding_field.flattening import slim_cuda
 
-            slim_cuda.identity()
-        else:
-            flatboi.native_slim_app(None, recipe, offline=True)
+        slim_cuda.identity()
         return recipe, None
     except (ImportError, ValueError, OSError, RuntimeError) as error:
         return None, str(error)
@@ -391,6 +415,17 @@ def step_flags(step, ctx):
 def step_golden(step, ctx):
     base, error = run_probe("golden", ctx["base_tree"], ctx["work"])
     head, head_error = run_probe("golden", REPO, ctx["work"])
+    for side, result in (("baseline", base), ("candidate", head)):
+        if result is None:
+            continue
+        denied = result.pop("_resource_failures", {})
+        if denied:
+            step.fail(
+                f"{side} memory admission failed for {sorted(denied)}. "
+                "Check readable cgroup memory limits and available process headroom."
+            )
+            step.evidence.setdefault("resource_failures", {})[side] = denied
+    step.evidence.update(baseline=base, candidate=head)
     if head_error:
         return step.fail("working tree golden probe failed", error=head_error)
     if error:
@@ -405,6 +440,18 @@ def step_golden(step, ctx):
         step.evidence["approved_changes"] = sorted(set(changed) - set(unapproved))
     if unapproved:
         step.fail("outputs differ from the baseline", changed=unapproved)
+
+
+def step_historical_slim(step, ctx):
+    key = "native.pipeline.slim.charts"
+    base, error = run_probe("historical_slim", ctx["base_tree"], ctx["work"])
+    head, head_error = run_probe("historical_slim", REPO, ctx["work"])
+    if error or head_error:
+        return step.fail("historical SLIM probe failed", baseline_error=error, error=head_error)
+    step.evidence.update(baseline=base, candidate=head)
+    if not re.fullmatch(r"[a-f0-9]{64}", base.get(key, "")) or base != head:
+        return step.fail("historical SLIM charts differ or are missing")
+    step.evidence["identical"] = [key]
 
 
 def _complete(run):
@@ -445,10 +492,7 @@ def step_e2e_native(step, ctx):
     method = "slim" if recipe else "default"
     if error is not None:
         message = f"Requested SLIM runtime unavailable: {error}"
-        if (
-            os.environ.get("WINDING_REQUIRE_CUDA") == "1"
-            or os.environ.get("WINDING_REQUIRE_FLATBOI") == "1"
-        ):
+        if os.environ.get("WINDING_REQUIRE_CUDA") == "1":
             return step.fail(message)
         step.warn(message)
     run = work / f"native-{method}"
@@ -472,26 +516,32 @@ def step_e2e_native(step, ctx):
         step.fail("no native level published")
     if method == "slim":
         parameterizer = native["settings"]["parameterizer"]
-        expected = "cuda-slim" if recipe == "cuda-resident-fp64-v1" else "flatboi-slim"
-        if solver != expected or parameterizer["recipe"] != recipe:
+        if (
+            solver != "cuda-slim"
+            or parameterizer["recipe"] != recipe
+            or parameterizer.get("backend") != "cuda-resident"
+        ):
             step.fail(f"SLIM run recorded an unexpected solver or recipe: {parameterizer!r}")
-        if expected == "cuda-slim":
-            receipt = run / "surfaces/CUDA-SLIM.json"
-            surfaces = json.loads((run / "SURFACES.json").read_bytes())
-            if not receipt.is_file():
-                return step.fail("CUDA SLIM run did not publish its runtime receipt")
-            raw = receipt.read_bytes()
-            runtime = json.loads(raw)
-            if (
-                hashlib.sha256(raw).hexdigest() != surfaces.get("slim_runtime_sha256")
-                or runtime.get("backend") != "cuda-resident"
-                or runtime.get("recipe") != recipe
-                or not runtime.get("source_sha256")
-                or not runtime.get("gpu")
-            ):
-                step.fail("CUDA SLIM run lacks a matching device and solver receipt")
+        receipt = run / "surfaces/CUDA-SLIM.json"
+        surfaces = json.loads((run / "SURFACES.json").read_bytes())
+        if not receipt.is_file():
+            return step.fail("CUDA SLIM run did not publish its runtime receipt")
+        raw = receipt.read_bytes()
+        runtime = json.loads(raw)
+        if (
+            hashlib.sha256(raw).hexdigest() != surfaces.get("slim_runtime_sha256")
+            or runtime.get("backend") != "cuda-resident"
+            or runtime.get("recipe") != recipe
+            or not re.fullmatch("[a-f0-9]{64}", runtime.get("source_sha256", ""))
+            or not runtime.get("gpu")
+        ):
+            return step.fail("CUDA SLIM run lacks a matching device and solver receipt")
         step.evidence.update(
-            recipe=parameterizer["recipe"], backend=parameterizer.get("backend", "flatboi")
+            recipe=parameterizer["recipe"],
+            backend=parameterizer.get("backend"),
+            source_sha256=runtime["source_sha256"],
+            gpu=runtime["gpu"],
+            runtime_sha256=surfaces["slim_runtime_sha256"],
         )
 
 
@@ -610,6 +660,11 @@ def main():
     )
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPO, help="checkout to verify")
     parser.add_argument("--steps", default=",".join(STEPS), help="comma-separated subset")
+    parser.add_argument(
+        "--historical-slim",
+        action="store_true",
+        help="also compare historical CPU SLIM charts offline against the baseline",
+    )
     parser.add_argument("--out", type=Path, help="keep work files here (default: temporary)")
     parser.add_argument(
         "--receipt", type=Path, help="receipt path (default: <repo>/.verify/VERIFY.json)"
@@ -626,8 +681,9 @@ def main():
     approved = REPO / "tools/verify-approved.json"
     steps = [s for s in args.steps.split(",") if s]
     unknown = set(steps) - set(STEPS)
-    if unknown:
-        parser.error(f"unknown steps: {sorted(unknown)}")
+    if unknown or not steps or len(set(steps)) != len(steps):
+        parser.error(f"empty, duplicate or unknown steps: {steps}")
+    historical = args.historical_slim or os.environ.get("WINDING_REQUIRE_FLATBOI") == "1"
     work = (args.out or Path(tempfile.mkdtemp(prefix="verify-"))).resolve()
     work.mkdir(parents=True, exist_ok=True)
     base_sha = git("rev-parse", args.baseline)
@@ -669,10 +725,13 @@ def main():
             flush=True,
         )
     try:
-        for name in steps:
+        runners = {name: RUNNERS[name] for name in steps}
+        if historical:
+            runners["historical-slim"] = step_historical_slim
+        for name, runner in runners.items():
             step = Step(name)
             try:
-                RUNNERS[name](step, ctx)
+                runner(step, ctx)
             except Exception as error:  # a crashing step is a failure, never a skip
                 step.fail(f"{type(error).__name__}: {error}")
             receipt["steps"][name] = step.record()

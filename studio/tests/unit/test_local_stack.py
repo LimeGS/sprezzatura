@@ -103,6 +103,7 @@ def test_science_service_runs_in_the_studio_image_with_read_only_data(stack):
         calls = (root.parent / "docker-calls").read_text().splitlines()
         run = next(line for line in calls if line.startswith("run "))
         assert "winding-field-studio-backend:test studio-preview" in run
+        assert "STUDIO_CLI_IMAGE=wf-cli@sha256:" + "a" * 64 in run
         assert f"{data}:{data}:ro" in run and "--network host" in run
     finally:
         stopped = invoke("stop")

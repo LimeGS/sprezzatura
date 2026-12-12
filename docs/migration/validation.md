@@ -3,8 +3,9 @@
 Baseline A is the historical Python API and CLI. Its solver calls enter
 `components/cli/src/winding_field/cli.py`, dispatch through the workflow,
 reach `field.solve` and `block_solver.solve_blocks`, and use the single-writer
-BlockStore to publish CHECKPOINT.json atomically. The prepared command also
-calls solve_blocks via field_workflow.py. See [Studio](studio.md) for the
+BlockStore to publish CHECKPOINT.json atomically. The default prepared command also
+calls solve_blocks via field_workflow.py. The opt-in native path delegates
+to PreparedRun and checks the independent scientific residual before export. See [Studio](studio.md) for the
 other end of the product. The pilot implements a separate explicit weighted
 row problem. It does not replace this pipeline.
 

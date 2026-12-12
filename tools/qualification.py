@@ -1,0 +1,806 @@
+"""Execute isolated component checks or print the exact campaign plan."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from collections import Counter
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "components/core"
+CLI = ROOT / "components/cli"
+STUDIO = ROOT / "studio"
+ACTIONS = (
+    "test-cpu",
+    "test-cuda",
+    "test-multigpu",
+    "test-resume",
+    "verify-lean",
+    "runtime-check",
+    "contract-check",
+    "test-studio",
+    "e2e",
+    "verify",
+    "qualify",
+)
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    argv: tuple[str, ...]
+    cwd: str = "."
+    requires: tuple[str, ...] = ()
+    backend: str = "cpu"
+    missing: tuple[str, ...] = ()
+
+
+def python_for(name):
+    value = os.environ.get(name) or sys.executable
+    # Keep the venv symlink instead of resolving to the interpreter base.
+    return str(Path(value).absolute()) if "/" in value else shutil.which(value) or value
+
+
+def plan(action: str, out: Path) -> list[Check]:
+    release = action == "qualify"
+    verify = release or action == "verify"
+    cpu = verify or action == "test-cpu"
+    resume = action == "test-resume"
+    lean = verify or action == "verify-lean"
+    cuda = release or action == "test-cuda"
+    studio = release or action in (
+        "test-studio",
+        "e2e",
+        "runtime-check",
+        "contract-check",
+    )
+    py = sys.executable
+    science = python_for("SCIENCE_PYTHON")
+    core = python_for("CORE_PYTHON")
+    binary = out / "native/sprezzatura-native"
+    dist = out / "distributions"
+    jobs = []
+
+    def add(name, *argv, cwd=ROOT, requires=(), backend="cpu", inputs=()):
+        jobs.append(
+            Check(
+                name,
+                tuple(map(str, argv)),
+                str(cwd.relative_to(ROOT)),
+                requires,
+                backend,
+                tuple(i for i in inputs if not os.environ.get(i)),
+            )
+        )
+
+    def tests(name, interpreter, folder, *args, installed=False, backend="cpu"):
+        add(
+            name,
+            interpreter,
+            *(["-I"] if installed else []),
+            "-m",
+            "pytest",
+            "-q",
+            *(["-o", "pythonpath="] if installed else []),
+            *args,
+            "--junitxml",
+            out / f"{name}.xml",
+            cwd=folder,
+            requires=("installed-identity",) if installed else (),
+            backend=backend,
+        )
+
+    if verify:
+        add("fast", py, "tools/check.py", "check-fast")
+        add("catalog", py, "tools/catalog.py", "--check")
+    if cpu or resume or lean:
+        add("native", "bash", "tests/native.sh", out / "native")
+    if cpu:
+        reference = ["--core", os.environ["CORE"]] if os.environ.get("CORE") else []
+        add(
+            "pcg",
+            core,
+            "tools/oracle.py",
+            "--native",
+            binary,
+            *reference,
+            requires=("native",),
+            inputs=("CORE",) if verify else (),
+        )
+        add(
+            "schwarz",
+            core,
+            "tools/schwarz_oracle.py",
+            binary,
+            *reference,
+            requires=("native",),
+            inputs=("CORE",) if verify else (),
+        )
+    if cpu or resume or cuda:
+        add(
+            "installed-identity",
+            science,
+            "-I",
+            "tools/installed_identity.py",
+            "--root",
+            ROOT,
+        )
+    if cpu or resume:
+        add(
+            "sdk-cli",
+            science,
+            "-I",
+            "tests/native_prepared.py",
+            requires=("native", "installed-identity"),
+        )
+        if cpu:
+            add(
+                "amg",
+                science,
+                "-I",
+                "tools/amg_oracle.py",
+                binary,
+                requires=("native", "installed-identity"),
+            )
+            tests("core-cpu", core, CORE, "--cov=src", "--cov-report=term-missing")
+            # This upstream test compares bytes with the historical Git pin.
+            # It is mandatory in its own environment. The candidate payload is
+            # bound to the active Git tree by installed-identity above.
+            frozen = "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
+            tests(
+                "cli-frozen-core",
+                python_for("REFERENCE_PYTHON"),
+                CLI,
+                frozen,
+                installed=True,
+            )
+            tests("cli-cpu", science, CLI, "--deselect", frozen, installed=True)
+        else:
+            tests(
+                "core-resume",
+                core,
+                CORE,
+                "tests/test_schwarz_restart_contract.py",
+                "tests/test_block_coarse.py",
+                "tests/test_field_store.py",
+            )
+            tests(
+                "cli-resume",
+                science,
+                CLI,
+                "tests/test_run_compat.py",
+                "tests/test_perf_equivalence.py",
+                "tests/test_field_convergence.py",
+                "tests/test_stage_reuse.py",
+                installed=True,
+            )
+    if verify:
+        add(
+            "tiles",
+            science,
+            "-I",
+            "tools/tiles_oracle.py",
+            "--reference-python",
+            python_for("REFERENCE_PYTHON"),
+            "--reference-cli",
+            os.environ.get("CLI", ""),
+            requires=("installed-identity",),
+            inputs=("CLI",),
+        )
+        add(
+            "cli-reference",
+            python_for("REFERENCE_PYTHON"),
+            "tools/verify_cli_import.py",
+            "--reference",
+            os.environ.get("CLI", ""),
+            "--output",
+            out / "cli-reference",
+            *(
+                []
+                if release
+                else ["--steps", "review,flags,golden,e2e-demo,cross-version"]
+            ),
+            inputs=("CLI",),
+            backend="cuda" if release else "cpu",
+        )
+        add(
+            "profiles",
+            py,
+            "tools/test_profiles.py",
+            "--output",
+            out / "profiles",
+            requires=("native",),
+        )
+    if cpu or lean:
+        add(
+            "precision",
+            core,
+            "benchmarks/winding/schwarz_precision.py",
+            "--device",
+            "cpu",
+            "--warmups",
+            "1",
+            "--repeats",
+            "1",
+            "--threads",
+            "1",
+            cwd=CORE,
+        )
+    if lean or (studio and not os.environ.get("PACKAGES")):
+        add("packages", py, "tools/packages.py", dist)
+    if lean:
+        add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
+        add(
+            "axioms",
+            core,
+            "lean-verification/scripts/check_axioms.py",
+            cwd=CORE,
+            requires=("proofs",),
+        )
+        bridges = ["lean-verification/bridge"]
+        if not cpu:
+            bridges += [
+                "tests/test_fibre_selection.py",
+                "tests/test_block_exterior_residual.py",
+                "tests/test_schwarz_restart_contract.py",
+                "benchmarks/winding/test_schwarz_precision.py",
+                "benchmarks/winding/test_compare_schwarz_tiles.py",
+            ]
+        tests("bridges", core, CORE, *bridges)
+        for kind in ("wheel", "sdist"):
+            add(
+                "lean-" + kind,
+                core,
+                "-I",
+                __file__,
+                "installed-proof",
+                kind,
+                dist,
+                binary,
+                requires=("proofs", "packages", "native"),
+            )
+    if cuda:
+        for kernel in ("eager", "fused"):
+            add(
+                "cuda-" + kernel,
+                core,
+                "benchmarks/winding/schwarz_precision.py",
+                "--device",
+                "cuda:0",
+                "--kernel",
+                kernel,
+                cwd=CORE,
+                backend="cuda",
+            )
+        add(
+            "cuda-slim",
+            science,
+            "-I",
+            "tools/check_slim_cuda.py",
+            backend="cuda",
+            requires=("installed-identity",),
+        )
+        tests(
+            "cuda-cli",
+            science,
+            CLI,
+            "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
+            "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
+            "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
+            installed=True,
+            backend="cuda",
+        )
+    if action == "test-multigpu" or release:
+        add("multigpu", core, "-I", __file__, "compare-gpus", backend="multi-gpu")
+    if studio:
+        build = release or not os.environ.get("PACKAGES")
+        packages = dist if build else Path(os.environ["PACKAGES"]).resolve()
+
+        def service(name, *targets, requires=()):
+            add(
+                name,
+                "make",
+                "--no-print-directory",
+                *targets,
+                f"PACKAGES={packages}",
+                f"CLI_PYTHON={science}",
+                cwd=STUDIO,
+                requires=requires,
+                backend="studio",
+                inputs=("WINDING_FIELD_CLI_IMAGE",),
+            )
+
+        # One invocation lets Make deduplicate contract and client prerequisites.
+        targets = {
+            "runtime-check": ("runtime-check",),
+            "contract-check": ("contract-check", "client-check"),
+            "e2e": ("runtime-check", "contract-check"),
+        }.get(action, ("runtime-check", "verify", "test-candidate-api"))
+        service("studio", *targets, requires=("packages",) if build else ())
+        if release or action == "e2e":
+            service("browser", "e2e", "smoke", requires=("studio",))
+    if release:
+        evidence = Path(
+            os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "docs/migration"
+        )
+        add(
+            "matrix",
+            py,
+            "-I",
+            __file__,
+            "check-matrix",
+            evidence.resolve(),
+            backend="release",
+        )
+    return jobs
+
+
+def installed_proof(kind, dist, binary):
+    """Build clean verifier environments, requiring installation of each artifact."""
+    pattern = {"wheel": "*.whl", "sdist": "*.tar.gz"}[kind]
+    (artifact,) = (Path(dist) / "core").glob(pattern)
+    index = json.loads((Path(dist) / "packages.json").read_bytes())
+    if digest(artifact) != index["core"]["artifacts"][artifact.name]["sha256"]:
+        raise ValueError("distribution checksum mismatch")
+    with tempfile.TemporaryDirectory() as temp:
+        env = Path(temp) / "env"
+        interpreter = env / "bin/python"
+        subprocess.run([sys.executable, "-m", "venv", env], check=True)
+        subprocess.run(
+            [interpreter, "-I", "-m", "pip", "install", "--no-cache-dir", artifact],
+            cwd=temp,
+            check=True,
+        )
+        for script, args in [
+            (CORE / "tools/smoke_installed_certification.py", []),
+            (ROOT / "tools/native_certificate.py", [binary]),
+        ]:
+            subprocess.run([interpreter, "-I", script, *args], cwd=temp, check=True)
+
+
+def compare_gpus():
+    """Repeat the same Core colour batches on one then two CUDA devices."""
+    from unittest.mock import patch
+
+    sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
+    import block_solver
+    import numpy as np
+    import test_block_coarse as fixture
+    import torch
+
+    if torch.cuda.device_count() < 2:
+        raise RuntimeError("two visible CUDA devices required")
+    fields = []
+    trials = []
+    solve_field = block_solver.solve_field
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base = fixture.problem(root, pairs=False)
+        for width in (1, 2):
+            devices = [f"cuda:{i}" for i in range(width)]
+            seen = []
+
+            def recorded(*args, seen=seen, **kwargs):
+                field, report = solve_field(*args, **kwargs)
+                seen.append(str(field.device))
+                return field, report
+
+            for dev in devices:
+                torch.cuda.synchronize(dev)
+                torch.cuda.reset_peak_memory_stats(dev)
+            start = time.monotonic()
+            folder = root / str(width)
+            with patch.object(block_solver, "solve_field", recorded):
+                result = fixture.run(
+                    folder,
+                    base,
+                    8,
+                    sweeps=3,
+                    device=devices[0],
+                    local_workers=width,
+                    local_devices=devices,
+                    **fixture.COLOURED,
+                )
+            for dev in devices:
+                torch.cuda.synchronize(dev)
+            if (
+                result["status"] != "SWEEP_BUDGET_REACHED"
+                or len(result["completed_sweeps"]) != 3
+                or set(seen) != set(devices)
+            ):
+                raise RuntimeError(f"missing sweep or wrong devices: {Counter(seen)}")
+            trials.append(
+                {
+                    "elapsed": time.monotonic() - start,
+                    "solves": Counter(seen),
+                    "peak_allocated_bytes": {
+                        dev: torch.cuda.max_memory_allocated(dev) for dev in devices
+                    },
+                }
+            )
+            fields.append(fixture.field(folder)[0])
+        if not all(np.isfinite(a).all() for a in fields) or not np.array_equal(*fields):
+            raise ValueError("decoded multi-GPU field differs")
+    print(
+        json.dumps(
+            {
+                "trials": trials,
+                "field_sha256": hashlib.sha256(fields[0].tobytes()).hexdigest(),
+            }
+        )
+    )
+
+
+def valid_artifacts(folder: Path, artifacts) -> bool:
+    if not isinstance(artifacts, dict) or not artifacts:
+        return False
+    for name, expected in artifacts.items():
+        path = folder / name
+        if (
+            Path(name).is_absolute()
+            or ".." in Path(name).parts
+            or not path.is_file()
+            or path.resolve() != path
+            or not path.stat().st_size
+            or digest(path) != expected
+        ):
+            return False
+    return True
+
+
+def matrix_gaps(folder: Path) -> list[str]:
+    """The maintained release inventory must cover the current candidate."""
+    folder = folder.resolve()
+    state = json.loads((folder / "state.json").read_bytes())
+    with (folder / "compatibility.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    columns = ("C_contract", "C_UI_API_MCP", "C_execution", "C_science")
+    gaps = [
+        f"{row['operation_id']}:{key}"
+        for row in rows
+        for key in columns
+        if row[key] != "PASS"
+    ]
+    identity = STUDIO / "deploy/candidate/cli-contract.snapshot.json"
+    installed = json.loads(identity.read_bytes()) if identity.is_file() else {}
+    operations = installed.get("operations", [])
+    ids = {r["operation_id"] for r in rows}
+    if (
+        not ids
+        or not all(name and name.strip() for name in ids)
+        or len(ids) != len(rows)
+        or len(ids) != len(operations)
+        or ids != {r["operation_id"] for r in operations}
+    ):
+        gaps.append("incomplete Studio inventory")
+    candidate = state["integrated_candidate"]
+    head = git("rev-parse", "HEAD")
+    if candidate.get("monorepo") != head:
+        gaps.append("monorepo revision changed")
+    locked = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
+    trees = git(
+        "rev-parse",
+        f"{head}:components/core",
+        f"{head}:components/cli",
+        f"{head}:studio",
+    ).splitlines()
+    current = dict(zip(("core", "cli", "studio"), trees, strict=True))
+    if candidate["component_trees"] != locked or locked != current:
+        gaps.append("component trees changed")
+    for name in (
+        "real-scroll-qualification",
+        "macos-arm64",
+        "playwright-oidc-stack",
+        "gpu-slim-hardware",
+        "multigpu",
+    ):
+        item = state["checks"].get(name, {})
+        if (
+            item.get("status") != "PASS"
+            or item.get("revision") != head
+            or not valid_artifacts(folder, item.get("artifacts"))
+        ):
+            gaps.append(name)
+    if state["phase"] != "P12":
+        gaps.append("first open phase " + state["phase"])
+    return gaps
+
+
+def junit_status(path, skipped=None):
+    """Accept the flat test suites written by pytest, with complete counters."""
+    root = ET.parse(path).getroot()
+    if root.tag == "testsuite":
+        suites = [root]
+    elif root.tag == "testsuites" and len(root):
+        suites = list(root)
+    else:
+        return "FAIL"
+    totals = Counter()
+    for suite in suites:
+        if suite.tag != "testsuite" or any(
+            item.tag not in {"testcase", "properties", "system-out", "system-err"}
+            for item in suite
+        ):
+            return "FAIL"
+        cases = suite.findall("testcase")
+        counts = {
+            "tests": len(cases),
+            "errors": len(suite.findall("testcase/error")),
+            "failures": len(suite.findall("testcase/failure")),
+            "skipped": len(suite.findall("testcase/skipped")),
+        }
+        if (
+            not cases
+            or any(
+                child.tag
+                not in {
+                    "error",
+                    "failure",
+                    "skipped",
+                    "properties",
+                    "system-out",
+                    "system-err",
+                }
+                for case in cases
+                for child in case
+            )
+            or counts["errors"]
+            or counts["failures"]
+            or any(suite.get(key) != str(count) for key, count in counts.items())
+        ):
+            return "FAIL"
+        totals.update(counts)
+        if skipped is not None:
+            for case in cases:
+                reason = case.find("skipped")
+                if reason is not None:
+                    skipped.append(
+                        {
+                            "classname": case.get("classname"),
+                            "name": case.get("name"),
+                            "reason": reason.get("message"),
+                        }
+                    )
+    if any(
+        key in root.attrib and root.get(key) != str(value)
+        for key, value in totals.items()
+    ):
+        return "FAIL"
+    return "INCONCLUSIVE" if totals["skipped"] else "PASS"
+
+
+def reference_status(assessment, backend, exit_code):
+    if backend == "cpu":
+        passed = exit_code == 0 and assessment["status"] == assessment["cpu"] == "PASS"
+    else:
+        # The verifier reports exit 2 when just the optional historical control
+        # remains open. Keep that verdict distinct from CPU + CUDA acceptance.
+        historical_only = (
+            exit_code == 2
+            and assessment.get("status")
+            == assessment.get("full_comparison")
+            == "INCONCLUSIVE"
+            and assessment.get("historical_slim") == "NOT_RUN"
+            and assessment.get("outstanding") == ["historical native SLIM golden"]
+        )
+        passed = assessment.get("candidate_comparison") == assessment.get(
+            "cpu"
+        ) == assessment.get("cuda") == "PASS" and (
+            historical_only
+            or (
+                exit_code == 0
+                and assessment["status"] == "PASS"
+                and not assessment.get("outstanding")
+            )
+        )
+    return "PASS" if passed else "INCONCLUSIVE"
+
+
+def execute(check: Check, out: Path, prior: dict, candidate: str):
+    record = asdict(check)
+    record["fingerprint"] = hashlib.sha256(
+        json.dumps([candidate, record], sort_keys=True).encode()
+    ).hexdigest()
+    unmet = [name for name in check.requires if prior[name]["status"] != "PASS"]
+    if check.missing or unmet:
+        return record | {"status": "BLOCKED", "unmet": unmet}
+    log = out / f"{check.name}.log"
+    env = os.environ.copy()
+    env.update(
+        PYTHONDONTWRITEBYTECODE="1",
+        WINDING_FLATBOI_OFFLINE="1",
+        COVERAGE_FILE=str(out / ".coverage"),
+    )
+    for variable in (
+        "PYTEST_ADDOPTS",
+        "PYTEST_PLUGINS",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "WINDING_SLIM_BACKEND",
+        "WINDING_FLATBOI_APP_RUN",
+        "WINDING_REQUIRE_FLATBOI",
+        "MATRIX_NATIVE_APP",
+        "MATRIX_NATIVE_RECIPE",
+    ):
+        env.pop(variable, None)
+    env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "cli-cpu":
+        env.pop("WINDING_REQUIRE_CUDA", None)
+        if Path("/opt/vc3d/AppRun").is_file():
+            return record | {
+                "status": "BLOCKED",
+                "reason": "use a CPU runner without an embedded historical launcher",
+            }
+    if "/" in check.argv[0] and check.name in (
+        "installed-identity",
+        "sdk-cli",
+        "cli-cpu",
+        "cli-frozen-core",
+        "cli-resume",
+        "cli-reference",
+        "cuda-slim",
+        "cuda-cli",
+    ):
+        env["PATH"] = os.pathsep.join(
+            [str(Path(check.argv[0]).absolute().parent), env["PATH"]]
+        )
+    env["PATH"] = os.pathsep.join([str(out / "native"), env["PATH"]])
+    if check.backend == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+    if check.name == "cuda-cli":
+        env["WINDING_REQUIRE_CUDA"] = "1"
+    start = time.monotonic()
+    try:
+        with log.open("xb") as output:
+            proc = subprocess.run(
+                check.argv,
+                cwd=ROOT / check.cwd,
+                env=env,
+                check=False,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        record["exit"] = proc.returncode
+        if check.name == "cli-reference" and proc.returncode in (0, 2):
+            assessment = out / "cli-reference/assessment.json"
+            record["assessment_sha256"] = digest(assessment)
+            data = json.loads(assessment.read_bytes())
+            record["assessment"] = data
+            record["status"] = reference_status(data, check.backend, proc.returncode)
+        elif proc.returncode != 0:
+            record["status"] = (
+                "INCONCLUSIVE"
+                if proc.returncode == 2 and check.name == "matrix"
+                else "FAIL"
+            )
+        elif "--junitxml" in check.argv:
+            path = out / f"{check.name}.xml"
+            record["skipped_tests"] = []
+            record["status"] = junit_status(path, record["skipped_tests"])
+            record["junit_sha256"] = digest(path)
+        elif check.name in ("precision", "cuda-eager", "cuda-fused"):
+            report = json.loads(log.read_bytes())
+            record["device"] = report["hardware"]["device"]
+            expected = "cuda:0" if check.backend == "cuda" else "cpu"
+            kernel = "fused" if check.name == "cuda-fused" else "eager"
+            record["status"] = (
+                "PASS"
+                if (
+                    report["passed"] is True
+                    and report["kernel"] == kernel
+                    and record["device"] == expected
+                    and len(report["cases"]) == 2
+                    and {r["dtype"] for r in report["cases"]} == {"float32", "float64"}
+                    and all(row["passed"] is True for row in report["cases"])
+                )
+                else "FAIL"
+            )
+        else:
+            record["status"] = "PASS"
+    except (OSError, ET.ParseError, ValueError, KeyError, TypeError) as exc:
+        record.update(
+            status="BLOCKED" if "exit" not in record else "FAIL", reason=str(exc)
+        )
+    record["elapsed_s"] = time.monotonic() - start
+    if log.is_file():
+        record.update(log=log.name, sha256=digest(log))
+    return record
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def campaign(action, out, dry=False):
+    checks = plan(action, out)
+    if not checks or len({c.name for c in checks}) != len(checks):
+        raise ValueError("empty or duplicate campaign jobs")
+    head = git("rev-parse", "HEAD")
+    dirty = bool(git("status", "--porcelain"))
+    summary = {
+        "action": action,
+        "candidate": head,
+        "dirty": dirty,
+        "host": platform.platform(),
+        "verifier_sha256": digest(Path(__file__)),
+        "reference_lock_sha256": digest(ROOT / "provenance/sources.lock.json"),
+        "output": str(out),
+    }
+    if dry:
+        return summary | {"status": "NOT_RUN", "plan": [asdict(c) for c in checks]}
+    if out.is_relative_to(ROOT):
+        raise ValueError("choose a new OUT directory outside the checkout")
+    out.mkdir(exist_ok=False)
+    results = {}
+    for check in checks:
+        record = execute(check, out, results, head)
+        results[check.name] = record
+        (out / f"{check.name}.json").write_text(
+            json.dumps(record, sort_keys=True) + "\n"
+        )
+    counts = Counter(r["status"] for r in results.values())
+    status = next(
+        (key for key in ("FAIL", "BLOCKED", "INCONCLUSIVE") if counts[key]), "PASS"
+    )
+    if dirty or git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
+        summary["unverified_tree"] = True
+        if status == "PASS":
+            status = "INCONCLUSIVE"
+    summary.update(status=status, results=results, counts=counts)
+    binary = out / "native/sprezzatura-native"
+    if binary.is_file():
+        summary["native_sha256"] = digest(binary)
+    receipt = out / "result.json"
+    receipt.write_text(json.dumps(summary, sort_keys=True) + "\n")
+    (out / "SHA256").write_text(digest(receipt) + "  result.json\n")
+    return summary
+
+
+def main():
+    if sys.argv[1:2] == ["installed-proof"]:
+        installed_proof(*sys.argv[2:])
+        return 0
+    if sys.argv[1:] == ["compare-gpus"]:
+        compare_gpus()
+        return 0
+    if sys.argv[1:2] == ["check-matrix"] and len(sys.argv) in (2, 3):
+        gaps = matrix_gaps(
+            Path(sys.argv[2]) if len(sys.argv) == 3 else ROOT / "docs/migration"
+        )
+        print(json.dumps({"outstanding": gaps}))
+        return 2 if gaps else 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=ACTIONS)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--plan", action="store_true")
+    args = parser.parse_args()
+    output = args.output or Path(tempfile.gettempdir()) / (
+        "sprezzatura-" + str(time.time_ns())
+    )
+    try:
+        result = campaign(args.action, output.resolve(), args.plan)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(json.dumps({"status": "FAIL", "reason": str(exc)}))
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return int(not args.plan and result["status"] != "PASS")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

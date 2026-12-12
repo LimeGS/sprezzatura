@@ -2,8 +2,12 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <ostream>
+#include <span>
+#include <streambuf>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +30,41 @@ struct State {
     Vector field, residual, direction;
 };
 
+// A private scratch file per vector. Indexing returns values, never pointers
+// into the mutable cache. Copies allocate independent backing stores.
+class PagedVector {
+    struct Cache;
+    std::unique_ptr<Cache> cache_;
+    std::size_t count_ = 0;
+    Vector resident_;
+    double read(std::size_t i) const;
+    void write(std::size_t i, double x);
+    struct Cell {
+        PagedVector& owner;
+        std::size_t i;
+        operator double() const { return owner.read(i); }
+        void operator=(double x) const { owner.write(i, x); }
+        void operator=(const Cell& other) const { owner.write(i, other); }
+    };
+
+public:
+    explicit PagedVector(std::size_t n = 0, bool spill = true);
+    ~PagedVector();
+    PagedVector(const PagedVector& other);
+    PagedVector(PagedVector&&) noexcept;
+    PagedVector& operator=(PagedVector other) noexcept;
+    void swap(PagedVector& other) noexcept;
+    std::size_t size() const { return count_; }
+    double operator[](std::size_t i) const { return read(i); }
+    Cell operator[](std::size_t i) { return {*this, i}; }
+    bool operator==(const PagedVector& other) const;
+};
+
+struct PagedState {
+    std::size_t iterations;
+    PagedVector field, residual, direction;
+};
+
 struct Report {
     double residual_norm, relative_residual, energy;
     bool converged;
@@ -37,45 +76,70 @@ struct RowCursor;
 class Problem {
 public:
     static Problem parse(std::string_view text, bool spill = false);
+    static Problem load_file(const char* path, bool spill = false);
     const std::string& digest() const { return digest_; }
     void write_canonical(std::ostream& out) const;
     std::string canonical() const;
     std::size_t nodes() const { return diagonal_.size(); }
     std::size_t rows() const;
+    void use_amg();
+    std::size_t amg_levels() const;
     void partition(std::size_t width, std::size_t workers = 1, std::size_t factor = 0);
     std::size_t coarse_factor() const { return factor_; }
     const std::vector<std::size_t>& batch_ends() const { return batch_ends_; }
     std::size_t block_size() const { return block_size_; }
     std::size_t blocks() const { return incidence_.size(); }
     State initial() const;
+    PagedState initial_paged() const;
+    Report verify(const PagedState& s) const;
+    PagedState advance_until(PagedState s, std::size_t budget,
+                             const std::function<bool(const PagedState&)>& stop) const;
     Report verify(const State& s) const;
     State advance(State s, std::size_t budget) const;
+    // Return true to stop before starting the next complete iteration or sweep.
+    State advance_until(State s, std::size_t budget,
+                        const std::function<bool(const State&)>& stop) const;
 
 private:
     Problem() = default;
+    struct Hierarchy;
+    std::shared_ptr<const Hierarchy> amg_;
+    Vector apply_amg(const Vector& residual) const;
+    static Problem parse_input(std::streambuf& input, bool spill);
     std::array<std::size_t, 3> shape_{};
     std::vector<bool> fixed_;
-    Vector anchors_, diagonal_;
+    PagedVector anchors_, diagonal_;
     std::vector<Row> rows_;
     std::shared_ptr<RowFile> file_;
     const Row& row_at(std::size_t j, RowCursor& buffer) const;
     std::string digest_;
     std::string canonical_digest() const;
     std::size_t block_size_ = 0;
-    std::vector<std::vector<std::size_t>> incidence_;
+    std::vector<std::vector<std::uint32_t>> incidence_;
     std::vector<std::size_t> batch_ends_;
     std::size_t factor_ = 0, coarse_nodes_ = 0;
-    std::vector<std::vector<Term>> transfer_;
-    void correct_coarse(Vector& field) const;
-    void sweep(Vector& field) const;
-    void correct_block(Vector& field, std::size_t block) const;
-    long double energy_delta(const Vector& field, const Vector& old, std::size_t block) const;
+    struct AxisWeight {
+        std::size_t left;
+        double fraction;
+    };
+    std::array<std::vector<AxisWeight>, 3> axes_;
+    std::array<std::size_t, 3> coarse_shape_{};
+    std::span<const Term> transfer(std::size_t i, std::array<Term, 8>& scratch) const;
+    template<class S> Report verify_state(const S& s) const;
+    template<class S> S advance_state(S s, std::size_t budget,
+                                      const std::function<bool(const S&)>& stop) const;
+    template<class V> void correct_coarse(V& field) const;
+    template<class V> void sweep(V& field) const;
+    template<class V> void correct_block(V& field, std::size_t block) const;
+    template<class V, class Previous>
+    long double energy_delta(const V& field, const Previous& old, std::size_t block) const;
     double scale_ = 1;
-    Vector evaluate(const Vector& x, bool homogeneous, double* energy = nullptr) const;
-    Vector precondition(const Vector& r) const;
+    template<class V> V evaluate(const V& x, bool homogeneous, double* energy = nullptr) const;
+    template<class V> V precondition(const V& r) const;
 };
 
 inline constexpr std::size_t problem_byte_limit = 24 * 1024 * 1024;
+inline constexpr std::size_t spill_byte_limit = 272 * 1024 * 1024;
 inline constexpr std::size_t iteration_limit = 1000000;
 inline constexpr double tolerance = 1e-12;
 }  // namespace wf

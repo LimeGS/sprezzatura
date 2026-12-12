@@ -33,7 +33,15 @@ def test_backend_inherits_pinned_cli_and_isolates_studio():
     assert "FROM ${CLI_IMAGE}" in dockerfile
     assert "uv venv --python /opt/winding-field/bin/python /opt/studio" in dockerfile
     assert "uv pip install --python /opt/studio/bin/python" in dockerfile
-    assert "rm -rf /app/build /app/winding_field_studio.egg-info" in dockerfile
+    assert "/app/build" not in dockerfile and ".egg-info" not in dockerfile
+    assert "COPY packages " not in dockerfile and "COPY services " not in dockerfile
+    assert dockerfile.count("--require-hashes --only-binary :all:") == 3
+    control, rest = dockerfile.split("FROM base AS worker")
+    worker, preview = rest.split("FROM ${CLI_IMAGE} AS preview")
+    assert "FROM python:3.12." in control and "FROM ${CLI_IMAGE}" not in control
+    assert "DOCKER_CLI_SHA256" in worker and "DOCKER_CLI_SHA256" not in control + preview
+    assert "install worker" in worker and "install control" in control and "install preview" in preview
+    assert "studio_worker.main" in worker and "studio_api.main, studio_scheduler.main" in control
     assert "WINDING_FIELD_CLI_SPEC" not in dockerfile
     assert "ENTRYPOINT []" in dockerfile
     assert "USER 10001:10001" in dockerfile
@@ -58,6 +66,11 @@ def test_compose_runs_cli_jobs_and_science_only_in_containers():
     assert services["preview"]["environment"]["STUDIO_CLI_IMAGE"] == required_image
     assert config["x-studio"]["build"]["args"]["CLI_IMAGE"] == required_image
     assert "/var/run/docker.sock:/var/run/docker.sock" in worker["volumes"]
+    for name in ("preview", "worker"):
+        assert "STUDIO_DATABASE_URL" not in services[name]["environment"]
+        assert "STUDIO_OIDC_JWKS_URL" not in services[name]["environment"]
+    assert "STUDIO_WORKER_TOKEN" not in services["preview"]["environment"]
+    assert "STUDIO_PREVIEW_TOKEN" not in worker["environment"]
     # Studio always uses CUDA: CLI jobs get the GPUs and the science service reserves them.
     assert worker["environment"]["STUDIO_WORKER_CONTAINER_GPUS"] == "${STUDIO_WORKER_CONTAINER_GPUS:-all}"
     devices = services["preview"]["deploy"]["resources"]["reservations"]["devices"]

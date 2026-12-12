@@ -1,7 +1,7 @@
 # Sprezzatura
 
 Private migration checkpoint. **Do not deploy.** The executable and SDK implement
-prepared FP64 PCG and ordered Schwarz. Studio requires a candidate contract
+prepared FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz. Studio requires a candidate contract
 generated from the integrated CLI image. The current distribution is a local
 checkpoint pending container, hardware and real-volume qualification.
 
@@ -11,7 +11,7 @@ Use a full Git checkout with the snapshot commit in its history. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh
-git clone -b migration/p07-multiscale Sprezzatura.bundle sprezzatura
+git clone -b migration/p01-cpu-integration Sprezzatura.bundle sprezzatura
 cd sprezzatura
 git status --short
 make doctor
@@ -24,6 +24,11 @@ No model, CT, CUDA, Python scientific library or running service is required.
 Discovery of tools is informational. A missing capability does not pass its tests.
 The pilot does not run the original Python suites. See [the native protocol](docs/native.md)
 and [the installed SDK](docs/sdk.md) for the standalone and Python examples.
+
+For [scientific NPY recipes](docs/sdk.md#scientific-npy-recipes), select
+`winding-field prepared build --engine native` with a matching installed SDK.
+Read [the campaign guide](docs/migration/qualification.md) before running
+`make verify` or `make qualify`.
 
 ## Run a prepared case
 

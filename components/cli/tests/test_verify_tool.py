@@ -132,3 +132,50 @@ def test_integrated_core_is_candidate_only(tmp_path, monkeypatch):
     assert verify.science_paths(current) == [str(current / "src"), str(source)]
     with pytest.raises(ValueError, match="Git core tree"):
         verify.export_core("HEAD", tmp_path / "invalid")
+
+
+def test_golden_memory_denial_never_counts_as_matching_output(monkeypatch, tmp_path):
+    denial = {
+        "matrix.lscm.sheet": {"message": "headroom unavailable", "report": {"admitted": False}}
+    }
+    probes = []
+
+    def probe(name, tree, work):
+        probes.append(name)
+        return {"_resource_failures": denial, "field.solve.chunks": "a" * 64}, None
+
+    monkeypatch.setattr(verify, "run_probe", probe)
+    step = verify.Step("golden")
+    verify.step_golden(step, dict(base_tree=tmp_path, work=tmp_path, approved={}))
+    assert probes == ["golden", "golden"]
+    assert step.status == "FAIL"
+    assert "cgroup" in step.evidence["failures"][0]
+    assert step.evidence["resource_failures"] == {"candidate": denial, "baseline": denial}
+    assert step.evidence["identical"] == ["field.solve.chunks"]
+
+
+@pytest.mark.parametrize(
+    "candidate,verdict", [("a" * 64, "PASS"), ("b" * 64, "FAIL"), (None, "FAIL")]
+)
+def test_historical_verdict_is_independent(monkeypatch, tmp_path, candidate, verdict):
+    name = "native.pipeline.slim.charts"
+
+    def probe(key, tree, work):
+        assert key == "historical_slim"
+        if tree == tmp_path:
+            return {name: "a" * 64}, None
+        if candidate is None:
+            return None, "no offline runtime"
+        return {name: candidate}, None
+
+    monkeypatch.setattr(verify, "run_probe", probe)
+    step = verify.Step("historical-slim")
+    verify.step_historical_slim(step, dict(base_tree=tmp_path, work=tmp_path))
+    assert step.status == verdict
+
+
+def test_native_probe_refuses_historical_override(monkeypatch):
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "flatboi")
+    recipe, reason = verify.slim_runtime()
+    assert recipe is None
+    assert "requires the resident CUDA SLIM backend" in reason

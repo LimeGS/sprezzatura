@@ -53,8 +53,19 @@ conversion occurs.
    Each row has strictly positive weight, K positive, unique indices and nonzero
    coefficients. Every free node must have a positive diagonal.
 
-Maximum 24 MiB, 128 bytes per token, 65,536 nodes, 131,072 rows and 262,144
-terms total. The input must be a regular file. The canonical writer
+The reader requires a regular file. Each token is at most 128 bytes and a
+single row has at most 65,536 terms. Counts are checked before allocation.
+
+| Storage | File size | Nodes | Rows | Total terms |
+|---|---:|---:|---:|---:|
+| Resident | 24 MiB | 65,536 | 131,072 | 262,144 |
+| `--spill-rows` | 272 MiB | 524,288 | 2,097,152 | 4,194,304 |
+
+The spill limit accommodates expansion when short decimals become 17-digit
+tokens. The maximum canonical length is bounded by a 128-byte header, 32
+bytes per anchor, 56 bytes per row header and 32 bytes per term.
+
+The canonical writer
 (`canonical INPUT`) sorts anchors by index and preserves row and term order.
 It uses one header, anchor or row per LF-terminated line, single spaces and
 17 significant digits in classic-locale defaultfloat. The problem identifier
@@ -96,11 +107,78 @@ directory and trustworthy inputs are required, since checksums do not
 authenticate a writer. Keep the same build, architecture and floating-point
 environment across resumes.
 
-Pending work includes PCG cancellation, broader crash and resource fault injection,
-legacy checkpoint conversion, out-of-core Schwarz, richer masks and group
+Pending work includes broader crash and resource fault injection,
+legacy checkpoint conversion, full-volume qualification, richer masks and group
 semantics, Python bindings and cross-platform qualification. The tests here
 cover only explicit prepared rows, restart and rejection. Numerical
 comparisons require an independent oracle.
+
+## Resident smoothed-aggregation PCG
+
+`--amg` opts into a CPU FP64 preconditioner on a bounded class of prepared
+graphs. It keeps the original WFROWS1 objective, anchor elimination, global
+residual test and PCG iteration budgets. Use the flag on every invocation.
+`plan` builds the hierarchy and reports `method="amg-pcg"` and `amg_levels`,
+including the coarsest solve. The default method remains Jacobi PCG.
+
+```sh
+"$exe" --amg plan "$casefile"
+"$exe" --amg solve "$casefile" "$work/amg" 0
+"$exe" --amg --events resume "$casefile" "$work/amg" 64
+"$exe" --amg verify "$casefile" "$work/amg"
+```
+
+Use resident inputs of at most 8,192 nodes and 32,768 rows. A row must be
+a scalar observation or have two exactly opposite coefficients. Each
+connected component of free nodes needs a scalar observation or an edge
+to a fixed node. Unsupported rows and floating components fail before
+session creation. The CLI rejects `--spill-rows`, `--block-size`,
+`--coarse-factor` and `--workers` with AMG. C++ callers select the same
+path with `Problem::use_amg()` before constructing a resident state.
+
+The setup follows [Core's Torch hierarchy](../components/core/src/field_amg.py).
+Three passes of pairwise matching use six mutual-choice rounds per pass
+on strong negative edges with a relative threshold of 0.25. One damped
+Jacobi step smooths the tentative prolongator using a 20-step power
+estimate. The solver drops entries below 0.2 times the row maximum and
+rescales the retained weights to preserve the row sum. It forms symmetric
+Galerkin coarse operators. A fixed symmetric V-cycle applies degree-two
+Chebyshev-Jacobi before and after each coarse correction. The upper endpoint
+uses the smaller of the scaled absolute row-sum bound and 1.3 times the
+40-step power estimate. The lower endpoint is one thirtieth of that value.
+The native setup checks a tighter estimate using positive diagonal scaling
+or, on levels of up to 1,024 unknowns, a Cholesky test of the shifted operator
+`upper * D - A`. An unverified bound fails setup.
+
+The coarsest level has at most 64 free unknowns and uses an FP64 Cholesky
+solve. In particular, small graphs can have just this level. The pilot
+rejects singular or poorly conditioned pivots and coarsening that retains
+more than 90 percent of the nodes above the coarse limit. For example,
+65 independent scalar observations on 65 nodes have no matching edges.
+Setup allows at most 12 levels, 1,048,576 cumulative sparse entries and
+16,777,216 sparse accumulation operations including temporary products.
+Exceeding a limit fails the command. There is no automatic solver switch.
+
+`WFAMG1 problem_sha256 iterations` precedes the same three decimal vectors
+as WFPCG1. The tag identifies this setup and recurrence. Cross-method
+resume and verification are refused. The hierarchy is derived from the
+problem and rebuilt on restart. The problem hash still identifies the
+canonical rows alone. Normal PCG publication and event rules apply.
+
+For an independent differential check use Python 3.12 with the pinned
+Core distribution and CPU Torch installed. The checker verifies the
+installed Core version and AMG source against the repository, compares
+the initial direction against the Core V-cycle with `max_coarse=64` and
+checks the resumed field against a known dyadic solution. It covers
+uniform and weighted problems with anchors and nonlocal pairs across
+one to four levels. The acceptance bounds on absolute error are 1e-10
+for the direction and 1e-8 for the field. This check is separate from
+the pure native CTest and introduces no runtime dependency.
+
+```sh
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+    python -I tools/amg_oracle.py "$exe"
+```
 
 ## Multiplicative Schwarz for prepared rows
 
@@ -150,13 +228,16 @@ at fixed nodes. For row matrix R, weights W and current field x, the
 correction solves the weighted least-squares problem with rows R P and
 targets b − R x. Repeated coarse coefficients within a row are combined.
 Zero diagonal columns receive zero correction. Jacobi PCG is capped at
-64 iterations or the coarse dimension, whichever is smaller. The native
-path does not implement positive diagonal flooring or AMG. The prolonged
+64 iterations or the coarse dimension, whichever is smaller. The Schwarz
+path uses Jacobi PCG without positive diagonal flooring. The prolonged
 FP64 candidate must decrease the global objective before local solves.
 At a nonzero converged residual, the two-level path attempts one final
 diagonally preconditioned residual correction within the same sweep. It
 requires a strict decrease in both global energy and residual norm to keep
-the rounded field. The transfer is resident. Projected rows honor `--spill-rows`.
+the rounded field. Resident jobs cache three one-dimensional interpolation
+tables. With `--spill-rows`, the solver recomputes each axis weight from the
+node coordinate. Both paths expand tensor products in a scratch row of at
+most eight entries. Projected rows honor `--spill-rows`.
 
 The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
 Changing or omitting the factor invalidates a restart. A coarse correction
@@ -177,12 +258,51 @@ leaves the last committed generation visible. No block publishes on its own.
 
 `--spill-rows` stores both global and restricted coefficients in anonymous
 temporary files on the host's default temporary filesystem. Each traversal
-reads a private window of 16 KiB or one oversized row. The canonical input
-hash is computed in streaming order once per invocation. Input text, offsets,
-incidence, diagonal and field vectors still require RAM. Host file cache and
-tmpfs usage count against system memory. A tmpfs benchmark cannot establish
-performance on physical disks. Scratch is rebuilt on restart. Either
-execution option can change without changing the objective or partition.
+reads a private window of 16 KiB or one oversized row. Problem parsing and
+checkpoint publication and reload use 16 KiB buffers. The native file reader
+never needs the full input text or a text copy of a generation in RAM.
+
+## File-backed Schwarz fields
+
+With `--spill-rows`, the CLI stores anchors and the Jacobi diagonal in paged
+vectors. Schwarz uses them for the fine and coarse fields, residuals,
+directions, candidates and global work vectors. Each vector above 4,096
+values owns an anonymous file rounded up to a 4 KiB page, at most 4 MiB per
+file. Its private cache holds eight pages, 32 KiB of numbers. Smaller vectors
+stay in RAM. Copies have separate backing. Concurrent workers synchronize
+individual page accesses so disjoint blocks can share a page. Scattered
+access may trigger frequent eviction and readback. Scratch is rebuilt on
+restart. Only a completely verified, durable generation can replace CURRENT.
+A scratch error fails the command. Check the committed snapshot before retrying.
+
+The C++ `State`, `initial()` and `Session::load()` retain their resident
+vectors. The CLI uses `PagedState`, `initial_paged()` and
+`Session::load_paged()` for file-backed Schwarz. Both paths use the same
+arithmetic and checkpoint encoding. Worker and storage choices do not affect
+numerical identity. Inputs above any resident bound need `--spill-rows`
+on every invocation, including verification and resume.
+
+Reserve RAM for the mask, 32-bit row offsets and incidence indices, block
+lists, batch scheduling and coarse projection indices. Each active worker
+also needs local PCG vectors proportional to the block width, row offsets
+and one row window. Reducing block width and workers limits that cost.
+Standalone PCG retains its resident recurrence vectors. Reserve temporary
+storage for fine, projected and restricted rows in addition to vectors
+and durable generations. Input limits alone cannot guarantee admission
+under a particular memory budget.
+
+A Linux stress run used a 64×64×128 grid, one worker, width 1,024 and a
+26,627,563-byte input. Node zero was fixed at 3. Every other node had one
+unit-weight equation with target `((937 * i) % 524287) / 1048576` for
+`x[i] - x[0]`. Writing targets with 30 decimal places, solving with budget
+zero and resuming for one sweep reproduced all 524,288 exact dyadic values.
+Under a 20 MiB process address-space limit the paged implementation reached
+10,824 KiB maximum child RSS. The prior row-only implementation at
+`69031f4` failed allocation at that limit and reached 39,404 KiB at 96 MiB.
+Both successful runs produced the same generation digest. The host used
+tmpfs. Process limits and RSS exclude temporary file storage and kernel page
+cache. The test imposed no system memory or page-cache limit. Physical disk
+performance and full-volume admission remain unmeasured.
 
 ## Publication and recovery
 
@@ -194,13 +314,18 @@ is refused. An equal target performs no additional iterations. Convergence
 can stop a larger request early. This is an invocation budget, with no
 persistent reservation for a future process.
 
-`--events` writes SweepCommitted JSON lines to stderr for each newly
-published Schwarz sweep. Each includes the cursor and the problem and
-generation digests. Publication precedes delivery. On a failed event write,
-check the committed snapshot before retrying. Consumers must reconcile lost
+Schwarz commits each complete sweep. By default PCG publishes once at
+the end of each solve or resume invocation. `--events` enables durable
+publication at every PCG iteration too, with the corresponding storage cost.
+Each new iteration emits an IterationCommitted JSON line on stderr and
+each new Schwarz sweep emits SweepCommitted when events are enabled.
+Each record includes the cursor and the problem and generation digests.
+Publication precedes delivery. A failed event write or result flush fails the
+command. Check the committed snapshot before retrying. Consumers must reconcile lost
 notifications with CURRENT. There is no durable event queue. SIGINT or SIGTERM
-during Schwarz execution requests a stop at a sweep boundary. The process
-returns 128 plus the signal number. Inspect a snapshot before resuming.
+during a solve or resume requests a stop at the next complete PCG iteration
+or Schwarz sweep boundary. The process returns 128 plus the signal number.
+Inspect a snapshot before resuming.
 Schwarz verification recomputes both stored vectors. PCG recurrence vectors
 can differ from freshly evaluated residuals and follow the original policy.
 

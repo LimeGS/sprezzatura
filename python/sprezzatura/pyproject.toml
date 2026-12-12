@@ -10,6 +10,10 @@ requires-python = ">=3.11,<3.13"
 dependencies = []
 classifiers = ["Private :: Do Not Upload"]
 
+[project.optional-dependencies]
+# The WFROWS1 solver uses only the standard library and the separately installed executable.
+solver = []
+
 [project.scripts]
 sprezzatura = "sprezzatura.cli:main"
 

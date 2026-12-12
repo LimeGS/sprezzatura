@@ -114,7 +114,7 @@ science_command() {
   local -a command=(docker run --rm --init --name "$SCIENCE_CONTAINER" --network host
     --user "$(id -u):$(id -g)" --security-opt no-new-privileges
     -e STUDIO_PREVIEW_TOKEN -e STUDIO_PREVIEW_PORT -e STUDIO_PREVIEW_HOST=127.0.0.1
-    -e STUDIO_DATA_ROOT -e STUDIO_PREVIEW_ROOTS -e STUDIO_LOG_LEVEL -e STUDIO_CLI_IMAGE="$STUDIO_SCIENCE_IMAGE"
+    -e STUDIO_DATA_ROOT -e STUDIO_PREVIEW_ROOTS -e STUDIO_LOG_LEVEL -e STUDIO_CLI_IMAGE="$STUDIO_WORKER_CONTAINER_IMAGE"
     -v "$STUDIO_DATA_ROOT:$STUDIO_DATA_ROOT:ro")
   local item
   IFS=',' read -r -a extra <<<"${STUDIO_IMPORT_ROOTS:-},${STUDIO_SCIENCE_MOUNTS:-},${STUDIO_PREVIEW_ROOTS:-}"

@@ -1,9 +1,23 @@
 PYTHON ?= python3
 .PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-report
 help:
-	@echo "Pilot only. See README.md for prerequisites."
+	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
+	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
+
+CORE_PYTHON ?= $(PYTHON)
+SCIENCE_PYTHON ?= $(PYTHON)
+REFERENCE_PYTHON ?= $(PYTHON)
+export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON QUALIFICATION_EVIDENCE CORE CLI PACKAGES WINDING_FIELD_CLI_IMAGE
+CAMPAIGNS := test-cpu test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
+.PHONY: $(CAMPAIGNS) test-profiles
+$(CAMPAIGNS):
+	@$(PYTHON) tools/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
+test-profiles:
+	@test -n "$(OUT)"
+	@$(PYTHON) tools/test_profiles.py --output "$(OUT)"
+
 doctor check-fast:
 	@$(PYTHON) tools/check.py $@
 affected:

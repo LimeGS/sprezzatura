@@ -36,6 +36,68 @@ class SDK(unittest.TestCase):
         with self.assertRaisesRegex(sp.EngineError, "install"):
             sp.inspect(self.problem, backend="cpu", executable=self.root / "absent")
 
+    def test_amg_plan_and_resume(self):
+        chain = self.root / "chain.rows"
+        n = 128
+        chain.write_text(
+            f"WFROWS1 1 1 {n} 1 {n - 1}\n0 1\n"
+            + "".join(f"{1 + i % 3} 0.25 2 {i} -1 {i + 1} 1\n" for i in range(n - 1))
+        )
+        run = sp.Session(chain, self.workspace, backend="cpu", amg=True)
+        self.assertIsInstance(run.plan, sp.AMGPlan)
+        self.assertGreater(run.plan.amg_levels, 1)
+        paused = run.solve(0)
+        self.assertFalse(paused.converged)
+        self.assertEqual(run.verify(), paused)
+        with self.assertRaises(sp.EngineError):
+            sp.Session(chain, self.workspace, backend="cpu").resume(1)
+        result = json.loads(
+            subprocess.check_output(
+                ["sprezzatura", "--amg", "resume-to", chain, self.workspace, "150"]
+            )
+        )
+        self.assertEqual(result["method"], "amg-pcg")
+        self.assertEqual(result["amg_levels"], run.plan.amg_levels)
+        self.assertTrue(result["converged"])
+        snap = run.snapshot()
+        self.assertIsInstance(snap, sp.AMGSnapshot)
+        self.assertEqual(list(snap.field), result["field"])
+        self.assertLess(
+            max(abs(x - (1 + i / 4)) for i, x in enumerate(snap.field)), 1e-8
+        )
+
+    def test_unsupported_amg_never_falls_back(self):
+        for flags in (["--amg", "--amg"], ["--amg", "--workers", "1"]):
+            proc = subprocess.run(
+                ["sprezzatura", *flags, "plan", self.problem],
+                check=False,
+                capture_output=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+        with self.assertRaisesRegex(ValueError, "hierarchy depth"):
+            sp.AMGPlan(
+                **(
+                    asdict(self.session.plan)
+                    | {"method": "amg-pcg", "nodes": 1, "rows": 1, "amg_levels": 12}
+                )
+            )
+        for kw in ({"spill_rows": True}, {"block_size": 4}):
+            with self.assertRaises(sp.EngineError):
+                sp.inspect(self.problem, backend="cpu", amg=True, **kw)
+        with (
+            patch("sprezzatura._call", return_value=asdict(self.session.plan)),
+            self.assertRaises(sp.EngineError),
+        ):
+            sp.inspect(self.problem, backend="cpu", amg=True)
+        for level in [None, 0, True, 13]:
+            with self.assertRaises(ValueError):
+                sp.AMGPlan(
+                    **(
+                        asdict(self.session.plan)
+                        | {"method": "amg-pcg", "amg_levels": level}
+                    )
+                )
+
     def test_resume_and_cli(self):
         partial = self.session.solve(1)
         self.assertFalse(partial.converged)

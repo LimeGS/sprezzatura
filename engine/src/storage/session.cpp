@@ -6,7 +6,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
@@ -29,54 +31,91 @@ struct File {
     File& operator=(const File&) = delete;
 };
 
-std::string read_file(int dir, const char* name, std::size_t limit) {
-    File file(openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
-    struct stat st{};
-    check(fstat(file.fd, &st), "stat");
-    if (!S_ISREG(st.st_mode) || st.st_size < 0 || static_cast<std::size_t>(st.st_size) > limit)
-        throw std::runtime_error("expected bounded regular file");
-    std::string result(st.st_size, '\0');
-    for (std::size_t pos = 0; pos < result.size();) {
-        auto n = read(file.fd, result.data() + pos, result.size() - pos);
-        if (n <= 0) throw std::runtime_error("short read");
-        pos += n;
-    }
-    return result;
-}
+// Both problem input and checkpoint replay are regular files opened once.
+// Read at most their original extent and reject truncation or growth.
+class InputBuffer final : public std::streambuf {
+    File file_;
+    std::array<char, 16384> buffer_;
+    std::size_t size_, position_ = 0;
 
-void stage(int dir, const char* target, std::string_view bytes) {
-    // Under exclusive directory lock, any staging file is from an interrupted writer.
-    if (unlinkat(dir, ".stage", 0) < 0 && errno != ENOENT) check(-1, "remove stale stage");
-    File file(openat(dir, ".stage", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+    int_type underflow() override {
+        auto count = std::min(buffer_.size(), size_ - position_);
+        // At the original EOF, one additional byte would indicate growth.
+        ssize_t n;
+        do {
+            n = pread(file_.fd, buffer_.data(), count ? count : 1, position_);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0) throw std::system_error(errno, std::generic_category(), "read");
+        if (!count && !n) return traits_type::eof();
+        if (!count || !n) throw std::runtime_error("file size changed");
+        position_ += n;
+        setg(buffer_.data(), buffer_.data(), buffer_.data() + n);
+        return traits_type::to_int_type(*gptr());
+    }
+
+public:
+    InputBuffer(int dir, const char* name, std::size_t limit)
+        : file_(openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) {
+        struct stat st{};
+        check(fstat(file_.fd, &st), "stat");
+        if (!S_ISREG(st.st_mode) || st.st_size < 0 || static_cast<std::uintmax_t>(st.st_size) > limit)
+            throw std::runtime_error("expected bounded regular file");
+        size_ = static_cast<std::size_t>(st.st_size);
+    }
+
+    std::string read_all() {
+        std::string result(size_, '\0');
+        if (sgetn(result.data(), size_) != static_cast<std::streamsize>(size_)
+            || sgetc() != traits_type::eof()) throw std::runtime_error("short read");
+        return result;
+    }
+
+    std::string checksum();
+};
+
+void write_all(int fd, std::string_view bytes) {
     while (!bytes.empty()) {
-        const auto n = write(file.fd, bytes.data(), bytes.size());
+        const auto n = write(fd, bytes.data(), bytes.size());
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) throw std::runtime_error("checkpoint write failed");
         bytes.remove_prefix(n);
     }
+}
+
+File start_stage(int dir) {
+    // Under exclusive directory lock, any staging file is from an interrupted writer.
+    if (unlinkat(dir, ".stage", 0) < 0 && errno != ENOENT) check(-1, "remove stale stage");
+    return File(openat(dir, ".stage", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+}
+
+void commit(int dir, const File& file, const char* target) {
     check(fsync(file.fd), "sync file");
     check(renameat(dir, ".stage", dir, target), "publish");
     check(fsync(dir), "sync directory");
 }
 
-std::string encode(const Problem& p, const State& s) {
-    std::ostringstream out;
+template<class S> void encode(std::ostream& out, const Problem& p, const S& s) {
     out.imbue(std::locale::classic());
     out << std::setprecision(17);
     if (p.coarse_factor()) out << "WFSCHWARZ2 " << p.block_size() << ' ' << p.coarse_factor() << ' ';
     else if (p.block_size()) out << "WFSCHWARZ1 " << p.block_size() << ' ';
-    else out << "WFPCG1 ";
+    else out << (p.amg_levels() ? "WFAMG1 " : "WFPCG1 ");
     out << p.digest() << ' ' << s.iterations << '\n';
     for (const auto* v : {&s.field, &s.residual, &s.direction}) {
-        for (double x : *v) out << x << ' ';
+        for (std::size_t i = 0; i < v->size(); ++i) out << (*v)[i] << ' ';
         out << '\n';
     }
     if (!out) throw std::runtime_error("checkpoint encoding failed");
-    return out.str();
 }
 }  // namespace
 
 std::string read_problem(const char* path) {
-    return read_file(AT_FDCWD, path, problem_byte_limit);
+    return InputBuffer(AT_FDCWD, path, problem_byte_limit).read_all();
+}
+
+Problem Problem::load_file(const char* path, bool spill) {
+    InputBuffer in(AT_FDCWD, path, spill ? spill_byte_limit : problem_byte_limit);
+    return parse_input(in, spill);
 }
 
 namespace {
@@ -93,17 +132,19 @@ std::string hex_string(const Digest& digest) {
 
 // Bound canonicalization memory even when the input expands at 17 digits.
 class HashBuffer final : public std::streambuf {
+    int fd_;
     std::array<char, 16384> bytes_;
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx_{EVP_MD_CTX_new(), &EVP_MD_CTX_free};
     int_type overflow(int_type ch) override {
         if (EVP_DigestUpdate(ctx_.get(), pbase(), pptr() - pbase()) != 1)
             return traits_type::eof();
+        if (fd_ >= 0) write_all(fd_, std::string_view(pbase(), pptr() - pbase()));
         setp(bytes_.data(), bytes_.data() + bytes_.size());
         if (!traits_type::eq_int_type(ch, traits_type::eof())) sputc(traits_type::to_char_type(ch));
         return traits_type::not_eof(ch);
     }
 public:
-    HashBuffer() {
+    explicit HashBuffer(int fd = -1) : fd_(fd) {
         if (!ctx_ || EVP_DigestInit_ex(ctx_.get(), EVP_sha256(), nullptr) != 1)
             throw std::runtime_error("SHA256 unavailable");
         setp(bytes_.data(), bytes_.data() + bytes_.size());
@@ -117,6 +158,33 @@ public:
         return hex_string(hash);
     }
 };
+
+std::string InputBuffer::checksum() {
+    HashBuffer hash;
+    std::ostream out(&hash);
+    while (sgetc() != traits_type::eof()) {
+        const auto n = egptr() - gptr();
+        out.write(gptr(), n);
+        if (!out) throw std::runtime_error("checkpoint digest failed");
+        gbump(static_cast<int>(n));
+    }
+    setg(nullptr, nullptr, nullptr);
+    position_ = 0;
+    return hash.finish();
+}
+
+template<class S> std::string checkpoint_digest(const Problem& p, const S& s, int fd = -1) {
+    HashBuffer buffer(fd);
+    std::ostream out(&buffer);
+    encode(out, p, s);
+    return buffer.finish();
+}
+
+// A checkpoint contains three vectors of 17-digit finite binary64 values.
+// At most 24 characters per number plus a separator, then a small header.
+std::size_t checkpoint_limit(const Problem& p) {
+    return 256 + 25 * 3 * p.nodes();
+}
 }  // namespace
 
 std::string Problem::canonical_digest() const {
@@ -150,16 +218,25 @@ Session::Session(const char* path, bool create, bool read_only) : read_only_(rea
 Session::~Session() { close(directory_); }
 
 State Session::load(const Problem& p, std::string* generation) const {
-    const auto hash = read_file(directory_, "CURRENT", 64);
+    return load_state<State>(p, generation);
+}
+
+PagedState Session::load_paged(const Problem& p, std::string* generation) const {
+    return load_state<PagedState>(p, generation);
+}
+
+template<class S> S Session::load_state(const Problem& p, std::string* generation) const {
+    const auto hash = InputBuffer(directory_, "CURRENT", 64).read_all();
     if (hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
         throw std::runtime_error("invalid checkpoint pointer");
-    auto bytes = read_file(directory_, hash.c_str(), 8 * 1024 * 1024);
-    if (sha256(bytes) != hash) throw std::runtime_error("checkpoint checksum mismatch");
-    std::istringstream in(bytes);
+    InputBuffer input(directory_, hash.c_str(), checkpoint_limit(p));
+    if (input.checksum() != hash) throw std::runtime_error("checkpoint checksum mismatch");
+    std::istream in(&input);
     in.imbue(std::locale::classic());
     std::string tag, id;
-    State s{0, Vector(p.nodes()), Vector(p.nodes()), Vector(p.nodes())};
-    in >> tag;
+    using V = decltype(S::field);
+    S s{0, V(p.nodes()), V(p.nodes()), V(p.nodes())};
+    in >> std::setw(32) >> tag;
     if (p.block_size()) {
         std::size_t width;
         std::size_t factor;
@@ -167,36 +244,54 @@ State Session::load(const Problem& p, std::string* generation) const {
             || !(in >> width) || width != p.block_size()
             || (p.coarse_factor() && (!(in >> factor) || factor != p.coarse_factor())))
             throw std::runtime_error("incompatible Schwarz partition");
-    } else if (tag != "WFPCG1") {
+    } else if (tag != (p.amg_levels() ? "WFAMG1" : "WFPCG1")) {
         throw std::runtime_error("incompatible solver");
     }
-    if (!(in >> id >> s.iterations) || id != p.digest())
+    if (!(in >> std::setw(65) >> id >> s.iterations) || id != p.digest())
         throw std::runtime_error("incompatible checkpoint");
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
-        for (auto& x : *v) {
-            if (!(in >> x)) throw std::runtime_error("invalid checkpoint data");
+        for (std::size_t i = 0; i < v->size(); ++i) {
+            double x;
+            char token[26];
+            if (!(in >> token)) throw std::runtime_error("invalid checkpoint data");
+            const auto end = token + std::char_traits<char>::length(token);
+            auto [ptr, ec] = std::from_chars(token, end, x);
+            if (ec != std::errc{} || ptr != end) throw std::runtime_error("invalid checkpoint value");
+            (*v)[i] = x;
         }
     }
     p.verify(s);
-    if (encode(p, s) != bytes) throw std::runtime_error("noncanonical checkpoint");
+    if (checkpoint_digest(p, s) != hash) throw std::runtime_error("noncanonical checkpoint");
     if (generation) *generation = hash;
     return s;
 }
 
 std::string Session::publish(const Problem& p, const State& s) const {
+    return publish_state(p, s);
+}
+
+std::string Session::publish(const Problem& p, const PagedState& s) const {
+    return publish_state(p, s);
+}
+
+template<class S> std::string Session::publish_state(const Problem& p, const S& s) const {
     if (read_only_) throw std::logic_error("read-only session");
     p.verify(s);
-    const auto bytes = encode(p, s);
-    const auto hash = sha256(bytes);
+    // Hash bytes as they reach the staging file. The old CURRENT remains
+    // visible until the generation is durable, including on a short write.
+    File generation = start_stage(directory_);
+    const auto hash = checkpoint_digest(p, s, generation.fd);
     struct stat st{};
     if (fstatat(directory_, hash.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
-        if (read_file(directory_, hash.c_str(), bytes.size()) != bytes)
+        if (InputBuffer(directory_, hash.c_str(), checkpoint_limit(p)).checksum() != hash)
             throw std::runtime_error("existing generation damaged");
     } else {
         if (errno != ENOENT) check(-1, "stat generation");
-        stage(directory_, hash.c_str(), bytes);
+        commit(directory_, generation, hash.c_str());
     }
-    stage(directory_, "CURRENT", hash);
+    File pointer = start_stage(directory_);
+    write_all(pointer.fd, hash);
+    commit(directory_, pointer, "CURRENT");
     return hash;
 }
 }  // namespace wf

@@ -5,8 +5,9 @@ name: winding-field-studio
 # absolute path everywhere so CLI job containers see the paths the API records.
 
 x-studio: &studio
-  image: winding-field-studio-backend:local
-  build:
+  image: winding-field-studio-control:local
+  build: &studio-build
+    target: control
     context: .
     dockerfile: deploy/Dockerfile
     args:
@@ -80,9 +81,15 @@ services:
   preview:
     # Science service: tiles and all Studio scientific functions, in the CLI image.
     <<: *studio
+    image: winding-field-studio-preview:local
+    build:
+      <<: *studio-build
+      target: preview
     command: ["studio-preview"]
     environment:
-      <<: *studio-env
+      STUDIO_ENV: ${STUDIO_ENV:-dev}
+      STUDIO_DATA_ROOT: ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}
+      STUDIO_PREVIEW_TOKEN: ${STUDIO_PREVIEW_TOKEN:-dev-preview-token-change-me}
       STUDIO_PREVIEW_HOST: 0.0.0.0
       STUDIO_PREVIEW_PORT: 8010
       STUDIO_CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
@@ -104,9 +111,14 @@ services:
 
   worker:
     <<: *studio
+    image: winding-field-studio-worker:local
+    build:
+      <<: *studio-build
+      target: worker
     command: ["studio-worker"]
     environment:
-      <<: *studio-env
+      STUDIO_ENV: ${STUDIO_ENV:-dev}
+      STUDIO_DATA_ROOT: ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}
       STUDIO_API_URL: http://api:8000
       STUDIO_WORKER_NAME: ${STUDIO_WORKER_NAME:-compose-worker}
       STUDIO_WORKER_BOOTSTRAP_TOKEN: ${STUDIO_WORKER_TOKEN:-dev-worker-token-change-me}

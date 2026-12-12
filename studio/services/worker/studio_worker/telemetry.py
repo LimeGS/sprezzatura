@@ -21,7 +21,12 @@ class ResourceSampler:
     def sample(self) -> dict:
         now = time.time()
         cgroup = self.identity.get("cgroup")
-        result = dict(sampled_at=now, scope="container" if cgroup else "process-group", process_metrics_available=False)
+        result = dict(
+            sampled_at=now,
+            scope="container" if cgroup else "process-group",
+            process_metrics_available=False,
+            gpu_metrics_available=False,
+        )
         try:
             disk = shutil.disk_usage(self.workspace)
             result.update(disk_free_bytes=disk.free, disk_total_bytes=disk.total)
@@ -104,4 +109,5 @@ class ResourceSampler:
                 except (OSError, ValueError, subprocess.SubprocessError):
                     pass
         result.update(self.gpu)
+        result["gpu_metrics_available"] = any(math.isfinite(value) for value in self.gpu.values())
         return {key: value for key, value in result.items() if not isinstance(value, float) or math.isfinite(value)}

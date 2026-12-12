@@ -7,7 +7,8 @@ checkpoint pending container, hardware and real-volume qualification.
 
 See [current status](docs/migration/STATUS.md), [source lock](provenance/sources.lock.json),
 [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
-Use a full Git checkout with the snapshot commit in its history. A Git bundle
+Use a full Git checkout containing the pinned P02 tree. Both the GitHub and
+original histories contain it. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh

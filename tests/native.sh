@@ -86,6 +86,16 @@ reject resume "$ramp" "$tmp/run" 3
 grep -q 'checksum mismatch' "$tmp/error"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 
+# Decimal exponents must survive canonicalization and checkpoint replay.
+echo 'WFROWS1 1 1 1 1 0 0 -.125E+1' > "$tmp/decimal"
+"$exe" solve "$tmp/decimal" "$tmp/decimal-run" 1 > "$tmp/decimal-result"
+grep -Fq '"field":[-1.25]' "$tmp/decimal-result"
+"$exe" verify "$tmp/decimal" "$tmp/decimal-run" | cmp "$tmp/decimal-result" -
+for value in '+1' '0x1p2' '1,25' '1e+' '1e9999' '1.0x'; do
+    echo "WFROWS1 1 1 1 1 0 0 $value" > "$tmp/malformed"
+    reject inspect "$tmp/malformed"
+done
+
 for bad in '1 1 1 1 0 0-1' '1 1 1 1 0 0 1e-99999' '1 1 2 2 0 0 1 0 1' '1 1 1 0 1 1 1 1 1 1' '1 1 1 0 1 1 1 2 0 1 0 2' \
            '1 1 2 1 0 0 0' '1 1 1 1 0 0 nan' '1 1 1 1 0 0 1 tail' '1 1 65537 0 0' \
            '1 1 1 0 1 -1 1 1 0 1' '1 1 1 0 1 1 1 1 0' '1 1 2 0 1 1 0 2 0 1 0 1'; do

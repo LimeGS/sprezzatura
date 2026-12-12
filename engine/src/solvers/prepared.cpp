@@ -1,6 +1,7 @@
 #include "wf/prepared.hpp"
 
 #include "arithmetic.hpp"
+#include "../decimal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -267,21 +268,18 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
         } while (ch != eof && whitespace.find(static_cast<char>(ch)) == std::string_view::npos);
         return std::string_view(bytes.data(), size);
     };
-    auto parse_value = [&](auto& value) {
-        const auto word = token();
-        const auto end = word.data() + word.size();
-        const auto [ptr, ec] = std::from_chars(word.data(), end, value);
-        require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
-    };
     auto count = [&](std::size_t limit) {
         std::size_t n{};
-        parse_value(n);
+        const auto word = token();
+        const auto end = word.data() + word.size();
+        const auto [ptr, ec] = std::from_chars(word.data(), end, n);
+        require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
         require(n <= limit, "invalid count or index");
         return n;
     };
     auto number = [&]() {
         double x{};
-        parse_value(x);
+        require(parse_decimal(token(), x), "invalid or out-of-range number");
         return checked(x);
     };
 

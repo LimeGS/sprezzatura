@@ -4,7 +4,11 @@
 gate. P02 through P12 contain partial implementations or evidence. Reproduce
 the code at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
 `migration/p05-recovery`. The status commit updates documentation and the evidence index.
-All changes are local. No production deployment, remote write or paid run.
+The GitHub migration was merged into main at `b2f3ba6`. The import verifier
+uses P02 tree `50ca429732102c584b550c1e09cd81e566042e1b` in both histories.
+The local evidence below predates the Apple decimal parser fix. A full
+checkout suffices for the source audit. See [rollback](rollback.md) to
+select the corresponding commit in either history.
 
 | Product | Active identity |
 |---|---|

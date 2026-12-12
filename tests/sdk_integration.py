@@ -74,6 +74,47 @@ class SDK(unittest.TestCase):
             (self.workspace / "CURRENT").read_bytes(),
         )
 
+    def test_schwarz_persistence(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        self.assertEqual(session.plan.blocks, 3)
+        partial = session.solve(2)
+        self.assertFalse(partial.converged)
+        self.assertEqual(session.verify(), partial)
+        pointer = (self.workspace / "CURRENT").read_bytes()
+        with self.assertRaises(sp.EngineError):
+            self.session.resume(1)
+        with self.assertRaises(sp.EngineError):
+            sp.Session(
+                self.problem, self.workspace, backend="cpu", block_size=5
+            ).resume(1)
+        self.assertEqual(pointer, (self.workspace / "CURRENT").read_bytes())
+        resumed = json.loads(
+            subprocess.check_output(
+                [
+                    "sprezzatura",
+                    "--block-size",
+                    "4",
+                    "resume",
+                    self.problem,
+                    self.workspace,
+                    "126",
+                ]
+            )
+        )
+        verified = session.verify()
+        self.assertTrue(verified.converged)
+        self.assertEqual(verified.method, "multiplicative-schwarz")
+        self.assertEqual(verified.field, tuple(resumed["field"]))
+        self.assertEqual(verified.iterations, resumed["iterations"])
+        direct = sp.Session(
+            self.problem, self.root / "continuous", backend="cpu", block_size=4
+        )
+        self.assertEqual(direct.solve(128), verified)
+        self.assertEqual(
+            (self.root / "continuous" / "CURRENT").read_bytes(),
+            (self.workspace / "CURRENT").read_bytes(),
+        )
+
     def test_convergence_receipt_boundary(self):
         solved = self.session.solve(100)
         self.assertTrue(solved.converged)

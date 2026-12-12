@@ -34,7 +34,7 @@ def _number(value: object) -> bool:
 class SolvePlan:
     backend: Literal["cpu"]
     precision: Literal["float64"]
-    method: Literal["jacobi-pcg"]
+    method: Literal["jacobi-pcg", "multiplicative-schwarz"]
     problem_sha256: str
     nodes: int
     rows: int
@@ -44,7 +44,7 @@ class SolvePlan:
         if (
             self.backend != "cpu"
             or self.precision != "float64"
-            or self.method != "jacobi-pcg"
+            or self.method not in ("jacobi-pcg", "multiplicative-schwarz")
             or self.rtol != 1e-12
             or not re.fullmatch("[0-9a-f]{64}", self.problem_sha256)
             or type(self.nodes) is not int
@@ -89,6 +89,28 @@ class VerificationReport(SolvePlan):
             raise ValueError("convergence contradicts reported residual")
 
 
+@dataclass(frozen=True)
+class SchwarzPlan(SolvePlan):
+    block_size: int
+    blocks: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (
+            self.method != "multiplicative-schwarz"
+            or type(self.block_size) is not int
+            or not 1 <= self.block_size <= self.nodes
+            or type(self.blocks) is not int
+            or self.blocks != (self.nodes + self.block_size - 1) // self.block_size
+        ):
+            raise ValueError("invalid Schwarz partition")
+
+
+@dataclass(frozen=True)
+class SchwarzReport(VerificationReport, SchwarzPlan):
+    """The iteration cursor counts committed full sweeps."""
+
+
 def _unique(items: list[tuple[str, object]]) -> dict:
     result = dict(items)
     if len(result) != len(items):
@@ -96,9 +118,15 @@ def _unique(items: list[tuple[str, object]]) -> dict:
     return result
 
 
-def _call(binary: Path, action: str, problem: Path, *args: str) -> dict:
+def _call(
+    binary: Path, action: str, problem: Path, *args: str, block_size: int | None = None
+) -> dict:
+    options = [] if block_size is None else ["--block-size", str(block_size)]
     proc = subprocess.run(
-        [binary, action, problem, *args], check=False, text=True, capture_output=True
+        [binary, *options, action, problem, *args],
+        check=False,
+        text=True,
+        capture_output=True,
     )
     if proc.returncode != 0 and not (action == "verify" and proc.returncode == 2):
         raise EngineError(proc.stderr.strip() or f"{action} exited {proc.returncode}")
@@ -129,11 +157,24 @@ def inspect(
     *,
     backend: Literal["cpu"],
     executable: str | Path = "sprezzatura-native",
+    block_size: int | None = None,
 ) -> SolvePlan:
     """Inspect without creating a run directory."""
     binary = _resolve(executable, backend)
     try:
-        return SolvePlan(**_call(binary, "inspect", Path(problem)))
+        if block_size is not None and (
+            type(block_size) is not int or not 1 <= block_size <= 65536
+        ):
+            raise ValueError("invalid block size")
+        data = _call(binary, "inspect", Path(problem), block_size=block_size)
+        if block_size is None:
+            if data.get("method") != "jacobi-pcg":
+                raise ValueError("unexpected solver")
+            return SolvePlan(**data)
+        result = SchwarzPlan(**data)
+        if result.block_size != block_size:
+            raise ValueError("unexpected partition")
+        return result
     except (ValueError, TypeError) as exc:
         raise EngineError("incompatible engine or problem") from exc
 
@@ -148,12 +189,19 @@ class Session:
         *,
         backend: Literal["cpu"],
         executable: str | Path = "sprezzatura-native",
+        block_size: int | None = None,
     ) -> None:
         self._binary = _resolve(executable, backend)
         self._problem = Path(problem).absolute()
         self._workspace = Path(workspace).absolute()
         self._binary_sha = _sha(self._binary)
-        self._plan = inspect(self._problem, backend=backend, executable=self._binary)
+        self._plan = inspect(
+            self._problem,
+            backend=backend,
+            executable=self._binary,
+            block_size=block_size,
+        )
+        self._block_size = block_size
         self._input_sha = _sha(self._problem)
 
     @property
@@ -170,12 +218,20 @@ class Session:
             or _sha(self._problem) != self._input_sha
         ):
             raise EngineError("binary or problem changed after inspection")
-        data = _call(self._binary, action, self._problem, str(self._workspace), *args)
+        data = _call(
+            self._binary,
+            action,
+            self._problem,
+            str(self._workspace),
+            *args,
+            block_size=self._block_size,
+        )
         try:
             if not isinstance(data.get("field"), list):
                 raise TypeError("expected flat field")
             data["field"] = tuple(data["field"])
-            result = VerificationReport(**data)
+            report = SchwarzReport if self._block_size else VerificationReport
+            result = report(**data)
             if any(
                 getattr(result, key) != value for key, value in vars(self.plan).items()
             ):

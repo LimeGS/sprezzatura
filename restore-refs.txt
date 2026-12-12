@@ -1,0 +1,17 @@
+create refs/heads/original/p00 43d6f3f4ed955e6df2e5b22b8bf524551bce9958
+create refs/heads/original/p01 c8bdf2a17f255f75a0676a407b35238f2099d541
+create refs/heads/original/p01-cpu-integration a760d015bcaf696f5fe7fbb0fe2200215cd06144
+create refs/heads/original/p01-resource 20080768df917c9a6901d37308088cfd24a6523a
+create refs/heads/original/p02 6413a51647ddc15fd644cb1b91fb347265f32d90
+create refs/heads/original/p02-image 8fbf1491fc80b331fa6b5b7554cad097c86526e8
+create refs/heads/original/p03-contract 3ae412e4bb2db3ead54f685bb854fdfcb5544573
+create refs/heads/original/p03-control 20080768df917c9a6901d37308088cfd24a6523a
+create refs/heads/original/p04-api 4d5d9179325b4bcee5969270e90f617bf58c4396
+create refs/heads/original/p04-integration 3343ea1942cf256236cfe52ab2103565775b7d8d
+create refs/heads/original/p05-recovery fa5d548474da6e600867a3dcdff330af4ed6f211
+create refs/heads/original/p05-session 0ac5688bb1d67c7eb65856916e49085537e5e422
+create refs/heads/original/p07-guarded 49f964f7285b21b752086085ffe1fc8f6b74b976
+create refs/heads/original/p07-multiscale d5c94ea49ac2979a60905e8d0ed7dd50a03af27b
+create refs/heads/original/p07-native 0356aa0c04c4e9de7a7d56de620d01eed94a252a
+create refs/heads/original/p09-checks 1445859574fcfa076f8907d9f65791764d8f2fb0
+create refs/heads/original/p10-lean ca88514bc6df11ba4fb31d597b9e4886fcd10065

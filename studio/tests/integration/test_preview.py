@@ -1,0 +1,125 @@
+"""The preview pool is isolated, bounded and token-authenticated."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from studio_api.settings import settings
+from studio_preview.main import app
+
+TOKEN = {"X-Preview-Token": "test-preview-token"}
+
+
+def make_store(name: str, shape=(2, 8, 8), chunks=(1, 4, 4), write_chunks=True) -> Path:
+    root = settings().data_root / "managed-data" / name
+    level = root / "0"
+    level.mkdir(parents=True, exist_ok=True)
+    (level / ".zarray").write_text(
+        json.dumps(
+            {
+                "zarr_format": 2,
+                "shape": list(shape),
+                "chunks": list(chunks),
+                "dtype": "<u2",
+                "compressor": None,
+                "fill_value": 0,
+                "order": "C",
+                "dimension_separator": ".",
+            }
+        )
+    )
+    if write_chunks:
+        data = np.arange(np.prod(shape), dtype="<u2").reshape(shape)
+        for index in np.ndindex(*(int(np.ceil(s / c)) for s, c in zip(shape, chunks))):
+            start = tuple(i * c for i, c in zip(index, chunks))
+            stop = tuple(min(s, c * (i + 1)) for s, c, i in zip(shape, chunks, index))
+            (level / ".".join(map(str, index))).write_bytes(
+                data[tuple(slice(a, b) for a, b in zip(start, stop))].tobytes()
+            )
+    return root
+
+
+@pytest.fixture()
+def preview():
+    with TestClient(app) as client:
+        yield client
+
+
+def test_health_is_public(preview):
+    assert preview.get("/healthz").json()["service"] == "studio-preview"
+
+
+def test_tile_requires_the_preview_token(preview):
+    store = make_store("tiles-auth")
+    body = {"path": str(store), "level": "0", "plane": "xy", "index": 0, "window": [0, 4, 0, 4]}
+    assert preview.post("/tile", json=body).status_code == 401
+    assert preview.post("/tile", json=body, headers={"X-Preview-Token": "wrong"}).status_code == 401
+
+
+def test_paths_outside_managed_roots_are_refused(preview):
+    response = preview.post(
+        "/tile",
+        headers=TOKEN,
+        json={"path": "/etc", "level": "0", "plane": "xy", "index": 0, "window": [0, 1, 0, 1]},
+    )
+    assert response.status_code == 403
+
+
+def test_valid_tile_is_png_and_cacheable(preview):
+    store = make_store("tiles-ok")
+    body = {"path": str(store), "level": "0", "plane": "xy", "index": 0, "window": [0, 4, 0, 4]}
+    first = preview.post("/tile", json=body, headers=TOKEN)
+    assert first.status_code == 200, first.text
+    assert first.headers["content-type"] == "image/png"
+    assert first.content.startswith(b"\x89PNG")
+    second = preview.post("/tile", json=body, headers=TOKEN)
+    assert second.headers["x-cache"] == "HIT"
+
+
+def test_planes_are_transposed_for_xz_and_yz(preview):
+    store = make_store("tiles-planes")
+    for plane in ("xz", "yz"):
+        response = preview.post(
+            "/tile",
+            headers=TOKEN,
+            json={"path": str(store), "level": "0", "plane": plane, "index": 1, "window": [0, 2, 0, 4]},
+        )
+        assert response.status_code == 200, (plane, response.text)
+        assert response.content.startswith(b"\x89PNG")
+
+
+def test_pixel_and_index_budgets_are_enforced(preview):
+    store = make_store("tiles-budget", shape=(4, 2000, 2000), chunks=(1, 64, 64), write_chunks=False)
+    large = preview.post(
+        "/tile",
+        headers=TOKEN,
+        json={"path": str(store), "level": "0", "plane": "xy", "index": 0, "window": [0, 2000, 0, 2000]},
+    )
+    assert large.status_code == 413
+    index = preview.post(
+        "/tile",
+        headers=TOKEN,
+        json={"path": str(store), "level": "0", "plane": "xy", "index": 9, "window": [0, 4, 0, 4]},
+    )
+    assert index.status_code == 422
+    window = preview.post(
+        "/tile",
+        headers=TOKEN,
+        json={"path": str(store), "level": "0", "plane": "xy", "index": 0, "window": [4, 0, 0, 4]},
+    )
+    assert window.status_code == 422
+
+
+def test_missing_chunks_render_but_stay_marked(preview):
+    store = make_store("tiles-missing", write_chunks=False)
+    response = preview.post(
+        "/tile",
+        headers=TOKEN,
+        json={"path": str(store), "level": "0", "plane": "xy", "index": 0, "window": [0, 8, 0, 8]},
+    )
+    assert response.status_code == 200
+    assert response.content.startswith(b"\x89PNG")

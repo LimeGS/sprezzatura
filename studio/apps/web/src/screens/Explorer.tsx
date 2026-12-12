@@ -1,0 +1,442 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api, apiBlob, ApiError } from "../api/client";
+import { listResources } from "../api/resources";
+import type { Artifact, ResourceDetail } from "../api/types";
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNotice,
+  Field,
+  Input,
+  KeyValue,
+  Loading,
+  PageHeader,
+  Panel,
+  Select,
+  formatBytes,
+  useProject,
+} from "../ui";
+import { Link, useLocation } from "../router";
+import { Database, Layers, SlidersHorizontal, Scan, Box, RotateCcw } from "lucide-react";
+
+type Plane = "xy" | "xz" | "yz";
+
+interface ArrayInfo {
+  level: string;
+  levels: string[];
+  shape_zyx: number[];
+  chunks_zyx: number[];
+  dtype: string;
+}
+
+interface WindowValues {
+  row0: number;
+  row1: number;
+  col0: number;
+  col1: number;
+}
+
+const MAX_DISPLAY = 512;
+
+const AXES: Record<Plane, { index: number; row: number; col: number; title: string }> = {
+  xy: { index: 0, row: 1, col: 2, title: "Y across · X down at Z" },
+  xz: { index: 1, row: 0, col: 2, title: "Z across · X down at Y" },
+  yz: { index: 2, row: 0, col: 1, title: "Z across · Y down at X" },
+};
+
+function initialWindow(shape: number[], plane: Plane): WindowValues {
+  const axes = AXES[plane];
+  return {
+    row0: 0,
+    row1: Math.min(shape[axes.row], MAX_DISPLAY),
+    col0: 0,
+    col1: Math.min(shape[axes.col], MAX_DISPLAY),
+  };
+}
+
+function arrayShapeName(shape: number[]): string {
+  return shape.length === 3 ? "ZYX" : "YX";
+}
+
+export function ExplorerScreen() {
+  const { project } = useProject();
+  const location = useLocation();
+  const requested = new URLSearchParams(location.split("?")[1] ?? "").get("artifact");
+
+  const artifacts = useQuery({
+    queryKey: ["artifacts", project.id],
+    queryFn: () =>
+      api<{ artifacts: Artifact[] }>("list_artifacts_v1_projects__project_id__artifacts_get", {
+        path: { project_id: project.id },
+        query: { limit: 200 },
+      }),
+  });
+  const resources = useQuery({
+    queryKey: ["resources", project.id],
+    queryFn: () => listResources(project.id),
+  });
+
+  const [source, setSource] = useState<string>(() => (requested ? `artifact:${requested}` : ""));
+  const [resourceId, setResourceId] = useState("");
+  const [plane, setPlane] = useState<Plane>("xy");
+  const [level, setLevel] = useState("0");
+  const [index, setIndex] = useState(0);
+  const [windowValues, setWindowValues] = useState<WindowValues>({ row0: 0, row1: 256, col0: 0, col1: 256 });
+  const [vmin, setVmin] = useState("");
+  const [vmax, setVmax] = useState("");
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+
+  const revisionResource = useQuery({
+    queryKey: ["resource", project.id, resourceId],
+    queryFn: () =>
+      api<ResourceDetail>("get_resource_v1_projects__project_id__resources__resource_id__get", {
+        path: { project_id: project.id, resource_id: resourceId },
+      }),
+    enabled: Boolean(resourceId),
+  });
+
+  const [kind, id] = source.split(":") as [string, string];
+  const isArtifact = kind === "artifact" && Boolean(id);
+  const isRevision = kind === "revision" && Boolean(id);
+
+  const metadata = useQuery({
+    queryKey: ["array-info", project.id, source, level],
+    queryFn: () =>
+      isArtifact
+        ? api<ArrayInfo>("artifact_array_v1_projects__project_id__artifacts__artifact_id__array_get", {
+            path: { project_id: project.id, artifact_id: id },
+            query: { level },
+          })
+        : api<ArrayInfo>("revision_array_v1_projects__project_id__revisions__revision_id__array_get", {
+            path: { project_id: project.id, revision_id: id },
+            query: { level },
+          }),
+    enabled: isArtifact || isRevision,
+    retry: false,
+  });
+
+  // A new array starts at the largest useful plane window instead of a stale one.
+  useEffect(() => {
+    if (!metadata.data) return;
+    setWindowValues(initialWindow(metadata.data.shape_zyx, plane));
+    setIndex(0);
+  }, [metadata.data?.shape_zyx.join(","), metadata.data?.level]);
+
+  useEffect(() => {
+    const info = metadata.data;
+    if (!info) return;
+    if (!info.levels.includes(level)) setLevel(info.levels[0] ?? "0");
+  }, [metadata.data?.levels, level]);
+
+  const axes = AXES[plane];
+  const shape = metadata.data?.shape_zyx ?? [1, 1, 1];
+  const is3d = shape.length === 3;
+  const planeCount = is3d ? shape[axes.index] : 1;
+  const validWindow =
+    windowValues.row1 > windowValues.row0 &&
+    windowValues.col1 > windowValues.col0 &&
+    windowValues.row1 <= (shape[axes.row] ?? 0) &&
+    windowValues.col1 <= (shape[axes.col] ?? 0) &&
+    index < planeCount;
+
+  const tile = useQuery({
+    queryKey: [
+      "tile",
+      project.id,
+      source,
+      level,
+      plane,
+      index,
+      windowValues.row0,
+      windowValues.row1,
+      windowValues.col0,
+      windowValues.col1,
+      vmin,
+      vmax,
+    ],
+    queryFn: () => {
+      const query = {
+        level,
+        plane,
+        index,
+        y0: windowValues.row0,
+        y1: windowValues.row1,
+        x0: windowValues.col0,
+        x1: windowValues.col1,
+        vmin: vmin === "" ? undefined : Number(vmin),
+        vmax: vmax === "" ? undefined : Number(vmax),
+      };
+      return isArtifact
+        ? apiBlob("artifact_tile_v1_projects__project_id__artifacts__artifact_id__tiles_get", {
+            path: { project_id: project.id, artifact_id: id },
+            query,
+          })
+        : apiBlob("revision_tile_v1_projects__project_id__revisions__revision_id__tiles_get", {
+            path: { project_id: project.id, revision_id: id },
+            query,
+          });
+    },
+    enabled: (isArtifact || isRevision) && Boolean(metadata.data) && is3d && validWindow,
+    retry: false,
+    staleTime: 20_000,
+  });
+
+  useEffect(() => {
+    if (!tile.data) return;
+    const url = URL.createObjectURL(tile.data);
+    setObjectUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [tile.data]);
+
+  const artifactOptions = useMemo(() => artifacts.data?.artifacts ?? [], [artifacts.data]);
+  const revisionOptions = useMemo(
+    () => (revisionResource.data?.revisions ?? []).slice().reverse(),
+    [revisionResource.data],
+  );
+
+  return (
+    <div className="space-y-6 pt-3">
+      <PageHeader
+        title="Explorer"
+        description="Tiles are rendered by the isolated preview pool from managed Zarr stores only. Missing chunks are marked red, never painted as measured air."
+        actions={
+          <Button asChild>
+            <Link to="/resources">
+              <Box />
+              Resources
+            </Link>
+          </Button>
+        }
+      />
+
+      <div className="grid items-start gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
+        <div className="space-y-4">
+          <Panel title="Source" icon={<Database className="size-5" />}>
+            <div className="space-y-3">
+              <Field label="Artifact" hint="run outputs and published bundles">
+                <Select
+                  value={isArtifact ? id : ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setSource(value ? `artifact:${value}` : "");
+                    setResourceId("");
+                    setVmin("");
+                    setVmax("");
+                  }}
+                >
+                  <option value="">select an artifact…</option>
+                  {artifactOptions.map((artifact) => (
+                    <option key={artifact.id} value={artifact.id}>
+                      {artifact.relative_path} · {artifact.kind} · {formatBytes(artifact.bytes)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="Resource revision" hint="managed imports only">
+                <Select
+                  value={resourceId}
+                  onChange={(event) => {
+                    setResourceId(event.target.value);
+                    setSource("");
+                    setVmin("");
+                    setVmax("");
+                  }}
+                >
+                  <option value="">select a resource…</option>
+                  {(resources.data?.resources ?? []).map((resource) => (
+                    <option key={resource.id} value={resource.id}>
+                      {resource.name} · {resource.kind} · rev {resource.latest_revision_no ?? "—"}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              {resourceId ? (
+                <Field label="Revision">
+                  <Select
+                    value={isRevision ? id : ""}
+                    onChange={(event) => setSource(event.target.value ? `revision:${event.target.value}` : "")}
+                  >
+                    <option value="">select a revision…</option>
+                    {revisionOptions.map((revision) => (
+                      <option key={revision.id} value={revision.id}>
+                        rev {revision.revision_no} · {formatBytes(revision.bytes)} · {revision.created_at.slice(0, 16)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+
+              {metadata.error ? <ErrorNotice error={metadata.error} /> : null}
+              {metadata.error instanceof ApiError && metadata.error.code === "PREVIEW_REQUIRES_COPY" ? (
+                <p className="text-xs text-stone-500">
+                  Registered read-only inputs are not rendered in place. Copy the input into managed storage to preview
+                  it.
+                </p>
+              ) : null}
+            </div>
+          </Panel>
+
+          {metadata.data ? (
+            <Panel title="Array" icon={<Layers className="size-5" />}>
+              <KeyValue
+                rows={[
+                  ["Shape", `${arrayShapeName(metadata.data.shape_zyx)} · ${metadata.data.shape_zyx.join(" × ")}`],
+                  ["Chunks", metadata.data.chunks_zyx.join(" × ")],
+                  ["Dtype", metadata.data.dtype],
+                  ["Levels", metadata.data.levels.join(", ") || "—"],
+                  ["Source", isArtifact ? "artifact" : "managed revision"],
+                ]}
+              />
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <Field label="Level">
+                  <Select
+                    value={level}
+                    onChange={(event) => {
+                      setLevel(event.target.value);
+                      setIndex(0);
+                    }}
+                  >
+                    {(metadata.data.levels.length ? metadata.data.levels : ["0"]).map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <div className="space-y-1.5">
+                  <p className="text-sm font-medium">Plane</p>
+                  <div role="group" aria-label="Plane" className="flex gap-1 rounded-md border border-border p-1">
+                    {(Object.keys(AXES) as Plane[]).map((item) => (
+                      <Button
+                        key={item}
+                        size="sm"
+                        aria-pressed={plane === item}
+                        variant={plane === item ? "primary" : "subtle"}
+                        onClick={() => {
+                          setPlane(item);
+                          setWindowValues(initialWindow(metadata.data!.shape_zyx, item));
+                          setIndex(0);
+                        }}
+                      >
+                        {item.toUpperCase()}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">{axes.title}</p>
+            </Panel>
+          ) : null}
+
+          {metadata.data && is3d ? (
+            <Panel title="View" icon={<SlidersHorizontal className="size-5" />}>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={`Index (${"ZYX"[axes.index]})`} hint={`0 – ${planeCount - 1}`}>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={planeCount - 1}
+                    value={index}
+                    onChange={(event) => setIndex(clamp(Number(event.target.value), 0, planeCount - 1))}
+                  />
+                </Field>
+                <div className="flex items-end">
+                  <input
+                    type="range"
+                    aria-label="Slice index"
+                    min={0}
+                    max={Math.max(0, planeCount - 1)}
+                    value={index}
+                    onChange={(event) => setIndex(Number(event.target.value))}
+                    className="w-full accent-amber-300"
+                  />
+                </div>
+                {(["row0", "row1", "col0", "col1"] as const).map((key) => (
+                  <Field key={key} label={key.replace("row", "row ").replace("col", "col ")}>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={key.startsWith("row") ? shape[axes.row] : shape[axes.col]}
+                      value={windowValues[key]}
+                      onChange={(event) =>
+                        setWindowValues((current) => ({ ...current, [key]: Number(event.target.value) }))
+                      }
+                    />
+                  </Field>
+                ))}
+                <div className="col-span-2 flex flex-wrap items-end gap-2">
+                  <Field label="vmin" hint="optional">
+                    <Input value={vmin} onChange={(event) => setVmin(event.target.value)} placeholder="auto" />
+                  </Field>
+                  <Field label="vmax" hint="optional">
+                    <Input value={vmax} onChange={(event) => setVmax(event.target.value)} placeholder="auto" />
+                  </Field>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setWindowValues(initialWindow(shape, plane));
+                      setVmin("");
+                      setVmax("");
+                    }}
+                  >
+                    <RotateCcw />
+                    Reset window
+                  </Button>
+                </div>
+              </div>
+              {!validWindow ? (
+                <p className="mt-2 text-xs text-rose-300">
+                  The window must be a non-empty half-open box inside the plane.
+                </p>
+              ) : null}
+            </Panel>
+          ) : null}
+        </div>
+
+        <Panel
+          title={isArtifact || isRevision ? "Plane preview" : "Preview"}
+          icon={<Scan className="size-5" />}
+          actions={objectUrl && tile.data ? <Badge tone="neutral">{formatBytes(tile.data.size)} PNG</Badge> : null}
+        >
+          {!isArtifact && !isRevision ? (
+            <Empty title="Choose a Zarr artifact or a managed revision">
+              Array metadata is read first; the preview pool only decodes the requested window.
+            </Empty>
+          ) : null}
+          {tile.isPending && metadata.data ? <Loading label="Rendering tile" /> : null}
+          {tile.error ? <ErrorNotice error={tile.error} onRetry={() => void tile.refetch()} /> : null}
+          {objectUrl ? (
+            <div className="space-y-2">
+              <div className="overflow-auto rounded border border-white/[0.07] bg-black/50">
+                <img
+                  src={objectUrl}
+                  alt={`${plane} plane ${index} preview`}
+                  className="max-w-full [image-rendering:pixelated]"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {plane} · index {index} · rows {windowValues.row0}–{windowValues.row1} · cols {windowValues.col0}–
+                {windowValues.col1} · missing chunks render red
+              </p>
+            </div>
+          ) : null}
+          {metadata.data && !is3d ? (
+            <Empty title="This array is not 3D">
+              Plane tiles require a ZYX array. Use the array metadata above to inspect this store.
+            </Empty>
+          ) : null}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+function clamp(value: number, low: number, high: number): number {
+  if (Number.isNaN(value)) return low;
+  return Math.min(high, Math.max(low, Math.trunc(value)));
+}

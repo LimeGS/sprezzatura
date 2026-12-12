@@ -1,0 +1,32 @@
+[
+  {
+    "file": "01-start-full-scroll.png",
+    "width": 1586,
+    "height": 992,
+    "sha256": "ea1040d073e2d5f9d37171b12a79269c15e92e3a72fc0d414e3db32dcdcda05f"
+  },
+  {
+    "file": "02-start-specific-section.png",
+    "width": 1586,
+    "height": 992,
+    "sha256": "fc41193b75f3c52893e3c0143a9a8c0e7d0122f59437c4f248f245b3eba113dc"
+  },
+  {
+    "file": "03-start-custom-inputs.png",
+    "width": 1424,
+    "height": 1105,
+    "sha256": "3697f403e011b9bb92b55ea1df38d1ff9a008715041d14631c1a1c5c0f2d853b"
+  },
+  {
+    "file": "04-runs.png",
+    "width": 3132,
+    "height": 1956,
+    "sha256": "aaefbf4ed486274931239fd903ad167ddb3b32df2fa8f14d760b5c2104ce3622"
+  },
+  {
+    "file": "05-assets.png",
+    "width": 3070,
+    "height": 1946,
+    "sha256": "c95d2da7adbb92dc82efdef287a7a38b21156048e4417f1254d5a0f0ed21b566"
+  }
+]

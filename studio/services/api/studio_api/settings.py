@@ -1,0 +1,121 @@
+"""Studio configuration with production safety checks."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="STUDIO_", env_file=".env", extra="ignore")
+
+    env: str = "dev"
+    bind_host: str = "127.0.0.1"
+    web_root: Path | None = None
+    mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,[::1]:*"
+    mcp_allowed_origins: str = ""
+    database_url: str = "sqlite:///./studio-data/studio.db"
+    data_root: Path = Path("./studio-data")
+    managed_roots: str = ""
+    import_roots: str = ""
+    import_authorization_root: Path | None = None
+    preview_url: str = "http://127.0.0.1:8010"
+    preview_token: str = "dev-preview-token"
+    auth_mode: str = "dev"
+    dev_user: str = "dev"
+    dev_admin: bool = True
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    oidc_jwks_url: str | None = None
+    oidc_admin_group: str | None = None
+    cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+    worker_token: str = "dev-worker-token"
+    require_https: bool = False
+    run_heartbeat_seconds: float = 5.0
+    run_stale_seconds: float = 60.0
+    stop_grace_seconds: float = 120.0
+    kill_after_seconds: float = 30.0
+    plan_ttl_seconds: int = 900
+    retention_grace_days: int = 30
+    max_upload_bytes: int = 8 << 30
+    max_import_bytes: int = 64 << 30
+    allow_remote_imports: bool = False
+    remote_import_allowlist: str = ""
+    log_level: str = "INFO"
+
+    @field_validator("import_authorization_root", mode="before")
+    @classmethod
+    def _unset_when_blank(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("data_root", mode="after")
+    @classmethod
+    def _absolute_data_root(cls, value: Path) -> Path:
+        return value.expanduser().resolve()
+
+    @model_validator(mode="after")
+    def _production_checks(self) -> "Settings":
+        if self.env == "production":
+            if self.auth_mode != "oidc":
+                raise ValueError("production requires STUDIO_AUTH_MODE=oidc")
+            if not (self.oidc_issuer and self.oidc_audience):
+                raise ValueError("production requires OIDC issuer and audience")
+            if not self.require_https:
+                raise ValueError("production requires STUDIO_REQUIRE_HTTPS=1")
+            for name in ("worker_token", "preview_token"):
+                value = getattr(self, name)
+                if len(value) < 24 or value.startswith("dev-"):
+                    raise ValueError(f"production requires a strong STUDIO_{name.upper()}")
+        return self
+
+    @property
+    def managed_root_paths(self) -> list[Path]:
+        if self.managed_roots:
+            values = [item.strip() for item in self.managed_roots.split(",") if item.strip()]
+        else:
+            values = [
+                "managed-data",
+                "workspaces",
+                "published",
+                "cache",
+                "scratch",
+                "runtime-registry",
+            ]
+        return [self.data_root / value for value in values]
+
+    @property
+    def import_root_paths(self) -> list[Path]:
+        if self.import_roots:
+            return [Path(item.strip()).expanduser().resolve() for item in self.import_roots.split(",") if item.strip()]
+        return [self.data_root / "managed-data", self.data_root / "incoming"]
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        return [item.strip() for item in self.mcp_allowed_hosts.split(",") if item.strip()]
+
+    @property
+    def mcp_allowed_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.mcp_allowed_origins.split(",") if item.strip()]
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+    @property
+    def remote_allowlist(self) -> list[str]:
+        return [item.strip().lower() for item in self.remote_import_allowlist.split(",") if item.strip()]
+
+    def ensure_directories(self) -> None:
+        self.data_root.mkdir(parents=True, exist_ok=True)
+        for path in self.managed_root_paths:
+            path.mkdir(parents=True, exist_ok=True)
+        for path in self.import_root_paths:
+            path.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=1)
+def settings() -> Settings:
+    return Settings()

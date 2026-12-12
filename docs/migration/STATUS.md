@@ -40,6 +40,21 @@ Zarr crops reuse one CT binding. The installed Lean checks include resumed
 Schwarz fields and idempotent target replay. These changes do not establish
 a speedup or full-volume equivalence.
 
+## Standalone runtime and browser checks
+
+The follow-up to [PR 12](https://github.com/LimeGS/sprezzatura/pull/12)
+adds a [scratch runtime](../native.md#run-without-python-in-the-image)
+to the Linux profile. It compares a restarted three-block Schwarz run
+with an uninterrupted installed SDK and a rational oracle. The Studio
+web job builds the locked frontend and checks browser requests against
+fixtures. Studio waits for mesh outputs before enabling submission and
+keeps the default native whole-sheet route. The installed job checks the
+generated client. A, A1 and the
+candidate record separate wall times and peak RSS with one shared
+dependency inventory. Review the new job receipts before assigning
+coverage. Input provenance, live services and physical data are still
+required for release.
+
 ## Source cut and phase decisions
 
 The [active source lock](../../provenance/active.lock.json) records the three

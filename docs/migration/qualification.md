@@ -128,6 +128,19 @@ coupled CPU fixture, and runs `tests/sdk_integration.py` against that install.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
+The Linux pilot and `make qualify` require the
+[Python-free CPU runtime comparison](../native.md#run-without-python-in-the-image)
+on an Ubuntu x86-64 host with a local Docker daemon. For a standalone
+profile add `BARE_RUNTIME=1`. A null `bare_runtime` entry means this check
+was omitted. Other SDK builds, including the macOS pilot, remain independent
+of Docker.
+
+The migration workflow checks the generated Studio client in the installed
+job. The separate web job uses Node 22 and `npm ci` in `studio/apps/web`,
+then runs Prettier, TypeScript, the Vite build and selected Chromium cases
+for retry identity, native inputs and mesh export against API fixtures.
+Live browser and worker acceptance remains part of the release campaign.
+
 The receipt includes artifact and native file sizes, installed SDK file
 bytes, installation and build durations, and measurements for two launches
 in fresh processes. Import timing covers the Python import. Peak RSS covers

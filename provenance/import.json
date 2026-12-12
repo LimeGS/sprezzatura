@@ -4,7 +4,7 @@
   "active_trees": {
     "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
     "cli": "bf82600c8087736dad43a1ef8af0fc7aa3d1be1b",
-    "studio": "bcfecdf5208522c232db3782cf8a07b5a02f6b24"
+    "studio": "db6e149a418e52a4e99c1744c4d118bc15054db7"
   },
   "adaptations": {
     "studio": [
@@ -13,6 +13,7 @@
       "studio/Makefile",
       "studio/README.md",
       "studio/apps/web/e2e/coverage.spec.ts",
+      "studio/apps/web/e2e/mesh-flattener.spec.ts",
       "studio/apps/web/e2e/native-prepared.spec.ts",
       "studio/apps/web/e2e/studio.spec.ts",
       "studio/apps/web/src/screens/Admin.tsx",

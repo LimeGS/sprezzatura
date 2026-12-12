@@ -83,7 +83,9 @@ export function MeshFlattenerScreen() {
   if (!selected) validation = "Select a finished mesh extraction.";
   else if (!FINISHED.has(selected.state))
     validation = `This extraction is ${selected.state.toLowerCase()}; flatten it once it has finished.`;
-  else if (outputs.data && !outputs.data.meshes.length) validation = "This extraction has no OBJ meshes to flatten.";
+  else if (outputs.isError) validation = "Retry loading the extraction outputs before flattening.";
+  else if (!outputs.data || outputs.isFetching) validation = "Checking extraction outputs…";
+  else if (!outputs.data.meshes.length) validation = "This extraction has no OBJ meshes to flatten.";
 
   const start = async () => {
     if (!canOperate || validation || !selected || submitLock.current) return;

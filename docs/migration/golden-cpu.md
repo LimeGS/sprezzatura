@@ -37,6 +37,16 @@ exported sources, tests, home and work directory. The reference export is
 removed before the candidate starts. Normal memory admission applies to
 both LSCM scopes and the native sheet mean-value map.
 
+The receipt records a single observation per side in `measurements`.
+`wall_s` covers interpreter launch through probe exit, excluding Git export,
+pin checks and receipt parsing. `peak_rss_bytes` is the per-child high-water
+mark from `wait4`. Concurrent worker memory is not summed. `shared_runtime`
+lists the host platform and installed distribution names and versions in the
+common science environment. Each probe loads the source trees identified by
+`source`. The package list does not reconstruct each original installation.
+Only the product hashes enter the equality check. Use repeated paired runs
+before drawing performance conclusions.
+
 A successful `receipt.json` requires exactly the nine products defined in
 `tools/verify_cli_import.py`, with identical SHA-256 digests across A, A1 and the candidate.
 Resource denials, missing or additional products, and mismatches fail the

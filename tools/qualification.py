@@ -313,6 +313,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tools/test_profiles.py",
             "--output",
             out / "profiles",
+            *(["--bare-runtime"] if release else []),
             requires=("native", "ct-build"),
         )
     if cpu or lean:

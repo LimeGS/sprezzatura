@@ -542,9 +542,17 @@ def compare_gpus():
     )
 
 
-def valid_artifacts(folder: Path, artifacts) -> bool:
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate evidence field")
+    return result
+
+
+def valid_artifacts(folder: Path, artifacts, *, check: str, head: str) -> bool:
     if not isinstance(artifacts, dict) or not artifacts:
         return False
+    matched = False
     for name, expected in artifacts.items():
         path = folder / name
         if (
@@ -553,19 +561,48 @@ def valid_artifacts(folder: Path, artifacts) -> bool:
             or not path.is_file()
             or path.resolve() != path
             or not path.stat().st_size
-            or digest(path) != expected
         ):
             return False
-    return True
+        if path.suffix.lower() != ".json":
+            if digest(path) != expected:
+                return False
+            continue
+        # Parse the same bytes whose hash was checked. Other results and
+        # logs may accompany the receipt without establishing a verdict.
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            return False
+        try:
+            receipt = json.loads(raw, object_pairs_hook=_unique_fields)
+        except ValueError:
+            return False
+        if isinstance(receipt, dict) and receipt.get("check") == check:
+            if receipt.get("candidate") != head or receipt.get("status") != "PASS":
+                return False
+            matched = True
+    return matched
 
 
 def matrix_gaps(folder: Path) -> list[str]:
     """The maintained release inventory must cover the current candidate."""
     folder = folder.resolve()
-    state = json.loads((folder / "state.json").read_bytes())
-    with (folder / "compatibility.csv").open(newline="") as stream:
-        rows = list(csv.DictReader(stream))
+    try:
+        state = json.loads(
+            (folder / "state.json").read_bytes(), object_pairs_hook=_unique_fields
+        )
+    except ValueError:
+        return ["invalid campaign state"]
     columns = ("C_contract", "C_UI_API_MCP", "C_execution", "C_science")
+    with (folder / "compatibility.csv").open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        headers = reader.fieldnames or []
+        if len(headers) != len(set(headers)) or not {"operation_id", *columns} <= set(
+            headers
+        ):
+            return ["invalid Studio matrix headers"]
+        rows = list(reader)
+    if any(None in row or None in row.values() for row in rows):
+        return ["invalid Studio matrix row width"]
     gaps = [
         f"{row['operation_id']}:{key}"
         for row in rows
@@ -573,7 +610,14 @@ def matrix_gaps(folder: Path) -> list[str]:
         if row[key] != "PASS"
     ]
     identity = STUDIO / "deploy/candidate/cli-contract.snapshot.json"
-    installed = json.loads(identity.read_bytes()) if identity.is_file() else {}
+    try:
+        installed = (
+            json.loads(identity.read_bytes(), object_pairs_hook=_unique_fields)
+            if identity.is_file()
+            else {}
+        )
+    except ValueError:
+        return ["invalid Studio contract"]
     operations = installed.get("operations", [])
     ids = {r["operation_id"] for r in rows}
     if (
@@ -609,7 +653,7 @@ def matrix_gaps(folder: Path) -> list[str]:
         if (
             item.get("status") != "PASS"
             or item.get("revision") != head
-            or not valid_artifacts(folder, item.get("artifacts"))
+            or not valid_artifacts(folder, item.get("artifacts"), check=name, head=head)
         ):
             gaps.append(name)
     if state["phase"] != "P12":

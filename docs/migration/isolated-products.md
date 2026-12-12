@@ -48,3 +48,18 @@ requires exactly one distribution, the product itself. A normal runtime
 installation can have many direct and transitive dependencies. No product
 module runs during the metadata measurement. Measure actual import and
 command latency in a fully provisioned profile.
+
+## Hosted CPU dependency cache
+
+The separate installed-science job fingerprints the CPU lock, build
+constraints and [installation script](../../tools/locked_cpu.sh) together
+with Python and its ABI, the compiler versions and target, native package
+versions and build flags. The script pins uv and disables CUDA in the CT
+reader. Unrelated workflow edits leave this key unchanged.
+
+An exact cache hit still runs the hash-locked sync into a new environment.
+On a miss the workflow saves the external uv cache before building any
+candidate wheel. The candidate and pytest install use a separate cache.
+There is no fallback key. Cache availability depends on GitHub's branch
+scope and retention. Compare restore status and install durations on
+matching hosted runs before attributing a speedup to this change.

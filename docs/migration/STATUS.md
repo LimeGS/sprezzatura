@@ -22,7 +22,7 @@ acceptance remains false for the synthetic demonstration.
 
 ## Changes following PR 11
 
-These changes require their own CI receipts. The Ubuntu job now compares all
+The Ubuntu job now compares all
 three computations to the pinned hashes so a shared change cannot silently
 replace the reference. The isolated installs report wheel and installed
 sizes, metadata startup time, install time and peak RSS. Runtime dependencies
@@ -59,7 +59,30 @@ On [PR 13](https://github.com/LimeGS/sprezzatura/pull/13) the first
 stopped at runtime assembly when the Ubuntu 26.04 loader printed an
 address without a filename. The parser now handles an address-only line,
 requires the core libraries and rejects unknown or unresolved dependencies.
-Require the corrected pilot to pass before accepting the container run.
+The [corrected run](https://github.com/LimeGS/sprezzatura/actions/runs/49002900203)
+passed the Linux pilot, Apple Silicon profile and five Chromium cases
+on merge ref `b537c7a`. The [scoped receipts](evidence/20261212-standalone.json)
+bind that tree to PR 13 head `c85c5f9`.
+
+* **P06 standalone CPU** passed for the coupled fixture. The process
+  paused at sweep 2 and converged at sweep 66. Its checkpoint bytes and
+  report matched the uninterrupted SDK. The independently recomputed
+  relative residual was 7.11e-13 with zero field tolerance violations.
+  Both platforms produced identical SDK wheel bytes and extracted sdist
+  contents. This scope leaves other operator and resource checks open.
+* **P03 browser** passed five request-level Chromium cases covering
+  idempotency in both modes, prepared inputs, native whole-sheet selection
+  and experimental LSCM. These fixtures cannot validate the deployed
+  worker, production authentication, CUDA execution or physical results.
+
+## Release evidence and install time
+
+The [release matrix](qualification.md#release-evidence) now requires a
+matching verdict inside each hashed gate receipt. Duplicate keys,
+contradictory results and ambiguous CSV rows block qualification. The
+[install cache](isolated-products.md#hosted-cpu-dependency-cache) uses the
+locked inputs and build toolchain independently of unrelated workflow
+edits. Review the first cold build and a compatible cache hit separately.
 
 ## Source cut and phase decisions
 

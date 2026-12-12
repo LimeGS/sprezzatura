@@ -64,7 +64,7 @@ std::string encode(const Problem& p, const State& s) {
     out << std::setprecision(17);
     if (p.block_size()) out << "WFSCHWARZ1 " << p.block_size() << ' ';
     else out << "WFPCG1 ";
-    out << sha256(p.canonical()) << ' ' << s.iterations << '\n';
+    out << p.digest() << ' ' << s.iterations << '\n';
     for (const auto* v : {&s.field, &s.residual, &s.direction}) {
         for (double x : *v) out << x << ' ';
         out << '\n';
@@ -78,11 +78,9 @@ std::string read_problem(const char* path) {
     return read_file(AT_FDCWD, path, problem_byte_limit);
 }
 
-std::string sha256(std::string_view bytes) {
-    unsigned char digest[32];
-    std::size_t length = 0;
-    if (EVP_Q_digest(nullptr, "SHA256", nullptr, bytes.data(), bytes.size(), digest, &length) != 1
-        || length != sizeof(digest)) throw std::runtime_error("SHA256 unavailable");
+namespace {
+using Digest = std::array<unsigned char, 32>;
+std::string hex_string(const Digest& digest) {
     std::string hex;
     for (auto byte : digest) {
         constexpr auto alphabet = "0123456789abcdef";
@@ -90,6 +88,49 @@ std::string sha256(std::string_view bytes) {
         hex += alphabet[byte & 15];
     }
     return hex;
+}
+
+// Bound canonicalization memory even when the input expands at 17 digits.
+class HashBuffer final : public std::streambuf {
+    std::array<char, 16384> bytes_;
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx_{EVP_MD_CTX_new(), &EVP_MD_CTX_free};
+    int_type overflow(int_type ch) override {
+        if (EVP_DigestUpdate(ctx_.get(), pbase(), pptr() - pbase()) != 1)
+            return traits_type::eof();
+        setp(bytes_.data(), bytes_.data() + bytes_.size());
+        if (!traits_type::eq_int_type(ch, traits_type::eof())) sputc(traits_type::to_char_type(ch));
+        return traits_type::not_eof(ch);
+    }
+public:
+    HashBuffer() {
+        if (!ctx_ || EVP_DigestInit_ex(ctx_.get(), EVP_sha256(), nullptr) != 1)
+            throw std::runtime_error("SHA256 unavailable");
+        setp(bytes_.data(), bytes_.data() + bytes_.size());
+    }
+    std::string finish() {
+        Digest hash{};
+        unsigned length = 0;
+        if (overflow(traits_type::eof()) == traits_type::eof()
+            || EVP_DigestFinal_ex(ctx_.get(), hash.data(), &length) != 1 || length != hash.size())
+            throw std::runtime_error("SHA256 failed");
+        return hex_string(hash);
+    }
+};
+}  // namespace
+
+std::string Problem::canonical_digest() const {
+    HashBuffer buffer;
+    std::ostream stream(&buffer);
+    write_canonical(stream);
+    return buffer.finish();
+}
+
+std::string sha256(std::string_view bytes) {
+    Digest digest{};
+    std::size_t length = 0;
+    if (EVP_Q_digest(nullptr, "SHA256", nullptr, bytes.data(), bytes.size(), digest.data(), &length) != 1
+        || length != digest.size()) throw std::runtime_error("SHA256 unavailable");
+    return hex_string(digest);
 }
 
 Session::Session(const char* path, bool create, bool read_only) : read_only_(read_only) {
@@ -107,7 +148,7 @@ Session::Session(const char* path, bool create, bool read_only) : read_only_(rea
 
 Session::~Session() { close(directory_); }
 
-State Session::load(const Problem& p) const {
+State Session::load(const Problem& p, std::string* generation) const {
     const auto hash = read_file(directory_, "CURRENT", 64);
     if (hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
         throw std::runtime_error("invalid checkpoint pointer");
@@ -125,7 +166,7 @@ State Session::load(const Problem& p) const {
     } else if (tag != "WFPCG1") {
         throw std::runtime_error("incompatible solver");
     }
-    if (!(in >> id >> s.iterations) || id != sha256(p.canonical()))
+    if (!(in >> id >> s.iterations) || id != p.digest())
         throw std::runtime_error("incompatible checkpoint");
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
         for (auto& x : *v) {
@@ -134,10 +175,11 @@ State Session::load(const Problem& p) const {
     }
     p.verify(s);
     if (encode(p, s) != bytes) throw std::runtime_error("noncanonical checkpoint");
+    if (generation) *generation = hash;
     return s;
 }
 
-void Session::publish(const Problem& p, const State& s) const {
+std::string Session::publish(const Problem& p, const State& s) const {
     if (read_only_) throw std::logic_error("read-only session");
     p.verify(s);
     const auto bytes = encode(p, s);
@@ -151,5 +193,6 @@ void Session::publish(const Problem& p, const State& s) const {
         stage(directory_, hash.c_str(), bytes);
     }
     stage(directory_, "CURRENT", hash);
+    return hash;
 }
 }  // namespace wf

@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <charconv>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <future>
+#include <unistd.h>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -54,7 +59,83 @@ double dot(const Vector& a, const Vector& b) {
 }
 }  // namespace
 
-Problem Problem::parse(std::string_view text) {
+// Anonymous, process-local backing. No pathname or scratch contents become
+// part of a checkpoint. Each reader owns its buffer and uses positional IO.
+struct RowCursor {
+    Row row;
+    std::size_t first = 0;
+    std::vector<char> window;
+};
+
+class RowFile {
+    struct Close {
+        void operator()(std::FILE* f) const { std::fclose(f); }
+    };
+    std::unique_ptr<std::FILE, Close> file_{std::tmpfile()};
+    std::vector<std::size_t> offsets_{0};
+
+    void append_bytes(const void* data, std::size_t bytes) {
+        if (std::fwrite(data, 1, bytes, file_.get()) != bytes)
+            throw std::runtime_error("row scratch write failed");
+    }
+    void read_bytes(std::size_t offset, void* data, std::size_t bytes) const {
+        auto* dest = static_cast<char*>(data);
+        while (bytes) {
+            const auto n = ::pread(::fileno(file_.get()), dest, bytes, static_cast<off_t>(offset));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) throw std::runtime_error("row scratch read failed");
+            dest += n;
+            offset += n;
+            bytes -= n;
+        }
+    }
+
+public:
+    RowFile() {
+        if (!file_) throw std::runtime_error("row scratch unavailable");
+    }
+    void append(const Row& row) {
+        const double header[] = {row.weight, row.target};
+        const auto size = row.terms.size() * sizeof(Term);
+        append_bytes(header, sizeof(header));
+        append_bytes(row.terms.data(), size);
+        offsets_.push_back(offsets_.back() + sizeof(header) + size);
+    }
+    void seal() {
+        if (std::fflush(file_.get()) != 0) throw std::runtime_error("row scratch flush failed");
+    }
+    std::size_t size() const { return offsets_.size() - 1; }
+    void read(std::size_t j, RowCursor& cursor) const {
+        const auto start = offsets_[j];
+        const auto end = offsets_[j + 1];
+        // Each cursor belongs to one traversal. Amortize sequential reads
+        // without sharing a mutable cache between concurrent corrections.
+        if (start < cursor.first || end > cursor.first + cursor.window.size()) {
+            cursor.first = start;
+            const auto available = offsets_.back() - start;
+            cursor.window.resize(std::min(available, std::max<std::size_t>(16384, end - start)));
+            read_bytes(start, cursor.window.data(), cursor.window.size());
+        }
+        const char* data = cursor.window.data() + (start - cursor.first);
+        double header[2];
+        std::memcpy(header, data, sizeof(header));
+        cursor.row.weight = header[0];
+        cursor.row.target = header[1];
+        const auto bytes = end - start - sizeof(header);
+        cursor.row.terms.resize(bytes / sizeof(Term));
+        std::memcpy(cursor.row.terms.data(), data + sizeof(header), bytes);
+    }
+};
+
+std::size_t Problem::rows() const { return file_ ? file_->size() : rows_.size(); }
+
+const Row& Problem::row_at(std::size_t j, RowCursor& buffer) const {
+    if (!file_) return rows_[j];
+    file_->read(j, buffer);
+    return buffer.row;
+}
+
+Problem Problem::parse(std::string_view text, bool spill) {
     require(text.size() <= problem_byte_limit, "oversized problem");
     constexpr std::string_view whitespace = " \t\r\n\f\v";
     auto token = [&]() {
@@ -73,13 +154,13 @@ Problem Problem::parse(std::string_view text) {
         require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
     };
     auto count = [&](std::size_t limit) {
-        std::size_t n;
+        std::size_t n{};
         parse_value(n);
         require(n <= limit, "invalid count or index");
         return n;
     };
     auto number = [&]() {
-        double x;
+        double x{};
         parse_value(x);
         return checked(x);
     };
@@ -105,6 +186,7 @@ Problem Problem::parse(std::string_view text) {
     }
 
     std::vector<std::size_t> seen(n, row_count);
+    if (spill) p.file_ = std::make_shared<RowFile>();
     std::size_t remaining = max_terms;
     for (std::size_t j = 0; j < row_count; ++j) {
         Row row{number(), number(), {}};
@@ -121,12 +203,15 @@ Problem Problem::parse(std::string_view text) {
             row.terms.push_back({i, c});
             p.diagonal_[i] = checked(p.diagonal_[i] + multiply(multiply(row.weight, c), c));
         }
-        p.rows_.push_back(std::move(row));
+        if (spill) p.file_->append(row);
+        else p.rows_.push_back(std::move(row));
     }
     require(text.find_first_not_of(whitespace) == std::string_view::npos, "trailing input");
     for (std::size_t i = 0; i < n; ++i) {
         require(p.fixed_[i] || p.diagonal_[i] > 0, "unconstrained node");
     }
+    if (spill) p.file_->seal();
+    p.digest_ = p.canonical_digest();
     p.scale_ = norm(p.evaluate(p.anchors_, false));
     if (p.scale_ == 0) p.scale_ = 1;
     return p;
@@ -134,6 +219,11 @@ Problem Problem::parse(std::string_view text) {
 
 std::string Problem::canonical() const {
     std::ostringstream out;
+    write_canonical(out);
+    return out.str();
+}
+
+void Problem::write_canonical(std::ostream& out) const {
     out.imbue(std::locale::classic());
     out << std::setprecision(17) << "WFROWS1";
     for (auto axis : shape_) out << ' ' << axis;
@@ -141,12 +231,14 @@ std::string Problem::canonical() const {
     for (std::size_t i = 0; i < nodes(); ++i) {
         if (fixed_[i]) out << i << ' ' << anchors_[i] << '\n';
     }
-    for (const auto& row : rows_) {
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
         out << row.weight << ' ' << row.target << ' ' << row.terms.size();
         for (auto [i, c] : row.terms) out << ' ' << i << ' ' << c;
         out << '\n';
     }
-    return out.str();
+    if (!out) throw std::runtime_error("canonical encoding failed");
 }
 
 // Full field (including anchors) -> free residual, or free direction -> A^T W A p.
@@ -154,7 +246,9 @@ Vector Problem::evaluate(const Vector& x, bool homogeneous, double* energy) cons
     Vector result(nodes());
     double total = 0;
     long double block_total = 0;
-    for (const auto& row : rows_) {
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
         double product = 0;
         for (auto [i, c] : row.terms) product = checked(product + multiply(c, x[i]));
         const double delta = checked(homogeneous ? product : row.target - product);
@@ -204,20 +298,46 @@ Report Problem::verify(const State& s) const {
         }
     }
     double energy = 0;
-    const auto residual = norm(evaluate(s.field, false, &energy));
+    const auto global = evaluate(s.field, false, &energy);
+    // Schwarz reconstructs both vectors at every publication. PCG uses
+    // recurrence vectors, which can differ from a fresh matrix evaluation.
+    if (block_size_) {
+        require(global == s.residual, "checkpoint residual mismatch");
+        require(precondition(global) == s.direction, "checkpoint direction mismatch");
+    }
+    const auto residual = norm(global);
     return {residual, divide(residual, scale_), energy, residual <= multiply(tolerance, scale_)};
 }
 
-void Problem::partition(std::size_t width) {
+void Problem::partition(std::size_t width, std::size_t workers) {
+    require(workers > 0 && workers <= 32, "workers must be in [1,32]");
     require(width > 0 && width <= nodes(), "invalid block size");
     std::vector<std::vector<std::size_t>> incidence((nodes() + width - 1) / width);
+    RowCursor buffer;
     for (std::size_t j = 0; j < rows(); ++j) {
-        for (const auto& term : rows_[j].terms) {
+        for (const auto& term : row_at(j, buffer).terms) {
             if (fixed_[term.index]) continue;
             auto& indices = incidence[term.index / width];
             if (indices.empty() || indices.back() != j) indices.push_back(j);
         }
     }
+    // A free variable has exactly one writer. Any block that reads it
+    // shares a row with that writer, even for nonlocal or centered rows.
+    // Close the current batch at the first conflict to preserve serial order.
+    std::vector<std::size_t> ends;
+    std::vector<std::size_t> last(rows(), 0);
+    std::size_t first = 0;
+    for (std::size_t b = 0; b < incidence.size(); ++b) {
+        const auto& indices = incidence[b];
+        if (b - first == workers || std::any_of(indices.begin(), indices.end(),
+                [&](std::size_t row) { return last[row] > first; })) {
+            ends.push_back(b);
+            first = b;
+        }
+        for (auto row : indices) last[row] = b + 1;
+    }
+    ends.push_back(incidence.size());
+    batch_ends_ = std::move(ends);
     block_size_ = width;
     incidence_ = std::move(incidence);
 }
@@ -227,8 +347,9 @@ long double Problem::energy_delta(const Vector& field, const Vector& old, std::s
     // totals loses the sign near a nonzero least-squares minimum.
     const auto begin = block * block_size_;
     long double change = 0;
+    RowCursor buffer;
     for (auto j : incidence_[block]) {
-        const auto& row = rows_[j];
+        const auto& row = row_at(j, buffer);
         long double residual = -static_cast<long double>(row.target);
         long double update = 0;
         for (auto [i, c] : row.terms) {
@@ -248,14 +369,16 @@ void Problem::correct_block(Vector& field, std::size_t block) const {
     const auto begin = block * block_size_;
     const auto end = std::min(nodes(), begin + block_size_);
     Problem local;
+    if (file_) local.file_ = std::make_shared<RowFile>();
     local.shape_ = {1, 1, end - begin};
     local.fixed_.assign(fixed_.begin() + begin, fixed_.begin() + end);
     local.anchors_.resize(end - begin);
     local.diagonal_.assign(diagonal_.begin() + begin, diagonal_.begin() + end);
     // Restrict the correction, not the residual. Long rows see the latest
     // field everywhere, including exterior anchors and prior blocks.
+    RowCursor buffer;
     for (auto j : incidence_[block]) {
-        const auto& row = rows_[j];
+        const auto& row = row_at(j, buffer);
         Row restricted{row.weight, 0, {}};
         double product = 0;
         for (auto [i, c] : row.terms) {
@@ -264,8 +387,10 @@ void Problem::correct_block(Vector& field, std::size_t block) const {
                 restricted.terms.push_back({i - begin, c});
         }
         restricted.target = checked(row.target - product);
-        local.rows_.push_back(std::move(restricted));
+        if (file_) local.file_->append(restricted);
+        else local.rows_.push_back(std::move(restricted));
     }
+    if (local.file_) local.file_->seal();
     auto initial = local.initial();
     local.scale_ = norm(initial.residual);
     if (local.scale_ == 0) return;
@@ -276,8 +401,30 @@ void Problem::correct_block(Vector& field, std::size_t block) const {
     for (std::size_t i = begin; i < end; ++i) {
         if (!fixed_[i]) field[i] = checked(field[i] + step.field[i - begin]);
     }
-    if (energy_delta(field, old, block) > 0)
-        std::copy(old.begin(), old.end(), field.begin() + begin);
+    if (energy_delta(field, old, block) > 0) {
+        // Fixed values are shared read-only, including during rollback.
+        for (std::size_t i = begin; i < end; ++i)
+            if (!fixed_[i]) field[i] = old[i - begin];
+    }
+}
+
+void Problem::sweep(Vector& field) const {
+    std::size_t first = 0;
+    std::vector<std::future<void>> jobs;
+    for (const auto end : batch_ends_) {
+        // The calling thread performs the last block. An exception joins
+        // outstanding async tasks on unwind and aborts the entire sweep.
+        for (auto b = first; b + 1 < end; ++b) {
+            if (incidence_[b].empty()) continue;
+            jobs.push_back(std::async(std::launch::async, [this, &field, b] {
+                correct_block(field, b);
+            }));
+        }
+        correct_block(field, end - 1);
+        for (auto& job : jobs) job.get();
+        jobs.clear();
+        first = end;
+    }
 }
 
 State Problem::advance(State s, std::size_t budget) const {
@@ -286,7 +433,7 @@ State Problem::advance(State s, std::size_t budget) const {
     if (start.converged) return s;
     if (block_size_) {
         for (std::size_t k = 0; k < budget; ++k) {
-            for (std::size_t b = 0; b < blocks(); ++b) correct_block(s.field, b);
+            sweep(s.field);
             ++s.iterations;
             s.residual = evaluate(s.field, false);
             s.direction = precondition(s.residual);

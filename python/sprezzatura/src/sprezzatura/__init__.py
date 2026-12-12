@@ -113,6 +113,21 @@ class SchwarzReport(VerificationReport, SchwarzPlan):
     """The iteration cursor counts committed full sweeps."""
 
 
+@dataclass(frozen=True)
+class Snapshot(VerificationReport):
+    generation_sha256: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not re.fullmatch("[0-9a-f]{64}", self.generation_sha256):
+            raise ValueError("invalid generation digest")
+
+
+@dataclass(frozen=True)
+class SchwarzSnapshot(Snapshot, SchwarzPlan):
+    """Verified field and generation identity under one shared lock."""
+
+
 def _unique(items: list[tuple[str, object]]) -> dict:
     result = dict(items)
     if len(result) != len(items):
@@ -121,9 +136,25 @@ def _unique(items: list[tuple[str, object]]) -> dict:
 
 
 def _call(
-    binary: Path, action: str, problem: Path, *args: str, block_size: int | None = None
+    binary: Path,
+    action: str,
+    problem: Path,
+    *args: str,
+    block_size: int | None = None,
+    workers: int = 1,
+    spill_rows: bool = False,
 ) -> dict:
     options = [] if block_size is None else ["--block-size", str(block_size)]
+    if type(workers) is not int or not 1 <= workers <= 32:
+        raise ValueError("workers must be an integer in [1,32]")
+    if workers != 1:
+        if block_size is None:
+            raise ValueError("parallel workers require a Schwarz partition")
+        options.extend(["--workers", str(workers)])
+    if type(spill_rows) is not bool:
+        raise TypeError("spill_rows must be boolean")
+    if spill_rows:
+        options.append("--spill-rows")
     proc = subprocess.run(
         [binary, *options, action, problem, *args],
         check=False,
@@ -160,6 +191,8 @@ def inspect(
     backend: Literal["cpu"],
     executable: str | Path = "sprezzatura-native",
     block_size: int | None = None,
+    workers: int = 1,
+    spill_rows: bool = False,
 ) -> SolvePlan:
     """Inspect without creating a run directory."""
     binary = _resolve(executable, backend)
@@ -168,7 +201,14 @@ def inspect(
             type(block_size) is not int or not 1 <= block_size <= 65536
         ):
             raise ValueError("invalid block size")
-        data = _call(binary, "inspect", Path(problem), block_size=block_size)
+        data = _call(
+            binary,
+            "inspect",
+            Path(problem),
+            block_size=block_size,
+            workers=workers,
+            spill_rows=spill_rows,
+        )
         if block_size is None:
             if data.get("method") != "jacobi-pcg":
                 raise ValueError("unexpected solver")
@@ -192,6 +232,8 @@ class Session:
         backend: Literal["cpu"],
         executable: str | Path = "sprezzatura-native",
         block_size: int | None = None,
+        workers: int = 1,
+        spill_rows: bool = False,
     ) -> None:
         self._binary = _resolve(executable, backend)
         self._problem = Path(problem).absolute()
@@ -202,7 +244,11 @@ class Session:
             backend=backend,
             executable=self._binary,
             block_size=block_size,
+            workers=workers,
+            spill_rows=spill_rows,
         )
+        self._workers = workers
+        self._spill_rows = spill_rows
         self._block_size = block_size
         self._input_sha = _sha(self._problem)
 
@@ -227,12 +273,16 @@ class Session:
             str(self._workspace),
             *args,
             block_size=self._block_size,
+            workers=self._workers,
+            spill_rows=self._spill_rows,
         )
         try:
             if not isinstance(data.get("field"), list):
                 raise TypeError("expected flat field")
             data["field"] = tuple(data["field"])
             report = SchwarzReport if self._block_size else VerificationReport
+            if action == "snapshot":
+                report = SchwarzSnapshot if self._block_size else Snapshot
             result = report(**data)
             if any(
                 getattr(result, key) != value for key, value in vars(self.plan).items()
@@ -253,6 +303,16 @@ class Session:
 
     def resume(self, additional_iterations: int) -> VerificationReport:
         return self._execute("resume", self._budget(additional_iterations))
+
+    def extend_budget(self, target_iterations: int) -> VerificationReport:
+        """Advance to an absolute cursor under one exclusive lock."""
+        return self._execute("resume-to", self._budget(target_iterations))
+
+    def snapshot(self) -> Snapshot:
+        result = self._execute("snapshot")
+        if not isinstance(result, Snapshot):
+            raise EngineError("invalid snapshot")
+        return result
 
     def verify(self) -> VerificationReport:
         return self._execute("verify")

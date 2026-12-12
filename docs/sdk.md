@@ -30,6 +30,15 @@ problem = sp.FieldProblem.from_observations(
 rows = problem.write("ramp.rows")
 ```
 
+For an ordered parallel run, set `block_size=4, workers=3, spill_rows=True`
+on a new CPU session. Worker count and temporary storage affect execution
+only. After a solve, `session.snapshot()` returns one immutable report with
+the generation SHA-256. `session.extend_budget(128)` advances to at most
+iteration 128 with a single locked request. `session.resume(128)` adds 128
+iterations to the committed cursor. On CLI use `snapshot` or `resume-to`.
+The native executable exposes event streaming and batch inspection.
+See [native recovery](native.md) for interrupted runs.
+
 Use a new session directory under an existing private parent. Keep the input and executable immutable during a run. Use the same trusted build across processes. The optional `executable=` argument accepts a specific path. A new session records SHA-256 identities for that process. Opening an existing directory with a different build does not independently prove binary continuity. Preserve the original binary digest externally and check it before resuming.
 
 ```python

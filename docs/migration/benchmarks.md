@@ -38,3 +38,18 @@ The paired time in nanoseconds sums the adapter and independent verifier process
 Inspect `host.json`, `samples.csv`, `samples.json`, individual sample directories and `report.json`. The report checks the harness digest, host record, sample records and successful output bytes before recomputing statistics. Q is candidate time divided by reference time, S is its reciprocal. Time reduction in percent is 100 × (1 − Q). Summary statistics use medians, IQR and p95 from 20 pairs onward. The percentile bootstrap resamples complete pair indices 10,000 times with the locked seed, using linear interpolation at 2.5% and 97.5%.
 
 Exit 0 for a run or report means the single-case timing screen passed. This requires all receipts, two warmup pairs, ten measured pairs, median Q ≤ 0.95, lower S bound > 1 and upper Q bound ≤ 1.05. Exit 1 reports failure. Exit 2 denotes insufficient or inconclusive timing evidence on a valid invocation. No automatic promotion is possible. Multi-case non-regression, host contention, temperature, energy, process-tree RSS, cold-start, GPU, multi-GPU and scientific qualification require separate evidence. No defaults change based on this screen.
+
+## Guarded storage
+
+On Linux, use a fresh directory with
+`python benchmarks/row_storage.py /absolute/path/sprezzatura-native /new/campaign`.
+The protocol fixes a diagonal 65,536-node problem, a 128 MiB child address-space
+ceiling, two warm-up pairs, ten measured pairs and seed 723. It uses the paired
+harness to balance order and bootstrap median time ratios. Each child starts
+from a fresh process and publishes its session. The timing includes the parent
+receipt and field check. The case verifies every node, the problem hash, energy,
+convergence, output hash and generation hash. The paired reference uses the
+same executable and partition with resident rows. The candidate spills rows.
+Peak RSS comes from wait4 and includes the short fork phase before exec. A
+shared host and anonymous temporary files limit interpretation of memory and
+storage throughput. Do not promote a default based on this fixture.

@@ -13,8 +13,8 @@ public:
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
-    State load(const Problem& problem) const;
-    void publish(const Problem& problem, const State& state) const;
+    State load(const Problem& problem, std::string* generation = nullptr) const;
+    std::string publish(const Problem& problem, const State& state) const;
 
 private:
     int directory_;

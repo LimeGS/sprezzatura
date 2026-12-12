@@ -11,7 +11,7 @@ Use a full Git checkout with the snapshot commit in its history. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh
-git clone -b migration/p04-integration Sprezzatura.bundle sprezzatura
+git clone -b migration/p07-guarded Sprezzatura.bundle sprezzatura
 cd sprezzatura
 git status --short
 make doctor
@@ -47,7 +47,8 @@ For block sweeps use the following commands with the same input and executable.
 
 ```sh
 "$exe" --block-size 4 solve "$casefile" "$work/blocked" 2
-"$exe" --block-size 4 resume "$casefile" "$work/blocked" 126
+"$exe" --block-size 4 snapshot "$casefile" "$work/blocked"
+"$exe" --block-size 4 --workers 3 --spill-rows --events resume-to "$casefile" "$work/blocked" 128
 "$exe" --block-size 4 verify "$casefile" "$work/blocked"
 ```
 

@@ -17,13 +17,29 @@ def main() -> int:
         type=int,
         help="multiplicative Schwarz nodes per block (budget in sweeps)",
     )
+    parser.add_argument(
+        "--workers", type=int, default=1, help="guarded Schwarz workers (1..32)"
+    )
+    parser.add_argument(
+        "--spill-rows",
+        action="store_true",
+        help="store sparse rows in an anonymous file",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect", "plan", "solve", "resume", "verify"):
+    for name in (
+        "inspect",
+        "plan",
+        "solve",
+        "resume",
+        "resume-to",
+        "verify",
+        "snapshot",
+    ):
         command = commands.add_parser(name)
         command.add_argument("problem")
-        if name in ("solve", "resume", "verify"):
+        if name in ("solve", "resume", "resume-to", "verify", "snapshot"):
             command.add_argument("workspace")
-        if name in ("solve", "resume"):
+        if name in ("solve", "resume", "resume-to"):
             command.add_argument("iterations", type=int)
     args = parser.parse_args()
     try:
@@ -33,6 +49,8 @@ def main() -> int:
                 backend=args.backend,
                 executable=args.executable,
                 block_size=args.block_size,
+                workers=args.workers,
+                spill_rows=args.spill_rows,
             )
             print(json.dumps(asdict(result)))
             return 0
@@ -42,11 +60,17 @@ def main() -> int:
             backend=args.backend,
             executable=args.executable,
             block_size=args.block_size,
+            workers=args.workers,
+            spill_rows=args.spill_rows,
         )
         if args.command == "solve":
             receipt = session.solve(args.iterations)
         elif args.command == "resume":
             receipt = session.resume(args.iterations)
+        elif args.command == "resume-to":
+            receipt = session.extend_budget(args.iterations)
+        elif args.command == "snapshot":
+            receipt = session.snapshot()
         else:
             receipt = session.verify()
         print(

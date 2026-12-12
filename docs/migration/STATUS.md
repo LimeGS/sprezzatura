@@ -1,7 +1,7 @@
 # Sprezzatura integration · 20261211-main-01
 
 **Private checkpoint. Release qualification is open.** The code under review is
-`cb1c8fb605be05f0fcf6d444c70d62d40fe3714e` on `migration/p04-integration`.
+`93b0ec03d45e98450995c4b0c35109f3c3733aa8` on `migration/p07-guarded`.
 P01 remains the first unmet gate. All three products still rely on Python
 for parts of the original workflow. The autonomous engine covers prepared
 CPU problems only. No deployment or remote write was performed.
@@ -11,14 +11,14 @@ CPU problems only. No deployment or remote write was performed.
 | Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
 | CLI 2.1.0 | Git tree `ae6bfd368340ffc3a9488778024ba37b55efef0f` |
 | Studio 2.0.0 | Git tree `0a1c9d1788f0bf004d620c5934021fd16bbed85c` |
-| Native Linux x86-64 | SHA-256 `9740cde7170ceece59bceace6539f2e2e76fd4ffbc94efc673ba4428eb27bab5` |
+| Native Linux x86-64 | SHA-256 `4204f872f4e013797b82fe739b02dad3bbad0c6b46f95fc3d26af00f678b4d54` |
 | SDK 0.0.1.dev0 | Python 3.11/3.12 standard library and the matching executable |
 
 The source lock records the original Git commits. The local distribution
 index binds the active trees to individual wheel and archive hashes. A second
 build reproduced all three wheel hashes. All extracted source files matched,
 although compressed source archive bytes differed. Scope and receipts are
-in [state.json](state.json) and the delivery's evidence/integration directory.
+in [state.json](state.json) and the delivery's evidence/guarded and evidence/integration directories. The Core, CLI and Studio trees are unchanged from 3343ea1.
 
 ## Phase status
 
@@ -29,12 +29,12 @@ in [state.json](state.json) and the delivery's evidence/integration directory.
 | P02 | Core, CLI and Studio built from the same checkout. Candidate images and complete installed profiles still need qualification. |
 | P03 | The local parser exposes 59 operations across 39 roots. Calibration, correction, cutting and spiral extraction have candidate bindings. The archived 55-operation contract remains a control. Capture from a verified runtime image remains open. |
 | P04 | The command registry, public core imports, lazy optional dependencies, stage identity checks and observation SDK are integrated. Remaining CLI business logic and notebooks still require migration to the shared SDK. |
-| P05 | Snapshot, verification, budget extension, sweep events and replay checks are integrated. Cross-format compatibility and the full cache, prefetch and concurrency matrix remain open. |
+| P05 | Native locked snapshots, absolute budgets, stop signals, sweep notifications and replay checks passed. Event consumer reconciliation is still required. Cross-format compatibility and the full cache, prefetch and concurrency matrix remain open. |
 | P06 | C++20 FP64 Jacobi PCG handles WFROWS1. The full operator and precision matrix and macOS arm64 remain open. |
-| P07 | Sequential Schwarz supports distant couplings, energy checks and restart with an unchanged partition. Sparse rows remain resident. Coarse hierarchy, disk-backed execution, parallel dependency scheduling and tiles equivalence remain open. |
+| P07 | Guarded batches preserve distant coupling order. Global and restricted rows can use temporary files. The full field, diagonal and indices remain resident. Coarse hierarchy, volume streaming and tiles equivalence remain open. |
 | P08 | The candidate selects the project's resident FP64 CUDA SLIM and cuDSS for native Linux flattening. Hardware execution, GPU field solver migration and multi-GPU qualification remain open. |
 | P09 | Full-support observations convert to prepared rows. CT preparation, extraction, UV and TIFXYZ still require native migration and comparison on real inputs. |
-| P10 | 280 declarations audited. All 153 selected checks passed in groups. The installed wheel smoke passed. Six sdist assertions shared a clean build, with three accepted and three rejected. The required independent-build sdist smoke exited 137. |
+| P10 | 280 declarations audited. All 153 selected checks passed in groups. Both installed distribution smoke tests passed. Isolating the source distribution run resolved the previous memory interruption. Lean certified four-node native PCG and Schwarz fields and withheld certification after perturbation. General correspondence to every operator remains open. |
 | P11 | Installed Studio passed 841 Python tests and 27 host candidate cases. All 22 selected local browser tests passed including empty audit history. The full browser suite encountered unavailable remote scan data. Live OIDC, worker images and production CT runs remain open. |
 | P12 | Local bundle, package hashes and rollback are available. The production release remains blocked. |
 
@@ -45,7 +45,7 @@ solver was 2.665e-15 turns. Four ordered Schwarz cases passed the independent
 oracle. The largest error against the exact solution was 3.5742964144e-11
 turns on the ramp at ZYX (0, 0, 2). The worst relative residual was
 9.52678e-13. Restarted and continuous results agreed. A separate diagonal
-case solved 65,536 nodes in 512 blocks with zero residual and 15,376 KiB
+case solved 65,536 nodes in 512 blocks with zero residual and 14,096 KiB
 peak RSS under a 128 MiB address-space cap. Its dense matrix alone would
 require 32 GiB. This case exercises sparse storage only. End-to-end real CT
 speed and GPU memory remain unmeasured.
@@ -59,7 +59,24 @@ Repeat the frozen CLI golden verifier with a readable memory controller
 before any release decision. See the [validation guide](validation.md)
 and the machine-readable next commands for the remaining environment checks.
 
-### Final installed checks
+### Guarded CPU validation
+
+The installed SDK passed 15 tests including SIGTERM and replay, altered
+checkpoint vectors, oversized rows and mixed worker counts. The clean source
+build and CMake release and sanitizer tests passed. Address and undefined
+behavior checks ran with leak detection disabled. The source distribution
+verifier ran in an isolated environment with system scientific dependencies
+and the pinned compiler. The GitHub workflow was checked locally only.
+
+In ten measured pairs after two warm-up pairs on the same CPU, the median
+elapsed times including output checks were 199.82 ms resident and 209.96 ms
+with row spill. Peak child RSS medians were 14,092 and 12,520 KiB. The paired
+median time ratio was 1.043 with a 95% bootstrap interval of 0.972 to 1.061.
+The speed criterion failed. File-backed rows remain opt-in. All 24 runs had
+identical generation and output hashes. This is a diagonal input on a host
+with memory-backed temporary storage. RSS omits host page-cache costs.
+
+### Previous integrated product checks
 
 The complete Core CPU suite passed 1,671 tests with 92.63% coverage.
 The proof selection overlaps some test groups. No aggregate test count is
@@ -69,7 +86,7 @@ installed Python suite and the explicit contract selection. The isolated
 pre-change reproducer returned 202 for operator retry, clone and experiment
 launch. The integrated service returned 403 in all three cases.
 
-### Paired dispatch benchmark
+### Previous paired dispatch benchmark at 3343ea1
 
 On the same Linux CPU, the twelve-node ramp ran two warm-up pairs and ten
 measured pairs pinned to CPU 8. Both versions converged in eleven iterations.

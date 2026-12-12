@@ -7,7 +7,7 @@ if [ "$#" -eq 2 ]; then
     exe=$2
 else
     exe=$build/sprezzatura-native
-    "${CXX:-g++}" -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math \
+    "${CXX:-g++}" -std=c++20 -pthread -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math \
         -ffp-contract=off -I"$root/engine/include" "$root/engine/src/solvers/prepared.cpp" \
         "$root/engine/src/storage/session.cpp" "$root/apps/native/main.cpp" -lcrypto -o "$exe"
 fi
@@ -99,4 +99,34 @@ reject --block-size 2 resume "$tmp/near" "$tmp/schwarz" 1
 reject --block-size 0 plan "$ramp"
 reject --block-size 5 plan "$ramp"
 reject --block-size 1 verify "$ramp" "$tmp/continuous"
+# Energy.lean: independent writes to the same difference row must serialize.
+echo 'WFROWS1 1 1 2 0 1 1 2 2 0 1 1 -1' > "$tmp/shared"
+"$exe" --workers 2 --block-size 1 schedule "$tmp/shared" > "$tmp/plan"
+grep -Fq '"batch_ends":[1,2]' "$tmp/plan"
+"$exe" --workers 2 --block-size 1 --spill-rows solve "$tmp/shared" "$tmp/guarded" 1 > "$tmp/result"
+grep -Fq '"field":[2,0]' "$tmp/result"
+grep -Fq '"energy":0,' "$tmp/result"
+reject --workers 2 solve "$ramp" "$tmp/x" 1
+reject --workers 0 --block-size 1 plan "$ramp"
+reject --workers 33 --block-size 1 plan "$ramp"
+reject --workers 2 --workers 2 --block-size 1 plan "$ramp"
+reject --spill-rows --spill-rows plan "$ramp"
+reject schedule "$ramp"
+reject --spill-rows canonical "$tmp/missing"
+# A read-only stderr rejects the event after publication. Stop there and
+# recover through a snapshot instead of silently losing subsequent events.
+event_status=0
+"$exe" --events --block-size 4 solve "$root/fixtures/oracle/coupled.rows" "$tmp/no-log" 3 \
+    >"$tmp/no-log.out" 2</dev/null || event_status=$?
+test "$event_status" = 1
+"$exe" --block-size 4 snapshot "$root/fixtures/oracle/coupled.rows" "$tmp/no-log" > "$tmp/notice"
+grep -Fq '"iterations":1,' "$tmp/notice"
+grep -Fq "$(cat "$tmp/no-log/CURRENT")" "$tmp/notice"
+# Worker failure must not publish a partial sweep. The first local solve
+# detects an underflowing dot product despite a finite global energy.
+echo 'WFROWS1 1 1 2 0 3 1 1 1 0 1e-150 1 0 1 0 1e15 1 1 1 1 1' > "$tmp/overflow"
+reject --workers 2 --block-size 1 solve "$tmp/overflow" "$tmp/failed" 1
+grep -q underflow "$tmp/error"
+"$exe" --block-size 1 --spill-rows solve "$tmp/overflow" "$tmp/before" 0 > /dev/null
+cmp "$tmp/failed/CURRENT" "$tmp/before/CURRENT"
 echo '{"case":"prepared-cpu","status":"PASS"}'

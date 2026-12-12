@@ -1,5 +1,6 @@
 """Installed SDK integration. Run in an isolated venv with native and SDK scripts on PATH."""
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -165,6 +166,9 @@ class SDK(unittest.TestCase):
             subprocess.check_output(
                 [
                     "sprezzatura",
+                    "--workers",
+                    "3",
+                    "--spill-rows",
                     "--block-size",
                     "4",
                     "resume",
@@ -187,6 +191,155 @@ class SDK(unittest.TestCase):
             (self.root / "continuous" / "CURRENT").read_bytes(),
             (self.workspace / "CURRENT").read_bytes(),
         )
+
+    def test_oversized_sparse_row_and_hash_boundary(self):
+        n = 1100
+        path = self.root / "wide.rows"
+        row = "1 1 1100 " + " ".join(f"{i} 1" for i in range(n))
+        path.write_text(f"WFROWS1 1 1 {n} 0 2\n{row}\n{row}\n")
+        spilled = sp.Session(path, self.workspace, backend="cpu", spill_rows=True)
+        expected = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(spilled.plan.problem_sha256, expected)
+        self.assertEqual(spilled.plan, sp.inspect(path, backend="cpu"))
+        self.assertEqual(
+            spilled.solve(1).field,
+            sp.Session(path, self.root / "resident", backend="cpu").solve(1).field,
+        )
+
+    def test_snapshot_and_absolute_budget(self):
+        for width in (None, 4):
+            run = self.root / f"locked-{width}"
+            session = sp.Session(self.problem, run, backend="cpu", block_size=width)
+            session.solve(1)
+            snap = session.snapshot()
+            self.assertEqual(snap.iterations, 1)
+            self.assertEqual(snap.generation_sha256, (run / "CURRENT").read_text())
+            self.assertEqual(snap.field, session.verify().field)
+            with self.assertRaises(sp.EngineError):
+                session.extend_budget(0)
+            self.assertEqual(session.snapshot(), snap)
+            advanced = session.extend_budget(2)
+            self.assertEqual(advanced.iterations, 2)
+            self.assertEqual(session.extend_budget(2), advanced)
+
+    def test_reject_inconsistent_schwarz_vectors(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        session.solve(1)
+        pointer = self.workspace / "CURRENT"
+        original = (self.workspace / pointer.read_text()).read_bytes()
+        for index in (2, 3):
+            lines = original.splitlines(keepends=True)
+            lines[index] = b"0 " * 12 + b"\n"
+            modified = b"".join(lines)
+            digest = hashlib.sha256(modified).hexdigest()
+            (self.workspace / digest).write_bytes(modified)
+            pointer.write_text(digest)
+            with self.assertRaisesRegex(sp.EngineError, "mismatch"):
+                session.snapshot()
+            with self.assertRaisesRegex(sp.EngineError, "mismatch"):
+                session.resume(1)
+            self.assertEqual(pointer.read_text(), digest)
+
+    def test_stop_at_committed_sweep(self):
+        n = 2048
+        source = self.root / "chain.rows"
+        source.write_text(
+            f"WFROWS1 1 1 {n} 1 {n - 1}\n0 0\n"
+            + "".join(f"1 1 2 {i} -1 {i + 1} 1\n" for i in range(n - 1))
+        )
+        with subprocess.Popen(
+            [
+                "sprezzatura-native",
+                "--block-size",
+                "1",
+                "--events",
+                "solve",
+                source,
+                self.workspace,
+                "256",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        ) as child:
+            first = child.stderr.readline()
+            child.terminate()
+            output, tail = child.communicate()
+            events = [json.loads(line) for line in (first + tail).splitlines()]
+            report = json.loads(output)
+            self.assertEqual(child.returncode, 143)
+        session = sp.Session(source, self.workspace, backend="cpu", block_size=1)
+        snap = session.snapshot()
+        self.assertFalse(snap.converged)
+        self.assertEqual(snap.iterations, len(events))
+        self.assertEqual(list(snap.field), report["field"])
+        for k, event in enumerate(events, 1):
+            self.assertEqual(event["event"], "SweepCommitted")
+            self.assertEqual(event["iterations"], k)
+            self.assertEqual(event["problem_sha256"], snap.problem_sha256)
+            path = self.workspace / event["generation_sha256"]
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
+        self.assertEqual(events[-1]["generation_sha256"], snap.generation_sha256)
+        resumed = session.extend_budget(snap.iterations + 1)
+        whole = sp.Session(source, self.root / "whole", backend="cpu", block_size=1)
+        self.assertEqual(resumed, whole.solve(snap.iterations + 1))
+
+    def test_execution_options(self):
+        for kwargs in (
+            {"workers": True},
+            {"workers": 0},
+            {"workers": 33},
+            {"workers": 2},
+            {"spill_rows": 1},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(sp.EngineError):
+                sp.inspect(self.problem, backend="cpu", **kwargs)
+        spilled = sp.Session(
+            self.problem, self.workspace, backend="cpu", spill_rows=True
+        )
+        self.assertEqual(spilled.plan, self.session.plan)
+        self.assertEqual(spilled.solve(1), self.session.verify())
+        self.assertEqual(self.session.resume(99), spilled.verify())
+
+    def test_guarded_sweeps(self):
+        # The first three blocks share fixed node 0 only. The last row
+        # connects blocks 1, 3 and 4. Node 2 has an independent constraint.
+        rows = self.root / "remote.rows"
+        rows.write_text(
+            "WFROWS1 1 1 5 1 5\n0 2\n"
+            "1 1 2 0 -1 1 1\n1 2 2 0 -1 2 1\n"
+            "1 3 2 0 -1 3 1\n1 4 2 0 -1 4 1\n"
+            "1 2 3 1 1 3 -2 4 1\n"
+        )
+        schedule = subprocess.check_output(
+            [
+                "sprezzatura-native",
+                "--block-size",
+                "1",
+                "--workers",
+                "4",
+                "--spill-rows",
+                "schedule",
+                rows,
+            ]
+        )
+        self.assertEqual(json.loads(schedule), {"blocks": 5, "batch_ends": [3, 4, 5]})
+        seq = sp.Session(rows, self.root / "serial", backend="cpu", block_size=1)
+        par = sp.Session(
+            rows,
+            self.workspace,
+            backend="cpu",
+            block_size=1,
+            workers=4,
+            spill_rows=True,
+        )
+        self.assertEqual(seq.solve(1), par.solve(1))
+        for _ in range(4):
+            self.assertEqual(seq.resume(1), par.resume(1))
+            self.assertEqual(
+                (self.root / "serial/CURRENT").read_bytes(),
+                (self.workspace / "CURRENT").read_bytes(),
+            )
 
     def test_convergence_receipt_boundary(self):
         solved = self.session.solve(100)

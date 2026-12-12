@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,14 +31,19 @@ struct Report {
     bool converged;
 };
 
-// One immutable, fully materialized, explicit-gauge WFROWS1 problem.
+class RowFile;
+struct RowCursor;
+// One immutable explicit-gauge WFROWS1 problem. Row storage is an execution choice.
 class Problem {
 public:
-    static Problem parse(std::string_view text);
+    static Problem parse(std::string_view text, bool spill = false);
+    const std::string& digest() const { return digest_; }
+    void write_canonical(std::ostream& out) const;
     std::string canonical() const;
     std::size_t nodes() const { return diagonal_.size(); }
-    std::size_t rows() const { return rows_.size(); }
-    void partition(std::size_t width);
+    std::size_t rows() const;
+    void partition(std::size_t width, std::size_t workers = 1);
+    const std::vector<std::size_t>& batch_ends() const { return batch_ends_; }
     std::size_t block_size() const { return block_size_; }
     std::size_t blocks() const { return incidence_.size(); }
     State initial() const;
@@ -49,8 +56,14 @@ private:
     std::vector<bool> fixed_;
     Vector anchors_, diagonal_;
     std::vector<Row> rows_;
+    std::shared_ptr<RowFile> file_;
+    const Row& row_at(std::size_t j, RowCursor& buffer) const;
+    std::string digest_;
+    std::string canonical_digest() const;
     std::size_t block_size_ = 0;
     std::vector<std::vector<std::size_t>> incidence_;
+    std::vector<std::size_t> batch_ends_;
+    void sweep(Vector& field) const;
     void correct_block(Vector& field, std::size_t block) const;
     long double energy_delta(const Vector& field, const Vector& old, std::size_t block) const;
     double scale_ = 1;

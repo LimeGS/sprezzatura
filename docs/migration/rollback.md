@@ -78,3 +78,15 @@ An incomplete verified iterate returns 2. Check the receipt and retained
 generation identity before resuming. Keep older PCG workspaces separate.
 Disable administrative dispatch on older Studio versions that lack the
 requeue and experiment guards.
+
+## Guarded execution
+
+The private delivery includes the preceding 3343ea1 Linux executable under
+evidence/guarded. Its upgrade check creates new test directories using the
+coupled fixture, duplicates each two-step session, resumes only that copy
+with the guarded executable, and verifies byte-identical final generations
+against the preceding executable. It then restores the earlier generation in
+the copy. This covers PCG and width-four Schwarz on this fixture and platform.
+It gives no interchange guarantee for Python BlockStore or other architectures.
+On an interrupted notification, read a snapshot before requesting an absolute
+target. A failed event channel may leave a successful publication in CURRENT.

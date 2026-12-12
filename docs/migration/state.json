@@ -3,17 +3,17 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "migration/p04-integration",
-  "last_verified_code_commit": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
+  "branch": "migration/p07-guarded",
+  "last_verified_code_commit": "93b0ec03d45e98450995c4b0c35109f3c3733aa8",
   "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate.",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "source_lock": "provenance/sources.lock.json",
   "component_tree_lock": "provenance/import.json",
   "counts_scope": "One disposition per named receipt group, including explicitly scoped prior results. Neither phase totals nor an aggregate pass rate.",
   "counts": {
-    "PASS": 33,
+    "PASS": 38,
     "FAIL": 6,
-    "INCONCLUSIVE": 6,
+    "INCONCLUSIVE": 7,
     "BLOCKED": 6,
     "NOT_RUN": 3
   },
@@ -320,29 +320,6 @@
         "evidence/slim/studio-source-monitor.json": "271b25f34fc5b3846f3ba3cbcbca1b96ff184f4521dd9c16df4e109c3f6eb1fe"
       }
     },
-    "integrated-candidate-pilot": {
-      "status": "PASS",
-      "summary": "Seven groups including 49 unit cases, source audit, PCG, independent Schwarz and restart.",
-      "artifacts": {
-        "evidence/integration/ordered/SHA256": "5d3d339937034b74cec090e8ed5dc3523ea2c12822d7d70981bdf04044e5fae3",
-        "evidence/integration/ordered/result.json": "d54df2063ed78fb908d1439ca9e9f5a1e03e1188ca3a28b13b8b5230792b329a",
-        "evidence/integration/sources-final.log": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
-        "evidence/integration/asan-oracle-final.json": "8e4b1b4dba674c6ca457183586433d50dd30c7ce56e5e685ba397dd340fb0f4e",
-        "evidence/integration/asan-ubsan-final.log": "9e7a6efdaf6542db697dbd610e583b384f61811e08805029f0bb750cc9742081",
-        "evidence/integration/ctest.log": "02663758c0db839dd6a5f4b0aafb8b0dec0f43a747a065fbcce48170291bdac8",
-        "evidence/integration/scale.py": "f3b20f302c95d91246ef43ff70786355ded9df43173c756ac533a2bf07cfaaab",
-        "evidence/integration/scale-final.json": "8f3b84c1c362a7b15b902ac8ccd371d0d3cbb0c81182b8721832086cdafe2402"
-      }
-    },
-    "sdk-installed": {
-      "status": "PASS",
-      "summary": "Nine tests on installed SDK, including regression for target and mean underflow.",
-      "artifacts": {
-        "evidence/integration/sdk-final.log": "be98e9495c3802471bc30aa4d03f2ec8536e6cfb02f7a332853efc65b5126a4b",
-        "evidence/integration/mean-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0",
-        "evidence/integration/underflow-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0"
-      }
-    },
     "candidate-distributions": {
       "status": "PASS",
       "summary": "Three byte-identical wheels. Extracted source distribution file contents matched between builds. Compressed archive bytes differed.",
@@ -471,13 +448,6 @@
         "evidence/integration/lean/wheel-smoke.log": "37ca3a964d5fc6821598d977abcda544e856b311f4d3d68d0db183a654bbd460",
         "evidence/integration/lean/wheel-source.json": "715bd827a42c624117ba049a1037412358930c3494453d4da51e974d219a6fe8",
         "evidence/integration/lean/wheel.sha256": "ed923dbcc0ccd30163018da9cc3f98c329f7a5a79bbe2cac74bee9f1930eb1eb"
-      }
-    },
-    "lean-sdist-fresh": {
-      "status": "INCONCLUSIVE",
-      "summary": "Three cold-build attempts interrupted by exit 137.",
-      "artifacts": {
-        "evidence/integration/lean/sdist-smoke.log": "3b6c202d3b880efcea22589c0b7b02369aac8af0dcd59010e3b4a726b3386071"
       }
     },
     "core-integrated-cpu": {
@@ -677,6 +647,99 @@
         "evidence/integration/ordering-before.log": "248e4408d070b2f113926eb12bb7f37f6f78425ed0964a5e69767d0d80a97fc7",
         "evidence/integration/ordering-style.log": "afa20b27dacc9bf0aba3c1d265964c21e04ab42f6e39e2dd4769718ceded003a"
       }
+    },
+    "3343ea1-lean-sdist-fresh": {
+      "status": "INCONCLUSIVE",
+      "summary": "Three cold-build attempts interrupted by exit 137.",
+      "artifacts": {
+        "evidence/integration/lean/sdist-smoke.log": "3b6c202d3b880efcea22589c0b7b02369aac8af0dcd59010e3b4a726b3386071"
+      }
+    },
+    "3343ea1-sdk-installed": {
+      "status": "PASS",
+      "summary": "Nine tests on installed SDK, including regression for target and mean underflow.",
+      "artifacts": {
+        "evidence/integration/sdk-final.log": "be98e9495c3802471bc30aa4d03f2ec8536e6cfb02f7a332853efc65b5126a4b",
+        "evidence/integration/mean-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0",
+        "evidence/integration/underflow-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0"
+      }
+    },
+    "3343ea1-integrated-candidate-pilot": {
+      "status": "PASS",
+      "summary": "Seven groups including 49 unit cases, source audit, PCG, independent Schwarz and restart.",
+      "artifacts": {
+        "evidence/integration/ordered/SHA256": "5d3d339937034b74cec090e8ed5dc3523ea2c12822d7d70981bdf04044e5fae3",
+        "evidence/integration/ordered/result.json": "d54df2063ed78fb908d1439ca9e9f5a1e03e1188ca3a28b13b8b5230792b329a",
+        "evidence/integration/sources-final.log": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
+        "evidence/integration/asan-oracle-final.json": "8e4b1b4dba674c6ca457183586433d50dd30c7ce56e5e685ba397dd340fb0f4e",
+        "evidence/integration/asan-ubsan-final.log": "9e7a6efdaf6542db697dbd610e583b384f61811e08805029f0bb750cc9742081",
+        "evidence/integration/ctest.log": "02663758c0db839dd6a5f4b0aafb8b0dec0f43a747a065fbcce48170291bdac8",
+        "evidence/integration/scale.py": "f3b20f302c95d91246ef43ff70786355ded9df43173c756ac533a2bf07cfaaab",
+        "evidence/integration/scale-final.json": "8f3b84c1c362a7b15b902ac8ccd371d0d3cbb0c81182b8721832086cdafe2402"
+      }
+    },
+    "lean-sdist-fresh": {
+      "status": "PASS",
+      "summary": "Installed sdist smoke passed in isolation with Lean 4.19.0 after temporary caches were reclaimed.",
+      "artifacts": {
+        "evidence/guarded/lean.log": "ce3d2df48a2410861668c4021255945785e326f311ecf69040687ed9cadd66b0"
+      }
+    },
+    "native-installed-certificate": {
+      "status": "PASS",
+      "summary": "Four-node nonzero-anchor fixture. Both installed distributions certified decoded PCG and Schwarz values. Perturbed fields remained inconclusive.",
+      "artifacts": {
+        "evidence/guarded/checked-proof.json": "2f6294f677d1d684530d803bf64117c965c4d6d062d54a49238bae9970f84755",
+        "evidence/guarded/wheel-proof.json": "1928ed88a309adbdeb4599d4d3cedb3b007b4033eecf8db7e2c12e77666e201b"
+      }
+    },
+    "integrated-candidate-pilot": {
+      "status": "PASS",
+      "summary": "CMake release, ASan and UBSan, independent oracles and clean build. Leak checks disabled.",
+      "artifacts": {
+        "evidence/guarded/validation.log": "e0fb528b8b803c59fbb28a4ba996c8a501099fa49c8aab29dfbc44f4e4032df4",
+        "evidence/guarded/clean-pilot.log": "8e012b0afe4ca1f29d325283cbaa6daa8fee9523ceaa6475f730e52dc1df9624",
+        "evidence/guarded/pilot/result.json": "1de519cf559da10d3859793d6def4eda63d131b4f145f2324bc17b0890f1518a",
+        "evidence/guarded/pilot/SHA256": "2be6a7da12fd95fdc7cde43e16da0a8ad30ce655e1eb399b6c9211e97c3796f4",
+        "evidence/guarded/checked-scale.json": "3225da06f3f561bae2349f488ee21de2aadc5cad89b2b068f50edf7d640970f0",
+        "evidence/guarded/packages.json": "e3a0173d525066ba78383f69d6b3990e166941842ac507dab19bc0a0eba47b21",
+        "evidence/guarded/ruff.log": "1087c3f9eba0d49b86ba6bd4572bae1ec1c59407a55d92d6c5cbbbae5d313733"
+      }
+    },
+    "sdk-installed": {
+      "status": "PASS",
+      "summary": "15 installed checks including interruption and journal integrity.",
+      "artifacts": {
+        "evidence/guarded/clean-sdk.log": "5f2df193cf14e675482980d2e22cea8857e29a4a965b3036894d83d9a1040596",
+        "evidence/guarded/installed.log": "20fc43939b6ed1c8fd5d4dca2f476b6dea2a246c74efab0b2ea241395c5ce4d3",
+        "evidence/guarded/tamper-before.json": "d6971d11418436c4bfd9ecf7cd5045ecf678631fe52b888e6d575217a8477bec",
+        "evidence/guarded/event-before.json": "0a8cd2e67f82374f3e5193f9a9f7d3edcfe30299d6da85aae284ba8394cea9a9"
+      }
+    },
+    "native-upgrade": {
+      "status": "PASS",
+      "summary": "Both prior sessions resumed on copies with identical outputs.",
+      "artifacts": {
+        "evidence/guarded/upgrade.json": "588ba190920833f50ab8cd795dc7b1f9e9b18e870f6e9cf0e68afeb2ca4dbc22",
+        "evidence/guarded/upgrade.py": "e2bc34e62e32de70581d0032bec53a55fb2153787c8bca98b3ef67323dab534e",
+        "evidence/guarded/previous-native": "9740cde7170ceece59bceace6539f2e2e76fd4ffbc94efc673ba4428eb27bab5"
+      }
+    },
+    "spill-time": {
+      "status": "INCONCLUSIVE",
+      "summary": "Identical generations and receipts. Lower peak child RSS, no established speed gain. The checked campaign uses the delivered binary.",
+      "artifacts": {
+        "evidence/guarded/paired/row_storage.py": "f976c6787d69a95b9edea615d1060cece4ad90c7fab2ab506216e976bf2c84fa",
+        "evidence/guarded/paired/report.json": "03fd1c395e8f959a0f7d27af2d08958818198f3d855d85af19d1ecf03d099dd2",
+        "evidence/guarded/paired/samples.json": "3889cba00390fbd9c2c39e4375c78d7b3d7c73051c9cb977205b48a704a62eb9",
+        "evidence/guarded/paired/protocol.json": "a6766f4b6cee1852a15828fbb0901e36271902bb9f7c010046fa723b76743d8f",
+        "evidence/guarded/paired-final/report.json": "8ba382bd05025be561dd1d2a97676c35f6ba7580d37f32e919a9151fe2d5b137",
+        "evidence/guarded/paired-final/samples.json": "8f4de73930475cc63a12a73890c37ba25d336c723e1cfacf99e7908c00351cae",
+        "evidence/guarded/paired-final/protocol.json": "3eb803728e712f907ace38527d1ef7526129079bea6d480b32d165fcf8b9061e",
+        "evidence/guarded/paired-checked/report.json": "2b1d2b410f2dd12d5c40d0793b9544e07f8eb7fadcfe92cb0b85ef807ec4062e",
+        "evidence/guarded/paired-checked/samples.json": "0533c755ec884f5c2d6747f5cfd254a01e0276321a4b13e2271a2ce8f83f36b5",
+        "evidence/guarded/paired-checked/protocol.json": "3073558fe442856c90cd8051f87b8225a6e3736852e603efe9496d10c11d2b53"
+      }
     }
   },
   "next_commands": [
@@ -744,7 +807,7 @@
     "full_gpu_execution": "BLOCKED"
   },
   "integrated_candidate": {
-    "monorepo": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
+    "monorepo": "93b0ec03d45e98450995c4b0c35109f3c3733aa8",
     "component_trees": {
       "core": "aeefff15f74851626b94c84980da5e8a209749f8",
       "cli": "ae6bfd368340ffc3a9488778024ba37b55efef0f",
@@ -753,6 +816,6 @@
     "studio_installed_suite": "841 passed, 85 warnings",
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED",
-    "native_sha256": "9740cde7170ceece59bceace6539f2e2e76fd4ffbc94efc673ba4428eb27bab5"
+    "native_sha256": "4204f872f4e013797b82fe739b02dad3bbad0c6b46f95fc3d26af00f678b4d54"
   }
 }

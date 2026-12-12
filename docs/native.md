@@ -97,7 +97,7 @@ directory and trustworthy inputs are required, since checksums do not
 authenticate a writer. Keep the same build, architecture and floating-point
 environment across resumes.
 
-Pending work includes cancellation, crash and resource fault injection,
+Pending work includes PCG cancellation, broader crash and resource fault injection,
 legacy checkpoint conversion, out-of-core Schwarz, richer masks and group
 semantics, Python bindings and cross-platform qualification. The tests here
 cover only explicit prepared rows, restart and rejection. Numerical
@@ -123,7 +123,7 @@ The SDK accepts `Session(problem, workspace, backend="cpu", block_size=4)`.
 Each local PCG solve starts from zero correction, touches only incident rows
 and uses at most 64 iterations or the block width, whichever is smaller.
 Exterior values are read from the latest field, including hard anchors and
-nonlocal terms. Updates are sequential. The guard evaluates the difference
+nonlocal terms. One worker is the default. The guard evaluates the difference
 of squared errors from the rounded update in long double. A positive change
 rejects the update. Only a recomputed global residual can stop the solver.
 
@@ -134,7 +134,51 @@ Use the same method and partition on resume and verify. Previous WFPCG1
 sessions use the default method. Immutable generations require disk space
 proportional to the number of sweeps times the field size.
 
-The field, explicit sparse rows and incidence index fit in memory. Large
-shared rows can be scanned once per incident block. This path covers bounded
-prepared inputs. Streaming volume stores, coarse hierarchy and parallel
-colour scheduling remain separate work.
+## Guarded parallel execution
+
+`--workers N` allows 1 to 32 workers on a Schwarz solve. `schedule INPUT`
+returns exclusive batch ends in ascending block order. A shared non-fixed
+row closes the current batch before the next conflicting block. This includes
+long rows, pairs and centered groups. Multiple workers may read the same
+fixed anchor. Each batch joins before dependent reads. A worker failure
+leaves the last committed generation visible. No block publishes on its own.
+
+`--spill-rows` stores both global and restricted coefficients in anonymous
+temporary files on the host's default temporary filesystem. Each traversal
+reads a private window of 16 KiB or one oversized row. The canonical input
+hash is computed in streaming order once per invocation. Input text, offsets,
+incidence, diagonal and field vectors still require RAM. Host file cache and
+tmpfs usage count against system memory. A tmpfs benchmark cannot establish
+performance on physical disks. Scratch is rebuilt on restart. Either
+execution option can change without changing the objective or partition.
+
+## Publication and recovery
+
+`snapshot INPUT DIRECTORY` obtains a shared lock, verifies the committed state
+and includes `generation_sha256` with the field. An unconverged snapshot can
+still be read successfully. `resume-to INPUT DIRECTORY N` takes an absolute
+iteration target under the writer lock. A target preceding the current cursor
+is refused. An equal target performs no additional iterations. Convergence
+can stop a larger request early. This is an invocation budget, with no
+persistent reservation for a future process.
+
+`--events` writes SweepCommitted JSON lines to stderr for each newly
+published Schwarz sweep. Each includes the cursor and the problem and
+generation digests. Publication precedes delivery. On a failed event write,
+check the committed snapshot before retrying. Consumers must reconcile lost
+notifications with CURRENT. There is no durable event queue. SIGINT or SIGTERM
+during Schwarz execution requests a stop at a sweep boundary. The process
+returns 128 plus the signal number. Inspect a snapshot before resuming.
+Schwarz verification recomputes both stored vectors. PCG recurrence vectors
+can differ from freshly evaluated residuals and follow the original policy.
+
+## Independent proof fixture
+
+With an installed Core distribution, its dependencies and Lean 4.19.0 on PATH,
+run `python -I tools/native_certificate.py "$exe"`. The checker decodes the
+native checkpoint directly and binds the expected input, solver, cursor and
+four-node field to an independent exact integer specification. It checks a
+nonzero external anchor with one owner per node and requires perturbed fields
+to remain uncertified. This fixture tests the translation and exact minimum
+on that problem. General floating point, CUDA, arbitrary CT inputs and the full
+implementation remain outside the theorem.

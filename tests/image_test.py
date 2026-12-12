@@ -1,15 +1,71 @@
 """Host-side provenance tests for the candidate image build."""
 
 import hashlib
+import io
 import json
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools.build_image import ROOT, build, stage, stage_native, verify_payload
+from tools.build_image import ROOT, build, git, stage, stage_native, verify_payload
+from tools.packages import CLI_CUDA, check_cli_payload, prepare_cli
+
+
+class CliPayload(unittest.TestCase):
+    def check(
+        self,
+        *,
+        wheel_extra=None,
+        sdist_extra=None,
+        wheel_cuda=b"kernel",
+        sdist_cuda=b"kernel",
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / "cli.whl"
+            sdist = Path(tmp) / "cli.tar.gz"
+            with ZipFile(wheel, "w") as archive:
+                archive.writestr("winding_field/flattening/flatboi.py", b"")
+                if wheel_cuda is not None:
+                    archive.writestr(CLI_CUDA, wheel_cuda)
+                if wheel_extra:
+                    archive.writestr(wheel_extra, b"native")
+            with tarfile.open(sdist, "w:gz") as tar:
+                tar.addfile(tarfile.TarInfo("cli/provenance/flatboi.json"))
+                if sdist_cuda is not None:
+                    source = tarfile.TarInfo(f"cli/src/{CLI_CUDA}")
+                    source.size = len(sdist_cuda)
+                    tar.addfile(source, io.BytesIO(sdist_cuda))
+                if sdist_extra:
+                    tar.addfile(tarfile.TarInfo(f"cli/src/{sdist_extra}"))
+            with ZipFile(wheel) as archive, tarfile.open(sdist) as tar:
+                check_cli_payload(archive, tar, b"kernel")
+
+    def test_allows_python_and_historical_provenance(self):
+        self.check()
+
+    def test_blocks_native_runtime_in_each_distribution(self):
+        for kind in ("wheel", "sdist"):
+            for path in ("usr/bin/flatboi", "_native/vc3d/AppRun", "VC3D.AppImage"):
+                with (
+                    self.subTest(kind=kind, path=path),
+                    self.assertRaisesRegex(
+                        ValueError, f"forbidden CLI {kind} executable"
+                    ),
+                ):
+                    self.check(**{f"{kind}_extra": path})
+
+    def test_requires_original_cuda_source_in_each_distribution(self):
+        for kind in ("wheel", "sdist"):
+            for data in (None, b"changed"):
+                with (
+                    self.subTest(kind=kind, data=data),
+                    self.assertRaisesRegex(ValueError, f"CUDA SLIM source.*CLI {kind}"),
+                ):
+                    self.check(**{f"{kind}_cuda": data})
 
 
 class Image(unittest.TestCase):
@@ -22,18 +78,22 @@ class Image(unittest.TestCase):
         self.active = json.loads((ROOT / "provenance/import.json").read_text())[
             "active_trees"
         ]
+        self.sources = json.loads((ROOT / "provenance/active.lock.json").read_text())[
+            "sources"
+        ]
         for name, distribution in (
             ("core", "winding-field"),
             ("cli", "winding-field-cli"),
         ):
-            prefix = distribution.replace("-", "_") + "-2.1.0"
+            version = self.sources[name]["version"]
+            prefix = distribution.replace("-", "_") + "-" + version
             dest = self.root / name
             dest.mkdir()
             wheel = dest / (prefix + "-py3-none-any.whl")
             with ZipFile(wheel, "w") as output:
-                meta = f"Name: {distribution}\nVersion: 2.1.0\n"
+                meta = f"Name: {distribution}\nVersion: {version}\n"
                 if name == "cli":
-                    meta += "Requires-Dist: winding-field==2.1.0\n"
+                    meta += f"Requires-Dist: winding-field=={self.sources['core']['version']}\n"
                 output.writestr(prefix + ".dist-info/METADATA", meta)
                 output.writestr("payload.py", "x = 0")
             digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
@@ -66,6 +126,34 @@ class Image(unittest.TestCase):
             manifest["cli"]["files"]["payload.py"], hashlib.sha256(b"x = 0").hexdigest()
         )
         self.assertEqual(manifest["cli"]["source_tree"], self.active["cli"])
+
+    def test_stale_active_version(self):
+        self.sources["cli"]["version"] = "0.0.0"
+
+        def stale_lock(*args):
+            if args[0] == "show" and args[1].endswith(":provenance/active.lock.json"):
+                return json.dumps({"sources": self.sources}).encode()
+            return git(*args)
+
+        with (
+            patch("tools.build_image.git", side_effect=stale_lock),
+            self.assertRaisesRegex(ValueError, "cli version differs from active lock"),
+        ):
+            self.stage()
+
+    def test_cli_keeps_existing_notebook_rule(self):
+        source = ROOT / "components/cli"
+        for filename in ("pyproject.toml", "MANIFEST.in"):
+            (self.root / filename).write_bytes((source / filename).read_bytes())
+        prepare_cli(self.root)
+        self.assertEqual(
+            (self.root / "MANIFEST.in").read_bytes(),
+            (source / "MANIFEST.in").read_bytes(),
+        )
+        self.assertIn(
+            f"winding-field=={self.sources['core']['version']}",
+            (self.root / "pyproject.toml").read_text(),
+        )
 
     def test_modified_or_missing_scientific_sources(self):
         with self.assertRaisesRegex(ValueError, "wheel differs from tracked file"):

@@ -12,6 +12,15 @@ Build a winding field from scroll CT, then extract meshes and CT-textured surfac
 Defaults: Lasagna surface observations, Qual V2 fibres/splines and native surfaces
 flattened with resident FP64 CUDA SLIM on the native GPU route. Saved stages let you stop and continue later.
 
+The [GPU pilot notebook](notebooks/scroll_winding_surface_to_spiral.ipynb) uses native CUDA SLIM.
+It pins the CLI and core to v2.1.1. Choose `AFV_SOURCE` in Stage 1.
+
+- `public` selects the registered CT and downloads the full published AFV (4.95 GiB for PHerc0175A), even for a 4 mm pilot slab.
+- `custom` reads `CUSTOM_AFV_PATH` from Colab or Drive. For unregistered files, provide `CUSTOM_GEOMETRY_PATH` or confirm that the points use the selected CT's level-0 voxels.
+- `infer` traces and caches an AFV with Qual V2 on uint8 CT at isotropic 8.64–9.6 µm. The pilot covers a central 192 × 192 voxel area over the slab height. Set `INFERENCE_ROI_ZYX` to target a specific region. Small crops can lack the wraps needed for spiral calibration.
+
+For `custom` and `infer`, set `SCAN_OVERRIDE` to use another catalog scan for the scroll.
+
 Start with **1 → 2 → 4**: install, run the demo, then a small region. Use **3**
 for a full scroll only when its plan fits your resources; **5** resumes work,
 **6** exports surfaces, **7** reuses existing inputs, **8** summarizes options and
@@ -20,10 +29,12 @@ results, and **9** links to the detailed guides.
 <details>
 <summary><strong>1. Install</strong></summary>
 
-Install once with `wf`, then use `wf` in place of `winding-field` in every command
-of this README. **Docker is the default**: the image contains the complete CLI,
-Lasagna, native Flatboi (SLIM) and prebuilt accelerators, with no host Python or
-system packages to manage.
+For **Sprezzatura**, follow the [integrated image instructions](docs/DOCKER.md#monorepo-candidate).
+Use the CUDA image for native sheet and chart SLIM. On CPU, explicitly select
+projection/LSCM charts with `--flattening-method default` when creating a run.
+Historical checkpointed SLIM exports are outside this candidate.
+
+The installation steps below describe the standalone CLI checkout. **Docker is the default**. Use `wf` in place of `winding-field` in the examples.
 
 ### 1A. Install with `wf` (default)
 
@@ -55,11 +66,9 @@ Options and details: [CPU and CUDA containers](docs/DOCKER.md).
 <details>
 <summary><strong>1B. Manual host install</strong> (development)</summary>
 
-Installs the CLI directly on the host. Both variants use the same dependencies
-and automatic CPU/CUDA selection. Prebuilt accelerators are not included, and on
-Linux x86_64 the pinned Flatboi (SLIM) runtime is downloaded and hash-verified on
-first use (`--offline` disables that download; see
-[SLIM runtime](docs/FLATTENING.md#slim-runtime-flatboi)).
+Both host variants select CPU or CUDA for the available hardware. For native
+SLIM, see the [CUDA requirements](docs/FLATTENING.md#resident-cuda-slim-for-the-native-route).
+A CPU installation can flatten using LSCM.
 
 `wf native-install` runs the quick install below for its checkout. If you
 install manually instead, run the commands in this README with `winding-field` in
@@ -176,8 +185,9 @@ wf run --source "$CT" --voxel-um 8.64 \
   reduce observation preparation or tracing scratch. Check `plan` before running.
 - `--ct-mode stream` fetches CT chunks on demand; products still need disk/RAM.
 - `--device cuda:0` needs the CUDA image, which `wf` selects automatically on an
-  NVIDIA host (or `WF_VARIANT=cuda`, see 1A). Use `--device cpu` in both commands for CPU. `plan` does not create the run;
-  `run --output` must name a new directory.
+  NVIDIA host (or `WF_VARIANT=cuda`, see 1A). To render on CPU too, replace
+  `--device cuda:0` with `--device cpu --flattening-method default` in both commands.
+  `plan` leaves the run directory uncreated. `run --output` must name a new directory.
 - On a large host, add `--field-cpu-workers N --field-cpu-buffer-bytes B` to both
   commands (for example 64 workers and 8 GiB on a 70+ CPU host). Both default to 0,
   and then the first sweep samples every block's observations serially on the main
@@ -225,7 +235,7 @@ This example requests a 48³ region and a 17 µm field on CPU:
 CT='s3://vesuvius-challenge-open-data/PHerc0175A/volumes/20250521115057-8.640um-1.2m-116keV-masked.zarr'
 wf run --source "$CT" --voxel-um 8.64 \
   --roi 1488 1536 4032 4080 6048 6096 \
-  --field-spacing-um 17 --device cpu --ct-mode stream \
+  --field-spacing-um 17 --device cpu --flattening-method default --ct-mode stream \
   --until field --output /outputs/175a-roi
 ```
 
@@ -387,10 +397,9 @@ New native `run`/`plan` requests default to `--flattening-method slim` on Linux
 x86_64 (`default` elsewhere) with `--flattening-scope sheet`: each connected piece is
 one global LSCM + CUDA SLIM map. `--flattening-scope charts` uses projection/LSCM
 seeds and optimizes chart batches on the GPU. Install `.[cuda-slim]` on a
-CUDA 12 Linux x86_64 host. For a historical CPU reference, explicitly set
-`WINDING_SLIM_BACKEND=flatboi` and provision the pinned runtime. Select `--flattening-method default` for the historical
-local mapping or `original` for global LSCM. Explicit `slim` is native-only;
-atlas/direct-field TIFXYZ retain their previous defaults. Add `--level-workers N`
+CUDA 12 Linux x86_64 host. Choose `--flattening-method default` for CPU
+projection/LSCM charts or `original` with a flattening configuration for
+global LSCM. Explicit `slim` is native-only. Atlas and direct-field TIFXYZ retain their previous defaults. Add `--level-workers N`
 to compute N W levels in parallel processes (each needs its own memory; outputs
 equal a serial run). See [native flattening](docs/FLATTENING.md#native-run-flattening).
 
@@ -401,7 +410,7 @@ The installer already includes the TIFXYZ dependencies. No configuration files
 or repeated CT path/scale are needed. `--levels` takes raw field isovalues, as in
 the rest of the CLI, and they must lie inside the field: `wf render` lists the
 levels it extracted in the run's `surfaces/LEVELS.json` (for the section-4 region,
-about 0.15 and 1.15). This exports the second one:
+about 0.15 and 1.15). This exports the second one using CUDA SLIM, even when the field was computed on CPU:
 
 ```bash
 wf export-sheets --run /outputs/175a-roi --levels 1.15 \
@@ -430,10 +439,10 @@ outputs/exports/W-1.15/
     └── component-*/{overview.png,png/,tifxyz/{x,y,z}.tif}
 ```
 
-The earlier routes stay available as experimental lanes, selected explicitly:
-`--flattening-method original` (original global LSCM recipe, physical-micrometre
-XYZ, `original/level-0000/`), `--flattening-method patches`, and the
-`--flattening-solver`/`--scope` matrix below.
+For a CPU export from a saved run, add `--flattening-method original` to the
+command above and choose a fresh output directory. This uses global LSCM with
+physical-micrometre XYZ under `original/level-0000/`. For a mesh or field, use
+the explicit LSCM matrix options below.
 
 `level-0000` means the first requested level (here 1.15), not W=0.
 See [flattening setup and advanced reference](docs/FLATTENING.md) for details.
@@ -442,7 +451,7 @@ See [flattening setup and advanced reference](docs/FLATTENING.md) for details.
 
 | Task | Command / guide |
 | --- | --- |
-| Experimental: choose LSCM/SLIM and patches/whole sheet | `export-sheets --flattening-solver lscm-slim\|lscm\|slim --scope patches\|sheet` — [configuration](docs/FLATTENING.md#experimental-solver--scope-matrix) |
+| CPU LSCM on independent patches or a whole sheet | `export-sheets --flattening-solver lscm --scope patches\|sheet` — [configuration](docs/FLATTENING.md#experimental-solver--scope-matrix) |
 | Extract and join continuous W ranges | `extract-range`, `join-ranges` — [recipe](docs/RANGES.md) |
 | Measure the umbilicus and estimate handedness, sheet step, CT phase and H/V offset | `calibrate-spiral` — [SPIRAL.md](docs/SPIRAL.md#calibration-calibrate-spiral) |
 | Fit and score a slow drift correction from fibres, H/V offsets and verified patches | `correct-field`, then `--correction` — [SPIRAL.md](docs/SPIRAL.md#drift-correction-correct-field---correction) |
@@ -450,18 +459,13 @@ See [flattening setup and advanced reference](docs/FLATTENING.md) for details.
 | Flatten those turns or combined sheets | `export-sheets --mesh-bundle SPIRAL_DIR` — [SPIRAL.md](docs/SPIRAL.md#flattening-the-turns) |
 | Relative-winding crossings for villa's spiral fit | `export-spiral-crossings` — [format and use](docs/SPIRAL-CROSSINGS.md) |
 | Align neighbouring W levels on one UV grid | `export-uvw` — [reference map and settings](docs/UVW.md) |
-| Prepare, flatten and resume a constant-W sheet | `constant-sheet` — [stages](docs/CONSTANT-SHEET.md) |
 | Browse sheets and query pixel XYZ | `sheet-atlas build`, `sheet-atlas query` — [visual atlas](docs/SHEET-ATLAS.md) |
-| Continue PNG tiles from a saved patch map | `python -m winding_field.flattening.patch_continue` — [required inputs](docs/PATCHES.md#continue-verified-png-tiles) |
 
-Without these flags `export-sheets` takes the default sheet route. All four
-experimental solver/scope combinations preserve source IDs and support resumable CT/XYZ
-export. SLIM needs pinned Flatboi; LSCM does not. Do not mix these flags with
-historical `--flattening-method` recipes. UVW outputs are diagnostic: inspect
-coverage and deformation before using side cuts through the stack.
-`export-sheets` SLIM also requires a cgroup v2 memory/swap envelope; a regular
-unprivileged container without that host setup cannot run it. The native run
-renderer uses Flatboi without that envelope.
+The native CUDA sheet route uses neither matrix flag. For CPU matrix exports,
+specify `--flattening-solver lscm` with the chosen scope. Selecting just a scope
+can request a historical solver on Linux. Both LSCM scopes preserve source IDs
+and support resumable CT/XYZ export. Inspect UVW coverage and deformation before
+using side cuts through the stack.
 
 Inspect the result, not just the exit code. A completed workflow does not certify
 global convergence or physical sheet correctness. Native `PARTIAL` can mean that
@@ -611,7 +615,7 @@ Use `--lasagna-cos-downsample`, `--lasagna-grad-mag-downsample`,
 | `--stride` / `--field-spacing-um` | Observation sampling / independent solve-grid pitch; bounded preparation uses endpoint-aligned spacing |
 | `--lasagna-input FILE` / `--lasagna-geometry FILE` | Import local surface predictions / explicit base-grid calibration; combinable with `--bounded-preparation` when `--fibres` supplies the fibre set |
 | `--surface-output native\|atlas\|tifxyz` | Native default / legacy charts and gallery / experimental direct-field export |
-| `--flattening-method slim\|default` | Native resident FP64 CUDA SLIM (new-run default on Linux x86_64) / historical local mapping (default elsewhere) |
+| `--flattening-method slim\|default` | Native resident FP64 CUDA SLIM (new-run default on Linux x86_64) / CPU projection and LSCM charts (default elsewhere) |
 | `--flattening-method original --flattening-config FILE` | Global LSCM with explicit output frame; independent of field resolution |
 | (always) | Mesh-derived XYZ TIFFs with native or original renders; 2.0 removed `--export-tifxyz`/`--no-export-tifxyz` |
 | `--no-ct-texture` | Native only: flatten and write TIFXYZ without sampling CT for the texture |
@@ -707,7 +711,7 @@ Built on tools and open work from the **Vesuvius Challenge community**:
 - [vc_reader](https://github.com/LimeGS/villa/tree/84207424c3a988e6cafe6b50fe7d4d7e5f839929/vc_reader):
   native CT/Zarr access, caching and sampling.
 - [Flatboi / VC3D](https://github.com/ScrollPrize/villa/tree/main/volume-cartographer):
-  native SLIM flattening and the surrounding surface tools.
+  historical SLIM reference implementation and surface tools.
 - [Villa](https://github.com/ScrollPrize/villa): SD2 model code, AFV/Lasagna/TIFXYZ
   formats and shared community tooling.
 - [winding-field](https://github.com/LimeGS/winding-field): numerical field solver;

@@ -16,10 +16,10 @@ from email.parser import BytesParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = json.loads((ROOT / "provenance/sources.lock.json").read_text())["sources"]
-
-
+SOURCES = json.loads((ROOT / "provenance/active.lock.json").read_text())["sources"]
 ACTIVE = json.loads((ROOT / "provenance/import.json").read_text())["active_trees"]
+CLI_NOTEBOOK = "notebooks/scroll_winding_surface_to_spiral.ipynb"
+CLI_CUDA = "winding_field/flattening/slim_cuda.cu"
 
 
 def prepare_cli(project):
@@ -33,8 +33,39 @@ def prepare_cli(project):
     ):
         raise ValueError("unrecognized CLI dependency")
     path.write_text(text.replace(old, pin))
-    with (project / "MANIFEST.in").open("a") as f:
-        f.write("\ninclude notebooks/scroll_winding_surface_to_spiral.ipynb\n")
+    manifest = project / "MANIFEST.in"
+    for line in manifest.read_text().splitlines():
+        tokens = line.partition("#")[0].split()
+        if tokens[:1] == ["include"] and CLI_NOTEBOOK in tokens[1:]:
+            return
+    with manifest.open("a") as f:
+        f.write(f"\ninclude {CLI_NOTEBOOK}\n")
+
+
+def check_cli_payload(
+    wheel: zipfile.ZipFile, sdist: tarfile.TarFile, cuda: bytes
+) -> None:
+    """Keep historical provenance and Python adapters, but no native Flatboi runtime."""
+    source_path = f"{Path(sdist.name).name.removesuffix('.tar.gz')}/src/{CLI_CUDA}"
+    for kind, names, resource in (
+        ("wheel", wheel.namelist(), CLI_CUDA),
+        ("sdist", sdist.getnames(), source_path),
+    ):
+        for name in names:
+            filename = Path(name).name.casefold()
+            if filename.removesuffix(".exe") in {
+                "flatboi",
+                "apprun",
+                "appimage",
+            } or filename.endswith(".appimage"):
+                raise ValueError(f"forbidden CLI {kind} executable: {name}")
+        if names.count(resource) != 1:
+            raise ValueError(f"expected one CUDA SLIM source in CLI {kind}")
+    if not cuda or wheel.read(CLI_CUDA) != cuda:
+        raise ValueError("CUDA SLIM source mismatch in CLI wheel")
+    member = sdist.getmember(source_path)
+    if not member.isfile() or sdist.extractfile(member).read() != cuda:
+        raise ValueError("CUDA SLIM source mismatch in CLI sdist")
 
 
 def build(name, dest):
@@ -86,10 +117,10 @@ def build(name, dest):
                 ):
                     raise ValueError("CLI must resolve local core")
                 with tarfile.open(sdist) as tar:
-                    if not any(
-                        n.endswith("/notebooks/scroll_winding_surface_to_spiral.ipynb")
-                        for n in tar.getnames()
-                    ):
+                    check_cli_payload(
+                        z, tar, (ROOT / prefix / "src" / CLI_CUDA).read_bytes()
+                    )
+                    if not any(n.endswith("/" + CLI_NOTEBOOK) for n in tar.getnames()):
                         raise ValueError("missing CLI notebook")
                 if (
                     hashlib.sha256(z.read("winding_field/surface_render.py")).digest()

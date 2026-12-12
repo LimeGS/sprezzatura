@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, fields
 import hashlib
 import io
 import itertools
@@ -2275,7 +2276,39 @@ def prefetch_ct(volume, keys, workers):
 RENDER_TIME_LIMIT_S = 43200.0
 
 
-def render_ct(args, *, turn_stage=None, handoff=None):
+@dataclass(frozen=True, kw_only=True)
+class RenderCTRequest:
+    """One CT render, shared by the CLI, native exports and spawned turn workers."""
+
+    mesh: str
+    source: str
+    render_pitch_um: float
+    output: str
+    voxel_um: float | None = None
+    level: int = 0
+    local: str | None = None
+    cache: str | None = None
+    cache_gib: float | None = None
+    offline: bool = False
+    thickness_um: float = 70.0
+    composite: str = "max"
+    keep_layers: bool = False
+    chart_faces: int = 1024
+    flattening_method: str = "slim"
+    flattening_scope: str | None = None
+    surface_time_limit: float = RENDER_TIME_LIMIT_S
+    extra_surface_seconds: float = 0.0
+    flatten_workers: int = 1
+    main_sheet_only: bool = False
+    coverage_target: float = 1.0
+    no_ct_texture: bool = False
+    whole_png: bool = False
+    decimate: int = 1
+    decimate_min_faces: int = 50000
+    prefetch_workers: int = 16
+
+
+def render_ct(args: RenderCTRequest | argparse.Namespace, *, turn_stage=None, handoff=None):
     import shutil
 
     from .native_pipeline import render_mesh
@@ -2725,7 +2758,7 @@ def _parser():
     p.add_argument("--mesh", required=True, help="single-level mesh bundle directory")
     p.add_argument("--source", required=True)
     p.add_argument("--voxel-um", type=float)
-    p.add_argument("--level", type=int, default=0)
+    p.add_argument("--level", type=int, default=RenderCTRequest.level)
     p.add_argument("--local")
     p.add_argument("--cache")
     p.add_argument("--cache-gib", type=float)
@@ -2734,14 +2767,14 @@ def _parser():
     p.add_argument(
         "--thickness-um",
         type=float,
-        default=70.0,
+        default=RenderCTRequest.thickness_um,
         help="render a slab this thick around the surface, one layer per render pitch along "
         "the normal (default 70: 9 layers at 8.64 um, about half the sheet spacing); "
         "0 renders the single surface layer",
     )
     p.add_argument(
         "--composite",
-        default="max",
+        default=RenderCTRequest.composite,
         choices=("max", "mean"),
         help="how the layers of the slab become the image (default: max)",
     )
@@ -2750,11 +2783,15 @@ def _parser():
         action="store_true",
         help="also store every layer per tile (ct_layers); large",
     )
-    p.add_argument("--chart-faces", type=int, default=1024)
-    p.add_argument("--flattening-method", default="slim", choices=("slim", "default"))
+    p.add_argument("--chart-faces", type=int, default=RenderCTRequest.chart_faces)
+    p.add_argument(
+        "--flattening-method",
+        default=RenderCTRequest.flattening_method,
+        choices=("slim", "default"),
+    )
     p.add_argument(
         "--flattening-scope",
-        default=None,
+        default=RenderCTRequest.flattening_scope,
         choices=("charts", "sheet"),
         help="sheet: one global LSCM+SLIM map per connected piece, no welded seams (default "
         "with --flattening-method slim); charts: weld ~1,000-face charts (default with "
@@ -2763,7 +2800,7 @@ def _parser():
     p.add_argument(
         "--surface-time-limit",
         type=float,
-        default=RENDER_TIME_LIMIT_S,
+        default=RenderCTRequest.surface_time_limit,
         help="cumulative active seconds for the level (default: 43200, 12 h). Part of the "
         "output identity: continue a paused output with the same value and "
         "--extra-surface-seconds",
@@ -2771,7 +2808,7 @@ def _parser():
     p.add_argument(
         "--extra-surface-seconds",
         type=float,
-        default=0.0,
+        default=RenderCTRequest.extra_surface_seconds,
         help="add this many seconds to the time limit of an output that paused at "
         "TIME_LIMIT and continue it; repeat the same command with this flag (each use "
         "adds, and is recorded in the output)",
@@ -2779,7 +2816,7 @@ def _parser():
     p.add_argument(
         "--flatten-workers",
         type=int,
-        default=1,
+        default=RenderCTRequest.flatten_workers,
         help="with --flattening-scope sheet: cut and seed pieces in N processes "
         "(same result as 1; use 1 when running many levels at once)",
     )
@@ -2790,7 +2827,7 @@ def _parser():
         "largest area; the other pieces (and the faces the main piece gives up) are left "
         "unflattened and counted in LEVEL.json (sheet_flatten.skipped). The mesh is unchanged",
     )
-    p.add_argument("--coverage-target", type=float, default=1.0)
+    p.add_argument("--coverage-target", type=float, default=RenderCTRequest.coverage_target)
     p.add_argument(
         "--no-ct-texture",
         action="store_true",
@@ -2804,19 +2841,19 @@ def _parser():
     p.add_argument(
         "--decimate",
         type=int,
-        default=1,
+        default=RenderCTRequest.decimate,
         help="collapse the mesh to 1/N of its faces before flattening (9 is ~1 um on 175A)",
     )
     p.add_argument(
         "--decimate-min-faces",
         type=int,
-        default=50000,
+        default=RenderCTRequest.decimate_min_faces,
         help="render meshes with fewer faces without decimation",
     )
     p.add_argument(
         "--prefetch-workers",
         type=int,
-        default=16,
+        default=RenderCTRequest.prefetch_workers,
         help="parallel CT downloads before an offline render (0: render online as before)",
     )
     p.add_argument("--output", required=True)
@@ -2864,7 +2901,10 @@ def main(argv=None):
         elif args.action == "site":
             result = site(args)
         else:
-            result = render_ct(args)
+            request = RenderCTRequest(
+                **{f.name: getattr(args, f.name) for f in fields(RenderCTRequest)}
+            )
+            result = render_ct(request)
     except (ValueError, OSError) as error:
         print("scroll: " + str(error), file=sys.stderr)
         return 2

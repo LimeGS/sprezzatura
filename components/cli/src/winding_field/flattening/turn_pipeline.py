@@ -45,23 +45,22 @@ def _prepare_turn(batch, name):
     return record, dict(event, **timings)
 
 
-def _render_turn(argv, stage, handoff, piece, fill):
-    from ..scroll import _parser, render_ct
+def _render_turn(request, stage, handoff, piece, fill):
+    from ..scroll import render_ct
     from .native_export import _fill_holes
 
-    args = _parser().parse_args(argv)
     options = dict(turn_stage=stage, handoff=handoff) if stage else {}
-    result = render_ct(args, **options)
+    result = render_ct(request, **options)
     if result.get("status") == "UV_READY":
         return result
     keys = ("turn", "level_s", "grid_rows", "grid_faces", "faces", "decimation")
     entry = dict(result, piece={k: piece[k] for k in keys})
     if fill and result.get("status") != "PAUSED":
-        entry["holes_filled"] = _fill_holes(Path(args.output), result, fill)
+        entry["holes_filled"] = _fill_holes(Path(request.output), result, fill)
     return entry
 
 
-def export_turns(batch, render_argv, fill, *, parallel, workers, locks, trace):
+def export_turns(batch, render_request, fill, *, parallel, workers, locks, trace):
     """Keep at most workers + 2 turns in flight, including queued work and handoffs."""
     records, levels = {}, {}
     if not parallel:
@@ -73,7 +72,7 @@ def export_turns(batch, render_argv, fill, *, parallel, workers, locks, trace):
         for name, piece in records.items():
             if piece["bundle"]:
                 levels[name], trace[name]["flatten_and_render"] = _measure(
-                    _render_turn, render_argv(piece), None, None, piece, fill
+                    _render_turn, render_request(piece), None, None, piece, fill
                 )
         return pieces, levels, 1
 
@@ -99,7 +98,7 @@ def export_turns(batch, render_argv, fill, *, parallel, workers, locks, trace):
         calibrating = workers is None
         prep, uv, ct = pool(1 if calibrating else width), pool(1), pool(1)
         pending = {}
-        argv = {}
+        requests = {}
 
         def enqueue():
             name = next(jobs, None)
@@ -135,15 +134,21 @@ def export_turns(batch, render_argv, fill, *, parallel, workers, locks, trace):
                         for _ in range(width + 1):
                             enqueue()
                     if result["bundle"]:
-                        argv[name] = render_argv(result)
+                        requests[name] = render_request(result)
                         task = uv.submit(
-                            _measure, _render_turn, argv[name], "uv", None, result, fill
+                            _measure, _render_turn, requests[name], "uv", None, result, fill
                         )
                         pending[task] = (name, "uv")
                         continue
                 elif stage == "uv" and result.get("status") == "UV_READY":
                     task = ct.submit(
-                        _measure, _render_turn, argv.pop(name), "ct", result, records[name], fill
+                        _measure,
+                        _render_turn,
+                        requests.pop(name),
+                        "ct",
+                        result,
+                        records[name],
+                        fill,
                     )
                     pending[task] = (name, "ct")
                     continue

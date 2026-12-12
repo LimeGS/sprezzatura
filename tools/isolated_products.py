@@ -1,0 +1,201 @@
+"""Install and verify each local product wheel in its own empty environment."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+import tomllib
+import venv
+import zipfile
+from importlib import metadata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+IDENTITY = ROOT / "tools/installed_identity.py"
+
+
+def git(*args: str) -> str:
+    return subprocess.check_output(["git", "-C", ROOT, *args]).decode().strip()
+
+
+def inventory(name: str, prefix: str, config: dict) -> dict[str, Path]:
+    """Cover tracked package resources as well as the science module inventory."""
+    base = ROOT / prefix
+    if name != "studio":
+        files = runpy.run_path(str(IDENTITY))["payload"](ROOT, prefix)
+        if name == "core":
+            for item in git(
+                "ls-files", "-z", "--", prefix + "/lean-verification"
+            ).split("\0"):
+                if item.endswith(".md"):
+                    rel = Path(item).relative_to(Path(prefix) / "lean-verification")
+                    files[f"winding_field_verification/{rel}"] = ROOT / item
+        return files
+
+    files = {}
+    for package, directory in config["package-dir"].items():
+        folder = base / directory
+        for item in git("ls-files", "-z", "--", f"{prefix}/{directory}").split("\0"):
+            if item:
+                path = ROOT / item
+                files[f"{package}/{path.relative_to(folder)}"] = path
+    if not files:
+        raise ValueError("empty Studio package inventory")
+    return files
+
+
+def probe() -> None:
+    """Run via the new interpreter, without executing any product module."""
+    project, files = json.load(sys.stdin)
+    prefix = Path(sys.prefix)
+    if prefix != Path.cwd() / "env" or sys.prefix == sys.base_prefix:
+        raise ValueError("expected a fresh virtual environment")
+    (dist,) = metadata.distributions()
+    if dist.name != project["name"] or not Path(
+        dist.locate_file("")
+    ).resolve().is_relative_to(prefix):
+        raise ValueError("unexpected installed distribution")
+    scripts = {
+        ep.name: ep.value for ep in dist.entry_points if ep.group == "console_scripts"
+    }
+    if scripts != project.get("scripts", {}):
+        raise ValueError(f"{dist.name}: console script mismatch")
+    for script in scripts:
+        executable = prefix / "bin" / script
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise ValueError(f"missing launcher {script}")
+    check = runpy.run_path(str(IDENTITY))["check"]
+    result = check(project, {rel: Path(src) for rel, src in files.items()})
+    print(json.dumps({**result, "scripts": sorted(scripts)}))
+
+
+def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> dict:
+    prefix = source["prefix"]
+    if (
+        record["source_tree"] != tree
+        or git("rev-parse", "HEAD:" + prefix) != tree
+        or git("status", "--porcelain", "--", prefix)
+    ):
+        raise ValueError(f"{name}: unreviewed source tree")
+    (wheel,) = (folder / name).glob("*.whl")
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    if record["artifacts"][wheel.name] != {
+        "sha256": digest,
+        "bytes": wheel.stat().st_size,
+    }:
+        raise ValueError(f"{name}: wheel receipt mismatch")
+
+    base = ROOT / prefix
+    manifest = tomllib.loads((base / "pyproject.toml").read_text())
+    project, config = manifest["project"], manifest["tool"]["setuptools"]
+    if (
+        project["name"] != source["repository"].split("/")[-1]
+        or project["version"] != source["version"]
+    ):
+        raise ValueError(f"{name}: source metadata mismatch")
+    files = inventory(name, prefix, config)
+    data = {
+        f"{dest}/{Path(src).name}": base / src
+        for dest, paths in config.get("data-files", {}).items()
+        for src in paths
+    }
+    # Reject additional installable paths (including .pth) before starting Python.
+    stem = project["name"].replace("-", "_") + "-" + project["version"]
+    expected = set(files) | {f"{stem}.data/data/{rel}" for rel in data}
+    with zipfile.ZipFile(wheel) as archive:
+        paths = archive.namelist()
+        actual = {p for p in paths if not p.startswith(f"{stem}.dist-info/")}
+        if (
+            actual != expected
+            or len(set(paths)) != len(paths)
+            or any(".." in Path(p).parts for p in paths)
+        ):
+            raise ValueError(f"{name}: wheel inventory mismatch {actual ^ expected}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        if work.is_relative_to(ROOT):
+            raise ValueError("select a temporary directory outside the checkout")
+        target = work / "env"
+        venv.EnvBuilder(with_pip=False, symlinks=True).create(target)
+        python = target / "bin/python"
+        env = {"PATH": os.defpath, "HOME": tmp, "PIP_CONFIG_FILE": os.devnull}
+        if "LD_LIBRARY_PATH" in os.environ:
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "pip",
+                "--isolated",
+                "--python",
+                python,
+                "install",
+                "--disable-pip-version-check",
+                "--no-cache-dir",
+                "--no-index",
+                "--no-deps",
+                "--no-compile",
+                wheel,
+            ],
+            cwd=work,
+            env=env,
+            check=True,
+            stdout=sys.stderr,
+        )
+        for rel, src in data.items():
+            path = target / rel
+            if path.is_symlink() or path.read_bytes() != src.read_bytes():
+                raise ValueError(f"{name}: data mismatch for {rel}")
+        result = subprocess.run(
+            [
+                python,
+                "-I",
+                "-c",
+                "import runpy,sys; runpy.run_path(sys.argv[1])['probe']()",
+                Path(__file__).resolve(),
+            ],
+            cwd=work,
+            env=env,
+            check=True,
+            input=json.dumps([project, files], default=str),
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        return {
+            **json.loads(result.stdout),
+            "source_tree": tree,
+            "wheel_sha256": digest,
+            "data_files": len(data),
+        }
+
+
+def main(folder: Path) -> None:
+    packages = runpy.run_path(str(ROOT / "tools/packages.py"))
+    index = json.loads((folder / "packages.json").read_text())
+    checks = [
+        verify(
+            folder,
+            name,
+            packages["SOURCES"][name],
+            packages["ACTIVE"][name],
+            index[name],
+        )
+        for name in ("core", "cli", "studio")
+    ]
+    print(json.dumps({"status": "PASS", "components": checks}, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "packages", type=Path, help="complete output of make test-packages"
+    )
+    main(parser.parse_args().packages.resolve(strict=True))

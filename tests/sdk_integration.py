@@ -738,6 +738,9 @@ run.run_policy(4,policy_sha256="1"*64,decide=interrupted)
             session.resume(1)
 
     def test_pending_intent_before_native_commit(self):
+        import os
+        from contextlib import ExitStack
+
         session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
         seen = []
 
@@ -748,18 +751,25 @@ run.run_policy(4,policy_sha256="1"*64,decide=interrupted)
         def run():
             return session.run_policy(1, policy_sha256="a" * 64, decide=decide)
 
-        original = session._execute
+        original = subprocess.run
 
-        def interrupt(action, *args):
-            if action == "resume-to":
+        def interrupt(command, **kwargs):
+            if "resume-to" in command:
+                # Keep only the descriptors inherited by the orphan while
+                # unwinding the consumer before the native workspace lock.
+                for fd in kwargs.get("pass_fds", ()):
+                    orphan.callback(os.close, os.dup(fd))
                 raise InterruptedError
-            return original(action, *args)
+            return original(command, **kwargs)
 
-        with (
-            patch.object(session, "_execute", side_effect=interrupt),
-            self.assertRaises(InterruptedError),
-        ):
-            run()
+        with ExitStack() as orphan:
+            with (
+                patch("subprocess.run", interrupt),
+                self.assertRaises(InterruptedError),
+            ):
+                run()
+            with self.assertRaisesRegex(sp.EngineError, "consumer"):
+                run()
         self.assertEqual(seen, [0])
         self.assertEqual(session.snapshot().iterations, 0)
         self.assertEqual(run().snapshot.iterations, 1)

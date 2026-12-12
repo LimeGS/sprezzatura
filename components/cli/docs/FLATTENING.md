@@ -7,7 +7,7 @@ output directory:
 | --- | --- |
 | Flatten a mesh, field or saved run (default route) | `export-sheets --mesh-bundle ...` or `--run RUN --levels ...` below |
 | Flatten the turns of `extract-spiral` | `export-sheets --mesh-bundle SPIRAL_DIR` ([SPIRAL.md](SPIRAL.md#flattening-the-turns)) |
-| Experimental: LSCM or SLIM on patches or whole sheets | `export-sheets --flattening-solver ... --scope ...` below |
+| CPU LSCM on patches or whole sheets | `export-sheets --flattening-solver lscm --scope patches\|sheet` below |
 | Experimental: the original global LSCM recipe | [Original mapping](#new-ct-run-with-original-mapping) |
 | Continue a normal CT run | [Native output](#native-output); use the saved run configuration |
 | Align neighbouring W levels on one UV grid | [UVW](UVW.md) |
@@ -18,9 +18,9 @@ necessarily mean missing geometry; always inspect masks and coverage.
 
 ## Default route: the `render-ct` sheet route
 
-Every lane defaults to one flattening route, the one that flattened PHerc0175A
-W −66: `run`/`plan` native output, `scroll render-ct`, `export-sheets` (mesh
-bundle, field or saved run) and `prepared mesh --then-flatten`. Each connected
+On Linux x86_64 the default native route covers `run`/`plan`, `scroll render-ct`,
+`export-sheets` (mesh bundle, field or saved run) and `prepared mesh --then-flatten`.
+Each connected
 piece of a level is flattened as one map
 (`flattening/native_global.py::flatten_sheet`): handles set aside, holes kept,
 the ends of a wrap seamed, an LSCM seed (the unrolled map when LSCM folds or the
@@ -63,16 +63,13 @@ when switching backends. See [implementation, benchmarks and limitations](../too
 
 ## Experimental lanes
 
-The earlier routes stay available, selected explicitly; they are not the default
-and their outputs are diagnostic:
+Choose a mapping explicitly for the input type. Outputs remain diagnostic.
 
 | Lane | Select with | Notes |
 |---|---|---|
-| Solver × scope matrix | `--flattening-solver lscm-slim\|lscm\|slim` and/or `--scope patches\|sheet` | `cut_component` with its own seed; SLIM needs a cgroup v2 envelope |
+| CPU matrix | `--flattening-solver lscm` and `--scope patches\|sheet` | Independent patches or a whole connected component |
 | Original global LSCM | `--flattening-method original` (also with `--run`) | physical-micrometre XYZ by default |
-| Historical patches | `--flattening-method patches` | |
-| Native charts | `run`/`render-ct --flattening-scope charts` | welded ~1,000-face charts |
-| Constant-W sheet, sheet atlas | `constant-sheet`, `sheet-atlas` | own cut and seed |
+| Native charts | `--flattening-scope charts` with `run` or `scroll render-ct` | CUDA SLIM with welded charts of roughly 1,000 faces each |
 
 An output made by one lane resumes only with the same lane's flags; another lane on
 it is refused with an identity error, never mixed.
@@ -91,8 +88,8 @@ winding-field export-sheets --mesh-bundle runs/paris4-flags-W-60 \
 Replace CT path/level with the **actual calibrated dataset**, not the field's
 coarse Zarr. The pitch/memory above are an explicit example, not measured
 full-scroll settings or the user's production flattening recipe. Reuse your
-approved values. Matrix LSCM needs no Flatboi. Explicit matrix SLIM uses historical Flatboi (Linux
-x86_64; see [SLIM runtime](#slim-runtime-flatboi)) with Linux admission. Complete mappings, automatic values and file/flag
+approved values. Specify the solver as well as the scope to ensure CPU LSCM.
+Complete mappings, automatic values and file/flag
 precedence are in [CLI-FLAGS](CLI-FLAGS.md).
 
 ## Export from a saved run
@@ -152,33 +149,12 @@ Remote field exports can use the same `zarr-v2` field descriptor documented in
 still supplied with `--levels` in raw phi units. This adds remote **field** reads,
 not CT texturing or a different flattening algorithm.
 
-## SLIM runtime (Flatboi)
+## CPU flattening
 
-Set `WINDING_SLIM_BACKEND=flatboi` to reproduce a historical native export
-or to run the separate checkpointed matrix and patch solvers. An explicit
-historical launcher or recipe also selects those legacy solvers when the
-backend variable is unset. Historical CPU uses the hash-pinned VC3D
-AppImage in [native provenance](../provenance/flatboi.json) (recipe `historical`),
-which bundles its own libraries and loader. When no `app_run` is given it is
-resolved in this order:
-
-1. `WINDING_FLATBOI_APP_RUN` (an extracted `AppRun`);
-2. `/opt/vc3d/AppRun` (the container image);
-3. the user cache (`~/.cache/winding-field/flatboi`, or `WINDING_FLATBOI_CACHE`);
-4. a one-time verified download and extraction of the AppImage
-   (`python -m winding_field.flattening.flatboi --provision` does it ahead of time).
-
-Downloads are disabled with `--offline` runs or `WINDING_FLATBOI_OFFLINE=1`. The launcher
-and binary SHA256 are verified on every use. Flatboi is Linux x86_64 only: on other
-platforms SLIM is rejected before a run is created and native runs default to LSCM.
-The vendored `installed-2f89bfc9` binary lacks its runtime libraries, so that recipe
-requires an explicit `app_run` from an installation that provides them.
-
-For native chart and sheet exports, set `WINDING_FLATBOI_PREVIEW64` to the
-verified sidecar launcher to compute 64-pixel diagnostic heatmaps. This
-opt-in recipe uses the pinned historical solver and records a separate binary
-hash in the export identity. Start with a fresh output directory. See the
-[installation and measured CPU/GPU comparisons](../tools/flatboi-recovery/preview64.md).
+For `run`, `plan` and `scroll render-ct`, select `--flattening-method default`
+for local projection/LSCM charts. Omit `--flattening-scope sheet`, which requires
+SLIM. Choosing `--device cpu` for inference alone leaves the native flattening
+method unchanged. For a saved field, use the global LSCM export above.
 
 ## Native run flattening
 
@@ -219,16 +195,12 @@ the energy, and overlapping seeds would make the solve ~30× slower.
 
 Seeds and optimized UVs must pass the unchanged finite, positive-area,
 non-overlap and edge-stretch gates (0.25–4). A chart whose SLIM result fails is
-split and re-solved; one that cannot be split further is recorded as failed. A native
-failure (for example PaStiX's negative diagonal) bisects the batch until the failing
-chart is isolated. There is no silent fallback to seed UVs. Exact source geometry/IDs
+split and re-solved. A chart that cannot be split further is recorded as failed.
+A recoverable numerical failure can split the batch to isolate the failing chart.
+There is no silent fallback to seed UVs. Exact source geometry/IDs
 and the existing seam welding, cuts, recovery and rendering remain unchanged (the
 bounded weld recovery step still uses libigl). This is local optimization, not a
 whole-sheet or globally injective SLIM map.
-
-Measured on 120 curved 1,024-face charts: Flatboi reached the same symmetric-Dirichlet
-energy as 10 libigl SLIM iterations (mean 4.00057, no flips) in 9.7 s versus 3.1 s, i.e.
-about 80 µs per face including process startup.
 
 `--flattening-method default` keeps projection/LSCM charts;
 `--flattening-method original --flattening-config FILE` retains global LSCM.
@@ -236,45 +208,22 @@ Explicit `slim` is rejected for `--surface-output atlas|tifxyz`; omitting the
 method on those branches keeps their historical behavior. Mesh-derived TIFFs are
 always added to native renders.
 
-The CLI saves the resolved method in `RUN.json`; native identities bind the
-solver (`cuda-slim` or historical `flatboi-slim`), recipe, runtime identity, iteration bound, tolerance
+The CLI saves the resolved method in `RUN.json`. For native CUDA SLIM, the
+identity includes the solver, recipe, runtime, iteration bound, tolerance
 and batch size. Implementation/runtime changes require the original package or a new
 output. Completed charts are verified/reused; interruption within a SLIM group restarts
 only that uncommitted group on continuation.
 
-**Host-side exact acceleration (comparison to `eea0cbb`).** Seed OBJ formatting,
-verified UV readback and integer mesh-topology checks use bounded batches or
-reuse sorted edges. The numerical solver, seed selection, threads and checkpoint
-batches retain their existing settings. On a 130,050-triangle grid on macOS arm64,
-four interleaved runs per version gave median seed writes of 273→96 ms, indexed
-seed readback 471→166 ms, and component cutting/topology 849→285 ms. Run
-`PYTHONPATH=src python benchmarks/flatboi_prep.py` in a clone containing the
-baseline to compare stage times and exact products. On a separate real 1,007-face
-175A chart, Linux x86_64 Flatboi (pinned historical binary, one numerical thread)
-converged in four steps with identical UV bytes and final energy `8.0004073106`
-before and after; the small solve itself took about 3.9 s on both under emulation.
-
 ## Experimental solver × scope matrix
 
-`export-sheets` selects `--flattening-solver lscm-slim|lscm|slim` and
-`--scope patches|sheet`. Without a selection (and without `--run` or a historical
-`--flattening-method`), it uses **`lscm-slim` on whole sheets** on Linux x86_64 and
-`lscm` elsewhere; an omitted `--scope` is `sheet`. Every combination uses the same
-source-preserving preparation and tiled CT exporter:
+For CPU exports from a mesh or field, specify both flags. On Linux x86_64 a
+scope alone can select a historical solver. Omit both flags for the default
+native CUDA sheet route.
 
 | Selection | Domain | Algorithm |
 | --- | --- | --- |
-| `--flattening-solver lscm-slim --scope sheet` (matrix default when only one of the two flags is given) | Whole connected component | Global libigl LSCM seed → native Flatboi/SLIM |
-| `--flattening-solver lscm-slim --scope patches` | Deterministic independent patches | LSCM seed per patch → native Flatboi/SLIM |
 | `--flattening-solver lscm --scope patches` | Deterministic independent patches | libigl LSCM |
 | `--flattening-solver lscm --scope sheet` | Whole connected component | libigl LSCM |
-| `--flattening-solver slim --scope patches` | The same patches and cuts | Positive mean-value initialization → native Flatboi/SLIM |
-| `--flattening-solver slim --scope sheet` | Whole connected component | Positive mean-value initialization → native Flatboi/SLIM |
-
-`lscm-slim` falls back to the mean-value seed for a domain whose LSCM map folds (Flatboi
-needs a valid seed) and records `lscm_rejected` in that domain's `INITIAL.json`. On a
-38k-face rolled sheet the LSCM seed converged in 8 Flatboi steps (p95 area distortion
-0.026) where the mean-value seed did not converge in 200 (0.041) and took 6x longer.
 
 Minimal `matrix.json` for LSCM:
 
@@ -290,20 +239,13 @@ Minimal `matrix.json` for LSCM:
 }
 ```
 
-For SLIM, `app_run` is optional: the pinned `historical` AppImage is resolved as in
-[SLIM runtime](#slim-runtime-flatboi). To use the `installed-2f89bfc9` binary instead,
-set `"native_recipe": "installed-2f89bfc9"` and an `app_run` whose installation
-provides its libraries. Both launcher and binary hashes must match the selected recipe. Its settings remain cap200, batches10, two threads, symmetric
-Dirichlet and tolerance1e−6. SLIM runs require a cgroup v2 envelope:
-
 ```sh
-systemd-run --user --wait --pipe -p MemoryMax=21G -p MemorySwapMax=64G \
-  winding-field export-sheets --mesh-bundle /data/meshes \
-  --flattening-solver slim --scope sheet --flattening-config matrix.json \
-  --source /data/scan.zarr --voxel-um 9.6 --output exports/slim-sheet
+winding-field export-sheets --mesh-bundle /data/meshes \
+  --flattening-solver lscm --scope sheet --flattening-config matrix.json \
+  --source /data/scan.zarr --voxel-um 9.6 --output exports/lscm-sheet
 ```
 
-Change the two selection flags and output directory to choose another cell.
+Use `--scope patches` and a fresh output directory for independent patches.
 `--field-config field.json --levels -59 -60 -61` may replace `--mesh-bundle`;
 it uses the existing supported field formats and preserves unsupported holes.
 Validated RANGE wrappers are also accepted; their stored slot is not a constant
@@ -317,7 +259,7 @@ W label. Separate stored mesh levels are always exported independently.
 - Sheet scope uses each complete connected component. It never switches to
   patches to evade a memory/topology limit. Disconnected components are retained
   and placed separately.
-- Both solvers use the same existing-edge disk cuts. With sheet scope, optional
+- Both scopes use existing-edge disk cuts. With sheet scope, optional
   `centerline` (an XYZ array with increasing Z) selects the current +X reference
   seam. Optional `reference_z` records the anchor for every component crossing
   that height. These coordinates use the declared **output frame's voxel units**.
@@ -329,12 +271,12 @@ W label. Separate stored mesh levels are always exported independently.
   recorded; patch mode does not reproduce whole-sheet optimization.
 - Solver failures abort publication. Inverted/distorted/overlapping regions are
   reported with diagnostic and scientific masks; no physical acceptance is
-  claimed. Neither algorithm silently substitutes for the other.
+  claimed.
 
 ### Outputs and resume
 
 ```text
-exports/slim-sheet/
+exports/lscm-sheet/
 ├── EXPORT.json, CT-IDENTITY.json, MATRIX.json
 ├── ct/ct-chunks.sqlite
 └── level-0000/
@@ -350,22 +292,13 @@ validated XYZ TIFF products are always added to nonempty tiles.
 
 Repeat the identical command with `--resume`. Solver, scope, source geometry,
 configuration, runtime, code and CT identity are bound. Completed levels are
-hash-verified and reused; interrupted mapping retains completed domains and
-native UV checkpoints. Interrupted rendering retains its previous directory
+hash-verified and reused. Interrupted rendering retains its previous directory
 as `render-interrupted-*` and restarts that level's raster. CT ledger entries,
-including previously missing chunks, are checked before reuse; committed levels
-carry a bound CT ledger snapshot. Native continuation is a UV warm start, not
-bit-identical uninterrupted SLIM state.
+including previously missing chunks, are checked before reuse. Committed levels
+carry a bound CT ledger snapshot.
 
-Use SIGTERM or an output-root `STOP` file to stop extraction, native solving or
-rendering. The native runner checks the outer command's resource/stop guard as
-well as its own checkpoint bounds. It also honors
-`level-*/flattening/domain-*/native/STOP`. Remove stop markers before resuming.
-As with existing checkpoint code identities, a checkpoint from an older runner
-must use its frozen runtime or the explicit `constant-sheet import-native`
-migration with the original runner SHA; it is never relabeled as a new run.
-Changing `native_recipe` requires a new output; import-native also retains the
-original binary identity and cannot migrate checkpoints between these releases.
+Use SIGTERM or an output-root `STOP` file to stop the export. Remove stop
+markers before resuming.
 
 Sampling stays isotropic at `pitch_um` (default19.2), window0–255, with bounded
 native CT caching. Common rendering settings are `tile_size`, `raster_workers`,
@@ -377,13 +310,12 @@ sheets or bypass their current admission limits.
 
 ### Historical compatibility
 
-`--flattening-method original`, `--flattening-method patches` and the staged
-[`constant-sheet`](CONSTANT-SHEET.md) commands remain available with their
-existing recipes. Do not mix `--flattening-method` with the new pair. In
-particular, historical patches perform registration/welding, whereas the
-explicit matrix keeps independent domains; `original` retains its historical
-domain selection and canvas. The new matrix is not a bit-identical alias for
-either historical exporter.
+The Sprezzatura candidate excludes historical CPU SLIM, checkpointed matrix
+SLIM, welded patch exports and constant-sheet checkpoint replay. The CLI still
+recognizes legacy settings for compatibility. Those checkpoints cannot be
+converted by changing the solver flag. Start a new CUDA or LSCM export from
+the original geometry. The LSCM matrix keeps independent patch domains, while
+the original global mapping uses its own domain selection and canvas.
 
 ## Configuration files
 
@@ -593,14 +525,14 @@ were removed in 2.0.0; import and run the modules below as `winding_field.flatte
 |---|---|---|
 | `selection` | — | Valid `--flattening-method`, `--flattening-solver`, `--scope` and export method names |
 | `lscm` | — | Shared libigl LSCM primitive; every LSCM solve goes through it |
-| `flatboi`, `flatboi_checkpoint` | `flatboi_checkpoint` | Flatboi SLIM runtime, batched solves, historical checkpointed batches and the shared native chart/sheet batch dispatcher |
+| `flatboi`, `flatboi_checkpoint` | `flatboi_checkpoint` | Shared native chart/sheet dispatcher and historical checkpoint compatibility |
 | `native_charts` | `native_geometry` | Native-run local charts, seam welding, assembly |
 | `native_sheet` | `native_global` | Cut-to-disk, mean-value and ARAP whole-sheet maps |
 | `handles` | — | Short loop per handle of a sheet piece; faces set aside around each tunnel |
 | `native_global` | — | Default sheet route (`flatten_sheet`) for every lane |
-| `native_export` | — | `export-sheets` default: each level through `scroll render-ct` |
+| `native_export` | — | `export-sheets` passes the same `scroll.RenderCTRequest` as `scroll render-ct` to the renderer for each level, range piece or spiral turn. The UV and CT workers share that request. |
 | `matrix`, `matrix_pipeline` | `flattening_matrix`, `matrix_pipeline` | Experimental `export-sheets` solver × scope matrix |
-| `patches`, `patch_mapping`, `patch_continue`, `patch_visuals` | `patch_pipeline`, … | Historical Flatboi patches |
+| `patches`, `patch_mapping`, `patch_continue`, `patch_visuals` | `patch_pipeline`, … | Historical welded patches and patch map readers |
 | `original`, `original_pipeline`, `original_tifxyz` | `original_recipe`, … | Original global LSCM recipe |
 | `sheet_prepare`, `sheet_finish`, `sheet_atlas*`, `constant_sheet`, `run_sheet_export` | same | Whole-sheet preparation, publication, atlases |
 | `legacy_charts` | `flatten` | Legacy linked-chart LSCM for `--surface-output atlas` |

@@ -1,21 +1,56 @@
-# Sprezzatura integration · 20261211-main-01
+# Sprezzatura integration · 20261212-main-01
 
-**Private checkpoint, unqualified.** P00 is complete. P01 is the first open
-gate. P02 through P12 contain partial implementations or evidence. Reproduce
-the earlier evidence at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
-`migration/p05-recovery`. The status commit updates documentation and the evidence index.
-The GitHub migration was merged into main at `b2f3ba6`. The import verifier
-uses P02 tree `50ca429732102c584b550c1e09cd81e566042e1b` in both histories.
-The local evidence below predates the Apple parser and energy fixes and the
-CLI transfer test update. The CPU transfer uses explicit CPU charts. The CUDA
-qualification runs the same transfer with the native SLIM default. A full
-checkout suffices for the source audit. See [rollback](rollback.md) to
-select the corresponding commit in either history.
+**Private candidate. P00 is closed. P01 is the first open qualification gate.**
+The historical P02 import is reconciled. Current installs, the CPU demo
+and scientific equivalence still require results from the new candidate.
+The checks below identify the revision they cover.
+
+## Source cut and phase decisions
+
+The [active source lock](../../provenance/active.lock.json) records the three
+main branches and the Core pin used by CLI 2.1.1. Studio and its original
+compatibility pins are unchanged, so B1 equals B. The
+[historical lock](../../provenance/sources.lock.json) remains byte-for-byte
+unchanged. CLI history diverged after the first cut. Comparing the full Git
+trees recorded three additions, thirteen modifications and zero deletions
+across 1,120 original and 1,123 current paths. The two Core pins list the
+same 14 module digests. Their distribution versions differ.
+
+Run `python tools/sources.py` in a full checkout. It matches the four
+upstream tree IDs using the historical snapshot and the new delta.
+Seven original blobs are represented by hash only in the upstream audit.
+They cover two author maps, three documentation files, the upstream
+notebook and its test. This keeps the upstream launcher out of the
+reference export. The candidate includes its own CUDA notebook and test.
+The A1 CPU export contains 522 CLI and 201 Core files. The original
+launcher and binary stay in the frozen snapshot only. The candidate CLI
+and the two CPU reference exports exclude them. The import manifest
+separately pins every adapted product tree.
+
+| Scope | Decision and evidence |
+|---|---|
+| P00 | Inventory complete for this cut. Core has 203 files, CLI 529 and Studio 391 before local adaptations. |
+| P01 | PR 10 closed the installed CPU replay of 235 failures plus seven controls. The new [comparison](golden-cpu.md) requires all nine product digests across A, A1 and the candidate. Full original profiles, measurements and real inputs remain open. |
+| P02 | Historical mechanical import complete for 20261211-main-01. The inventory, distributions and CPU demo are recorded below. The 2.1.1 delta is reconciled. Require the new [isolated installs](isolated-products.md) and installed CPU demo before accepting the current products. |
+| P04 | Native CT workers now use the same typed request as the CLI. Parser defaults were reviewed. Runtime and remaining profile checks are pending. |
+| P05 | The child process keeps the managed journal lock if the SDK exits during a sweep. The new regression awaits CI. Legacy recovery and concurrency coverage remain open. |
+| P10 | PR 10 verified the installed Lean artifacts and selected bridges. This evidence is scoped to those cases. Other operators and complete recovery still require correspondence checks. |
+
+Colab supports public, custom and inferred AFV inputs. Its standalone
+installation targets the pinned public 2.1.1 release. The notebook selects
+resident CUDA SLIM for sample and full exports. The CPU workflow handles
+input selection and spiral recovery. Real export and resume run in
+`cuda-cli` with a device. No GPU result is recorded for this cut.
+
+Read the new PR's pilot and installed-science receipts first. For rollback
+use a fresh checkout of `c800023f8262e87ac86f9856cd6460d276fe6d23` and
+rebuild its matching products. Use stopped data copies and the
+[recovery procedure](rollback.md).
 
 | Product | Active identity |
 |---|---|
-| Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
-| CLI 2.1.0 | Git tree `78e3482b8aef1648c35e1f2469111f70c0524592` |
+| Core 2.1.1 | Git tree `877cb04c9886201f130d9de055c42b8e8991fe24` |
+| CLI 2.1.1 | Git tree `bf82600c8087736dad43a1ef8af0fc7aa3d1be1b` |
 | Studio 2.0.0 | Git tree `b78cd93777ca811ca35b2620a496604a7e37470b` |
 | Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
@@ -27,9 +62,21 @@ the private delivery for the commands and exact scope of individual runs.
 
 ## SDK and native operators · 2026-12-12
 
-Branch `integration/native-operators` builds on PR 9 at `93d1787`.
-That earlier revision passed seven hosted jobs. Its evidence does not
-qualify the new branch. This work has received static review only.
+[PR 10](https://github.com/LimeGS/sprezzatura/pull/10) at `c800023` builds
+on PR 9 at `93d1787`. All seven jobs passed on the PR 10 merge ref
+`574dafb793293a0e5ec41d2641c01594f74d732a`.
+
+* [Migration checks](https://github.com/LimeGS/sprezzatura/actions/runs/48991691891)
+  passed the Linux pilot, macOS ARM64, CLI preflight and both Core CPU
+  jobs with 1,671 tests each on Python 3.11 and 3.12.
+* [Installed science](https://github.com/LimeGS/sprezzatura/actions/runs/48991691891/job/150687510891)
+  passed all 242 replay cases, five CT and five restart checks, the Studio
+  suite and 27 candidate API cases. An expected CPU refusal of a CUDA-only
+  export demonstrates the guard only.
+* [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/48991691905)
+  passed 153 cases, the 280-declaration audit and the wheel and sdist checks.
+
+These results apply to PR 10 before the 2.1.1 source update.
 
 * P04 adds [profile diagnostics](../diagnostics.md) and the installed
   [CT sampling module](../native-ct.md).
@@ -109,7 +156,12 @@ For rollback use a fresh checkout at `a760d01`, the matching previous SDK
 from `evidence/recovery/previous-sdk` and a stopped copy of the previous
 session. Do not assume downgrade support for a managed journal.
 
-## Qualification by phase
+## Historical qualification by phase · 20261211-main-01
+
+The sections below preserve earlier observations, including superseded
+failures. See the phase decisions above for the current disposition.
+Reproduce the prior local receipts at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d`
+on `migration/p05-recovery`.
 
 | Phase | Verified locally | Open work |
 |---|---|---|

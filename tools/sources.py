@@ -7,11 +7,13 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
+ACTIVE = json.loads((ROOT / "provenance/active.lock.json").read_text())
 IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
 MAP = ROOT / "docs/migration/files.csv"
 
@@ -185,6 +187,178 @@ def inventory(external=None):
     return table.getvalue(), counts
 
 
+def cpu_cli_tree(tree):
+    """Omit the archived launcher and executable before exporting either reference."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+
+        def index(*args):
+            return subprocess.check_output(
+                ["git", "-C", ROOT, *args], env=env, text=True
+            ).strip()
+
+        index("read-tree", tree)
+        files = index("ls-files", "-z", "--", "src/winding_field/_native/vc3d").split(
+            "\0"
+        )[:-1]
+        check(len(files) == 2, "unexpected archived executable inventory")
+        index("update-index", "--force-remove", "--", *files)
+        return index("write-tree")
+
+
+def current_trees():
+    """Audit full upstream IDs and export only the inputs for CPU comparison."""
+    current = ACTIVE["sources"]
+    frozen = LOCK["sources"]
+    for name in ("studio", "studio_cli", "studio_core"):
+        check(current[name] == frozen[name], f"unexpected B1 change {name}")
+    for name in ("core", "cli", "cli_core"):
+        for field in ("repository", "prefix"):
+            check(current[name][field] == frozen[name][field], f"source drift {name}")
+    snapshot = IMPORT["snapshot_tree"]
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+
+        def index(*args):
+            return subprocess.check_output(
+                ["git", "-C", ROOT, *args], env=env, text=True
+            ).strip()
+
+        delta = ACTIVE["delta"]
+        paths = [entry["path"] for entry in delta]
+        check(
+            len(set(paths)) == len(paths)
+            and all(
+                path.startswith(("components/cli/", "components/core/"))
+                and ".." not in Path(path).parts
+                for path in paths
+            ),
+            "invalid active source paths",
+        )
+        # The upstream docs and Colab launcher conflict with the resident
+        # CUDA policy. Keep only their original IDs and the author map IDs.
+        hash_only = set(ACTIVE["upstream_hash_only"])
+        check(
+            hash_only
+            == {
+                "components/cli/.mailmap",
+                "components/cli/README.md",
+                "components/cli/docs/DOCKER.md",
+                "components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb",
+                "components/cli/tests/test_colab_spiral.py",
+                "components/core/.mailmap",
+                "components/core/CHANGELOG.md",
+            }
+            and hash_only <= set(paths),
+            "unexpected reference exclusion",
+        )
+        index("read-tree", snapshot)
+        original = {
+            name: (mode, oid)
+            for name, mode, _, oid, _ in rows(
+                git(ROOT, "ls-tree", "-r", "-l", "-z", snapshot, "--", *paths)
+            )
+        }
+        for entry in delta:
+            expected = (entry["mode"], entry["before"]) if entry["before"] else None
+            check(
+                original.get(entry["path"]) == expected,
+                f"historical mismatch {entry['path']}",
+            )
+        # Build a complete, independently exportable science tree. Do not
+        # insert candidate notebooks, tests or documentation into A1.
+        index(
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--",
+            *sorted(set(paths) - hash_only),
+        )
+        # Reconstruct the upstream manifest from A's two release substitutions.
+        # The candidate manifest deliberately drops the archived executables.
+        manifest = "components/cli/pyproject.toml"
+        raw = git(ROOT, "show", snapshot + ":" + manifest)
+        for name, key in (("cli", "version"), ("cli_core", "commit")):
+            old = frozen[name][key].encode()
+            check(raw.count(old) == 1, "unexpected CLI manifest template")
+            raw = raw.replace(old, current[name][key].encode())
+        obj = (
+            subprocess.check_output(
+                ["git", "-C", ROOT, "hash-object", "-w", "--stdin"], input=raw
+            )
+            .decode()
+            .strip()
+        )
+        index("update-index", "--cacheinfo", "100644", obj, manifest)
+        index("update-index", "--force-remove", "--", *sorted(hash_only))
+        probe = {}
+        for name in ("cli", "core"):
+            prefix = current[name]["prefix"] + "/"
+            tree = index("write-tree", "--prefix=" + prefix)
+            count = current[name]["files"] - sum(
+                p.startswith(prefix) for p in hash_only
+            )
+            if name == "cli":
+                tree = cpu_cli_tree(tree)
+                count -= 2
+            inspect(ROOT, None, tree, count)
+            probe[name] = {"tree": tree, "files": count}
+            version = tomllib.loads(
+                git(ROOT, "show", tree + ":pyproject.toml").decode()
+            )["project"]["version"]
+            check(version == current[name]["version"], f"upstream version {name}")
+        pin = json.loads(
+            git(ROOT, "show", probe["cli"]["tree"] + ":provenance/core.json")
+        )
+        check(
+            pin["revision"] == current["cli_core"]["commit"]
+            and pin["version"] == current["cli_core"]["version"],
+            "A1 CLI core revision",
+        )
+
+        # Compute the exact upstream tree IDs including metadata. These
+        # temporary trees may refer to blobs omitted from the monorepo.
+        # Never write incomplete objects into the checkout's object database.
+        objects = Path(tmp) / "objects"
+        objects.mkdir()
+        store = index("rev-parse", "--path-format=absolute", "--git-path", "objects")
+        env.update(
+            GIT_OBJECT_DIRECTORY=str(objects), GIT_ALTERNATE_OBJECT_DIRECTORIES=store
+        )
+        for entry in delta:
+            path = entry["path"]
+            if path in hash_only:
+                index(
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    entry["mode"],
+                    entry["after"],
+                    path,
+                )
+            else:
+                check(
+                    index("ls-files", "-s", "--", path).split()[:2]
+                    == [entry["mode"], entry["after"]],
+                    f"upstream file drift {path}",
+                )
+        found = {}
+        for name in ("core", "cli", "studio", "cli_core"):
+            prefix = current[name]["prefix"]
+            if name == "cli_core":
+                index("update-index", "--force-remove", "components/core/.mailmap")
+                prefix = "components/core"
+            tree = index("write-tree", "--missing-ok", "--prefix=" + prefix + "/")
+            check(tree == current[name]["tree"], f"upstream tree drift {name}")
+            check(
+                len(index("ls-files", "-z", "--", prefix).split("\0")) - 1
+                == current[name]["files"],
+                f"upstream count {name}",
+            )
+            found[name] = tree
+        return {"upstream": found, "probe": probe}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -209,6 +383,7 @@ def main():
                 "status": "PASS",
                 "scope": "origins" if args.sources else "snapshot",
                 "files": counts,
+                "active_sources": None if args.sources else current_trees(),
                 "sha256": hashlib.sha256(content.encode()).hexdigest(),
             }
         )

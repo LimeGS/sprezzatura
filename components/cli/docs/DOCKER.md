@@ -1,13 +1,9 @@
 # CPU and CUDA containers
 
-Both images expose the complete installed `winding-field` CLI on **Linux x86-64**.
-CPU and CUDA select different PyTorch builds, not different workflow stages.
-The CLI uses Python 3.12.12; official Lasagna has its own Python 3.14.0 environment.
-
-Use this page if you want an isolated runtime with the native tools already
-installed. Start with CPU for an offline smoke test; choose CUDA for NVIDIA model
-inference. Build from the checkout, keep outputs outside the container, and start
-with a small ROI. ARM hosts are not qualified for these x86-64 images.
+The Linux x86-64 images use Python 3.12.12 for the CLI and a separate Python
+3.14.0 environment for Lasagna. Use the CUDA image for NVIDIA inference and
+resident FP64 SLIM. Use explicit LSCM options for CPU flattening. ARM hosts
+are outside the qualification scope for these images.
 
 ## Monorepo candidate
 
@@ -48,9 +44,9 @@ The default image has GPU support (CUDA); the CPU variant carries a `-cpu` suffi
 is meant for CI, quick checks and troubleshooting:
 
 ```sh
-docker pull ghcr.io/limegs/winding-field-cli:2.1.0        # stable, GPU: one release
+docker pull ghcr.io/limegs/winding-field-cli:2.1.1        # stable, GPU: one release
 docker pull ghcr.io/limegs/winding-field-cli:latest       # stable, GPU: the latest release
-docker pull ghcr.io/limegs/winding-field-cli:2.1.0-cpu    # stable, CPU variant
+docker pull ghcr.io/limegs/winding-field-cli:2.1.1-cpu    # stable, CPU variant
 docker pull ghcr.io/limegs/winding-field-cli:edge-cpu     # rolling: latest main (CPU only)
 ```
 
@@ -80,14 +76,14 @@ stay inside the container (`--rm` discards them):
 
 ```sh
 wf() { docker run --rm --init --gpus all --user "$(id -u):$(id -g)" -v "$PWD:/outputs" \
-  ghcr.io/limegs/winding-field-cli:2.1.0 "$@"; }
+  ghcr.io/limegs/winding-field-cli:2.1.1 "$@"; }
 wf doctor
 ```
 
 Without an NVIDIA GPU, use the `-cpu` tag and drop `--gpus all`. To keep caches and
 models between runs, or to set memory limits, use the `wf` function in
 [Persistent paths and resource limits](#persistent-paths-and-resource-limits) with
-`IMAGE=ghcr.io/limegs/winding-field-cli:2.1.0` (see [CUDA](#cuda) for its options).
+`IMAGE=ghcr.io/limegs/winding-field-cli:2.1.1` (see [CUDA](#cuda) for its options).
 
 ## Shared installation recipe
 
@@ -108,8 +104,8 @@ Intentional differences:
   environment adds resident FP64 SLIM with CuPy and cuDSS. The host installer
   checks the installed Torch CUDA version before adding this profile. The CPU
   and Lasagna environments keep their own dependency sets.
-- The production images include prebuilt TIFXYZ accelerators and disable
-  automatic provisioning of the historical Flatboi AppImage.
+- The production images include prebuilt TIFXYZ accelerators. The candidate
+  excludes historical SLIM executables and their checkpointed workflows.
 
 The integrated image uses the helper's `dependencies` phase. It installs the
 reviewed core and CLI wheels together after the dependency layer.
@@ -145,11 +141,6 @@ snapshot. The CUDA image uses the toolkit libraries pinned by PyTorch cu128.
 The original Colab benchmark used the separate CUDA 12.9 environment recorded
 in [the SLIM measurements](../tools/flatboi-recovery/slim-cuda.md).
 
-The CPU test derivative provisions the pinned historical runtime for reference
-tests. For an explicitly requested historical operation in a production
-container, mount the compatible extracted runtime read-only at `/opt/vc3d`.
-Use the binary/hash and libraries declared by that historical recipe.
-
 Models download separately through the CLI with the repository's pinned revision
 and SHA256 checks. Installed inventories, source provenance, dependency locks,
 wheel hash and runtime self-check output live in `/opt/runtime-provenance`.
@@ -180,8 +171,7 @@ wf --help
 
 `--memory-swap` is **RAM plus swap**, so 21g/85g permits at most 64 GiB of swap.
 Use lower limits on smaller machines (for example 6g/6g permits no swap).
-Native checkpointed SLIM requires cgroup v2 with finite RAM ≤21 GiB and swap
-≤64 GiB. Existing per-command memory, disk reserve and topology limits still
+Existing per-command memory, disk reserve and topology limits still
 apply; container limits do not make an oversized scroll feasible.
 
 | Container path | Purpose |
@@ -255,10 +245,10 @@ wf models --prediction qual-v2
 # ROI bounds are selected-level voxels, ZYX, upper bounds exclusive.
 wf plan --source /data/scan.zarr --voxel-um 8.64 --device cpu \
   --roi 1488 1536 4032 4080 6048 6096 --field-spacing-um 17 \
-  --cache /cache/roi --until field --output /outputs/roi
+  --flattening-method default --cache /cache/roi --until field --output /outputs/roi
 wf run --source /data/scan.zarr --voxel-um 8.64 --device cpu \
   --roi 1488 1536 4032 4080 6048 6096 --field-spacing-um 17 \
-  --cache /cache/roi --until field --output /outputs/roi
+  --flattening-method default --cache /cache/roi --until field --output /outputs/roi
 
 wf status /outputs/roi
 wf field /outputs/roi
@@ -278,28 +268,16 @@ does not remove that cost.
 | Custom Lasagna | Independently add `--lasagna-input /data/surface.lasagna.json` and, when needed, `--lasagna-geometry`; see [Lasagna imports](LASAGNA.md) |
 | Reused fields / prepared workflows | `prepared surfaces`, `export-sheets --field-config`, or `extract-range`; see [README](../README.md) |
 | Level/range extraction | Preserve the existing field config and supported holes; use the [mesh/range recipes](../README.md) |
-| LSCM or SLIM, patches or sheet | `export-sheets --flattening-solver lscm-slim\|lscm\|slim --scope patches\|sheet`; see [matrix settings](FLATTENING.md) |
-| Original mapping / historical patches | Existing `--flattening-method original\|patches` routes; do not combine with solver/scope selection |
-| Constant-W stages | Existing [constant-sheet](CONSTANT-SHEET.md) commands, with `--native-recipe historical` for flatten/import |
+| Native CUDA SLIM | `run --flattening-method slim` for sheets, add `--flattening-scope charts` for charts |
+| CPU projection/LSCM charts | `run --flattening-method default`, as in the ROI example |
+| CPU LSCM for mesh or field exports | `export-sheets --flattening-solver lscm --scope patches\|sheet` with [output-frame settings](FLATTENING.md#flag-first-external-mesh-export-experimental-matrix) |
+| CPU global LSCM from a saved run | `export-sheets --run RUN --levels W --flattening-method original --output OUT` |
 | Atlas, TIFXYZ, probes and verification | Existing commands are installed in both images; run `wf --help` |
 
-For an explicit historical matrix SLIM replay with that runtime mounted, include:
-
-```json
-{
-  "app_run": "/opt/vc3d/AppRun",
-  "native_recipe": "historical"
-}
-```
-
-These are additions to the required output-frame configuration, not a complete
-configuration file. Historical patch export already defaults to this recipe.
-Constant-sheet example:
-
-```sh
-wf constant-sheet flatten --prepared /outputs/prepared \
-  --app-run /opt/vc3d/AppRun --native-recipe historical --output /outputs/native
-```
+The CPU image can compute the field before a GPU export. Select the intended
+flattening method when creating the run. A saved native SLIM run still needs
+CUDA at flattening time. The historical matrix SLIM, welded patch and
+constant-sheet checkpoint workflows are outside the Sprezzatura candidate.
 
 CPU TIFXYZ acceleration is built at `/opt/accelerators/cpu/accelerator.json`.
 The CUDA image also includes `/opt/accelerators/cuda/accelerator.json`. Select
@@ -314,12 +292,9 @@ grace period. Let the process exit before replacing its container. Retain the
 complete output tree, input/model/cache mounts, image digest and path mapping.
 Use the existing command's resume option; `run` itself requires a new directory.
 See [matrix resume](FLATTENING.md#outputs-and-resume) for its stop-marker rules.
-The historical `--flattening-method patches` CLI rejects `--resume`; use its
-documented reuse configuration with a fresh output instead.
 
-Checkpoints bind source, settings, code and native binary identity. Selecting
-another Flatboi recipe or another image is not an implicit migration.
-`import-native` requires the original runner hash and the same native binary.
+Checkpoints bind the source, settings, code and runtime identity. Use a fresh
+output when switching solvers. Historical SLIM checkpoints cannot resume on CUDA.
 Reader-bound checkpoints from before the native-only cutover require their
 original v1.5.0 runtime; the new reader does not migrate them.
 
@@ -367,8 +342,8 @@ Two limitations matter when choosing an export:
   success does not establish support for arbitrary curved fields. Inspect the
   current export's result and use [its verification protocol](FORMATS.md#direct-tifxyz-experimental).
 - The bundled July `vc_tifxyz2obj` converter retained only 66,305 of 66,821 valid
-  fixture nodes in its external readback test. The historical test archive is used for Flatboi,
-  not as proof of a lossless TIFXYZ round trip. UVW's float64 TIFFs also face
+  fixture nodes in its external readback test. This limits TIFXYZ round-trip
+  fidelity. UVW's float64 TIFFs also face
   [downstream float32 conversion](UVW.md#products).
 
 The current container job mounts tests, examples, tools and the configuration/

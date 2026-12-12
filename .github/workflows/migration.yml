@@ -29,6 +29,8 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
+      - name: Verify Core, CLI and Studio in separate empty environments
+        run: python -I tools/isolated_products.py "$RUNNER_TEMP/distributions"
       - name: Check minimal SDK reproducibility, installation and both native build contexts
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"
@@ -197,3 +199,22 @@ jobs:
           .venv/bin/ruff format --check .
           .venv/bin/python -m pytest -q --tb=short
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
+      - name: Compare the nine CPU products with both frozen references
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        run: '"$SCIENCE_PYTHON" -I tools/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"'
+      - name: Check the installed CPU demonstration outside the checkout
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$SCIENCE_PYTHON" -I -m winding_field demo --device cpu --output demo
+          test -s demo/index.html
+          "$SCIENCE_PYTHON" -I -c 'import json, sys; sys.exit(json.load(open("demo/RUN.json"))["status"] != "COMPLETE")'
+      - name: Verify Colab inputs, AFV selection and spiral restart on CPU
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        working-directory: components/cli
+        # The real export is assigned to cuda-cli in tools/qualification.py.
+        run: >-
+          "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short
+          tests/test_winding_surface_cli.py::test_colab_notebook_structure_and_syntax
+          tests/test_colab_spiral.py
+          --deselect=tests/test_colab_spiral.py::test_colab_native_export_and_resume

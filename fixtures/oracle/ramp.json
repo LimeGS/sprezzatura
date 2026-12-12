@@ -1,0 +1,58 @@
+{
+  "anchors": [
+    [
+      0,
+      1.25
+    ]
+  ],
+  "exact_field": [
+    "5/4",
+    "7/4",
+    "9/4",
+    "-1/4",
+    "1/4",
+    "3/4",
+    "5",
+    "11/2",
+    "6",
+    "7/2",
+    "4",
+    "9/2"
+  ],
+  "field_atol": 1.480599565566326e-10,
+  "field_rtol": 0.0,
+  "gradient_xyz_turns_per_um": [
+    0.25,
+    -0.5,
+    0.75
+  ],
+  "mask": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  "pairs": [],
+  "prepared_sha256": "562ccd0d60ca3e1e5f3403243d0d72e98b350c6db38875ecd94089847e57d712",
+  "schema": "oracle/1",
+  "shape_zyx": [
+    2,
+    2,
+    3
+  ],
+  "solver_rtol": 1e-12,
+  "spacing_xyz_um": [
+    2,
+    3,
+    5
+  ],
+  "units": "turns"
+}

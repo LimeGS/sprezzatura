@@ -775,6 +775,57 @@ run.run_policy(4,policy_sha256="1"*64,decide=interrupted)
         self.assertEqual(run().snapshot.iterations, 1)
         self.assertEqual(seen, [0, 1])
 
+    def test_cancel_revokes_unpublished_advance_after_interruption(self):
+        def exercise(foreign):
+            session = sp.Session(
+                self.problem,
+                self.root / f"pause-{foreign}",
+                backend="cpu",
+                block_size=4,
+            )
+            seen = []
+
+            def run(pause=False):
+                return session.run_policy(
+                    1,
+                    policy_sha256="a" * 64,
+                    decide=lambda event: (
+                        seen.append(event.snapshot.iterations) or False
+                    ),
+                    cancelled=lambda: pause,
+                )
+
+            execute = session._execute
+
+            def interrupt(action, *args, **kwargs):
+                if action == "resume-to":
+                    raise InterruptedError
+                return execute(action, *args, **kwargs)
+
+            with (
+                patch.object(session, "_execute", interrupt),
+                self.assertRaises(InterruptedError),
+            ):
+                run()
+            paused = run(pause=True)
+            self.assertEqual(paused.reason, "cancelled")
+            self.assertEqual(paused.snapshot.iterations, 0)
+            self.assertEqual(run(pause=True), paused)
+            self.assertEqual(seen, [0])
+            if foreign:
+                # Simulate a standalone writer ignoring the managed journal.
+                execute("resume-to", "1")
+                with self.assertRaisesRegex(sp.EngineError, "disagrees"):
+                    run()
+                self.assertEqual(seen, [0])
+            else:
+                self.assertEqual(run().snapshot.iterations, 1)
+                self.assertEqual(seen, [0, 1])
+
+        for foreign in (False, True):
+            with self.subTest(foreign=foreign):
+                exercise(foreign)
+
     def test_policy_rejects_competing_consumer_and_rewind(self):
         session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
 

@@ -43,7 +43,11 @@ lock. If Python exits first, another consumer must retry after that writer
 exits, even if the writer has yet to lock the workspace.
 Only one new generation may be outstanding. If interrupted after
 publication, the next call reconciles the verified snapshot before allowing
-another advance. A durable decision is reused. A callback that failed or
+another advance. If an interrupted advance never published and the caller
+requests cancellation, the journal revokes that intent before reporting
+`cancelled`. The next managed sweep needs a fresh intent. A generation
+published by a standalone writer during this pause fails reconciliation.
+A durable decision is reused. A callback that failed or
 was interrupted **before** its decision committed may execute again.
 Do not perform external side effects in callbacks.
 

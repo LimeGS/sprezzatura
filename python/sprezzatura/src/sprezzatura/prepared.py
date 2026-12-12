@@ -16,6 +16,7 @@ import re
 import tempfile
 from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass
+from io import StringIO
 from itertools import combinations, product
 from pathlib import Path
 
@@ -62,6 +63,9 @@ def _confirm_inputs(path, config):
         raise ValueError("recipe or prepared input changed during solve")
 
 
+_MAX_STENCIL_TERMS = 65536
+
+
 def _stencils(rows, max_rows, *, spill=False):
     """Eliminate weighted means by pair differences, never by clipping a group."""
     if rows is None:
@@ -93,18 +97,51 @@ def _stencils(rows, max_rows, *, spill=False):
         for k, c in zip(matrix.indices[start:end], matrix.data[start:end], strict=True):
             yield int(k), float(c)
 
+    def contrast(i, j):
+        if not spill or not matrix.has_canonical_format:
+            coeff = dict(terms(i))
+            for k, c in terms(j):
+                coeff[k] = coeff.get(k, 0.0) - c
+            yield from coeff.items()
+            return
+
+        # WFROWS1 retains left-row order followed by right-only columns.
+        # Two forward scans avoid a dictionary as large as the union even
+        # when almost all shared columns cancel.
+        for source, other, right_only in ((i, j, False), (j, i, True)):
+            opposite = terms(other)
+            entry = next(opposite, None)
+            for k, c in terms(source):
+                while entry is not None and entry[0] < k:
+                    entry = next(opposite, None)
+                if entry is not None and entry[0] == k:
+                    if not right_only:
+                        yield k, c - entry[1]
+                else:
+                    yield k, -c if right_only else c
+
     def encode(weight, target, coefficients):
-        live = [(k, _scalar(c)) for k, c in coefficients if c]
-        if not live:
+        entries = StringIO()
+        width = 0
+        for k, c in coefficients:
+            if not c:
+                continue
+            if width >= _MAX_STENCIL_TERMS:
+                raise ValueError("unsupported constraint width or weight")
+            entries.write(f" {k} {_scalar(c):.17g}")
+            width += 1
+        if not width:
             if target:
                 raise ValueError(
                     "constant nonzero constraint cannot be encoded losslessly"
                 )
             return None
-        if len(live) > 65536 or _scalar(weight) <= 0:
+        if _scalar(weight) <= 0:
             raise ValueError("unsupported constraint width or weight")
-        entries = " ".join(f"{k} {v:.17g}" for k, v in live)
-        return len(live), f"{weight:.17g} {_scalar(target):.17g} {len(live)} {entries}"
+        return (
+            width,
+            f"{weight:.17g} {_scalar(target):.17g} {width}{entries.getvalue()}",
+        )
 
     for i, group in enumerate(rows.groups):
         if group < 0 and rows.weights[i]:
@@ -124,13 +161,10 @@ def _stencils(rows, max_rows, *, spill=False):
         indices = tuple(int(i) for i in members.indices[start:end] if rows.weights[i])
         total = math.fsum(float(rows.weights[i]) for i in indices)
         for i, j in combinations(indices, 2):
-            coeff = dict(terms(i))
-            for k, c in terms(j):
-                coeff[k] = coeff.get(k, 0.0) - c
             low, high = sorted((float(rows.weights[i]), float(rows.weights[j])))
             weight = low * (high / total)
             record = encode(
-                weight, float(rows.targets[i]) - float(rows.targets[j]), coeff.items()
+                weight, float(rows.targets[i]) - float(rows.targets[j]), contrast(i, j)
             )
             if record:
                 yield record

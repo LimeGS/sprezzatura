@@ -245,6 +245,12 @@ def run(
                 if snap.iterations == budget:
                     return SweepResult(snap, "budget")
                 if cancelled is not None and _boolean(cancelled()):
+                    # A previous consumer may have died after recording an
+                    # advance but before publishing. The writer lock has
+                    # drained and the snapshot still matches the last decision.
+                    # Revoke that intent before acknowledging the pause.
+                    if state.pending:
+                        journal.append("cancel", replace(state, pending=False))
                     return SweepResult(snap, "cancelled")
                 if not state.pending:
                     journal.append("advance", replace(state, pending=True))

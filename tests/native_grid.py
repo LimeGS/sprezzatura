@@ -1,12 +1,98 @@
-"""Compare C++ grid outputs against Core in the installed scientific runtime."""
+"""Compare native grids and consensus against Core in the installed runtime."""
 
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import torch
+from field_constraints import QuadraticConstraints
 from field_solver import _FieldOperator
 from physical_grid import constraint_stencils, point_stencils
+from sprezzatura import EngineError
+from sprezzatura.consensus import ConsensusOperator
+
+
+def check_consensus(library):
+    # Dyadic data and power-of-two group masses keep the entire comparison exact.
+    matrix = np.array(
+        [
+            [0.5, 0.5, 0, 0],
+            [0, 0.25, 0, 0.75],
+            [0, 0, 1, 0],
+            [0, -1, 0, 1],
+            [1, 0, -1, 0],
+            [0, 0, 0, 1],
+            [0, 1, 0, 0],
+            [1, 0, 0, 0],
+        ]
+    )
+    weights = np.array([1, 1, 2, 3, 1, 2, 0, 4], dtype=np.float64)
+    targets = np.array([2, -1, 0.5, 3, -2, 1, 7, -4])
+    groups = [19, 19, 19, 5, 5, -1, 8, 42]
+    core = QuadraticConstraints(matrix, weights, targets, groups)
+    native = ConsensusOperator.from_core(core, library=library)
+
+    # Independent pair form: each unordered pair contributes w_i w_j / mass
+    # times the squared difference. Only row 5 has an absolute offset.
+    center = np.zeros((8, 8))
+    unit = np.eye(8)
+    for i, j, factor in ((0, 1, 0.25), (0, 2, 0.5), (1, 2, 0.5), (3, 4, 0.75)):
+        center += factor * np.outer(unit[i] - unit[j], unit[i] - unit[j])
+    center[5, 5] = 2
+    normal = matrix.T @ center @ matrix
+    rhs = matrix.T @ center @ targets
+    values = np.arange(8, dtype=np.float64) - 3
+    equal = np.testing.assert_array_equal
+
+    def compare(op, reference, nodes, exterior, field):
+        reduced = normal[np.ix_(nodes, nodes)]
+        shifted = (rhs - normal @ exterior)[nodes]
+        full = exterior.copy()
+        full[nodes] = field
+        errors = matrix @ full - targets
+        torch_op = reference.operator("cpu", dtype=np.float64)
+        equal(op.shape, reference.matrix.shape)
+        equal(op.apply(field), reference.matrix @ field)
+        equal(op.adjoint(values), reference.matrix.T @ values)
+        equal(
+            op.center_weight(values), torch_op.center_weight(torch.from_numpy(values))
+        )
+        equal(op.center_weight(values), center @ values)
+        equal(op.matvec(field), torch_op.matvec(torch.from_numpy(field)))
+        equal(op.rhs(), torch_op.rhs())
+        equal(op.diagonal(), reference.diagonal)
+        equal(op.rhs(), shifted)
+        equal(op.diagonal(), np.diag(reduced))
+        for basis, column in zip(np.eye(len(nodes)), reduced.T, strict=True):
+            equal(op.matvec(basis), column)
+        equal(op.residual(field), reference.residual(field))
+        equal(op.residual(field), core.residual(full))
+        equal(op.energy(field), errors @ center @ errors)
+
+    previous = np.array([3.5, -1, 2, 0.25])
+    compare(native, core, np.arange(4), np.zeros(4), previous)
+    # Row 2 has no local columns. Its value still changes the local RHS.
+    nodes = np.array([3, 0])
+    for offset in (0, 4):
+        old = previous.copy()
+        old[2] += offset
+        exterior = old.copy()
+        exterior[nodes] = 0
+        compare(
+            native.restrict(nodes, old),
+            core.restrict(nodes, old),
+            nodes,
+            exterior,
+            np.array([-2.0, 0.75]),
+        )
+    with np.testing.assert_raises(EngineError):
+        native.restrict([0, 0], previous)
+    with np.testing.assert_raises(EngineError):
+        native.restrict(nodes, previous[:-1])
+    print(
+        "Native FP64 consensus and two restrictions match Core and the dense pair form."
+    )
 
 
 def main(binary):
@@ -44,6 +130,8 @@ def main(binary):
     if list(rows):
         raise AssertionError("unexpected extra native results")
     print("Native FP64 grid, pairs and point stencils match Core.")
+    extension = "dylib" if sys.platform == "darwin" else "so"
+    check_consensus(Path(binary).with_name(f"libwf_solver.{extension}"))
 
 
 if __name__ == "__main__":

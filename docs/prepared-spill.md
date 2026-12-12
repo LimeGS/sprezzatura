@@ -15,8 +15,13 @@ where `W` is the accurately summed group weight.
 
 With `--native-spill-rows`, the group flags use one byte per group in a
 temporary file mapping. Each group index tuple holds at most 2,048 entries
-under the 2,097,152-row limit. The pair stream still needs quadratic time
-and temporary file space. Row, term and byte limits apply before solving.
+under the 2,097,152-row limit. For Core's sorted, duplicate-free CSR rows,
+each contrast uses two forward scans. The first emits left coefficients
+minus any shared coefficients, the second emits right-only terms. This
+preserves the resident byte order without a Python dictionary for the
+union of both rows. The encoder buffers one row of text and stops at the
+first nonzero term beyond the 65,536-term limit after cancellation. The
+pair stream still needs quadratic time and temporary file space. Row, term and byte limits apply before solving.
 
 The full-grid restriction is released before loading observation crops. Its
 construction and the original NPZ still require RAM. The independent residual

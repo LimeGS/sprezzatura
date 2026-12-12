@@ -26,3 +26,25 @@ tree, installation failure or mismatch stops the command with a nonzero exit.
 This check expects trusted local build artifacts. It does not execute console
 scripts, resolve runtime dependencies or qualify the candidate demo, GPU or
 release. Keep the [qualification campaign](qualification.md) separate.
+
+## Scope of the measurements
+
+The receipt identifies the candidate, platform, Python and pip versions.
+Each wheel gets one exploratory sample from its own empty environment.
+The run uses local artifacts. It supplies no network, resolver, warm-cache
+or paired baseline measurements and cannot establish a speedup.
+
+| Field | Measurement |
+|---|---|
+| `wheel_bytes` | Compressed wheel file size on disk |
+| `installed_bytes` | Logical file sizes from the installed RECORD, including metadata and launchers, excluding the interpreter and environment bootstrap |
+| `install_s` | Elapsed time from starting pip to its successful exit, excluding environment creation and verification |
+| `metadata_startup_s` | Time from launching isolated Python through its first installed distribution version lookup |
+| `metadata_peak_rss_bytes` | Process high-water RSS at that lookup, before loading the verification script |
+| `dependencies.declared_requires_dist` | Installed wheel requirements including extras and environment markers |
+
+The two installed dependency lists are empty only because the verifier
+requires exactly one distribution, the product itself. A normal runtime
+installation can have many direct and transitive dependencies. No product
+module runs during the metadata measurement. Measure actual import and
+command latency in a fully provisioned profile.

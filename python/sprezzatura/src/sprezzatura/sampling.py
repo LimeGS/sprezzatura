@@ -127,9 +127,18 @@ def sample_ct_stack(
             or not support.flags.c_contiguous
         ):
             raise ValueError("expected C-order boolean CT support matching CT shape")
-    shape = np.asarray(ct.shape, dtype=np.uintp)
     lib = Path(library).resolve(strict=True)
     sha = _sha(lib)
+    stack, mask = _dense_stack(
+        _stack_kernel(lib), ct, support, origin, spacing, points, normals, offsets
+    )
+    if sha != _sha(lib):
+        raise ValueError("invalid native CT request or changed sampler")
+    return _result(stack, mask, sha, frame, um, origin, spacing, offsets)
+
+
+def _stack_kernel(lib):
+    """Bind once per sampling operation, never globally across requests."""
     call = ctypes.CDLL(str(lib)).wf_ct_stack_v1
     ptr, size = ctypes.c_void_p, ctypes.c_size_t
     call.argtypes = [
@@ -148,6 +157,14 @@ def sample_ct_stack(
         ptr,
     ]
     call.restype = ctypes.c_int
+    return call
+
+
+def _dense_stack(call, ct, support, origin, spacing, points, normals, offsets):
+    """Call the dense ABI with validated and aligned native arrays."""
+    import numpy as np
+
+    shape = np.asarray(ct.shape, dtype=np.uintp)
     stack = np.empty((offsets.size, *points.shape[:2]), np.float32)
     mask = np.empty(stack.shape, bool)
     rc = call(
@@ -165,9 +182,9 @@ def sample_ct_stack(
         stack.ctypes.data,
         mask.ctypes.data,
     )
-    if rc or sha != _sha(lib):
+    if rc:
         raise ValueError("invalid native CT request or changed sampler")
-    return _result(stack, mask, sha, frame, um, origin, spacing, offsets)
+    return stack, mask
 
 
 def _request(shape, metadata, points_xyz, normals_xyz, depth_offsets, frame, voxel_um):
@@ -243,12 +260,14 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
     valid = np.zeros(stack.shape, dtype=bool)
     xyz = points.reshape(-1, 3)
     vectors = normals.reshape(-1, 3)
-    unit = {
-        "frame": "index",
-        "voxel_um": 1.0,
-        "origin_xyz": [0, 0, 0],
-        "spacing_xyz": [1, 1, 1],
-    }
+    # The caller already validated the grid and global metadata. Each crop
+    # uses local fractional indices, a unit step and one zero-depth layer.
+    dtype = volume.dtype.newbyteorder("=")
+    kernel = _stack_kernel(Path(lib).resolve(strict=True))
+    zero = np.zeros(3)
+    unit = np.ones(3)
+    layer_offset = np.zeros(1)
+    chunks = np.asarray(volume.chunks[::-1], dtype=np.int64)
     for start in range(0, len(xyz), 65536):
         p = xyz[start : start + 65536]
         n = vectors[start : start + 65536]
@@ -266,7 +285,6 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
             # spatial cell. Exact integer positions need no forward chunk.
             cell = coords[select].astype(np.int64)
             upper = np.ceil(coords[select]).astype(np.int64)
-            chunks = np.asarray(volume.chunks[::-1], dtype=np.int64)
             keys = np.column_stack((cell // 32, cell // chunks, upper // chunks))
             order = np.lexsort(keys.T)
             cuts = np.flatnonzero(np.any(np.diff(keys[order], axis=0), axis=1)) + 1
@@ -274,7 +292,10 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
                 lo = cell[group].min(axis=0)
                 hi = upper[group].max(axis=0) + 1
                 crop = volume.read(lo[::-1].tolist(), hi[::-1].tolist())
-                if tuple(crop.shape) != tuple((hi - lo)[::-1]):
+                if (
+                    tuple(crop.shape) != tuple((hi - lo)[::-1])
+                    or crop.dtype.newbyteorder("=") != dtype
+                ):
                     raise ValueError("CT reader returned wrong crop")
                 # The ABI needs two nodes per dimension. Extend singleton
                 # axes in memory, without reading or pinning unrelated data.
@@ -283,20 +304,20 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
                         crop, [(0, int(k == 1)) for k in crop.shape], mode="edge"
                     )
                 indices = select[group]
-                data, mask, part = sample_ct_stack(
-                    np.ascontiguousarray(crop, dtype=volume.dtype.newbyteorder("=")),
+                data, mask = _dense_stack(
+                    kernel,
+                    np.require(crop, dtype=dtype, requirements=("C", "A")),
+                    None,
+                    zero,
                     unit,
                     (coords[indices] - lo)[None, ...],
                     n[indices][None, ...],
-                    [0],
-                    frame="index",
-                    voxel_um=1,
-                    library=lib,
+                    layer_offset,
                 )
-                if part["sampler_sha256"] != sha:
-                    raise ValueError("CT sampler changed between crops")
                 stack[layer].ravel()[start + indices] = data.ravel()
                 valid[layer].ravel()[start + indices] = mask.ravel()
+    if sha != _sha(lib):
+        raise ValueError("CT sampler changed between crops")
     return stack, valid
 
 
@@ -413,6 +434,7 @@ def sample_zarr(
         raise ValueError("expected a public CT source without credentials or query")
     if "support" in metadata:
         raise ValueError("external support requires the NPY path")
+    library = Path(library).resolve(strict=True)
     sha = _sha(library)
     with (
         tempfile.TemporaryDirectory() as temp,

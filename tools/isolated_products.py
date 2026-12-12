@@ -6,10 +6,12 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import runpy
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import venv
 import zipfile
@@ -50,7 +52,40 @@ def inventory(name: str, prefix: str, config: dict) -> dict[str, Path]:
     return files
 
 
-def probe() -> None:
+# Sample at the first metadata lookup, before loading the verifier or walking
+# installed files. The monotonic clock has a common origin across processes.
+PROBE = """
+import resource, sys, time
+from importlib import metadata
+version = metadata.version(sys.argv[2])
+ready = time.monotonic_ns()
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+import runpy
+runpy.run_path(sys.argv[1])["probe"](version, ready, rss)
+"""
+
+
+def installed_bytes(dist: metadata.Distribution, prefix: Path) -> int:
+    """Count files in the installed RECORD, including generated launchers."""
+    files = dist.files
+    if not files:
+        raise ValueError("missing installed file inventory")
+    paths = set()
+    for item in files:
+        path = Path(dist.locate_file(item))
+        resolved = path.resolve(strict=True)
+        if (
+            path.is_symlink()
+            or not resolved.is_relative_to(prefix)
+            or not resolved.is_file()
+            or resolved in paths
+        ):
+            raise ValueError(f"unexpected installed path {item}")
+        paths.add(resolved)
+    return sum(path.stat().st_size for path in paths)
+
+
+def probe(version: str, ready: int, rss: int) -> None:
     """Run via the new interpreter, without executing any product module."""
     project, files = json.load(sys.stdin)
     prefix = Path(sys.prefix)
@@ -61,6 +96,8 @@ def probe() -> None:
         dist.locate_file("")
     ).resolve().is_relative_to(prefix):
         raise ValueError("unexpected installed distribution")
+    if version != project["version"]:
+        raise ValueError("startup metadata version mismatch")
     scripts = {
         ep.name: ep.value for ep in dist.entry_points if ep.group == "console_scripts"
     }
@@ -72,7 +109,26 @@ def probe() -> None:
             raise ValueError(f"missing launcher {script}")
     check = runpy.run_path(str(IDENTITY))["check"]
     result = check(project, {rel: Path(src) for rel, src in files.items()})
-    print(json.dumps({**result, "scripts": sorted(scripts)}))
+    # The singleton distribution check above excludes all third-party installs.
+    print(
+        json.dumps(
+            {
+                **result,
+                "scripts": sorted(scripts),
+                "metadata_ready_ns": ready,
+                "metadata_peak_rss_bytes": rss
+                if sys.platform == "darwin"
+                else rss * 1024,
+                "installed_bytes": installed_bytes(dist, prefix),
+                "dependencies": {
+                    "mode": "no-deps",
+                    "declared_requires_dist": sorted(dist.requires or []),
+                    "installed_direct": [],
+                    "installed_transitive": [],
+                },
+            }
+        )
+    )
 
 
 def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> dict:
@@ -128,6 +184,7 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
         env = {"PATH": os.defpath, "HOME": tmp, "PIP_CONFIG_FILE": os.devnull}
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        started = time.monotonic()
         subprocess.run(
             [
                 sys.executable,
@@ -150,27 +207,37 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
             check=True,
             stdout=sys.stderr,
         )
+        install_s = time.monotonic() - started
         for rel, src in data.items():
             path = target / rel
             if path.is_symlink() or path.read_bytes() != src.read_bytes():
                 raise ValueError(f"{name}: data mismatch for {rel}")
+        request = json.dumps([project, files], default=str)
+        launch = time.monotonic_ns()
         result = subprocess.run(
             [
                 python,
                 "-I",
+                "-B",
                 "-c",
-                "import runpy,sys; runpy.run_path(sys.argv[1])['probe']()",
+                PROBE,
                 Path(__file__).resolve(),
+                project["name"],
             ],
             cwd=work,
             env=env,
             check=True,
-            input=json.dumps([project, files], default=str),
+            input=request,
             text=True,
             stdout=subprocess.PIPE,
         )
+        receipt = json.loads(result.stdout)
+        metadata_startup_s = (receipt.pop("metadata_ready_ns") - launch) / 1e9
         return {
-            **json.loads(result.stdout),
+            **receipt,
+            "wheel_bytes": wheel.stat().st_size,
+            "install_s": install_s,
+            "metadata_startup_s": metadata_startup_s,
             "source_tree": tree,
             "wheel_sha256": digest,
             "data_files": len(data),
@@ -190,7 +257,20 @@ def main(folder: Path) -> None:
         )
         for name in ("core", "cli", "studio")
     ]
-    print(json.dumps({"status": "PASS", "components": checks}, indent=2))
+    print(
+        json.dumps(
+            {
+                "status": "PASS",
+                "scope": "isolated-wheel-no-deps",
+                "candidate": git("rev-parse", "HEAD"),
+                "platform": platform.platform(),
+                "python": platform.python_version(),
+                "pip": metadata.version("pip"),
+                "components": checks,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

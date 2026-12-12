@@ -87,6 +87,30 @@ class PreparedStorage(unittest.TestCase):
                 with self.assertRaisesRegex(sp.EngineError, "generation advanced"):
                     prepared._spilled_receipt(session, "snapshot", values)
 
+    def test_spill_contrast_order_coalescing_and_width_after_cancellation(self):
+        from sprezzatura import prepared
+
+        shape = (1, 1, 8)
+        constraints = StencilConstraints(
+            [[4, 7, 1, 7], [0, 2, 4, 5], [6, 6, 6, 6], [6, 6, 6, 6]],
+            [[4, 1, 1, 2], [1, 2, 4, 5], [0, 1, 0, 0], [0, 0, 0, 1]],
+            shape,
+            targets=[2, -1, 1, 1],
+            groups=[5, 5, 2, 2],
+        )
+        rows = constraints.restrict((0, 0, 0), shape, self.fail)
+        expected = [(5, "0.5 3 5 1 1 7 3 0 -1 2 -2 5 -5")]
+        self.assertEqual(list(prepared._stencils(rows, 2)), expected)
+        with patch.object(prepared, "_MAX_STENCIL_TERMS", 5):
+            self.assertEqual(list(prepared._stencils(rows, 2, spill=True)), expected)
+        with (
+            patch.object(prepared, "_MAX_STENCIL_TERMS", 4),
+            self.assertRaisesRegex(ValueError, "unsupported constraint width"),
+        ):
+            list(prepared._stencils(rows, 2, spill=True))
+        with self.assertRaisesRegex(ValueError, "row budget"):
+            list(prepared._stencils(rows, 1, spill=True))
+
     def test_rejects_invalid_streamed_fields(self):
         from sprezzatura import prepared
 

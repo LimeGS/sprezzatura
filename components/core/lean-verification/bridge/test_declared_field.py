@@ -247,6 +247,45 @@ def test_generated_exact_witness_bounds_rounded_field_in_requested_units(tmp_pat
         assert (run.returncode == 0) is accepted
 
 
+def test_sparse_witness_must_be_stationary_even_when_it_matches_the_field(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts/certify_field.py"
+    spec, request, field, optimum = (tmp_path / name for name in ("spec.json", "request.json", "x.npy", "opt.json"))
+    spec.write_text(
+        json.dumps(
+            {
+                "shape_zyx": [1, 1, 2],
+                "anchors": [[0, 1]],
+                "observations": [{"terms": [[0, -1], [1, 3], [1, -2]], "target": 2, "weight": 1}],
+            }
+        )
+    )
+    request.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "property": "max_error_turns",
+                "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest(),
+                "raw_units_per_turn": 1,
+                "tolerance": 0,
+            }
+        )
+    )
+    for value, accepted in ((3, True), (4, False)):
+        np.save(field, np.array([[[1, value]]], dtype=np.float64))
+        optimum.write_text(json.dumps([1, value]))
+        run = subprocess.run(
+            [sys.executable, str(script), str(spec), str(field), "--request", str(request), "--optimum", str(optimum)],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        receipt = json.loads(run.stdout)
+        assert (run.returncode == 0) is accepted, run.stdout + run.stderr
+        assert receipt["certified"] is accepted
+        if not accepted:
+            assert "Field.lean" in receipt["kernel_diagnostic"]
+
+
 def test_independent_grid_recipe_reconstructs_edges_and_world_fibre(tmp_path):
     from field_solver import solve_field
 

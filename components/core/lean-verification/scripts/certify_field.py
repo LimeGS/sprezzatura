@@ -178,16 +178,30 @@ def certificate(spec, array, budget, witness, field_limit=None, optimum=None, le
     # Clearing row coefficients globally (including targets) and weights only multiplies E.
     scale = math.lcm(*(v.denominator for c, t, _ in rows for v in (*c.values(), t)))
     weights, weight_scale = scaled([w for _, _, w in rows])
+    sparse_witness = field_limit is not None and not legacy and not residual
     entries = []
     for (coeffs, target, _), weight in zip(rows, weights, strict=True):
         terms = lean_list(f"({i}, {int(c * scale)})" for i, c in coeffs.items())
-        entries.append(f"⟨{weight}, coeff {terms}, {int(target * scale)}⟩")
+        coefficients = terms if sparse_witness else "coeff " + terms
+        entries.append(f"⟨{weight}, {coefficients}, {int(target * scale)}⟩")
 
     candidate = field_literal([ieee_rational(v) for v in array.flat])
     fixed = field_literal([anchors.get(i, Fraction(0)) for i in range(size)])
     n = int(size)
     module = "ResidualAccuracy" if residual else "DualBound"
-    header = f"""import WindingPilot.{module}
+    if sparse_witness:
+        header = f"""import WindingPilot.DualBound
+import WindingPilot.Owned
+open WindingPilot.Optimality WindingPilot.DualBound WindingPilot.Owned
+set_option maxRecDepth 100000
+def rows : List SparseRow := {lean_list(entries)}
+def free (i : Nat) := !({lean_list(anchors)} : List Nat).contains i
+def anchors : QField := {fixed}
+def p := sparseProblem {n} rows free anchors
+def x : QField := {candidate}
+"""
+    else:
+        header = f"""import WindingPilot.{module}
 open WindingPilot.Optimality WindingPilot.DualBound
 open WindingPilot.Energy (Row)
 set_option maxRecDepth 100000
@@ -226,9 +240,25 @@ def x : QField := {candidate}
         claim = (
             f"checkLegacy_sound {nz} {ny} {nx} p x y limit (by decide)"
             if legacy
-            else f"checkFieldBudget_sound {nz} {ny} {nx} p x y limit (by decide)"
+            else f"checkFieldBudget_sound {nz} {ny} {nx} p x y limit "
+            "(by unfold checkFieldBudget; rw [stationary]; decide)"
         )
+        # Derive the original dense witness check using one sparse incidence pass.
+        # The kernel checks support closure and every equation before substitution.
         extra = ""
+        if sparse_witness:
+            extra = f"""theorem closed : (rows.all fun r => r.terms.all fun t => decide (t.1 < {n})) = true := by decide
+theorem stationary : check p y = true := by
+  have h : checkOwner rows free anchors y (List.range {n}) = true := by decide +kernel
+  rw [checkOwner_eq] at h
+  apply List.all_eq_true.mpr
+  intro i hi
+  have ok := List.all_eq_true.mp h i hi
+  change (if free i then normalEntry p y i == 0
+    else y.num i * (anchors.den : Int) == anchors.num i * (y.den : Int)) = true
+  rw [sparseNormal_eq {n} rows free anchors y i closed] at ok
+  cases hf : free i <;> simpa [hf, p] using ok
+"""
         if residual:
             extra = f"def radius : QField := {field_literal(radii)}\n"
             claim = f"WindingPilot.ResidualAccuracy.sound {nz} {ny} {nx} p x radius y limit (by decide)"
@@ -685,7 +715,7 @@ def verify(args, work):
         energy_budget=None if args.budget is None else str(args.budget),
     )
     if run.returncode:
-        receipt["kernel_diagnostic"] = (run.stdout + run.stderr).strip()
+        receipt["kernel_diagnostic"] = (run.stdout + run.stderr).strip() or f"Lean exited with status {run.returncode}"
     if args.publish and receipt["certified"]:
         files = {
             "request.json": request,

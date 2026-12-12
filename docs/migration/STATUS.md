@@ -10,7 +10,9 @@ P01 is the first incomplete qualification gate. The full release remains open.
 [PR 11](https://github.com/LimeGS/sprezzatura/pull/11) were merged in order.
 The main merge `66244e87e444d4197c94a3e2efafe33e75753e96` and the reviewed
 PR 11 merge ref share tree `55f3f2f582b1bc85f4db6e6741223196602fa804`.
-All seven PR checks passed. The [Linux receipts](evidence/20261212-cpu.json)
+All seven PR checks passed. The [main CPU workflow](https://github.com/LimeGS/sprezzatura/actions/runs/49000981346)
+and [Lean rerun](https://github.com/LimeGS/sprezzatura/actions/runs/49000981420) also passed.
+The [Linux receipts](evidence/20261212-cpu.json)
 record the actual product hashes, wheel identities and installed demo.
 See [migration](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007)
 and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/48996171011).
@@ -39,6 +41,22 @@ CSR contrasts. The native consensus comparison covers two restrictions.
 Zarr crops reuse one CT binding. The installed Lean checks include resumed
 Schwarz fields and idempotent target replay. These changes do not establish
 a speedup or full-volume equivalence.
+
+The [PR 12 Lean run](https://github.com/LimeGS/sprezzatura/actions/runs/49001899987)
+passed 153 tests. Both the installed wheel and sdist accepted the
+recovered PCG and Schwarz fixtures and rejected their altered fields.
+These proofs cover the encoded problems in that job.
+
+## SDK surface handoff
+
+The [prepared mesh example](../../notebooks/prepared_mesh.ipynb) generates
+its own small NPY problem. The SDK checks the native generation and
+recomputed global residual before extraction. The [handoff](../sdk.md#from-a-verified-field-to-ct-and-tifxyz)
+preserves the existing scientific recipe and keeps the source directory
+separate. Only a matching scan can supply the CT for native CUDA export.
+The hosted installed job now collects the CPU graph and prepared output
+hashes alongside the reference receipt. Check that job for the new SDK
+revision before assigning coverage.
 
 ## Standalone runtime and browser checks
 

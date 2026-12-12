@@ -29,6 +29,10 @@ and [the installed SDK](docs/sdk.md) for the standalone and Python examples.
 
 For [scientific NPY recipes](docs/sdk.md#scientific-npy-recipes), select
 `winding-field prepared build --engine native` with a matching installed SDK.
+The [CPU mesh notebook](notebooks/prepared_mesh.ipynb) constructs a small
+field, resumes a paused solve and extracts a surface at a chosen level.
+See the [CT and TIFXYZ example](docs/sdk.md#from-a-verified-field-to-ct-and-tifxyz)
+for an indexed mesh bundle and its matching scan.
 Read [the campaign guide](docs/migration/qualification.md) before running
 `make verify` or `make qualify`.
 

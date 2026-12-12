@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 from importlib import metadata
 from pathlib import Path
 
@@ -134,7 +135,74 @@ def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
     }
 
 
-def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> tuple[dict, dict]:
+def _requirements(values: list[str]) -> list[str]:
+    # Already pinned in the CPU lock. Do not publish paths or credentials
+    # from direct references, including those in installed Requires-Dist.
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ValueError("expected an array of requirements")
+    result = []
+    for value in values:
+        try:
+            requirement = Requirement(value)
+        except InvalidRequirement:
+            raise ValueError("invalid dependency declaration") from None
+        if requirement.url:
+            requirement.url = (
+                "sha256:" + hashlib.sha256(requirement.url.encode()).hexdigest()
+            )
+        result.append(str(requirement))
+    return sorted(result)
+
+
+def declared_dependencies(root: Path) -> dict:
+    raw = (root / "pyproject.toml").read_bytes()
+    manifest = tomllib.loads(raw.decode())
+    project = manifest["project"]
+    return {
+        "pyproject_sha256": hashlib.sha256(raw).hexdigest(),
+        "name": project["name"],
+        "version": project["version"],
+        "build": _requirements(manifest["build-system"]["requires"]),
+        "base": _requirements(project["dependencies"]),
+        "optional": {
+            group: _requirements(values)
+            for group, values in project.get("optional-dependencies", {}).items()
+        },
+    }
+
+
+def dependency_graph(output: Path, declared: dict) -> dict:
+    installed = sorted(
+        (d.name, d.version, _requirements(d.requires or []))
+        for d in metadata.distributions()
+    )
+    graph = {
+        "declared": declared,
+        "installed": [
+            {"name": name, "version": version, "requires_dist": requires}
+            for name, version, requires in installed
+        ],
+    }
+    path = output / "dependencies.json"
+    data = (json.dumps(graph, indent=2, sort_keys=True) + "\n").encode()
+    with path.open("xb") as stream:
+        stream.write(data)
+    return {
+        "installed": [(name, version) for name, version, _ in installed],
+        "dependency_graph": {
+            "file": path.name,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "distributions": len(installed),
+            "requires_dist_entries": sum(len(reqs) for _, _, reqs in installed),
+        },
+    }
+
+
+def probe(
+    trees: dict, verifier: bytes, *, reference: dict | None
+) -> tuple[dict, dict, dict]:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
         root = Path(directory)
@@ -168,7 +236,12 @@ def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> tuple[dict
         }
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
-        return measured_probe(script, work, env)
+        declarations = {
+            "cli": declared_dependencies(cli),
+            "core": declared_dependencies(src.parent),
+        }
+        products, metrics = measured_probe(script, work, env)
+        return products, metrics, declarations
 
 
 def recorded_products(identity: dict) -> dict:
@@ -244,12 +317,15 @@ def verify(output: Path, *, recorded: bool = False) -> int:
     results = {}
     failures = {}
     measurements = {}
+    declared = {}
     for side, reference in (
         ("baseline", LOCK),
         ("current", ACTIVE),
         ("candidate", None),
     ):
-        data, measurements[side] = probe(identity[side], verifier, reference=reference)
+        data, measurements[side], declared[side] = probe(
+            identity[side], verifier, reference=reference
+        )
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
@@ -260,7 +336,7 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         "shared_runtime": {
             "platform": platform.platform(),
             "machine": platform.machine(),
-            "installed": sorted((d.name, d.version) for d in metadata.distributions()),
+            **dependency_graph(output, declared),
         },
         "measurements": measurements,
         "resource_failures": failures,

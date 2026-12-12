@@ -184,7 +184,11 @@ jobs:
       - name: Compare CT masks and values with the installed scientific CLI
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
       - name: Check portable restarts and interrupted publications
-        run: make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
+        env:
+          SPREZZATURA_PREPARED_RECEIPT: ${{ runner.temp }}/prepared-mesh.json
+        run: |
+          make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
+          test -s "$SPREZZATURA_PREPARED_RECEIPT"
       - name: Replay CLI regressions and verify CPU transfer through native surfaces
         working-directory: components/cli
         run: >-
@@ -223,7 +227,20 @@ jobs:
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
       - name: Compare the nine CPU products with both frozen references
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
-        run: '"$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"'
+        run: |
+          "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
+          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"
+          test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
+          test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
+      - name: Preserve the evidence for the installed CPU run
+        uses: actions/upload-artifact@v7
+        with:
+          name: cpu-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/golden-cpu/receipt.json
+            ${{ runner.temp }}/golden-cpu/dependencies.json
+            ${{ runner.temp }}/prepared-mesh.json
+          if-no-files-found: error
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         working-directory: components/cli

@@ -1,4 +1,11 @@
 {
+  "surface_work": {
+    "base": "38273ea7f7946fa5705c14d41dff0fbc2c752813",
+    "branch": "integration/verified-mesh",
+    "qualified": false,
+    "next": "Review installed-science for notebook, saved-field extraction and immutable CPU dependency evidence. Merge only the reviewed heads with all checks passing, in PR order starting with 12. Keep live services, GPU and real CT claims separate.",
+    "rollback": "Restore the matching PR 14 wheels in a fresh environment. Keep the solver generation and mesh bundle in separate, stopped directories."
+  },
   "qualification_work": {
     "base": "c85c5f9b8b439d3658bef95a2c77ef0ceb012dd7",
     "branch": "integration/qualification-evidence",
@@ -129,7 +136,7 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "integration/qualification-evidence",
+  "branch": "integration/verified-mesh",
   "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
   "scope": "The source cut and PR 11 import are verified. P01 remains open for full baseline qualification. Historical counts and receipts retain their original scope.",
   "github_snapshot_commit": "83ebab5daced5f7d63dacfbe1218f7d8d579906c",

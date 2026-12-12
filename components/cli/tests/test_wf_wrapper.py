@@ -75,6 +75,75 @@ def wf(tmp_path):
     return run, checkout, work
 
 
+@pytest.fixture
+def monorepo(wf):
+    run, checkout, _ = wf
+    # Put the same launcher at the integrated component path.
+    root = checkout.parents[1]
+    integrated = root / "components/cli"
+    integrated.parent.mkdir()
+    checkout.rename(integrated)
+    checkout.symlink_to(integrated, target_is_directory=True)
+    (root / "provenance").mkdir()
+    (root / "provenance/import.json").write_text("{}")
+    (root / "tools").mkdir()
+    return run, root, integrated
+
+
+def test_monorepo_needs_staged_wheels_and_retains_verified_image_id(monorepo):
+    run, root, integrated = monorepo
+    image = "sha256:" + "a" * 64
+    (root / "tools/build_image.py").write_text(
+        f"import json,sys\nassert sys.argv[1:] == ['dist', '--variant', 'cpu']\n"
+        f"print(json.dumps(dict(local_image_id={image!r})))\n"
+    )
+    done, calls = run("native-install")
+    assert done.returncode == 2 and "WF_DISTRIBUTIONS" in done.stderr and not calls
+    assert not (integrated / ".wf-runtime").exists()
+    done, calls = run("docker-install")
+    assert done.returncode == 2 and "WF_DISTRIBUTIONS" in done.stderr and not calls
+    done, calls = run("docker-install", WF_DISTRIBUTIONS="dist")
+    assert done.returncode == 0, done.stderr
+    assert (integrated / ".wf-runtime").read_text().split() == ["docker", "cpu", image]
+    assert len(calls) == 1 and calls[0]["args"][-5:] == ["--pull", "never", "-T", "cpu", "doctor"]
+    done, _ = run("doctor", WF_VARIANT="cuda")
+    assert done.returncode == 2 and "integrated image missing" in done.stderr
+
+
+def test_native_candidate_uses_isolated_environment_and_preserves_state_on_failure(monorepo):
+    run, root, integrated = monorepo
+    if sys.platform != "linux" or os.uname().machine != "x86_64":
+        done, _ = run("native-install", WF_DISTRIBUTIONS="dist")
+        assert done.returncode == 2 and "Linux x86_64" in done.stderr
+        return
+    (root / "tools/build_image.py").write_text(
+        """import sys
+from pathlib import Path
+dest = Path(sys.argv[-1])
+(dest / "candidate").mkdir(parents=True)
+(dest / "candidate/science.json").write_text("{}")
+(dest / "tools").mkdir()
+(dest / "tools/install-runtime.sh").write_text(
+    'set -eu\\n'
+    'test "$1" = cpu && test "$4" = dependencies || exit 22\\n'
+    'mkdir -p "$2/bin" "$3/bin"\\n'
+    'ln -s /bin/true "$2/bin/python"\\n'
+    'ln -s /bin/echo "$2/bin/winding-field"\\n'
+)
+"""
+    )
+    env = dict(HOME=str(root / "home"), WF_DISTRIBUTIONS="dist", WF_VARIANT="cpu", UV="/bin/true")
+    result, calls = run("native-install", **env)
+    assert result.returncode == 0 and not calls, result.stderr
+    selected = (integrated / ".wf-runtime").read_text()
+    assert selected.startswith("native host-")
+    assert (root / "home/.cache/winding-field/lasagna-venv").is_symlink()
+    result, _ = run("doctor", **env)
+    assert result.returncode == 0 and result.stdout.strip() == "doctor"
+    result, _ = run("native-install", **{**env, "UV": "/bin/false"})
+    assert result.returncode != 0 and (integrated / ".wf-runtime").read_text() == selected
+
+
 def test_running_before_installing_explains_the_two_install_commands(wf):
     run, _, _ = wf
     done, calls = run("demo")

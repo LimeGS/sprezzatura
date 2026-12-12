@@ -38,17 +38,18 @@ assert (
     reader_source["url"]
     == "https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz"
 )
-core = subprocess.run(
+science = subprocess.check_output(
     [
         sys.executable,
-        "/opt/runtime-provenance/tools/verify-core.py",
-        "/opt/runtime-provenance/sources/core.json",
-    ],
-    capture_output=True,
-    text=True,
-    check=False,
+        "-I",
+        "/opt/runtime-provenance/docker/verify-science.py",
+        "/opt/runtime-provenance/science.json",
+    ]
 )
-assert core.returncode == 0, "numerical core differs from provenance: " + core.stderr
+science = json.loads(science)
+if science["variant"] != ("cuda" if args.variant == "cu128" else "cpu"):
+    raise ValueError("requested image profile and installed runtime differ")
+revision = science["revision"]
 import numpy as np
 from numcodecs import Delta, Shuffle, Zlib
 from winding_field.io import Volume
@@ -184,6 +185,7 @@ with Backend(sys.argv[1]) as backend:
 print(
     json.dumps(
         dict(
+            revision=revision,
             platform=platform.platform(),
             python=platform.python_version(),
             torch=torch.__version__,

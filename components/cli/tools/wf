@@ -14,6 +14,10 @@ set -euo pipefail
 
 checkout=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 state="$checkout/.wf-runtime"
+image_builder=""
+if [[ "$checkout" == */components/cli && -f "$checkout/../../provenance/import.json" ]]; then
+    image_builder="$checkout/../../tools/build_image.py"
+fi
 
 die() {
     echo "wf: $*" >&2
@@ -44,6 +48,16 @@ compose() {
     docker compose --project-directory "$checkout" --file "$checkout/compose.yaml" "$@"
 }
 
+build_candidate() {
+    local variant=$1 receipt
+    [[ -n "${WF_DISTRIBUTIONS:-}" ]] ||
+        die "set WF_DISTRIBUTIONS to the output of make test-packages in the monorepo"
+    receipt=$(python3 "$image_builder" "$WF_DISTRIBUTIONS" --variant "$variant")
+    installed_image=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["local_image_id"])' <<<"$receipt")
+    [[ "$installed_image" =~ ^sha256:[a-f0-9]{64}$ ]] || die "invalid installed image ID"
+    echo "docker $variant $installed_image" >"$state"
+}
+
 run_docker() {
     local variant=$1
     shift
@@ -52,9 +66,21 @@ run_docker() {
     WF_GID=$(id -g)
     export WF_UID WF_GID
     local -a options=(--rm)
-    [[ "${WF_BUILD:-0}" == 1 ]] && options+=(--build)
+    local -a files=(--file "$checkout/compose.yaml")
+    if [[ -n "$image_builder" ]]; then
+        if [[ "${WF_BUILD:-0}" == 1 ]]; then
+            build_candidate "$variant"
+        fi
+        [[ "${installed_image:-}" =~ ^sha256:[a-f0-9]{64}$ ]] ||
+            die "integrated image missing; run wf docker-install"
+        export WF_INSTALLED_IMAGE="$installed_image"
+        files+=(--file "$checkout/docker/integrated.yaml")
+        options+=(--pull never)
+    elif [[ "${WF_BUILD:-0}" == 1 ]]; then
+        options+=(--build)
+    fi
     [[ -t 0 && -t 1 ]] || options+=(-T) # no pseudo-TTY for pipes and scripts
-    exec docker compose --project-directory "$checkout" --file "$checkout/compose.yaml" \
+    exec docker compose --project-directory "$checkout" "${files[@]}" \
         run "${options[@]}" "$variant" "$@"
 }
 
@@ -70,8 +96,65 @@ pull_published() {
     docker pull "$image" && docker tag "$image" winding-field:cpu
 }
 
+install_native_candidate() (
+    [[ -n "${WF_DISTRIBUTIONS:-}" ]] ||
+        die "set WF_DISTRIBUTIONS to the output of make test-packages in the monorepo"
+    [[ "$(uname -sm)" == "Linux x86_64" ]] || die "the pinned host runtime requires Linux x86_64"
+    local variant=${WF_VARIANT:-auto} backend=cpu uv=${UV:-uv}
+    if [[ "$variant" == auto ]]; then
+        variant=cpu
+        if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+            variant=cuda
+        fi
+    fi
+    case "$variant" in
+        cpu) ;;
+        cuda) backend=cu128 ;;
+        *) die "WF_VARIANT must be auto, cpu or cuda" ;;
+    esac
+    command -v "$uv" >/dev/null || die "install uv and the prerequisites in tools/ubuntu-packages.txt"
+    local staging runtime lasagna="$HOME/.cache/winding-field/lasagna-venv"
+    staging=$(mktemp -d)
+    trap 'rm -rf "$staging"' EXIT
+    python3 "$image_builder" "$WF_DISTRIBUTIONS" --variant "$variant" --stage-only "$staging/input"
+    mkdir -p "$checkout/.runtime"
+    runtime=$(mktemp -d "$checkout/.runtime/host-XXXXXXXX")
+    # Never sync a pre-existing environment. Publish only after both probes succeed.
+    cd "$staging/input"
+    bash tools/install-runtime.sh "$backend" "$runtime/cli" "$runtime/lasagna" dependencies
+    local python="$runtime/cli/bin/python"
+    cd candidate
+    "$uv" pip install --python "$python" --offline --no-deps --no-index --require-hashes -r science.txt
+    "$uv" pip check --python "$python"
+    "$uv" pip check --python "$runtime/lasagna/bin/python"
+    "$python" -I ../docker/verify-science.py science.json >/dev/null
+    cp science.json "$runtime/"
+    "$python" -I -c 'import sys; from winding_field.lasagna import runtime_identity; runtime_identity(sys.argv[1])' \
+        "$runtime/lasagna/bin/python"
+    mkdir -p "$(dirname "$lasagna")"
+    if [[ -e "$lasagna" || -L "$lasagna" ]]; then
+        "$python" -I - "$runtime/lasagna/bin/python" <<'PYTHON'
+import sys
+from winding_field.lasagna import runtime_identity
+old = runtime_identity()
+new = runtime_identity(sys.argv[1])
+if old["versions"] != new["versions"] or old["sources"] != new["sources"]:
+    raise SystemExit("the existing default Lasagna environment differs from the requested profile")
+PYTHON
+    else
+        ln -sT "$runtime/lasagna" "$lasagna"
+    fi
+    "$runtime/cli/bin/winding-field" doctor
+    echo "native ${runtime##*/}" > "$runtime/state"
+    mv "$runtime/state" "$state"
+)
+
 run_native() {
     local cli="$checkout/.venv/bin/winding-field"
+    if [[ -n "$image_builder" ]]; then
+        [[ "$variant" =~ ^host-[a-zA-Z0-9]{8}$ ]] || die "run wf native-install to select the integrated runtime"
+        cli="$checkout/.runtime/$variant/cli/bin/winding-field"
+    fi
     [[ -x "$cli" ]] || die "native install is incomplete; run: wf native-install"
     workspace
     local -a args=()
@@ -96,6 +179,10 @@ case "${1:-}" in
         command -v docker >/dev/null 2>&1 || die "Docker is not installed; see https://docs.docker.com/engine/install/"
         docker compose version >/dev/null 2>&1 || die "Docker Compose is missing; install the docker-compose-plugin package"
         variant=$(detect_variant)
+        if [[ -n "$image_builder" ]]; then
+            build_candidate "$variant"
+            WF_BUILD=0 run_docker "$variant" doctor
+        fi
         if [[ "$variant" == cpu && "${WF_BUILD:-0}" != 1 ]] && pull_published; then
             :
         else
@@ -109,6 +196,10 @@ case "${1:-}" in
         ;;
     native-install)
         shift
+        if [[ -n "$image_builder" ]]; then
+            install_native_candidate
+            exit
+        fi
         [[ "$(basename "$checkout")" == winding-field-cli ]] ||
             die "native install expects the checkout directory to be named winding-field-cli"
         (cd "$(dirname "$checkout")" && bash "$checkout/tools/install.sh")
@@ -120,10 +211,16 @@ case "${1:-}" in
         ;;
     *)
         [[ -f "$state" ]] || die "nothing installed yet; run: wf docker-install (or wf native-install)"
-        read -r runtime variant <"$state"
+        read -r runtime variant installed_image <"$state"
         case "$runtime" in
             docker)
-                [[ -n "${WF_VARIANT:-}" ]] && variant=$(detect_variant)
+                if [[ -n "${WF_VARIANT:-}" ]]; then
+                    selected=$(detect_variant)
+                    if [[ -n "$image_builder" && "$variant" != "$selected" ]]; then
+                        installed_image=""
+                    fi
+                    variant=$selected
+                fi
                 run_docker "$variant" "$@"
                 ;;
             native) run_native "$@" ;;

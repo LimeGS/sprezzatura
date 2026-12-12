@@ -9,6 +9,15 @@ installed. Start with CPU for an offline smoke test; choose CUDA for NVIDIA mode
 inference. Build from the checkout, keep outputs outside the container, and start
 with a small ROI. ARM hosts are not qualified for these x86-64 images.
 
+## Monorepo candidate
+
+Use the [integrated build](../../../docs/migration/image.md). After building
+the wheels in the monorepo root, set `WF_DISTRIBUTIONS` to that absolute
+directory and run `components/cli/tools/wf docker-install` to select an image.
+The launcher records the verified local ID. Reinstall when switching variants.
+Standalone publication and installer instructions below describe the historical
+reference checkout.
+
 ## Quick use: `tools/wf`
 
 `wf docker-install` gets the image for [`compose.yaml`](../compose.yaml) (CUDA when
@@ -102,8 +111,8 @@ Intentional differences:
 - The production images include prebuilt TIFXYZ accelerators and disable
   automatic provisioning of the historical Flatboi AppImage.
 
-Docker calls the helper's `dependencies` phase before copying application source
-and its `application` phase afterward, preserving dependency-layer caching.
+The integrated image uses the helper's `dependencies` phase. It installs the
+reviewed core and CLI wheels together after the dependency layer.
 
 The shipping stage starts from pinned Ubuntu, not the CUDA development image.
 Build-only libraries and Nsight are excluded; both Python environments and their
@@ -117,11 +126,11 @@ not required for the installed workflows.
 
 ## Build
 
-From this checkout, with Docker Buildx/Bake:
+From the Sprezzatura root with Docker Buildx and staged distributions:
 
 ```sh
-docker buildx bake cpu --load       # winding-field:cpu
-docker buildx bake cuda --load      # winding-field:cuda, CUDA 12.8.1
+python tools/build_image.py "$WF_DISTRIBUTIONS" --variant cpu
+python tools/build_image.py "$WF_DISTRIBUTIONS" --variant cuda
 ```
 
 Release gate for fixable critical/high findings:

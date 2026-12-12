@@ -5,7 +5,7 @@ FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134
 FROM ${BASE_IMAGE} AS build
 ARG TARGETARCH
 ARG TORCH_VARIANT=cpu
-LABEL org.opencontainers.image.source="https://github.com/LimeGS/winding-field-cli"
+LABEL org.opencontainers.image.source="https://github.com/LimeGS/sprezzatura"
 COPY --from=uv /uv /usr/local/bin/uv
 # Ubuntu's minimal base needs trust roots before its first HTTPS snapshot request.
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -34,16 +34,17 @@ COPY docker/*-cpu.txt docker/*-cu128.txt docker/build-constraints.txt /opt/runti
 COPY tools/install-runtime.sh tools/verify-core.py /opt/runtime-provenance/tools/
 RUN bash /opt/runtime-provenance/tools/install-runtime.sh "$TORCH_VARIANT" /opt/winding-field /opt/lasagna dependencies
 COPY provenance /opt/runtime-provenance/sources
+# The root build_image tool stages only the reviewed monorepo wheels.
 WORKDIR /build
-COPY pyproject.toml README.md LICENSE THIRD_PARTY.md ./
-COPY licenses ./licenses
-COPY provenance ./provenance
-COPY src ./src
-RUN bash /opt/runtime-provenance/tools/install-runtime.sh "$TORCH_VARIANT" /opt/winding-field /opt/lasagna application /scratch/wheels && \
-    sha256sum /scratch/wheels/*.whl > /opt/runtime-provenance/cli-wheel.sha256 && \
+COPY candidate/ ./
+RUN uv pip install --python /opt/winding-field/bin/python --offline --no-index --no-deps --require-hashes -r science.txt && \
+    uv pip check --python /opt/winding-field/bin/python && \
+    uv pip check --python /opt/lasagna/bin/python && \
+    cp science.json science.txt /opt/runtime-provenance/ && \
+    sha256sum cli/*.whl > /opt/runtime-provenance/cli-wheel.sha256 && \
     uv pip freeze --python /opt/winding-field/bin/python > /opt/runtime-provenance/cli-installed.txt && \
     uv pip freeze --python /opt/lasagna/bin/python > /opt/runtime-provenance/lasagna-installed.txt && \
-    rm -rf /build /scratch/wheels
+    rm -rf /build
 
 WORKDIR /outputs
 COPY docker/*.py docker/*.in /opt/runtime-provenance/docker/
@@ -89,7 +90,9 @@ RUN rm -rf /opt/nvidia && \
 FROM ${RUNTIME_IMAGE}
 ARG TORCH_VARIANT=cpu
 ARG NVIDIA_REQUIRE_CUDA=""
-LABEL org.opencontainers.image.source="https://github.com/LimeGS/winding-field-cli"
+ARG SP_REVISION
+LABEL org.opencontainers.image.revision=$SP_REVISION
+LABEL org.opencontainers.image.source="https://github.com/LimeGS/sprezzatura"
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # G++ and Ninja are required by explicit accelerator builds and Lasagna JIT.
 RUN sed -i -E 's|http://[^ ]+/ubuntu/?|https://snapshot.ubuntu.com/ubuntu/20261121T000000Z/|g' /etc/apt/sources.list.d/ubuntu.sources && \

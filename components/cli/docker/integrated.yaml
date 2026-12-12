@@ -1,0 +1,8 @@
+# Selected by tools/wf for the private monorepo only.
+services:
+  cpu:
+    image: "${WF_INSTALLED_IMAGE:?missing integrated image}"
+    pull_policy: never
+  cuda:
+    image: "${WF_INSTALLED_IMAGE:?missing integrated image}"
+    pull_policy: never

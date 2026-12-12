@@ -21,6 +21,12 @@ from . import EngineError, SchwarzSnapshot, Session, SweepCommitted, SweepResult
 def _lock(path: Path, mode: int) -> Iterator[int]:
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # A caller can start with closed standard streams. Keep inherited
+        # locks out of the slots subprocess replaces for captured output.
+        if fd < 3:
+            original = fd
+            fd = fcntl.fcntl(original, fcntl.F_DUPFD_CLOEXEC, 3)
+            os.close(original)
         try:
             fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -146,7 +152,7 @@ def _bootstrap(session: Session, binding: dict, budget: int) -> None:
 
 
 @contextmanager
-def _open(session: Session, budget: int, policy: str) -> Iterator[_Journal]:
+def _open(session: Session, budget: int, policy: str) -> Iterator[tuple[_Journal, int]]:
     folder, work = session._journal, session._workspace
     binding = {
         "version": 2,
@@ -188,9 +194,9 @@ def _open(session: Session, budget: int, policy: str) -> Iterator[_Journal]:
                 elif not work.exists():
                     if binding["version"] != 1 or journal.state.cursor != -1:
                         raise EngineError("missing managed workspace")
-                    session._execute("solve", "0")
+                    session._execute("solve", "0", pass_fds=(fd,))
                 os.fsync(fd)
-                yield journal
+                yield journal, fd
     except sqlite3.Error as exc:
         raise EngineError("unreadable sweep journal") from exc
 
@@ -203,7 +209,7 @@ def run(
     cancelled: Callable[[], bool] | None,
 ) -> SweepResult:
     work = session._workspace
-    with _open(session, budget, policy) as journal:
+    with _open(session, budget, policy) as (journal, journal_fd):
         while True:
             # Native snapshot takes another shared lock. Exclude a native
             # writer until the decision and the next intent are durable.
@@ -243,6 +249,8 @@ def run(
                 if not state.pending:
                     journal.append("advance", replace(state, pending=True))
             target = snap.iterations + 1
-            result = session._execute("resume-to", str(target))
+            # If Python dies before the child acquires the workspace lock,
+            # keep a second consumer from reconciling an in-flight write.
+            result = session._execute("resume-to", str(target), pass_fds=(journal_fd,))
             if result.iterations != target:
                 raise EngineError("native sweep failed to advance")

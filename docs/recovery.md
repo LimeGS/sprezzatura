@@ -38,7 +38,10 @@ the plan, executable and policy and records budget extensions, intents
 and decisions with a hash chain. The policy and generation digests together
 identify a decision within the session. The consumer holds an exclusive
 directory lock across reconciliation and a shared native lock while
-deciding. Only one new generation may be outstanding. If interrupted after
+deciding. Each native writer for a published journal inherits the exclusive
+lock. If Python exits first, another consumer must retry after that writer
+exits, even if the writer has yet to lock the workspace.
+Only one new generation may be outstanding. If interrupted after
 publication, the next call reconciles the verified snapshot before allowing
 another advance. A durable decision is reused. A callback that failed or
 was interrupted **before** its decision committed may execute again.

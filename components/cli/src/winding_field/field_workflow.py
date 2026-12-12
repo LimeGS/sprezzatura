@@ -277,7 +277,7 @@ def _prepare_run(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
     import scipy
     import torch
 
-    from block_solver import _block_order
+    from block_solver import block_order
     from constraint_templates import StencilConstraints
     from field_sources import NpyFixedValues, NpyObservations
 
@@ -304,7 +304,7 @@ def _prepare_run(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
             raise ValueError("integer order NPY required")
     else:
         order = list(itertools.product(*(range(n) for n in grid_shape)))
-    order = _block_order(order, shape, chunk)
+    order = block_order(order, shape, chunk)
     rows = None
     if "constraints" in config:
         rows = _prepared_artifact(
@@ -557,7 +557,7 @@ def verify_field(config_path, output):
 
 
 def _supervised(config_path: Path, output: Path, *, resume: bool, prefetch: bool) -> int:
-    from field_runtime import _read_json, run_supervised
+    from field_runtime import read_json, run_supervised
 
     output = output.resolve()
     if not resume and output.exists():
@@ -566,7 +566,7 @@ def _supervised(config_path: Path, output: Path, *, resume: bool, prefetch: bool
     options, metadata, sources = _prepare_run(config)
     del options  # Resident stencils/memmaps must not outlive preflight alongside the worker.
     if resume:
-        checkpoint = _read_json(output / "CHECKPOINT.json", limit=64 * 1024**2)
+        checkpoint = read_json(output / "CHECKPOINT.json", limit=64 * 1024**2)
         if (
             checkpoint is None
             or not isinstance(checkpoint.get("identity"), dict)

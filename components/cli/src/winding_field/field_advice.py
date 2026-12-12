@@ -318,10 +318,10 @@ class Advice:
             None,
         )
         if matched is not None:
-            from block_solver import _restore_advice
+            from block_solver import restore_advice
 
             progress = snapshot["manifest"]["progress"]
-            _restore_advice(
+            restore_advice(
                 matched, progress["sweep"], progress["next_block"], snapshot["scientific_sha256"]
             )
         self.identity = identity

@@ -32,7 +32,7 @@ def test_quantized_gauge_requires_exact_codec_value_and_global_residual():
 
 def test_streamed_residual_matches_full_operator_with_cross_block_group_and_fixed_values():
     from winding_field.global_residual import verify
-    from field_solver import _FieldOperator
+    from field_solver import FieldOperator
     from constraint_templates import StencilConstraints
 
     shape = (5, 6, 7)
@@ -55,7 +55,7 @@ def test_streamed_residual_matches_full_operator_with_cross_block_group_and_fixe
     def read(array):
         return lambda lo, hi: array[tuple(slice(a, b) for a, b in zip(lo, hi))]
 
-    op = _FieldOperator(torch.tensor(weights, dtype=torch.float64), None, 0)
+    op = FieldOperator(torch.tensor(weights, dtype=torch.float64), None, 0)
     rhs = op.rhs(torch.tensor(target, dtype=torch.float64), [2.0, 3.0, 4.0]).numpy()
     q = rows.restrict([0, 0, 0], shape, lambda nodes: phi.ravel()[nodes])
     gradient = op.matvec(torch.tensor(phi)).numpy() - rhs

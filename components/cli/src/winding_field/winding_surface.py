@@ -17,7 +17,7 @@ import numpy as np
 
 from winding_surface_observations import (
     WindingTile,
-    _assemble_blended_fields,
+    assemble_blended_fields,
     annotate_fibre_breaks,
     compile_winding_model_constraints,
     compute_overlap_coupling,
@@ -978,7 +978,7 @@ def read_observations(run, geometry, start, end):
         target, prob = _assemble_aligned_tiles(sub_tiles, sub_signs, box_origin, spacing, box_shape)
     else:
         safe_tiles = [_ulp_tolerant_tile(t) for t in sub_tiles]
-        target, prob, _, _ = _assemble_blended_fields(
+        target, prob, _, _ = assemble_blended_fields(
             safe_tiles,
             sub_signs,
             box_origin,

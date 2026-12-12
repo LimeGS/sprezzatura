@@ -3,6 +3,14 @@
 Notable changes to `winding-field`. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow the GitHub releases.
 
+## [Unreleased]
+
+### Added
+- Public checkpoint readers, mesh decoding, observation validation, graph
+  operators, dataset paths and profiler hooks for the integrated CLI.
+  Existing callables keep their identities and input validation. See
+  [the API migration notes](../../docs/migration/core-boundary.md).
+
 ## [2.1.0] - 2026-12-09
 
 ### Added

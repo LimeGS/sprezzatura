@@ -154,18 +154,16 @@ def main():
         profiler = None
         if args.profile:
             for owner, name, label in [
-                (field_solver, "_array", "input_validation_transfer"),
-                (field_solver, "_norm", "reductions"),
+                *block_solver.solver_profile_sites(),
                 (torch, "dot", "reductions"),
-                (field_solver._FieldOperator, "__init__", "gradient_setup"),
-                (field_solver._FieldOperator, "matvec", "gradient_operator"),
-                (field_solver._FieldOperator, "rhs", "gradient_rhs"),
-                (field_constraints._QuadraticOperator, "__init__", "constraint_setup_transfer"),
-                (field_constraints._QuadraticOperator, "matvec", "constraint_operator"),
-                (field_constraints._QuadraticOperator, "rhs", "constraint_rhs"),
+                (field_solver.FieldOperator, "__init__", "gradient_setup"),
+                (field_solver.FieldOperator, "matvec", "gradient_operator"),
+                (field_solver.FieldOperator, "rhs", "gradient_rhs"),
+                (field_constraints.QuadraticOperator, "__init__", "constraint_setup_transfer"),
+                (field_constraints.QuadraticOperator, "matvec", "constraint_operator"),
+                (field_constraints.QuadraticOperator, "rhs", "constraint_rhs"),
                 (PairCatalog, "__call__", "restriction"),
                 (field_store.BlockStore, "commit", "checkpoint"),
-                (block_solver, "_numpy", "output_transfer"),
             ]:
                 instrument(owner, name, label, stack)
             activities = [torch.profiler.ProfilerActivity.CPU]

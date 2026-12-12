@@ -941,7 +941,7 @@ def _sample_tile_field(
             prefilter=False,
             mode="nearest",
         )
-    return out, inside
+    return out, np.asarray(inside, dtype=np.bool_)
 
 
 def _sample_tile_embedding(
@@ -967,7 +967,7 @@ def _sample_tile_embedding(
             out=np.zeros_like(out[inside]),
             where=norm > 1e-6,
         )
-    return out, inside
+    return out, np.asarray(inside, dtype=np.bool_)
 
 
 def _filter_resolvable_pairs(
@@ -1375,3 +1375,7 @@ def ensure_grid_shape(
     lo_xyz: ArrayLike, hi_xyz: ArrayLike, spacing_xyz: ArrayLike, shape_zyx: Sequence[int] | None
 ) -> tuple[int, int, int]:
     return grid_shape(lo_xyz, hi_xyz, spacing_xyz, shape_zyx)
+
+
+# Supported cross-package names retain the original callable identities.
+assemble_blended_fields = _assemble_blended_fields

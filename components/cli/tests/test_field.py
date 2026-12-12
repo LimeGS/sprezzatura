@@ -679,13 +679,13 @@ def test_observation_cache_arrays_are_sealed(tmp_path, monkeypatch):
     import block_solver
 
     seen = []
-    original = block_solver._observations
+    original = block_solver.validate_observations
 
     def record(value, shape):
         seen.append(value)
         return original(value, shape)
 
-    monkeypatch.setattr(block_solver, "_observations", record)
+    monkeypatch.setattr(block_solver, "validate_observations", record)
     run = prepared_run(tmp_path / "run")
     field.solve(run, dict(sweeps=2, field_chunk=8, observation_cache_bytes=1 << 20))
     assert len(seen) == 6

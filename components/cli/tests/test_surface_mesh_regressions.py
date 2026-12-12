@@ -99,13 +99,13 @@ def test_decoder_implementation_is_part_of_resume_identity(tmp_path, monkeypatch
 
     with FieldSource(descriptor, geometry) as field:
         extract_mesh(field, root, [2.5], tile=1, stop=stop)
-    original = field_store._decode
+    original = field_store.decode_chunk
 
     def changed(*args):
         delta, offset, mask = original(*args)
         return delta, offset - 4, mask
 
-    monkeypatch.setattr(field_store, "_decode", changed)
+    monkeypatch.setattr(field_store, "decode_chunk", changed)
     with FieldSource(descriptor, geometry) as field:
         with pytest.raises(ValueError):
             extract_mesh(field, root, [2.5], tile=1, resume=True)

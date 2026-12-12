@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -1078,7 +1079,7 @@ def solve_blocks(
                     emit("RUNNING", phase="verify-final-residual", active_block=block)
                     low, high, lo, hi = bounds(key)
                     crop_shape = tuple(hi - lo)
-                    target, weights, _, receipts = _observations(load_observations(lo, hi), crop_shape)
+                    target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
                     _record_sources(seen, receipts)
                     declared = global_fixed(lo, hi, crop_shape)
                     mask = np.isfinite(declared)
@@ -1281,7 +1282,7 @@ def solve_blocks(
                         emit("RUNNING", phase="coarse-residual", active_sweep=sweep, active_block=block)
                         low, high, lo, hi = bounds(key)
                         crop_shape = tuple(map(int, hi - lo))
-                        target, weights, _, receipts = _observations(load_observations(lo, hi), crop_shape)
+                        target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
                         _record_sources(seen, receipts)
                         target, weights = _numpy(target), _numpy(weights)
                         declared = global_fixed(lo, hi, crop_shape)
@@ -1464,11 +1465,11 @@ def solve_blocks(
                         prefetch.submit(lo, hi)
                     fetched = prefetch.receive(lo, hi)
                 if fetched is None:
-                    values = _observations(load_observations(lo, hi), crop_shape)
+                    values = validate_observations(load_observations(lo, hi), crop_shape)
                 else:
-                    values = _observations(fetched, crop_shape)
+                    values = validate_observations(fetched, crop_shape)
                     if not parity:
-                        primary = _observations(load_observations(lo, hi), crop_shape)
+                        primary = validate_observations(load_observations(lo, hi), crop_shape)
                         if (
                             any(not np.array_equal(_numpy(a), _numpy(b)) for a, b in zip(values[:3], primary[:3]))
                             or values[3] != primary[3]
@@ -2018,3 +2019,24 @@ def solve_blocks(
         release_prepared()
         if prefetch is not None:
             prefetch.close()
+
+
+# Supported cross-package names retain the original callable identities.
+restore_advice = _restore_advice
+block_order = _block_order
+validate_observations = _observations
+
+
+def solver_profile_sites() -> tuple[tuple[object, str, str], ...]:
+    """Live module hooks for the CLI's opt-in, single-process phase profiler.
+
+    Return the owner, attribute and phase label. Instrument the attributes used
+    inside the solver so diagnostic runs measure the actual calls.
+    """
+    import field_solver
+
+    return (
+        (field_solver, "_array", "input_validation_transfer"),
+        (field_solver, "_norm", "reductions"),
+        (sys.modules[__name__], "_numpy", "output_transfer"),
+    )

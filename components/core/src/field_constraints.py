@@ -915,3 +915,7 @@ def solve_with_relations(
             convergence_criterion="nonlinear_residual_and_field_error_bound",
         )
     return field, info
+
+
+# Supported cross-package names retain the original callable identities.
+QuadraticOperator = _QuadraticOperator

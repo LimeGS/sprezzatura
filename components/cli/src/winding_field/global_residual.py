@@ -6,8 +6,8 @@ import math
 import numpy as np
 import torch
 
-from block_solver import _observations
-from field_solver import _FieldOperator
+from block_solver import validate_observations
+from field_solver import FieldOperator
 
 
 def verify(
@@ -102,8 +102,8 @@ def verify(
         phi = np.asarray(read(lo, hi), dtype=np.float64)
         if phi.shape != tuple(hi - lo) or not np.isfinite(phi).all():
             raise ValueError("finite field required")
-        target, weights, observed, _ = _observations(observations(lo, hi), tuple(hi - lo))
-        op = _FieldOperator(torch.tensor(weights, dtype=torch.float64), None, 0)
+        target, weights, observed, _ = validate_observations(observations(lo, hi), tuple(hi - lo))
+        op = FieldOperator(torch.tensor(weights, dtype=torch.float64), None, 0)
         rhs = op.rhs(torch.tensor(target, dtype=torch.float64), spacing).numpy()
         pinned = anchors(lo, hi)
         anchor = np.nan_to_num(pinned)

@@ -16,7 +16,7 @@ import sys
 
 import numpy as np
 
-from field_store import _json_load, _read_file, _triple
+from field_store import json_load, read_file, validate_triple
 from winding_field.surface_sources import _File
 from winding_field.util import file_sha
 
@@ -132,14 +132,14 @@ class Historical:
         file = _File(path, expected or "0" * 64)
         if file.size > 16 << 20:
             raise ValueError("historical proof metadata exceeds envelope")
-        raw = _read_file(path, file.size)
+        raw = read_file(path, file.size)
         file.check()
         digest = hashlib.sha256(raw).hexdigest()
         if expected is not None and digest != expected:
             raise ValueError("historical proof hash differs: " + str(path))
         file.digest = digest
         self._files.append(file)
-        return _json_load(raw), raw
+        return json_load(raw), raw
 
     def _load_proof(self, root, binding):
         if root.is_symlink() or (root / "tiles").is_symlink():
@@ -268,8 +268,8 @@ class Historical:
         )
 
     def tile_bounds(self, low, high):
-        lo = _triple(low)
-        hi = _triple(high)
+        lo = validate_triple(low)
+        hi = validate_triple(high)
         if any(b <= a or b > n for a, b, n in zip(lo, hi, self.shape)):
             raise ValueError("bounds outside field view")
         if self._base is None or any(b - a < 2 for a, b in zip(lo, hi)):
@@ -310,8 +310,8 @@ class Historical:
         hi = list(map(int, hi))
         result = None
         if self._affine is not None and self.physical._binding_check is None:
-            lo = _triple(lo)
-            hi = _triple(hi)
+            lo = validate_triple(lo)
+            hi = validate_triple(hi)
             if any(b <= a or b > n for a, b, n in zip(lo, hi, self.shape)):
                 raise ValueError("read outside ROI")
             self._affine.check()

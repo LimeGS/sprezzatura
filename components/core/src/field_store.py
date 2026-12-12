@@ -934,3 +934,13 @@ class BlockStore:
         except Exception:
             # Keep the original error; a failed final flush leaves the previous checkpoint.
             self.close(flush=False)
+
+
+# Supported cross-package names retain the original callable identities.
+json_bytes = _json_bytes
+json_load = _json_load
+read_file = _read_file
+decode_chunk = _decode
+decode_array = _array
+validate_triple = _triple
+validate_integer = _integer

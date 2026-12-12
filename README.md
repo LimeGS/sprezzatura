@@ -11,7 +11,7 @@ Use a full Git checkout with the snapshot commit in its history. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh
-git clone -b migration/p01-cpu-integration Sprezzatura.bundle sprezzatura
+git clone -b migration/p05-recovery Sprezzatura.bundle sprezzatura
 cd sprezzatura
 git status --short
 make doctor
@@ -20,6 +20,7 @@ make verify-pilot PYTHON=python3
 
 The pilot checks require Python 3.12, Bash, Git, Make, g++ with C++20 support
 and OpenSSL 3 development headers. On Linux the native tests also use flock.
+The local SSH transport test requires unzip.
 No model, CT, CUDA, Python scientific library or running service is required.
 Discovery of tools is informational. A missing capability does not pass its tests.
 The pilot does not run the original Python suites. See [the native protocol](docs/native.md)
@@ -112,3 +113,10 @@ combined project. The MIT licenses in [core](components/core/LICENSE) and
 [CLI](components/cli/LICENSE) apply to their respective projects. Preserve
 [third-party notices](components/cli/THIRD_PARTY.md). Studio has no declared
 root license. Never treat historical install or publication scripts as a release plan.
+
+## Additional CPU paths
+
+See [managed restart](docs/recovery.md), [surface-grid sampling](docs/native-ct.md),
+[installed certificates](docs/certificate.md) and [tile initialization](docs/tiles.md).
+The [SSH instructions](docs/remote-cpu.md) explain how to check the archive
+on a trusted Linux host and rerun the frozen CPU comparison.

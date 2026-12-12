@@ -1,4 +1,4 @@
-"""Resample an existing winding-field surface grid on a local CT array."""
+"""Resample an exported winding-field grid from NPY or pinned Zarr v2 data."""
 
 import argparse
 import ctypes
@@ -186,22 +186,26 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
             )
             if not len(select):
                 continue
-            # Bound the crop independent of the source chunk layout. Exact
-            # upper boundary samples need a second node on the negative side.
-            cell = np.minimum(coords[select].astype(np.int64), shape - 2)
-            keys = cell // 32
+            # Group by all touched chunk endpoints as well as a bounded
+            # spatial cell. Exact integer positions need no forward chunk.
+            cell = coords[select].astype(np.int64)
+            upper = np.ceil(coords[select]).astype(np.int64)
+            chunks = np.asarray(volume.chunks[::-1], dtype=np.int64)
+            keys = np.column_stack((cell // 32, cell // chunks, upper // chunks))
             order = np.lexsort(keys.T)
             cuts = np.flatnonzero(np.any(np.diff(keys[order], axis=0), axis=1)) + 1
             for group in np.split(order, cuts):
                 lo = cell[group].min(axis=0)
-                hi = np.minimum(
-                    shape,
-                    np.ceil(coords[select[group]].max(axis=0)).astype(np.int64) + 1,
-                )
-                hi = np.maximum(hi, lo + 2)
+                hi = upper[group].max(axis=0) + 1
                 crop = volume.read(lo[::-1].tolist(), hi[::-1].tolist())
                 if tuple(crop.shape) != tuple((hi - lo)[::-1]):
                     raise ValueError("CT reader returned wrong crop")
+                # The ABI needs two nodes per dimension. Extend singleton
+                # axes in memory, without reading or pinning unrelated data.
+                if 1 in crop.shape:
+                    crop = np.pad(
+                        crop, [(0, int(k == 1)) for k in crop.shape], mode="edge"
+                    )
                 indices = select[group]
                 data, mask, part = sample_ct_stack(
                     np.ascontiguousarray(crop, dtype=volume.dtype.newbyteorder("=")),

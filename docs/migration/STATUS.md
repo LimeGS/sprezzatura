@@ -2,8 +2,8 @@
 
 **Private checkpoint, unqualified.** P00 is complete. P01 is the first open
 gate. P02 through P12 contain partial implementations or evidence. Reproduce
-the code at `edeb8a3247a6e18f07c5779aa28005ef451b09f1` on
-`migration/p01-cpu-integration`. The status commit only records evidence.
+the code at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
+`migration/p05-recovery`. The status commit updates documentation and the evidence index.
 All changes are local. No production deployment, remote write or paid run.
 
 | Product | Active identity |
@@ -16,8 +16,43 @@ All changes are local. No production deployment, remote write or paid run.
 
 The [source lock](../../provenance/sources.lock.json) preserves the upstream
 commits. [Import records](../../provenance/import.json) pin the locally adapted trees.
-See [state.json](state.json) for checksums and `evidence/wave/README.md` in
+See [state.json](state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
 the private delivery for the commands and exact scope of individual runs.
+
+## Recovery and sampling update
+
+The product trees and solver binary match the previous CPU checkpoint
+`a760d01`. This branch updates the SDK, adds an optional CT shared library,
+extends certificate checks and includes [private SSH commands](../remote-cpu.md).
+The local pilot passed 93 tests, including simulated transport. No external
+SSH, macOS, production CT, Docker, OIDC or GPU runs occurred in this update.
+
+* P05 and P07. NPY gradients and pins stream through bounded crops. The
+  constraint archive, output mask and snapshot can still reside in memory.
+  The SDK holds a read lock through publication and journals managed Schwarz
+  decisions under an exclusive lock. Callbacks must tolerate repetition before
+  a decision is durable. Avoid raw native mutations on managed runs.
+  Restart checks passed on 171 Core, 102 CLI and 10 prepared cases. The
+  isolated SDK passed 25 cases. The prepared 3×4×6 field had maximum error
+  4.2455e-13 turns and relative residual 3.5385e-13 before Python extraction.
+* P07. On a fixed synthetic objective, tiles and CLI merge reduced Schwarz
+  sweeps from 13 to 8. Over ten measured pairs the total median increased
+  from 277.67 to 1,988.99 ms. Median paired time ratio was 7.22
+  (95% interval 6.93 to 7.53). Worst error was 3.644e-9 turns at ZYX
+  (0, 1, 0). Numerical checks passed. No promotion. E2 memory was unmeasured.
+* P09. C++ sampling matched the installed CLI exactly for values and masks
+  on 4,042 synthetic NPY samples and 450 Zarr samples repeated locally,
+  over loopback HTTP and offline. The CLI still supplies Zarr decoding.
+* P10. Each installed Core artifact verified four small fields including
+  AMG and rejected all four altered fields. Further checks refused an
+  incorrect objective and partial support.
+* P11. The 33-job plan is unexecuted as a full campaign. The matrix command
+  exited 2 with 244 open checks. CI now defines Linux science and Apple
+  Silicon jobs. Local validation covered workflow syntax only.
+
+For rollback use a fresh checkout at `a760d01`, the matching previous SDK
+from `evidence/recovery/previous-sdk` and a stopped copy of the previous
+session. Do not assume downgrade support for a managed journal.
 
 ## Qualification by phase
 
@@ -28,12 +63,12 @@ the private delivery for the commands and exact scope of individual runs.
 | P02 | Reconciled historical imports and built Core, CLI and Studio from this checkout | Complete the installed comparison and image checks |
 | P03 | Host parser mapped 59 operations across 39 roots. Split Studio control, worker and preview profiles. Added native binary and SDK identity checks | Capture the real candidate image and demonstrate UI, API and MCP execution for each operation. Native prepared launch from Studio stays disabled |
 | P04 | Registry, public imports, lazy loading, observation SDK, explicit native prepared CLI and SDK, installed module comparison | Finish extracting the remaining CLI logic and notebook paths. Validate all profiles |
-| P05 | Native snapshots, budgets, process signals, event delivery, replay checks and same-format upgrade probes | Complete event reconciliation, cache and concurrency matrix and legacy cross-format recovery |
+| P05 | Native snapshots, budgets, process signals, event delivery, replay checks and same-format upgrade probes, managed restart journal | Complete event reconciliation, cache and concurrency matrix and legacy cross-format recovery |
 | P06 | C++20 FP64 Jacobi PCG and bounded AMG-PCG on prepared rows | Remaining operators, precision matrix and macOS arm64 |
-| P07 | Paged vectors, temporary rows, ordered Schwarz, two levels and tile merge reference | Complete legacy block parity, mixed precision, full volume preparation and local tile solves |
+| P07 | Paged vectors, temporary rows, ordered Schwarz, two levels and tile merge comparison | Complete legacy block parity, mixed precision, full volume preparation and local tile solves |
 | P08 | Resident FP64 CUDA SLIM with cuDSS selected for native Linux flattening | Execute on NVIDIA hardware, migrate the GPU field solver and qualify multiple devices |
-| P09 | Prepared NPY to native field to verified mesh with original Python extraction | Native CT preparation, extraction, UV, TIFXYZ and real inputs |
-| P10 | Historical Core audit of 280 declarations and 153 selected checks. Both installed artifacts accepted three small native fields each and rejected their modified counterparts | Correspondence for other operators including AMG and the full recovery path |
+| P09 | Prepared NPY to native field to verified mesh with original Python extraction, C++ CT samples | Remaining CT preparation, extraction, UV, TIFXYZ and real inputs |
+| P10 | Historical Core audit of 280 declarations and 153 selected checks. Both installed artifacts accepted four small native fields each and rejected their modified counterparts | Correspondence for other operators and the full recovery path |
 | P11 | Installed Studio suite passed 870 tests before the last inventory change. All 41 affected tests and 27 candidate API cases passed on the updated wheel | Real Docker workers, remote scan browser cases, live OIDC, production CT and upgrade drills |
 | P12 | Private Git bundle, distributions, evidence index and rollback procedure | Release evidence matrix, production measurements, physical review and independent acceptance |
 

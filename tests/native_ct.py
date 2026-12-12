@@ -243,6 +243,63 @@ class Sampling(unittest.TestCase):
             ):
                 check(source)
 
+    def test_zarr_exact_boundary_needs_only_positive_weight_chunks(self):
+        from winding_field.demo import synthetic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = Path(synthetic(root / "scan"))
+            (source / "0/0.0.1").unlink()
+            meta = {
+                "frame": "world",
+                "voxel_um": 4,
+                "origin_xyz": [5, 10, 20],
+                "spacing_xyz": [1, 1, 1],
+            }
+            (root / "meta.json").write_text(json.dumps(meta))
+            args = [
+                "--grid",
+                str(root / "grid.npz"),
+                "--zarr",
+                str(source),
+                "--cache",
+                str(root / "cache"),
+                "--ct-metadata",
+                str(root / "meta.json"),
+                "--depth-offsets",
+                "0",
+                "--frame",
+                "world",
+                "--voxel-um",
+                "4",
+                "--library",
+                str(library),
+                "--output",
+            ]
+
+            def grid(x):
+                np.savez(
+                    root / "grid.npz",
+                    points_xyz=np.array([[[x + 5, 18.0, 26.0]]]),
+                    normals_xyz=np.array([[[0.0, 0.0, 1.0]]]),
+                    valid=np.ones((1, 1), bool),
+                )
+
+            grid(31.0)
+            candidate.main([*args, str(root / "integer")])
+            receipt = json.loads((root / "integer/receipt.json").read_text())
+            self.assertEqual(list(receipt["zarr"]["chunks_sha256"]), ["0/0.0.0"])
+            with np.load(root / "integer/ct_stack.npz") as stack:
+                actual = stack["values"][0, 0, 0]
+                expected = np.fromfile(source / "0/0.0.0", dtype="u1").reshape(
+                    32, 32, 32
+                )[6, 8, 31]
+                self.assertEqual(actual, expected)
+            grid(31.5)
+            with self.assertRaisesRegex(FileNotFoundError, "missing local CT chunk"):
+                candidate.main([*args, str(root / "fractional")])
+            self.assertFalse((root / "fractional").exists())
+
     def test_saved_grid(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

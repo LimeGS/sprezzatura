@@ -3,19 +3,19 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "migration/p01-cpu-integration",
-  "last_verified_code_commit": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
-  "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate.",
+  "branch": "migration/p05-recovery",
+  "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
+  "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate. CT coverage is synthetic. SSH used a local double.",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "source_lock": "provenance/sources.lock.json",
   "component_tree_lock": "provenance/import.json",
   "counts_scope": "One disposition per named receipt group, including explicitly scoped prior results. Neither phase totals nor an aggregate pass rate.",
   "counts": {
-    "PASS": 55,
+    "PASS": 58,
     "FAIL": 9,
-    "INCONCLUSIVE": 8,
-    "BLOCKED": 7,
-    "NOT_RUN": 5
+    "INCONCLUSIVE": 10,
+    "BLOCKED": 8,
+    "NOT_RUN": 6
   },
   "checks": {
     "source-inventory": {
@@ -986,6 +986,121 @@
       "artifacts": {
         "evidence/wave/plan-locked.log": "c54ab5e4adceb3905cf24b39e1aa4951b58b375e9b757b59faf5c0596d0492f1"
       }
+    },
+    "recovery-pilot": {
+      "status": "PASS",
+      "summary": "Pilot and local SSH double, SDK, installed adapter, distribution build, host staging checks and exact small native Lean witnesses. See recovery/README.md for revisions.",
+      "artifacts": {
+        "evidence/recovery/README.md": "b67269c17e9de5287b6e754b8af6a399ef747bd4c74aec974a428a4aea449c28",
+        "evidence/recovery/adapter.log": "a7fb6eb2448ca606dffcb47d48d1da9bcceb869a021cbebe5ef4035960fb900e",
+        "evidence/recovery/image-cpu.json": "d8930a97f6cf1654a7798bce42de585b1b4818834b6901ed5ce9bc5e50772ce9",
+        "evidence/recovery/image-cuda.json": "737dd50f299eff0c2db0dca0912306f0b3a6350810eb6f557c48fa10ae6e505c",
+        "evidence/recovery/image-final-cpu.json": "963e096b575091d3ae8b51990373db79d99f6e1fd45db2542aecddbb4fb84f9b",
+        "evidence/recovery/image-final-cuda.json": "dc7be7eb87fcdb9099e3227b2ec0c3f8a84b2dfa774ed4784c8f3696b682dab8",
+        "evidence/recovery/mesh-final.json": "a23eb75e3acf24610ba4d4f007565d101359176798290f1d30844029e60b5d93",
+        "evidence/recovery/mesh.json": "078bd234edeac862c0d4ac6742da5d584d956ecc5d44819c54e4b0b142b43928",
+        "evidence/recovery/packages.json": "1b14b2e0402845c7e9331dbcc7be5f9fbef926b3c30dc78f656e47d23225acd2",
+        "evidence/recovery/pilot/SHA256": "bfe106757960dbddd38917a09aaf1de502dc8e0cc3a1e52019e5826b4cec7c21",
+        "evidence/recovery/pilot/result.json": "bdaad67708a3196d428ebb5df2e5e5dc775dae47eab4340731a37efb00714b1e",
+        "evidence/recovery/previous-sdk/sprezzatura-0.0.1.dev0-py3-none-any.whl": "ada72515a19726ffa37c4b35c3d470c01b55aefd1ce9f641b0105cb8c8d3c18d",
+        "evidence/recovery/previous-sdk/sprezzatura-0.0.1.dev0.tar.gz": "4acd244aa4de38b44d25532a89c063ce128d91059f1836797f94d58553dbdf86",
+        "evidence/recovery/ruff.log": "7228850a1d21ef27060a8a97325c7e6343c07a4ae6b52fe2d6492775b17f5742",
+        "evidence/recovery/sdist-proof.json": "2368d1c04d4ad03584fbe3ae33b84c13e024096c97daea0666cb926dc87b041e",
+        "evidence/recovery/sdk-final.json": "fb1a11c54e6b95b9d4fbf2d49de2af0b4c421ea92399a97399dfc2065095c685",
+        "evidence/recovery/sdk.json": "d467f4f9e638c7966d85a504a522c7c31ef566c0b2178576d09251b1e8f5bf81",
+        "evidence/recovery/verify-science-cpu.json": "c9d329d545eda1b5e91a876413a2427c4e5d4a91b34a8b628d5f330ad58345d4",
+        "evidence/recovery/verify-science-cuda.json": "07e888cea66f391c0a2157cc9aa4f86fca42747049e432e598a6073e43971562",
+        "evidence/recovery/verify-science-final-cpu.json": "f4e14ab5b9769efd5ff3775b34ed30542fe1897f76acdce480156d9c8a801dbd",
+        "evidence/recovery/verify-science-final-cuda.json": "90b5e60ad5bbee98a0b317addf8789c1c6839a0d4fbe728d7f13bed93fac8e72",
+        "evidence/recovery/verify-sdk-cpu.json": "43de5972d6eade066c0e44171131d7c8239216a00a6512b3561dce31c2760156",
+        "evidence/recovery/verify-sdk-cuda.json": "43de5972d6eade066c0e44171131d7c8239216a00a6512b3561dce31c2760156",
+        "evidence/recovery/verify-sdk-final-cpu.json": "a94517d9c3d4095cd299035cf2c3df94c3741e2b51fbe7d01c1f597913f58fee",
+        "evidence/recovery/verify-sdk-final-cuda.json": "a94517d9c3d4095cd299035cf2c3df94c3741e2b51fbe7d01c1f597913f58fee",
+        "evidence/recovery/wheel-proof.json": "8c44bb350189bf20dd6395fb5ba28f93865c5a16d06b32de862c69aa0961c1c1"
+      }
+    },
+    "recovery-ct": {
+      "status": "PASS",
+      "summary": "Native CT, CLI masks and values on synthetic NPY and Zarr at 95c9a09.",
+      "artifacts": {
+        "evidence/recovery/ct/SHA256": "c90831fb3dce7c5466b33f3b65f9c92d766e986c26f9cbd4b1416bd739ac8171",
+        "evidence/recovery/ct/ct-build.json": "bdd81f0e10ed7f99065f0df4eade9750a3ee3c857cd3d506cf575b51a222618c",
+        "evidence/recovery/ct/ct-build.log": "a3ed141f5ae9e4f9ca621f37690bd40c59446fc0a7067fecbc9631d2136fc091",
+        "evidence/recovery/ct/ct-configure.json": "fe1c7dbe5c0fc8f1164b6ea94b9c5833fe03f5fcca758c4f35b470e54b7f0d30",
+        "evidence/recovery/ct/ct-configure.log": "a9eacbb8c67a7596e97bcec9383edd4628195bf67fdf0729d4dbbcfae43ffa00",
+        "evidence/recovery/ct/ct-native.json": "828d027821e12c0c9bc880986f6297d03f158adbe8676366842ce2e1aa62517c",
+        "evidence/recovery/ct/ct-native.log": "20addb74bdb21e2e6723185441d5938d3845954a6e99f11229e80d9ddf1e9406",
+        "evidence/recovery/ct/ct-reference.json": "0c10be6f7b216252c7bd5c1fe59b2d16806ce5c94bf39a98c79f90085803a066",
+        "evidence/recovery/ct/ct-reference.log": "bdad1bacd63031a37c4e2c271c6fa2898ef3dc2fffb8be063059004b94471a7e",
+        "evidence/recovery/ct/installed-identity.json": "522bbe770c247cbea367e4ee8e63b858f61fe68103e132e9ba807d33e05eb459",
+        "evidence/recovery/ct/installed-identity.log": "757f52ef53f9530da9a7efbf17cada58f97975c6ae0f8519fc6f4f46b47f63fe",
+        "evidence/recovery/ct/result.json": "6d04d755f1d0685031fc735a74bc988f55eb055ca9a13d417cc5b06f1637bbc8",
+        "evidence/recovery/ct/sanitizer.log": "f7b42fc9cb5bbc63cd1511ba3dd71eb48c7dbeff5f4f12df8a9f3f168cf284e0"
+      }
+    },
+    "recovery-resume": {
+      "status": "PASS",
+      "summary": "Installed restart checks at af5c884.",
+      "artifacts": {
+        "evidence/recovery/resume/SHA256": "b7e09d5a8dc3cfbfbc7887b1fc50dec5a820502267fea2f2e965b9b7eaf7b810",
+        "evidence/recovery/resume/cli-resume.json": "2330599fb38fab5cceb961e77d17e69a1d41d7800324893676a83d8aa82ce75a",
+        "evidence/recovery/resume/cli-resume.log": "76156cf70042926caf3e1144c6d8a5b3c9ebdf90e83aad2672fe4f93071949ca",
+        "evidence/recovery/resume/cli-resume.xml": "dca463e02562a4f2a25cf6d303b024b56b74b572d2fa3d1e42e4de6372cc7dfc",
+        "evidence/recovery/resume/core-resume.json": "d05d5d13052c4ed5d121f39f7c1a52c71861253769370148b3cb7e878384a369",
+        "evidence/recovery/resume/core-resume.log": "f8088bad0a62a94ac30c1941858febbdc3b8836c19433f2d591f43151c26c696",
+        "evidence/recovery/resume/core-resume.xml": "436ff488116c382b653fffe884f1943c75093d98d13aec606ebe769a834044b4",
+        "evidence/recovery/resume/installed-identity.json": "af63a7aace9e2deb4e18b788b1db1d2c8a6e351351040281e22c1abad98982b0",
+        "evidence/recovery/resume/installed-identity.log": "757f52ef53f9530da9a7efbf17cada58f97975c6ae0f8519fc6f4f46b47f63fe",
+        "evidence/recovery/resume/native.json": "d6a540e8e3578de6c76ce15e6750fcedf2c7ebdafa3586ce3e02ffb88f70f9ba",
+        "evidence/recovery/resume/native.log": "1d3463b9fe55260e6cf8a2b21771d04280ac8051c2ad8ad55eabd128a7e54194",
+        "evidence/recovery/resume/result.json": "e2ca4e96947067575c4c53a7939d49d3bf92dfe115bf0b35611437bacacb476c",
+        "evidence/recovery/resume/sdk-cli.json": "b08673e7d8dbd472b0730397727a311aafedf20555de7292475d4048c5b91e0e",
+        "evidence/recovery/resume/sdk-cli.log": "6d616eeee37bcb05f48dfc03a8c2ed96b34800cb3f41de696d691d8d19d7c119"
+      }
+    },
+    "recovery-e2": {
+      "status": "INCONCLUSIVE",
+      "summary": "Numerical acceptance, slower than cold Schwarz. No promotion.",
+      "artifacts": {
+        "evidence/recovery/e2/protocol.json": "ce6ba45f5f5c162768e2da27d1f5050cde80df3b6ab2c18e4c477f55709394ba",
+        "evidence/recovery/e2/report.json": "45fbafbfc0da4ed857651ed73abfdad9b901fd3a2db4fa27ad2ba049da0e9734",
+        "evidence/recovery/e2/samples.csv": "fa1acdbf2c678434c58654e756590cf172296920e19b9da6ba1dbb545b5ebe14",
+        "evidence/recovery/e2/samples.json": "d8e5a640d933ade066317841d4164fab7b5a25ade6f4c24cc596b9da54b81a48"
+      }
+    },
+    "recovery-plan": {
+      "status": "NOT_RUN",
+      "summary": "33 jobs listed for the full qualification.",
+      "artifacts": {
+        "evidence/recovery/plan.json": "231d1705286a5088e4ef99db00aeb589ada954ce845428f13d4a4e6879c0b87a"
+      }
+    },
+    "recovery-matrix": {
+      "status": "BLOCKED",
+      "summary": "244 checks outstanding, exit 2.",
+      "artifacts": {
+        "evidence/recovery/matrix.json": "cd845c8aa39a9102d431f501e0492185e96a8d408caee7345e9f6b699ab2034a"
+      }
+    },
+    "recovery-earlier": {
+      "status": "INCONCLUSIVE",
+      "summary": "Original regressions, failed test fixture and preliminary diagnostics retained for traceability.",
+      "artifacts": {
+        "evidence/recovery/before-boundary.log": "f905a14a16239dc309b7f04f6f8159ade83536c9e7b7ad1a586c9e4d229435b1",
+        "evidence/recovery/before-lock.log": "5598e51e35912e6c7097a498da94171b5d0920360a0ca47af238de6e6d67f558",
+        "evidence/recovery/before-review.log": "c9f270858ea7e5412c131b14cf76c74ab59984a92b6416363e9a98d01e58178f",
+        "evidence/recovery/initial/e2/protocol.json": "5ba74b909c427efe52daf9c343b38425cd4b356dd907d1abc7d7cce6e55d70b9",
+        "evidence/recovery/initial/e2/report.json": "5dbb1838bbc68a161a3656a75e75eb479af379137c5079e8f64bf26c6eb35a93",
+        "evidence/recovery/initial/e2/samples.csv": "18d2bb2499aecc7ea99c2441140c918eb4a4e2222a6fd93ed85b8deb815a6411",
+        "evidence/recovery/initial/e2/samples.json": "2c32d9abd579dd8e31e6f2a4ed4ccb36ea8acc564e011b7df767b7b37d8048eb",
+        "evidence/recovery/initial/pilot/SHA256": "234e351ed3cae54e098dc543fabb49d659e0a733fd4fe6b9c450ac3480a09977",
+        "evidence/recovery/initial/pilot/result.json": "618c20a5e4916d5989774d5c680a8b8d4b8b58471121ef7a6aea3056096f456b",
+        "evidence/recovery/initial/probe-fixture/SHA256": "c28cbbc8f4fa0559bfef71fc8815ce8d1fcdb1185da2d14703b9d32555c66f24",
+        "evidence/recovery/initial/probe-fixture/result.json": "67bc7072dd980231adacd14cfed5a7351e9403e80f951a7f092aa9e320b147da",
+        "evidence/recovery/initial/ruff.log": "0becdbd2181c376c920762a4097501c3a9fd52ca92cfe41b2adf362a60feebd7",
+        "evidence/recovery/initial/sdist-proof.json": "c4b079af4b451beddd12fa4dc842715cba9daaf66eebd7eebf211a439e773ebc",
+        "evidence/recovery/initial/wheel-proof.json": "fca6984cae7d039ae034718be7226d3d2dc0a8be8c6bc9968cf68bd7f3f1381e"
+      }
     }
   },
   "next_commands": [
@@ -1041,7 +1156,7 @@
     "candidate_gpu_run": "BLOCKED"
   },
   "cli_candidate": {
-    "monorepo": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
+    "monorepo": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
     "cli_tree": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
     "linux_native_slim_default": "cuda-resident-fp64-v1",
     "surfaces_epoch": 2,
@@ -1073,6 +1188,19 @@
     "native_sha256": "081507892dde405bd9883f64e13d02e03323fdf647480dc0a17438c5dc8f5594"
   },
   "integrated_candidate": {
+    "monorepo": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
+    "component_trees": {
+      "core": "aeefff15f74851626b94c84980da5e8a209749f8",
+      "cli": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
+      "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
+    },
+    "studio_installed_suite": "870 passed, 85 warnings on 00c74ce. After 371d113, 41 affected tests and 27 API probes passed.",
+    "contract_image": "NOT_RUN",
+    "full_gpu_execution": "BLOCKED",
+    "native_sha256": "e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f",
+    "ct_library_sha256": "61dd093f1d2a1ff8b3b93ddbceb98af1b512db4996a3e9206e2baee95cb676dc"
+  },
+  "cpu_integration_candidate": {
     "monorepo": "edeb8a3247a6e18f07c5779aa28005ef451b09f1",
     "component_trees": {
       "core": "aeefff15f74851626b94c84980da5e8a209749f8",

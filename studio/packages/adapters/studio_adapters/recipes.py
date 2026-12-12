@@ -719,6 +719,8 @@ def resolve_recipe_parameters(recipe: Recipe, parameters: dict, capabilities: Ca
         **{key: value for key, value in recipe.defaults.items() if value != "$required"},
         **{key: value for key, value in parameters.items() if value is not None},
     }
+    if recipe.operation_id.startswith("wf.prepared_") and merged.get("engine") == "native":
+        return merged  # CPU device and precision belong to the hashed recipe.
     if "device" in get_adapter(recipe.operation_id).contract["parameters"] and merged.get("device", "auto") == "auto":
         merged["device"] = "cuda" if capabilities.cuda_available else "mps" if capabilities.mps_available else "cpu"
     return merged

@@ -26,6 +26,37 @@ class SDK(unittest.TestCase):
         shutil.copyfile(fixtures / "coupled.rows", self.problem)
         self.session = sp.Session(self.problem, self.workspace, backend="cpu")
 
+    def test_diagnose_cpu_without_scientific_runtime(self):
+        check = subprocess.check_output(["sprezzatura", "doctor"], cwd=self.root)
+        report = json.loads(check)
+        self.assertEqual(report["binary_sha256"], self.session.binary_sha256)
+        self.assertEqual(report["executable"], "PASS")
+        self.assertEqual(report["shared_solver"], "NOT_RUN")
+        for args in [
+            ["--executable", str(self.root / "missing"), "doctor"],
+            ["doctor", "--library", str(self.root / "missing")],
+            ["--block-size", "1", "doctor"],
+        ]:
+            failure = subprocess.run(
+                ["sprezzatura", *args], check=False, cwd=self.root, capture_output=True
+            )
+            self.assertEqual(failure.returncode, 1)
+            self.assertTrue(json.loads(failure.stdout)["error"])
+        self.assertFalse(self.workspace.exists())
+
+    def test_parent_alias_is_bound_before_reserving_a_workspace(self):
+        directory = self.root / "parent"
+        directory.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(directory, target_is_directory=True)
+        session = sp.Session(self.problem, alias / "run", backend="cpu")
+        alias.unlink()
+        alias.symlink_to(self.root, target_is_directory=True)
+        first = session.solve(1)
+        self.assertTrue((directory / "run" / "CURRENT").exists())
+        self.assertFalse((self.root / "run").exists())
+        self.assertEqual(session.verify(), first)
+
     def test_minimal(self):
         for package in ("torch", "scipy", "numpy", "numba", "fastapi"):
             self.assertIsNone(importlib.util.find_spec(package))
@@ -416,6 +447,208 @@ class SDK(unittest.TestCase):
         self.assertEqual(list(other.iterdir()), [other / "CURRENT"])
         self.assertFalse(self.workspace.exists())
         self.assertEqual(session.solve(0).iterations, 0)
+
+    def test_managed_interrupted_bootstrap_before_current(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        seen = []
+
+        def run():
+            return session.run_policy(
+                1,
+                policy_sha256="2" * 64,
+                decide=lambda event: seen.append(event.snapshot.iterations) or False,
+            )
+
+        def interrupt(seed, action, *args):
+            self.assertEqual((action, args), ("solve", ("0",)))
+            seed._workspace.mkdir()
+            (seed._workspace / ".stage").write_bytes(b"torn")
+            raise InterruptedError
+
+        with (
+            patch.object(sp.Session, "_execute", interrupt),
+            self.assertRaises(InterruptedError),
+        ):
+            run()
+        self.assertFalse(self.workspace.exists())
+        self.assertFalse(session._journal.exists())
+        self.assertEqual(run().snapshot.iterations, 1)
+        self.assertEqual(seen, [0, 1])
+
+    def test_competing_initial_consumer_keeps_winning_policy(self):
+        from sprezzatura import sweeps
+
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        publish = sweeps._publish
+        decisions = []
+
+        def run(digest):
+            return session.run_policy(
+                1,
+                policy_sha256=digest,
+                decide=lambda e: decisions.append(e.policy_sha256) or False,
+            )
+
+        def compete(source, target, **kwargs):
+            if target == session._journal:
+                with patch.object(sweeps, "_publish", publish):
+                    run("9" * 64)
+            publish(source, target, **kwargs)
+
+        with (
+            patch.object(sweeps, "_publish", compete),
+            self.assertRaisesRegex(sp.EngineError, "already exists"),
+        ):
+            run("8" * 64)
+        self.assertEqual(run("9" * 64).snapshot.iterations, 1)
+        self.assertEqual(decisions, ["9" * 64, "9" * 64])
+
+    def test_plain_solve_wins_before_journal_publication(self):
+        from sprezzatura import sweeps
+
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        publish = sweeps._publish
+
+        def interleave(source, target, **kwargs):
+            if target == session._journal:
+                self.assertEqual(session.solve(1).iterations, 1)
+            publish(source, target, **kwargs)
+
+        with (
+            patch.object(sweeps, "_publish", interleave),
+            self.assertRaisesRegex(sp.EngineError, "existing workspace"),
+        ):
+            session.run_policy(1, policy_sha256="a" * 64, decide=lambda event: False)
+        self.assertFalse(session._journal.exists())
+        self.assertEqual(session.resume(1).iterations, 2)
+
+    def test_journal_wins_before_plain_solve(self):
+        from sprezzatura import sweeps
+
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        publish = sweeps._publish
+
+        def interleave(source, target, **kwargs):
+            publish(source, target, **kwargs)
+            if target == session._journal:
+                with self.assertRaisesRegex(sp.EngineError, "managed session"):
+                    session.solve(1)
+                self.assertFalse(self.workspace.exists())
+
+        with patch.object(sweeps, "_publish", interleave):
+            result = session.run_policy(
+                1, policy_sha256="a" * 64, decide=lambda event: False
+            )
+        self.assertEqual(result.snapshot, session.snapshot())
+        self.assertEqual(result.snapshot.iterations, 1)
+
+    def test_plain_solve_excludes_policy_through_native_creation(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        execute = session._execute
+
+        def interleave(action, *args, **kwargs):
+            if action == "solve":
+                self.assertEqual(len(kwargs["pass_fds"]), 1)
+                with self.assertRaisesRegex(sp.EngineError, "active"):
+                    session.run_policy(
+                        1, policy_sha256="a" * 64, decide=lambda event: False
+                    )
+            return execute(action, *args, **kwargs)
+
+        with patch.object(session, "_execute", interleave):
+            self.assertEqual(session.solve(1).iterations, 1)
+        self.assertFalse(session._journal.exists())
+        self.assertEqual(session.resume(1).iterations, 2)
+
+    def test_managed_crash_between_journal_and_workspace_publication(self):
+        script = """
+import os, sys
+from pathlib import Path
+import sprezzatura as sp
+run = sp.Session(sys.argv[1], sys.argv[2], backend="cpu", block_size=4)
+rename = os.rename
+def crash(source, target):
+    if Path(target) == run._workspace:
+        os._exit(72)
+    rename(source, target)
+os.rename = crash
+run.run_policy(2, policy_sha256="4"*64, decide=lambda event: False)
+"""
+        child = subprocess.run(
+            [sys.executable, "-I", "-c", script, self.problem, self.workspace],
+            check=False,
+        )
+        self.assertEqual(child.returncode, 72)
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        initial = session._journal / "initial"
+        generation = (initial / "CURRENT").read_text()
+        seen = []
+
+        def run(digest="4" * 64):
+            return session.run_policy(
+                2,
+                policy_sha256=digest,
+                decide=lambda event: seen.append(event.snapshot) or False,
+            )
+
+        with self.assertRaisesRegex(sp.EngineError, "identity"):
+            run("b" * 64)
+        self.assertFalse(self.workspace.exists())
+        self.workspace.mkdir()
+        with self.assertRaisesRegex(sp.EngineError, "already exists"):
+            run()
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.workspace.rmdir()
+        result = run()
+        self.assertFalse(initial.exists())
+        self.assertEqual(seen[0].generation_sha256, generation)
+        self.assertEqual([s.iterations for s in seen], [0, 1, 2])
+        direct = sp.Session(
+            self.problem, self.root / "whole", backend="cpu", block_size=4
+        )
+        direct.solve(2)
+        self.assertEqual(result.snapshot, direct.snapshot())
+
+    def test_managed_missing_workspace_never_replays_initial_decision(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+
+        def run():
+            return session.run_policy(0, policy_sha256="5" * 64, decide=lambda event: 1)
+
+        with self.assertRaisesRegex(TypeError, "bool"):
+            run()
+        self.workspace.rename(self.root / "moved")
+        with self.assertRaisesRegex(sp.EngineError, "missing managed workspace"):
+            run()
+        self.assertFalse(self.workspace.exists())
+
+    def test_managed_legacy_journal_reconciles_before_advancing(self):
+        import sqlite3
+        from contextlib import closing
+
+        from sprezzatura.sweeps import _Journal
+
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        digest = "7" * 64
+        binding = {
+            "version": 1,
+            "plan": asdict(session.plan),
+            "policy": digest,
+            "binary": session.binary_sha256,
+        }
+        session._journal.mkdir()
+        (session._journal / "managed").write_bytes(b"WF-SWEEPS-1\n")
+        with closing(sqlite3.connect(session._journal / "history.sqlite")) as db:
+            _Journal(db, binding, 1, True)
+        session._execute("solve", "0")
+        seen = []
+        session.run_policy(
+            1,
+            policy_sha256=digest,
+            decide=lambda e: seen.append(e.snapshot.iterations) or False,
+        )
+        self.assertEqual(seen, [0, 1])
+        self.assertEqual((session._journal / "managed").read_bytes(), b"WF-SWEEPS-1\n")
 
     def test_managed_sweeps_include_initial_and_terminal(self):
         session = sp.Session(

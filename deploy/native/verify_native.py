@@ -45,6 +45,14 @@ def verify(provenance):
         or sha(binary) != digest
     ):
         raise ValueError("unexpected native executable")
+    library = prefix / "lib/libwf_solver.so"
+    expected = (provenance / "libwf_solver.sha256").read_text().split()[0]
+    if (
+        library.is_symlink()
+        or not library.resolve().is_relative_to(prefix)
+        or sha(library) != expected
+    ):
+        raise ValueError("unexpected native solver library")
     context = json.loads((provenance / "science.json").read_bytes())
     record = context["sdk"]
     dist = importlib.metadata.distribution("sprezzatura")
@@ -65,6 +73,8 @@ def verify(provenance):
         != Path(dist.locate_file("sprezzatura/__init__.py")).resolve()
     ):
         raise ValueError("SDK import origin differs")
+    from sprezzatura.solver import solve_rows
+
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         problem = root / "sample.rows"
@@ -76,6 +86,7 @@ def verify(provenance):
         snap = session.snapshot()
         if (
             not result.converged
+            or solve_rows(problem.read_bytes(), 10, library=library) != result
             or session.verify() != result
             or snap.field != result.field
             or any(abs(x - i) > 1e-11 for i, x in enumerate(result.field, 1))

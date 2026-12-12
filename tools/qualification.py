@@ -167,6 +167,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
+            *(["grid_test", "wf_solver"] if cpu else []),
             requires=("ct-configure",),
         )
         add(
@@ -188,6 +189,35 @@ def plan(action: str, out: Path) -> list[Check]:
             library,
             requires=("ct-native", "installed-identity"),
         )
+    if cpu:
+        add(
+            "grid-native",
+            "ctest",
+            "--test-dir",
+            build_dir,
+            "--output-on-failure",
+            "--no-tests=error",
+            "-R",
+            "^grid-operators$",
+            requires=("ct-build",),
+        )
+        add(
+            "grid-reference",
+            science,
+            "-I",
+            "tests/native_grid.py",
+            build_dir / "grid_test",
+            requires=("grid-native", "installed-identity"),
+        )
+        if not verify:
+            add(
+                "profiles",
+                py,
+                "tools/test_profiles.py",
+                "--output",
+                out / "profiles",
+                requires=("native", "ct-build"),
+            )
     if cpu or resume:
         add(
             "sdk-cli",
@@ -272,7 +302,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tools/test_profiles.py",
             "--output",
             out / "profiles",
-            requires=("native",),
+            requires=("native", "ct-build"),
         )
     if cpu or lean:
         add(
@@ -690,6 +720,9 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "profiles":
+        lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
+        env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
     if check.name == "cli-cpu":
         env.pop("WINDING_REQUIRE_CUDA", None)
         if Path("/opt/vc3d/AppRun").is_file():

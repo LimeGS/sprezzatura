@@ -4,7 +4,7 @@
   "active_trees": {
     "core": "aeefff15f74851626b94c84980da5e8a209749f8",
     "cli": "6eac8fb317256ce694920318084a55488ed6e1c1",
-    "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
+    "studio": "b78cd93777ca811ca35b2620a496604a7e37470b"
   },
   "adaptations": {
     "studio": [
@@ -13,11 +13,13 @@
       "studio/Makefile",
       "studio/README.md",
       "studio/apps/web/e2e/coverage.spec.ts",
+      "studio/apps/web/e2e/native-prepared.spec.ts",
       "studio/apps/web/e2e/studio.spec.ts",
       "studio/apps/web/src/screens/Admin.tsx",
       "studio/apps/web/src/screens/Catalog.tsx",
       "studio/apps/web/src/screens/MeshExtractor.tsx",
       "studio/apps/web/src/screens/MeshFlattener.tsx",
+      "studio/apps/web/src/screens/Plan.tsx",
       "studio/deploy/Dockerfile",
       "studio/deploy/cli-image.env",
       "studio/docker-compose.yml",
@@ -31,6 +33,7 @@
       "studio/packages/adapters/studio_adapters/base.py",
       "studio/packages/adapters/studio_adapters/field_rules.py",
       "studio/packages/adapters/studio_adapters/generic.py",
+      "studio/packages/adapters/studio_adapters/native.py",
       "studio/packages/adapters/studio_adapters/publications.py",
       "studio/packages/adapters/studio_adapters/recipes.py",
       "studio/packages/adapters/studio_adapters/registry.py",
@@ -67,6 +70,7 @@
       "studio/tests/integration/test_mesh_extraction.py",
       "studio/tests/integration/test_mesh_flattening.py",
       "studio/tests/integration/test_monitoring.py",
+      "studio/tests/integration/test_native_prepared.py",
       "studio/tests/integration/test_public_ct_assets.py",
       "studio/tests/unit/test_candidate_identity.py",
       "studio/tests/unit/test_capabilities.py",
@@ -181,6 +185,6 @@
   "active_file_counts": {
     "core": 202,
     "cli": 532,
-    "studio": 399
+    "studio": 402
   }
 }

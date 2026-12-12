@@ -18,6 +18,26 @@ int wf_ct_stack_v1(const void* ct, int type, const size_t* shape_zyx,
                    const double* spacing_xyz, const double* xyz, const double* normals,
                    size_t pixels, const double* offsets, size_t layers,
                    float* values, uint8_t* valid);
+
+// Fill one C-order ZYX box [lo, hi) with native Float64 values. Each extent
+// is in [1,33]. A missing voxel can be represented by NaN. The callback runs
+// synchronously and must not keep the borrowed buffers or throw exceptions.
+// Return nonzero to abort the whole request (I/O or integrity failure).
+typedef int (*wf_ct_read_v1)(void* context, const size_t* lo, const size_t* hi,
+                             double* crop);
+
+// Same coordinates, layout and ownership as wf_ct_stack_v1. The source may
+// exceed addressable RAM. Only the cells touched by positive interpolation
+// weights and their enclosing boxes within the same chunks are requested.
+// Each shape axis is in [2,2^52], and each chunk extent must be nonzero.
+// Returns 0 on success, 1 for invalid input, 2 on reader failure, or 3 for
+// scratch allocation failure. Discard both outputs on any nonzero status.
+int wf_ct_crop_stack_v1(wf_ct_read_v1 read, void* context,
+                        const size_t* shape_zyx, const size_t* chunks_zyx,
+                        const double* origin_xyz, const double* spacing_xyz,
+                        const double* xyz, const double* normals, size_t pixels,
+                        const double* offsets, size_t layers, float* values,
+                        uint8_t* valid);
 #ifdef __cplusplus
 }
 #endif

@@ -72,3 +72,23 @@ local chunks are errors. The sampler keeps the raster and result stack in
 memory. The CLI's bounded ledger records each consumed chunk and rechecks
 it before publication. This is a per-chunk snapshot. A live remote source
 can change between requests.
+
+### Native crop requests
+
+Add `--native-crops` to the Zarr invocation to use the C++ crop planner.
+Rebuild the opt-in library first. The receipt identifies `wf_ct_crop_stack_v1`.
+The default Python crop planner and dense NPY route continue to use
+`wf_ct_stack_v1`. Both implementations use the same interpolation and
+coverage rules. No speedup on physical volumes is assumed.
+
+The crop API takes the source shape and chunk extents in ZYX order,
+including for volumes too large for one address space. C++ computes global
+fractional coordinates and groups up to 65,536 queries at a time by cell
+and both source chunk endpoints. It asks the caller to fill a single
+Float64 crop at a time. Upper bounds are exclusive. A single voxel on
+an exact chunk edge needs no forward chunk. The callback may provide
+NaN for unsupported samples. A nonzero callback result cancels the entire
+request. The Python adapter propagates the original reader exception and
+publishes nothing. The ABI is synchronous, uses no worker threads, and
+does not keep any of the caller's pointers after returning. The full
+output stack and the reader's existing cache still require separate RAM.

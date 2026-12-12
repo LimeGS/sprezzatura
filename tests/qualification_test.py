@@ -80,6 +80,23 @@ class Qualification(unittest.TestCase):
                 Path(jobs["ct-reference"].argv[-1]).is_relative_to(self.out / "ct")
             )
 
+    def test_cpu_qualifies_installed_binding_and_grid(self):
+        for action in ("test-cpu", "verify", "qualify"):
+            jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertIn("grid_test", jobs["ct-build"].argv)
+            self.assertIn("wf_solver", jobs["ct-build"].argv)
+            self.assertIn("ct-build", jobs["profiles"].requires)
+            self.assertEqual(
+                set(jobs["grid-reference"].requires),
+                {"grid-native", "installed-identity"},
+            )
+        self.assertNotIn(
+            "grid_test",
+            next(
+                job for job in q.plan("test-ct", self.out) if job.name == "ct-build"
+            ).argv,
+        )
+
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (
             "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"

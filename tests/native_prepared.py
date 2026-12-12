@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,113 @@ from winding_field.surface_workflow import run_surfaces
 
 def artifact(path):
     return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+class PreparedStorage(unittest.TestCase):
+    def test_spill_mask_and_field_match_resident_publications(self):
+        from sprezzatura import prepared
+
+        shape = (3, 2, 7)
+        mask = np.arange(np.prod(shape)).reshape(shape) % 3 != 0
+        weights = np.ones(shape)
+        gradients = np.full((*shape, 3), 0.125)
+
+        def load(lo, hi):
+            crop = tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
+            return gradients[crop], weights[crop], mask[crop], None
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(prepared, "_CROP_NODES", 3),
+        ):
+            root = Path(directory)
+            problem = root / "field.rows"
+            with problem.open("wb") as out:
+                observed = prepared._write(
+                    out, (shape, load, None, None), (1, 2, 3), True
+                )
+            self.assertIsInstance(observed, np.memmap)
+            np.testing.assert_array_equal(mask, observed)
+            prepared._publish_array(root / "mask.npy", observed, False)
+            prepared._publish_array(root / "mask.npy", mask, True)
+            for width in (None, 7):
+                session = sp.Session(
+                    problem,
+                    root / str(width),
+                    backend="cpu",
+                    block_size=width,
+                    coarse_factor=2 if width else None,
+                    spill_rows=True,
+                )
+                values = prepared._storage(session.plan.nodes, np.float64, True)
+                self.assertIsInstance(values, np.memmap)
+                first = prepared._spilled_receipt(session, "solve", values, 0)
+                self.assertFalse(first["converged"])
+                self.assertEqual(
+                    first, prepared._spilled_receipt(session, "verify", values)
+                )
+                with patch.object(prepared, "_FIELD_BATCH_BYTES", 64):
+                    ready = prepared._spilled_receipt(session, "resume-to", values, 160)
+                    snap = prepared._spilled_receipt(session, "snapshot", values)
+                self.assertTrue(ready["converged"])
+                self.assertEqual(
+                    snap.pop("generation_sha256"), session.snapshot().generation_sha256
+                )
+                self.assertEqual(ready, snap)
+                resident = session.verify()
+                self.assertIsInstance(resident.field, tuple)
+                field = root / f"field-{width}.npy"
+                prepared._publish_array(field, values.reshape(shape), False)
+                prepared._publish_array(
+                    field, np.array(resident.field).reshape(shape), True
+                )
+                values[-1] += 1
+                with self.assertRaisesRegex(sp.EngineError, "generation advanced"):
+                    prepared._spilled_receipt(session, "snapshot", values)
+
+    def test_rejects_invalid_streamed_fields(self):
+        from sprezzatura import prepared
+
+        for record, reason in (
+            (b'{"nodes":2}', "missing native field"),
+            (b'{"nodes":2,"field":[1,2,3]}', "invalid native field"),
+            (b'{"nodes":2,"field":[1,true]}', "invalid native field"),
+            (b'{"nodes":2,"field":[1,1e999]}', "invalid native field"),
+            (b'{"nodes":2,"field":[1]}', "length differs"),
+            (b'{"nodes":2,"field":[1,2,]}', "Expecting value"),
+            (b'{"nodes":2,"field":[1,2],"extra":1}', "terminator"),
+            (b'{"nodes":2,"field":null,"field":[1,2]}', "duplicate JSON field"),
+            (b'{"nodes":2,"field":[1,2]}junk', "terminator"),
+            (b'{"nodes":2,"field":[[1],2]}', "invalid native field"),
+        ):
+            with (
+                self.subTest(record=record),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                prepared._decode_report(io.BytesIO(record + b"\n"), np.empty(2), False)
+
+    def test_stream_does_not_load_the_entire_receipt(self):
+        from sprezzatura import prepared
+
+        class Bounded(io.BytesIO):
+            def read(self, size=-1):
+                if size < 0 or size > prepared._FIELD_BATCH_BYTES:
+                    raise AssertionError("unbounded read")
+                return super().read(size)
+
+        expected = np.linspace(-1, 1, 20000)
+        stream = Bounded(
+            json.dumps(
+                {"nodes": len(expected), "field": expected.tolist()},
+                separators=(",", ":"),
+            ).encode()
+            + b"\n"
+        )
+        values = prepared._storage(len(expected), np.float64, True)
+        self.assertEqual(
+            prepared._decode_report(stream, values, False), {"nodes": len(expected)}
+        )
+        np.testing.assert_array_equal(expected, values)
 
 
 class NativePrepared(unittest.TestCase):
@@ -136,6 +244,28 @@ class NativePrepared(unittest.TestCase):
                 self.assertEqual(reference.getvalue(), stream.getvalue())
                 np.testing.assert_array_equal(self.mask, mask)
 
+    def _observe_in_studio(self, receipt, expected):
+        # Isolate the adapter from all scientific packages. Only the runtime
+        # identity envelope is synthetic. The on-disk publications and the
+        # receipt come from the installed SDK and real native executable.
+        binary = Path(shutil.which("sprezzatura-native"))
+        log = self.root / "stdout.log"
+        log.write_text(json.dumps(receipt, allow_nan=False))
+        observation = subprocess.check_output(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                Path(__file__).with_name("native_observation.py"),
+                self.run,
+                log,
+                self.path,
+                hashlib.sha256(binary.read_bytes()).hexdigest(),
+            ],
+            text=True,
+        )
+        self.assertEqual(json.loads(observation)["state"], expected, observation)
+
     def test_cross_frontend(self):
         command = [
             sys.executable,
@@ -160,10 +290,13 @@ class NativePrepared(unittest.TestCase):
         first = json.loads(subprocess.check_output(command))
         self.assertFalse(first["converged"])
         self.assertNotIn("field", first)
+        self._observe_in_studio(first, "PAUSED")
         opts = {"block_size": 8, "coarse_factor": 2}
         resumed = sp.PreparedRun(
             self.path, self.run, workers=2, spill_rows=True, **opts
         ).execute("resume", 128)
+        self._observe_in_studio(first, "FAILED")
+        self._observe_in_studio(resumed, "COMPLETE")
         self.assertTrue(resumed["verification"]["global_converged"])
         self.assertEqual(resumed["verification"]["fixed_storage_max_error"], 0)
         self.assertEqual(resumed["verification"]["observed_nodes"], 71)

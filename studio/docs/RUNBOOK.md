@@ -183,8 +183,17 @@ wheel in `dist/`. By default Studio checks `profiles/` beside the directory
 specified by `PACKAGES`. Use the same profile for capture and verification.
 Studio checks the source revisions and SDK wheel, measures the verifier
 and engine in the pinned image, then runs an offline CPU solve and restart
-inside it. The lock binds those receipts to the image ID. Prepared native
-job submission remains disabled pending image and resume qualification.
+inside it. The lock binds those receipts to the image ID. Prepared native launch is opt-in for `prepared.build.npy` with this profile.
+Select `engine=native`, an absolute `native_iterations` budget, and registered
+input revisions for `config`, `target`, `weights`, `observed` plus any declared
+`fixed` and `constraints`. The API maps the recipe to isolated read-only mounts
+and preserves its declared hashes. The worker rechecks the native verifier,
+installed runtime and config in the pinned image with networking disabled.
+The CPU SDK checks scientific inputs. Resume the original job to increase
+`native_iterations` while retaining the partition and source identities.
+Only a converged attempt with a matching generation, residual verification,
+field and mask is published. Physical review is separate. Real image and
+resume qualification remain pending.
 
 ### Locked service builds
 

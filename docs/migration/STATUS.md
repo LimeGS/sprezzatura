@@ -2,7 +2,7 @@
 
 **Private checkpoint, unqualified.** P00 is complete. P01 is the first open
 gate. P02 through P12 contain partial implementations or evidence. Reproduce
-the code at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
+the earlier evidence at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
 `migration/p05-recovery`. The status commit updates documentation and the evidence index.
 The GitHub migration was merged into main at `b2f3ba6`. The import verifier
 uses P02 tree `50ca429732102c584b550c1e09cd81e566042e1b` in both histories.
@@ -15,9 +15,9 @@ select the corresponding commit in either history.
 | Product | Active identity |
 |---|---|
 | Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
-| CLI 2.1.0 | Git tree `a423977a5da594072e7719db9f00c86f8df4c88b` |
-| Studio 2.0.0 | Git tree `87d71e8e9f86ec6063929158c3bf1622fe434a73` |
-| Native Linux x86-64 | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
+| CLI 2.1.0 | Git tree `6eac8fb317256ce694920318084a55488ed6e1c1` |
+| Studio 2.0.0 | Git tree `b78cd93777ca811ca35b2620a496604a7e37470b` |
+| Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
 
 The [source lock](../../provenance/sources.lock.json) preserves the upstream
@@ -25,7 +25,32 @@ commits. [Import records](../../provenance/import.json) pin the locally adapted 
 See [state.json](state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
 the private delivery for the commands and exact scope of individual runs.
 
-## Recovery and sampling update
+## Integration update · 2026-12-12
+
+[PR 9](https://github.com/LimeGS/sprezzatura/pull/9) builds on main at
+79cfe6d. The prior campaign and counts below remain scoped to their recorded
+revisions. Consult the PR checks for results on each new commit.
+
+* P01 and P11. Replay all 235 recorded failures on installed CPU wheels.
+  Six additional cases check default selection. CUDA SLIM remains the
+  native Linux default. The CPU rendering tests select CPU charts explicitly.
+  The release plan now contains 35 jobs.
+* P03. Studio can submit and resume the prepared CPU engine with a locked
+  candidate image. The UI collects revision IDs for each declared array.
+  Validate the checkpoint, receipt metrics and publication hashes before
+  displaying verified completion. Host tests use a simulated image identity.
+* P04–P07. Added the [CPU binding](decisions/0009-solver-binding.md), doctor,
+  notebook, FP64 grid operators, managed startup recovery and contention
+  checks. Spill mode maps the mask and field and streams results. The
+  constraint archive still resides in memory. Local checks passed for 35
+  SDK cases, five binding cases and 13 installed prepared cases.
+* P09 and P10. Added native CT crop planning with the existing Zarr reader.
+  The installed Lean bridge includes a resumed coupled case. Each artifact
+  accepted five small fields and refused five altered fields.
+* No production promotion. The checks below still require their own inputs
+  and receipts. Staged CPU and CUDA contexts do not establish image parity.
+
+## Earlier recovery and sampling update
 
 At the time of this update the product trees and solver binary matched the CPU checkpoint
 `a760d01`. This branch updates the SDK, adds an optional CT shared library,
@@ -67,10 +92,10 @@ session. Do not assume downgrade support for a managed journal.
 | P00 | Frozen inventory, provenance, catalog and dependency audit | Complete for this import |
 | P01 | CLI review, 1,490 options, demo and cross-version resume. Six CPU products matched by hash | Three CPU products refused admission on both revisions. Restore a visible memory cgroup, rerun all reference gates and complete the A/B profiles |
 | P02 | Reconciled historical imports and built Core, CLI and Studio from this checkout | Complete the installed comparison and image checks |
-| P03 | Host parser mapped 59 operations across 39 roots. Split Studio control, worker and preview profiles. Added native binary and SDK identity checks | Capture the real candidate image and demonstrate UI, API and MCP execution for each operation. Native prepared launch from Studio stays disabled |
+| P03 | Host parser mapped 59 operations across 39 roots. Split Studio control, worker and preview profiles. Added native binary and SDK identity checks | Capture the real candidate image and demonstrate UI, API and MCP execution for each operation. Exercise the opt-in native prepared launcher on the real image |
 | P04 | Registry, public imports, lazy loading, observation SDK, explicit native prepared CLI and SDK, installed module comparison | Finish extracting the remaining CLI logic and notebook paths. Validate all profiles |
 | P05 | Native snapshots, budgets, process signals, event delivery, replay checks and same-format upgrade probes, managed restart journal | Complete event reconciliation, cache and concurrency matrix and legacy cross-format recovery |
-| P06 | C++20 FP64 Jacobi PCG and bounded AMG-PCG on prepared rows | Remaining operators, precision matrix and macOS arm64 |
+| P06 | C++20 FP64 Jacobi PCG and bounded AMG-PCG on prepared rows | Remaining operators and full precision and platform matrix |
 | P07 | Paged vectors, temporary rows, ordered Schwarz, two levels and tile merge comparison | Complete legacy block parity, mixed precision, full volume preparation and local tile solves |
 | P08 | Resident FP64 CUDA SLIM with cuDSS selected for native Linux flattening | Execute on NVIDIA hardware, migrate the GPU field solver and qualify multiple devices |
 | P09 | Prepared NPY to native field to verified mesh with original Python extraction, C++ CT samples | Remaining CT preparation, extraction, UV, TIFXYZ and real inputs |

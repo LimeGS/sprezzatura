@@ -32,6 +32,11 @@ For [scientific NPY recipes](docs/sdk.md#scientific-npy-recipes), select
 Read [the campaign guide](docs/migration/qualification.md) before running
 `make verify` or `make qualify`.
 
+For an in-process FP64 solve, use the [installed Python binding](docs/sdk.md#in-process-cpu-solve)
+or run the [prepared CPU notebook](notebooks/prepared_cpu.ipynb). The
+[Studio runbook](studio/docs/RUNBOOK.md) describes opt-in prepared jobs and
+the required image identity.
+
 ## Run a prepared case
 
 ```sh

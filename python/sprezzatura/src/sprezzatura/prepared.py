@@ -12,8 +12,9 @@ import importlib
 import json
 import math
 import os
+import re
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass
 from itertools import combinations, product
 from pathlib import Path
@@ -152,10 +153,25 @@ def _anchors(fixed, shape, spill):
             yield first + int(i), float(data[i])
 
 
-def _observations(stream, loader, shape, spacing, spill):
+def _storage(count, dtype, spill):
     import numpy as np
 
-    observed = np.empty(math.prod(shape), dtype=bool)
+    if not spill:
+        return np.empty(count, dtype=dtype)
+    # On POSIX the mapping owns the unlinked temporary file after close.
+    with tempfile.TemporaryFile() as file:
+        # Allocate the backing store before mmap writes so an exhausted
+        # temporary volume raises OSError instead of faulting the process.
+        remaining = count * np.dtype(dtype).itemsize
+        zeros = bytes(min(remaining, 65536))
+        while remaining:
+            remaining -= file.write(zeros[:remaining])
+        file.flush()
+        return np.memmap(file, dtype=dtype, mode="r+", shape=count)
+
+
+def _observations(stream, loader, shape, spacing, spill):
+    observed = _storage(math.prod(shape), bool, spill)
     for first, count, lo, hi in _batches(shape, spill):
         # A full suffix after the split axis keeps the interior at the
         # beginning of the crop, followed by any forward neighbours.
@@ -287,7 +303,7 @@ def _publish_array(path, values, read_only):
     import numpy as np
 
     with tempfile.NamedTemporaryFile(dir=None if read_only else path.parent) as temp:
-        np.save(temp, values, allow_pickle=False)
+        np.save(temp.file, values, allow_pickle=False)
         temp.flush()
         sha = _digest(temp.name)
         if not read_only:
@@ -299,6 +315,80 @@ def _publish_array(path, values, read_only):
         if path.is_symlink() or _digest(path) != sha:
             raise ValueError("stored generation product differs")
         return {"path": str(path), "sha256": sha}
+
+
+_FIELD_BATCH_BYTES = 65536
+
+
+def _decode_report(stream, values, compare):
+    """Decode the native writer's flat, final field array in bounded batches."""
+    import numpy as np
+
+    from . import EngineError, _number, _unique
+
+    prefix, marker, _ = stream.read(4096).partition(b',"field":[')
+    if not marker:
+        raise ValueError("missing native field")
+    header = json.loads(prefix + b',"field":null}', object_pairs_hook=_unique)
+    del header["field"]
+    start = len(prefix) + len(marker)
+    end = stream.seek(0, os.SEEK_END) - 3
+    if end <= start:
+        raise ValueError("empty native field")
+    stream.seek(end)
+    if stream.read(3) != b"]}\n":
+        raise ValueError("invalid native field terminator")
+    stream.seek(start)
+    count = 0
+    while stream.tell() < end:
+        raw = stream.read(min(end - stream.tell(), _FIELD_BATCH_BYTES))
+        if stream.tell() < end:
+            # Leave the (possibly partial) last number for the next batch.
+            raw, comma, tail = raw.rpartition(b",")
+            if not comma:
+                raise ValueError("oversized native field token")
+            stream.seek(-len(tail), os.SEEK_CUR)
+        batch = json.loads(b"[" + raw + b"]")
+        stop = count + len(batch)
+        if not batch or stop > len(values) or not all(map(_number, batch)):
+            raise ValueError("invalid native field")
+        if compare:
+            if not np.array_equal(values[count:stop], batch):
+                raise EngineError("native generation advanced during verification")
+        else:
+            values[count:stop] = batch
+        count = stop
+    if count != len(values):
+        raise ValueError("native field length differs from plan")
+    return header
+
+
+def _spilled_receipt(session, action, values, iterations=None):
+    from . import EngineError, SchwarzPlan, _ReportSummary, _SchwarzSummary
+
+    args = ()
+    if action in ("solve", "resume-to"):
+        args = (session._budget(iterations),)
+
+    def read(stream):
+        return _decode_report(stream, values, action == "snapshot")
+
+    with session._unmanaged_writer() if args else nullcontext(()) as fds:
+        data = session._request(action, *args, reader=read, pass_fds=fds)
+    summary = (
+        _SchwarzSummary if isinstance(session.plan, SchwarzPlan) else _ReportSummary
+    )
+    try:
+        if action == "snapshot":
+            generation = data.pop("generation_sha256")
+            if not re.fullmatch("[0-9a-f]{64}", generation):
+                raise ValueError("invalid generation digest")
+        result = asdict(summary(**data))
+        if action == "snapshot":
+            result["generation_sha256"] = generation
+        return result
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise EngineError("invalid or incompatible engine receipt") from exc
 
 
 @dataclass(frozen=True)
@@ -392,12 +482,19 @@ class PreparedRun:
                 raise ValueError(
                     "native source, implementation, binary or plan changed"
                 )
-            if action == "build":
-                report = session.solve(iterations)
-            elif action == "resume":
-                report = session.extend_budget(iterations)
+            if self.spill_rows:
+                field = _storage(math.prod(shape), np.float64, True)
+                native = {"build": "solve", "resume": "resume-to", "verify": "verify"}
+                report = _spilled_receipt(session, native[action], field, iterations)
             else:
-                report = session.verify()
+                if action == "build":
+                    receipt = session.solve(iterations)
+                elif action == "resume":
+                    receipt = session.extend_budget(iterations)
+                else:
+                    receipt = session.verify()
+                report = vars(receipt).copy()
+                field = report.pop("field")
             # Keep CURRENT stable across the independent residual and both
             # immutable publications. Native writers require LOCK_EX on state.
             import fcntl
@@ -408,12 +505,17 @@ class PreparedRun:
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise EngineError("native generation is being updated") from exc
-            snap = session.snapshot()
-            if asdict(snap) != asdict(report) | {
-                "generation_sha256": snap.generation_sha256
-            }:
+            if self.spill_rows:
+                result = _spilled_receipt(session, "snapshot", field)
+                values = field.reshape(shape)
+            else:
+                result = vars(session.snapshot()).copy()
+                snapshot = result.pop("field")
+                if snapshot != field:
+                    raise EngineError("native generation advanced during verification")
+                values = np.array(snapshot, dtype=np.float64).reshape(shape)
+            if result != report | {"generation_sha256": result["generation_sha256"]}:
                 raise EngineError("native generation advanced during verification")
-            values = np.array(snap.field, dtype=np.float64).reshape(shape)
 
             def read(lo, hi):
                 return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
@@ -435,8 +537,6 @@ class PreparedRun:
             _confirm_inputs(self.config, config)
             if _implementation() != identity["implementation_sha256"]:
                 raise ValueError("implementation changed during solve")
-            result = asdict(snap)
-            result.pop("field")
             result.update(
                 identity,
                 verification=check,
@@ -448,11 +548,11 @@ class PreparedRun:
                     },
                 },
             )
-            if snap.converged and not check["global_converged"]:
+            if result["converged"] and not check["global_converged"]:
                 raise EngineError("native convergence rejected by global residual")
-            if snap.converged:
+            if result["converged"]:
                 # Downstream readers use only an immutable, verified generation.
-                prefix = root / snap.generation_sha256
+                prefix = root / result["generation_sha256"]
                 read_only = action == "verify"
                 mask = _publish_array(
                     prefix.with_suffix(".mask.npy"), observed, read_only

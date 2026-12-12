@@ -42,6 +42,40 @@ class NativeCertificate(unittest.TestCase):
             ):
                 self.decode([header, *valid[1:]])
 
+    def test_rehashed_noncanonical_decimal_is_not_a_native_witness(self):
+        for token in ("+2", "2_0", "2.00", "1e-9999"):
+            with (
+                self.subTest(token=token),
+                self.assertRaisesRegex(ValueError, "noncanonical checkpoint value"),
+            ):
+                self.decode([self.header, f"{token} 3 4 5", "0 0 0 0", "0 3 4 5"])
+
+    def test_even_a_row_with_zero_final_misfit_must_be_bound(self):
+        model = cert.COUPLED_SPEC
+        cert.check_input_rows(model, cert.COUPLED_ROWS)
+        # Reweighting the second row preserves energy and stationarity at
+        # the optimum, so checking the solution alone cannot catch the drift.
+        rows = model["observations"].copy()
+        rows[1] = rows[1] | {"weight": 5}
+        altered = model | {"observations": rows}
+        self.assertEqual(cert.exact_metrics(altered, [1, 2, -1]), (24, 0))
+        with self.assertRaisesRegex(ValueError, "prepared rows differ"):
+            cert.check_input_rows(altered, cert.COUPLED_ROWS)
+        with self.assertRaisesRegex(ValueError, "incomplete model support"):
+            cert.exact_metrics(model, [1, 2])
+
+    def test_weighted_stationarity_across_owners(self):
+        model = cert.COUPLED_SPEC
+        self.assertEqual(cert.exact_metrics(model, [1, 1.5, 0]), (30, 36))
+        self.assertEqual(cert.exact_metrics(model, [1, 2, -1]), (24, 0))
+        # Omitting the row crossing the partition would treat [1, 1, -2]
+        # as optimal. The complete system detects a residual in both owners.
+        partial = model | {"observations": model["observations"][:-1]}
+        self.assertEqual(cert.exact_metrics(partial, [1, 1, -2]), (12, 0))
+        self.assertEqual(cert.exact_metrics(model, [1, 1, -2]), (48, 288))
+        with self.assertRaisesRegex(ValueError, "wrong hard anchor"):
+            cert.exact_metrics(model, [0, 2, -1])
+
     def test_duplicate_owner_keys(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             cert._load('{"lo": 2,"lo": 0}')
@@ -89,6 +123,10 @@ class NativeCertificate(unittest.TestCase):
             cert.check_bundle(path, receipt)
 
         validate(owners)
+        files["owners/Owner0000000000000004.lean"] = b"unlisted"
+        with self.assertRaisesRegex(ValueError, "unlisted or missing"):
+            validate(owners)
+        del files["owners/Owner0000000000000004.lean"]
         with self.assertRaisesRegex(ValueError, "wrong owner"):
             validate([owners[0] | {"lo": False, "hi": True}, *owners[1:]])
         receipt["block_nodes"] = True

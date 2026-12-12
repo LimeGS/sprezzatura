@@ -203,6 +203,10 @@ def installed(temp, wheel, version, native):
     result = run(
         python, "-I", ROOT / "tests/sdk_integration.py", FIXTURES, capture=True
     )
+    binding = os.environ.get("WF_SOLVER_LIBRARY")
+    if binding:
+        env["WF_SOLVER_LIBRARY"] = str(Path(binding).resolve(strict=True))
+        run(python, "-I", ROOT / "tests/solver_binding.py")
     integration_s = time.monotonic() - start
     print(result.stderr, file=sys.stderr)
     count = re.search(r"Ran ([1-9]\d*) tests? in ", result.stderr)
@@ -215,6 +219,7 @@ def installed(temp, wheel, version, native):
         "measurements": measurements,
         "tests": int(count[1]),
         "integration_s": integration_s,
+        "solver_library_sha256": sha(Path(binding)) if binding else None,
     }
 
 

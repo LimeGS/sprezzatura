@@ -8,7 +8,9 @@ import math
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -60,7 +62,7 @@ class SolvePlan:
 
 
 @dataclass(frozen=True)
-class VerificationReport(SolvePlan):
+class _ReportSummary(SolvePlan):
     iterations: int
     residual_norm: float
     relative_residual: float
@@ -68,7 +70,6 @@ class VerificationReport(SolvePlan):
     converged: bool
     reason: Literal["converged", "maxiter"]
     physical_review: Literal["unassessed"]
-    field: tuple[float, ...]
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -78,8 +79,6 @@ class VerificationReport(SolvePlan):
             or type(self.converged) is not bool
             or self.reason != ("converged" if self.converged else "maxiter")
             or self.physical_review != "unassessed"
-            or len(self.field) != self.nodes
-            or not all(map(_number, self.field))
             or not all(
                 _number(v) and v >= 0
                 for v in (self.residual_norm, self.relative_residual, self.energy)
@@ -91,6 +90,16 @@ class VerificationReport(SolvePlan):
             self.rtol, math.inf
         ):
             raise ValueError("convergence contradicts reported residual")
+
+
+@dataclass(frozen=True)
+class VerificationReport(_ReportSummary):
+    field: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if len(self.field) != self.nodes or not all(map(_number, self.field)):
+            raise ValueError("invalid native report")
 
 
 @dataclass(frozen=True)
@@ -144,6 +153,11 @@ class SchwarzPlan(SolvePlan):
             or self.blocks != (self.nodes + self.block_size - 1) // self.block_size
         ):
             raise ValueError("invalid Schwarz partition")
+
+
+@dataclass(frozen=True)
+class _SchwarzSummary(_ReportSummary, SchwarzPlan):
+    """Scalar receipt for the scientific adapter's separately streamed field."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +216,8 @@ def _call(
     coarse_factor: int | None = None,
     spill_rows: bool = False,
     amg: bool = False,
+    reader=None,
+    pass_fds: tuple[int, ...] = (),
 ) -> dict:
     options = [] if block_size is None else ["--block-size", str(block_size)]
     if coarse_factor is not None:
@@ -228,22 +244,38 @@ def _call(
         raise ValueError("AMG requires resident PCG without a partition")
     if amg:
         options.append("--amg")
-    proc = subprocess.run(
-        [binary, *options, action, problem, *args],
-        check=False,
-        text=True,
-        capture_output=True,
-    )
+    command = [binary, *options, action, problem, *args]
+    if reader is None:
+        proc = subprocess.run(
+            command, check=False, text=True, capture_output=True, pass_fds=pass_fds
+        )
+        return _response(
+            proc, action, lambda: json.loads(proc.stdout, object_pairs_hook=_unique)
+        )
+    with tempfile.TemporaryFile() as output:
+        proc = subprocess.run(
+            command,
+            check=False,
+            text=True,
+            stdout=output,
+            stderr=subprocess.PIPE,
+            pass_fds=pass_fds,
+        )
+        output.seek(0)
+        return _response(proc, action, lambda: reader(output))
+
+
+def _response(proc, action, decode):
     if proc.returncode != 0 and not (action == "verify" and proc.returncode == 2):
         raise EngineError(proc.stderr.strip() or f"{action} exited {proc.returncode}")
     try:
-        data = json.loads(proc.stdout, object_pairs_hook=_unique)
+        data = decode()
         if not isinstance(data, dict):
             raise TypeError("expected JSON object")
         if action == "verify" and data.get("converged") is not (proc.returncode == 0):
             raise ValueError("verify status and receipt disagree")
         return data
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, OverflowError) as exc:
         raise EngineError("invalid engine response") from exc
 
 
@@ -321,7 +353,10 @@ class Session:
     ) -> None:
         self._binary = _resolve(executable, backend)
         self._problem = Path(problem).absolute()
-        self._workspace = Path(workspace).absolute()
+        # Bind the parent once so namespace locks and native writes use
+        # the same directory, including on macOS where /tmp is an alias.
+        path = Path(workspace).absolute()
+        self._workspace = path.parent.resolve() / path.name
         self._binary_sha = _sha(self._binary)
         self._plan = inspect(
             self._problem,
@@ -348,7 +383,7 @@ class Session:
     def binary_sha256(self) -> str:
         return self._binary_sha
 
-    def _execute(self, action: str, *args: str) -> VerificationReport:
+    def _request(self, action: str, *args: str, reader=None, pass_fds=()) -> dict:
         if (
             _sha(self._binary) != self._binary_sha
             or _sha(self._problem) != self._input_sha
@@ -365,7 +400,15 @@ class Session:
             coarse_factor=self._coarse_factor,
             spill_rows=self._spill_rows,
             amg=self._amg,
+            reader=reader,
+            pass_fds=pass_fds,
         )
+        if any(data.get(key) != value for key, value in vars(self.plan).items()):
+            raise EngineError("receipt differs from plan")
+        return data
+
+    def _execute(self, action: str, *args: str, pass_fds=()) -> VerificationReport:
+        data = self._request(action, *args, pass_fds=pass_fds)
         try:
             if not isinstance(data.get("field"), list):
                 raise TypeError("expected flat field")
@@ -375,12 +418,7 @@ class Session:
                 report = SchwarzSnapshot if self._block_size else Snapshot
             if self._amg:
                 report = AMGSnapshot if action == "snapshot" else AMGReport
-            result = report(**data)
-            if any(
-                getattr(result, key) != value for key, value in vars(self.plan).items()
-            ):
-                raise ValueError("receipt differs from plan")
-            return result
+            return report(**data)
         except (TypeError, ValueError, OverflowError) as exc:
             raise EngineError("invalid or incompatible engine receipt") from exc
 
@@ -421,12 +459,31 @@ class Session:
             raise TypeError("invalid policy callbacks")
         return run(self, target_iterations, policy_sha256, decide, cancelled)
 
+    @contextmanager
+    def _unmanaged_writer(self) -> Iterator[tuple[int, ...]]:
+        import fcntl
+
+        from .sweeps import _lock
+
+        # Existing workspaces already exclude journal creation. Otherwise
+        # hold a shared namespace lock from the ownership check through the
+        # native write. An orphaned child must retain the same reservation.
+        guard = (
+            nullcontext()
+            if self._workspace.exists()
+            else _lock(self._workspace.parent, fcntl.LOCK_SH)
+        )
+        with guard as parent:
+            if (self._journal / "history.sqlite").exists() or (
+                self._journal / "managed"
+            ).exists():
+                raise EngineError("managed session requires run_policy")
+            yield () if parent is None else (parent,)
+
     def _update(self, action: str, iterations: int) -> VerificationReport:
-        if (self._journal / "history.sqlite").exists() or (
-            self._journal / "managed"
-        ).exists():
-            raise EngineError("managed session requires run_policy")
-        return self._execute(action, self._budget(iterations))
+        budget = self._budget(iterations)
+        with self._unmanaged_writer() as fds:
+            return self._execute(action, budget, pass_fds=fds)
 
     def solve(self, iterations: int) -> VerificationReport:
         return self._update("solve", iterations)

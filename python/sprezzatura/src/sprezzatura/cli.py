@@ -4,6 +4,8 @@ import argparse
 import json
 import sys
 from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import EngineError, Session, inspect
 
@@ -13,6 +15,44 @@ def _payload(result):
     if data.get("coarse_factor") is None:
         data.pop("coarse_factor", None)
     return data
+
+
+def _doctor(args):
+    """Check the requested executable and optional shared library using a known field."""
+    if (
+        args.block_size is not None
+        or args.workers is not None
+        or args.coarse_factor
+        or args.amg
+        or args.spill_rows
+    ):
+        raise ValueError("doctor uses a fixed CPU probe without solver overrides")
+    probe = b"WFROWS1 1 1 2 1 1\n0 1\n1 2 2 0 -1 1 1\n"
+    with TemporaryDirectory() as tmp:
+        problem = Path(tmp) / "input.rows"
+        problem.write_bytes(probe)
+        session = Session(
+            problem, Path(tmp) / "run", executable=args.executable, backend=args.backend
+        )
+        solved = session.solve(1)
+        if (
+            not solved.converged
+            or solved.field != (1.0, 3.0)
+            or session.verify() != solved
+        ):
+            raise EngineError("CPU verification failed")
+        if args.library:
+            from .solver import solve_rows
+
+            if solve_rows(probe, 1, library=args.library) != solved:
+                raise EngineError("shared solver differs from executable")
+        return {
+            "backend": solved.backend,
+            "precision": solved.precision,
+            "binary_sha256": session.binary_sha256,
+            "executable": "PASS",
+            "shared_solver": "PASS" if args.library else "NOT_RUN",
+        }
 
 
 def main() -> int:
@@ -45,6 +85,14 @@ def main() -> int:
         help="resident algebraic multigrid PCG on supported anchored graphs",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    diagnosis = commands.add_parser(
+        "doctor", help="solve and verify a two-node CPU fixture"
+    )
+    diagnosis.add_argument(
+        "--library",
+        type=Path,
+        help="also test the matching trusted libwf_solver shared object",
+    )
     for name in (
         "inspect",
         "plan",
@@ -61,6 +109,13 @@ def main() -> int:
         if name in ("solve", "resume", "resume-to"):
             command.add_argument("iterations", type=int)
     args = parser.parse_args()
+    if args.command == "doctor":
+        try:
+            print(json.dumps(_doctor(args)))
+            return 0
+        except (ValueError, EngineError, OSError) as exc:
+            print(json.dumps({"error": str(exc)}))
+            return 1
     if args.amg > 1 or (args.amg and args.workers is not None):
         parser.error("specify --amg once, without --workers")
     args.amg = bool(args.amg)

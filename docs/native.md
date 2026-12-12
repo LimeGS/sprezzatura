@@ -336,6 +336,20 @@ run `python -I tools/native_certificate.py "$exe"`. The checker decodes the
 native checkpoint directly and binds the expected input, solver, cursor and
 four-node field to an independent exact integer specification. It checks a
 nonzero external anchor with one owner per node and requires perturbed fields
-to remain uncertified. This fixture tests the translation and exact minimum
-on that problem. General floating point, CUDA, arbitrary CT inputs and the full
+to remain uncertified. Each installed artifact also checks a second, coupled
+three-node system with owner ranges [0, 2) and [2, 3). Its final observation
+couples the two free nodes to the anchor. The checker compares the recovered
+PCG generation with an uninterrupted solve and matches each commit event to
+its generation. It computes the energy and squared free residual separately
+using rational arithmetic. After one iteration these are 30 and 36. At the
+exact solution [1, 2, −1] they are 24 and 0. Perturbing node 2 must fail the
+first owner proof because node 1 depends on node 2.
+
+The output retains the four-node cases and adds `coupled_recovery` with its
+own input digest, generation hashes, receipts and rejection diagnostics.
+The checker matches all declared integer rows and anchors to the prepared
+input before solving. Both fixtures reject a changed request digest, a
+different objective and incomplete support. The Lean theorems cover the decoded final fields under
+these declared exact models. The event and recovery comparisons are runtime
+checks. General floating point, CUDA, arbitrary CT inputs and the full
 implementation remain outside the theorem.

@@ -57,16 +57,20 @@ def verify(reference, output, steps):
     required = CHECKS if steps is None else tuple(steps.split(","))
     if not set(required) <= set(CHECKS) or len(required) != len(set(required)):
         raise ValueError("unknown, empty or duplicate CLI check")
-    source = json.loads((ROOT / "provenance/sources.lock.json").read_text())["sources"][
-        "cli"
-    ]
+    sources = json.loads((ROOT / "provenance/sources.lock.json").read_text())["sources"]
+    source = sources["cli"]
+    reference_core = sources["cli_core"]["tree"]
     commit = source["commit"]
     if git(reference, "rev-parse", f"{commit}^{{tree}}") != source["tree"]:
         raise ValueError("CLI reference tree mismatch")
     head = git(ROOT, "rev-parse", "HEAD")
     tree = git(ROOT, "rev-parse", f"{head}:components/cli")
-    if git(ROOT, "status", "--porcelain", "--", "components/cli"):
-        raise ValueError("CLI checkout contains uncommitted changes")
+    core_tree = git(ROOT, "rev-parse", f"{head}:components/core")
+    locked = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
+    if tree != locked["cli"] or core_tree != locked["core"]:
+        raise ValueError("candidate CLI or core tree drift")
+    if git(ROOT, "status", "--porcelain", "--", "components/cli", "components/core"):
+        raise ValueError("science checkout contains uncommitted changes")
     if output.is_relative_to(ROOT) or output.is_relative_to(reference):
         raise ValueError("receipt directory must be outside both checkouts")
     output.mkdir(parents=True, exist_ok=False)
@@ -120,6 +124,8 @@ def verify(reference, output, steps):
         identity = {
             "monorepo": head,
             "candidate_tree": tree,
+            "candidate_core_tree": core_tree,
+            "reference_core_tree": reference_core,
             "temporary_cli_commit": exported,
             "baseline": commit,
             "verifier_sha256": hashlib.sha256(verifier.read_bytes()).hexdigest(),
@@ -128,6 +134,10 @@ def verify(reference, output, steps):
         command = [
             sys.executable,
             str(verifier),
+            "--reference-core-tree",
+            reference_core,
+            "--candidate-core-tree",
+            core_tree,
             "--baseline",
             commit,
             "--receipt",
@@ -139,9 +149,12 @@ def verify(reference, output, steps):
         receipt_path = output / "receipt.json"
         if not receipt_path.is_file():
             return original or 1
-        result = assess(
-            json.loads(receipt_path.read_bytes()), required, exported, commit
-        )
+        receipt = json.loads(receipt_path.read_bytes())
+        if receipt.get("reference_core_tree") != reference_core:
+            raise ValueError("reference core tree mismatch")
+        if receipt.get("candidate_core_tree") != core_tree:
+            raise ValueError("candidate core tree mismatch")
+        result = assess(receipt, required, exported, commit)
         (output / "assessment.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result))
         return original or {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}[result["status"]]

@@ -30,12 +30,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
 
 DEFAULT_REPO = Path(__file__).resolve().parents[1]
 REPO = DEFAULT_REPO  # CI runs the base branch's verifier on the checkout via --repo
+CANDIDATE_SRC = None
+REFERENCE_SRC = None
 STEPS = ("review", "flags", "golden", "e2e-demo", "e2e-native", "cross-version")
 
 
@@ -225,8 +228,16 @@ def probe_reuse(work):
 PROBES = dict(flags=probe_flags, golden=probe_golden, donor=probe_donor, reuse=probe_reuse)
 
 
+def science_paths(tree):
+    paths = [str(tree / "src")]
+    source = CANDIDATE_SRC if tree == REPO else REFERENCE_SRC
+    if source is not None:
+        paths.append(str(source))
+    return paths
+
+
 def run_probe(name, tree, work):
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tree / "src"), str(tree / "tests")]))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([*science_paths(tree), str(tree / "tests")]))
     if name == "golden":
         # Compare the frozen historical CPU implementation byte for byte.
         env["WINDING_SLIM_BACKEND"] = "flatboi"
@@ -277,7 +288,7 @@ def snapshot(root):
 
 
 def cli(tree, *args, cwd):
-    env = dict(os.environ, PYTHONPATH=str(tree / "src"))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(science_paths(tree)))
     return subprocess.run(
         [sys.executable, "-m", "winding_field", *map(str, args)],
         cwd=cwd,
@@ -533,6 +544,44 @@ RUNNERS = {
 }
 
 
+def export_core(tree, directory):
+    """Export one immutable source tree for a separate probe process."""
+    if not re.fullmatch(r"[0-9a-f]{40}", tree) or git("cat-file", "-t", tree) != "tree":
+        raise ValueError("expected a full Git core tree id")
+    directory.mkdir()
+    with subprocess.Popen(
+        ["git", "archive", tree, "src", "lean-verification", "pyproject.toml"],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+    ) as proc:
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+            archive.extractall(directory, filter="data")
+        if proc.wait():
+            raise ValueError("could not export core")
+    import tomllib
+
+    src = directory / "src"
+    setup = tomllib.loads((directory / "pyproject.toml").read_text())["tool"]["setuptools"]
+    for module in setup["py-modules"]:
+        if not (src / f"{module}.py").is_file():
+            raise ValueError(f"core tree is missing {module}")
+    for package in setup["packages"]:
+        root = directory / setup["package-dir"][package]
+        for pattern in ["__init__.py", *setup["package-data"][package]]:
+            files = list(root.glob(pattern))
+            if not files:
+                raise ValueError(f"missing package resources: {pattern}")
+            for path in files:
+                target = src / package / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+    pin = json.loads((REPO / "provenance/core.json").read_text())
+    for name in pin["source_sha256"]:
+        if not (src / name).is_file():
+            raise ValueError(f"core is missing {name}")
+    return src
+
+
 def core_receipt():
     """The pinned core revision and whether the core modules this Python imports are its
     sources (provenance/core.json source_sha256): a verify against another core proves
@@ -553,6 +602,12 @@ def core_receipt():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--baseline", default="origin/main", help="oracle git ref")
+    parser.add_argument(
+        "--candidate-core-tree", help="integrated core Git tree for candidate probes"
+    )
+    parser.add_argument(
+        "--reference-core-tree", help="historical core Git tree for baseline probes"
+    )
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPO, help="checkout to verify")
     parser.add_argument("--steps", default=",".join(STEPS), help="comma-separated subset")
     parser.add_argument("--out", type=Path, help="keep work files here (default: temporary)")
@@ -566,7 +621,7 @@ def main():
         sys.path[:0] = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
         print(json.dumps(PROBES[args.probe](args.work), default=str))
         return 0
-    global REPO
+    global REPO, CANDIDATE_SRC, REFERENCE_SRC
     REPO = args.repo.resolve()
     approved = REPO / "tools/verify-approved.json"
     steps = [s for s in args.steps.split(",") if s]
@@ -595,6 +650,18 @@ def main():
         core=core_receipt(),
         steps={},
     )
+    if bool(args.candidate_core_tree) != bool(args.reference_core_tree):
+        parser.error("supply both integrated and reference core trees")
+    if args.candidate_core_tree:
+        REFERENCE_SRC = export_core(args.reference_core_tree, work / "historical-core")
+        pin = json.loads((base_tree / "provenance/core.json").read_text())
+        for name, expected in pin["source_sha256"].items():
+            if hashlib.sha256((REFERENCE_SRC / name).read_bytes()).hexdigest() != expected:
+                raise ValueError(f"historical core pin mismatch for {name}")
+        receipt["reference_core_tree"] = args.reference_core_tree
+        CANDIDATE_SRC = export_core(args.candidate_core_tree, work / "integrated-core")
+        sys.path.insert(0, str(CANDIDATE_SRC))
+        receipt["candidate_core_tree"] = args.candidate_core_tree
     if not receipt["core"]["matches_pin"]:
         print(
             "FAIL  core: the imported core is not the pinned revision "

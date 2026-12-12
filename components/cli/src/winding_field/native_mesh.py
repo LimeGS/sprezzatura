@@ -336,7 +336,7 @@ def extract_mesh(
             "field_store.py": file_sha(core.field_store.__file__),
         },
         decoder_runtime=hashlib.sha256(
-            marshal.dumps(core.field_store._decode.__code__)
+            marshal.dumps(core.field_store.decode_chunk.__code__)
         ).hexdigest(),
     )
     metadata = source.identity["geometry"]

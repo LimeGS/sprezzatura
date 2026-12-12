@@ -69,3 +69,24 @@ def test_prepared_command_reports_input_errors_without_creating_output(tmp_path,
     )
     assert "configuration/input error" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_public_core_checkpoint_and_profiler_contracts(tmp_path):
+    import block_solver
+    import field_store
+
+    path = tmp_path / "manifest.json"
+    path.write_bytes(field_store.json_bytes({"b": 2, "a": 1}))
+    raw = field_store.read_file(path, expected_bytes=13)
+    assert raw == b'{"a":1,"b":2}'
+    assert field_store.json_load(raw) == {"a": 1, "b": 2}
+    with pytest.raises(ValueError, match="duplicate"):
+        field_store.json_load(b'{"a":1,"a":2}')
+    with pytest.raises(ValueError, match="size"):
+        field_store.read_file(path, expected_bytes=12)
+    phases = {
+        label
+        for owner, attr, label in block_solver.solver_profile_sites()
+        if callable(getattr(owner, attr))
+    }
+    assert phases == {"input_validation_transfer", "reductions", "output_transfer"}

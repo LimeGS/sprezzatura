@@ -81,7 +81,7 @@ test("unknown fibre coverage blocks preflight but does not leak into Demo", asyn
   await page.goto("/simple");
   await page.getByLabel(/^CT/).selectOption("r:ct-revision");
   await reuseObservations(page, { afv: true });
-  await page.getByLabel("AFV", { exact: false }).selectOption("afv-revision");
+  await page.getByRole("combobox", { name: /^AFV/ }).selectOption("afv-revision");
   await expect(page.getByText("AFV has no acquisition coverage declaration")).toBeVisible({ timeout: 5_000 });
   await expect(page.getByRole("button", { name: "Run preflight", exact: true })).toBeDisabled();
   await page.getByRole("radio", { name: /Offline demo/ }).click();

@@ -75,6 +75,7 @@ def create_plan(
     principal: CurrentPrincipal,
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
+    runs_service.check_recipe_role(payload.recipe_id, context.role)
     plan = plans_service.build_plan(
         session,
         project_id=context.project.id,
@@ -126,6 +127,7 @@ def create_run(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
+    runs_service.check_recipe_role(payload.recipe_id, context.role)
     request_digest = digest(payload.model_dump())
     record = idempotency.begin(session, f"run.create:{context.project.id}", idempotency_key, request_digest)
     if record is not None and record.response:

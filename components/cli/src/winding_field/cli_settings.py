@@ -29,7 +29,13 @@ def request_sha256(request: dict) -> str:
 
 def _yaml_settings(raw):
     import json
-    import yaml
+
+    try:
+        import yaml
+    except ModuleNotFoundError as error:
+        if error.name != "yaml":
+            raise
+        raise ValueError("YAML settings require PyYAML. Install PyYAML or use JSON.") from error
 
     class Loader(yaml.SafeLoader):
         def compose_node(self, parent, index):

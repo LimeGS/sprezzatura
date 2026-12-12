@@ -59,7 +59,7 @@ def _decode_chunk(raw: bytes, shape: _Key) -> _Chunk:
     (member sizes, finiteness, padding bits). Anything else keeps the current error.
     """
     try:
-        return field_store._decode(raw, shape)
+        return field_store.decode_chunk(raw, shape)
     except ValueError as error:
         try:
             return _decode_float64_chunk(raw, shape)
@@ -86,7 +86,9 @@ def _decode_float64_chunk(raw: bytes, shape: _Key) -> _Chunk:
                 shapes, dtype, size = specifications[member.filename]
                 if member.file_size > size + 10016 or member.flag_bits & 1:
                     raise ValueError("oversized or encrypted checkpoint member")
-                arrays[member.filename] = field_store._array(archive.read(member), shapes, dtype)
+                arrays[member.filename] = field_store.decode_array(
+                    archive.read(member), shapes, dtype
+                )
     except (zipfile.BadZipFile, EOFError, OSError, RuntimeError) as error:
         raise ValueError("invalid checkpoint NPZ") from error
     delta, offset = arrays["delta.npy"], float(arrays["offset.npy"])
@@ -135,7 +137,7 @@ class _File:
 
     def read(self) -> bytes:
         self.check()
-        raw = field_store._read_file(self.path, self.size)
+        raw = field_store.read_file(self.path, self.size)
         if hashlib.sha256(raw).hexdigest() != self.digest:
             raise ValueError("field source hash differs: " + str(self.path))
         self.check()
@@ -265,8 +267,8 @@ class FieldSource:
     ) -> None:
         if not isinstance(field, dict) or not isinstance(geometry, dict):
             raise ValueError("field and geometry must be JSON objects")
-        field = field_store._json_load(field_store._json_bytes(field))
-        geometry = field_store._json_load(field_store._json_bytes(geometry))
+        field = field_store.json_load(field_store.json_bytes(field))
+        geometry = field_store.json_load(field_store.json_bytes(geometry))
         required = {"frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx", "sheet_step"}
         if not required <= geometry.keys():
             raise ValueError("explicit geometry fields are required")
@@ -279,10 +281,10 @@ class FieldSource:
         )
         self.origin = _vector(geometry["origin_xyz"])
         self.spacing = _vector(geometry["spacing_xyz"], positive=True)
-        self.shape = field_store._triple(geometry["shape_zyx"], 1)
+        self.shape = field_store.validate_triple(geometry["shape_zyx"], 1)
         if math.prod(self.shape) > np.iinfo(np.intp).max:
             raise ValueError("field shape exceeds indexing capacity")
-        self._budget = field_store._integer(cache_bytes)
+        self._budget = field_store.validate_integer(cache_bytes)
         self._cache: OrderedDict[str, _Chunk] = OrderedDict()
         self._cache_bytes = 0
         self._arrays: list[_Npy] = []
@@ -326,7 +328,7 @@ class FieldSource:
                 if not stat.S_ISDIR(info.st_mode):
                     raise ValueError("checkpoint root must be a directory, not a symlink")
                 self._root_identity = info.st_dev, info.st_ino
-                self._manifest = field_store._json_load(self._file.read())
+                self._manifest = field_store.json_load(self._file.read())
                 self._prepare_chunks()
                 self._identity["source_identity"] = self._manifest["identity"]
             else:
@@ -355,7 +357,7 @@ class FieldSource:
             }:
                 expected = self._geometry[name]
                 if name == "shape_zyx":
-                    matches = field_store._triple(value, 1) == self.shape
+                    matches = field_store.validate_triple(value, 1) == self.shape
                 elif name in ("origin_xyz", "spacing_xyz"):
                     matches = np.array_equal(
                         _vector(value, positive=name == "spacing_xyz"), expected
@@ -380,7 +382,7 @@ class FieldSource:
             or not {"identity", "shape", "chunk", "chunks", "progress"} <= manifest.keys()
         ):
             raise ValueError("malformed checkpoint manifest")
-        self._chunk = field_store._integer(manifest["chunk"], 1)
+        self._chunk = field_store.validate_integer(manifest["chunk"], 1)
         if self._chunk > np.iinfo(np.intp).max:
             raise ValueError("chunk exceeds indexing capacity")
         self._match_geometry(manifest)
@@ -392,7 +394,7 @@ class FieldSource:
                 is None
             ):
                 raise ValueError("invalid checkpoint chunk key")
-            key = field_store._triple(tuple(int(v) for v in label.split("-")))
+            key = field_store.validate_triple(tuple(int(v) for v in label.split("-")))
             if any(k * self._chunk >= n for k, n in zip(key, self.shape)):
                 raise ValueError("checkpoint key outside field")
             if not isinstance(record, dict) or not {"path", "sha256", "bytes"} <= record.keys():
@@ -403,7 +405,7 @@ class FieldSource:
                 or re.fullmatch(re.escape(label) + r"\.g[0-9a-f]+\.npz", name) is None
             ):
                 raise ValueError("invalid checkpoint generation path")
-            size = field_store._integer(record["bytes"], 1)
+            size = field_store.validate_integer(record["bytes"], 1)
             # 8 bytes/node admits float64 deltas from earlier releases (current: float32).
             if size > math.prod(self._chunk_shape(key)) * 9 + 65536:
                 raise ValueError("oversized checkpoint payload")
@@ -454,9 +456,11 @@ class FieldSource:
     def validate_region(self, lo: Sequence[int], hi: Sequence[int]) -> None:
         """Validate retained crop inputs with the same metadata/payload checks as read, without decoding."""
         if self._remote is not None:
-            return self._remote.validate_region(field_store._triple(lo), field_store._triple(hi))
+            return self._remote.validate_region(
+                field_store.validate_triple(lo), field_store.validate_triple(hi)
+            )
         self._validate(payloads=False)
-        low, high = field_store._triple(lo), field_store._triple(hi)
+        low, high = field_store.validate_triple(lo), field_store.validate_triple(hi)
         if any(b <= a or b > n for a, b, n in zip(low, high, self.shape)):
             raise ValueError("field read outside grid")
         if self._kind != "npy":
@@ -494,9 +498,11 @@ class FieldSource:
     ) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
         """Copy a nonempty half-open integer ZYX crop and its admissible mask."""
         if self._remote is not None:
-            return self._remote.read(field_store._triple(lo), field_store._triple(hi))
+            return self._remote.read(
+                field_store.validate_triple(lo), field_store.validate_triple(hi)
+            )
         self._validate(payloads=False)
-        low, high = field_store._triple(lo), field_store._triple(hi)
+        low, high = field_store.validate_triple(lo), field_store.validate_triple(hi)
         if any(b <= a or b > n for a, b, n in zip(low, high, self.shape)):
             raise ValueError("field read outside grid")
         region = tuple(slice(a, b) for a, b in zip(low, high))

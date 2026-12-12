@@ -23,7 +23,28 @@ def installation(tmp_path):
     script = ROOT / "tools/install.sh"
     if script.exists():
         shutil.copy2(script, root / "tools/install.sh")
-    (root / "cli-contract.snapshot.json").write_text(json.dumps({"contract_digest": "fixture", "operations": []}))
+    (root / "deploy/candidate").mkdir(parents=True)
+    from studio_contracts.freeze import contract_digest, normalized_contract
+
+    capture = {"parsers": {}, "entrypoint_errors": {}, "cli_module_version": "fixture", "image": "fixture-id"}
+    digest = contract_digest(normalized_contract([], capture))
+    identity = {
+        "contract_digest": digest,
+        "variant": "cuda",
+        "cli": {"version": "fixture"},
+        "image": "fixture",
+        "image_id": "fixture-id",
+    }
+    snapshot = {
+        "schema": "winding-field-studio/cli-contract/v1",
+        "contract_digest": digest,
+        "operations": [],
+        "capture": capture,
+        "runtime_identity": identity,
+        "cli": {"image": "fixture"},
+    }
+    (root / "deploy/candidate/cli-contract.snapshot.json").write_text(json.dumps(snapshot))
+    (root / "deploy/candidate/runtime.lock.json").write_text(json.dumps(identity))
     (root / "pyproject.toml").write_text('[project]\nname="winding-field-studio"\n')
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(
@@ -166,7 +187,7 @@ def test_install_resolves_parent_independent_of_cwd_and_spaces(installation):
     )
     assert config.stdout.splitlines() == [
         str(root.parent / "winding-field-cli/.venv/bin/python"),
-        str(root / "cli-contract.snapshot.json"),
+        str(root / "deploy/candidate/cli-contract.snapshot.json"),
         str(root / "apps/web/dist"),
     ]
 

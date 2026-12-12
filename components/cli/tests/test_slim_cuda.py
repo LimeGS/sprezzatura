@@ -310,3 +310,17 @@ def test_explicit_cuda_rejects_conflicting_historical_receipt(monkeypatch):
     monkeypatch.setattr(flatboi, "resolve_app_run", lambda *a, **kw: pytest.fail("CPU fallback"))
     with pytest.raises(ValueError, match="historical"):
         flatboi.native_slim_app(None, "historical")
+
+
+def test_full_resume_checks_configuration_before_gpu(monkeypatch, tmp_path):
+    from test_field_extension import _workflow_case
+    from winding_field import workflow
+    from winding_field.flattening import slim_cuda
+
+    monkeypatch.delenv("WINDING_SLIM_BACKEND", raising=False)
+    monkeypatch.setattr(slim_cuda, "identity", lambda: pytest.fail("premature GPU probe"))
+    config = _workflow_case(tmp_path, "native", 1)
+    config.update(surface_output="native", flattening_method="slim", reserve_bytes=0)
+    workflow.run(config, until="prepare")
+    with pytest.raises(ValueError, match="configuration changed"):
+        workflow.run(dict(config, previews=True), resume=True)

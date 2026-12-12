@@ -986,3 +986,7 @@ def solve_field(
             info["kernel_fallback"] = fused_fallback
     info["elapsed_s"] = time.perf_counter() - start
     return field, info
+
+
+# Supported cross-package names retain the original callable identities.
+FieldOperator = _FieldOperator

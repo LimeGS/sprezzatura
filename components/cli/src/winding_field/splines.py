@@ -355,7 +355,7 @@ def import_curves(source, root, maps, meta, stop=None, *, cut_params=None, run=N
 
 
 def trace_qual(run, config, stop=None):
-    from .workflow import implementation_sha
+    from .workflow import implementation_sha, stage_dependencies
 
     run = Path(run)
     meta = json.loads((run / "PREPARED.json").read_bytes())
@@ -376,6 +376,7 @@ def trace_qual(run, config, stop=None):
             maps=meta["tiles_sha256"],
             generator_revision=SPLINE_REV,
             implementation=implementation_sha(),
+            dependencies=stage_dependencies("fibres", {"prediction": "qual-v2"}),
             method="qual-global-splines-v1",
             backend="cpu",
             **({"winding_surface_cut": cut_params} if cut_params is not None else {}),

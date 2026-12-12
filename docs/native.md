@@ -102,3 +102,39 @@ legacy checkpoint conversion, out-of-core Schwarz, richer masks and group
 semantics, Python bindings and cross-platform qualification. The tests here
 cover only explicit prepared rows, restart and rejection. Numerical
 comparisons require an independent oracle.
+
+## Multiplicative Schwarz for prepared rows
+
+Select the ordered block solver explicitly. The default remains Jacobi PCG.
+Each budget unit is a complete sweep. Blocks partition flattened ZYX node
+indices consecutively. The final block can be shorter.
+
+```sh
+exe=build/runtime/bin/sprezzatura-native
+casefile=fixtures/oracle/coupled.rows
+work=$(mktemp -d)
+"$exe" --block-size 4 solve "$casefile" "$work/session" 2
+"$exe" --block-size 4 resume "$casefile" "$work/session" 126
+"$exe" --block-size 4 verify "$casefile" "$work/session"
+python tools/schwarz_oracle.py "$exe"
+```
+
+The SDK accepts `Session(problem, workspace, backend="cpu", block_size=4)`.
+Each local PCG solve starts from zero correction, touches only incident rows
+and uses at most 64 iterations or the block width, whichever is smaller.
+Exterior values are read from the latest field, including hard anchors and
+nonlocal terms. Updates are sequential. The guard evaluates the difference
+of squared errors from the rounded update in long double. A positive change
+rejects the update. Only a recomputed global residual can stop the solver.
+
+WFSCHWARZ1 stores the block size before the problem hash and committed sweep
+count. Generation zero and every completed sweep are published under one
+writer lock. A crash within a sweep replays that sweep from CURRENT.
+Use the same method and partition on resume and verify. Previous WFPCG1
+sessions use the default method. Immutable generations require disk space
+proportional to the number of sweeps times the field size.
+
+The field, explicit sparse rows and incidence index fit in memory. Large
+shared rows can be scanned once per incident block. This path covers bounded
+prepared inputs. Streaming volume stores, coarse hierarchy and parallel
+colour scheduling remain separate work.

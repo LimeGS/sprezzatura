@@ -99,14 +99,26 @@ def _lasagna_runtime_error(lasagna_python: str | None) -> str | None:
         return f"Cannot check Lasagna runtime: {getattr(error, 'message', error)}"
 
 
+def science_identity_issue() -> Issue | None:
+    from .plans import get_adapter_identity
+
+    if identity := get_adapter_identity():
+        probe = runtime()
+        if probe.get("runtime_identity") != identity or probe.get("image") != identity["image"]:
+            return Issue("SCIENCE_RUNTIME_MISMATCH", "The science service needs the current CLI image and contract.")
+    return None
+
+
 def run_runtime_issue(operation_id: str, parameters: dict, capabilities: Capabilities) -> Issue | None:
-    if issue := flattening_runtime_issue(operation_id, parameters):
+    if issue := science_identity_issue() or flattening_runtime_issue(operation_id, parameters):
         return issue
     return lasagna_runtime_issue(operation_id, parameters)
 
 
 def lasagna_runtime_issue(operation_id: str, parameters: dict) -> Issue | None:
-    if operation_id != "wf.run" or parameters.get("lasagna_input"):
+    from studio_adapters.field_rules import winding_surface
+
+    if operation_id != "wf.run" or parameters.get("lasagna_input") or winding_surface(parameters):
         return None
     if not parameters.get("fibres") and parameters.get("prediction", "classical") == "classical":
         return None

@@ -1,4 +1,106 @@
-# Migration checkpoint · 20261211-main-01
+# Sprezzatura integration · 20261211-main-01
+
+**Private checkpoint. Release qualification is open.** The code under review is
+`cb1c8fb605be05f0fcf6d444c70d62d40fe3714e` on `migration/p04-integration`.
+P01 remains the first unmet gate. All three products still rely on Python
+for parts of the original workflow. The autonomous engine covers prepared
+CPU problems only. No deployment or remote write was performed.
+
+| Product | Active identity |
+|---|---|
+| Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
+| CLI 2.1.0 | Git tree `ae6bfd368340ffc3a9488778024ba37b55efef0f` |
+| Studio 2.0.0 | Git tree `0a1c9d1788f0bf004d620c5934021fd16bbed85c` |
+| Native Linux x86-64 | SHA-256 `9740cde7170ceece59bceace6539f2e2e76fd4ffbc94efc673ba4428eb27bab5` |
+| SDK 0.0.1.dev0 | Python 3.11/3.12 standard library and the matching executable |
+
+The source lock records the original Git commits. The local distribution
+index binds the active trees to individual wheel and archive hashes. A second
+build reproduced all three wheel hashes. All extracted source files matched,
+although compressed source archive bytes differed. Scope and receipts are
+in [state.json](state.json) and the delivery's evidence/integration directory.
+
+## Phase status
+
+| Phase | Verified work and remaining conditions |
+|---|---|
+| P00 | Frozen inventory, provenance, updated catalog and dependency audit passed. |
+| P01 | CLI review, 1,482 options, demo and cross-version resume passed. Six diagnostic products matched, including 864 decoded nodes exactly. Three products remain blocked by missing cgroup visibility. The golden verifier failed and the native path reported a CUDA warning. |
+| P02 | Core, CLI and Studio built from the same checkout. Candidate images and complete installed profiles still need qualification. |
+| P03 | The local parser exposes 59 operations across 39 roots. Calibration, correction, cutting and spiral extraction have candidate bindings. The archived 55-operation contract remains a control. Capture from a verified runtime image remains open. |
+| P04 | The command registry, public core imports, lazy optional dependencies, stage identity checks and observation SDK are integrated. Remaining CLI business logic and notebooks still require migration to the shared SDK. |
+| P05 | Snapshot, verification, budget extension, sweep events and replay checks are integrated. Cross-format compatibility and the full cache, prefetch and concurrency matrix remain open. |
+| P06 | C++20 FP64 Jacobi PCG handles WFROWS1. The full operator and precision matrix and macOS arm64 remain open. |
+| P07 | Sequential Schwarz supports distant couplings, energy checks and restart with an unchanged partition. Sparse rows remain resident. Coarse hierarchy, disk-backed execution, parallel dependency scheduling and tiles equivalence remain open. |
+| P08 | The candidate selects the project's resident FP64 CUDA SLIM and cuDSS for native Linux flattening. Hardware execution, GPU field solver migration and multi-GPU qualification remain open. |
+| P09 | Full-support observations convert to prepared rows. CT preparation, extraction, UV and TIFXYZ still require native migration and comparison on real inputs. |
+| P10 | 280 declarations audited. All 153 selected checks passed in groups. The installed wheel smoke passed. Six sdist assertions shared a clean build, with three accepted and three rejected. The required independent-build sdist smoke exited 137. |
+| P11 | Installed Studio passed 841 Python tests and 27 host candidate cases. All 22 selected local browser tests passed including empty audit history. The full browser suite encountered unavailable remote scan data. Live OIDC, worker images and production CT runs remain open. |
+| P12 | Local bundle, package hashes and rollback are available. The production release remains blocked. |
+
+## Numerical scope
+
+In three FP64 PCG cases the largest difference against the frozen Python
+solver was 2.665e-15 turns. Four ordered Schwarz cases passed the independent
+oracle. The largest error against the exact solution was 3.5742964144e-11
+turns on the ramp at ZYX (0, 0, 2). The worst relative residual was
+9.52678e-13. Restarted and continuous results agreed. A separate diagonal
+case solved 65,536 nodes in 512 blocks with zero residual and 15,376 KiB
+peak RSS under a 128 MiB address-space cap. Its dense matrix alone would
+require 32 GiB. This case exercises sparse storage only. End-to-end real CT
+speed and GPU memory remain unmeasured.
+
+## Validation and next action
+
+Run `bash CHECK.sh` from the unpacked private delivery. The check covers
+archive integrity, source and distribution identities, the native oracle,
+restart and the installed SDK. See [rollback](rollback.md) for recovery.
+Repeat the frozen CLI golden verifier with a readable memory controller
+before any release decision. See the [validation guide](validation.md)
+and the machine-readable next commands for the remaining environment checks.
+
+### Final installed checks
+
+The complete Core CPU suite passed 1,671 tests with 92.63% coverage.
+The proof selection overlaps some test groups. No aggregate test count is
+reported. The Studio browser cases ran against the host contract in local
+development mode. The later dispatch policy change passed the complete
+installed Python suite and the explicit contract selection. The isolated
+pre-change reproducer returned 202 for operator retry, clone and experiment
+launch. The integrated service returned 403 in all three cases.
+
+### Paired dispatch benchmark
+
+On the same Linux CPU, the twelve-node ramp ran two warm-up pairs and ten
+measured pairs pinned to CPU 8. Both versions converged in eleven iterations.
+Median process time including verification was 1,352.95 ms for the Python
+reference and 171.44 ms for the prepared executable adapter. Median adapter
+peak RSS was 228,740 and 17,920 KiB respectively. Verification alone rose
+from 80.65 to 82.10 ms. These runs include different import, preparation and
+publication costs. CLI tests were active elsewhere on the same host.
+The recorded paired median ratio of 7.93 applies only to this startup-heavy
+fixture. It does not establish field solver speed, process-tree peak memory,
+GPU performance or CT throughput. The protocol marks the result ineligible
+for promotion.
+
+Two CLI tests that passed at the frozen source regressed when CUDA was
+requested before checking a changed CT or recording an empty CT failure.
+The revised workflow validates the recipe first and resolves the GPU in
+the native worker. A regression case also rejects any GPU probe before an
+invalid resume configuration is refused. The remaining whole-sheet LSCM
+failure reproduced on the frozen source and the candidate. The host lacks
+a readable cgroup memory controller. No resource checks were disabled.
+
+The final focused CLI pass ran 245 tests successfully and skipped five.
+A separate broader selection stopped at the first failed resource check
+after 260 passes and one skip. The full CLI suite is incomplete. The initial
+concurrent runs of Core, Studio and CLI were interrupted by memory pressure.
+The complete Core and Studio Python suites subsequently finished in isolated
+environments. No hardware qualification follows from the CPU tests.
+
+## Historical evidence through 2008076
+
+The remainder records earlier attempts and open items at that revision. The phase table above supersedes these historical dispositions.
 
 Work is local to the private Sprezzatura checkout. The evidence below covers
 the Python products and C++ pilot through `86e26d370a8a4f1f6971103cb6126e4e40dad02a`.

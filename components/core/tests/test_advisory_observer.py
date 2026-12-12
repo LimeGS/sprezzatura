@@ -274,7 +274,13 @@ def test_sweep_clock_does_not_count_existing_boundary_verifications(tmp_path, mo
 
     monkeypatch.setattr("block_solver.solve_field", solve)
     journal = Journal(tmp_path / "journal.json")
-    solve_blocks(tmp_path / "field", **options(), observer=journal, stop=existing_boundary)
+    solve_blocks(
+        tmp_path / "field",
+        **options(),
+        observer=journal,
+        stop=existing_boundary,
+        on_sweep=lambda event: existing_boundary(),
+    )
     assert [r["metrics"]["active_wall_s"] for r in journal.closures] == [2.0, 2.0]
     assert [r["metrics"]["work_s"] for r in journal.closures] == [2.0, 2.0]
 

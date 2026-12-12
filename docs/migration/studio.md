@@ -38,16 +38,17 @@ libigl 2.6.3, imageio 2.38.2 and lazy-loader 0.6 to the CPU environment.
 - Extend the export-sheets turn pipeline, export-spiral-crossings support mask
   and extract-range correction controls. See compatibility.csv for each parameter.
 
-The CUDA-default candidate preserved the 39 roots and 59 operations. Its updated
+The integrated candidate preserved the 39 roots and 59 operations. Its updated
 parser descriptions changed the reported differences for export-sheets, plan
 and run. The host digest is
-`8bc6f42a487045548c3489237e5e6515644eed5d6a3cc03616eceebe3ea5a840`.
+`bf144df1f003bbeb85a05aebbaea35872b06bfe7e7e8b7b6f60c079bbad73255`.
 Studio requires an explicitly selected candidate CLI image to run jobs.
 
 The host digest is diagnostic. The probe applies Studio's existing normalization
 of host-dependent defaults. The matrix compares parameter names and attributes.
 Its digest also covers the complete parser, including default values. Candidate
-contract, UI/API/MCP, receipt execution and science remain independently NOT_RUN.
+container contract, deployment and end-to-end science require the actual image.
+The host-only tests exercise API/MCP routing using the installed CLI parser.
 No Docker executable was available to inspect the integrated image. Re-run
 Studio's image capture in an isolated copy with a verified local build before
 regenerating contracts or promoting any runtime. The local lock now matches Studio 2.0.0. The CLI 2.0.3

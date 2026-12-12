@@ -55,3 +55,26 @@ the new CLI, select `WINDING_SLIM_BACKEND=flatboi` explicitly. A backend
 override does not replace the recorded workflow epoch or numerical identity.
 For CUDA processing of the same data, create a fresh output and keep the
 existing checked products available until both outputs have been compared.
+
+## Integrated checkpoint
+
+Stop writers first. Preserve the input, binary, hashes, CURRENT pointer,
+referenced generations and the complete workspace on a private copy. For a
+source rollback to the preceding candidate use a new checkout.
+
+```sh
+git worktree add --detach ../sp-prior 20080768df917c9a6901d37308088cfd24a6523a
+```
+
+A source rollback does not migrate a session. Keep the matching executable for
+each generation. For WFSCHWARZ1, verify the copy with the original width before
+resuming. Use the width recorded for that run in place of 4.
+
+```sh
+sprezzatura-native --block-size 4 verify "$INPUT" "$COPY"
+```
+
+An incomplete verified iterate returns 2. Check the receipt and retained
+generation identity before resuming. Keep older PCG workspaces separate.
+Disable administrative dispatch on older Studio versions that lack the
+requeue and experiment guards.

@@ -13,7 +13,7 @@ from ..errors import ApiError
 from ..models import Evaluation, Experiment, ExperimentTrial, Run
 from ..schemas import ExperimentCreate, RunCreate
 from ..settings import Settings
-from .runs import create_run
+from .runs import check_recipe_role, create_run
 
 
 def create_experiment(
@@ -86,6 +86,7 @@ def launch_experiment(
     *,
     project_id: str,
     actor: str,
+    role: str,
     experiment_id: str,
     config: Settings,
     correlation_id: str,
@@ -93,6 +94,7 @@ def launch_experiment(
     experiment = session.get(Experiment, experiment_id)
     if experiment is None or experiment.project_id != project_id:
         raise ApiError(404, "EXPERIMENT_NOT_FOUND", "experiment not found")
+    check_recipe_role((experiment.plan or {}).get("recipe_id"), role)
     if experiment.state != "FROZEN":
         raise ApiError(409, "EXPERIMENT_NOT_FROZEN", f"experiment is {experiment.state}")
     frozen_inputs = (experiment.frozen_inputs or {}).get("input_revisions") or {}

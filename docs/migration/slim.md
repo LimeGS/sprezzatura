@@ -51,3 +51,12 @@ the solver identity and decoded UV coordinates. Full export qualification
 also requires the upstream real-mesh comparisons, original inputs and
 iteration limits. For the legacy CPU comparator, provision the reference
 separately. Capture candidate measurements and GPU peak memory before deployment.
+
+## Validation order
+
+The CLI checks the selected recipe before opening a run. It defers the GPU
+probe until the native worker needs flattening. This preserves CT input
+change detection and the failure record for an empty volume on a CPU host.
+The worker verifies or records CUDA-SLIM.json before consuming a new GPU
+result. A mesh-only request leaves the runtime unbound. A failed CUDA
+probe cannot switch the run to the historical executable.

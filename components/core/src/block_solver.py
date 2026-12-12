@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -15,6 +16,7 @@ from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
@@ -41,10 +43,23 @@ from field_constraints import QuadraticConstraints
 from field_prefetch import ObservationPrefetch
 from field_runtime import ResourceUnavailable, check_resources
 from field_solver import PreparedField, _FieldOperator, solve_field
-from field_store import BlockStore, _sync_directory, atomic_json
+from field_store import BlockStore, CheckpointSnapshot, _sync_directory, atomic_json
 
 _EXACT_VERIFY_NODES = 4096
 _EXACT_VERIFY_SLOTS = 8192
+
+
+@dataclass(frozen=True)
+class SweepCommitted:
+    """Initial state (sweep zero) or a fully published sweep under the writer lease.
+
+    The checkpoint hash identifies the exact generation, including its budget.
+    The scientific hash omits the budget so policy journals can follow extensions.
+    """
+
+    sweep: int
+    scientific_sha256: str
+    snapshot: CheckpointSnapshot
 
 
 class AdvisoryIntegrityError(RuntimeError):
@@ -269,6 +284,7 @@ def solve_blocks(
     local_workers: int = 1,
     local_devices: Sequence[str] | None = None,
     verify_final_residual: bool = False,
+    on_sweep: Callable[[SweepCommitted], bool] | None = None,
 ) -> dict[str, Any]:
     """Solve each explicit owned core, persisting its exact next-block cursor.
 
@@ -290,6 +306,12 @@ def solve_blocks(
     their nodes take inside an owned block's halo (unset nodes there read as 0).
     Stop/admission are checked at block boundaries and immediately before solve
     and commit. A long solver call is not a hard real-time interruption point.
+
+    Optional on_sweep runs synchronously on the initial committed state and
+    each durable sweep including the last. Return True to stop before more work.
+    Resuming a boundary replays its event, so deduplicate by generation in the
+    policy journal. A partial sweep resumes without an extra decision. A callback
+    exception propagates with its committed checkpoint available for recovery.
 
     Local convergence applies before core quantization, not to the decoded core
     or assembled field. Budget exhaustion is explicitly not global convergence.
@@ -484,6 +506,8 @@ def solve_blocks(
             raise ValueError("verify_final_residual must be boolean")
         if fixed is not None and not callable(fixed):
             raise ValueError("fixed must be a bounds callable")
+        if on_sweep is not None and not callable(on_sweep):
+            raise ValueError("on_sweep must be callable")
         for callback in (stop, admit):
             if callback is not None and not callable(callback):
                 raise ValueError("stop/admit must be callable")
@@ -759,6 +783,20 @@ def solve_blocks(
                     manifest=store.manifest,
                 )
 
+            boundary_s = 0.0
+
+            def policy_stopped() -> bool:
+                nonlocal boundary_s
+                if on_sweep is None:
+                    return False
+                before_policy = time.perf_counter()
+                event = SweepCommitted(len(completed), scientific_sha, store.snapshot())
+                decision = on_sweep(event)
+                boundary_s += time.perf_counter() - before_policy
+                if type(decision) is not bool:
+                    raise TypeError("on_sweep must return a boolean")
+                return decision
+
             def observer_error(error):
                 message = f"{type(error).__name__}: {error}"
                 if len(observer_errors) < 16:
@@ -820,8 +858,6 @@ def solve_blocks(
                 if status == "RUNNING":
                     running_published = True
                 return result
-
-            boundary_s = 0.0
 
             def stopped():
                 nonlocal boundary_s
@@ -1078,7 +1114,7 @@ def solve_blocks(
                     emit("RUNNING", phase="verify-final-residual", active_block=block)
                     low, high, lo, hi = bounds(key)
                     crop_shape = tuple(hi - lo)
-                    target, weights, _, receipts = _observations(load_observations(lo, hi), crop_shape)
+                    target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
                     _record_sources(seen, receipts)
                     declared = global_fixed(lo, hi, crop_shape)
                     mask = np.isfinite(declared)
@@ -1281,7 +1317,7 @@ def solve_blocks(
                         emit("RUNNING", phase="coarse-residual", active_sweep=sweep, active_block=block)
                         low, high, lo, hi = bounds(key)
                         crop_shape = tuple(map(int, hi - lo))
-                        target, weights, _, receipts = _observations(load_observations(lo, hi), crop_shape)
+                        target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
                         _record_sources(seen, receipts)
                         target, weights = _numpy(target), _numpy(weights)
                         declared = global_fixed(lo, hi, crop_shape)
@@ -1464,11 +1500,11 @@ def solve_blocks(
                         prefetch.submit(lo, hi)
                     fetched = prefetch.receive(lo, hi)
                 if fetched is None:
-                    values = _observations(load_observations(lo, hi), crop_shape)
+                    values = validate_observations(load_observations(lo, hi), crop_shape)
                 else:
-                    values = _observations(fetched, crop_shape)
+                    values = validate_observations(fetched, crop_shape)
                     if not parity:
-                        primary = _observations(load_observations(lo, hi), crop_shape)
+                        primary = validate_observations(load_observations(lo, hi), crop_shape)
                         if (
                             any(not np.array_equal(_numpy(a), _numpy(b)) for a, b in zip(values[:3], primary[:3]))
                             or values[3] != primary[3]
@@ -1828,7 +1864,7 @@ def solve_blocks(
                     if coarse_factor is not None:
                         coarse_status.update(stage="done", next_block=len(ordered))
                     # Publish the finished sweep while the next one starts from memory.
-                    store.flush(wait=False)
+                    store.flush(wait=on_sweep is not None)
                 emit("RUNNING", phase="checkpointed")
 
             def colour_batch(sweep, start, end):
@@ -1960,6 +1996,8 @@ def solve_blocks(
                     completed_advice()
                 if stopped():
                     return emit("CHECKPOINTED_STOP")
+                if first_block in (0, len(ordered)) and policy_stopped():
+                    return emit("CHECKPOINTED_STOP")
                 if first_block == len(ordered):
                     first_sweep, first_block, maximum = first_sweep + 1, 0, 0.0
                 for sweep in range(first_sweep, sweeps + 1):
@@ -1991,18 +2029,20 @@ def solve_blocks(
                                 continue
                             if colour_batch(sweep, start, end) == "stop":
                                 return emit("CHECKPOINTED_STOP")
-                        continue
-                    for block in range(begin, len(ordered)):
-                        block_started = time.perf_counter() if observer is not None else None
-                        block_boundary_start = boundary_s
-                        job = prepare_block(sweep, block, block, gate=True)
-                        if isinstance(job, str):
-                            return emit("CHECKPOINTED_STOP")
-                        solved = solve_block(job)
-                        if stopped():
-                            return emit("CHECKPOINTED_STOP")
-                        commit_block(sweep, job, solved, block_started, block_boundary_start)
-                        del job, solved
+                    else:
+                        for block in range(begin, len(ordered)):
+                            block_started = time.perf_counter() if observer is not None else None
+                            block_boundary_start = boundary_s
+                            job = prepare_block(sweep, block, block, gate=True)
+                            if isinstance(job, str):
+                                return emit("CHECKPOINTED_STOP")
+                            solved = solve_block(job)
+                            if stopped():
+                                return emit("CHECKPOINTED_STOP")
+                            commit_block(sweep, job, solved, block_started, block_boundary_start)
+                            del job, solved
+                    if on_sweep is not None and (stopped() or policy_stopped()):
+                        return emit("CHECKPOINTED_STOP")
                 if verify_final_residual and residual_check["available"] and not verify_checkpoint():
                     return emit("CHECKPOINTED_STOP")
                 return emit("SWEEP_BUDGET_REACHED")
@@ -2018,3 +2058,24 @@ def solve_blocks(
         release_prepared()
         if prefetch is not None:
             prefetch.close()
+
+
+# Supported cross-package names retain the original callable identities.
+restore_advice = _restore_advice
+block_order = _block_order
+validate_observations = _observations
+
+
+def solver_profile_sites() -> tuple[tuple[object, str, str], ...]:
+    """Live module hooks for the CLI's opt-in, single-process phase profiler.
+
+    Return the owner, attribute and phase label. Instrument the attributes used
+    inside the solver so diagnostic runs measure the actual calls.
+    """
+    import field_solver
+
+    return (
+        (field_solver, "_array", "input_validation_transfer"),
+        (field_solver, "_norm", "reductions"),
+        (sys.modules[__name__], "_numpy", "output_transfer"),
+    )

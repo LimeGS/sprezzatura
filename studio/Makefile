@@ -1,6 +1,7 @@
 PY ?= .venv/bin/python
 # The CLI contract is captured inside this pinned image, never on the host.
-WINDING_FIELD_CLI_IMAGE ?= ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110
+export WINDING_FIELD_CLI_IMAGE
+export STUDIO_CONTRACT_PATH ?= $(CURDIR)/deploy/candidate/cli-contract.snapshot.json
 WEB := apps/web
 export STUDIO_DATA_ROOT ?= $(CURDIR)/studio-data
 export STUDIO_DATABASE_URL ?= sqlite:///$(CURDIR)/studio-data/studio.db
@@ -28,7 +29,7 @@ dev-down:
 	tools/dev_down.sh
 
 test: contract-check client-check test-web
-	$(PY) -m pytest -q
+	STUDIO_CONTRACT_PATH="$(CURDIR)/cli-contract.snapshot.json" $(PY) -m pytest -q
 
 test-web:
 	cd $(WEB) && npm run typecheck
@@ -38,8 +39,18 @@ lint:
 	$(PY) -m ruff format --check .
 	cd $(WEB) && npm run format:check
 
-contract-check:
-	$(PY) -m studio_contracts.freeze --check --image $(WINDING_FIELD_CLI_IMAGE)
+.PHONY: freeze-contract runtime-check test-candidate-api
+test-candidate-api:
+	@test -n "$(CLI_PYTHON)"
+	$(PY) tools/test_candidate_api.py --cli-python "$(CLI_PYTHON)"
+
+freeze-contract:
+	@test -n "$(PACKAGES)"
+	PYTHONPATH=packages/contracts:packages/adapters $(PY) -m studio_contracts.candidate --packages "$(PACKAGES)"
+
+runtime-check contract-check:
+	@test -n "$(PACKAGES)"
+	PYTHONPATH=packages/contracts:packages/adapters $(PY) -m studio_contracts.candidate --packages "$(PACKAGES)" --check
 
 client-check:
 	$(PY) tools/generate_client.py --check

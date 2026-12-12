@@ -1,9 +1,9 @@
 # Sprezzatura
 
 Private migration checkpoint. **Do not deploy.** The executable and SDK implement
-a small CPU experiment. The imported scientific code remains the reference for
-all other capabilities. Studio still targets its historical CLI. There is no
-qualified integrated image, active runtime lock or release.
+prepared FP64 PCG and ordered Schwarz. Studio requires a candidate contract
+generated from the integrated CLI image. The current distribution is a local
+checkpoint pending container, hardware and real-volume qualification.
 
 See [current status](docs/migration/STATUS.md), [source lock](provenance/sources.lock.json),
 [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
@@ -11,7 +11,7 @@ Use a full Git checkout with the snapshot commit in its history. A Git bundle
 recipient can run the following from the unpacked delivery directory.
 
 ```sh
-git clone -b migration/p03-control Sprezzatura.bundle sprezzatura
+git clone -b migration/p04-integration Sprezzatura.bundle sprezzatura
 cd sprezzatura
 git status --short
 make doctor
@@ -41,7 +41,18 @@ The first stop is intentional. Verify returns 2 for an unconverged iterate.
 Only the native executable writes this session. Use a separate empty directory
 for each solve. Keep inputs, architecture, binary and arithmetic settings fixed.
 The synthetic examples have full support and explicit anchors. They do not
-certify an unrolled sheet, CT reconstruction, persistent Schwarz or CUDA.
+certify an unrolled sheet, CT reconstruction, out-of-core recovery or CUDA.
+
+For block sweeps use the following commands with the same input and executable.
+
+```sh
+"$exe" --block-size 4 solve "$casefile" "$work/blocked" 2
+"$exe" --block-size 4 resume "$casefile" "$work/blocked" 126
+"$exe" --block-size 4 verify "$casefile" "$work/blocked"
+```
+
+See [integrated image builds](docs/migration/image.md) and the
+[Studio runbook](studio/docs/RUNBOOK.md) for deployment prerequisites.
 
 ## Reproduction
 

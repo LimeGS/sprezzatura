@@ -43,6 +43,8 @@ class WorkerConfig:
 
 
 def _capabilities() -> dict:
+    from studio_contracts.snapshot import load_contract
+
     from .launcher import default_policy
 
     return {
@@ -51,6 +53,7 @@ def _capabilities() -> dict:
         "hostname": socket.gethostname(),
         "executables": list(default_policy().executables),
         "cli_image": os.environ.get("STUDIO_WORKER_CONTAINER_IMAGE") or None,
+        "runtime_identity": load_contract().data.get("runtime_identity"),
         "cuda": os.environ.get("STUDIO_CUDA_AVAILABLE") == "1",
         "attempt_logs": True,
     }

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
 os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
 os.environ["STUDIO_DATABASE_URL"] = f"sqlite:///{TEST_ROOT / 'studio.db'}"

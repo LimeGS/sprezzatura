@@ -82,7 +82,7 @@ Optional global region statistics cover at most the first 64 owned cores in
 the existing pass; missing entries are unavailable, never a global proxy.
 
 Active sweep timing includes commits and the closure-record fsync, excluding
-stop callbacks (which may perform existing global checks). A separate timing
+stop callbacks and global checks at committed sweep boundaries. A separate timing
 receipt persists the known complete interval; its own final fsync is outside
 that sweep interval. Interrupted intervals are lower bounds, exclude downtime,
 and cannot supply a precise cost ratio. The report shows historical verifier

@@ -10,3 +10,8 @@ inputs and new private session directories. Inspect `converged` before
 consuming any output. The pilot supports global Jacobi PCG in float64 on CPU.
 See docs/sdk.md and docs/native.md in the repository for examples, numerical
 assumptions and recovery. Keep this distribution private.
+
+For ordered multiplicative Schwarz, supply `block_size=N` to `Session` or
+`inspect`, or pass `--block-size N` before the command. Each iteration counts
+one full sweep. The native runtime commits a generation after each sweep.
+Use the original width on verify and resume. Omitting the option selects PCG.

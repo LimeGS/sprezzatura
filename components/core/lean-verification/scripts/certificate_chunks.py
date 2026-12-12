@@ -5,7 +5,6 @@ import json
 import math
 import os
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from itertools import chain
 
 from certificate_inputs import ieee_rational, node, rational, sha256, unique_keys
@@ -353,6 +352,7 @@ def write_resistance_model(path, spec, field, field_limit, source):
             "import WindingPilot.Resistance\n"
             "open WindingPilot.Optimality WindingPilot.DualBound WindingPilot.Owned WindingPilot.Resistance\n"
             "namespace CertifiedField\n"
+            "set_option Elab.async false\n"
             "set_option maxRecDepth 100000\n"
             "set_option maxHeartbeats 0\n"
         )
@@ -385,6 +385,50 @@ def write_resistance_model(path, spec, field, field_limit, source):
     return anchors, steps, grad, rho_scale, rho_max
 
 
+def write_resistance_owner(path, module, lo, hi, grad, steps, anchors):
+    """Keep the requested owner and bound the working set of each exact kernel reduction."""
+    chunks = []
+    res_sq = rho_sum = 0
+    with path.open("w", encoding="utf-8") as out:
+        out.write(
+            "import FieldModel\nopen WindingPilot.Owned WindingPilot.Resistance CertifiedField\n"
+            "set_option maxRecDepth 100000\nset_option maxHeartbeats 0\nset_option Elab.async false\n"
+            f"namespace {module}\n"
+        )
+        for start in range(lo, hi, 32):
+            end = min(start + 32, hi)
+            free = [i for i in range(start, end) if i < len(grad) and i not in anchors]
+            residual = sum(grad[i] * grad[i] for i in free)
+            rho = sum(steps[i][4] for i in free)
+            res_sq += residual
+            rho_sum += rho
+            name = f"slice{start}"
+            chunks.append(name)
+            out.write(
+                f"def {name} := List.range' {start} {end - start}\n"
+                f"theorem {name}_checked :\n"
+                f"    (checkOwnerSteps nodeCount rowCount rhoScale rhoMax rowTree stepTree free anchors x {name} &&\n"
+                f"      decide (ownerResidualSq rows free x {name} = {residual}) &&\n"
+                f"      decide (ownerRhoSum stepTree free {name} = {rho})) = true := by decide +kernel\n"
+                f"def {name}_spec : List Nat × Int × Nat := ({name}, {residual}, {rho})\n"
+            )
+        out.write("def specs : List (List Nat × Int × Nat) := ")
+        write_list(out, (f"{name}_spec" for name in chunks))
+        out.write(
+            f"\nexample : (specs.map (·.1)).flatten = List.range' {lo} {hi - lo} ∧\n"
+            f"    (specs.map (·.2.1)).sum = {res_sq} ∧ (specs.map (·.2.2)).sum = {rho_sum} := by decide\n"
+            "theorem checked : (specs.all fun s =>\n"
+            "    checkOwnerSteps nodeCount rowCount rhoScale rhoMax rowTree stepTree free anchors x s.1 &&\n"
+            "    decide (ownerResidualSq rows free x s.1 = s.2.1) &&\n"
+            "    decide (ownerRhoSum stepTree free s.1 = s.2.2)) = true := by\n"
+            "  simp only [specs, List.all_cons, List.all_nil, Bool.and_true, Bool.and_self"
+        )
+        for name in chunks:
+            out.write(f", {name}_spec, {name}_checked")
+        out.write(f"]\nend {module}\n")
+    return res_sq, rho_sum
+
+
 def write_resistance_composition(path, modules):
     """Compose verified owner residual/resistance certificates into a global L∞ bound."""
     with path.open("w", encoding="utf-8") as out:
@@ -397,7 +441,7 @@ def write_resistance_composition(path, modules):
         )
         out.write("set_option maxRecDepth 100000\nset_option maxHeartbeats 0\n")
         out.write("def ownerSpecs : List (List Nat × Int × Nat) := ")
-        write_list(out, (f"({m}.nodes, {m}.resSq, {m}.rhoSum)" for m in modules))
+        out.write(" ++ ".join(f"{m}.specs" for m in modules))
         out.write("\ndef p := sparseProblem nodeCount rows free anchors\n")
         out.write(
             "theorem certified_field_error_bound :\n"
@@ -412,7 +456,7 @@ def write_resistance_composition(path, modules):
             "  · exact rowTree_flat\n"
             "  · exact closed\n"
             "  · decide\n"
-            "  · simp only [ownerSpecs, List.all_cons, List.all_nil, Bool.and_true, Bool.and_self"
+            "  · simp only [ownerSpecs, List.all_append, Bool.and_true, Bool.and_self"
         )
         for module in modules:
             out.write(f", {module}.checked")
@@ -429,7 +473,7 @@ def certify_resistance_owners(spec, field, field_limit, work, block_nodes, sourc
     env["LEAN_PATH"] = os.pathsep.join(filter(None, [str(work), env.get("LEAN_PATH")]))
 
     def check(path, compile_module=False):
-        args = ["lake", "env", "lean", "-DwarningAsError=true", f"--root={work}"]
+        args = ["lake", "env", "lean", "-j1", "-DwarningAsError=true", f"--root={work}"]
         if compile_module:
             args.extend(["-o", str(path.with_suffix(".olean"))])
         return subprocess.run([*args, str(path)], env=env, cwd=project, capture_output=True, text=True)
@@ -440,31 +484,13 @@ def certify_resistance_owners(spec, field, field_limit, work, block_nodes, sourc
     tasks = []
     seen_modules = set()
     for idx, (lo, hi) in enumerate(owner_ranges(field.size, block_nodes)):
-        res_sq = sum(grad[i] * grad[i] for i in range(lo, hi) if i < field.size and i not in anchors)
-        rho_sum = sum(steps[i][4] for i in range(lo, hi) if i < field.size and i not in anchors)
         module = f"Owner{lo:016d}"
         if module in seen_modules:
             module = f"{module}_{idx}"
         seen_modules.add(module)
         owner = owners / f"{module}.lean"
-        owner.write_text(
-            "import FieldModel\nopen WindingPilot.Owned WindingPilot.Resistance CertifiedField\n"
-            "set_option maxRecDepth 100000\nset_option maxHeartbeats 0\n"
-            f"namespace {module}\ndef nodes : List Nat := List.range' {lo} {hi - lo}\n"
-            f"def resSq : Int := {res_sq}\n"
-            f"def rhoSum : Nat := {rho_sum}\n"
-            "theorem checked :\n"
-            "    (checkOwnerSteps nodeCount rowCount rhoScale rhoMax rowTree stepTree free anchors x nodes &&\n"
-            "      decide (ownerResidualSq rows free x nodes = resSq) &&\n"
-            "      decide (ownerRhoSum stepTree free nodes = rhoSum)) = true := by decide\n"
-            f"end {module}\n",
-            encoding="utf-8",
-        )
+        res_sq, rho_sum = write_resistance_owner(owner, module, lo, hi, grad, steps, anchors)
         tasks.append((module, lo, hi, res_sq, rho_sum, owner))
-
-    workers = min(max(len(tasks), 1), os.cpu_count() or 1)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        runs = list(pool.map(lambda task: check(task[5], compile_module=True), tasks))
 
     modules = []
     inventory = work / "owners.jsonl"
@@ -472,8 +498,9 @@ def certify_resistance_owners(spec, field, field_limit, work, block_nodes, sourc
     if source is not None:
         artifacts.append(("observations.jsonl", source))
     with inventory.open("w") as listing:
-        for (module, lo, hi, res_sq, rho_sum, owner), owner_run in zip(tasks, runs, strict=True):
-            run = owner_run
+        # Each Lean process loads the complete model. Limit live copies to one.
+        for module, lo, hi, res_sq, rho_sum, owner in tasks:
+            run = check(owner, compile_module=True)
             if run.returncode:
                 receipt["failed_owner"] = [lo, hi]
                 break

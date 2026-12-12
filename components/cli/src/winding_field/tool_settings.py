@@ -185,7 +185,7 @@ def dataset_arguments(parser):
 
 
 def dataset_request(args, meta):
-    from dataset_config import load_dataset, frame, positive, xyz, _path
+    from dataset_config import load_dataset, frame, positive, xyz, resolve_path
     from .surface_probe import render_settings
 
     data = load_dataset(args.config) if args.config else {}
@@ -227,7 +227,7 @@ def dataset_request(args, meta):
             raise ValueError("source/world frames differ")
         xyz(entry.get("origin_xyz"), "source origin")
         xyz(entry.get("spacing_xyz"), "source spacing", positive=True)
-        _path(entry, Path.cwd())
+        resolve_path(entry, Path.cwd())
     if hasattr(args, "ct_shape_zyx"):
         from dataset_config import open_source
 

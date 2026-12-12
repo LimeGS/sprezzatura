@@ -61,7 +61,10 @@ void stage(int dir, const char* target, std::string_view bytes) {
 std::string encode(const Problem& p, const State& s) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << std::setprecision(17) << "WFPCG1 " << sha256(p.canonical()) << ' ' << s.iterations << '\n';
+    out << std::setprecision(17);
+    if (p.block_size()) out << "WFSCHWARZ1 " << p.block_size() << ' ';
+    else out << "WFPCG1 ";
+    out << sha256(p.canonical()) << ' ' << s.iterations << '\n';
     for (const auto* v : {&s.field, &s.residual, &s.direction}) {
         for (double x : *v) out << x << ' ';
         out << '\n';
@@ -114,7 +117,15 @@ State Session::load(const Problem& p) const {
     in.imbue(std::locale::classic());
     std::string tag, id;
     State s{0, Vector(p.nodes()), Vector(p.nodes()), Vector(p.nodes())};
-    if (!(in >> tag >> id >> s.iterations) || tag != "WFPCG1" || id != sha256(p.canonical()))
+    in >> tag;
+    if (p.block_size()) {
+        std::size_t width;
+        if (tag != "WFSCHWARZ1" || !(in >> width) || width != p.block_size())
+            throw std::runtime_error("incompatible Schwarz partition");
+    } else if (tag != "WFPCG1") {
+        throw std::runtime_error("incompatible solver");
+    }
+    if (!(in >> id >> s.iterations) || id != sha256(p.canonical()))
         throw std::runtime_error("incompatible checkpoint");
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
         for (auto& x : *v) {

@@ -17,15 +17,15 @@ ROOT = Path(__file__).resolve().parents[1]
 FAST = ("sources", "unit", "history")
 GROUPS = {
     "check-fast": FAST,
-    "parity": ("native", "oracle"),
-    "verify-pilot": (*FAST, "catalog", "native", "oracle"),
+    "parity": ("native", "oracle", "schwarz"),
+    "verify-pilot": (*FAST, "catalog", "native", "oracle", "schwarz"),
 }
 IMPACT = {
     "components/core/": ("catalog", "oracle"),
     "components/cli/": ("catalog", "history", "host"),
     "studio/": ("catalog", "history", "host"),
-    "engine/": ("native", "oracle"),
-    "apps/native/": ("native", "oracle"),
+    "engine/": ("native", "oracle", "schwarz"),
+    "apps/native/": ("native", "oracle", "schwarz"),
     "fixtures/": ("oracle",),
 }
 
@@ -37,7 +37,7 @@ def plan(paths):
             continue
         match = next(
             (v for k, v in IMPACT.items() if path.startswith(k)),
-            ("catalog", "host", "native", "oracle"),
+            ("catalog", "host", "native", "oracle", "schwarz"),
         )
         jobs.extend(match)
     return list(dict.fromkeys(jobs))
@@ -87,6 +87,11 @@ def commands(binary, core, case):
             "tests/native.sh",
             "build/pilot",
             *([str(binary)] if binary else []),
+        ],
+        "schwarz": [
+            py,
+            "tools/schwarz_oracle.py",
+            str(binary or ROOT / "build/pilot/sprezzatura-native"),
         ],
         "oracle": [
             py,

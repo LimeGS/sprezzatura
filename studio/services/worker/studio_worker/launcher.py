@@ -231,6 +231,15 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         raise RuntimeImageRequired("STUDIO_WORKER_CONTAINER_IMAGE is not set; CLI calls run only in the CLI image")
     if env.get("STUDIO_ENV") == "production" and "@sha256:" not in image:
         raise RuntimeImageRequired("production requires the CLI image pinned by digest (image@sha256:...)")
+    if expected_id := env.get("STUDIO_EXPECTED_CLI_ID"):
+        inspected = _docker("image", "inspect", "--format", "{{.Id}}", image)
+        if (
+            inspected.returncode
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", expected_id)
+            or inspected.stdout.strip() != expected_id
+        ):
+            raise RuntimeImageRequired("Worker CLI image ID differs from the Studio runtime lock")
+        image = expected_id
     attempt = env.get("STUDIO_ATTEMPT_ID")
     args = [
         "docker",

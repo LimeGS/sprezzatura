@@ -490,3 +490,7 @@ def open_source(source, *, require_stored_chunks=False):
     if len(volume.shape) != 3 or np.dtype(volume.dtype).kind not in "biuf":
         raise ValueError("source must be a numeric ZYX volume")
     return volume
+
+
+# Supported cross-package names retain the original callable identities.
+resolve_path = _path

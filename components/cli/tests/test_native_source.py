@@ -25,7 +25,7 @@ def test_historical_resume_hashes_without_reconstructing(tmp_path, monkeypatch):
     def no_decode(*args):
         pytest.fail("resume hash validation must not decode/reconstruct field crops")
 
-    monkeypatch.setattr(field_store, "_decode", no_decode)
+    monkeypatch.setattr(field_store, "decode_chunk", no_decode)
     with open_physical_field(root) as physical:
         Historical(physical).validate(hashes=True)
         assert physical.stats["read_calls"] == 0
@@ -274,7 +274,9 @@ def test_bounds_hash_only_relevant_payloads_once_and_recheck_cached_signatures(
         return read(file)
 
     monkeypatch.setattr(file_type, "read", counted)
-    monkeypatch.setattr(field_store, "_decode", lambda *a: pytest.fail("bounds must not decode"))
+    monkeypatch.setattr(
+        field_store, "decode_chunk", lambda *a: pytest.fail("bounds must not decode")
+    )
     assert source.tile_bounds([0, 0, 0], [4, 4, 4]) == (0.0, 36.0)
     assert len(checked) == 8 and len(set(checked)) == 8
     assert source.tile_bounds([0, 0, 0], [4, 4, 4]) == (0.0, 36.0)

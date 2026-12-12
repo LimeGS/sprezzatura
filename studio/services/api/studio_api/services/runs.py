@@ -10,6 +10,7 @@ from pathlib import Path
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from studio_adapters.recipes import RECIPES, get_recipe
 from studio_adapters.registry import get_adapter
 from studio_contracts.digests import digest
 
@@ -420,6 +421,19 @@ def allocate_retry_workspace(run: Run) -> Path:
             raise ApiError(409, "NO_RETRY_NAMESPACE", "could not allocate a disjoint retry output")
 
 
+def check_recipe_role(recipe_id: str, role: str) -> None:
+    try:
+        recipe = get_recipe(recipe_id)
+    except KeyError as error:
+        raise ApiError(404, "RECIPE_NOT_FOUND", "recipe not found") from error
+    if recipe.category == "admin" and role != "admin":
+        raise ApiError(403, "ADMIN_REQUIRED", "This CLI operation requires a project administrator.")
+
+
+_ADMIN_OPERATIONS = frozenset(recipe.operation_id for recipe in RECIPES.values() if recipe.category == "admin")
+_DISPATCH_ACTIONS = frozenset({"clone", "retry", "resume", "stage"})
+
+
 def allowed_actions_for(role: str, run: Run, adapter_supports_stop: bool | None = None) -> list[str]:
     if role not in {"operator", "admin"}:
         return []
@@ -445,6 +459,8 @@ def allowed_actions_for(role: str, run: Run, adapter_supports_stop: bool | None 
         actions.append("stage")
     if state == "RECONCILIATION_REQUIRED":
         actions.append("mark_terminated")
+    if role != "admin" and run.operation_id in _ADMIN_OPERATIONS:
+        return [action for action in actions if action not in _DISPATCH_ACTIONS]
     return actions
 
 
@@ -459,6 +475,8 @@ def perform_action(
     correlation_id: str,
     idempotency_key: str | None,
 ) -> tuple[ActionRequest, bool]:
+    if role != "admin" and run.operation_id in _ADMIN_OPERATIONS and payload.action in _DISPATCH_ACTIONS:
+        raise ApiError(403, "ADMIN_REQUIRED", "This CLI operation requires a project administrator.")
     key = idempotency_key or digest(
         {"run": run.id, "revision": payload.expected_revision, "action": payload.action, "body": payload.payload}
     )

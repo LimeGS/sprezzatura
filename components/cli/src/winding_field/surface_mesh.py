@@ -731,7 +731,9 @@ def extract_mesh(
             "surface_sources.py": sha(Path(__file__).with_name("surface_sources.py")),
             "field_store.py": sha(field_store.__file__),
         },
-        decoder_runtime=hashlib.sha256(marshal.dumps(field_store._decode.__code__)).hexdigest(),
+        decoder_runtime=hashlib.sha256(
+            marshal.dumps(field_store.decode_chunk.__code__)
+        ).hexdigest(),
     )
     metadata = source.identity["geometry"]
     output = Path(output)
@@ -819,7 +821,7 @@ def _npz_geometry(stream, max_bytes):
             charge += size
             if charge > max_bytes or archive.getinfo(name).file_size != header + size:
                 raise ValueError("mesh NPY header/data byte count exceeds budget or differs")
-            result.append(field_store._array(archive.read(name), (shape,), dtype))
+            result.append(field_store.decode_array(archive.read(name), (shape,), dtype))
         return result
 
 

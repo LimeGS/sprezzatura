@@ -45,6 +45,10 @@ CLASSIFICATION = {
     "prepared.surfaces": "user",
     "prepared.ranges": "user",
     "export-sheets": "user",
+    "calibrate-spiral": "research",
+    "correct-field": "research",
+    "extract-spiral": "user",
+    "cut-range": "user",
     "extract-range": "user",
     "join-ranges": "user",
     "export-uvw": "user",
@@ -130,6 +134,7 @@ def locate_cli(explicit: str | None = None) -> Path:
     candidates = [
         explicit,
         os.environ.get("WINDING_FIELD_CLI_ROOT"),
+        str(STUDIO_ROOT.parent / "components" / "cli"),
         str(STUDIO_ROOT.parents[2] / "winding-field-cli"),
         str(STUDIO_ROOT.parent.parent / "winding-field-cli"),
     ]
@@ -217,6 +222,7 @@ def locate_core(explicit: str | None = None) -> Path:
     candidates = [
         explicit,
         os.environ.get("WINDING_FIELD_CORE_ROOT"),
+        str(STUDIO_ROOT.parent / "components" / "core"),
         str(STUDIO_ROOT.parent / "winding-field-core-cli-separation"),
         str(STUDIO_ROOT.parent / "winding-field-gh"),
         str(STUDIO_ROOT.parents[2] / "winding-field"),
@@ -429,6 +435,35 @@ def _op(
         parameters.pop("action", None)
     if key.startswith("constant-sheet.") or key.startswith("sheet-atlas.") or key.startswith("prepared."):
         parameters.pop("command", None)
+    # The same names occur in the historical parser with a different wire type.
+    # Keep its representation reproducible when re-reading the frozen capture.
+    if key in {"calibrate-spiral", "correct-field", "extract-spiral", "cut-range"}:
+        for name, spec in parameters.items():
+            if name in {
+                "range",
+                "field_mask",
+                "fibres_afv",
+                "fibres_afv_geometry",
+                "columns",
+                "correction",
+                "splice_patches",
+                "verified_patches",
+            }:
+                spec["value_kind"] = "path"
+            elif spec.get("nargs") and spec.get("type") in ("int", "float"):
+                spec["value_kind"] = spec["type"] + "_list"
+    for name in ("winding_tiles", "support_mask", "correction"):
+        if name in parameters and key in {
+            "doctor",
+            "plan",
+            "run",
+            "scroll.plan",
+            "export-spiral-crossings",
+            "extract-range",
+        }:
+            parameters[name]["value_kind"] = "path"
+    if "fibre_long_lags_um" in parameters:
+        parameters["fibre_long_lags_um"]["value_kind"] = "float_list"
     operation_id = OPERATION_ID.get(key, key.replace("-", "_").replace(".", "_"))
     return {
         "operation_id": "wf." + operation_id,
@@ -654,8 +689,8 @@ def write_json(path: Path, payload) -> None:
     tmp.replace(path)
 
 
-def write_coverage(operations: list[dict]) -> None:
-    path = STUDIO_ROOT / "coverage-matrix.csv"
+def write_coverage(operations: list[dict], path: Path | None = None) -> None:
+    path = path or STUDIO_ROOT / "coverage-matrix.csv"
     columns = [
         "operation_id",
         "cli_path",

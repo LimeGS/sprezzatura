@@ -74,6 +74,120 @@ class SDK(unittest.TestCase):
             (self.workspace / "CURRENT").read_bytes(),
         )
 
+    def test_observation_conversion(self):
+        manifest = json.loads((fixtures / "coupled.json").read_bytes())
+        data = [list(manifest["gradient_xyz_turns_per_um"]) for _ in range(12)]
+        inputs = {
+            "gradients_xyz": data,
+            "weights": [
+                1 + x + 2 * y + z for z in range(2) for y in range(2) for x in range(3)
+            ],
+            "shape_zyx": (2, 2, 3),
+            "spacing_xyz_um": (2, 3, 5),
+            "anchors": manifest["anchors"],
+            "pairs": [(i, j, 2.5) for i, j in manifest["pairs"]],
+        }
+        problem = sp.FieldProblem.from_observations(**inputs)
+        data[0][0] = 5000
+        path = problem.write(self.root / "converted.rows")
+        self.assertEqual(sp.inspect(path, backend="cpu"), self.session.plan)
+        with self.assertRaises(FileExistsError):
+            problem.write(path)
+        for change in (
+            {"anchors": []},
+            {"anchors": [(0, 10**500)]},
+            {"anchors": [(0, 0), (0, 1)]},
+            {"weights": [0] * 12},
+            {"pairs": [(0, 12, 1)]},
+            {"spacing_xyz_um": (1, 2, float("nan"))},
+        ):
+            with self.assertRaises(ValueError):
+                sp.FieldProblem.from_observations(**(inputs | change))
+        edge = sp.FieldProblem.from_observations(
+            [(1, 0, 0), (3, 0, 0)],
+            [2, 4],
+            shape_zyx=(1, 1, 2),
+            spacing_xyz_um=(3, 1, 1),
+            anchors=[(0, 2)],
+        )
+        run = sp.Session(
+            edge.write(self.root / "edge.rows"), self.workspace, backend="cpu"
+        )
+        self.assertEqual(run.solve(1).field, (2, 8))
+
+    def test_reject_underflow_before_publication(self):
+        path = self.root / "invalid.rows"
+        for gradient, spacing in [(1e-200, 1e-200), (1e-200, 1e-110), (5e-324, 1)]:
+            with (
+                self.subTest(gradient=gradient, spacing=spacing),
+                self.assertRaises(ValueError),
+            ):
+                sp.FieldProblem.from_observations(
+                    [(gradient, 0, 0)] * 2,
+                    [1, 1],
+                    shape_zyx=(1, 1, 2),
+                    spacing_xyz_um=(spacing, 1, 1),
+                    anchors=[(0, 0)],
+                ).write(path)
+            self.assertFalse(path.exists())
+
+    def test_preserve_cancellation_boundary(self):
+        x = sys.float_info.min
+
+        def edge(y):
+            return sp.FieldProblem.from_observations(
+                [(x, 0, 0), (y, 0, 0)],
+                [1, 1],
+                shape_zyx=(1, 1, 2),
+                spacing_xyz_um=(2**54, 1, 1),
+                anchors=[(0, 0)],
+            ).prepared()
+
+        with self.assertRaises(ValueError):
+            edge(-math.nextafter(x, math.inf))
+        self.assertIn(b"1 0 2 0 -1 1 1", edge(-x))
+
+    def test_schwarz_persistence(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        self.assertEqual(session.plan.blocks, 3)
+        partial = session.solve(2)
+        self.assertFalse(partial.converged)
+        self.assertEqual(session.verify(), partial)
+        pointer = (self.workspace / "CURRENT").read_bytes()
+        with self.assertRaises(sp.EngineError):
+            self.session.resume(1)
+        with self.assertRaises(sp.EngineError):
+            sp.Session(
+                self.problem, self.workspace, backend="cpu", block_size=5
+            ).resume(1)
+        self.assertEqual(pointer, (self.workspace / "CURRENT").read_bytes())
+        resumed = json.loads(
+            subprocess.check_output(
+                [
+                    "sprezzatura",
+                    "--block-size",
+                    "4",
+                    "resume",
+                    self.problem,
+                    self.workspace,
+                    "126",
+                ]
+            )
+        )
+        verified = session.verify()
+        self.assertTrue(verified.converged)
+        self.assertEqual(verified.method, "multiplicative-schwarz")
+        self.assertEqual(verified.field, tuple(resumed["field"]))
+        self.assertEqual(verified.iterations, resumed["iterations"])
+        direct = sp.Session(
+            self.problem, self.root / "continuous", backend="cpu", block_size=4
+        )
+        self.assertEqual(direct.solve(128), verified)
+        self.assertEqual(
+            (self.root / "continuous" / "CURRENT").read_bytes(),
+            (self.workspace / "CURRENT").read_bytes(),
+        )
+
     def test_convergence_receipt_boundary(self):
         solved = self.session.solve(100)
         self.assertTrue(solved.converged)

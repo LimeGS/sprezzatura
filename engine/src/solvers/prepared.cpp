@@ -153,17 +153,27 @@ std::string Problem::canonical() const {
 Vector Problem::evaluate(const Vector& x, bool homogeneous, double* energy) const {
     Vector result(nodes());
     double total = 0;
+    long double block_total = 0;
     for (const auto& row : rows_) {
         double product = 0;
         for (auto [i, c] : row.terms) product = checked(product + multiply(c, x[i]));
         const double delta = checked(homogeneous ? product : row.target - product);
         const double flux = multiply(row.weight, delta);
-        if (energy) total = checked(total + multiply(flux, delta));
+        if (energy && block_size_) {
+            long double error = -static_cast<long double>(row.target);
+            for (auto [i, c] : row.terms) error += c * static_cast<long double>(x[i]);
+            const auto contribution = row.weight * error * error;
+            if (error != 0 && checked(static_cast<double>(contribution)) == 0)
+                throw std::underflow_error("energy underflow");
+            block_total += contribution;
+        } else if (energy) {
+            total = checked(total + multiply(flux, delta));
+        }
         for (auto [i, c] : row.terms) {
             if (!fixed_[i]) result[i] = checked(result[i] + multiply(c, flux));
         }
     }
-    if (energy) *energy = total;
+    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total)) : total;
     return result;
 }
 
@@ -198,10 +208,92 @@ Report Problem::verify(const State& s) const {
     return {residual, divide(residual, scale_), energy, residual <= multiply(tolerance, scale_)};
 }
 
+void Problem::partition(std::size_t width) {
+    require(width > 0 && width <= nodes(), "invalid block size");
+    std::vector<std::vector<std::size_t>> incidence((nodes() + width - 1) / width);
+    for (std::size_t j = 0; j < rows(); ++j) {
+        for (const auto& term : rows_[j].terms) {
+            if (fixed_[term.index]) continue;
+            auto& indices = incidence[term.index / width];
+            if (indices.empty() || indices.back() != j) indices.push_back(j);
+        }
+    }
+    block_size_ = width;
+    incidence_ = std::move(incidence);
+}
+
+long double Problem::energy_delta(const Vector& field, const Vector& old, std::size_t block) const {
+    // Form the difference before summing. Subtracting rounded objective
+    // totals loses the sign near a nonzero least-squares minimum.
+    const auto begin = block * block_size_;
+    long double change = 0;
+    for (auto j : incidence_[block]) {
+        const auto& row = rows_[j];
+        long double residual = -static_cast<long double>(row.target);
+        long double update = 0;
+        for (auto [i, c] : row.terms) {
+            const long double value = field[i];
+            residual += c * value;
+            if (i >= begin && i - begin < old.size())
+                update += c * (value - old[i - begin]);
+        }
+        change += row.weight * update * (2 * residual - update);
+    }
+    require(std::isfinite(change), "nonfinite energy change");
+    return change;
+}
+
+void Problem::correct_block(Vector& field, std::size_t block) const {
+    if (incidence_[block].empty()) return;
+    const auto begin = block * block_size_;
+    const auto end = std::min(nodes(), begin + block_size_);
+    Problem local;
+    local.shape_ = {1, 1, end - begin};
+    local.fixed_.assign(fixed_.begin() + begin, fixed_.begin() + end);
+    local.anchors_.resize(end - begin);
+    local.diagonal_.assign(diagonal_.begin() + begin, diagonal_.begin() + end);
+    // Restrict the correction, not the residual. Long rows see the latest
+    // field everywhere, including exterior anchors and prior blocks.
+    for (auto j : incidence_[block]) {
+        const auto& row = rows_[j];
+        Row restricted{row.weight, 0, {}};
+        double product = 0;
+        for (auto [i, c] : row.terms) {
+            product = checked(product + multiply(c, field[i]));
+            if (begin <= i && i < end && !fixed_[i])
+                restricted.terms.push_back({i - begin, c});
+        }
+        restricted.target = checked(row.target - product);
+        local.rows_.push_back(std::move(restricted));
+    }
+    auto initial = local.initial();
+    local.scale_ = norm(initial.residual);
+    if (local.scale_ == 0) return;
+    const auto step = local.advance(std::move(initial), std::min<std::size_t>(64, end - begin));
+    const Vector old(field.begin() + begin, field.begin() + end);
+    // Check the actual rounded FP64 update. If it increases the objective,
+    // reject it and leave the next block a consistent field.
+    for (std::size_t i = begin; i < end; ++i) {
+        if (!fixed_[i]) field[i] = checked(field[i] + step.field[i - begin]);
+    }
+    if (energy_delta(field, old, block) > 0)
+        std::copy(old.begin(), old.end(), field.begin() + begin);
+}
+
 State Problem::advance(State s, std::size_t budget) const {
     const auto start = verify(s);
     require(budget <= iteration_limit - s.iterations, "iteration limit exceeded");
     if (start.converged) return s;
+    if (block_size_) {
+        for (std::size_t k = 0; k < budget; ++k) {
+            for (std::size_t b = 0; b < blocks(); ++b) correct_block(s.field, b);
+            ++s.iterations;
+            s.residual = evaluate(s.field, false);
+            s.direction = precondition(s.residual);
+            if (norm(s.residual) <= multiply(tolerance, scale_)) break;
+        }
+        return s;
+    }
     for (std::size_t k = 0; k < budget; ++k) {
         const Vector ap = evaluate(s.direction, true);
         const double curvature = dot(s.direction, ap);

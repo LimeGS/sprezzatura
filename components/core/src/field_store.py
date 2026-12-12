@@ -217,6 +217,79 @@ def _decode(raw: bytes, shape: _Key) -> _Chunk:
     return delta, offset, observed
 
 
+@dataclass(frozen=True)
+class CheckpointSnapshot:
+    """Detached bytes of one published generation. Payload lifetimes require the writer lease."""
+
+    raw: bytes
+
+    @property
+    def checkpoint_sha256(self) -> str:
+        return hashlib.sha256(self.raw).hexdigest()
+
+    @property
+    def manifest(self) -> dict[str, Any]:
+        value = _json_load(self.raw)
+        if not isinstance(value, dict):
+            raise ValueError("malformed checkpoint manifest")
+        return value
+
+
+def checkpoint_snapshot(root: str | os.PathLike[str]) -> CheckpointSnapshot:
+    """Read a single metadata generation without opening a second writer."""
+    return CheckpointSnapshot(_read_file(Path(root) / "CHECKPOINT.json"))
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(_json_bytes(value)).hexdigest()
+
+
+def _budget(manifest: dict[str, Any], initial: int) -> int:
+    budget = initial
+    history = manifest.get("sweep_extensions", [])
+    if (
+        type(initial) is not int
+        or initial < 1
+        or not isinstance(history, list)
+        or not isinstance(manifest.get("identity"), dict)
+    ):
+        raise ValueError("invalid field sweep history")
+    for entry in history:
+        if (
+            not isinstance(entry, dict)
+            or type(entry.get("from")) is not int
+            or entry["from"] != budget
+            or type(entry.get("to")) is not int
+            or entry["to"] <= budget
+        ):
+            raise ValueError("invalid field sweep history")
+        for key in (
+            "previous_checkpoint_sha256",
+            "identity_sha256",
+            "progress_sha256",
+            "chunks_sha256",
+        ):
+            if not isinstance(entry.get(key), str) or not re.fullmatch("[0-9a-f]{64}", entry[key]):
+                raise ValueError("invalid field sweep audit digest")
+        if entry["identity_sha256"] != _digest(dict(manifest["identity"], sweeps=budget)):
+            raise ValueError("field problem changed across sweep extension")
+        budget = entry["to"]
+    if type(manifest["identity"].get("sweeps")) is not int or manifest["identity"]["sweeps"] != budget:
+        raise ValueError("field sweep budget differs from extension history")
+    return budget
+
+
+def effective_budget(root: str | os.PathLike[str], initial: int) -> int:
+    """Check the complete extension chain against the original sweep count."""
+    try:
+        snapshot = checkpoint_snapshot(root)
+    except FileNotFoundError:
+        if type(initial) is not int or initial < 1:
+            raise ValueError("invalid field sweep history")
+        return initial
+    return _budget(snapshot.manifest, initial)
+
+
 class BlockStore:
     """Lifetime writer lease over ``root/CHECKPOINT.json`` and immutable chunks.
 
@@ -355,6 +428,100 @@ class BlockStore:
         ):
             self._poisoned = True
             raise RuntimeError("field store ownership changed")
+
+    def snapshot(self) -> CheckpointSnapshot:
+        """Read the last durable manifest, joining an in-flight flush without writing dirty chunks."""
+        with self._flush_lock:
+            if self._flush_future is not None:
+                self._flush_future.result()
+            with self._operation:
+                self._ensure_open()
+                snapshot = checkpoint_snapshot(self.root)
+                if _json_bytes(snapshot.manifest) != _json_bytes(self._manifest):
+                    raise ValueError("checkpoint changed during writer lease")
+                return snapshot
+
+    def verify(self) -> CheckpointSnapshot:
+        """Verify stored hashes and decode every referenced chunk, bypassing the reader cache.
+
+        This checks the durable payloads and codec. Numerical residuals are a separate solver pass.
+        """
+        snapshot = self.snapshot()
+        with self._operation:
+            self._ensure_open()
+            manifest = snapshot.manifest
+            if _json_bytes(manifest) != _json_bytes(self._manifest):
+                raise ValueError("checkpoint changed during verification")
+            for label, record in manifest["chunks"].items():
+                _decode(self._payload(record), self._shape(self._label_key(label)))
+        return snapshot
+
+    def extend_budget(
+        self,
+        target: int,
+        initial: int,
+        *,
+        protected_paths: Iterable[str | os.PathLike[str]] = (),
+    ) -> int:
+        """Raise a fully exhausted absolute sweep limit under the exclusive lease.
+
+        The caller holds the outer run lock and supplies the paths of derived products.
+        Use a write-through store opened on the validated scientific problem.
+        Repeating an already committed target is a no-op.
+        """
+        if type(target) is not int or target < 1:
+            raise ValueError("positive field sweep target required")
+        if self.write_back:
+            raise ValueError("budget extension requires a write-through store")
+        with self._operation:
+            self._ensure_open()
+            snapshot = checkpoint_snapshot(self.root)
+            old = snapshot.manifest
+            if _json_bytes(old) != _json_bytes(self._manifest):
+                raise ValueError("checkpoint changed during sweep extension")
+            budget = _budget(old, initial)
+            if target < budget:
+                raise ValueError("field sweep target cannot decrease")
+            if target == budget:
+                return budget
+            for candidate in protected_paths:
+                try:
+                    Path(candidate).lstat()
+                except FileNotFoundError:
+                    continue
+                raise ValueError("cannot extend a published field")
+            count = math.prod((n - 1) // self.chunk + 1 for n in self.shape)
+            progress = old["progress"]
+            completed = progress.get("completed_sweeps")
+            if (
+                old["identity"].get("schema") != "winding-block-solve-v1"
+                or old["identity"].get("order_scope") == "partial"
+                or len(old["chunks"]) != count
+                or _integer(progress.get("sweep"), 1) != budget
+                or _integer(progress.get("next_block")) != count
+                or not isinstance(completed, list)
+                or len(completed) != budget
+                or any(
+                    not isinstance(row, dict)
+                    or _integer(row.get("sweep"), 1) != i
+                    or _integer(row.get("cores"), 1) != count
+                    for i, row in enumerate(completed, 1)
+                )
+            ):
+                raise ValueError("field extension requires a complete exhausted sweep boundary")
+            proposed = deepcopy(old)
+            proposed["identity"]["sweeps"] = target
+            proposed.setdefault("sweep_extensions", []).append(
+                dict(
+                    **{"from": budget, "to": target},
+                    previous_checkpoint_sha256=snapshot.checkpoint_sha256,
+                    identity_sha256=_digest(old["identity"]),
+                    progress_sha256=_digest(progress),
+                    chunks_sha256=_digest(old["chunks"]),
+                )
+            )
+            self._publish(proposed)
+            return target
 
     def _key(self, key: Sequence[int]) -> _Key:
         key = _triple(key)
@@ -934,3 +1101,13 @@ class BlockStore:
         except Exception:
             # Keep the original error; a failed final flush leaves the previous checkpoint.
             self.close(flush=False)
+
+
+# Supported cross-package names retain the original callable identities.
+json_bytes = _json_bytes
+json_load = _json_load
+read_file = _read_file
+decode_chunk = _decode
+decode_array = _array
+validate_triple = _triple
+validate_integer = _integer

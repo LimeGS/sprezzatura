@@ -685,7 +685,7 @@ def memory_plan(config, shape, chunk, halo, *, convergence=False, bounded=False,
 
     Configured cache budgets count as workspace and explicit cache sizes win. Sweep
     checkpoints need the whole field cached, and are not used with field advice or
-    automatic convergence (they read the checkpoint at block boundaries) nor with a
+    automatic convergence (preserve recovery at each block boundary) nor with a
     bounded field (its disk cap admits one block at a time); the caches still apply.
     """
     from field_memory import plan_memory
@@ -707,7 +707,7 @@ def memory_plan(config, shape, chunk, halo, *, convergence=False, bounded=False,
     )
     explicit = config.get("field_cache_bytes")
     reason = (
-        "automatic convergence reads the checkpoint at every block boundary"
+        "automatic convergence preserves per-block recovery"
         if convergence
         else "field advice reads the checkpoint at every block boundary"
         if config.get("field_advice")
@@ -1671,18 +1671,11 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
             and sweep_target is not None
             and sweep_target > sweeps
         ):
-            published = root.parent / "FIELD.json"
-            if published.exists() and not bounded:
-                # Reopen a finished ordinary field: keep its receipt next to the run;
-                # extend() still refuses when meshes or surfaces were built from it.
-                archive = root.parent / f"FIELD.sweeps-{sweeps}.json"
-                if archive.exists():
-                    archive = root.parent / f"FIELD.sweeps-{sweeps}.{time.time_ns()}.json"
-                published.replace(archive)
             options["sweeps"] = extend(
                 root,
                 sweep_target,
                 config.get("sweeps", 4),
+                reopen=not bounded,
                 reserve_bytes=options["reserve_bytes"],
                 max_bytes=options.get("max_bytes"),
             )

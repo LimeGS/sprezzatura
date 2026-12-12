@@ -105,7 +105,7 @@ if not path.exists():
                    if re.fullmatch(r'(STUDIO_|WINDING_FIELD_)[A-Z0-9_]+', key)})
     defaults = dict(STUDIO_DATA_ROOT=str(root / 'studio-data'),
                     STUDIO_WEB_ROOT=str(root / 'apps/web/dist'),
-                    STUDIO_CONTRACT_PATH=str(root / 'cli-contract.snapshot.json'),
+                    STUDIO_CONTRACT_PATH=str(root / 'deploy/candidate/cli-contract.snapshot.json'),
                     WINDING_FIELD_CLI_PYTHON=str(cli / '.venv/bin/python'),
                     WINDING_FIELD_CLI_BIN=str(cli / '.venv/bin/winding-field'),
                     STUDIO_BIND_HOST='127.0.0.1', STUDIO_PREVIEW_HOST='127.0.0.1')

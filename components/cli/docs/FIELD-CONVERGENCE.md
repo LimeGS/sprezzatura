@@ -146,9 +146,10 @@ unproved “precision floor” is asserted.
 
 The first complete initialized field is also verified (journal sweep 0), so an
 already valid initialization needs no sweeps. Each subsequent completed sweep is
-verified before another starts. The final budget sweep is explicitly verified,
-even though the core has no final stop callback. Verification reads a pinned
-checkpoint under the writer lease; interruption leaves verification pending,
+verified before another starts, including the final budget sweep. The core emits
+a `SweepCommitted` event for each durable boundary. Cancellation checks only
+poll stop requests. Verification reads a pinned checkpoint under the writer lease.
+An interruption leaves verification pending,
 never a falsely certified sweep or a repeated committed solve. Publication holds
 the same writer lease and pins the exact verified checkpoint hash. If interrupted
 after FIELD.json but before its result summary, resume validates that publication

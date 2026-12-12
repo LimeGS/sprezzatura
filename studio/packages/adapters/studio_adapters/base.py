@@ -247,8 +247,13 @@ def _json_schema(spec: dict) -> dict:
         schema["type"] = "boolean"
     elif kind == "roi_zyx_half_open":
         schema.update(type="array", items={"type": "integer"}, minItems=6, maxItems=6)
-    elif kind == "float_list":
-        schema.update(type="array", items={"type": "number"})
+    elif kind in {"float_list", "int_list"}:
+        schema.update(type="array", items={"type": "number" if kind == "float_list" else "integer"})
+        width = spec.get("nargs")
+        if isinstance(width, int) and spec.get("action") != "append":
+            schema.update(minItems=width, maxItems=width)
+        elif width == "+":
+            schema.update(minItems=1)
     elif kind == "list":
         schema.update(type="array", items={"type": "string"})
     else:

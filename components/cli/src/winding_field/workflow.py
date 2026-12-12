@@ -38,33 +38,63 @@ def stage_path(config):
     )
 
 
+def stage_dependencies(stage, config):
+    """Bind optional model and tracer code only to the stage that executes it."""
+    if config.get("fibres"):
+        return {}
+    bounded = config.get("bounded_preparation")
+    qual = config.get("prediction") == "qual-v2"
+    names = []
+    if stage == "prepare" and qual and not bounded:
+        names.append("dynamic-network-architectures")
+    if stage == "fibres" and (qual or bounded):
+        names.extend(("avf-spline-generator", "numba"))
+        if bounded:
+            names.append("dynamic-network-architectures")
+    records = {}
+    for name in names:
+        try:
+            version = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError as error:
+            raise ValueError(f"{stage} requires the installed {name} package") from error
+        record = {"version": version}
+        if name != "numba":
+            spec = importlib.util.find_spec(name.replace("-", "_"))
+            if not spec or not spec.submodule_search_locations:
+                raise ValueError(f"{stage} cannot locate the installed {name} sources")
+            root = Path(next(iter(spec.submodule_search_locations)))
+            record["source_sha256"] = digest(
+                {str(p.relative_to(root)): file_sha(p) for p in sorted(root.rglob("*.py"))}
+            )
+        records[name] = record
+    return records
+
+
 def implementation_sha():
     package = Path(__file__).parent
     files = {
         str(p.relative_to(package)): file_sha(p)
         for p in sorted(package.rglob("*"))
-        if p.suffix in (".py", ".json")
+        if p.suffix in (".py", ".json", ".cu", ".cpp", ".cuh", ".hpp", ".h")
     }
     dependencies = {
         name: importlib.metadata.version(name)
-        for name in (
-            "torch",
-            "numpy",
-            "scipy",
-            "numba",
-            "dynamic-network-architectures",
-            "avf-spline-generator",
-            "winding-field",
-        )
+        for name in ("torch", "numpy", "scipy", "winding-field")
     }
     core = importlib.metadata.distribution("winding-field")
-    files["winding-field"] = {
-        name: file_sha(importlib.util.find_spec(name).origin)
-        for name in sorted(core.read_text("top_level.txt").splitlines())
-    }
-    for name in ("avf_spline_generator", "dynamic_network_architectures"):
-        root = Path(next(iter(importlib.util.find_spec(name).submodule_search_locations)))
-        files[name] = {str(p.relative_to(root)): file_sha(p) for p in sorted(root.rglob("*.py"))}
+    core_files = {}
+    for name in sorted(core.read_text("top_level.txt").splitlines()):
+        spec = importlib.util.find_spec(name)
+        core_files[name] = file_sha(spec.origin)
+        for location in spec.submodule_search_locations or ():
+            root = Path(location)
+            for source in sorted(root.rglob("*")):
+                if (
+                    source.suffix in (".py", ".cu", ".cpp", ".cuh", ".hpp", ".h", ".lean", ".json")
+                    or source.name == "lean-toolchain"
+                ):
+                    core_files[f"{name}/{source.relative_to(root)}"] = file_sha(source)
+    files["winding-field"] = core_files
     return digest(dict(files=files, dependencies=dependencies))
 
 
@@ -792,7 +822,8 @@ def run(
     if terminal == "surfaces":
         from .native_pipeline import _settings
 
-        _settings(config, resolve_runtime=until == "surfaces" and native_until != "mesh")
+        # Validate the recipe here. The native worker pins CUDA only when flattening is due.
+        _settings(config, resolve_runtime=False)
     config = dict(config)
     output = Path(config["output"]).expanduser()
     if not resume and output.is_symlink():
@@ -859,7 +890,7 @@ def run(
             if "source" in state and state["source"].get("native_runtime") != runtime_identity():
                 raise ValueError("CT native runtime changed; resume with the original runtime")
             if field_sweeps is not None:
-                from .field_budget import effective_budget
+                from .field_budget import effective_budget, ensure_reopenable
 
                 if not (root / "field/CHECKPOINT.json").is_file():
                     raise ValueError("field sweep extension requires an existing checkpoint")
@@ -881,6 +912,7 @@ def run(
                         raise ValueError(
                             "field has later stages (" + ", ".join(later) + "); use a new output"
                         )
+                    ensure_reopenable(root)
                     # Reopen the ordinary field stage; field.solve archives the published
                     # FIELD.json and continues the checkpoint from its last sweep.
                     state["stages"].pop("field", None)
@@ -1071,6 +1103,13 @@ def run(
                         return state
             for stage, receipt in path:
                 if stage not in state["stages"]:
+                    dependencies = stage_dependencies(stage, config)
+                    recorded = state.setdefault("stage_dependencies", {})
+                    if stage in recorded and recorded[stage] != dependencies:
+                        raise ValueError(
+                            f"{stage} dependencies changed. Restore the original environment."
+                        )
+                    recorded[stage] = dependencies
                     state.update(status="RUNNING", active_stage=stage, updated=time.time())
                     atomic_json(root / "RUN.json", state)
                     print(f"[{stage}] started", file=sys.stderr, flush=True)

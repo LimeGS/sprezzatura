@@ -588,3 +588,78 @@ def test_legacy_checkpoint_with_quantized_gauge_refused_before_writing(tmp_path,
     with pytest.raises(ValueError, match="rounded fixed values"):
         block_solver.solve_blocks(root, resume=True, **options)
     assert files() == before
+
+
+@pytest.mark.parametrize("checkpoint,colours", [("block", 0), ("sweep", 0), ("sweep", 8)])
+def test_policy_observes_only_durable_boundaries_and_preserves_encoded_results(tmp_path, checkpoint, colours):
+    from block_solver import SweepCommitted
+
+    root = tmp_path / "run"
+    options = dict(case(tmp_path), checkpoint=checkpoint, colours=colours)
+    seen = []
+
+    def policy(event):
+        assert isinstance(event, SweepCommitted)
+        raw = (root / "CHECKPOINT.json").read_bytes()
+        assert event.snapshot.raw == raw
+        assert event.snapshot.checkpoint_sha256 == hashlib.sha256(raw).hexdigest()
+        saved = event.snapshot.manifest
+        assert len(saved["progress"]["completed_sweeps"]) == event.sweep
+        if event.sweep:
+            for record in saved["chunks"].values():
+                assert hashlib.sha256((root / record["path"]).read_bytes()).hexdigest() == record["sha256"]
+        saved.clear()
+        assert event.snapshot.manifest == json.loads(raw)
+        seen.append(event)
+        return False
+
+    result = runner()(root, **options, on_sweep=policy)
+    assert result["status"] == "SWEEP_BUDGET_REACHED"
+    assert [event.sweep for event in seen] == [0, 1, 2]
+    assert len({event.scientific_sha256 for event in seen}) == 1
+    assert len({event.snapshot.checkpoint_sha256 for event in seen}) == 3
+    reference = tmp_path / "reference"
+    runner()(reference, **options)
+    before, field, observed = state(reference)
+    after, resumed, mask = state(root)
+    assert before["progress"]["completed_sweeps"] == after["progress"]["completed_sweeps"]
+    assert {k: v["sha256"] for k, v in before["chunks"].items()} == {k: v["sha256"] for k, v in after["chunks"].items()}
+    np.testing.assert_array_equal(field, resumed)
+    np.testing.assert_array_equal(observed, mask)
+
+
+def test_failed_policy_replays_exact_generation_before_advancing(tmp_path):
+    root = tmp_path / "run"
+    options = case(tmp_path)
+    events = []
+
+    def crash(event):
+        events.append(event)
+        if event.sweep == 1:
+            raise OSError("interrupted verification")
+        return False
+
+    with pytest.raises(OSError, match="interrupted verification"):
+        runner()(root, **options, on_sweep=crash)
+    assert [e.sweep for e in events] == [0, 1]
+    resumed = []
+
+    def halt(event):
+        resumed.append(event)
+        return True
+
+    result = runner()(root, **options, resume=True, on_sweep=halt)
+    assert result["status"] == "CHECKPOINTED_STOP"
+    assert resumed == events[-1:]
+    assert state(root)[0] == events[-1].snapshot.manifest
+
+
+def test_policy_rejects_invalid_hooks_and_non_boolean_decisions(tmp_path):
+    opts = case(tmp_path)
+    root = tmp_path / "run"
+    with pytest.raises(ValueError, match="on_sweep"):
+        runner()(root, **opts, on_sweep=True)
+    assert not root.exists()
+    with pytest.raises(TypeError, match="boolean"):
+        runner()(root, **opts, on_sweep=lambda event: "False")
+    assert state(root)[0]["chunks"] == {}

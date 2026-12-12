@@ -215,7 +215,7 @@ def _mesh_identity(identity, level, tile):
             "field_store.py": sha(native.core.field_store.__file__),
         },
         decoder_runtime=native.hashlib.sha256(
-            native.marshal.dumps(native.core.field_store._decode.__code__)
+            native.marshal.dumps(native.core.field_store.decode_chunk.__code__)
         ).hexdigest(),
     )
 

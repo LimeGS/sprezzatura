@@ -3,19 +3,19 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "migration/p03-control",
-  "last_verified_code_commit": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
-  "scope": "Python and native CPU checkpoint at 86e26d3, plus CLI CUDA SLIM dispatch and CPU-side image checks at 3a355a4. Qualification follows the specific revision, data and backend in each receipt. The integrated tree and installed artifacts are identified under integrated_candidate.",
+  "branch": "migration/p04-integration",
+  "last_verified_code_commit": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
+  "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate.",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "source_lock": "provenance/sources.lock.json",
   "component_tree_lock": "provenance/import.json",
-  "counts_scope": "One current disposition per explicitly listed check group. Earlier attempts remain in evidence. Test cases, phase gates and skipped pytest cases are counted separately.",
+  "counts_scope": "One disposition per named receipt group, including explicitly scoped prior results. Neither phase totals nor an aggregate pass rate.",
   "counts": {
-    "PASS": 22,
-    "FAIL": 4,
-    "INCONCLUSIVE": 4,
-    "BLOCKED": 5,
-    "NOT_RUN": 4
+    "PASS": 33,
+    "FAIL": 6,
+    "INCONCLUSIVE": 6,
+    "BLOCKED": 6,
+    "NOT_RUN": 3
   },
   "checks": {
     "source-inventory": {
@@ -31,13 +31,6 @@
       "summary": "Five historical steps passed.",
       "artifacts": {
         "evidence/core.json": "fb09385b940e35cbcc9dc94f57f1298a0de335437a28fcb9170994cb7bce7d03"
-      }
-    },
-    "core-integrated-cpu": {
-      "status": "PASS",
-      "summary": "1664 passed, coverage 93.04%.",
-      "artifacts": {
-        "evidence/sp-core-isolated.log": "4b16fdcb1186aaeadd67b9fb4a2d64ce47ed53fe0773cb37ee5bbebd05eff7f3"
       }
     },
     "root-fast-checks": {
@@ -148,15 +141,6 @@
         "evidence/sp-lean-axioms.log": "edd0e033421c1ad4b85def7799c917a00e8e0df21d8a995533b8057f25d1a12d"
       }
     },
-    "lean-certificate-bridge": {
-      "status": "FAIL",
-      "summary": "94/96 distinct tests passed across runs. Two still failed on isolated retry with inconclusive kernel verdict and empty kernel diagnostic.",
-      "artifacts": {
-        "evidence/sp-lean-bridge.log": "536e50ad11e783ee5c09b84ab98bbb80880730dd08fe2d8ade57fcb62ec42ed9",
-        "evidence/sp-lean-repeat.log": "03c0bea527abebc2b5393ae69835dd4fe566fcabe11c653928a60ae0ca29d81a",
-        "evidence/sp-lean-isolated.log": "952a396c7245e22074e6fb2e90e77dcb9e11aaf75acc3cd4131469d0652d83cc"
-      }
-    },
     "schwarz-python-decoded": {
       "status": "PASS",
       "summary": "4x4x8, FP32 and FP64 versus dense reference.",
@@ -201,9 +185,13 @@
       "artifacts": {}
     },
     "full-cli-suite": {
-      "status": "NOT_RUN",
-      "summary": "Full original and integrated CLI suites pending.",
-      "artifacts": {}
+      "status": "FAIL",
+      "summary": "Complementary CLI run stopped at the first whole-sheet LSCM resource failure after 260 passes and one skip. Reproduced separately on frozen and final wheels.",
+      "artifacts": {
+        "evidence/integration/lscm-reference.log": "8bc89a659b2804de280e15f372b86777aa39230d4fa04b7d56ecd930b16dddce",
+        "evidence/integration/lscm-ordered.log": "85298161cbe3a0c5221632851c64584a3a0f0f7a9e949bf5a5e6acd4ddaaa869",
+        "evidence/integration/cli-remaining.log": "d6144506ce019ef2b1868df5323b81fbb881e740aa4e2cadabf06874d3f82ef0"
+      }
     },
     "playwright-oidc-stack": {
       "status": "NOT_RUN",
@@ -254,25 +242,6 @@
         "evidence/slim/host.json": "84a7641da33e92c8742926e7685bd3d5aeb6674399df2375712224791e9cd0a1"
       }
     },
-    "integrated-candidate-pilot": {
-      "status": "PASS",
-      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
-      "summary": "Clean integrated code. 41 root unit tests, native and independent numerical oracles, frozen imports, history and catalog passed.",
-      "artifacts": {
-        "evidence/slim/final-root/result.json": "dcd501e57a3df0a7a20b49f98ebcf97a146b638f70417b6e1317a2a83fffe927",
-        "evidence/slim/origins.json": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
-        "evidence/slim/catalog.json": "45509d62360db4330cf599c155a49b7adab76f0d93e76ce8e6ed2d808fc75309"
-      }
-    },
-    "candidate-distributions": {
-      "status": "PASS",
-      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
-      "summary": "Built the local core, CLI and Studio wheels and sdists, checked source trees, and installed the wheels from the archive inputs.",
-      "artifacts": {
-        "evidence/gpu-packages.json": "96b9836db6acc126d11e0f7140a81ccb221ee5dd3c4da393d13909a372afea57",
-        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
-      }
-    },
     "candidate-wheel-slim-tests": {
       "status": "PASS",
       "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
@@ -290,7 +259,51 @@
         "evidence/slim/installed-studio-cpu-probe.json": "f610779b611eac97fbd8961a0c1367124ebccd4233f1787d539b6fc38de1cd25"
       }
     },
-    "candidate-cli-verifier": {
+    "prior-core-integrated-cpu": {
+      "status": "PASS",
+      "summary": "1664 passed, coverage 93.04%.",
+      "artifacts": {
+        "evidence/sp-core-isolated.log": "4b16fdcb1186aaeadd67b9fb4a2d64ce47ed53fe0773cb37ee5bbebd05eff7f3"
+      }
+    },
+    "prior-lean-certificate-bridge": {
+      "status": "FAIL",
+      "summary": "94/96 distinct tests passed across runs. Two still failed on isolated retry with inconclusive kernel verdict and empty kernel diagnostic.",
+      "artifacts": {
+        "evidence/sp-lean-bridge.log": "536e50ad11e783ee5c09b84ab98bbb80880730dd08fe2d8ade57fcb62ec42ed9",
+        "evidence/sp-lean-repeat.log": "03c0bea527abebc2b5393ae69835dd4fe566fcabe11c653928a60ae0ca29d81a",
+        "evidence/sp-lean-isolated.log": "952a396c7245e22074e6fb2e90e77dcb9e11aaf75acc3cd4131469d0652d83cc"
+      }
+    },
+    "prior-integrated-candidate-pilot": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Clean integrated code. 41 root unit tests, native and independent numerical oracles, frozen imports, history and catalog passed.",
+      "artifacts": {
+        "evidence/slim/final-root/result.json": "dcd501e57a3df0a7a20b49f98ebcf97a146b638f70417b6e1317a2a83fffe927",
+        "evidence/slim/origins.json": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
+        "evidence/slim/catalog.json": "45509d62360db4330cf599c155a49b7adab76f0d93e76ce8e6ed2d808fc75309"
+      }
+    },
+    "prior-candidate-distributions": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "Built the local core, CLI and Studio wheels and sdists, checked source trees, and installed the wheels from the archive inputs.",
+      "artifacts": {
+        "evidence/gpu-packages.json": "96b9836db6acc126d11e0f7140a81ccb221ee5dd3c4da393d13909a372afea57",
+        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
+      }
+    },
+    "prior-candidate-studio-installed-suite": {
+      "status": "PASS",
+      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
+      "summary": "834 passed, 85 warnings in 71.94s (0:01:11). Installed candidate core, CLI and Studio wheels, saved historical B contract for fixture tests. No Docker/NVIDIA deployment.",
+      "artifacts": {
+        "evidence/slim/studio-installed.log": "24ff03a6eda40b83409aa1bfabdbe83d9e4c0d2a07e67f7a55bb8d57977e7594",
+        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
+      }
+    },
+    "prior-candidate-cli-verifier": {
       "status": "FAIL",
       "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
       "summary": "Review, comparison of 1482 flags, demo and cross-version resume passed. The golden probe reported zero effective memory headroom. Native end-to-end reported WARN after using LSCM only.",
@@ -300,20 +313,369 @@
         "evidence/slim/integrated-source/receipt.json": "471d66352369a4c2e3a4bf974a2fe2d5f4d4cc2e5861ffc51a2482f0b24ec4b9"
       }
     },
-    "candidate-studio-installed-suite": {
-      "status": "PASS",
-      "revision": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
-      "summary": "834 passed, 85 warnings in 71.94s (0:01:11). Installed candidate core, CLI and Studio wheels, saved historical B contract for fixture tests. No Docker/NVIDIA deployment.",
-      "artifacts": {
-        "evidence/slim/studio-installed.log": "24ff03a6eda40b83409aa1bfabdbe83d9e4c0d2a07e67f7a55bb8d57977e7594",
-        "evidence/slim/studio-installed-preflight.log": "dd6a5d5eeb0ff2134acf0076e132da31f27ae09e861a626b9cc694ce70eb17db"
-      }
-    },
-    "candidate-studio-source-suite": {
+    "prior-candidate-studio-source-suite": {
       "status": "INCONCLUSIVE",
       "summary": "Source suite had one intermittent monitoring failure. The targeted test and full installed suite passed.",
       "artifacts": {
         "evidence/slim/studio-source-monitor.json": "271b25f34fc5b3846f3ba3cbcbca1b96ff184f4521dd9c16df4e109c3f6eb1fe"
+      }
+    },
+    "integrated-candidate-pilot": {
+      "status": "PASS",
+      "summary": "Seven groups including 49 unit cases, source audit, PCG, independent Schwarz and restart.",
+      "artifacts": {
+        "evidence/integration/ordered/SHA256": "5d3d339937034b74cec090e8ed5dc3523ea2c12822d7d70981bdf04044e5fae3",
+        "evidence/integration/ordered/result.json": "d54df2063ed78fb908d1439ca9e9f5a1e03e1188ca3a28b13b8b5230792b329a",
+        "evidence/integration/sources-final.log": "8bbd0def4e9730a2b34812c91404b0f565644cbf847a50f2f6cc76445bdd972e",
+        "evidence/integration/asan-oracle-final.json": "8e4b1b4dba674c6ca457183586433d50dd30c7ce56e5e685ba397dd340fb0f4e",
+        "evidence/integration/asan-ubsan-final.log": "9e7a6efdaf6542db697dbd610e583b384f61811e08805029f0bb750cc9742081",
+        "evidence/integration/ctest.log": "02663758c0db839dd6a5f4b0aafb8b0dec0f43a747a065fbcce48170291bdac8",
+        "evidence/integration/scale.py": "f3b20f302c95d91246ef43ff70786355ded9df43173c756ac533a2bf07cfaaab",
+        "evidence/integration/scale-final.json": "8f3b84c1c362a7b15b902ac8ccd371d0d3cbb0c81182b8721832086cdafe2402"
+      }
+    },
+    "sdk-installed": {
+      "status": "PASS",
+      "summary": "Nine tests on installed SDK, including regression for target and mean underflow.",
+      "artifacts": {
+        "evidence/integration/sdk-final.log": "be98e9495c3802471bc30aa4d03f2ec8536e6cfb02f7a332853efc65b5126a4b",
+        "evidence/integration/mean-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0",
+        "evidence/integration/underflow-before.log": "a3a01d49b35352ceca1df2e2105bd0f2869a4666bd3f75d592ed0b0ae01bbef0"
+      }
+    },
+    "candidate-distributions": {
+      "status": "PASS",
+      "summary": "Three byte-identical wheels. Extracted source distribution file contents matched between builds. Compressed archive bytes differed.",
+      "artifacts": {
+        "evidence/integration/rebuild.json": "8d09f99c52b7e028dc9f81565b14aaf6c2bb6ff7cc17ee4db0a61ac2d453bb86"
+      }
+    },
+    "integrated-style": {
+      "status": "PASS",
+      "summary": "Ruff, core typing and API boundary receipts. See isolation scope for focused tests.",
+      "artifacts": {
+        "evidence/integration/ruff-root.log": "6daf94ab5b92685e86d4dc8f4b93dd887e0cb63685eaddb4f9dcd7fbc8b56995",
+        "evidence/integration/ruff-core.log": "8442954ccab1cb1c3623d52b95620ca485276ee1e43e499fb987774457ffddf6",
+        "evidence/integration/ruff-cli.log": "f0c33a67dc507d7d3eb36cfd0e1efac312113d3c18f5b7806f51978825a75dbe",
+        "evidence/integration/core-mypy.log": "4145576220ed325eb373e26064a1197ed0fe3c94034bfecc0dba0ae2de26a52b",
+        "evidence/integration/api/summary.json": "a454ac77bc91b7ea706a10c39c4882e051f8e2bbfe3dd1b10505c91e6f3c9392",
+        "evidence/integration/sessions/cli-execution-final.log": "b993cb4bb5844bba84b5f011ddfaec6ef71a252a22f3ecd1652edf61f0810783",
+        "evidence/integration/sessions/cli-session-final.log": "9b6c17ea63049fc6953b39736870e8cf0716a9130833abfce2386933da8df55d",
+        "evidence/integration/sessions/core-final.log": "4ffb6a8023a24963ca73e8ee01fa3cd11749a8bcf350cdcf45802ce25abd8cd5",
+        "evidence/integration/sessions/pre-change-products.log": "8f5733d9875c77d451d1c3be94b489484233f50aedf493f2cffc5a52bb2e8157",
+        "evidence/integration/sessions/types-overlay-fixed.log": "f8bd6514fcb2574f7e08cb18623ea9bc0cdb1d55a8fe10b5bbf7dec0db6bf34a"
+      }
+    },
+    "candidate-studio-installed-suite": {
+      "status": "PASS",
+      "summary": "841 Python tests and 27 local candidate tests, including three administrative dispatch regressions.",
+      "artifacts": {
+        "evidence/integration/roles-ordered.log": "160821e0f3b18f8924824009aeed11246f53bc3f775ccbe540342b9d58eb0c4a",
+        "evidence/integration/role-regression.log": "c943f19b4dabbb1d73fa6f8636911615a193028d90d64cd1c0d71b11e59d9c76",
+        "evidence/integration/studio-ordered.log": "ebbf713622c2298240a24ccd0b3f436a7bded410138e5dceca2cb371e7187b0e",
+        "evidence/integration/studio/catalog-check.log": "7601c4158409e131912aef82c6f784b443c5bec8b97df3edef6fe73c8fc0f47e",
+        "evidence/integration/studio/client-check.log": "96a8bace8b4ed57dde0679f42db58b23cea6069c5840c2ab662e9996b89af452",
+        "evidence/integration/studio/identity2.log": "9062de5aeef85805d5c950d2f64ef423872eb37621c33bd747b932bcf43bf296"
+      }
+    },
+    "local-browser": {
+      "status": "PASS",
+      "summary": "22 selected browser cases on the administrative view revision, before the API role correction. Full external stack remains open.",
+      "artifacts": {
+        "evidence/integration/admin-build.log": "24b9e0bc3881e244d12302db1ec46c90bff5f5f812339037fa48c62a98e2478a",
+        "evidence/integration/admin-web.log": "6780371d1c34a78b809118c40e27239f27a12041d5068fadec80a83720ed5626"
+      }
+    },
+    "candidate-cli-verifier": {
+      "status": "FAIL",
+      "summary": "Review, flags, demo and cross-version passed. Native SLIM unavailable and golden blocked by missing memory controller. Six diagnostic products matched and three were blocked.",
+      "artifacts": {
+        "evidence/integration/ordered-cli/assessment.json": "0d28e64cd43d65cd757301b25fc2c69ac8037cccea37fa9c484bc69b7a40690f",
+        "evidence/integration/ordered-cli/receipt.json": "5aadd6b69fa9a261e8b331894b25a91f313a57fce3d3648ce3cab4c350b8c2e4",
+        "evidence/integration/ordered-cli/source.json": "9c33627c39d9336fca7fd3ad1587466dd5d15a68995e37ca4b12c987c9b121b9",
+        "evidence/integration/verify-ordered.log": "5b6e6363f4c14aa10f87ad048207878e834c6cfc414a5be38ce94d1e8f2b12e0",
+        "evidence/integration/ordered-golden/candidate.json": "64f1ef867710b4ea82f0fd85c45b769bd132244373f8b25d9c3e5fc210d32411",
+        "evidence/integration/ordered-golden/diagnose.py": "808b1fc77bc26810c4de7e25a16c1c255e220bfc04fab97c5e05951b35b5ae4a",
+        "evidence/integration/ordered-golden/reference.json": "c0233fb88919523a9c97fcf067eac7485c13bedee7d9f1cb05436e8ec52104f6",
+        "evidence/integration/ordered-golden/summary.json": "da29af5916caa0c9b0f7376056bf671ad67a3214f16084d3f1079f951ae1496b"
+      }
+    },
+    "cli-staged-payload": {
+      "status": "PASS",
+      "summary": "CPU and CUDA staging with the same science wheels. Container execution pending.",
+      "artifacts": {
+        "evidence/integration/image/cli-tests.log": "83c9c03948892cba601c20037d3ef9a798dd2d9968734f6168c54de8f5c1954b",
+        "evidence/integration/image/docker-check.log": "1ab1739c5292a641cb0648942e1706370eed3f63830ea98400f51f616ac919b5",
+        "evidence/integration/image/kernel-substitution.log": "891470c054cf2a257e71ec1f3b22e517e3bbc230e836ff2380bff7e8f1fdaf36",
+        "evidence/integration/image/tests-variant.log": "b45cbb440fe08cb440a1baa3af38f7bc8d0bce62313eef02c0e7ec1856866c63",
+        "evidence/integration/image/wrapper.log": "55340e7f5793a415550c3308b8c2b3e81312e4850f354423998ea9fbbe0e62ea",
+        "evidence/integration/verify-cpu.json": "f38208e23dab3aee97ab5e9dba8948f1116510e0689371211aac0eacfc0fd063",
+        "evidence/integration/verify-cuda.json": "67a77774fc190af147f1d4cfa2287ebb36f85234381afabb53fddd865b70cbff",
+        "evidence/integration/stage-cpu.json": "63f4630f11075f6b2747433d7281712b839671ff93a51f8c6160c0dfd4e98f48",
+        "evidence/integration/stage-cuda.json": "c30909f24710af4d7452947de4953996af5e50cb89971ce9b323cc37b4be0404",
+        "evidence/integration/light-merged.log": "d211e57bbdfdb835207440a5098aa9f7cefa1ad3b226ab24c94f4b9ab547a5d2",
+        "evidence/integration/profiles.log": "dc1e15d3ebd60969f376edee86137f8e55f115b41207f804c1d7120eb59df6d3"
+      }
+    },
+    "cli-hardware-installed": {
+      "status": "BLOCKED",
+      "summary": "CuPy unavailable and no NVIDIA device.",
+      "artifacts": {
+        "evidence/integration/cuda-final.log": "fd65ce447b876a702994103bcddb56148ad11847bc82350f944498f9efd337d4"
+      }
+    },
+    "host-candidate-matrix": {
+      "status": "INCONCLUSIVE",
+      "summary": "59 operations on the host. OCI capture still required.",
+      "artifacts": {
+        "evidence/integration/host.json": "45063916d10cb799a9ec1605227d1272322223861483a72f7e1b2cb35089966c",
+        "evidence/integration/operations.csv": "1f0debf4a6317c204cca741f67ae49e6bcbde0ec2e5f5a50e5d90891362aee44"
+      }
+    },
+    "lean-certificate-bridge": {
+      "status": "PASS",
+      "summary": "153 selected tests, 280 declarations, installed wheel and six shared-build sdist assertions. Full independent sdist build tracked separately.",
+      "artifacts": {
+        "evidence/integration/lean/axioms.json": "edd0e033421c1ad4b85def7799c917a00e8e0df21d8a995533b8057f25d1a12d",
+        "evidence/integration/lean/bridge-sha256": "e078f6f01746e7384bbab166387fb9b9259ea19d6800da86dfde50ace1ffb298",
+        "evidence/integration/lean/declared.log": "c842ed9d0ed147ffbe006103b233adbb1bee7879dc138be8f37ad3610d89eae2",
+        "evidence/integration/lean/fresh.log": "d2d4a8225f46c27e854a3bf6e53049c54c1c2d76ad1a8215e29f8ebf148efbe3",
+        "evidence/integration/lean/install-source-parity.json": "54c531a5e7269f3d78c98ded7e8c34de9be95eb6664da8ad2a8847ee6c53559e",
+        "evidence/integration/lean/installed-witness.py": "097bc2860c39e01fc7181ef7ebc7d451a9b489210b510b5266942df4687a13c1",
+        "evidence/integration/lean/integrated-core.log": "4634be24d1d9f06b239721ea6bc65c35e948a17b235626a0a6866d409777857e",
+        "evidence/integration/lean/integrated-integrity.json": "4c941b69560315f6a367975d0d0b7a1a4c82d0d3403c9353101edbd76f864ccb",
+        "evidence/integration/lean/integrated-native-bridges.log": "59fc35f280c3f097295ed1a5b0cc2e66ce6b5015c42acc0fa1be0e5f1403d6ed",
+        "evidence/integration/lean/integrated-npy_cert.zip": "eca2f40b0a36b7ea63731320542e322cbd19317cdb7cf15b87e0038ff765b976",
+        "evidence/integration/lean/integrated-owners.log": "4698e0467c8efca424139def7ed7602ae45a097a6df577ad4ccb34e27e8e1ed4",
+        "evidence/integration/lean/integrated-precision.json": "c8d09aa05f5647b1524b9b6d12bad27bdfed301e1afab524954da3780c7b0304",
+        "evidence/integration/lean/integrated-precision.log": "c8d09aa05f5647b1524b9b6d12bad27bdfed301e1afab524954da3780c7b0304",
+        "evidence/integration/lean/integrated-resistance.log": "6680ee8b078757396793f0108c2bd04cf361a238c7f010b4d768e0d8986bdefc",
+        "evidence/integration/lean/integrated-store_cert.zip": "3fab4e6d6b9f1b9de838fdb78a2f96f2bb97f010f96736fe6d412b5c1ed441ee",
+        "evidence/integration/lean/integrated-tree.txt": "07b7220e6e9ecf453e30030e4037355d433331660ce781e0c39a14b039568509",
+        "evidence/integration/lean/integrated-witnesses.log": "725c854f6cd260b787282e31d8cdd4a51c42c845cb33054ea72ac76207957706",
+        "evidence/integration/lean/npy_cert.zip": "1890483f242e56ab7918b618329dc5e75e500a342d71eaf58a95b2a94f758761",
+        "evidence/integration/lean/other.log": "9ba94d8f59af7ee21434889fb777886c6521c4ea18a71f8566a77bc8074e26b6",
+        "evidence/integration/lean/owner-integrity.json": "317216615e110bffc2aa8f7de17ec6595e1b9539ee339baeaacd933f2fde2d06",
+        "evidence/integration/lean/resistance-rest.log": "57ae678492dcde2860f9b6c444f74e1388a8b7fb81dd6ae7407a665b20e00c26",
+        "evidence/integration/lean/resistance2.log": "44f5c2e72dd024a770b27e62b7cf6217d9eb304b795d10b1eb440f1a02735413",
+        "evidence/integration/lean/sdist-api.jsonl": "6651aa2e8c9b3028e0e1cd49e6804819ea435b5ccedcb8b59ae310856c19afc0",
+        "evidence/integration/lean/sdist-concurrent-interrupted.log": "74694d4ad762699891c396df3eeffd4dfbb93331c4d7b7733a93ccda479c9fc4",
+        "evidence/integration/lean/sdist-install.log": "983994420034b72733ce9dffc594948600258453290e9855fb2702d301c89693",
+        "evidence/integration/lean/sdist-parallel-interrupted.log": "26ed63ffd42f23416b46b52df31d17df72acfcc058c1e8fcf36964c09f17f0c0",
+        "evidence/integration/lean/sdist-smoke.log": "3b6c202d3b880efcea22589c0b7b02369aac8af0dcd59010e3b4a726b3386071",
+        "evidence/integration/lean/sdist-source.json": "715bd827a42c624117ba049a1037412358930c3494453d4da51e974d219a6fe8",
+        "evidence/integration/lean/sdist.sha256": "3d87d64d528b8b29650a840c7bd6b5ef79384ba3d29eaba6a37eadc418ab5097",
+        "evidence/integration/lean/store_cert.zip": "3c4fce29e2a47a444ddeec1d32867065d5b19e865ba3a2f5dcb96978b9971a43",
+        "evidence/integration/lean/verified.json": "a92f7fab34c3aa5ffa0eabe1e95ac2e36b466d5c6a3f8b3f4546f73201523ee8",
+        "evidence/integration/lean/wheel-install.log": "44022b587b427d2d0c6fb282e2175d3a3d87d464b05a186bd9e4fe35a5701e68",
+        "evidence/integration/lean/wheel-smoke.log": "37ca3a964d5fc6821598d977abcda544e856b311f4d3d68d0db183a654bbd460",
+        "evidence/integration/lean/wheel-source.json": "715bd827a42c624117ba049a1037412358930c3494453d4da51e974d219a6fe8",
+        "evidence/integration/lean/wheel.sha256": "ed923dbcc0ccd30163018da9cc3f98c329f7a5a79bbe2cac74bee9f1930eb1eb"
+      }
+    },
+    "lean-sdist-fresh": {
+      "status": "INCONCLUSIVE",
+      "summary": "Three cold-build attempts interrupted by exit 137.",
+      "artifacts": {
+        "evidence/integration/lean/sdist-smoke.log": "3b6c202d3b880efcea22589c0b7b02369aac8af0dcd59010e3b4a726b3386071"
+      }
+    },
+    "core-integrated-cpu": {
+      "status": "PASS",
+      "summary": "1671 passed, 2 warnings, 92.63% statement coverage.",
+      "artifacts": {
+        "evidence/integration/core-serial.log": "a99ecb997a29e6d8b267ab27c98d659a306df42669e7a6c113b2dce56b9f8c21"
+      }
+    },
+    "ramp-integrated": {
+      "status": "PASS",
+      "summary": "Ten exploratory pairs with 12 nodes and process startup. Not promotable. See timing scope.",
+      "artifacts": {
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/check.stdout": "78a86328e664a3052a429f2629be14cb3e154f9925b0e4101dbb95b7591e93b4",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/result": "0173c948f5dbc78cc3e70f0f3dcc5540ca9cef0798035c6b0b68060e4ff115e7",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/sample.json": "96ca931dbbbd794382fd232dba4842f2f4a871e5dd1536e7e7c6cd915e09aa96",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00000-warmup-0-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/check.stdout": "50087fed5448293de1f70372021ce32f53ff9f2471b05c1e5ad9542c367d7c5b",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/result": "69f6d3cbc207f9543fbc417bffc3d6584d983fb5322eed7708253db0e77f07ab",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00001-warmup-0-reference/sample.json": "f59c988f6f3cd665490becfbb5a1819647aa23a89e22955aa3a6da4ac0a25f29",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/check.stdout": "6fc2918c052a9e91f717fb8091eb249098092d3410c0225440f3d75b259ff6e9",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/result": "43fc7ea46dc0ec587c33c4c6880c716a602949b3d9a650bf782b256aadd83c2b",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00002-warmup-1-reference/sample.json": "5b48461172a01c74227952273ed03ac3d47c22c308fe3a2eda720da78182a86e",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/check.stdout": "413d342e10163c21ba46fb7ab3eaec0036faf115c9df8782bc57a4a696161c48",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/result": "12be8c81591a2b29f6dd1bc2092683de5b79ba20c66cf281527335d84ea4b496",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/sample.json": "0f0fc72a179bf154d4226c27c8b433f78abf261414d05e38d5e75fa6c6e66d8f",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00003-warmup-1-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/check.stdout": "ef73e353f1db85b3ab1399f6441304105592f456baab52f17cbff94bcba1404a",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/result": "03b32de0d56f68822815dbd1ee72a63af4a963a2aea53ce414bff850d94c1eb5",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00004-sample-0-reference/sample.json": "25661199210eb9fdfd9697db074c0df5e16fd639de5d04ce148ec0153c5723ae",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/check.stdout": "b682d9d0587d6c1232eaeed9eec952bbd25345333c611700521e2e06a9ba284e",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/result": "b97879e4ad00d2a8e6a6ec65351c187f8d548363ca1b3aa966dbfcfe8506b7d2",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/sample.json": "24a1c571054566ba582e5af283988917426b0996aa0aa0bf729652570548018f",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00005-sample-0-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/check.stdout": "bc876d8a0b1859c8603425f33847c15b7a2f13f07a1f13049aa09294576b5523",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/result": "7dcf02e25819332498948994d253390796c753c31fe6c70b858f713a56e23409",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/sample.json": "edb7044ee45769faeed30bf3c5c369118e8a9e218b36fd347ac055256686b38a",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00006-sample-1-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/check.stdout": "85eab0aa94894ccd5439fdcdbe28959459f3bf39e84309617401b4d68ab574c3",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/result": "79c8d6a2ee8c93fe16c7ef2560e10e92ea70f1521efad4ad983f9ea44e1891e7",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00007-sample-1-reference/sample.json": "617611e1076d594ad29090d9b361485a969cb48829599e7d71d0802ef93dc3fe",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/check.stdout": "1d5c761e85195baac0d30935f341e4714c6280533a27060c48fb4166f3ca0d62",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/result": "ebea37fb43a3e7f956f6302f5803d117599956abfb497080b86fd4d053c6cf37",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00008-sample-2-reference/sample.json": "84d75a163ed6278856989fc870823045dfc8793504958078fc6bffd3749184b1",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/check.stdout": "b9b15704c92ae5b36d999e4687727f369b23685d832516c1b95ba51bd8e9a2d4",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/result": "4e9254e531a79c3cfefcc6d8cf6879e551efb2abc49912fae6bd3968ae40f291",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/sample.json": "7ff4c3dd1626e483f0a27c3ed7730cf8e70cb1f516286e307a7e6d244015accf",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00009-sample-2-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/check.stdout": "185541ee4ecf7f22af6b162d2f32c10023f938fd3361d45ceacb26b0791d0cd5",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/result": "d988959f1d4346e5f27c9e14aed876cbbd0d27dcda1218aec22cf3d69df5b69e",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/sample.json": "82b5c78ba201104d35c9e777fbf767e374ed731d0347cd6cdb7ceed4b06b0b9c",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00010-sample-3-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/check.stdout": "da6b5b7654fc11f1a4c8c218320010391194743499db654bd8e1050f3354e1ec",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/result": "77ccf4de3e2ede50b8a72da77391bf4958a8e9f636d47a9596e4ba8fdae59368",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00011-sample-3-reference/sample.json": "f4622c04f5872f6c779d091b5d9f5eb6403d9766c34deedfbce6f77bff0e801c",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/check.stdout": "fcb0276311c99bb10124c2cf44791ff980846b1a4269586adfe5ff4f523c6027",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/result": "fa410fdc34ef02820767ec7ebcf6723b291a2535e7d3feebc510914c47aff9bb",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/sample.json": "dc7e9b3968aaa74bbce1f60e614deca5a85d8fd1a4b89c2cdab5372cb431c5cd",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00012-sample-4-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/check.stdout": "6356f07ab2572859bc94e1b84f24ab56592fd7fd33a4cb86e7ac602f49cb04a6",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/result": "ce05ccab29c32d33cb77a9bb1d9d2bf77f74d1d3d9f90d5fa577892677291f0e",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00013-sample-4-reference/sample.json": "662c5d2b6b30385680e04635ad087e9019c5d57260f3d25f507d7d4520857cff",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/check.stdout": "afa8e749edbad17a8e5452c329ab7604dc28e094f16404e5a32222efaa412689",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/result": "d160f6c716d7a0fda96644d2bbeacbe23985af13dea1ea220c6d888a393b5148",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00014-sample-5-reference/sample.json": "036f3829ae1c7297bf96b7c9dd20babcfd4b4cd3eac8b99f001b66464a3e7fe7",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/check.stdout": "090a7aa4c639a8e56d21e84bbaf3d1ee9b932dce2751066b621bf74100e2a13e",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/result": "df701c381240cb29ede6f868e5e6f4360c788fcda6d323c78c596521f853cb0c",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/sample.json": "9310943e88c877d8c80926f437fe1bfbaea2e282d83eea7bb32ff83c22c0778a",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00015-sample-5-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/check.stdout": "2fb1987ede2a9a8b9540550fd72c4ddf668ba08b39119496df585407b762664a",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/result": "e65974922f4aa9c666df771941f0c1a07f88c29e35be557bff8a5fc7cb7cc3a2",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/sample.json": "e14f9e66b125925dfebc6a5ceb4878f68b60e27bee4be2a14a8f497023885b43",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00016-sample-6-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/check.stdout": "3d000d0a6fdee8a800789f31db6118b22f5389dfb9fd19b08c9580d4d005daae",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/result": "1c20dbed66a0c732c40d7503508f2f6cbc603c151f4272712585970a8c56af38",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00017-sample-6-reference/sample.json": "b413c2e24cdab481313bee1da24e48b30c69c8a3c124a39dd55ca30ba1fe4361",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/check.stdout": "18d3c9b2b0b3b8569ff587ceb2d02f89c1d6c452692ee1c2081d82632d9f4ed8",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/result": "2cbf1187f86f960796626d349ddb3854f7dd2642e194efd3d87b936166a2c55a",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00018-sample-7-reference/sample.json": "422b8c4b3965234f268aebed87f013bd98e013424b11779048452ecf5beb6ad6",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/check.stdout": "704c783e578c266bc6de1ecf1ef30c093d29186940664fe2e6e902ca53a1b625",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/result": "1cb89a97fee76ece6e608b5fa9bb7193e804d5d33379bf27763ee615c72726e9",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/sample.json": "d792cf22f1e7155552429c8380d9858628c683ecd4c2bd0cffc8284b196a3e6d",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00019-sample-7-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/check.stdout": "5638c74f17fa705aadffc2c33543a54abac314f019fbc9e3d165132d7c3e97e4",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/result": "9fb3825a7c268f5acae6d6b23c430804e48a4897f31250b089b3f9ba7a4e0bec",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/sample.json": "946105ca58c95ebfbe254c6018278e5306c64ea5980896243b3f4b247326394c",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00020-sample-8-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/check.stdout": "913c1abcd0f1ed2f24c4264bd07ed0789487ed4d6f98cfde3455637e70c23903",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/result": "554275017b59bd18505b5b8028da859edc7b0bff967db271e72405ef7370c805",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00021-sample-8-reference/sample.json": "877a564d32f743eedddf67c78d9cce5b22043a0de39a14420774c0b40b0ff9bb",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/check.stdout": "90a11be5030c5368f4b0833dca2e3083ab3653ff9634439945ae6f666ec9b376",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/result": "16f2007459cd037fe2a5e66a7e805f14d4e88bea7fce0e4555d8d7c08b563a65",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00022-sample-9-reference/sample.json": "0cea152e1d89eb4de537787e4f6cbc283d988a5676bbcc16c1ab7565d20bb7d4",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/check.stdout": "6542b15637631e40f653fc5f05fe3b9ae85c49e04726029afade92d591572471",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/result": "96c790ab4b7355a71bc851e56290e06b8fae7f7c765dbcab601379c244a885ca",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/run.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/run.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/sample.json": "77fe27e140e4b7ac15ec44165f1842658d74bf99918d53f01ade96ec07ab0999",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/session/CURRENT": "bf9143212fa78e29a3da0838e333e543851e64b42bf56b86ae648c76f8b9aa24",
+        "evidence/integration/ramp-integrated/00023-sample-9-candidate/session/b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3": "b783ed63718ec257fe2a775ee14d38def6b6eea68662a7e92a7055d2a1904ca3",
+        "evidence/integration/ramp-integrated/host.json": "9263c26b73fd0828fb064ebc0685f9b9594e62db4f68ad4b1b77cb9888d0bc18",
+        "evidence/integration/ramp-integrated/lock.json": "a8153e17096349a477cb3550475887f97fd54ad6004883c71eba10d412660223",
+        "evidence/integration/ramp-integrated/report.json": "fe1e0ffebe5feb433f9d601a37f94d7c48584a509ae3fc63a0f9c6b5f23acba3",
+        "evidence/integration/ramp-integrated/samples.csv": "ff0451f54ff67d81f61cbd2c1b9d7d5626cab2ed73b90e579e49f9d3157b5c95",
+        "evidence/integration/ramp-integrated/samples.json": "cb5cae051fedfedf40cff794b85c337a692d368d17e7af52bfcd80bf316cf8f2",
+        "evidence/integration/ramp-integrated/seal.json": "b08beefa687df8a329863084332c30f377ee22eca6a4272d3817df4011d657e8"
+      }
+    },
+    "cli-deferred-gpu": {
+      "status": "PASS",
+      "summary": "245 passed, five skipped. Focused installed run covers changed input, empty CT, resume validation, field sessions and CUDA boundaries.",
+      "artifacts": {
+        "evidence/integration/cli-ordered.log": "ff9f25ac2e5083d5bb1d40eb5be6c977717d748c64ff386b9400335f68c46cd6",
+        "evidence/integration/cli-serial.log": "26e0c7933e72af2ef747ca10da6f776b08045a587402dd27e7aca64c25c19306",
+        "evidence/integration/cli-reference.log": "acdc8571ea647a3b97e02fa35e1dc0863405a105884497f2cfff237905e79089",
+        "evidence/integration/ordering-before.log": "248e4408d070b2f113926eb12bb7f37f6f78425ed0964a5e69767d0d80a97fc7",
+        "evidence/integration/ordering-style.log": "afa20b27dacc9bf0aba3c1d265964c21e04ab42f6e39e2dd4769718ceded003a"
       }
     }
   },
@@ -362,15 +724,15 @@
     "candidate_gpu_run": "BLOCKED"
   },
   "cli_candidate": {
-    "monorepo": "3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d",
-    "cli_tree": "0994903287fa59b8b851d6a151d75e377dcc8a37",
+    "monorepo": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
+    "cli_tree": "ae6bfd368340ffc3a9488778024ba37b55efef0f",
     "linux_native_slim_default": "cuda-resident-fp64-v1",
     "surfaces_epoch": 2,
     "previous_surfaces_epoch": 1,
     "gpu_runtime_receipt": "surfaces/CUDA-SLIM.json",
     "hardware_status": "BLOCKED"
   },
-  "integrated_candidate": {
+  "previous_candidate": {
     "monorepo": "d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3",
     "component_trees": {
       "core": "cf323dfb88c853c37ab8455d35453526a6cca561",
@@ -380,5 +742,17 @@
     "studio_installed_suite": "834 passed, 85 warnings in 71.94s (0:01:11)",
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED"
+  },
+  "integrated_candidate": {
+    "monorepo": "cb1c8fb605be05f0fcf6d444c70d62d40fe3714e",
+    "component_trees": {
+      "core": "aeefff15f74851626b94c84980da5e8a209749f8",
+      "cli": "ae6bfd368340ffc3a9488778024ba37b55efef0f",
+      "studio": "0a1c9d1788f0bf004d620c5934021fd16bbed85c"
+    },
+    "studio_installed_suite": "841 passed, 85 warnings",
+    "contract_image": "NOT_RUN",
+    "full_gpu_execution": "BLOCKED",
+    "native_sha256": "9740cde7170ceece59bceace6539f2e2e76fd4ffbc94efc673ba4428eb27bab5"
   }
 }

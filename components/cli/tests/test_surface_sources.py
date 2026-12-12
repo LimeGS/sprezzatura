@@ -484,7 +484,7 @@ def test_immutable_sources_reject_changes_even_with_restored_mtime(tmp_path, bac
 def test_hash_and_decode_use_same_payload_bytes_during_replacement(tmp_path, monkeypatch):
     field, manifest = native(tmp_path)
     path = payload(field, manifest)
-    original, real_decode = path.read_bytes(), field_store._decode
+    original, real_decode = path.read_bytes(), field_store.decode_chunk
 
     def replace_after_read(raw, shape):
         assert raw == original
@@ -492,7 +492,7 @@ def test_hash_and_decode_use_same_payload_bytes_during_replacement(tmp_path, mon
         return real_decode(raw, shape)
 
     with api().FieldSource(field, geometry()) as source:
-        monkeypatch.setattr(field_store, "_decode", replace_after_read)
+        monkeypatch.setattr(field_store, "decode_chunk", replace_after_read)
         try:
             values, _ = source.read((0, 0, 0), (2, 2, 2))
         except ValueError:
@@ -528,7 +528,7 @@ def test_default_retains_nothing_and_optional_lru_bounds_live_chunks(
 ):
     field, _ = native(tmp_path, all_chunks=True)
     refs, loads = [], []
-    decode = field_store._decode
+    decode = field_store.decode_chunk
 
     def track(raw, shape):
         decoded = decode(raw, shape)
@@ -538,7 +538,7 @@ def test_default_retains_nothing_and_optional_lru_bounds_live_chunks(
         assert sum(a.nbytes + (a.size + 7) // 8 + 512 for a in live) <= cache_bytes + 545
         return decoded
 
-    monkeypatch.setattr(field_store, "_decode", track)
+    monkeypatch.setattr(field_store, "decode_chunk", track)
     with api().FieldSource(field, geometry(), cache_bytes=cache_bytes) as source:
         for _ in range(2):
             for key in itertools.product(range(2), range(2), range(3)):

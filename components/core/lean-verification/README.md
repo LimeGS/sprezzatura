@@ -349,6 +349,12 @@ alongside per-owner resistance sums `ownerRhoSum` (`WindingPilot/Resistance.lean
 This certifies feasibility, stationary uniqueness, and a uniform L∞ error bound
 (`WithinFieldBudget`) directly on FP32/FP64 NPY files or `BlockStore` checkpoints.
 
+For the ordinary `max_error_turns` request, the generated proof evaluates
+the exact minimizer witness using the sparse normal equations. It checks
+index bounds and rewrites each equation with `sparseNormal_eq` before
+applying the original `checkFieldBudget_sound` theorem. The kernel still
+checks the complete candidate and prescribed anchors.
+
 The ZIP contains three kinds of replayable Lean source.
 
 - `FieldModel.lean` declares the original sparse affine rows, prescribed
@@ -385,10 +391,14 @@ lake env lean --root="$proofdir" -DwarningAsError=true "$proofdir/GlobalMinimum.
 Python translates input files and exact rational scales into the shared Lean
 declaration. It reads a frozen NDJSON stream in two passes, and memory-maps the
 saved field. Lean loads a model containing every field value and sparse row.
-Each owner scans the sparse rows once for incidence. It evaluates each incident
-row against the shared field and accumulates nonzero weighted deviations into
-a map of its owned coordinates. The number of scans grows with the number of
-owners. The verified balanced tree avoids linear searches for candidate and
+Each exact-minimum owner scans the sparse rows once for incidence. Resistance
+owners use consecutive slices of at most 32 nodes to bound the size of each
+kernel reduction. Each slice scans the shared rows and evaluates incident
+rows against the complete field. The owner proof checks the slice coverage
+and both aggregate sums. The final proof checks the ordered concatenation
+across all owners. Resistance owners run sequentially to avoid concurrent
+copies of the full model. This increases row scans and can increase elapsed
+time compared with wider parallel reductions. The verified balanced tree avoids linear searches for candidate and
 anchor values. This route has no volume-independent memory or production
 runtime bound. A `grid` declaration expands its nodal operands into
 rows in memory before translation.

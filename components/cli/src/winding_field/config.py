@@ -3,7 +3,6 @@
 import math
 from pathlib import Path
 
-import numpy as np
 from .flattening.selection import RUN_METHODS
 
 
@@ -53,6 +52,8 @@ def effective_surface_model(config):
 
 
 def validate_observations(config, volume, shape):
+    import numpy as np
+
     surface = effective_surface_model(config)
     if (
         surface == "lasagna"
@@ -84,6 +85,8 @@ def validate_observations(config, volume, shape):
 
 
 def field_geometry(meta, spacing_um=None):
+    import numpy as np
+
     geometry = {k: meta[k] for k in ("shape_zyx", "origin_xyz", "spacing_xyz", "frame")}
     if spacing_um is not None:
         if not math.isfinite(spacing_um) or spacing_um <= 0:

@@ -12,6 +12,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", default="sprezzatura-native")
     parser.add_argument("--backend", choices=["cpu"], default="cpu")
+    parser.add_argument(
+        "--block-size",
+        type=int,
+        help="multiplicative Schwarz nodes per block (budget in sweeps)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("inspect", "plan", "solve", "resume", "verify"):
         command = commands.add_parser(name)
@@ -24,7 +29,10 @@ def main() -> int:
     try:
         if args.command in ("inspect", "plan"):
             result = inspect(
-                args.problem, backend=args.backend, executable=args.executable
+                args.problem,
+                backend=args.backend,
+                executable=args.executable,
+                block_size=args.block_size,
             )
             print(json.dumps(asdict(result)))
             return 0
@@ -33,6 +41,7 @@ def main() -> int:
             args.workspace,
             backend=args.backend,
             executable=args.executable,
+            block_size=args.block_size,
         )
         if args.command == "solve":
             receipt = session.solve(args.iterations)

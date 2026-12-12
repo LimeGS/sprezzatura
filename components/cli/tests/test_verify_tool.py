@@ -117,3 +117,18 @@ def test_flag_approvals_apply_only_to_observed_removals(monkeypatch, tmp_path):
     assert step.evidence["approved_removals"] == ["removed"]
     assert step.evidence["removed"] == ["unapproved"]
     assert step.status == "FAIL"
+
+
+def test_integrated_core_is_candidate_only(tmp_path, monkeypatch):
+    current = tmp_path / "candidate"
+    old = tmp_path / "old"
+    source = tmp_path / "core/src"
+    monkeypatch.setattr(verify, "REPO", current)
+    monkeypatch.setattr(verify, "CANDIDATE_SRC", source)
+    assert verify.science_paths(current) == [str(current / "src"), str(source)]
+    assert verify.science_paths(old) == [str(old / "src")]
+    monkeypatch.setattr(verify, "REFERENCE_SRC", tmp_path / "frozen")
+    assert verify.science_paths(old) == [str(old / "src"), str(tmp_path / "frozen")]
+    assert verify.science_paths(current) == [str(current / "src"), str(source)]
+    with pytest.raises(ValueError, match="Git core tree"):
+        verify.export_core("HEAD", tmp_path / "invalid")

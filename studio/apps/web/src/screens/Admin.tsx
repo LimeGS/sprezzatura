@@ -861,7 +861,7 @@ export function AdminScreen() {
         >
           {audit.isPending ? <Loading /> : null}
           {audit.error ? <ErrorNotice error={audit.error} /> : null}
-          {audit.data?.events.length ? (
+          {audit.data ? (
             <div className="max-h-96 overflow-y-auto">
               <Table aria-label="Audit events">
                 <TableHeader className="sticky top-0 bg-card">
@@ -875,6 +875,13 @@ export function AdminScreen() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {audit.data.events.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6}>
+                        <Empty title="No audit events" />
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                   {audit.data.events.map((event) => (
                     <TableRow key={event.id} className="align-top">
                       <TableCell className="font-mono text-xs text-muted-foreground">{event.id}</TableCell>
@@ -898,8 +905,6 @@ export function AdminScreen() {
                 </TableBody>
               </Table>
             </div>
-          ) : !audit.isPending ? (
-            <Empty title="No audit events" />
           ) : null}
         </Panel>
       ) : null}

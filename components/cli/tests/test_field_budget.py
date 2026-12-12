@@ -105,3 +105,30 @@ def test_extension_rejects_unsafe_checkpoint(tmp_path, damage):
     else:
         with pytest.raises((ValueError, OSError)):
             extend(root, 2, 1, reserve_bytes=0)
+
+
+@pytest.mark.parametrize("key", ["sweep", "next_block", "cores"])
+def test_boolean_one_cannot_authorize_extension(tmp_path, key):
+    from winding_field.field_budget import extend
+
+    root, _ = checkpoint(tmp_path)
+    path = root / "CHECKPOINT.json"
+    manifest = json.loads(path.read_bytes())
+    cursor = manifest["progress"]
+    if key == "cores":
+        cursor = cursor["completed_sweeps"][0]
+    cursor[key] = True
+    path.write_text(json.dumps(manifest))
+    original = path.read_bytes()
+    with pytest.raises(ValueError):
+        extend(root, 2, 1, reserve_bytes=0)
+    assert path.read_bytes() == original
+
+
+def test_extension_rejects_dangling_product_link(tmp_path):
+    from winding_field.field_budget import extend
+
+    root, _ = checkpoint(tmp_path)
+    (tmp_path / "meshes").symlink_to(tmp_path / "missing")
+    with pytest.raises(ValueError, match="published"):
+        extend(root, 2, 1, reserve_bytes=0)

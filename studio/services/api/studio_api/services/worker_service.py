@@ -24,7 +24,14 @@ from .runs import child_log_offsets, resume_operation
 
 log = logging.getLogger(__name__)
 
-INTERNAL_KEYS = {"__resume_parameters", "__clone_of", "__reuse_source", "__mesh_source", "__stage"}
+INTERNAL_KEYS = {
+    "__runtime_identity",
+    "__resume_parameters",
+    "__clone_of",
+    "__reuse_source",
+    "__mesh_source",
+    "__stage",
+}
 
 
 def _utcnow() -> datetime:
@@ -42,6 +49,13 @@ def register_worker(
 ) -> tuple[Worker, str]:
     if not config.worker_token or not secrets.compare_digest(bootstrap_token, config.worker_token):
         raise ApiError(401, "WORKER_BOOTSTRAP_DENIED", "invalid worker bootstrap token")
+    from .plans import get_adapter_identity
+
+    identity = get_adapter_identity()
+    if identity and (
+        capabilities.get("runtime_identity") != identity or capabilities.get("cli_image") != identity["image"]
+    ):
+        raise ApiError(409, "WORKER_RUNTIME_MISMATCH", "Rebuild the worker and select the locked CLI image.")
     existing = session.scalar(select(Worker).where(Worker.name == name))
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -100,11 +114,20 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         return None
 
     from ..errors import ApiError
-    from .plans import resolve_inputs, resolve_reuse_source
+    from .plans import get_adapter_identity, resolve_inputs, resolve_reuse_source
+
+    identity = get_adapter_identity()
+    if identity and (
+        (worker.capabilities or {}).get("runtime_identity") != identity
+        or (worker.capabilities or {}).get("cli_image") != identity["image"]
+    ):
+        raise ApiError(409, "WORKER_RUNTIME_MISMATCH", "Register a worker for the current CLI image.")
 
     try:
         from .prepared_assets import expand_request
 
+        if (run.frozen_request or {}).get("__runtime_identity") != identity:
+            raise ApiError(409, "RUN_RUNTIME_CHANGED", "The runtime changed. Validate a new plan before dispatch.")
         _, effective_inputs = expand_request(
             session,
             run.project_id,
@@ -169,7 +192,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         # only accepts its own contract flags.
         parameters = {k: v for k, v in parameters.items() if k in adapter.contract["parameters"]}
 
-    from .capabilities import build_capabilities, flattening_runtime, lasagna_runtime_issue
+    from .capabilities import build_capabilities, flattening_runtime, lasagna_runtime_issue, science_identity_issue
     from .monitoring import Metadata
 
     surface_operation = adapter.operation_id
@@ -191,7 +214,9 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
     preflight = adapter.preflight(parameters, capabilities)
     surface_sha = None
     if preflight.ok:
-        issue, surface_sha = flattening_runtime(surface_operation, surface_parameters)
+        issue = science_identity_issue()
+        if not issue:
+            issue, surface_sha = flattening_runtime(surface_operation, surface_parameters)
         if issue or (issue := lasagna_runtime_issue(adapter.operation_id, parameters)):
             preflight.errors.append(issue)
     if not preflight.ok:
@@ -221,6 +246,8 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
     last_no = session.scalar(select(func.max(Attempt.attempt_no)).where(Attempt.run_id == run.id)) or 0
     try:
         compiled = adapter.compile(parameters, digest({"run": run.id}))
+        if identity:
+            compiled.env["STUDIO_EXPECTED_CLI_ID"] = identity["image_id"]
         if surface_sha:
             compiled.env["STUDIO_CUDA_SLIM_SHA256"] = surface_sha
         if (run.frozen_request or {}).get("__mesh_source"):

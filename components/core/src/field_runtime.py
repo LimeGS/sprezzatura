@@ -583,3 +583,7 @@ def run_supervised(
                     supervisor_pid=None,
                     worker_pid=child.pid if child is not None and child.poll() is None else None,
                 )
+
+
+# Supported cross-package names retain the original callable identities.
+read_json = _read_json

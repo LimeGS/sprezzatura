@@ -953,3 +953,30 @@ def test_field_publication_itself_holds_the_core_writer_lease(tmp_path, monkeypa
     monkeypatch.setattr(fc, "_publish", publish)
     assert fc.converge(source, out, max_sweeps=1)["reason"] == "VERIFIED_CONVERGED"
     assert checked
+
+
+def test_automatic_polls_cancellation_without_reading_checkpoints(tmp_path, monkeypatch):
+    from winding_field import field_convergence as fc
+
+    root = prepared(tmp_path / "run")
+    reads = []
+    polls = []
+    original = fc._read
+
+    def read(path):
+        if path.name == "CHECKPOINT.json":
+            reads.append(path)
+        return original(path)
+
+    def stop():
+        polls.append(None)
+        return False
+
+    monkeypatch.setattr(fc, "_read", read)
+    result = automatic(root, max_sweeps=2, global_rtol=1e-10, stop=stop)
+    assert result["reason"] == "SWEEP_LIMIT"
+    assert len(polls) > 3
+    assert len(reads) <= 1  # Only the final writer-lease acquisition reads through this adapter.
+    records = fc._checked(root / "convergence/STATE.json")["records"]
+    assert [record["sweep"] for record in records] == [0, 1, 2]
+    assert records[-1]["checkpoint_sha256"] == file_sha(root / "field/CHECKPOINT.json")

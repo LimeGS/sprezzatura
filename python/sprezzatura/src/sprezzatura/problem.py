@@ -1,0 +1,143 @@
+"""Convert full-support XYZ gradient samples on a ZYX grid into prepared rows."""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+XYZ = tuple[float, float, float]
+
+
+def _scalar(x: float) -> float:
+    if isinstance(x, bool) or not isinstance(x, (float, int)):
+        raise TypeError("expected a real scalar")
+    try:
+        value = float(x)
+    except OverflowError as exc:
+        raise ValueError("expected a finite scalar") from exc
+    if not math.isfinite(value):
+        raise ValueError("expected a finite scalar")
+    if 0 < abs(value) < sys.float_info.min:
+        raise ValueError("subnormal observation")
+    return value
+
+
+def _mean(a: float, b: float) -> float:
+    total = a + b
+    # Halving each near-minimum normal first can erase a nonzero difference.
+    mean = total * 0.5 if math.isfinite(total) else a * 0.5 + b * 0.5
+    if mean == 0 and a != -b:
+        raise ValueError("unrepresentable observation mean")
+    return _scalar(mean)
+
+
+def _index(i: int, n: int) -> int:
+    if type(i) is not int or not 0 <= i < n:
+        raise ValueError("index outside prepared grid")
+    return i
+
+
+@dataclass(frozen=True)
+class FieldProblem:
+    """Immutable full-support observations, in flattened ZYX order."""
+
+    shape_zyx: tuple[int, int, int]
+    spacing_xyz_um: XYZ
+    gradients_xyz: tuple[XYZ, ...]
+    weights: tuple[float, ...]
+    anchors: tuple[tuple[int, float], ...]
+    pairs: tuple[tuple[int, int, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        shape = tuple(self.shape_zyx)
+        if len(shape) != 3 or any(type(axis) is not int or axis < 1 for axis in shape):
+            raise ValueError("expected positive ZYX dimensions")
+        n = math.prod(shape)
+        if n > 65536 or len(self.gradients_xyz) != n or len(self.weights) != n:
+            raise ValueError("invalid sample count")
+        spacing = tuple(map(_scalar, self.spacing_xyz_um))
+        if len(spacing) != 3 or min(spacing) <= 0:
+            raise ValueError("invalid XYZ spacing")
+        gradients = tuple(tuple(map(_scalar, g)) for g in self.gradients_xyz)
+        if any(len(g) != 3 for g in gradients):
+            raise ValueError("expected XYZ gradient triples")
+        weights = tuple(map(_scalar, self.weights))
+        if min(weights) <= 0:
+            raise ValueError("full-support weights must be positive")
+        anchors = tuple(
+            sorted((_index(i, n), _scalar(value)) for i, value in self.anchors)
+        )
+        if not anchors or len(dict(anchors)) != len(anchors):
+            raise ValueError("at least one hard anchor and unique indices required")
+        pairs = tuple(
+            (_index(i, n), _index(j, n), _scalar(w)) for i, j, w in self.pairs
+        )
+        if any(i == j or w <= 0 for i, j, w in pairs):
+            raise ValueError("pairs require distinct nodes and positive weights")
+        if sum(n - n // axis for axis in shape) + len(pairs) > 131072:
+            raise ValueError("prepared row limit exceeded")
+        for name, value in (
+            ("shape_zyx", shape),
+            ("spacing_xyz_um", spacing),
+            ("gradients_xyz", gradients),
+            ("weights", weights),
+            ("anchors", anchors),
+            ("pairs", pairs),
+        ):
+            object.__setattr__(self, name, value)
+
+    @classmethod
+    def from_observations(
+        cls,
+        gradients_xyz: Sequence[XYZ],
+        weights: Sequence[float],
+        *,
+        shape_zyx: tuple[int, int, int],
+        spacing_xyz_um: XYZ,
+        anchors: Sequence[tuple[int, float]],
+        pairs: Sequence[tuple[int, int, float]] = (),
+    ) -> FieldProblem:
+        return cls(
+            shape_zyx,
+            spacing_xyz_um,
+            tuple(gradients_xyz),
+            tuple(weights),
+            tuple(anchors),
+            tuple(pairs),
+        )
+
+    def prepared(self) -> bytes:
+        """Emit FP64 row values in turns. Keep duplicate pair observations."""
+        nz, ny, nx = self.shape_zyx
+        n = len(self.weights)
+        count = sum(n - n // axis for axis in self.shape_zyx) + len(self.pairs)
+        lines = [f"WFROWS1 {nz} {ny} {nx} {len(self.anchors)} {count}"]
+        lines.extend(f"{i} {v:.17g}" for i, v in self.anchors)
+        for i, gradient in enumerate(self.gradients_xyz):
+            for axis, (stride, length) in enumerate(((1, nx), (nx, ny), (nx * ny, nz))):
+                if i // stride % length == length - 1:
+                    continue
+                j = i + stride
+                weight = _mean(self.weights[i], self.weights[j])
+                mean = _mean(gradient[axis], self.gradients_xyz[j][axis])
+                target = _scalar(mean * self.spacing_xyz_um[axis])
+                if mean != 0 and target == 0:
+                    raise ValueError("unrepresentable observation")
+                lines.append(f"{weight:.17g} {target:.17g} 2 {i} -1 {j} 1")
+        lines.extend(f"{w:.17g} 0 2 {i} 1 {j} -1" for i, j, w in self.pairs)
+        return ("\n".join(lines) + "\n").encode("ascii")
+
+    def write(self, path: str | Path) -> Path:
+        """Publish a complete prepared input at a new path without replacing an existing run."""
+        target = Path(path)
+        with tempfile.NamedTemporaryFile(dir=target.parent) as staged:
+            staged.write(self.prepared())
+            staged.flush()
+            os.fsync(staged.fileno())
+            os.link(staged.name, target)
+        return target

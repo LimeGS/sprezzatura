@@ -85,4 +85,18 @@ echo 'WFROWS1 1 1 1 1 0 0 -2' > "$tmp/fixed"
 "$exe" solve "$tmp/fixed" "$tmp/allfixed" 0 > "$tmp/fixed.json"
 grep -q '"converged":true' "$tmp/fixed.json"
 grep -Fq '"field":[-2]' "$tmp/fixed.json"
+echo 'WFROWS1 1 1 1 1 1 0 0 1 1e-200 1 0 1' > "$tmp/tiny-fixed"
+reject --block-size 1 solve "$tmp/tiny-fixed" "$tmp/underflow-fixed" 1
+grep -q underflow "$tmp/error"
+test ! -e "$tmp/underflow-fixed/CURRENT"
+# A nonzero constant row can hide a tiny improvement when summing in FP64.
+echo 'WFROWS1 1 1 2 1 3 1 0 1 1 1 0 1 1 1.25 1 1 1 1 -0.9999999999999998 1 0 1' > "$tmp/near"
+"$exe" --block-size 1 solve "$tmp/near" "$tmp/schwarz" 1 > "$tmp/blocked"
+grep -Fq '"energy":3.5624999999999996,' "$tmp/blocked"
+grep -Fq '"method":"multiplicative-schwarz"' "$tmp/blocked"
+reject resume "$tmp/near" "$tmp/schwarz" 1
+reject --block-size 2 resume "$tmp/near" "$tmp/schwarz" 1
+reject --block-size 0 plan "$ramp"
+reject --block-size 5 plan "$ramp"
+reject --block-size 1 verify "$ramp" "$tmp/continuous"
 echo '{"case":"prepared-cpu","status":"PASS"}'

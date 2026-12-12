@@ -5,6 +5,12 @@ Shared by the API (which enforces it) and the coverage matrix (which reports it)
 
 from __future__ import annotations
 
+from studio_contracts.snapshot import contract_path, load_contract
+
+SPIRAL_OPERATIONS = {"wf.calibrate_spiral", "wf.correct_field", "wf.extract_spiral", "wf.cut_range"}
+if contract_path().is_file():
+    SPIRAL_OPERATIONS.intersection_update(load_contract().operations)
+
 # host operation -> stage operation -> positional that receives the host run's output
 STAGE_OPERATIONS: dict[str, dict[str, str]] = {
     "wf.run": {
@@ -47,6 +53,12 @@ RUN_REFERENCES: dict[str, dict[str, tuple[str, ...]]] = {
     "wf.scroll_site": {"renders": ("wf.scroll_render_ct",)},
 }
 
+if "wf.cut_range" in SPIRAL_OPERATIONS:
+    RUN_REFERENCES["wf.cut_range"] = {"range": ("wf.extract_range", "wf.join_ranges")}
+if "wf.correct_field" in SPIRAL_OPERATIONS:
+    for consumer in ("wf.extract_spiral", "wf.calibrate_spiral", "wf.extract_range"):
+        RUN_REFERENCES[consumer] = {"correction": ("wf.correct_field",)}
+
 # References that read the producing run's solved field: the run must have FIELD.json.
 FIELD_REFERENCES: dict[str, set[str]] = {
     "wf.run": {"field_prior"},
@@ -76,6 +88,8 @@ FORBIDDEN_PARAMETERS = {"_cli_config", "executable"}
 # Per operation, never accepted from a client either. `field-converge --resume`
 # continues SOURCE in place, which is another run's workspace.
 OPERATION_FORBIDDEN_PARAMETERS: dict[str, set[str]] = {"wf.field_converge": {"resume"}}
+for operation in SPIRAL_OPERATIONS:
+    OPERATION_FORBIDDEN_PARAMETERS[operation] = {"cache", "resume"}
 
 
 def stage_host(operation_id: str) -> str | None:

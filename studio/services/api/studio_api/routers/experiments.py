@@ -10,7 +10,7 @@ from ..errors import ApiError
 from ..models import Experiment, ExperimentTrial, Run
 from ..schemas import EvaluationCreate, ExperimentCreate
 from ..services import experiments as experiments_service
-from ..services.runs import run_dict
+from ..services.runs import check_recipe_role, run_dict
 from ..settings import settings
 from .deps import OperatorProject, ViewerProject
 
@@ -35,6 +35,7 @@ def create_experiment(
     principal: CurrentPrincipal,
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
+    check_recipe_role(payload.recipe_id, context.role)
     experiment = experiments_service.create_experiment(
         session,
         project_id=context.project.id,
@@ -66,6 +67,7 @@ def launch_experiment(
         session,
         project_id=context.project.id,
         actor=principal.subject,
+        role=context.role,
         experiment_id=experiment_id,
         config=settings(),
         correlation_id=x_correlation_id or "",

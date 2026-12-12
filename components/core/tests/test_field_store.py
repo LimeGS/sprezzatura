@@ -852,3 +852,34 @@ def test_exact_mask_rejects_unrepresentable_integer_before_float64_conversion(tm
         assert not store.manifest["chunks"]
         store.commit((0, 0, 0), raw, {}, exact_mask=~mask)
         assert store.nodes([1])[0] == 0.0
+
+
+def test_snapshot_joins_flush_and_verify_bypasses_cached_payload(tmp_path):
+    root = tmp_path / "store"
+    with create(root, write_back=True, cache_bytes=10**6) as store:
+        original = store.snapshot()
+        store.commit([0, 0, 0], np.ones((2, 2, 2)), PROGRESS)
+        assert store.snapshot() == original
+        with pytest.raises(ValueError, match="write-through"):
+            store.extend_budget(3, 2)
+        store.flush(wait=False)
+        snapshot = store.verify()
+        assert snapshot == api().checkpoint_snapshot(root)
+        assert snapshot.manifest["progress"] == PROGRESS
+        assert original.manifest["progress"] == {}
+        record = snapshot.manifest["chunks"]["0-0-0"]
+        (root / record["path"]).write_bytes(b"x" * record["bytes"])
+        with pytest.raises(ValueError, match="hash"):
+            store.verify()
+    with pytest.raises(RuntimeError, match="closed"):
+        store.snapshot()
+
+
+def test_snapshot_refuses_replaced_cursor_while_lease_is_held(tmp_path):
+    root = tmp_path / "store"
+    with create(root) as store:
+        publish_manifest(root, dict(store.manifest, progress={"sweep": 5}))
+        with pytest.raises(ValueError, match="checkpoint changed"):
+            store.snapshot()
+        with pytest.raises(ValueError, match="checkpoint changed"):
+            store.extend_budget(2, 1)

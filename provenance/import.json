@@ -3,7 +3,7 @@
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
     "core": "aeefff15f74851626b94c84980da5e8a209749f8",
-    "cli": "a423977a5da594072e7719db9f00c86f8df4c88b",
+    "cli": "6eac8fb317256ce694920318084a55488ed6e1c1",
     "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
   },
   "adaptations": {
@@ -143,6 +143,7 @@
       "components/cli/tests/test_global_residual.py",
       "components/cli/tests/test_install_script.py",
       "components/cli/tests/test_minimal_profiles.py",
+      "components/cli/tests/test_native_cli.py",
       "components/cli/tests/test_native_slim.py",
       "components/cli/tests/test_native_source.py",
       "components/cli/tests/test_resume_device.py",

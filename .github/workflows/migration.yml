@@ -128,10 +128,10 @@ jobs:
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
       - name: Check portable restarts and interrupted publications
         run: make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
-      - name: Transfer a CPU run between fresh directories through surfaces
+      - name: Replay CLI regressions and verify CPU transfer through native surfaces
         working-directory: components/cli
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
-          tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli
+          --tb=short @../../tests/cli-regressions.txt
           tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
           tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary

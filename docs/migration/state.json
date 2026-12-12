@@ -6,6 +6,8 @@
   "branch": "migration/p05-recovery",
   "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
   "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate. CT coverage is synthetic. SSH used a local double.",
+  "github_snapshot_commit": "83ebab5daced5f7d63dacfbe1218f7d8d579906c",
+  "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "source_lock": "provenance/sources.lock.json",
   "component_tree_lock": "provenance/import.json",

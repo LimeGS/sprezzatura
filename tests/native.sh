@@ -13,6 +13,18 @@ else
 fi
 tmp=$(mktemp -d "$build"/wf.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+# CTest only shows captured output on failure. Report silent grep, test and
+# awk failures with the exact assertion and a bounded fixture preview.
+diagnose() {
+    local status=$1 line=$2 command=$3 file=$4
+    printf 'native.sh:%s (exit %s): %s\n' "$line" "$status" "$command" >&2
+    if [[ $file == "$tmp/"* && -f $file ]]; then
+        head -c 512 "$file" >&2 || :
+        printf '\n' >&2
+    fi
+    exit "$status"
+}
+trap 'diagnose "$?" "$LINENO" "$BASH_COMMAND" "$_"' ERR
 reject() {
     local code=0
     "$exe" "$@" >"$tmp/out" 2>"$tmp/error" || code=$?
@@ -86,6 +98,16 @@ reject resume "$ramp" "$tmp/run" 3
 grep -q 'checksum mismatch' "$tmp/error"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 
+# Decimal exponents must survive canonicalization and checkpoint replay.
+echo 'WFROWS1 1 1 1 1 0 0 -.125E+1' > "$tmp/decimal"
+"$exe" solve "$tmp/decimal" "$tmp/decimal-run" 1 > "$tmp/decimal-result"
+grep -Fq '"field":[-1.25]' "$tmp/decimal-result"
+"$exe" verify "$tmp/decimal" "$tmp/decimal-run" | cmp "$tmp/decimal-result" -
+for value in '+1' '0x1p2' '1,25' '1e+' '1e9999' '1.0x'; do
+    echo "WFROWS1 1 1 1 1 0 0 $value" > "$tmp/malformed"
+    reject inspect "$tmp/malformed"
+done
+
 for bad in '1 1 1 1 0 0-1' '1 1 1 1 0 0 1e-99999' '1 1 2 2 0 0 1 0 1' '1 1 1 0 1 1 1 1 1 1' '1 1 1 0 1 1 1 2 0 1 0 2' \
            '1 1 2 1 0 0 0' '1 1 1 1 0 0 nan' '1 1 1 1 0 0 1 tail' '1 1 65537 0 0' \
            '1 1 1 0 1 -1 1 1 0 1' '1 1 1 0 1 1 1 1 0' '1 1 2 0 1 1 0 2 0 1 0 1'; do
@@ -115,6 +137,16 @@ echo 'WFROWS1 1 1 1 1 1 0 0 1 1e-200 1 0 1' > "$tmp/tiny-fixed"
 reject --block-size 1 solve "$tmp/tiny-fixed" "$tmp/underflow-fixed" 1
 grep -q underflow "$tmp/error"
 test ! -e "$tmp/underflow-fixed/CURRENT"
+# Each small row contributes 2^-64. All 4096 together add exactly one
+# binary64 ulp to the first row, even when long double has 64 mantissa bits.
+awk 'BEGIN {
+    print "WFROWS1 1 1 1 1 4097"
+    print "0 0"
+    print "1 1 1 0 1"
+    for (i=0; i<4096; i++) print "1 2.3283064365386963e-10 1 0 1"
+}' > "$tmp/small-rows"
+"$exe" --block-size 1 solve "$tmp/small-rows" "$tmp/energy" 0 > "$tmp/energy-report"
+grep -Fq '"energy":1.0000000000000002,' "$tmp/energy-report"
 # A nonzero constant row can hide a tiny improvement when summing in FP64.
 echo 'WFROWS1 1 1 2 1 3 1 0 1 1 1 0 1 1 1.25 1 1 1 1 -0.9999999999999998 1 0 1' > "$tmp/near"
 "$exe" --block-size 1 solve "$tmp/near" "$tmp/schwarz" 1 > "$tmp/blocked"

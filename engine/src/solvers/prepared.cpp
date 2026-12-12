@@ -1,6 +1,7 @@
 #include "wf/prepared.hpp"
 
 #include "arithmetic.hpp"
+#include "../decimal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -267,21 +268,18 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
         } while (ch != eof && whitespace.find(static_cast<char>(ch)) == std::string_view::npos);
         return std::string_view(bytes.data(), size);
     };
-    auto parse_value = [&](auto& value) {
-        const auto word = token();
-        const auto end = word.data() + word.size();
-        const auto [ptr, ec] = std::from_chars(word.data(), end, value);
-        require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
-    };
     auto count = [&](std::size_t limit) {
         std::size_t n{};
-        parse_value(n);
+        const auto word = token();
+        const auto end = word.data() + word.size();
+        const auto [ptr, ec] = std::from_chars(word.data(), end, n);
+        require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
         require(n <= limit, "invalid count or index");
         return n;
     };
     auto number = [&]() {
         double x{};
-        parse_value(x);
+        require(parse_decimal(token(), x), "invalid or out-of-range number");
         return checked(x);
     };
 
@@ -368,7 +366,7 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
         else return V(nodes());
     }();
     double total = 0;
-    long double block_total = 0;
+    long double block_total = 0, compensation = 0;
     RowCursor buffer;
     for (std::size_t j = 0; j < rows(); ++j) {
         const auto& row = row_at(j, buffer);
@@ -382,7 +380,13 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
             const auto contribution = row.weight * error * error;
             if (error != 0 && checked(static_cast<double>(contribution)) == 0)
                 throw std::underflow_error("energy underflow");
-            block_total += contribution;
+            // Neumaier summation retains contributions below one ulp even
+            // where long double has the same precision as double (arm64).
+            const auto next = block_total + contribution;
+            compensation += block_total >= contribution
+                ? (block_total - next) + contribution
+                : (contribution - next) + block_total;
+            block_total = next;
         } else if (energy) {
             total = checked(total + multiply(flux, delta));
         }
@@ -390,7 +394,7 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
             if (!fixed_[i]) result[i] = checked(result[i] + multiply(c, flux));
         }
     }
-    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total)) : total;
+    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total + compensation)) : total;
     return result;
 }
 

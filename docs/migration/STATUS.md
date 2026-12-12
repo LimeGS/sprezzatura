@@ -4,12 +4,18 @@
 gate. P02 through P12 contain partial implementations or evidence. Reproduce
 the code at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
 `migration/p05-recovery`. The status commit updates documentation and the evidence index.
-All changes are local. No production deployment, remote write or paid run.
+The GitHub migration was merged into main at `b2f3ba6`. The import verifier
+uses P02 tree `50ca429732102c584b550c1e09cd81e566042e1b` in both histories.
+The local evidence below predates the Apple parser and energy fixes and the
+CLI transfer test update. The CPU transfer uses explicit CPU charts. The CUDA
+qualification runs the same transfer with the native SLIM default. A full
+checkout suffices for the source audit. See [rollback](rollback.md) to
+select the corresponding commit in either history.
 
 | Product | Active identity |
 |---|---|
 | Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
-| CLI 2.1.0 | Git tree `3c16c52451906e4eb6eda2a7e12f86ecb0325da0` |
+| CLI 2.1.0 | Git tree `a423977a5da594072e7719db9f00c86f8df4c88b` |
 | Studio 2.0.0 | Git tree `87d71e8e9f86ec6063929158c3bf1622fe434a73` |
 | Native Linux x86-64 | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
@@ -21,7 +27,7 @@ the private delivery for the commands and exact scope of individual runs.
 
 ## Recovery and sampling update
 
-The product trees and solver binary match the previous CPU checkpoint
+At the time of this update the product trees and solver binary matched the CPU checkpoint
 `a760d01`. This branch updates the SDK, adds an optional CT shared library,
 extends certificate checks and includes [private SSH commands](../remote-cpu.md).
 The local pilot passed 93 tests, including simulated transport. No external

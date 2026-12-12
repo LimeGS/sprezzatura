@@ -106,7 +106,10 @@ def inventory(external=None):
             disk = base if prefix else None
         elif prefix:
             base = ROOT
-            ref = IMPORT["snapshot"] + ":" + prefix
+            # The original and GitHub import commits have identical trees but
+            # different history. Pin the entire immutable tree in both clones.
+            snapshot = IMPORT["snapshot_tree"]
+            ref = snapshot + ":" + prefix
             active = "HEAD:" + prefix
             check(
                 git(base, "rev-parse", active).decode().strip()
@@ -120,7 +123,7 @@ def inventory(external=None):
                     "diff",
                     "--name-only",
                     "-z",
-                    IMPORT["snapshot"],
+                    snapshot,
                     "HEAD",
                     "--",
                     prefix,

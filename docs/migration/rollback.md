@@ -1,8 +1,10 @@
 # Recovery and rollback
 
-No production environment, remote branch, registry or original data was modified.
-Preserve the current checkout and create a separate worktree at the immutable
-snapshot with `git worktree add --detach ../sp-import 6413a51647ddc15fd644cb1b91fb347265f32d90`.
+Preserve the current checkout. In a full GitHub clone, restore P02 with
+`git worktree add --detach ../sp-import 83ebab5daced5f7d63dacfbe1218f7d8d579906c`.
+In the original bundle use `6413a51647ddc15fd644cb1b91fb347265f32d90` instead.
+Both commits have the same root tree pinned in `provenance/import.json` as
+`snapshot_tree`. Check it with `git -C ../sp-import rev-parse HEAD^{tree}` before use.
 Verify each imported tree with `git rev-parse HEAD:components/core`,
 `git rev-parse HEAD:components/cli` and `git rev-parse HEAD:studio` in that worktree.
 Compare against provenance/sources.lock.json. The original software and its

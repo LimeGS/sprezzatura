@@ -1,5 +1,7 @@
 #include "wf/session.hpp"
 
+#include "../decimal.hpp"
+
 #include <fcntl.h>
 #include <openssl/evp.h>
 #include <sys/file.h>
@@ -8,7 +10,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
@@ -254,9 +255,7 @@ template<class S> S Session::load_state(const Problem& p, std::string* generatio
             double x;
             char token[26];
             if (!(in >> token)) throw std::runtime_error("invalid checkpoint data");
-            const auto end = token + std::char_traits<char>::length(token);
-            auto [ptr, ec] = std::from_chars(token, end, x);
-            if (ec != std::errc{} || ptr != end) throw std::runtime_error("invalid checkpoint value");
+            if (!parse_decimal(token, x)) throw std::runtime_error("invalid checkpoint value");
             (*v)[i] = x;
         }
     }

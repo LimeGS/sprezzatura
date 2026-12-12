@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from tools.sources import rows
+from tools.sources import IMPORT, MAP, inventory, rows
 
 
 class Records(unittest.TestCase):
@@ -18,3 +19,18 @@ class Records(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 list(rows(item))
+
+
+class ImportedHistory(unittest.TestCase):
+    def test_import_survives_commit_rewrite(self):
+        with patch.dict(IMPORT, snapshot="0" * 40):
+            content, counts = inventory()
+        self.assertEqual(content.encode(), MAP.read_bytes())
+        self.assertEqual(counts, {"core": 202, "cli": 527, "studio": 391})
+
+    def test_current_tree_cannot_replace_the_import(self):
+        with (
+            patch.dict(IMPORT, snapshot_tree="HEAD"),
+            self.assertRaisesRegex(ValueError, "unreviewed delta|tree "),
+        ):
+            inventory()

@@ -123,9 +123,11 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
         if work.is_relative_to(ROOT):
             raise ValueError("select a temporary directory outside the checkout")
         target = work / "env"
-        venv.EnvBuilder(with_pip=False).create(target)
+        venv.EnvBuilder(with_pip=False, symlinks=True).create(target)
         python = target / "bin/python"
         env = {"PATH": os.defpath, "HOME": tmp, "PIP_CONFIG_FILE": os.devnull}
+        if "LD_LIBRARY_PATH" in os.environ:
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         subprocess.run(
             [
                 sys.executable,

@@ -1,0 +1,375 @@
+"""Exercise the actual Colab cells, including CLI extraction and native export."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from ct_fixture import write_ct
+from test_slim_cuda import cuda_runtime  # noqa: F401
+from test_spiral_grid import recipe
+from winding_field.cli import main
+from winding_field.util import file_sha
+
+NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks/scroll_winding_surface_to_spiral.ipynb"
+
+
+def stage(number, scope, **params):
+    cell = json.loads(NOTEBOOK.read_text())["cells"][2 * number]
+    source = "".join(cell["source"])
+    # Override only form defaults, leaving validation and the cell body intact.
+    for name, value in params.items():
+        (line,) = (line for line in source.splitlines() if line.startswith(name + " = "))
+        assert "# @param" in line
+        source = source.replace(line, f"{name} = {value!r}")
+    exec(compile(source, f"{NOTEBOOK}:stage-{number}", "exec"), scope)
+
+
+@pytest.fixture
+def pilot(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scope = {}
+    stage(1, scope, USE_DRIVE=False)
+    return scope
+
+
+@pytest.mark.parametrize(
+    "scroll,scan",
+    [
+        ("PHerc0125", "20250821151825"),
+        ("PHerc0846A", "20250728152254"),
+        ("PHerc1203", "20250820131727"),
+    ],
+)
+def test_colab_registered_scan(pilot, scroll, scan):
+    stage(1, pilot, USE_DRIVE=False, SCROLL=scroll)
+    assert pilot["SCAN_ID"] == scan
+    assert len(pilot["AFV_SCANS"]) == 20
+    assert pilot["RUN_BASE"].parts[-3:] == (scroll, scan, "pilot_slab")
+
+
+def test_colab_rejects_incomplete_turn_range(pilot):
+    with pytest.raises(ValueError, match="both turn endpoints"):
+        stage(1, pilot, USE_DRIVE=False, TURN_MIN="0")
+
+
+def test_colab_rejects_wrong_scan_before_downloading_fibres(pilot, monkeypatch):
+    import winding_field.io as io
+    from urllib import request
+
+    def wrong_scan(**kwargs):
+        return dict(scan=pilot["SCAN_ID"], source="https://example.invalid/other", voxel_um=2.403)
+
+    meta = pilot["AFV_CACHE"] / "PHerc0175A_afv_v2_clean.json"
+    meta.write_text(json.dumps({"exterior_ct": "https://example.invalid/registered/0"}))
+    pilot["META_SHA"]["PHerc0175A"] = file_sha(meta)
+    monkeypatch.setattr(io, "resolve_source", wrong_scan)
+    monkeypatch.setattr(request, "urlopen", lambda *a, **kw: pytest.fail("unexpected download"))
+    with pytest.raises(ValueError, match="Scan and fibre source differ"):
+        stage(3, pilot)
+
+
+@pytest.fixture
+def local_scan(pilot, tmp_path, monkeypatch):
+    from urllib import request
+    import winding_field.io as io
+
+    path = tmp_path / "ct.zarr"
+    shape = (64, 72, 80)
+    write_ct(path, np.ones(shape, np.uint8), spacing=(9.0,) * 3)
+
+    def resolve(*, scroll, scan, cache):
+        assert scroll == pilot["SCROLL"] and scan == pilot["SCAN_ID"]
+        return dict(scan=scan, source=str(path), voxel_um=9.0)
+
+    monkeypatch.setattr(io, "resolve_source", resolve)
+    monkeypatch.setattr(request, "urlopen", lambda *a, **kw: pytest.fail("unexpected download"))
+    pilot["MODEL_CACHE"].write_bytes(b"test")
+    return path, shape
+
+
+def make_afv(path, scan, *, embed=False):
+    import sqlite3
+    from test_splines import upstream_curves
+
+    source, shape = scan
+    upstream_curves(path, shape, [(1, np.array([[10.0, 20.0, 12.0], [25.0, 20.0, 12.0]]))])
+    if embed:
+        frame = dict(
+            source=dict(
+                source=str(source), shape=shape, level=0, origin_xyz=[0] * 3, spacing_xyz=[9] * 3
+            ),
+            coordinate_order="XYZ",
+            units="selected-source voxels",
+            level=0,
+            origin_xyz_um=[0] * 3,
+            spacing_xyz_um=[9] * 3,
+        )
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE metadata SET value=? WHERE key='frame'", (json.dumps(frame),))
+
+
+def test_colab_custom_afv_registration_and_cache(pilot, tmp_path, local_scan):
+    afv = tmp_path / "my fibres.afv"
+    make_afv(afv, local_scan)
+    original = file_sha(afv)
+    params = dict(
+        USE_DRIVE=False, AFV_SOURCE="custom", CUSTOM_AFV_PATH=str(afv), SCAN_OVERRIDE="1234"
+    )
+    stage(1, pilot, **params)
+    with pytest.raises(ValueError, match="Unregistered AFV"):
+        stage(3, pilot)
+    stage(1, pilot, **params, CUSTOM_IN_CT_VOXELS=True)
+    stage(3, pilot)
+    assert pilot["SCAN_ID"] == "1234" and pilot["afv_path"] == afv
+    assert json.loads(pilot["fibres_geometry_path"].read_text())["source"] == str(local_scan[0])
+    geometry = tmp_path / "frame.json"
+    descriptor = dict(source=str(local_scan[0]), origin_xyz_um=[0] * 3, spacing_xyz_um=[9] * 3)
+    geometry.write_text(json.dumps(descriptor))
+    stage(1, pilot, **params, CUSTOM_GEOMETRY_PATH=str(geometry))
+    stage(3, pilot)
+    old = pilot["STAGE_ROOT"]
+    geometry.write_text(json.dumps(dict(descriptor, origin_xyz_um=[0.1] * 3)))
+    stage(3, pilot)
+    assert pilot["STAGE_ROOT"] != old and file_sha(afv) == original
+    geometry.write_text(json.dumps(dict(descriptor, source="other")))
+    with pytest.raises(ValueError, match="AFV source mismatch"):
+        stage(3, pilot)
+
+
+@pytest.mark.parametrize("mode", ["public", "custom"])
+def test_colab_registered_vc3d_fibres(pilot, local_scan, mode):
+    import sqlite3
+
+    source, _ = local_scan
+    afv = pilot["AFV_CACHE"] / "PHerc0175A_afv_v2_clean.afv"
+    make_afv(afv, local_scan)
+    with sqlite3.connect(afv) as db:
+        root = json.loads(db.execute("SELECT value FROM metadata WHERE key='root'").fetchone()[0])
+        root.update(
+            vc_open_data_source_path=str(source),
+            vc_open_data_coordinate_space="PHerc0175A/20250521115057",
+        )
+        db.execute("UPDATE metadata SET value=? WHERE key='root'", (json.dumps(root),))
+    if mode == "public":
+        meta = afv.with_suffix(".json")
+        meta.write_text(
+            json.dumps(
+                dict(
+                    exterior_ct=str(source) + "/0",
+                    sha256=file_sha(afv),
+                    bytes=afv.stat().st_size,
+                    counts={"blocks": 1},
+                )
+            )
+        )
+        pilot["META_SHA"]["PHerc0175A"] = file_sha(meta)
+    else:
+        stage(1, pilot, USE_DRIVE=False, AFV_SOURCE="custom", CUSTOM_AFV_PATH=str(afv))
+    stage(3, pilot)
+    assert pilot["afv_path"] == afv
+    assert pilot["plan_inputs"]["afv_sha256"] == file_sha(afv)
+    assert json.loads(pilot["fibres_geometry_path"].read_text())["source"] == str(source)
+    if mode == "custom":
+        with sqlite3.connect(afv) as db:
+            root.update(vc_open_data_coordinate_space="PHerc0175A/1234")
+            db.execute("UPDATE metadata SET value=? WHERE key='root'", (json.dumps(root),))
+        with pytest.raises(ValueError, match="different scan"):
+            stage(3, pilot)
+
+
+def test_colab_custom_rejects_wrong_embedded_scan(pilot, tmp_path, local_scan):
+    afv = tmp_path / "wrong.afv"
+    make_afv(afv, ("other", local_scan[1]), embed=True)
+    stage(1, pilot, USE_DRIVE=False, AFV_SOURCE="custom", CUSTOM_AFV_PATH=str(afv))
+    with pytest.raises(ValueError, match="AFV source mismatch"):
+        stage(3, pilot)
+
+
+def test_colab_infer_fresh_resume_reuse_and_tamper(pilot, local_scan):
+    bounds = [0, 48, 8, 56, 16, 64]
+    stage(1, pilot, USE_DRIVE=False, AFV_SOURCE="infer", INFERENCE_ROI_ZYX="0 48, 8 56, 16 64")
+    calls = []
+
+    def run(cmd):
+        calls.append(cmd[3])
+        if cmd[3] == "models":
+            assert cmd[cmd.index("--prediction") + 1] == "qual-v2"
+            return
+        if cmd[3] == "run":
+            for flag, value in [
+                ("--prediction", "qual-v2"),
+                ("--surface-model", "winding-surface"),
+                ("--until", "fibres"),
+            ]:
+                assert cmd[cmd.index(flag) + 1] == value
+            index = cmd.index("--roi") + 1
+            assert list(map(int, cmd[index : index + 6])) == bounds
+            folder = Path(cmd[cmd.index("--output") + 1])
+            folder.mkdir()
+            (folder / "fibres").mkdir()
+        else:
+            assert cmd[3] == "fibres"
+            folder = Path(cmd[4])
+        afv = folder / "fibres/fibres.afv"
+        make_afv(afv, local_scan, embed=True)
+        (folder / "FIBRES.json").write_text(
+            json.dumps(dict(status="FIBRES_READY", afv_sha256=file_sha(afv)))
+        )
+
+        config = dict(
+            source=str(local_scan[0]), roi_lo=bounds[::2], roi_hi=bounds[1::2], prediction="qual-v2"
+        )
+        stages = dict(fibres=dict(sha256=file_sha(folder / "FIBRES.json")))
+        (folder / "RUN.json").write_text(json.dumps(dict(config=config, stages=stages)))
+
+    pilot["run_cmd"] = run
+    stage(3, pilot)
+    assert pilot["bounds_zyx"] == bounds and pilot["fibres_geometry_path"] is None
+    afv = pilot["afv_path"]
+    stage(3, pilot)
+    assert calls == ["models", "run"]
+    (afv.parents[1] / "FIBRES.json").unlink()
+    afv.unlink()
+    stage(3, pilot)
+    assert calls == ["models", "run", "models", "fibres"]
+    afv.write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="Invalid inferred AFV"):
+        stage(3, pilot)
+    bounds[1] = 40
+    pilot["INFERENCE_ROI_ZYX"] = " ".join(map(str, bounds))
+    stage(3, pilot)
+    assert pilot["afv_path"] != afv and calls[-1] == "run"
+
+
+def test_colab_invalid_fibre_settings(pilot, local_scan):
+    with pytest.raises(ValueError, match="registered scan"):
+        stage(1, pilot, USE_DRIVE=False, SCAN_OVERRIDE="123")
+    with pytest.raises(ValueError, match="CUSTOM_AFV_PATH"):
+        stage(1, pilot, USE_DRIVE=False, AFV_SOURCE="custom")
+    with pytest.raises(ValueError, match="pilot_slab"):
+        stage(
+            1,
+            pilot,
+            USE_DRIVE=False,
+            AFV_SOURCE="infer",
+            MODE="full_scroll",
+            INFERENCE_ROI_ZYX="1 2",
+        )
+    stage(1, pilot, USE_DRIVE=False, AFV_SOURCE="infer", INFERENCE_ROI_ZYX="0 1000 0 48 0 48")
+    pilot["run_cmd"] = lambda cmd: pytest.fail("invalid region started inference")
+    with pytest.raises(ValueError, match="inside"):
+        stage(3, pilot)
+
+
+def prepare_spiral(pilot, tmp_path):
+    """Supply a calibrated analytic field and offline scan. Run extract-spiral unchanged."""
+    cache = pilot["CT_CACHE"]
+    scan = pilot["SCAN_ID"]
+    origin = {
+        "path": "test.zarr",
+        "access_roots": [{"usage": "public-read", "url": "https://example.invalid"}],
+    }
+    volume = {"properties": {"pixel_size_um": 4.0}, "data": [{"type": "zarr", "origins": [origin]}]}
+    (cache / "catalog.json").write_text(
+        json.dumps({"samples": {pilot["SCROLL"]: {"volumes": {scan: volume}}}})
+    )
+    merged = tmp_path / "merged"
+    merged.mkdir()
+    model = recipe(tmp_path, sheet_step=2.0)
+    meta = dict(
+        geometry=dict(model["geometry"], sheet_step=1.0), checkpoint_sha256=model["field"]["sha256"]
+    )
+    (merged / "FIELD.json").write_text(json.dumps(meta))
+    (merged / "LEVELS.json").write_text(json.dumps(dict(raw_low=-2, raw_high=6)))
+    calls = []
+
+    def run(argv, *, env=None):
+        if "calibrate-spiral" in argv:
+            out = Path(argv[argv.index("--output") + 1])
+            out.mkdir()
+            (out / "recipe.json").write_text(json.dumps(model))
+            (out / "SPIRAL-CALIBRATION.json").write_text("{}")
+        else:
+            calls.append(argv)
+            with pytest.MonkeyPatch.context() as process:
+                if "export-sheets" in argv:
+                    assert env == {"WINDING_SLIM_BACKEND": "cuda"}
+                    process.setenv("WINDING_SLIM_BACKEND", env["WINDING_SLIM_BACKEND"])
+                assert main(argv[3:]) == 0
+
+    pilot.update(
+        STAGE_ROOT=tmp_path,
+        MERGED_DIR=merged,
+        afv_path=tmp_path / "unused.afv",
+        fibres_geometry_path=None,
+        run_cmd=run,
+    )
+    return calls
+
+
+def test_colab_cold_start_partial_resume_and_completed_export_identity(pilot, tmp_path):
+    calls = prepare_spiral(pilot, tmp_path)
+    stage(7, pilot)
+    assert (pilot["k0"], pilot["k1"]) == (-3, 3)
+    assert "--resume" not in calls[0]
+    assert calls[0][calls[0].index("--slab") + 1] == "16"
+    receipt = pilot["SPIRAL_OUT"] / "SPIRAL.json"
+    receipt.unlink()
+    stage(7, pilot)
+    assert "--resume" in calls[1]
+    digest = file_sha(receipt)
+    stage(7, pilot)
+    assert len(calls) == 2 and file_sha(receipt) == digest
+    (pilot["extracted_dirs"][0] / "mask.tif").write_bytes(b"broken")
+    with pytest.raises(ValueError, match="mask.tif"):
+        stage(7, pilot)
+    pilot.update(TURN_MIN="2", TURN_MAX="2")
+    stage(7, pilot)
+    assert "--resume" not in calls[-1]
+    assert pilot["SPIRAL_OUT"] != receipt.parent
+    pilot.update(ct_source="sample.zarr", ct_voxel_um=4.0)
+    stage(9, pilot)
+    assert pilot["sample_cmd"][:4] == [
+        "env",
+        "WINDING_SLIM_BACKEND=cuda",
+        "winding-field",
+        "export-sheets",
+    ]
+
+
+def test_colab_native_export_and_resume(pilot, tmp_path, cuda_runtime):  # noqa: F811
+    """Render one real turn bundle against a local CT fixture with resident CUDA SLIM."""
+    prepare_spiral(pilot, tmp_path)
+    pilot.update(TURN_MIN="3", TURN_MAX="3")
+    stage(7, pilot)
+    z, y, x = np.indices((20, 64, 64))
+    ct = write_ct(tmp_path / "ct.zarr", (x + 2 * y + 3 * z).astype(np.uint8), spacing=(4.0,) * 3)
+    pilot.update(ct_source=str(ct), ct_voxel_um=4.0, RUN_EXPORT_SHEETS=True)
+    for _ in range(2):
+        stage(7, pilot)
+        stage(9, pilot)
+        assert set(pilot["rendered_levels"]) == {"turn_3"}
+        turn = pilot["EXPORTS_DIR"] / "turn_3"
+        identity = json.loads((turn / "IDENTITY.json").read_text())
+        assert identity["settings"]["parameterizer"]["recipe"] == "cuda-resident-fp64-v1"
+        assert list(turn.rglob("tifxyz/x.tif"))
+
+
+def test_colab_refuses_reuse_after_tile_change(pilot, tmp_path):
+    from test_scroll import plan_two_biased_tiles
+
+    plan, tiles = plan_two_biased_tiles(tmp_path)
+    pilot.update(STAGE_ROOT=tmp_path, PLAN_DIR=plan)
+
+    def merge(argv):
+        assert main([*argv[3:], "--workers", "1"]) == 0
+
+    pilot["run_cmd"] = merge
+    stage(6, pilot)
+    stage(6, pilot)
+    checkpoint = plan / "tiles" / tiles[0]["id"] / "field" / "CHECKPOINT.json"
+    checkpoint.write_bytes(checkpoint.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="changed since merging"):
+        stage(6, pilot)

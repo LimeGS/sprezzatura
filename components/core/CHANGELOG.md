@@ -12,6 +12,15 @@ versions follow the GitHub releases.
   [the API migration notes](../../docs/migration/core-boundary.md).
 - Added durable checkpoint snapshots, stored-payload verification, audited absolute sweep extensions and optional `solve_blocks(on_sweep=...)` decisions at published boundaries.
 
+## [2.1.1] - 2026-12-12
+
+### Added
+- Ship `winding_surface_observations` in the core wheel for use by winding-field-cli (#48).
+  It synchronizes tile signs, builds short-range phase and intra-sheet embedding constraints,
+  and filters AFV edges at suspected sheet jumps.
+- Support `winding_phase` datasets and export winding-surface tiles with
+  `tools/export_winding_surface_tiles.py`.
+
 ## [2.1.0] - 2026-12-09
 
 ### Added

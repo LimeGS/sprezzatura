@@ -146,7 +146,7 @@ def stage_native(profile, context, candidate, dest):
 
 def stage(packages: Path, dest: Path, variant: str, *, native_profile=None):
     revision = git("rev-parse", "HEAD").decode().strip()
-    sources = json.loads(git("show", f"{revision}:provenance/sources.lock.json"))[
+    sources = json.loads(git("show", f"{revision}:provenance/active.lock.json"))[
         "sources"
     ]
     active = json.loads(git("show", f"{revision}:provenance/import.json"))[
@@ -162,6 +162,11 @@ def stage(packages: Path, dest: Path, variant: str, *, native_profile=None):
         tree = git("rev-parse", f"{revision}:{source['prefix']}").decode().strip()
         if tree != active[name]:
             raise ValueError(f"unreviewed {name} tree")
+        project = tomllib.loads(git("show", tree + ":pyproject.toml").decode())[
+            "project"
+        ]
+        if project["version"] != source["version"]:
+            raise ValueError(f"{name} version differs from active lock")
         payload = wheel_record(packages, context, index, name, tree, source["version"])
         folder = candidate / name
         folder.mkdir()

@@ -111,27 +111,35 @@ def _level_bundle(reader, level, output):
     return mesh
 
 
-def _render_argv(args, request, mesh, output, pitch):
-    argv = ["render-ct", "--mesh", str(mesh), "--source", str(args.source)]
-    argv += ["--level", str(args.level or 0), "--render-pitch-um", repr(float(pitch))]
-    if args.voxel_um is not None:
-        argv += ["--voxel-um", repr(float(args.voxel_um))]
-    if getattr(args, "native_local", None):
-        argv += ["--local", str(args.native_local)]
-    if request.get("cache_dir"):
-        argv += ["--cache", str(request["cache_dir"])]
-    if request.get("cache_gib") is not None:
-        argv += ["--cache-gib", repr(float(request["cache_gib"]))]
-    if request.get("workers") is not None:
-        argv += ["--flatten-workers", str(int(request["workers"]))]
-    if args.surface_time_limit is not None:
-        argv += ["--surface-time-limit", repr(float(args.surface_time_limit))]
+def _render_request(args, request, mesh, output, pitch, *, main_sheet_only=False):
+    from ..scroll import RenderCTRequest
+
+    local = getattr(args, "native_local", None)
+    cache = request.get("cache_dir")
+    cache_gib = request.get("cache_gib")
+    workers = request.get("workers")
+    # Only extend a started, unfinished level. Verify a finished level as it is.
     extra = args.extra_surface_seconds
-    # Only a level that started and has not finished gets the extension: a finished level
-    # is verified as it is, and a new one starts with the plain limit.
-    if extra and output.is_dir() and not (output / "LEVEL.json").is_file():
-        argv += ["--extra-surface-seconds", repr(float(extra))]
-    return argv + ["--output", str(output)]
+    extend = extra and output.is_dir() and not (output / "LEVEL.json").is_file()
+    return RenderCTRequest(
+        mesh=str(mesh),
+        source=str(args.source),
+        render_pitch_um=float(pitch),
+        output=str(output),
+        level=int(args.level or 0),
+        voxel_um=float(args.voxel_um) if args.voxel_um is not None else None,
+        local=str(local) if local else None,
+        cache=str(cache) if cache else None,
+        cache_gib=float(cache_gib) if cache_gib is not None else None,
+        flatten_workers=int(workers) if workers is not None else RenderCTRequest.flatten_workers,
+        surface_time_limit=(
+            float(args.surface_time_limit)
+            if args.surface_time_limit is not None
+            else RenderCTRequest.surface_time_limit
+        ),
+        extra_surface_seconds=float(extra) if extend else RenderCTRequest.extra_surface_seconds,
+        main_sheet_only=main_sheet_only,
+    )
 
 
 def short(result):
@@ -155,7 +163,7 @@ def _export_range(args, request, out, source, kind):
     the route knows it came from a range. Its level value 0.0 is a storage slot, not W.
     """
     from ..range_pieces import cut_range, open_pieces
-    from ..scroll import _parser, render_ct
+    from ..scroll import render_ct
     from ..workflow import implementation_sha
 
     out.mkdir(parents=True, exist_ok=bool(args.resume))
@@ -205,13 +213,10 @@ def _export_range(args, request, out, source, kind):
         pitch = request.get("pitch_um") or pitch_um(pieces)
         if not (math.isfinite(pitch) and pitch > 0):
             raise ValueError("pitch_um must be a positive number")
-        parser = _parser()
         levels = {}
         for piece in todo:
             target = out / piece["name"]
-            result = render_ct(
-                parser.parse_args(_render_argv(args, request, cut / piece["bundle"], target, pitch))
-            )
+            result = render_ct(_render_request(args, request, cut / piece["bundle"], target, pitch))
             keys = ("column", "ticks", "core_ticks", "z", "w", "core_w", "faces", "core_faces")
             levels[piece["name"]] = dict(result, piece={k: piece[k] for k in keys})
         if file_sha(cut / "PIECES.json") != pieces_sha:
@@ -329,13 +334,15 @@ def _export_spiral(args, request, out, source):
             if not (math.isfinite(pitch) and pitch > 0):
                 raise ValueError("pitch_um must be a positive number")
 
-            def render_argv(piece):
-                argv = _render_argv(
-                    args, request, batch.output / piece["bundle"], out / piece["name"], pitch
+            def render_request(piece):
+                return _render_request(
+                    args,
+                    request,
+                    batch.output / piece["bundle"],
+                    out / piece["name"],
+                    pitch,
+                    main_sheet_only=main_only,
                 )
-                if main_only:
-                    argv.insert(-2, "--main-sheet-only")
-                return argv
 
             parallel = (
                 getattr(args, "turn_pipeline", False)
@@ -346,7 +353,7 @@ def _export_spiral(args, request, out, source):
             workers = getattr(args, "turn_prep_workers", None)
             pieces, levels, width = export_turns(
                 batch,
-                render_argv,
+                render_request,
                 fill,
                 parallel=parallel,
                 workers=workers,
@@ -406,7 +413,7 @@ def export_existing(args):
     A ``--mesh-bundle`` that is a continuous RANGE wrapper or a ``cut-range`` output goes
     piece by piece through the same route (:func:`_export_range`).
     """
-    from ..scroll import _parser, render_ct
+    from ..scroll import render_ct
     from ..surface_mesh import MeshReader
     from ..workflow import implementation_sha
 
@@ -496,7 +503,6 @@ def export_existing(args):
                 made = extract_mesh(source, mesh, args.levels, resume=mesh.exists())
             if made["status"] != "MESH_READY":
                 return made
-        parser = _parser()
         levels = {}
         with MeshReader(mesh) as reader:
             if mesh_sha is not None and reader.manifest_sha != mesh_sha:
@@ -512,9 +518,7 @@ def export_existing(args):
                     source_mesh = mesh
                 else:
                     source_mesh = _level_bundle(reader, level, out / "level-meshes" / target.name)
-                result = render_ct(
-                    parser.parse_args(_render_argv(args, request, source_mesh, target, pitch))
-                )
+                result = render_ct(_render_request(args, request, source_mesh, target, pitch))
                 levels[target.name] = dict(result, level_value=float(value))
             reader.validate()
         complete = all(r.get("status") != "PAUSED" for r in levels.values())

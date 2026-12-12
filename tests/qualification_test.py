@@ -103,7 +103,11 @@ class Qualification(unittest.TestCase):
         )
         with patch.dict(
             "os.environ",
-            {"REFERENCE_PYTHON": "/pin/python", "SCIENCE_PYTHON": "/candidate/python"},
+            {
+                "ACTIVE_REFERENCE_PYTHON": "/pin/python",
+                "REFERENCE_PYTHON": "/historical/python",
+                "SCIENCE_PYTHON": "/candidate/python",
+            },
         ):
             for action in ("test-cpu", "verify", "qualify"):
                 jobs = {job.name: job for job in q.plan(action, self.out)}
@@ -114,8 +118,26 @@ class Qualification(unittest.TestCase):
                 self.assertNotIn("--deselect", original.argv)
                 self.assertIn("--junitxml", original.argv)
                 self.assertEqual(cli.argv[0], "/candidate/python")
-                self.assertEqual(cli.argv.count("--deselect"), 1)
-                self.assertEqual(cli.argv[cli.argv.index("--deselect") + 1], target)
+                if action in ("verify", "qualify"):
+                    self.assertEqual(
+                        jobs["cli-reference"].argv[0], "/historical/python"
+                    )
+                self.assertEqual(
+                    [
+                        cli.argv[i + 1]
+                        for i, arg in enumerate(cli.argv)
+                        if arg == "--deselect"
+                    ],
+                    [
+                        target,
+                        "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
+                    ],
+                )
+                if action == "qualify":
+                    self.assertIn(
+                        "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
+                        jobs["cuda-cli"].argv,
+                    )
                 self.assertIn("installed-identity", cli.requires)
 
     def test_dry_plan_does_not_create_directory_or_claim_success(self):
@@ -302,6 +324,10 @@ class Qualification(unittest.TestCase):
             job = next(j for j in q.plan(action, self.out) if j.name == "cuda-cli")
             self.assertEqual(job.backend, "cuda")
             self.assertIn(case, job.argv)
+            self.assertIn(
+                "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
+                job.argv,
+            )
 
     def test_installed_clients_require_matching_candidate(self):
         with patch.dict(

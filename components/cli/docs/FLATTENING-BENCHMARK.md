@@ -17,7 +17,7 @@ local fine Paris4 confirmation.
 - Keep 20 GiB free on **both** result and cache filesystems. Initial cache: 8 GiB
   encoded, 256 MiB decoded; cell budget: 60 active minutes and 20 GiB scratch.
 - The operational directory for this study is
-  `138.201.58.245:/mnt/field-flattening-benchmark-20261115/`.
+  `<benchmark-host>:/path/to/flattening-benchmark/`.
   Frozen r9b v3 environments are not benchmark environments.
 
 ## Inputs

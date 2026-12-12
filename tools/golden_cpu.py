@@ -12,11 +12,11 @@ from pathlib import Path
 
 # The installed science interpreter runs with -I, without the checkout on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sources import IMPORT, LOCK, inspect
+from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
 from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
 VERIFIER = ROOT / "components/cli/tools/verify.py"
-# Reviewed CPU-only golden probe from #10 (26c97a5). P02 also invokes Flatboi.
+# Reviewed CPU-only golden probe from #10 (c800023). Only the reviewed CPU paths are allowed.
 VERIFIER_SHA256 = "6a902b7721ec4c85b761bb868bb63081fc1f8c4c282ddc846af1f052c3ebe83c"
 
 
@@ -49,7 +49,19 @@ def identities() -> dict:
         if tree != IMPORT["active_trees"][name]:
             raise ValueError(f"candidate {name} tree drift")
         candidate[name] = tree
+    current = current_trees()
+    historical_cli = baseline["cli"]
+    baseline["cli"] = cpu_cli_tree(historical_cli)
     return {
+        "campaign": ACTIVE["campaign"],
+        "historical_cli_tree": historical_cli,
+        "current_commits": {
+            key: ACTIVE["sources"][key]["commit"] for key in ("cli", "cli_core")
+        },
+        "current": {k: v["tree"] for k, v in current["probe"].items()},
+        "current_upstream": current["upstream"],
+        "probe_inventory": current["probe"],
+        "upstream_hash_only": ACTIVE["upstream_hash_only"],
         "monorepo": head,
         "snapshot_tree": snapshot,
         "source_commits": {
@@ -62,7 +74,7 @@ def identities() -> dict:
     }
 
 
-def export_tree(root: Path, name: str, tree: str, *, reference: bool) -> Path:
+def export_tree(root: Path, name: str, tree: str, *, reference: dict | None) -> Path:
     target = root / name
     target.mkdir()
     with subprocess.Popen(
@@ -74,16 +86,25 @@ def export_tree(root: Path, name: str, tree: str, *, reference: bool) -> Path:
             raise ValueError(f"{name} export failed")
     source = "cli_core" if name == "core" else "cli"
     count = (
-        LOCK["sources"][source]["files"]
+        reference["sources"][source]["files"]
         if reference
         else IMPORT["active_file_counts"][name]
     )
+    if reference and name == "cli":
+        count -= 2
+    if reference is ACTIVE:
+        # The CLI-pinned Core does not contain the author map.
+        count -= sum(
+            p.startswith(f"components/{name}/")
+            and not (name == "core" and p.endswith("/.mailmap"))
+            for p in ACTIVE["upstream_hash_only"]
+        )
     for path, mode, *_ in inspect(ROOT, target, tree, count):
         (target / path).chmod(0o555 if mode == "100755" else 0o444)
     return target
 
 
-def probe(trees: dict, verifier: bytes, *, reference: bool) -> dict:
+def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> dict:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
         root = Path(directory)
@@ -91,11 +112,11 @@ def probe(trees: dict, verifier: bytes, *, reference: bool) -> dict:
         src = export_tree(root, "core", trees["core"], reference=reference) / "src"
         if reference:
             pin = json.loads((cli / "provenance/core.json").read_bytes())
-            if pin["revision"] != LOCK["sources"]["cli_core"]["commit"]:
-                raise ValueError("unexpected historical core revision")
+            if pin["revision"] != reference["sources"]["cli_core"]["commit"]:
+                raise ValueError("unexpected reference core revision")
             for name, expected in pin["source_sha256"].items():
                 if hashlib.sha256((src / name).read_bytes()).hexdigest() != expected:
-                    raise ValueError(f"historical core pin mismatch for {name}")
+                    raise ValueError(f"reference core pin mismatch for {name}")
 
         script = root / "verify.py"
         script.write_bytes(verifier)
@@ -109,6 +130,7 @@ def probe(trees: dict, verifier: bytes, *, reference: bool) -> dict:
             "HOME": str(work),
             "TMPDIR": str(work),
             "WINDING_FLATBOI_OFFLINE": "1",
+            "WINDING_SLIM_BACKEND": "cuda",
             "CUDA_VISIBLE_DEVICES": "",
             "OMP_NUM_THREADS": "1",
             "OPENBLAS_NUM_THREADS": "1",
@@ -136,18 +158,24 @@ def verify(output: Path) -> int:
     identity = identities()
     results = {}
     failures = {}
-    for side in ("baseline", "candidate"):
-        data = probe(identity[side], verifier, reference=side == "baseline")
+    for side, reference in (
+        ("baseline", LOCK),
+        ("current", ACTIVE),
+        ("candidate", None),
+    ):
+        data = probe(identity[side], verifier, reference=reference)
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
     before, after = results["baseline"], results["candidate"]
     results["identical"] = sorted(
-        k for k in before.keys() & after.keys() if before[k] == after[k]
+        k
+        for k in before.keys() & after.keys() & results["current"].keys()
+        if before[k] == results["current"][k] == after[k]
     )
     passed = (
         not failures
-        and before.keys() == after.keys() == CPU_OUTPUTS
+        and before.keys() == results["current"].keys() == after.keys() == CPU_OUTPUTS
         and same_outputs(results, CPU_OUTPUTS)
     )
     receipt = {

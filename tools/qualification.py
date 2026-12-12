@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "components/core"
 CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
+COLAB_CUDA = "tests/test_colab_spiral.py::test_colab_native_export_and_resume"
 ACTIONS = (
     "test-cpu",
     "test-ct",
@@ -236,18 +237,28 @@ def plan(action: str, out: Path) -> list[Check]:
                 requires=("native", "installed-identity"),
             )
             tests("core-cpu", core, CORE, "--cov=src", "--cov-report=term-missing")
-            # This upstream test compares bytes with the historical Git pin.
+            # The current CLI checks A1 package metadata and original Core bytes.
             # It is mandatory in its own environment. The candidate payload is
             # bound to the active Git tree by installed-identity above.
             frozen = "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
             tests(
                 "cli-frozen-core",
-                python_for("REFERENCE_PYTHON"),
+                python_for("ACTIVE_REFERENCE_PYTHON"),
                 CLI,
                 frozen,
                 installed=True,
             )
-            tests("cli-cpu", science, CLI, "--deselect", frozen, installed=True)
+            # The real Colab export requires a device and is mandatory in cuda-cli.
+            tests(
+                "cli-cpu",
+                science,
+                CLI,
+                "--deselect",
+                frozen,
+                "--deselect",
+                COLAB_CUDA,
+                installed=True,
+            )
         else:
             tests(
                 "core-resume",
@@ -384,6 +395,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
             "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
             "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
+            COLAB_CUDA,
             "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
             installed=True,
             backend="cuda",
@@ -824,6 +836,7 @@ def campaign(action, out, dry=False):
         "host": platform.platform(),
         "verifier_sha256": digest(Path(__file__)),
         "reference_lock_sha256": digest(ROOT / "provenance/sources.lock.json"),
+        "active_lock_sha256": digest(ROOT / "provenance/active.lock.json"),
         "output": str(out),
     }
     if dry:

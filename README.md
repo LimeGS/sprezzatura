@@ -5,7 +5,7 @@ prepared FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz. Studio requ
 generated from the integrated CLI image. The current distribution is a local
 checkpoint pending container, hardware and real-volume qualification.
 
-See [current status](docs/migration/STATUS.md), [source lock](provenance/sources.lock.json),
+See [current status](docs/migration/STATUS.md), [current sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
 [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
 Use a full Git checkout containing the pinned P02 tree. Both the GitHub and
 original histories contain it. A Git bundle

@@ -1,11 +1,58 @@
 {
+  "phase_closure": {
+    "previous_campaign": "20261211-main-01",
+    "base": "c800023f8262e87ac86f9856cd6460d276fe6d23",
+    "source_lock": "provenance/active.lock.json",
+    "source_lock_sha256": "c59f82a7e0c136322ed9a361049faf495867f2676ecae8e161f6b7214fc18f70",
+    "component_trees": {
+      "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
+      "cli": "bf82600c8087736dad43a1ef8af0fc7aa3d1be1b",
+      "studio": "b78cd93777ca811ca35b2620a496604a7e37470b"
+    },
+    "inventory": {
+      "historical": 1120,
+      "current": 1123,
+      "added": 3,
+      "changed": 13,
+      "deleted": 0,
+      "tree_reconciliation": "PASS",
+      "command": "python tools/sources.py",
+      "upstream_hash_only": 7
+    },
+    "closed_scopes": {
+      "P00": "A, B, A1 and B1 identified. Inventories reconciled.",
+      "P01": "PR 10 installed CPU regression replay only.",
+      "P02": "Historical mechanical import and 2.1.1 source delta.",
+      "P10": "PR 10 bridge and installed verification checks only."
+    },
+    "first_open_gate": "P01",
+    "candidate_qualification": "NOT_RUN",
+    "next": "Check the installed-science and pilot receipts on this branch. Require nine matching CPU products, isolated installs and an installed CPU demo. Continue the remaining reference and profile campaigns.",
+    "rollback": "Use a new checkout of the base commit with its matching products and a stopped copy of the data. Never reuse new candidate wheels or update a journal in place.",
+    "payload_policy": "Exclude the legacy launcher and executable from candidate sources and CPU probes. Require matching CUDA SLIM source bytes in wheel and sdist."
+  },
   "native_operator_work": {
     "base": "93d17874fcf3ce43a7699f3c14714b3b1d3aa005",
     "branch": "integration/native-operators",
     "qualified": false,
     "scope": "SDK profiles, grid and consensus bindings, prepared constraint storage, installed CT sampler and CI build cache.",
     "local_execution": "NOT_RUN",
-    "next": "Review CI on the integrated revision and obtain operator comparisons, installed image checks and outstanding phase evidence."
+    "next": "Keep these results attached to PR 10. Compare each operator against Core before promotion.",
+    "pull_request": 10,
+    "head": "c800023f8262e87ac86f9856cd6460d276fe6d23",
+    "hosted_checks": {
+      "status": "PASS",
+      "merge_ref": "574dafb793293a0e5ec41d2641c01594f74d732a",
+      "migration_run": 48991691891,
+      "lean_run": 48991691905,
+      "jobs": 7,
+      "cli_replay": 242,
+      "ct_checks": 5,
+      "resume_checks": 5,
+      "studio_api_cases": 27,
+      "core_cpu_per_interpreter": 1671,
+      "bridges": 153
+    }
   },
   "integration_work": {
     "base": "79cfe6d5edfe34425789994609bba00b109deba7",
@@ -18,15 +65,15 @@
     },
     "qualified": false,
     "scope": "Prepared CPU, native grids, in-process SDK, Studio, managed recovery, mapped spill, CT crops, coupled certificate and installed CLI replay. Existing counts refer to their recorded revisions.",
-    "next": "Inspect all PR jobs and run the remaining P01 reference gates in their pinned environments. Capture independent image, hardware and production evidence before promotion."
+    "next": "Seven hosted jobs passed on PR 9. Keep production, device and image qualification separate."
   },
-  "campaign": "20261211-main-01",
+  "campaign": "20261212-main-01",
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "migration/p05-recovery",
+  "branch": "integration/phase-closure",
   "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
-  "scope": "Local candidate. Each receipt applies only to its stated revision, operation and backend. Integrated CPU pilot checks cover prepared inputs. P01 remains the first incomplete qualification gate. CT coverage is synthetic. SSH used a local double.",
+  "scope": "Current sources reconstructed by Git tree. Hosted results belong only to the recorded PR revisions. P01 remains the first incomplete gate. No production or GPU qualification.",
   "github_snapshot_commit": "83ebab5daced5f7d63dacfbe1218f7d8d579906c",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",

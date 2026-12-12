@@ -27,16 +27,26 @@ Use `CORE_PYTHON` with the Core test stack, and `SCIENCE_PYTHON` with
 the matching Core, CLI and SDK wheels plus test dependencies. The
 `installed-identity` job checks these installations against the candidate
 before the SDK and installed CLI tests. Use `REFERENCE_PYTHON` with the
-historical Core pinned by the CLI verifier. The three interpreter settings
-default to `PYTHON`. Use absolute interpreter paths. Supply `CORE` and `CLI`
+historical Core 2.1.0 at `16b95c1` for the A comparisons. Set
+`ACTIVE_REFERENCE_PYTHON` to a separate interpreter with the original A1
+Core 2.1.1 at `9e43c8a` and the CLI test dependencies. The module hashes in
+both pins match, but their distribution versions differ. The interpreter
+settings default to `PYTHON`. Use absolute paths. Supply `CORE` and `CLI`
 as read-only paths to the frozen upstream checkouts when comparing
 references. The campaign creates a native binary from source in its
 output directory and puts it on PATH for the installed client.
 The upstream `test_installed_core_matches_frozen_source` requires the
 original standalone Core commit, so `cli-frozen-core` runs that exact test
-with `REFERENCE_PYTHON`. It remains mandatory in all CPU campaigns. The
-candidate CLI suite runs the other cases with `SCIENCE_PYTHON`. Both jobs
-retain their own JUnit reports and require candidate installation identity.
+with `ACTIVE_REFERENCE_PYTHON`. It remains mandatory in all CPU campaigns.
+The candidate CLI suite uses `SCIENCE_PYTHON`. Both jobs retain their own
+JUnit reports and require candidate installation identity. Colab's real
+native export and resume is required in `cuda-cli` on a CUDA runner.
+Its input, AFV and spiral restart cases run on CPU.
+
+The migration workflow also runs the [CPU comparisons](golden-cpu.md) and
+[isolated installs](isolated-products.md) on the same PR. Qualification
+receipts include both source lock hashes. Keep historical A/B records
+separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.

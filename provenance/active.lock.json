@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "campaign": "20261212-main-01",
+  "sources": {
+    "core": {
+      "repository": "LimeGS/winding-field",
+      "commit": "b2afe690e4f59b406f9ea313252942a303dc4038",
+      "tree": "5eda5fd19493410dee52933b616fc65d7d97f37c",
+      "files": 203,
+      "prefix": "components/core",
+      "version": "2.1.1"
+    },
+    "cli": {
+      "repository": "LimeGS/winding-field-cli",
+      "commit": "04ac3ee48ab46d028b63af9dae6651bc27fe6925",
+      "tree": "65511cfe5cbc10778f3ac7ca2677ec18270c90cf",
+      "files": 529,
+      "prefix": "components/cli",
+      "version": "2.1.1"
+    },
+    "studio": {
+      "repository": "LimeGS/winding-field-studio",
+      "commit": "f2dd65b675a577e1ebf332934c1a18a2d3e0fb5c",
+      "tree": "873178e8d95b5c1dbd25edb00382f753486f378a",
+      "files": 391,
+      "prefix": "studio",
+      "version": "2.0.0"
+    },
+    "cli_core": {
+      "repository": "LimeGS/winding-field",
+      "commit": "9e43c8aa52cfa3de7ffc286a347410e8f36366eb",
+      "tree": "790814d4b8059ee485a999787298393763745d6a",
+      "files": 202,
+      "prefix": "",
+      "version": "2.1.1"
+    },
+    "studio_cli": {
+      "repository": "LimeGS/winding-field-cli",
+      "commit": "165449df28ba5a492abaa04837c1f3d93838c15c",
+      "tree": "88810b3dea30d62a5d50a8bf46516e529578e9e8",
+      "files": 458,
+      "prefix": "",
+      "version": "2.0.3"
+    },
+    "studio_core": {
+      "repository": "LimeGS/winding-field",
+      "commit": "793c2891ba11cb73a58124cc8fc2864018381dae",
+      "tree": "87d58887606f761dec1c6113d96fc1144c0249b2",
+      "files": 197,
+      "prefix": "",
+      "version": "2.0.1"
+    }
+  },
+  "main_at_cut": [
+    "core",
+    "cli",
+    "studio"
+  ],
+  "references": {
+    "A": "sources.lock.json#A",
+    "B": "sources.lock.json#B",
+    "A1": [
+      "core",
+      "cli",
+      "cli_core"
+    ],
+    "B1": "B"
+  },
+  "delta": [
+    {
+      "path": "components/core/.mailmap",
+      "before": null,
+      "after": "4d78d7cdeb22345b969d42dae8417bd9e756ee10",
+      "mode": "100644"
+    },
+    {
+      "path": "components/core/CHANGELOG.md",
+      "before": "6c5bd08aa672b10f93164145a4c6b9a9e4a793d0",
+      "after": "ad66e6dba930a817d072d60ee07bfd1c1f6aa0dd",
+      "mode": "100644"
+    },
+    {
+      "path": "components/core/CITATION.cff",
+      "before": "9a421c2e500c7dfe8198e6a91a4b001fbf21f904",
+      "after": "50d163ae6a7a79a06ff0095dc9215ad0a10c8260",
+      "mode": "100644"
+    },
+    {
+      "path": "components/core/pyproject.toml",
+      "before": "e354a33659edbd0b7b9b51d36a41f605eb9fce7f",
+      "after": "99e8902885e40a2be8d269bf12994b8d2acd3a2f",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/.mailmap",
+      "before": null,
+      "after": "4d78d7cdeb22345b969d42dae8417bd9e756ee10",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/CITATION.cff",
+      "before": "a46e1fb98b21e581f142c0ebc66280fee385c915",
+      "after": "059fdddbf8320edf5b8bf718d61b752147d4c0c1",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/MANIFEST.in",
+      "before": "19a2aa481df2f160802a768ed1d8db515216cb5c",
+      "after": "caac77f463e7eee21df05abe97a3ab98f03cb5f2",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/README.md",
+      "before": "610d55d95b6ba5aef8f24a2074ce40ec8614a74e",
+      "after": "4541b24071708dba67b4ae5ff2c37406a80f2b83",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/docker/cli.in",
+      "before": "60f691d1155a30ba41f945ae3c2702095a86e60c",
+      "after": "28c675f9aad8de790042f48950a8c59da1095e23",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/docs/DOCKER.md",
+      "before": "d49910ec5c9728f70fdb6519b64f5248c4364602",
+      "after": "4e799895ac904e86d60bd887f2552eac107dafac",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/docs/FLATTENING-BENCHMARK.md",
+      "before": "0d01e23f173ababbff4bdc5e7f0df61b9ed28d46",
+      "after": "bb7649ea0a2d8bd43c0b9a0e499e2c8ad6e5a8d9",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb",
+      "before": "1bc1b93a99ea227571b715cb8da43ea0d0244a78",
+      "after": "3d0e5c17b88d2897a776db5d095c9fadadeb4729",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/provenance/core.json",
+      "before": "be005d33554964d5e31c558c5220dc784e218aa4",
+      "after": "d6e40ec5c1a3e98a718632bf7e41423b83c820cb",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/pyproject.toml",
+      "before": "7ba6548a121c7f81df05774efd80a04aa6e96eaa",
+      "after": "2735bd86f6e2a04cb2fc0cd43fd71b963e8d308a",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/src/winding_field/__init__.py",
+      "before": "95521367376c588236cae38b7db8a62329769bec",
+      "after": "6609c92ae0cb5e34cce997996e4d61267bc60003",
+      "mode": "100644"
+    },
+    {
+      "path": "components/cli/tests/test_colab_spiral.py",
+      "before": null,
+      "after": "d6efcaa4b7b2967f6cc2ca0ab86fb746d60bc9d0",
+      "mode": "100644"
+    }
+  ],
+  "upstream_hash_only": [
+    "components/cli/.mailmap",
+    "components/cli/README.md",
+    "components/cli/docs/DOCKER.md",
+    "components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb",
+    "components/cli/tests/test_colab_spiral.py",
+    "components/core/.mailmap",
+    "components/core/CHANGELOG.md"
+  ]
+}

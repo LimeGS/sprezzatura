@@ -1,0 +1,757 @@
+#include "wf/prepared.hpp"
+
+#include "arithmetic.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <charconv>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <future>
+#include <unistd.h>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace wf {
+using namespace arithmetic;
+namespace {
+constexpr std::size_t max_nodes = 65536;
+constexpr std::size_t max_rows = 131072;
+constexpr std::size_t max_terms = 262144;
+constexpr std::size_t spill_nodes = 524288;
+constexpr std::size_t spill_rows = 2097152;
+constexpr std::size_t spill_terms = 4194304;
+// Canonical binary64 tokens use at most 24 bytes. Allow a separator,
+// six digits per index, five digits per row width and a short header.
+static_assert(128 + spill_nodes * 32 + spill_rows * 56 + spill_terms * 32 <= spill_byte_limit);
+static_assert(spill_rows <= std::numeric_limits<std::uint32_t>::max());
+static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
+
+struct ScratchClose {
+    void operator()(std::FILE* f) const { std::fclose(f); }
+};
+using ScratchFile = std::unique_ptr<std::FILE, ScratchClose>;
+}  // namespace
+
+// Eight 4 KiB pages per vector. A distant anchor and a sequential scan
+// can coexist even when the two page numbers alias modulo eight.
+struct PagedVector::Cache {
+    static constexpr std::size_t width = 512;
+    struct Page {
+        std::size_t index = std::numeric_limits<std::size_t>::max();
+        std::size_t used = 0;
+        bool dirty = false;
+        std::array<double, width> values;
+    };
+    std::array<Page, 8> pages;
+    std::size_t clock = 0;
+    Page* recent = nullptr;
+    std::mutex mutex;
+    ScratchFile file{std::tmpfile()};
+
+    explicit Cache(std::size_t n) {
+        // Sparse zero-filled backing. An allocation failure is an IO error
+        // on write, never a SIGBUS from touching an overcommitted mapping.
+        if (!file || ::ftruncate(::fileno(file.get()), ((n + width - 1) / width)
+                * width * sizeof(double)) < 0)
+            throw std::runtime_error("field scratch unavailable");
+    }
+
+    void transfer(Page& page, bool writing) {
+        auto* data = reinterpret_cast<char*>(page.values.data());
+        std::size_t left = sizeof(double) * width;
+        auto offset = page.index * left;
+        const int fd = ::fileno(file.get());
+        while (left) {
+            const auto n = writing ? ::pwrite(fd, data, left, offset) : ::pread(fd, data, left, offset);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) throw std::runtime_error("field scratch IO failed");
+            left -= n;
+            offset += n;
+            data += n;
+        }
+    }
+
+    Page& fetch(std::size_t index) {
+        if (recent && recent->index == index) return *recent;
+        Page* selected = &pages.front();
+        for (auto& p : pages) {
+            if (p.index == index) {
+                selected = &p;
+                break;
+            }
+            if (p.used < selected->used) selected = &p;
+        }
+        if (selected->index != index) {
+            if (selected->dirty) transfer(*selected, true);
+            selected->dirty = false;
+            selected->index = index;
+            try {
+                transfer(*selected, false);
+            } catch (...) {
+                selected->index = std::numeric_limits<std::size_t>::max();
+                throw;
+            }
+        }
+        selected->used = ++clock;
+        recent = selected;
+        return *selected;
+    }
+};
+
+PagedVector::PagedVector(std::size_t n, bool spill) : count_(n) {
+    require(n <= spill_nodes, "oversized field scratch");
+    if (spill && n > 4096) cache_ = std::make_unique<Cache>(n);
+    else resident_.resize(n);
+}
+
+PagedVector::~PagedVector() = default;
+PagedVector::PagedVector(PagedVector&& other) noexcept : PagedVector() { swap(other); }
+PagedVector::PagedVector(const PagedVector& other)
+    : PagedVector(other.size(), other.cache_ != nullptr) {
+    for (std::size_t i = 0; i < count_; ++i) write(i, other.read(i));
+}
+
+PagedVector& PagedVector::operator=(PagedVector other) noexcept {
+    swap(other);
+    return *this;
+}
+
+void PagedVector::swap(PagedVector& other) noexcept {
+    std::swap(count_, other.count_);
+    cache_.swap(other.cache_);
+    resident_.swap(other.resident_);
+}
+
+double PagedVector::read(std::size_t i) const {
+    require(i < count_, "field index out of bounds");
+    if (!cache_) return resident_[i];
+    std::lock_guard lock(cache_->mutex);
+    return cache_->fetch(i / Cache::width).values[i % Cache::width];
+}
+
+void PagedVector::write(std::size_t i, double x) {
+    require(i < count_, "field index out of bounds");
+    if (!cache_) {
+        resident_[i] = x;
+        return;
+    }
+    std::lock_guard lock(cache_->mutex);
+    auto& page = cache_->fetch(i / Cache::width);
+    page.values[i % Cache::width] = x;
+    page.dirty = true;
+}
+
+bool PagedVector::operator==(const PagedVector& other) const {
+    if (count_ != other.count_) return false;
+    for (std::size_t i = 0; i < count_; ++i)
+        if (read(i) != other.read(i)) return false;
+    return true;
+}
+
+// Anonymous, process-local backing. No pathname or scratch contents become
+// part of a checkpoint. Each reader owns its buffer and uses positional IO.
+struct RowCursor {
+    Row row;
+    std::size_t first = 0;
+    std::vector<char> window;
+};
+
+class RowFile {
+    ScratchFile file_{std::tmpfile()};
+    std::vector<std::uint32_t> offsets_{0};
+
+    void append_bytes(const void* data, std::size_t bytes) {
+        if (std::fwrite(data, 1, bytes, file_.get()) != bytes)
+            throw std::runtime_error("row scratch write failed");
+    }
+    void read_bytes(std::size_t offset, void* data, std::size_t bytes) const {
+        auto* dest = static_cast<char*>(data);
+        while (bytes) {
+            const auto n = ::pread(::fileno(file_.get()), dest, bytes, static_cast<off_t>(offset));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) throw std::runtime_error("row scratch read failed");
+            dest += n;
+            offset += n;
+            bytes -= n;
+        }
+    }
+
+public:
+    RowFile() {
+        if (!file_) throw std::runtime_error("row scratch unavailable");
+    }
+    void append(const Row& row) {
+        const double header[] = {row.weight, row.target};
+        const auto size = row.terms.size() * sizeof(Term);
+        const auto end = offsets_.back() + sizeof(header) + size;
+        require(end <= std::numeric_limits<std::uint32_t>::max(), "row scratch limit exceeded");
+        append_bytes(header, sizeof(header));
+        append_bytes(row.terms.data(), size);
+        offsets_.push_back(static_cast<std::uint32_t>(end));
+    }
+    void seal() {
+        if (std::fflush(file_.get()) != 0) throw std::runtime_error("row scratch flush failed");
+    }
+    std::size_t size() const { return offsets_.size() - 1; }
+    void read(std::size_t j, RowCursor& cursor) const {
+        const std::size_t start = offsets_[j];
+        const std::size_t end = offsets_[j + 1];
+        // Each cursor belongs to one traversal. Amortize sequential reads
+        // without sharing a mutable cache between concurrent corrections.
+        if (start < cursor.first || end > cursor.first + cursor.window.size()) {
+            cursor.first = start;
+            const auto available = offsets_.back() - start;
+            cursor.window.resize(std::min(available, std::max<std::size_t>(16384, end - start)));
+            read_bytes(start, cursor.window.data(), cursor.window.size());
+        }
+        const char* data = cursor.window.data() + (start - cursor.first);
+        double header[2];
+        std::memcpy(header, data, sizeof(header));
+        cursor.row.weight = header[0];
+        cursor.row.target = header[1];
+        const auto bytes = end - start - sizeof(header);
+        cursor.row.terms.resize(bytes / sizeof(Term));
+        std::memcpy(cursor.row.terms.data(), data + sizeof(header), bytes);
+    }
+};
+
+std::size_t Problem::rows() const { return file_ ? file_->size() : rows_.size(); }
+
+const Row& Problem::row_at(std::size_t j, RowCursor& buffer) const {
+    if (!file_) return rows_[j];
+    file_->read(j, buffer);
+    return buffer.row;
+}
+
+Problem Problem::parse(std::string_view text, bool spill) {
+    require(text.size() <= (spill ? spill_byte_limit : problem_byte_limit), "oversized problem");
+    // The get area is read only. Never create a second copy of an in-memory input.
+    struct View : std::streambuf {
+        explicit View(std::string_view text) {
+            if (text.empty()) return;
+            auto* start = const_cast<char*>(text.data());
+            setg(start, start, start + text.size());
+        }
+    } input(text);
+    return parse_input(input, spill);
+}
+
+Problem Problem::parse_input(std::streambuf& input, bool spill) {
+    // Limit the token itself, including when it straddles a refill boundary.
+    // Formatted string extraction could allocate up to the entire file.
+    constexpr auto eof = std::char_traits<char>::eof();
+    constexpr std::string_view whitespace = " \t\r\n\f\v";
+    std::array<char, 128> bytes;
+    auto skip = [&]() {
+        auto ch = input.sgetc();
+        while (ch != eof && whitespace.find(static_cast<char>(ch)) != std::string_view::npos)
+            ch = input.snextc();
+        return ch;
+    };
+    auto token = [&]() {
+        auto ch = skip();
+        require(ch != eof, "unexpected end of problem");
+        std::size_t size = 0;
+        do {
+            require(size < bytes.size(), "oversized token");
+            bytes[size++] = static_cast<char>(ch);
+            ch = input.snextc();
+        } while (ch != eof && whitespace.find(static_cast<char>(ch)) == std::string_view::npos);
+        return std::string_view(bytes.data(), size);
+    };
+    auto parse_value = [&](auto& value) {
+        const auto word = token();
+        const auto end = word.data() + word.size();
+        const auto [ptr, ec] = std::from_chars(word.data(), end, value);
+        require(ec == std::errc{} && ptr == end, "invalid or out-of-range number");
+    };
+    auto count = [&](std::size_t limit) {
+        std::size_t n{};
+        parse_value(n);
+        require(n <= limit, "invalid count or index");
+        return n;
+    };
+    auto number = [&]() {
+        double x{};
+        parse_value(x);
+        return checked(x);
+    };
+
+    Problem p;
+    require(token() == "WFROWS1", "expected WFROWS1");
+    std::size_t n = 1;
+    for (auto& axis : p.shape_) {
+        axis = count((spill ? spill_nodes : max_nodes) / n);
+        require(axis != 0, "empty domain");
+        n *= axis;
+    }
+    const auto anchor_count = count(n);
+    const auto row_count = count(spill ? spill_rows : max_rows);
+    p.fixed_.resize(n);
+    p.anchors_ = PagedVector(n, spill);
+    p.diagonal_ = PagedVector(n, spill);
+    for (std::size_t a = 0; a < anchor_count; ++a) {
+        const auto i = count(n - 1);
+        require(!p.fixed_[i], "duplicate anchor");
+        p.fixed_[i] = true;
+        p.anchors_[i] = number();
+    }
+
+    std::vector<std::uint32_t> seen(n, row_count);
+    if (spill) p.file_ = std::make_shared<RowFile>();
+    std::size_t remaining = spill ? spill_terms : max_terms;
+    for (std::size_t j = 0; j < row_count; ++j) {
+        Row row{number(), number(), {}};
+        require(row.weight > 0, "nonpositive weight");
+        const auto width = count(std::min({n, remaining, max_nodes}));
+        require(width > 0, "empty row");
+        remaining -= width;
+        row.terms.reserve(width);
+        for (std::size_t k = 0; k < width; ++k) {
+            const auto i = count(n - 1);
+            const auto c = number();
+            require(c != 0 && seen[i] != j, "zero or duplicate coefficient");
+            seen[i] = j;
+            row.terms.push_back({i, c});
+            p.diagonal_[i] = checked(p.diagonal_[i] + multiply(multiply(row.weight, c), c));
+        }
+        if (spill) p.file_->append(row);
+        else p.rows_.push_back(std::move(row));
+    }
+    require(skip() == eof, "trailing input");
+    for (std::size_t i = 0; i < n; ++i) {
+        require(p.fixed_[i] || p.diagonal_[i] > 0, "unconstrained node");
+    }
+    if (spill) p.file_->seal();
+    p.digest_ = p.canonical_digest();
+    p.scale_ = norm(p.evaluate(p.anchors_, false));
+    if (p.scale_ == 0) p.scale_ = 1;
+    return p;
+}
+
+std::string Problem::canonical() const {
+    std::ostringstream out;
+    write_canonical(out);
+    return out.str();
+}
+
+void Problem::write_canonical(std::ostream& out) const {
+    out.imbue(std::locale::classic());
+    out << std::setprecision(17) << "WFROWS1";
+    for (auto axis : shape_) out << ' ' << axis;
+    out << ' ' << std::count(fixed_.begin(), fixed_.end(), true) << ' ' << rows() << '\n';
+    for (std::size_t i = 0; i < nodes(); ++i) {
+        if (fixed_[i]) out << i << ' ' << anchors_[i] << '\n';
+    }
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
+        out << row.weight << ' ' << row.target << ' ' << row.terms.size();
+        for (auto [i, c] : row.terms) out << ' ' << i << ' ' << c;
+        out << '\n';
+    }
+    if (!out) throw std::runtime_error("canonical encoding failed");
+}
+
+// Full field (including anchors) -> free residual, or free direction -> A^T W A p.
+template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* energy) const {
+    V result = [&] {
+        if constexpr (std::is_same_v<V, PagedVector>) return V(nodes(), file_ != nullptr);
+        else return V(nodes());
+    }();
+    double total = 0;
+    long double block_total = 0;
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
+        double product = 0;
+        for (auto [i, c] : row.terms) product = checked(product + multiply(c, x[i]));
+        const double delta = checked(homogeneous ? product : row.target - product);
+        const double flux = multiply(row.weight, delta);
+        if (energy && block_size_) {
+            long double error = -static_cast<long double>(row.target);
+            for (auto [i, c] : row.terms) error += c * static_cast<long double>(x[i]);
+            const auto contribution = row.weight * error * error;
+            if (error != 0 && checked(static_cast<double>(contribution)) == 0)
+                throw std::underflow_error("energy underflow");
+            block_total += contribution;
+        } else if (energy) {
+            total = checked(total + multiply(flux, delta));
+        }
+        for (auto [i, c] : row.terms) {
+            if (!fixed_[i]) result[i] = checked(result[i] + multiply(c, flux));
+        }
+    }
+    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total)) : total;
+    return result;
+}
+
+template<class V> V Problem::precondition(const V& r) const {
+    if (amg_) {
+        if constexpr (std::is_same_v<V, Vector>) return apply_amg(r);
+        else throw std::invalid_argument("AMG requires resident state");
+    }
+    V z(nodes());
+    for (std::size_t i = 0; i < nodes(); ++i) {
+        if (!fixed_[i]) z[i] = divide(r[i], diagonal_[i]);
+    }
+    return z;
+}
+
+State Problem::initial() const {
+    Vector x(nodes());
+    for (std::size_t i = 0; i < nodes(); ++i) x[i] = anchors_[i];
+    Vector r = evaluate(x, false);
+    auto z = precondition(r);
+    return {0, std::move(x), std::move(r), std::move(z)};
+}
+
+PagedState Problem::initial_paged() const {
+    auto r = evaluate(anchors_, false);
+    auto z = precondition(r);
+    return {0, anchors_, std::move(r), std::move(z)};
+}
+
+Report Problem::verify(const State& s) const { return verify_state(s); }
+Report Problem::verify(const PagedState& s) const { return verify_state(s); }
+
+template<class S> Report Problem::verify_state(const S& s) const {
+    require(!amg_ || std::is_same_v<S, State>, "AMG requires resident state");
+    require(s.field.size() == nodes() && s.residual.size() == nodes()
+            && s.direction.size() == nodes() && s.iterations <= iteration_limit,
+            "invalid state dimensions or cursor");
+    for (std::size_t i = 0; i < nodes(); ++i) {
+        checked(s.field[i]);
+        checked(s.residual[i]);
+        checked(s.direction[i]);
+        if (fixed_[i]) {
+            require(s.field[i] == anchors_[i] && s.residual[i] == 0 && s.direction[i] == 0,
+                    "invalid anchor");
+        }
+    }
+    double energy = 0;
+    const auto global = evaluate(s.field, false, &energy);
+    // Schwarz reconstructs both vectors at every publication. PCG uses
+    // recurrence vectors, which can differ from a fresh matrix evaluation.
+    if (block_size_) {
+        require(global == s.residual, "checkpoint residual mismatch");
+        require(precondition(global) == s.direction, "checkpoint direction mismatch");
+    }
+    const auto residual = norm(global);
+    return {residual, divide(residual, scale_), energy, residual <= multiply(tolerance, scale_)};
+}
+
+void Problem::partition(std::size_t width, std::size_t workers, std::size_t factor) {
+    require(!amg_, "AMG cannot be combined with Schwarz");
+    require(!factor || (factor >= 2 && factor <= max_nodes), "invalid coarse factor");
+    require(workers > 0 && workers <= 32, "workers must be in [1,32]");
+    require(width > 0 && width <= nodes(), "invalid block size");
+    std::vector<std::vector<std::uint32_t>> incidence((nodes() + width - 1) / width);
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        for (const auto& term : row_at(j, buffer).terms) {
+            if (fixed_[term.index]) continue;
+            auto& indices = incidence[term.index / width];
+            if (indices.empty() || indices.back() != j) indices.push_back(j);
+        }
+    }
+    // A free variable has exactly one writer. Any block that reads it
+    // shares a row with that writer, even for nonlocal or centered rows.
+    // Close the current batch at the first conflict to preserve serial order.
+    std::vector<std::size_t> ends;
+    std::vector<std::uint32_t> last(rows(), 0);
+    std::size_t first = 0;
+    for (std::size_t b = 0; b < incidence.size(); ++b) {
+        const auto& indices = incidence[b];
+        if (b - first == workers || std::any_of(indices.begin(), indices.end(),
+                [&](std::size_t row) { return last[row] > first; })) {
+            ends.push_back(b);
+            first = b;
+        }
+        for (auto row : indices) last[row] = b + 1;
+    }
+    ends.push_back(incidence.size());
+    // Cache only the three axis stencils. Expand one tensor-product row
+    // at a time in the same order as the original resident transfer.
+    std::array<std::vector<AxisWeight>, 3> axes;
+    std::array<std::size_t, 3> coarse_shape{};
+    std::size_t size = 1;
+    if (factor) {
+        for (std::size_t d = 0; d < shape_.size(); ++d) {
+            const auto n = shape_[d];
+            coarse_shape[d] = 1 + (n - 1 + factor - 1) / factor;
+            size *= coarse_shape[d];
+            if (file_) continue;
+            axes[d].reserve(n);
+            for (std::size_t x = 0; x < n; ++x) {
+                const auto left = x / factor;
+                const auto span = std::min(factor, n - 1 - left * factor);
+                const double t = span ? static_cast<double>(x % factor) / span : 0;
+                axes[d].push_back({left, t});
+            }
+        }
+    }
+    factor_ = factor;
+    coarse_nodes_ = size;
+    axes_ = std::move(axes);
+    coarse_shape_ = coarse_shape;
+    batch_ends_ = std::move(ends);
+    block_size_ = width;
+    incidence_ = std::move(incidence);
+}
+
+template<class V, class Previous>
+long double Problem::energy_delta(const V& field, const Previous& old, std::size_t block) const {
+    // Form the difference before summing. Subtracting rounded objective
+    // totals loses the sign near a nonzero least-squares minimum.
+    const bool global = block == blocks();
+    const auto begin = global ? 0 : block * block_size_;
+    long double change = 0;
+    RowCursor buffer;
+    const auto count = global ? rows() : incidence_[block].size();
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto& row = row_at(global ? k : incidence_[block][k], buffer);
+        long double residual = -static_cast<long double>(row.target);
+        long double update = 0;
+        for (auto [i, c] : row.terms) {
+            const long double value = field[i];
+            residual += c * value;
+            if (i >= begin && i - begin < old.size())
+                update += c * (value - old[i - begin]);
+        }
+        change += row.weight * update * (2 * residual - update);
+    }
+    require(std::isfinite(change), "nonfinite energy change");
+    return change;
+}
+
+template<class V> void Problem::correct_block(V& field, std::size_t block) const {
+    if (incidence_[block].empty()) return;
+    const auto begin = block * block_size_;
+    const auto end = std::min(nodes(), begin + block_size_);
+    Problem local;
+    if (file_) local.file_ = std::make_shared<RowFile>();
+    local.shape_ = {1, 1, end - begin};
+    local.fixed_.assign(fixed_.begin() + begin, fixed_.begin() + end);
+    local.anchors_ = PagedVector(end - begin, false);
+    local.diagonal_ = PagedVector(end - begin, false);
+    for (auto i = begin; i < end; ++i) local.diagonal_[i - begin] = diagonal_[i];
+    // Restrict the correction, not the residual. Long rows see the latest
+    // field everywhere, including exterior anchors and prior blocks.
+    RowCursor buffer;
+    for (auto j : incidence_[block]) {
+        const auto& row = row_at(j, buffer);
+        Row restricted{row.weight, 0, {}};
+        double product = 0;
+        for (auto [i, c] : row.terms) {
+            product = checked(product + multiply(c, field[i]));
+            if (begin <= i && i < end && !fixed_[i])
+                restricted.terms.push_back({i - begin, c});
+        }
+        restricted.target = checked(row.target - product);
+        if (file_) local.file_->append(restricted);
+        else local.rows_.push_back(std::move(restricted));
+    }
+    if (local.file_) local.file_->seal();
+    auto initial = local.initial();
+    local.scale_ = norm(initial.residual);
+    if (local.scale_ == 0) return;
+    const auto step = local.advance(std::move(initial), std::min<std::size_t>(64, end - begin));
+    Vector old(end - begin);
+    for (auto i = begin; i < end; ++i) old[i - begin] = field[i];
+    // Check the actual rounded FP64 update. If it increases the objective,
+    // reject it and leave the next block a consistent field.
+    for (std::size_t i = begin; i < end; ++i) {
+        if (!fixed_[i]) field[i] = checked(field[i] + step.field[i - begin]);
+    }
+    if (energy_delta(field, old, block) > 0) {
+        // Fixed values are shared read-only, including during rollback.
+        for (std::size_t i = begin; i < end; ++i)
+            if (!fixed_[i]) field[i] = old[i - begin];
+    }
+}
+
+std::span<const Term> Problem::transfer(std::size_t i, std::array<Term, 8>& scratch) const {
+    // Anchors have empty rows in P, but remain in the fine residual.
+    if (fixed_[i]) return {};
+    std::size_t length = 1;
+    scratch[0] = {0, 1};
+    auto stride = nodes();
+    for (std::size_t d = 0; d < shape_.size(); ++d) {
+        stride /= shape_[d];
+        const auto x = (i / stride) % shape_[d];
+        AxisWeight point{};
+        if (axes_[d].empty()) {
+            point.left = x / factor_;
+            const auto span = std::min(factor_, shape_[d] - 1 - point.left * factor_);
+            point.fraction = span ? static_cast<double>(x % factor_) / span : 0;
+        } else point = axes_[d][x];
+        const auto [left, t] = point;
+        const auto previous = length;
+        for (std::size_t k = 0; k < previous; ++k) {
+            const auto index = scratch[k].index * coarse_shape_[d] + left;
+            const auto c = scratch[k].coefficient;
+            scratch[k] = {index + (t == 1), c * (t == 1 ? 1 : 1 - t)};
+            if (t > 0 && t < 1) scratch[length++] = {index + 1, c * t};
+        }
+    }
+    return {scratch.data(), length};
+}
+
+template<class V> void Problem::correct_coarse(V& field) const {
+    // Solve min || W^(1/2) (R P e - (b - R x)) || without forming a
+    // dense normal matrix. Merge repeated columns before computing Jacobi.
+    Problem coarse;
+    std::array<Term, 8> scratch;
+    if (file_) coarse.file_ = std::make_shared<RowFile>();
+    coarse.anchors_ = PagedVector(coarse_nodes_, file_ != nullptr);
+    coarse.diagonal_ = PagedVector(coarse_nodes_, file_ != nullptr);
+    std::vector<std::size_t> seen(coarse_nodes_, rows()), position(coarse_nodes_);
+    RowCursor buffer;
+    for (std::size_t j = 0; j < rows(); ++j) {
+        const auto& row = row_at(j, buffer);
+        Row projected{row.weight, 0, {}};
+        double product = 0;
+        for (auto [i, c] : row.terms) {
+            product = checked(product + multiply(c, field[i]));
+            for (auto [k, w] : transfer(i, scratch)) {
+                if (seen[k] != j) {
+                    seen[k] = j;
+                    position[k] = projected.terms.size();
+                    projected.terms.push_back({k, 0});
+                }
+                auto& value = projected.terms[position[k]].coefficient;
+                value = checked(value + multiply(c, w));
+            }
+        }
+        std::erase_if(projected.terms, [](Term t) { return t.coefficient == 0; });
+        if (projected.terms.empty()) continue;
+        projected.target = checked(row.target - product);
+        for (auto [k, c] : projected.terms) {
+            coarse.diagonal_[k] = checked(coarse.diagonal_[k] + multiply(multiply(row.weight, c), c));
+        }
+        if (file_) coarse.file_->append(projected);
+        else coarse.rows_.push_back(std::move(projected));
+    }
+    if (coarse.file_) coarse.file_->seal();
+    for (std::size_t i = 0; i < coarse_nodes_; ++i) coarse.fixed_.push_back(coarse.diagonal_[i] == 0);
+    auto initial = [&] {
+        if constexpr (std::is_same_v<V, PagedVector>) return coarse.initial_paged();
+        else return coarse.initial();
+    }();
+    coarse.scale_ = norm(initial.residual);
+    if (coarse.scale_ == 0) return;
+    const auto step = coarse.advance_until(std::move(initial), std::min<std::size_t>(64, coarse_nodes_), {});
+    V candidate = field;
+    for (std::size_t i = 0; i < nodes(); ++i) {
+        double delta = 0;
+        for (auto [k, w] : transfer(i, scratch))
+            delta = checked(delta + multiply(w, step.field[k]));
+        if (!fixed_[i]) candidate[i] = checked(field[i] + delta);
+    }
+    if (energy_delta(candidate, field, blocks()) < 0) field.swap(candidate);
+}
+
+template<class V> void Problem::sweep(V& field) const {
+    if (factor_) correct_coarse(field);
+    std::size_t first = 0;
+    std::vector<std::future<void>> jobs;
+    for (const auto end : batch_ends_) {
+        // The calling thread performs the last block. An exception joins
+        // outstanding async tasks on unwind and aborts the entire sweep.
+        for (auto b = first; b + 1 < end; ++b) {
+            if (incidence_[b].empty()) continue;
+            jobs.push_back(std::async(std::launch::async, [this, &field, b] {
+                correct_block(field, b);
+            }));
+        }
+        correct_block(field, end - 1);
+        for (auto& job : jobs) job.get();
+        jobs.clear();
+        first = end;
+    }
+}
+
+State Problem::advance(State s, std::size_t budget) const {
+    return advance_until(std::move(s), budget, {});
+}
+
+State Problem::advance_until(State s, std::size_t budget,
+                             const std::function<bool(const State&)>& stop) const {
+    return advance_state(std::move(s), budget, stop);
+}
+
+PagedState Problem::advance_until(PagedState s, std::size_t budget,
+                                  const std::function<bool(const PagedState&)>& stop) const {
+    return advance_state(std::move(s), budget, stop);
+}
+
+template<class S> S Problem::advance_state(S s, std::size_t budget,
+                                           const std::function<bool(const S&)>& stop) const {
+    const auto start = verify(s);
+    require(budget <= iteration_limit - s.iterations, "iteration limit exceeded");
+    if (start.converged) return s;
+    if (block_size_) {
+        for (std::size_t k = 0; k < budget; ++k) {
+            if (stop && stop(s)) break;
+            sweep(s.field);
+            ++s.iterations;
+            s.residual = evaluate(s.field, false);
+            s.direction = precondition(s.residual);
+            const auto residual_norm = norm(s.residual);
+            if (residual_norm > multiply(tolerance, scale_)) continue;
+            // Adding the local correction to a prolonged field can lose the
+            // last bit even for a diagonal system. Try one Jacobi refinement
+            // at convergence, retaining both the energy and residual guards.
+            if (factor_ && residual_norm > 0) {
+                auto candidate = s.field;
+                for (std::size_t i = 0; i < nodes(); ++i)
+                    if (!fixed_[i]) candidate[i] = checked(candidate[i] + s.direction[i]);
+                if (energy_delta(candidate, s.field, blocks()) < 0) {
+                    auto residual = evaluate(candidate, false);
+                    if (norm(residual) < residual_norm) {
+                        s.field.swap(candidate);
+                        s.residual.swap(residual);
+                        s.direction = precondition(s.residual);
+                    }
+                }
+            }
+            break;
+        }
+        return s;
+    }
+    for (std::size_t k = 0; k < budget; ++k) {
+        if (stop && stop(s)) break;
+        const auto ap = evaluate(s.direction, true);
+        const double curvature = dot(s.direction, ap);
+        const double rz = dot(s.residual, precondition(s.residual));
+        require(curvature > 0 && rz > 0, "PCG breakdown");
+        const double alpha = divide(rz, curvature);
+        for (std::size_t i = 0; i < nodes(); ++i) {
+            if (fixed_[i]) continue;
+            s.field[i] = checked(s.field[i] + multiply(alpha, s.direction[i]));
+            s.residual[i] = checked(s.residual[i] - multiply(alpha, ap[i]));
+        }
+        ++s.iterations;
+        // Check every step, including split points. A pause cannot change decisions.
+        auto actual = evaluate(s.field, false);
+        if (norm(actual) <= multiply(tolerance, scale_)) break;
+        const bool restart = norm(s.residual) <= multiply(tolerance, scale_);
+        if (restart) s.residual = std::move(actual);
+        const auto z = precondition(s.residual);
+        const double beta = restart ? 0 : divide(dot(s.residual, z), rz);
+        for (std::size_t i = 0; i < nodes(); ++i) {
+            s.direction[i] = checked(z[i] + multiply(beta, s.direction[i]));
+        }
+    }
+    return s;
+}
+}  // namespace wf

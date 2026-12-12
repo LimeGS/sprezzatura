@@ -1,0 +1,464 @@
+"""Bridge the scientific NPY recipe to the installed CPU solver.
+
+Only the explicit prepared-data path imports scientific dependencies. Each
+invocation reconstructs the operator from verified inputs and checks the
+decoded field against the original, unexpanded stencil constraints.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import json
+import math
+import os
+import tempfile
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass
+from itertools import combinations, product
+from pathlib import Path
+
+from .problem import _scalar, edge_rows
+
+
+def _digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _sync(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _implementation():
+    modules = (
+        __name__,
+        __package__,
+        __package__ + ".problem",
+        "winding_field.field_workflow",
+        "winding_field.global_residual",
+        "field_sources",
+        "block_solver",
+        "field_solver",
+        "constraint_templates",
+        "field_constraints",
+    )
+    return {name: _digest(importlib.import_module(name).__file__) for name in modules}
+
+
+def _confirm_inputs(path, config):
+    sources = [
+        *config["observations"].values(),
+        *(config[k] for k in ("constraints", "fixed") if k in config),
+    ]
+    if _digest(path) != config["config_sha256"] or any(
+        _digest(src["path"]) != src["sha256"] for src in sources
+    ):
+        raise ValueError("recipe or prepared input changed during solve")
+
+
+def _stencils(rows, max_rows):
+    """Eliminate weighted means by pair differences, never by clipping a group."""
+    if rows is None:
+        return
+    matrix = rows.matrix
+    groups = {}
+    count = 0
+    for i, (group, weight) in enumerate(zip(rows.groups, rows.weights, strict=True)):
+        if not weight:
+            continue
+        if group < 0:
+            count += 1
+        else:
+            group_rows = groups.setdefault(int(group), [])
+            count += len(group_rows)
+            group_rows.append(i)
+        if count > max_rows:
+            raise ValueError("expanded constraint row budget exceeded")
+
+    def terms(i):
+        start, end = matrix.indptr[i : i + 2]
+        return {
+            int(k): float(c)
+            for k, c in zip(
+                matrix.indices[start:end], matrix.data[start:end], strict=True
+            )
+        }
+
+    def encode(weight, target, coefficients):
+        live = [(k, _scalar(c)) for k, c in coefficients.items() if c]
+        if not live:
+            if target:
+                raise ValueError(
+                    "constant nonzero constraint cannot be encoded losslessly"
+                )
+            return None
+        if len(live) > 65536 or _scalar(weight) <= 0:
+            raise ValueError("unsupported constraint width or weight")
+        entries = " ".join(f"{k} {v:.17g}" for k, v in live)
+        return len(live), f"{weight:.17g} {_scalar(target):.17g} {len(live)} {entries}"
+
+    for i, group in enumerate(rows.groups):
+        if group < 0 and rows.weights[i]:
+            record = encode(float(rows.weights[i]), float(rows.targets[i]), terms(i))
+            if record:
+                yield record
+    for indices in groups.values():
+        total = math.fsum(float(rows.weights[i]) for i in indices)
+        for i, j in combinations(indices, 2):
+            coeff = terms(i)
+            for k, c in terms(j).items():
+                coeff[k] = coeff.get(k, 0.0) - c
+            low, high = sorted((float(rows.weights[i]), float(rows.weights[j])))
+            weight = low * (high / total)
+            record = encode(
+                weight, float(rows.targets[i]) - float(rows.targets[j]), coeff
+            )
+            if record:
+                yield record
+
+
+_CROP_NODES = 8192
+
+
+def _batches(shape, spill):
+    """Partition C order. Only one axis can be partial after the leading singleton axes."""
+    step = [1, 1, 1]
+    budget = _CROP_NODES if spill else math.prod(shape)
+    for axis in (2, 1, 0):
+        step[axis] = min(budget, shape[axis])
+        budget = max(1, budget // step[axis])
+    first = 0
+    for lo in product(*(range(0, n, k) for n, k in zip(shape, step, strict=True))):
+        hi = tuple(min(a + k, n) for a, k, n in zip(lo, step, shape, strict=True))
+        count = math.prod(b - a for a, b in zip(lo, hi, strict=True))
+        yield first, count, lo, hi
+        first += count
+
+
+def _anchors(fixed, shape, spill):
+    import numpy as np
+
+    if fixed is None:
+        yield 0, 0.0
+        return
+    for first, _, lo, hi in _batches(shape, spill):
+        data = fixed(lo, hi).ravel()
+        for i in np.flatnonzero(np.isfinite(data)):
+            yield first + int(i), float(data[i])
+
+
+def _observations(stream, loader, shape, spacing, spill):
+    import numpy as np
+
+    observed = np.empty(math.prod(shape), dtype=bool)
+    for first, count, lo, hi in _batches(shape, spill):
+        # A full suffix after the split axis keeps the interior at the
+        # beginning of the crop, followed by any forward neighbours.
+        high = tuple(min(n, b + 1) for n, b in zip(shape, hi, strict=True))
+        target, weights, mask, _ = loader(lo, high)
+        observed[first : first + count] = mask.ravel()[:count]
+        for line in edge_rows(
+            shape,
+            target.reshape(-1, 3).astype(float),
+            weights.ravel().astype(float),
+            spacing,
+            first=first,
+            count=count,
+            storage_shape=weights.shape,
+        ):
+            stream.write((line + "\n").encode("ascii"))
+    return observed.reshape(shape)
+
+
+def _load(config, spill):
+    import numpy as np
+    from field_sources import NpyFixedValues, NpyObservations
+
+    solver = config["solver"]
+    execution = config["execution"]
+    if (
+        solver["device"] != "cpu"
+        or solver["dtype"] != "float64"
+        or solver.get("preconditioner", "jacobi") not in ("jacobi", "amg")
+        or solver.get("kernel", "eager") != "eager"
+    ):
+        raise ValueError("native requires CPU float64 Jacobi or AMG and eager input")
+    if (
+        "order" in config
+        or execution.get("field_advice")
+        or execution.get("max_bytes") is not None
+        or execution.get("reserve_bytes")
+    ):
+        raise ValueError(
+            "native cannot honor a custom block order, advice or legacy resource limits"
+        )
+    shape = tuple(config["grid"]["shape_zyx"])
+    n = math.prod(shape)
+    if n > (524288 if spill else 65536):
+        raise ValueError("native node limit exceeded")
+    inputs = config["observations"]
+    loader = NpyObservations(
+        *(inputs[k]["path"] for k in ("target", "weights", "observed")),
+        {k: v["sha256"] for k, v in inputs.items()},
+    )
+    if loader.shape != shape:
+        raise ValueError("prepared observations/grid shape differs")
+    fixed = None
+    if "fixed" in config:
+        entry = config["fixed"]
+        fixed = NpyFixedValues(entry["path"], entry["sha256"], shape)
+        if next(_anchors(fixed, shape, spill), None) is None:
+            fixed = None
+    constraints = None
+    if "constraints" in config:
+        from constraint_templates import StencilConstraints
+
+        entry = config["constraints"]
+        with Path(entry["path"]).open("rb") as src:
+            if hashlib.file_digest(src, "sha256").hexdigest() != entry["sha256"]:
+                raise ValueError("constraint source hash differs")
+            src.seek(0)
+            constraints = StencilConstraints.load(src)
+        if constraints.shape != shape:
+            raise ValueError("constraint/grid shape differs")
+    if (
+        fixed is None
+        and constraints is not None
+        and constraints.constant_gauge(np.dtype(np.float64))
+    ):
+        # An absolute stencil is the gauge. Explicit NaNs suppress the
+        # independent verifier's implicit pin at the origin.
+        def unpinned(lo, hi):
+            return np.full(np.subtract(hi, lo), np.nan)
+
+        fixed = unpinned
+    return shape, loader, fixed, constraints
+
+
+def _write(stream, inputs, spacing, spill):
+    shape, loader, fixed, constraints = inputs
+    lo = (0, 0, 0)
+    n = math.prod(shape)
+    edges = sum(n - n // axis for axis in shape)
+    row_cap = 2097152 if spill else 131072
+    byte_cap = (272 if spill else 24) << 20
+    remaining = 2 * (row_cap - edges)
+    if remaining < 0:
+        raise ValueError("prepared edge row budget exceeded")
+
+    def exterior(_):
+        raise ValueError("unexpected exterior read on full grid")
+
+    rows = constraints.restrict(lo, shape, exterior) if constraints else None
+    count = 0
+    with tempfile.TemporaryFile() as extra:
+        for width, line in _stencils(rows, row_cap - edges):
+            remaining -= width
+            if remaining < 0:
+                raise ValueError("prepared term budget exceeded")
+            extra.write((line + "\n").encode("ascii"))
+            count += 1
+            if extra.tell() > byte_cap:
+                raise ValueError("prepared constraint byte limit exceeded")
+        anchors = sum(1 for _ in _anchors(fixed, shape, spill))
+        stream.write(
+            f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {anchors} {edges + count}\n".encode(
+                "ascii"
+            )
+        )
+        for i, value in _anchors(fixed, shape, spill):
+            stream.write(f"{i} {value:.17g}\n".encode("ascii"))
+        observed = _observations(stream, loader, shape, spacing, spill)
+        if stream.tell() + extra.tell() > byte_cap:
+            raise ValueError("prepared input byte limit exceeded")
+        extra.seek(0)
+        while chunk := extra.read(65536):
+            stream.write(chunk)
+    stream.flush()
+    return observed
+
+
+def _publish_array(path, values, read_only):
+    import numpy as np
+
+    with tempfile.NamedTemporaryFile(dir=None if read_only else path.parent) as temp:
+        np.save(temp, values, allow_pickle=False)
+        temp.flush()
+        sha = _digest(temp.name)
+        if not read_only:
+            os.fsync(temp.fileno())
+            try:
+                os.link(temp.name, path)
+            except FileExistsError:
+                pass
+        if path.is_symlink() or _digest(path) != sha:
+            raise ValueError("stored generation product differs")
+        return {"path": str(path), "sha256": sha}
+
+
+@dataclass(frozen=True)
+class PreparedRun:
+    """An opt-in CPU run bound to a winding-field-run-v1 recipe.
+
+    Native budgets are absolute. Local sweep/halo settings in the recipe
+    belong to the Python reference. Its rtol is checked independently.
+    """
+
+    config: str | Path
+    workspace: str | Path
+    block_size: int | None = None
+    coarse_factor: int | None = None
+    workers: int = 1
+    spill_rows: bool = False
+    executable: str | Path = "sprezzatura-native"
+
+    def execute(self, action: str, iterations: int | None = None) -> dict:
+        from . import EngineError, Session
+
+        if action not in ("build", "resume", "verify"):
+            raise ValueError("unknown prepared action")
+        if action == "verify":
+            if iterations is not None:
+                raise ValueError("verification takes no budget")
+        elif type(iterations) is not int or not 0 <= iterations <= 1_000_000:
+            raise ValueError("provide --native-iterations in [0,1000000]")
+        try:
+            import numpy as np
+            from winding_field.field_workflow import load_run_config
+            from winding_field.global_residual import verify
+        except ImportError as exc:
+            raise EngineError(
+                "install the matching scientific core and CLI distributions"
+            ) from exc
+        config = load_run_config(self.config)
+        raw = Path(self.config).read_bytes()
+        if (
+            hashlib.sha256(raw).hexdigest() != config["config_sha256"]
+            or json.loads(raw).get("schema") != "winding-field-run-v1"
+        ):
+            raise ValueError("provide the original prepared JSON recipe")
+        if config["solver"].get("preconditioner") == "amg" and (
+            self.spill_rows
+            or self.block_size is not None
+            or self.coarse_factor is not None
+            or self.workers != 1
+            or math.prod(config["grid"]["shape_zyx"]) > 8192
+        ):
+            raise ValueError("native AMG requires resident PCG with at most 8192 nodes")
+        root = Path(self.workspace).absolute()
+        if root.is_symlink() or (root / "state").is_symlink():
+            raise ValueError("refusing symlinked workspace")
+        inputs = _load(config, self.spill_rows)
+        shape, loader, fixed, rows = inputs
+        spacing = tuple(map(float, config["grid"]["spacing_xyz"]))
+        identity_file = root / "native-source.json"
+        with ExitStack() as resources:
+            stream = resources.enter_context(tempfile.NamedTemporaryFile())
+            observed = _write(stream, inputs, spacing, self.spill_rows)
+            session = Session(
+                stream.name,
+                root / "state",
+                backend="cpu",
+                executable=self.executable,
+                block_size=self.block_size,
+                workers=self.workers,
+                coarse_factor=self.coarse_factor,
+                spill_rows=self.spill_rows,
+                amg=config["solver"].get("preconditioner") == "amg",
+            )
+            identity = {
+                "config_sha256": config["config_sha256"],
+                "binary_sha256": session.binary_sha256,
+                "implementation_sha256": _implementation(),
+                "plan": asdict(session.plan),
+            }
+            encoded = (
+                json.dumps(identity, sort_keys=True, allow_nan=False) + "\n"
+            ).encode()
+            if action == "build":
+                root.mkdir(parents=True, exist_ok=False)
+                _sync(root.parent)
+                with identity_file.open("xb") as dst:
+                    dst.write(encoded)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+                _sync(root)
+            elif identity_file.is_symlink() or identity_file.read_bytes() != encoded:
+                raise ValueError(
+                    "native source, implementation, binary or plan changed"
+                )
+            if action == "build":
+                report = session.solve(iterations)
+            elif action == "resume":
+                report = session.extend_budget(iterations)
+            else:
+                report = session.verify()
+            # Keep CURRENT stable across the independent residual and both
+            # immutable publications. Native writers require LOCK_EX on state.
+            import fcntl
+
+            fd = os.open(root / "state", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            resources.callback(os.close, fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise EngineError("native generation is being updated") from exc
+            snap = session.snapshot()
+            if asdict(snap) != asdict(report) | {
+                "generation_sha256": snap.generation_sha256
+            }:
+                raise EngineError("native generation advanced during verification")
+            values = np.array(snap.field, dtype=np.float64).reshape(shape)
+
+            def read(lo, hi):
+                return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
+
+            check = verify(
+                shape,
+                config["execution"]["chunk"],
+                spacing,
+                read,
+                loader,
+                fixed=fixed,
+                constraints=rows.restrict if rows else None,
+                rtol=config["solver"]["rtol"],
+            )
+            if not math.isfinite(check["residual_l2"]) or not math.isfinite(
+                check["rhs_l2"]
+            ):
+                raise EngineError("nonfinite independent residual")
+            _confirm_inputs(self.config, config)
+            if _implementation() != identity["implementation_sha256"]:
+                raise ValueError("implementation changed during solve")
+            result = asdict(snap)
+            result.pop("field")
+            result.update(
+                identity,
+                verification=check,
+                geometry={
+                    **config["grid"],
+                    **{
+                        k: config[k]
+                        for k in ("frame", "voxel_um", "sheet_step", "calibration")
+                    },
+                },
+            )
+            if snap.converged and not check["global_converged"]:
+                raise EngineError("native convergence rejected by global residual")
+            if snap.converged:
+                # Downstream readers use only an immutable, verified generation.
+                prefix = root / snap.generation_sha256
+                read_only = action == "verify"
+                mask = _publish_array(
+                    prefix.with_suffix(".mask.npy"), observed, read_only
+                )
+                field = _publish_array(prefix.with_suffix(".npy"), values, read_only)
+                if not read_only:
+                    _sync(root)
+                result["field"] = {"kind": "npy", **field, "mask": mask}
+            return result

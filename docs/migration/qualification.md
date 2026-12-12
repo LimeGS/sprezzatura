@@ -1,0 +1,160 @@
+# Running a verification campaign
+
+Use a clean checkout and an isolated, disposable runner. Never point a campaign
+at a production deployment. Start with `make qualify PLAN=1`. The command
+prints the planned jobs, prerequisites, missing inputs and a NOT_RUN verdict.
+An individual target replaces `qualify` to inspect a smaller campaign. The
+plan does not import Torch, start containers or modify the selected output.
+
+Use a fresh absolute `OUT` directory outside the checkout. Without `OUT` the
+campaign chooses a new temporary path. Keep it for review. Each job gets a
+log and JSON record. The final `result.json` and `SHA256` record the Git
+revision, command fingerprints, requested backends and individual outcomes.
+The logs can contain local paths and service output. Keep them private.
+A missing prerequisite blocks its dependents. Other independent jobs still
+run. Inspect the log before repeating a failed job in a fresh directory.
+An incomplete JUnit suite, skipped pytest cases or a changed checkout cannot
+yield an aggregate PASS. Each pytest job checks the XML counters and records
+skipped test names and reasons, including GPU, operating system and privilege
+requirements. Inherited pytest selection and historical launcher settings
+are removed before running a job. A plan's exit code only confirms plan
+generation.
+
+## Environments
+
+Use the root packaging environment from the README for `PYTHON`.
+Use `CORE_PYTHON` with the Core test stack, and `SCIENCE_PYTHON` with
+the matching Core, CLI and SDK wheels plus test dependencies. The
+`installed-identity` job checks these installations against the candidate
+before the SDK and installed CLI tests. Use `REFERENCE_PYTHON` with the
+historical Core pinned by the CLI verifier. The three interpreter settings
+default to `PYTHON`. Use absolute interpreter paths. Supply `CORE` and `CLI`
+as read-only paths to the frozen upstream checkouts when comparing
+references. The campaign creates a native binary from source in its
+output directory and puts it on PATH for the installed client.
+The upstream `test_installed_core_matches_frozen_source` requires the
+original standalone Core commit, so `cli-frozen-core` runs that exact test
+with `REFERENCE_PYTHON`. It remains mandatory in all CPU campaigns. The
+candidate CLI suite runs the other cases with `SCIENCE_PYTHON`. Both jobs
+retain their own JUnit reports and require candidate installation identity.
+
+The installed-identity gate checks the recorded Python inventory, import
+resolution and tracked resources for the three installed distributions.
+The CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
+installed [prepared workflow](../sdk.md). Verification also compares a
+[tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+
+The standalone `make test-profiles OUT=/new/path` expects the native binary
+on PATH and tests the supported profiles separately.
+
+```sh
+make test-resume OUT=/tmp/sprezzatura-resume
+make test-cpu OUT=/tmp/sprezzatura-cpu CORE=/path/to/winding-field
+make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/sprezzatura-verification
+```
+
+- `test-cpu` covers the native, installed SDK and CLI route, rational
+  oracles, Core tests and coverage, installed CLI tests, and decoded
+  Schwarz FP32/FP64 comparison. Tests run with CUDA hidden. Explicit
+  references enable the frozen Python comparison. `test-resume` is a
+  smaller selection for checkpoint changes.
+- `verify-lean` runs the pinned Lake build, axiom audit, bridges, precision
+  test and native witnesses from newly installed Core wheel and source
+  distributions. Use the pinned toolchain on PATH and a compatible package
+  index or offline wheelhouse for build and runtime dependencies.
+- `verify` combines the CPU and Lean suites with the fast checks, catalog,
+  profile validation and frozen CLI CPU verifier. It selects the Core test
+  suite once, runs only the additional Lean bridges, and builds and tests
+  the native executable once. Fingerprints apply to this invocation only.
+  This is local evidence. It does not authorize a release.
+
+## Hardware and services
+
+- `test-cuda` exercises eager and fused Schwarz on CUDA device 0, checks
+  the reported hardware, runs the installed FP64 SLIM planar solve, and
+  tests CUDA selection, cancellation and fresh-process resume. It never requests
+  the historical CPU launcher. Comparisons that need that executable
+  remain a separate historical control. CLI verification reports missing
+  historical evidence independently. No automatic provisioning occurs.
+- `test-multigpu` compares the Core coloured Schwarz fixture on one and
+  two CUDA GPUs. It requires local solve tensors on the named devices,
+  complete sweeps and exactly equal finite decoded fields. It reports
+  synchronized trial times and peak allocation per device. It is a
+  reproducibility test, not a claim about production scaling.
+- For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
+  matching the verified contract, with Docker available. Follow the
+  [image instructions](image.md) and Studio runbook to generate the
+  contract in advance. Activate the Studio toolchain including its
+  dedicated virtual environment and web dependencies. Set `PACKAGES`
+  to the verified distribution directory or let the campaign build one.
+  `runtime-check` delegates to Studio's image and runtime check.
+  `contract-check` also checks the generated client. `test-studio` runs
+  Studio verification and the explicit candidate API checks. `e2e`
+  requires the runtime and contract checks before starting Studio's
+  browser suite and live smoke test. Shut down the disposable stack with
+  `make -C studio dev-down` after examining the logs.
+- `qualify` adds the GPU checks, candidate CLI comparison, Studio checks
+  and the browser/worker path to local verification. It uses freshly
+  built distributions. Before accepting any result it also checks the
+  phase, component identities, operation inventory and pending release
+  evidence including real volumes, macOS and OIDC. The current migration
+  is open. Review external receipts, hardware profiles, benchmark gates,
+  recovery and physical evidence separately before a release decision.
+
+## Minimal SDK profile
+
+Run `make test-profiles OUT=/new/path` with Python 3.12, the root build
+dependencies from the README, and the candidate `sprezzatura-native` on
+PATH. The script exports the committed SDK tree twice, sets SOURCE_DATE_EPOCH
+to its last commit time and runs `python -m build --no-isolation` in fresh
+directories. It requires byte-identical wheels and equal source paths, file
+modes and file contents in the two source distributions. Archive timestamps
+can differ. Keep the first pair under `dist/` with `summary.json`.
+
+The wheel is installed with `--no-index --no-deps` into a fresh virtual
+environment. The check compares installed distributions to the bootstrap
+inventory, runs `pip check`, checks the type marker and CLI help, plans the
+coupled CPU fixture, and runs `tests/sdk_integration.py` against that install.
+A successful receipt covers only the minimal SDK and its native process.
+Science, CUDA and Studio have separate checks.
+
+The receipt includes artifact and native file sizes, installed SDK file
+bytes, installation and build durations, and measurements for two launches
+in fresh processes. Import timing covers the Python import. Peak RSS covers
+the importing process up to that point. CLI help and plan durations include
+process startup. The second launch may benefit from the OS file cache.
+These observations do not establish a performance improvement.
+
+## Release evidence
+
+For a new release, set `QUALIFICATION_EVIDENCE` to a private campaign
+directory outside the checkout. It holds `state.json`, `compatibility.csv`
+and the evidence files listed in the state. The default is the checked-in
+migration inventory, whose older revision cannot qualify the current tree.
+The integrated candidate's `monorepo` and each required check's `revision`
+must equal HEAD. The component trees must match the lock and the Git trees.
+Each required artifact path is relative to the campaign directory and
+must name a nonempty regular file with the specified SHA-256. Both operation
+inventories must have unique IDs and identical coverage.
+
+The CLI product check requires passing CPU and resident CUDA results.
+The optional historical comparison retains its own verdict in
+`cli-reference/assessment.json`. A verifier exit of 2 is accepted for the
+product check only if the historical comparison is the sole outstanding
+item and the candidate comparison passed. The receipt retains that exit
+code and the separate verdicts. No skipped pytest test is exempted.
+
+## Native CT and installed CPU checks
+
+Run `make test-ct SCIENCE_PYTHON=/path/to/science/bin/python OUT=/new/output`
+to configure the C++20 CT target, exercise its ABI and compare the shared
+library against the installed scientific sampler. Use the same three wheels
+as the other installed jobs. The comparison requires successful package
+identity and CTest checks. CPU verification and release qualification also
+run this chain. See [local grid sampling](../native-ct.md).
+
+The migration workflow includes a macOS ARM64 native and SDK check and a
+Linux CPU installation using the CLI's hashed lock. The latter exercises CT,
+restart and a separate cross-host transfer test through surface generation.
+A workflow definition does not establish that a remote job ran. Repository
+administrators must configure required checks on the destination branch.

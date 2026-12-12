@@ -1,0 +1,355 @@
+"""Direct installed-CLI differential and saved-grid roundtrip for libwf_ct."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from winding_field import surface_export as reference
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import native_ct as candidate
+
+
+class Sampling(unittest.TestCase):
+    def setUp(self):
+        self.shape = (34, 35, 36)
+        self.metadata = {
+            "frame": "local",
+            "voxel_um": 9.6,
+            "shape_zyx": self.shape,
+            "origin_xyz": [1, 2, 3],
+            "spacing_xyz": [2, 3, 4],
+        }
+        self.grid = {"frame": "local", "voxel_um": 9.6}
+        self.ct = np.arange(np.prod(self.shape), dtype=np.uint16).reshape(self.shape)
+
+    def compare(self, ct, points, normals, offsets):
+        args = ct, self.metadata, points, normals, offsets
+        values, valid, receipt = candidate.sample_ct_stack(
+            *args, library=library, **self.grid
+        )
+        baseline, mask, expected = reference.sample_ct_stack(*args, **self.grid)
+        np.testing.assert_array_equal(valid, mask)
+        np.testing.assert_array_equal(values, baseline)
+        for key, value in receipt.items():
+            if key != "sampler_sha256":
+                self.assertEqual(value, expected[key])
+        print(
+            json.dumps(
+                {
+                    "case": self.id(),
+                    "dtype": str(ct.dtype),
+                    "samples": int(mask.size),
+                    "observed": int(mask.sum()),
+                    "max_abs_error": float(
+                        np.max(np.abs(values[valid] - baseline[valid]), initial=0)
+                    ),
+                    "sampler": receipt["sampler_sha256"],
+                    "reference": expected["sampler_sha256"],
+                }
+            )
+        )
+        return values, valid
+
+    def test_oriented_grid(self):
+        rng = np.random.default_rng(521)
+        points = rng.random((21, 16, 3)) * (np.array(self.shape[::-1]) - 1)
+        points[0, :4] = [[0, 0, 0], [35, 34, 33], [31.5, 31.5, 31.5], [np.nan] * 3]
+        points = points * self.metadata["spacing_xyz"] + self.metadata["origin_xyz"]
+        normals = rng.normal(size=points.shape)
+        normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+        support = rng.random(self.shape) > 0.04
+        self.metadata["support"] = support
+        for kind in [np.uint8, np.uint16, np.float32, np.float64]:
+            ct = self.ct.astype(kind)
+            if kind in (np.float32, np.float64):
+                ct = rng.normal(size=self.shape).astype(kind)
+                ct[31, 31, 31] = np.nan
+            stack, mask = self.compare(ct, points, normals, [-0.5, 0, 0.5])
+            self.assertTrue(mask.any())
+            self.assertFalse(mask[:, 0, 3].any())
+            flipped, _, _ = candidate.sample_ct_stack(
+                ct,
+                self.metadata,
+                points,
+                -normals,
+                [-0.5, 0, 0.5],
+                library=library,
+                **self.grid,
+            )
+            np.testing.assert_array_equal(stack, flipped[::-1])
+
+    def test_holes_and_edges(self):
+        xyz = np.array(
+            [[[1, 2, 3], [1.25, 2, 3], [71, 104, 135], [0, 2, 3], [1, 2, 5]]], float
+        )
+        n = np.broadcast_to([0, 0, 1], xyz.shape)
+        support = np.ones(self.shape, bool)
+        support[0, 0, 1] = False
+        self.metadata["support"] = support
+        values, valid = self.compare(self.ct, xyz, n, [0])
+        self.assertEqual(valid.tolist(), [[[True, False, True, False, True]]])
+        np.testing.assert_array_equal(values[valid], [0, self.ct[-1, -1, -1], 630])
+        self.assertTrue(np.isnan(values[~valid]).all())
+        support.fill(False)
+        self.assertFalse(self.compare(self.ct, xyz, n, [0])[1].any())
+
+    def test_admission(self):
+        xyz = np.zeros((1, 1, 3))
+        normal = np.array([[[1.0, 0.0, 0.0]]])
+        for change in (
+            {"frame": "other"},
+            {"voxel_um": 1.0},
+            {"spacing_xyz": [0, 1, 2]},
+            {"support": self.ct},
+            {"shape_zyx": [1, 2, 3]},
+        ):
+            with self.assertRaises(ValueError):
+                candidate.sample_ct_stack(
+                    self.ct,
+                    self.metadata | change,
+                    xyz,
+                    normal,
+                    [0],
+                    library=library,
+                    **self.grid,
+                )
+        for ct, n, offsets in [
+            (self.ct, xyz, [0]),
+            (self.ct, normal, [np.inf]),
+            (self.ct[:, :, ::-1], normal, [0]),
+        ]:
+            with self.assertRaises(ValueError):
+                candidate.sample_ct_stack(
+                    ct, self.metadata, xyz, n, offsets, library=library, **self.grid
+                )
+
+    def test_tiled_zarr_local_and_http(self):
+        import hashlib
+        import threading
+        from functools import partial
+        from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+        from unittest.mock import patch
+
+        from winding_field.demo import synthetic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            source = Path(synthetic(directory / "scan"))
+            paths = [source / "0" / f"0.0.{k}" for k in (0, 1)]
+            ct = np.concatenate(
+                [np.fromfile(path, dtype="u1").reshape(32, 32, 32) for path in paths],
+                axis=2,
+            )[:24, :, :56]
+            meta = {
+                "frame": "synthetic",
+                "voxel_um": 4,
+                "origin_xyz": [5, 10, 20],
+                "spacing_xyz": [1, 1, 1],
+                "shape_zyx": list(ct.shape),
+            }
+            grid = {"frame": "synthetic", "voxel_um": 4}
+            rng = np.random.default_rng(821)
+            p = rng.random((15, 10, 3)) * [55, 31, 23]
+            p[0, :5] = [
+                [0, 0, 0],
+                [31.5, 12, 12],
+                [55, 31, 23],
+                [np.nan] * 3,
+                [-1, 11, 11],
+            ]
+            p += meta["origin_xyz"]
+            n = rng.normal(size=p.shape)
+            n /= np.linalg.norm(n, axis=-1, keepdims=True)
+            offsets = [-1, 0, 2.25]
+            expected, mask, _ = reference.sample_ct_stack(
+                ct, meta, p, n, offsets, **grid
+            )
+            pins = {
+                "0/" + path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in paths
+            }
+
+            def check(location, **opts):
+                values, valid, receipt = candidate.sample_zarr(
+                    location,
+                    meta,
+                    p,
+                    n,
+                    offsets,
+                    library=library,
+                    cache=directory / "cache",
+                    **grid,
+                    **opts,
+                )
+                np.testing.assert_array_equal(valid, mask)
+                np.testing.assert_array_equal(values, expected)
+                self.assertEqual(receipt["zarr"]["chunks_sha256"], pins)
+                print(
+                    json.dumps(
+                        {
+                            "case": self.id(),
+                            "remote": location != source,
+                            "offline": opts.get("offline", False),
+                            "samples": int(mask.size),
+                            "observed": int(mask.sum()),
+                            "max_abs_error": 0.0,
+                            "pins": pins,
+                        }
+                    )
+                )
+
+            check(source)
+            with self.assertRaisesRegex(ValueError, "physical geometry"):
+                candidate.sample_zarr(
+                    source,
+                    meta | {"origin_xyz": [0, 0, 0]},
+                    p,
+                    n,
+                    offsets,
+                    library=library,
+                    cache=directory / "cache",
+                    **grid,
+                )
+            with self.assertRaisesRegex(ValueError, "credentials"):
+                check("https://user:pass@example.invalid/test")
+            with ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(SimpleHTTPRequestHandler, directory=str(source)),
+            ) as server:
+                url = f"http://127.0.0.1:{server.server_port}"
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    check(url)
+                finally:
+                    server.shutdown()
+                    thread.join()
+            check(url, offline=True)
+
+            sample = candidate._sample_blocks
+
+            def mutate(*args):
+                result = sample(*args)
+                paths[0].write_bytes(bytes(32**3))
+                return result
+
+            with (
+                patch.object(candidate, "_sample_blocks", mutate),
+                self.assertRaisesRegex(ValueError, "source chunk changed"),
+            ):
+                check(source)
+
+    def test_zarr_exact_boundary_needs_only_positive_weight_chunks(self):
+        from winding_field.demo import synthetic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = Path(synthetic(root / "scan"))
+            (source / "0/0.0.1").unlink()
+            meta = {
+                "frame": "world",
+                "voxel_um": 4,
+                "origin_xyz": [5, 10, 20],
+                "spacing_xyz": [1, 1, 1],
+            }
+            (root / "meta.json").write_text(json.dumps(meta))
+            args = [
+                "--grid",
+                str(root / "grid.npz"),
+                "--zarr",
+                str(source),
+                "--cache",
+                str(root / "cache"),
+                "--ct-metadata",
+                str(root / "meta.json"),
+                "--depth-offsets",
+                "0",
+                "--frame",
+                "world",
+                "--voxel-um",
+                "4",
+                "--library",
+                str(library),
+                "--output",
+            ]
+
+            def grid(x):
+                np.savez(
+                    root / "grid.npz",
+                    points_xyz=np.array([[[x + 5, 18.0, 26.0]]]),
+                    normals_xyz=np.array([[[0.0, 0.0, 1.0]]]),
+                    valid=np.ones((1, 1), bool),
+                )
+
+            grid(31.0)
+            candidate.main([*args, str(root / "integer")])
+            receipt = json.loads((root / "integer/receipt.json").read_text())
+            self.assertEqual(list(receipt["zarr"]["chunks_sha256"]), ["0/0.0.0"])
+            with np.load(root / "integer/ct_stack.npz") as stack:
+                actual = stack["values"][0, 0, 0]
+                expected = np.fromfile(source / "0/0.0.0", dtype="u1").reshape(
+                    32, 32, 32
+                )[6, 8, 31]
+                self.assertEqual(actual, expected)
+            grid(31.5)
+            with self.assertRaisesRegex(FileNotFoundError, "missing local CT chunk"):
+                candidate.main([*args, str(root / "fractional")])
+            self.assertFalse((root / "fractional").exists())
+
+    def test_saved_grid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            uv = np.array([[0, 0], [6, 0], [0, 6]], float)
+            vertices = np.column_stack((uv + [1, 2], np.full(3, 7.0)))
+            p, n, valid, _ = reference.rasterize_surface(
+                vertices, np.array([[0, 1, 2]]), uv, 1
+            )
+            np.savez(root / "grid.npz", points_xyz=p, normals_xyz=n, valid=valid)
+            np.save(root / "ct.npy", self.ct)
+            (root / "ct.json").write_text(json.dumps(self.metadata))
+            args = [
+                "--grid",
+                str(root / "grid.npz"),
+                "--ct",
+                str(root / "ct.npy"),
+                "--ct-metadata",
+                str(root / "ct.json"),
+                "--depth-offsets",
+                "-4",
+                "0",
+                "4",
+                "--frame",
+                "local",
+                "--voxel-um",
+                "9.6",
+                "--library",
+                str(library),
+                "--output",
+                str(root / "out"),
+            ]
+            candidate.main(args)
+            with np.load(root / "out/ct_stack.npz") as saved:
+                diff, mask, _ = reference.sample_ct_stack(
+                    self.ct, self.metadata, p, n, [-4, 0, 4], **self.grid
+                )
+                np.testing.assert_array_equal(saved["values"], diff)
+                np.testing.assert_array_equal(saved["valid"], mask)
+                np.testing.assert_array_equal(
+                    saved["depth_offsets_um"], [-38.4, 0, 38.4]
+                )
+            receipt = json.loads((root / "out/receipt.json").read_bytes())
+            self.assertFalse(receipt["physical_acceptance"])
+            with self.assertRaises(FileExistsError):
+                candidate.main(args)
+            np.savez(root / "grid.npz", points_xyz=p, normals_xyz=n, valid=~valid)
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                candidate.main(args)
+
+
+if __name__ == "__main__":
+    library = Path(sys.argv.pop(1))
+    unittest.main()

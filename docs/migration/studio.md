@@ -1,0 +1,87 @@
+# Studio contract audit, 20261211-main-01
+
+The frozen B and B1 inputs coincide at Studio f2dd65b675a577e1ebf332934c1a18a2d3e0fb5c.
+The CLI 2.0.3 CUDA image declaration, CLI and core commits, runtime capabilities,
+workflow inventory, parser digest and 55 coverage rows agree. All 55 rows are
+UNQUALIFIED for execution. The Studio generator rebuilt the same 55 operations
+from the saved parser captures. The historical snapshot and coverage remain in
+the Studio import. Keep them frozen for future comparisons.
+
+Run from the monorepo root after verifying the source snapshots.
+
+```sh
+python tools/studio_matrix.py
+python -m unittest discover -s tests -p 'studio*.py'
+python tools/studio_matrix.py --host
+```
+
+For separate reference checkouts pass `--studio PATH --cli PATH --core PATH`.
+Set `STUDIO_B_ROOT` for unit tests outside the imported layout. The first two
+checks need only Python 3.12. The optional host check needs the CLI scientific
+imports. It uses Studio's introspector in a fresh subprocess and checks where
+the CLI, contracts and core modules were loaded. Use only trusted source paths.
+Use `--host --output NEW.csv` to inspect a new matrix without replacing a file.
+
+## Host comparison
+
+On Linux x86-64 with Python 3.12.16, CLI ce32ca0981124f48cdaff64d4c01411054ab105e
+and core 3107852b06012b55603d8ffd274ead4bee573999, 39 root commands yielded
+59 operations. Compared with the 35 roots and 55 operations of B, 46 operations
+were identical, nine changed, four appeared and none disappeared. The first probe
+failed on missing scikit-image. The successful probe added scikit-image 0.26.0,
+libigl 2.6.3, imageio 2.38.2 and lazy-loader 0.6 to the CPU environment.
+
+- Review roles, paths, artifacts, validation and permissions for calibrate-spiral,
+  correct-field, cut-range and extract-spiral before dispatch.
+- Review winding-surface model options in plan, run, doctor and models. Check
+  scroll plan input requirements and scroll tiles cache cleanup.
+- Extend the export-sheets turn pipeline, export-spiral-crossings support mask
+  and extract-range correction controls. See compatibility.csv for each parameter.
+
+The integrated candidate preserved the 39 roots and 59 operations. Its updated
+parser descriptions changed the reported differences for export-sheets, plan
+and run. The host digest is
+`bf144df1f003bbeb85a05aebbaea35872b06bfe7e7e8b7b6f60c079bbad73255`.
+Studio requires an explicitly selected candidate CLI image to run jobs.
+
+The host digest is diagnostic. The probe applies Studio's existing normalization
+of host-dependent defaults. The matrix compares parameter names and attributes.
+Its digest also covers the complete parser, including default values. Candidate
+container contract, deployment and end-to-end science require the actual image.
+The host-only tests exercise API/MCP routing using the installed CLI parser.
+No Docker executable was available to inspect the integrated image. Re-run
+Studio's image capture in an isolated copy with a verified local build before
+regenerating contracts or promoting any runtime. The local lock now matches Studio 2.0.0. The CLI 2.0.3
+identity remains in the historical fixture.
+
+## Publication trace from source
+
+For a project run, `studio_api/routers/execution.py` calls
+`plans_service.build_plan` and `runs_service.create_run` with the authenticated
+project context. The run endpoint uses an idempotency key. The worker loop in
+`studio_worker/main.py` claims work through the API, executes the assignment via
+the worker launcher and reports completion. The scheduler handles reconciliation.
+The completion handler in `studio_api/services/worker_service.py` selects the
+appropriate adapter, observes receipts and records the result. For COMPLETED or
+PARTIAL runs, `artifacts.publish_run_bundle` uses verified artifacts, hashing
+sorted paths and hashes. The resource records numerical state, publication state,
+execution state and physical review separately. This trace is static. A successful
+exit alone cannot establish scientific or physical validity.
+
+## Local Python candidate
+
+The host comparison predates changes to the private control package.
+The lock now tracks Studio 2.0.0. See [development requirements](decisions/0003-studio-dev.md).
+The science service now builds the CT frame with the same backend and native
+library hashes as CLI 2.1.0 Volume.identity. This fixes false COVERAGE_UNKNOWN
+for valid Lasagna inputs. It still checks the entire identity. Missing or
+changed native provenance must be reviewed before rebinding a historical
+manifest. Keep the original bytes. An absent native reader or its Python API
+blocks CT validation. A positive frame check alone does not validate all
+codecs, chunks or downstream products. The API does not import the CT reader.
+
+The integration suite exercises the existing B operation snapshot in a test
+environment with the candidate scientific libraries. This mixed environment is
+only for tests. The stream-registration test uses an in-memory HTTP dataset and
+a host-checked DNS fixture. The public network was not exercised. The other
+tests still check that private addresses are rejected before HTTP transport.

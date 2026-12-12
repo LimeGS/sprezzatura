@@ -1,0 +1,146 @@
+"""Path safety, payload budgets and SSRF policy."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import numpy as np
+import pytest
+from studio_api import storage
+from studio_api.errors import ApiError
+
+
+def test_traversal_is_rejected_even_if_the_target_exists(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "secret").write_text("x")
+    for relative in ("../secret", "/etc/passwd", "a/../../secret"):
+        with pytest.raises(ApiError) as error:
+            storage.secure_join(root, relative, must_exist=True)
+        assert error.value.code == "UNSAFE_PATH"
+
+
+def test_nul_byte_is_rejected(tmp_path):
+    with pytest.raises(ApiError):
+        storage.secure_join(tmp_path, "a\x00b")
+
+
+def test_symlink_inside_a_managed_root_is_rejected(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "real").mkdir()
+    os.symlink(root / "real", root / "link")
+    with pytest.raises(ApiError) as error:
+        storage.secure_join(root, "link", must_exist=True)
+    assert error.value.code == "SYMLINK_REJECTED"
+
+
+def test_import_paths_outside_every_root_are_refused(tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    with pytest.raises(ApiError) as error:
+        storage.secure_import_path([allowed], str(outside))
+    assert error.value.code == "IMPORT_OUTSIDE_ROOTS"
+
+
+def test_symlinked_import_payload_is_refused(tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    target = allowed / "payload.bin"
+    target.write_bytes(b"data")
+    os.symlink(target, allowed / "alias.bin")
+    with pytest.raises(ApiError) as error:
+        storage.secure_import_path([allowed], str(allowed / "alias.bin"))
+    assert error.value.code == "SYMLINK_REJECTED"
+
+
+def test_object_npy_is_rejected_as_pickle_payload(tmp_path):
+    path = tmp_path / "evil.npy"
+    np.save(path, np.array([{"x": 1}], dtype=object), allow_pickle=True)
+    with pytest.raises(ApiError) as error:
+        storage.npy_header(path)
+    assert error.value.code == "PICKLE_REJECTED"
+
+
+def test_npz_member_traversal_is_rejected(tmp_path):
+    import zipfile
+
+    path = tmp_path / "evil.npz"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("../escape.npy", b"x")
+    with pytest.raises(ApiError) as error:
+        storage.npz_manifest(path)
+    assert error.value.code == "UNSAFE_ARCHIVE"
+
+
+def test_remote_urls_block_ssrf_targets():
+    with pytest.raises(ApiError) as error:
+        storage.validate_remote_url("http://127.0.0.1/data", ["127.0.0.1"])
+    assert error.value.code == "SSRF_BLOCKED"
+    with pytest.raises(ApiError) as error:
+        storage.validate_remote_url("http://169.254.169.254/latest/meta-data", [])
+    assert error.value.code == "SSRF_BLOCKED"
+    with pytest.raises(ApiError) as error:
+        storage.validate_remote_url("http://example.org/data", [])
+    assert error.value.code == "INSECURE_REMOTE"
+    with pytest.raises(ApiError):
+        storage.validate_remote_url("file:///etc/passwd", [])
+
+
+def test_file_digest_respects_the_budget(tmp_path):
+    path = tmp_path / "big.bin"
+    path.write_bytes(b"x" * 64)
+    with pytest.raises(ApiError) as error:
+        storage.file_sha256(path, limit=16)
+    assert error.value.code == "PAYLOAD_TOO_LARGE"
+
+
+def test_direct_zarr_preserves_dataset_and_global_calibration(tmp_path):
+    (tmp_path / ".zarray").write_text(json.dumps({"zarr_format": 2, "shape": [2, 3, 4], "dtype": "|u1"}))
+    (tmp_path / ".zattrs").write_text(
+        json.dumps(
+            {
+                "multiscales": [
+                    {
+                        "datasets": [
+                            {
+                                "path": "",
+                                "coordinateTransformations": [
+                                    {"type": "scale", "scale": [9, 9, 9]},
+                                    {"type": "translation", "translation": [1, 2, 3]},
+                                ],
+                            }
+                        ],
+                        "coordinateTransformations": [{"type": "scale", "scale": [2, 2, 2]}],
+                    }
+                ]
+            }
+        )
+    )
+    metadata = storage.zarr_metadata(tmp_path)
+    assert metadata["spacing_zyx"] == [18, 18, 18]
+    assert metadata["origin_zyx"] == [2, 4, 6]
+
+
+def test_zarr_dataset_cannot_escape_its_registered_directory(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / ".zarray").write_text('{"shape":[2,2,2]}')
+    (root / ".zattrs").write_text('{"multiscales":[{"datasets":[{"path":"../outside"}]}]}')
+    with pytest.raises(ApiError) as error:
+        storage.zarr_metadata(root)
+    assert error.value.code == "UNSAFE_PATH"
+
+
+def test_import_alias_is_a_controlled_rejection_not_valueerror(tmp_path):
+    root = tmp_path / "allowed"
+    root.mkdir()
+    (root / "data").write_bytes(b"original")
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ApiError) as error:
+        storage.secure_import_path([root], str(alias / "data"))
+    assert error.value.status_code in (403, 422)

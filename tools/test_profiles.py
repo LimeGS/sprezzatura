@@ -1,0 +1,267 @@
+"""Rebuild and exercise the installed minimal CPU SDK without a package index."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+from importlib import metadata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = "python/sprezzatura"
+FIXTURES = ROOT / "fixtures/oracle"
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def contents(sdist):
+    """Fingerprint extracted files independent of gzip and tar timestamps."""
+    files = {}
+    with tarfile.open(sdist) as archive:
+        for item in archive:
+            if item.isdir():
+                continue
+            if not item.isfile() or item.name in files:
+                raise ValueError(f"unexpected sdist member {item.name}")
+            with archive.extractfile(item) as stream:
+                files[item.name] = (
+                    item.mode,
+                    hashlib.file_digest(stream, "sha256").hexdigest(),
+                )
+    if not files:
+        raise ValueError("empty sdist")
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def compare(first, second):
+    for pattern, fingerprint in [("*.whl", sha), ("*.tar.gz", contents)]:
+        (a,) = first.glob(pattern)
+        (b,) = second.glob(pattern)
+        if a.name != b.name or fingerprint(a) != fingerprint(b):
+            raise ValueError(f"non-reproducible {a.name}")
+    return {
+        p.name: {"bytes": p.stat().st_size, "sha256": sha(p)} for p in first.iterdir()
+    }
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT).decode().strip()
+
+
+def rebuild(temp, dist, tree, epoch):
+    source = subprocess.check_output(["git", "archive", tree], cwd=ROOT)
+    durations = []
+    for index, target in enumerate((dist, temp / "repeat")):
+        project = temp / f"source-{index}"
+        with tarfile.open(fileobj=io.BytesIO(source)) as archive:
+            archive.extractall(project, filter="data")
+        manifest = tomllib.loads((project / "pyproject.toml").read_text())["project"]
+        if manifest.get("dependencies") or manifest["name"] != "sprezzatura":
+            raise ValueError("expected a dependency-free sprezzatura base package")
+        start = time.monotonic()
+        subprocess.run(
+            [sys.executable, "-m", "build", "--no-isolation", "--outdir", target],
+            env=dict(os.environ, SOURCE_DATE_EPOCH=epoch, PIP_NO_INDEX="1"),
+            cwd=project,
+            stdout=sys.stderr,
+            check=True,
+        )
+        durations.append(time.monotonic() - start)
+    return {
+        "artifacts": compare(dist, temp / "repeat"),
+        "sdist_contents_sha256": contents(next(dist.glob("*.tar.gz"))),
+        "build_s": durations,
+        "version": manifest["version"],
+    }
+
+
+# Run in the new venv before importing distribution metadata to measure SDK startup.
+PROBE = """
+import resource, sys, time
+start = time.perf_counter()
+import sprezzatura
+elapsed = time.perf_counter() - start
+rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+import json
+from pathlib import Path
+from importlib import metadata
+sdk = metadata.distribution("sprezzatura")
+if not Path(sprezzatura.__file__).resolve().is_relative_to(sys.prefix):
+    raise RuntimeError("SDK imported outside the new environment")
+if not Path(sprezzatura.__file__).with_name("py.typed").is_file():
+    raise RuntimeError("missing SDK type marker")
+print(json.dumps({
+    "import_s": elapsed,
+    "peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024,
+    "version": sdk.version,
+    "requires": sdk.requires or [],
+    "extras": sdk.metadata.get_all("Provides-Extra", []),
+    "bytes": sum(sdk.locate_file(f).stat().st_size for f in sdk.files),
+    "packages": sorted(d.name for d in metadata.distributions()),
+}))
+"""
+
+
+def check_installed(probe, version, bootstrap):
+    if probe["packages"] != sorted([*bootstrap, "sprezzatura"]):
+        raise ValueError("unexpected installed runtime packages")
+    if probe["version"] != version:
+        raise ValueError("installed SDK version mismatch")
+    for requirement in probe["requires"]:
+        # packaging belongs to the build frontend only. The venv runs without it.
+        from packaging.requirements import Requirement
+
+        marker = Requirement(requirement).marker
+        if not marker or "extra" not in str(marker) or marker.evaluate({"extra": ""}):
+            raise ValueError(f"unexpected SDK requirement {requirement}")
+
+
+def installed(temp, wheel, version, native):
+    venv = temp / "env"
+    scripts = venv / "bin"
+    python = scripts / "python"
+    cli = scripts / "sprezzatura"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("PYTHON", "PIP_", "VIRTUAL_ENV"))
+    }
+    env.update(
+        PATH=os.pathsep.join([str(scripts), str(native.parent), os.defpath]),
+        PIP_CONFIG_FILE=os.devnull,
+        PIP_NO_INDEX="1",
+        PIP_DISABLE_PIP_VERSION_CHECK="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+
+    def run(*argv, capture=False):
+        return subprocess.run(
+            argv,
+            check=True,
+            cwd=temp,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE if capture else sys.stderr,
+            stderr=subprocess.PIPE if capture else None,
+        )
+
+    run(sys.executable, "-I", "-m", "venv", venv)
+    pip = [python, "-I", "-m", "pip"]
+    bootstrap = json.loads(run(*pip, "list", "--format=json", capture=True).stdout)
+    start = time.monotonic()
+    run(
+        *pip,
+        "install",
+        "--no-index",
+        "--no-deps",
+        "--no-cache-dir",
+        "--no-compile",
+        f"{wheel}[solver]",
+    )
+    install_s = time.monotonic() - start
+    run(*pip, "check")
+    measurements = []
+    for _ in range(2):
+        probe = json.loads(run(python, "-I", "-B", "-c", PROBE, capture=True).stdout)
+        if "solver" not in probe["extras"]:
+            raise ValueError("missing solver extra")
+        check_installed(probe, version, [d["name"] for d in bootstrap])
+        start = time.monotonic()
+        help_text = run(cli, "--help", capture=True).stdout
+        help_s = time.monotonic() - start
+        start = time.monotonic()
+        plan = json.loads(
+            run(cli, "plan", FIXTURES / "coupled.rows", capture=True).stdout
+        )
+        plan_s = time.monotonic() - start
+        if "plan" not in help_text or plan["backend"] != "cpu" or plan["nodes"] != 12:
+            raise ValueError("unexpected installed CLI output")
+        measurements.append(
+            {
+                "import_s": probe.pop("import_s"),
+                "peak_rss_bytes": probe.pop("peak_rss_bytes"),
+                "help_s": help_s,
+                "plan_s": plan_s,
+            }
+        )
+    start = time.monotonic()
+    result = run(
+        python, "-I", ROOT / "tests/sdk_integration.py", FIXTURES, capture=True
+    )
+    integration_s = time.monotonic() - start
+    print(result.stderr, file=sys.stderr)
+    count = re.search(r"Ran ([1-9]\d*) tests? in ", result.stderr)
+    if not count or not result.stderr.rstrip().endswith("\nOK"):
+        raise ValueError("SDK integration suite incomplete")
+    return {
+        "installed": probe,
+        "bootstrap": bootstrap,
+        "install_s": install_s,
+        "measurements": measurements,
+        "tests": int(count[1]),
+        "integration_s": integration_s,
+    }
+
+
+def profile(output):
+    if output.is_relative_to(ROOT):
+        raise ValueError("choose an output directory outside the checkout")
+    output.mkdir(parents=True, exist_ok=False)
+    if git("status", "--porcelain", "--", SOURCE):
+        raise ValueError("uncommitted SDK source")
+    executable = shutil.which("sprezzatura-native")
+    if not executable:
+        raise ValueError("install sprezzatura-native on PATH")
+    native = Path(executable).absolute()
+    head = git("rev-parse", "HEAD")
+    tree = git("rev-parse", f"{head}:{SOURCE}")
+    epoch = git("log", "-1", "--format=%ct", head, "--", SOURCE)
+    data = {
+        "profile": "sdk-cpu",
+        "candidate": head,
+        "source_tree": tree,
+        "source_date_epoch": int(epoch),
+        "native_sha256": sha(native),
+        "native_bytes": native.stat().st_size,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "tools": {p: metadata.version(p) for p in ("build", "setuptools", "wheel")},
+    }
+    dist = output / "dist"
+    with tempfile.TemporaryDirectory() as td:
+        temp = Path(td)
+        data.update(rebuild(temp, dist, tree, epoch))
+        data.update(installed(temp, next(dist.glob("*.whl")), data["version"], native))
+    if sha(native) != data["native_sha256"] or git("rev-parse", "HEAD") != head:
+        raise ValueError("changed source revision or native binary")
+    return data | {"status": "PASS"}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    output = parser.parse_args().output.resolve()
+    try:
+        receipt = profile(output)
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr, file=sys.stderr)
+        raise
+    text = json.dumps(receipt, indent=2) + "\n"
+    (output / "summary.json").write_text(text)
+    print(text, end="")

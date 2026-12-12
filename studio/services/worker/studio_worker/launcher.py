@@ -1,0 +1,478 @@
+"""Restricted process launcher.
+
+The worker is the only component that creates solver processes, and every
+solver process is a ``winding-field`` CLI call inside the pinned CLI image.
+There is no host execution path: without ``STUDIO_WORKER_CONTAINER_IMAGE`` the
+launcher refuses.  It never uses a shell, accepts only CLI argv, mounts only the
+paths the attempt needs, and keeps stdout/stderr in the run workspace.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+MAX_ARGV = 512
+MAX_ARG_BYTES = 8192
+FORBIDDEN_ENV_PREFIXES = ("STUDIO_SECRET", "AWS_SECRET", "GITHUB_TOKEN", "OPENAI", "ANTHROPIC")
+CLI_NAMES = frozenset({"winding-field", "winding-field-cli"})
+SAFE_ENV = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "CUDA_VISIBLE_DEVICES",
+    "WINDING_CT_ROOTS",
+    "STUDIO_PROGRESS_PATH",
+    "STUDIO_ATTEMPT_ID",
+    "STUDIO_OPERATION_ID",
+    "DOCKER_HOST",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+)
+# Forwarded into the container by name (values come from the docker client env).
+CONTAINER_ENV = (
+    "STUDIO_PROGRESS_PATH",
+    "STUDIO_ATTEMPT_ID",
+    "STUDIO_OPERATION_ID",
+    "CUDA_VISIBLE_DEVICES",
+    "WINDING_CT_ROOTS",
+    "LANG",
+    "LC_ALL",
+)
+DOCKER_TIMEOUT = 15
+
+
+CUDA_SLIM_EXEC = """
+import os, sys
+from winding_field.flattening import slim_cuda
+from winding_field.flattening.flatboi import native_slim_recipe
+
+os.environ.pop("WINDING_SLIM_BACKEND", None)
+if native_slim_recipe() != slim_cuda.RECIPE or slim_cuda.identity()["source_sha256"] != sys.argv[1]:
+    raise SystemExit("Worker CUDA SLIM identity differs from the planned solver")
+os.environ["WINDING_SLIM_BACKEND"] = "cuda"
+os.execv(sys.executable, [sys.executable, "-I", "-m", "winding_field", *sys.argv[2:]])
+"""
+
+
+class RuntimeImageRequired(ValueError):
+    """The CLI image is not configured; host execution is disabled."""
+
+
+@dataclass(frozen=True)
+class LauncherPolicy:
+    executables: tuple[str, ...]
+    module_prefixes: tuple[str, ...] = ("winding_field",)
+
+
+def docker_binary() -> str:
+    return shutil.which(os.environ.get("STUDIO_WORKER_DOCKER", "docker")) or ""
+
+
+def default_policy() -> LauncherPolicy:
+    found = docker_binary()
+    return LauncherPolicy(executables=(str(Path(found).resolve()),) if found else ())
+
+
+def cli_tail(argv: list[str]) -> list[str] | None:
+    """CLI arguments after the program, or None when argv is not a CLI call."""
+    if len(argv) >= 3 and argv[1] == "-m":
+        return argv[3:] if argv[2] == "winding_field" else None
+    if argv and Path(argv[0]).name in CLI_NAMES:
+        return argv[1:]
+    return None
+
+
+def validate_cli_argv(argv: list[str], policy: LauncherPolicy | None = None) -> list[str]:
+    """Shape and allowlist checks on the logical CLI argv; host paths are never resolved."""
+    if not isinstance(argv, list) or not argv or len(argv) > MAX_ARGV:
+        raise ValueError("argv must be a non-empty list within the argument budget")
+    for argument in argv:
+        if (
+            not isinstance(argument, str)
+            or "\x00" in argument
+            or "\n" in argument
+            or len(argument.encode()) > MAX_ARG_BYTES
+        ):
+            raise ValueError("argv contains an invalid argument")
+    prefixes = (policy or LauncherPolicy(())).module_prefixes
+    if len(argv) >= 3 and argv[1] == "-m":
+        module = argv[2]
+        if not any(module == prefix or module.startswith(prefix + ".") for prefix in prefixes):
+            raise ValueError(f"module is not allowlisted: {module}")
+    tail = cli_tail(argv)
+    if tail is None:
+        raise ValueError("only winding-field CLI invocations may be launched")
+    return tail
+
+
+def validate_argv(argv: list[str], policy: LauncherPolicy) -> None:
+    """The final argv must be the allowlisted docker client."""
+    if not argv:
+        raise ValueError("empty argv")
+    resolved = str(Path(shutil.which(argv[0]) or argv[0]).resolve())
+    if resolved not in policy.executables:
+        raise ValueError(f"executable is not allowlisted: {argv[0]}")
+
+
+def safe_env(server_env: Mapping[str, str] | None) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for name in SAFE_ENV:
+        value = os.environ.get(name)
+        if value is not None:
+            env[name] = value
+    for name, value in (server_env or {}).items():
+        if name not in SAFE_ENV:
+            continue
+        if any(name.startswith(prefix) for prefix in FORBIDDEN_ENV_PREFIXES):
+            continue
+        env[name] = value
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    env.pop("PYTHONSTARTUP", None)
+    return env
+
+
+def argv_digest(argv: list[str]) -> str:
+    return hashlib.sha256("\0".join(argv).encode()).hexdigest()
+
+
+def worker_label(env: Mapping[str, str]) -> str:
+    return (env.get("STUDIO_WORKER_NAME") or socket.gethostname())[:128]
+
+
+def container_name(attempt_id: str | None) -> str:
+    safe = "".join(c if c.isalnum() or c in "_.-" else "-" for c in (attempt_id or "unknown"))[:64]
+    return "studio-attempt-" + safe
+
+
+def _split_roots(value: str) -> list[str]:
+    return [item.strip() for chunk in value.split(",") for item in chunk.split(os.pathsep) if item.strip()]
+
+
+def _configured_mounts(env: Mapping[str, str]) -> list[tuple[str, str]]:
+    raw = env.get("STUDIO_WORKER_CONTAINER_MOUNTS", "")
+    mounts = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        path, _, mode = item.partition(":")
+        if mode not in ("", "ro", "rw"):
+            raise ValueError(f"invalid container mount mode: {item}")
+        mounts.append((path, mode or "ro"))
+    return mounts
+
+
+def _argument_paths(tail: list[str]) -> list[Path]:
+    paths = []
+    for argument in tail:
+        value = argument.split("=", 1)[1] if argument.startswith("--") and "=" in argument else argument
+        if not value.startswith("/"):
+            continue
+        path = Path(value)
+        if path.exists():
+            paths.append(path if path.is_dir() else path.parent)
+        elif path.parent.is_dir():
+            paths.append(path.parent)
+    return paths
+
+
+def _covered(path: str, mounts: dict[str, str], mode: str) -> bool:
+    candidate = Path(path)
+    for existing, existing_mode in mounts.items():
+        if (candidate == Path(existing) or candidate.is_relative_to(existing)) and (
+            existing_mode == "rw" or mode == "ro"
+        ):
+            return True
+    return False
+
+
+def container_mounts(
+    tail: list[str], env: Mapping[str, str], cwd: Path, output_path: str | None = None
+) -> list[tuple[str, str]]:
+    """Same-path binds: the attempt workspace and output read-write; inputs read-only."""
+    wanted: list[tuple[str, str]] = [(str(cwd), "rw")]
+    if output_path:
+        wanted.append((str(Path(output_path)), "rw"))
+    for path, mode in _configured_mounts(env):
+        wanted.append((path, mode))
+    if env.get("STUDIO_DATA_ROOT"):
+        wanted.append((str(Path(env["STUDIO_DATA_ROOT"]).expanduser().resolve()), "ro"))
+    for root in _split_roots(env.get("WINDING_CT_ROOTS") or ""):
+        if Path(root).is_absolute():
+            wanted.append((root, "ro"))
+    wanted.extend((str(path), "ro") for path in _argument_paths(tail))
+    mounts: dict[str, str] = {}
+    # Writable binds first so an input inside the workspace never downgrades it.
+    for path, mode in sorted(wanted, key=lambda item: (item[1] != "rw", len(item[0]))):
+        path = os.path.normpath(path)
+        if not path.startswith("/") or path == "/":
+            raise ValueError(f"refusing container mount: {path}")
+        if not _covered(path, mounts, mode):
+            mounts[path] = mode
+    return sorted(mounts.items())
+
+
+def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_path: str | None = None) -> list[str]:
+    """The only launch shape: ``docker run ... <image> <cli tail>``."""
+    tail = validate_cli_argv(argv)
+    image = env.get("STUDIO_WORKER_CONTAINER_IMAGE") or ""
+    if not image:
+        raise RuntimeImageRequired("STUDIO_WORKER_CONTAINER_IMAGE is not set; CLI calls run only in the CLI image")
+    if env.get("STUDIO_ENV") == "production" and "@sha256:" not in image:
+        raise RuntimeImageRequired("production requires the CLI image pinned by digest (image@sha256:...)")
+    if expected_id := env.get("STUDIO_EXPECTED_CLI_ID"):
+        inspected = _docker("image", "inspect", "--format", "{{.Id}}", image)
+        if (
+            inspected.returncode
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", expected_id)
+            or inspected.stdout.strip() != expected_id
+        ):
+            raise RuntimeImageRequired("Worker CLI image ID differs from the Studio runtime lock")
+        image = expected_id
+    attempt = env.get("STUDIO_ATTEMPT_ID")
+    args = [
+        "docker",
+        "run",
+        "--rm",
+        "--init",
+        "--name",
+        container_name(attempt),
+        "--label",
+        f"studio.attempt={(attempt or 'unknown')[:128]}",
+        "--label",
+        f"studio.operation={(env.get('STUDIO_OPERATION_ID') or 'operation')[:128]}",
+        "--label",
+        f"studio.worker={worker_label(env)}",
+        "--user",
+        env.get("STUDIO_WORKER_CONTAINER_USER") or "1000:1000",
+        "--network",
+        env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
+        "--security-opt",
+        "no-new-privileges",
+        "-e",
+        "NVIDIA_DRIVER_CAPABILITIES=compute,utility",
+        "-e",
+        "WINDING_SLIM_BACKEND=cuda",
+        "-e",
+        "TMPDIR=/tmp",
+        "-e",
+        "HOME=/tmp",
+        "-e",
+        "XDG_CACHE_HOME=/tmp/.cache",
+    ]
+    for path, mode in container_mounts(tail, env, cwd, output_path):
+        args += ["-v", f"{path}:{path}" + (":ro" if mode == "ro" else "")]
+    args += ["-w", str(cwd)]
+    if env.get("STUDIO_WORKER_CONTAINER_MEMORY"):
+        args += ["--memory", env["STUDIO_WORKER_CONTAINER_MEMORY"]]
+    if env.get("STUDIO_WORKER_CONTAINER_MEMORY_SWAP"):
+        args += ["--memory-swap", env["STUDIO_WORKER_CONTAINER_MEMORY_SWAP"]]
+    if env.get("STUDIO_WORKER_CONTAINER_GPUS"):
+        args += ["--gpus", env["STUDIO_WORKER_CONTAINER_GPUS"]]
+    for key in CONTAINER_ENV:
+        if env.get(key):
+            args += ["-e", key]
+    # Recheck the image that executes the job. The science service can use a
+    # different image or device from the worker. A stale CLI must stop before
+    # opening any inputs or publishing a different solver's output.
+    if expected := env.get("STUDIO_CUDA_SLIM_SHA256"):
+        if not re.fullmatch(r"[a-f0-9]{64}", expected) or not env.get("STUDIO_WORKER_CONTAINER_GPUS"):
+            raise RuntimeImageRequired("CUDA SLIM requires its source hash and a configured worker GPU")
+        args += ["--entrypoint", "/opt/winding-field/bin/python", image, "-I", "-c", CUDA_SLIM_EXEC, expected, *tail]
+    else:
+        args += [image, *tail]
+    return args
+
+
+def _docker(*args: str, timeout: float = DOCKER_TIMEOUT) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [docker_binary() or "docker", *args], capture_output=True, text=True, timeout=timeout, check=False
+    )
+
+
+def _start_token(pid: int) -> str:
+    try:
+        proc = Path(f"/proc/{pid}/stat")
+        if proc.is_file():
+            fields = proc.read_text().rsplit(")", 1)[1].split()
+            return f"proc-start={fields[19]}"
+    except (OSError, IndexError):
+        pass
+    try:
+        return subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class RunningProcess:
+    """The docker client process plus the container it started."""
+
+    def __init__(
+        self,
+        process: subprocess.Popen,
+        logs: Path,
+        argv: list[str],
+        container: str | None = None,
+        image: str | None = None,
+    ) -> None:
+        self.process = process
+        self.logs = logs
+        self.argv = argv
+        self.container = container
+        self.image = image
+        self.pgid = os.getpgid(process.pid) if process.poll() is None else process.pid
+        self.start_token = _start_token(process.pid)
+        self._stdout = process.stdout
+        self._stderr = process.stderr
+        self._container_identity: dict = {}
+
+    def identity(self) -> dict:
+        identity = {
+            "pid": self.process.pid,
+            "pgid": self.pgid,
+            "start_token": self.start_token,
+            "argv_digest": argv_digest(self.argv),
+        }
+        if self.container:
+            identity.update(container=self.container, image=self.image, **self.container_identity())
+        return identity
+
+    def container_identity(self) -> dict:
+        """Host view of the container init (pid, cgroup) once docker reports it."""
+        if self._container_identity or not self.container:
+            return dict(self._container_identity)
+        try:
+            result = _docker("inspect", "--format", "{{.Id}} {{.State.Pid}} {{.Image}}", self.container, timeout=5)
+            cid, pid, image_id = result.stdout.split()
+            pid = int(pid)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {}
+        if result.returncode or pid <= 0:
+            return {}
+        cgroup = ""
+        try:
+            cgroup = Path(f"/proc/{pid}/cgroup").read_text()
+        except OSError:
+            pass
+        self._container_identity = {
+            "container_id": cid,
+            "container_pid": pid,
+            "image_id": image_id,
+            "container_start_token": _start_token(pid),
+            "cgroup": cgroup,
+        }
+        return dict(self._container_identity)
+
+    def telemetry_identity(self) -> dict:
+        """Sample the container's processes (by cgroup), not the docker client."""
+        if not self.container:
+            return self.identity()
+        found = self.container_identity()
+        if not found:
+            return {"pid": -1, "pgid": -1}
+        return {
+            "pid": found["container_pid"],
+            "pgid": -1,
+            "start_token": found["container_start_token"],
+            "cgroup": found["cgroup"],
+        }
+
+    def signal_group(self, signum: int) -> None:
+        if self.container:
+            name = signal.Signals(signum).name
+            try:
+                _docker("kill", "--signal", name, self.container)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if signum != signal.SIGKILL:
+                return
+        try:
+            os.killpg(self.pgid, signum)
+        except ProcessLookupError:
+            return
+
+    def wait(self, timeout: float | None = None) -> int:
+        code = self.process.wait(timeout=timeout)
+        for stream in (self._stdout, self._stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        return code
+
+
+def reap_orphans(env: Mapping[str, str] | None = None) -> list[str]:
+    """Kill attempt containers this worker left behind (it cannot re-attach to them)."""
+    env = env if env is not None else os.environ
+    if not env.get("STUDIO_WORKER_CONTAINER_IMAGE") or not docker_binary():
+        return []
+    try:
+        listed = _docker(
+            "ps", "-q", "--filter", f"label=studio.worker={worker_label(env)}", "--filter", "name=studio-attempt-"
+        )
+        ids = listed.stdout.split() if listed.returncode == 0 else []
+        if ids:
+            _docker("kill", *ids)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return ids
+
+
+def launch(
+    *,
+    argv: list[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    logs: Path,
+    policy: LauncherPolicy | None = None,
+    output_path: str | None = None,
+) -> RunningProcess:
+    policy = policy or default_policy()
+    merged = {**os.environ, **env}
+    validate_cli_argv(argv, policy)
+    docker_argv = containerize(argv, merged, cwd, output_path=output_path)
+    validate_argv(docker_argv, policy)
+    cwd.mkdir(parents=True, exist_ok=True)
+    logs.mkdir(parents=True, exist_ok=True)
+    stdout = (logs / "stdout.log").open("ab", buffering=0)
+    stderr = (logs / "stderr.log").open("ab", buffering=0)
+    try:
+        process = subprocess.Popen(
+            docker_argv,
+            cwd=str(cwd),
+            env=safe_env(env),
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except BaseException:
+        stdout.close()
+        stderr.close()
+        raise
+    return RunningProcess(
+        process,
+        logs,
+        docker_argv,
+        container=container_name(merged.get("STUDIO_ATTEMPT_ID")),
+        image=merged.get("STUDIO_WORKER_CONTAINER_IMAGE"),
+    )

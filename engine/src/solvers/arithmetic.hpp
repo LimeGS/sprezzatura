@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <stdexcept>
+
+namespace wf::arithmetic {
+inline void require(bool valid, const char* detail) {
+    if (!valid) throw std::invalid_argument(detail);
+}
+
+inline double checked(double x) {
+    if (!std::isfinite(x)) throw std::overflow_error("nonfinite arithmetic");
+    if (std::fpclassify(x) == FP_SUBNORMAL) throw std::underflow_error("subnormal arithmetic");
+    return x;
+}
+
+// A zero rounded flux can look identical to an exactly satisfied equation.
+// Reject underflow even when both operands are normal.
+inline double multiply(double a, double b) {
+    const double result = checked(a * b);
+    if (result == 0 && a != 0 && b != 0) throw std::underflow_error("product underflow");
+    return result;
+}
+
+inline double divide(double a, double b) {
+    const double result = checked(a / b);
+    if (result == 0 && a != 0) throw std::underflow_error("quotient underflow");
+    return result;
+}
+
+template<class V> double norm(const V& v) {
+    double result = 0;
+    for (std::size_t i = 0; i < v.size(); ++i) result = std::hypot(result, v[i]);
+    return checked(result);
+}
+
+template<class V> double dot(const V& a, const V& b) {
+    double result = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) result = checked(result + multiply(a[i], b[i]));
+    return checked(result);
+}
+}  // namespace wf::arithmetic

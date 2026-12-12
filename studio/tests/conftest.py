@@ -1,0 +1,79 @@
+"""Shared test fixtures.
+
+The API reads configuration once through ``lru_cache``; the environment is
+therefore prepared before any Studio module is imported.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
+TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
+os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
+os.environ["STUDIO_DATABASE_URL"] = f"sqlite:///{TEST_ROOT / 'studio.db'}"
+os.environ["STUDIO_WORKER_TOKEN"] = "test-worker-token"
+os.environ["STUDIO_PREVIEW_TOKEN"] = "test-preview-token"
+os.environ["STUDIO_LOG_LEVEL"] = "WARNING"
+os.environ["STUDIO_MCP_ALLOWED_HOSTS"] = "testserver,localhost:*,127.0.0.1:*"
+os.environ["WINDING_FIELD_CLI_BIN"] = str(Path(__file__).resolve().parents[1] / ".venv" / "bin" / "python")
+
+from fastapi.testclient import TestClient  # noqa: E402
+from studio_api import db  # noqa: E402
+from studio_api import main as api_main  # noqa: E402
+from studio_api.services import science  # noqa: E402
+from studio_api.settings import settings  # noqa: E402
+from studio_preview import main as science_service  # noqa: E402
+
+# The science service runs in the CLI image in deployments; tests call its app in-process.
+science.use_client(TestClient(science_service.app))
+
+
+def _reset() -> None:
+    db.reset_engine()
+    (TEST_ROOT / "studio.db").unlink(missing_ok=True)
+    for root in settings().managed_root_paths:
+        shutil.rmtree(root, ignore_errors=True)
+    for root in settings().import_root_paths:
+        shutil.rmtree(root, ignore_errors=True)
+    settings().ensure_directories()
+
+
+@pytest.fixture()
+def client():
+    _reset()
+    with TestClient(api_main.app) as test_client:
+        yield test_client
+
+
+@pytest.fixture()
+def headers() -> dict[str, str]:
+    return {"X-Studio-User": "dev"}
+
+
+@pytest.fixture()
+def project_id(client, headers) -> str:
+    return client.get("/v1/projects", headers=headers).json()["projects"][0]["id"]
+
+
+@pytest.fixture()
+def worker(client) -> dict:
+    response = client.post(
+        "/v1/workers/register",
+        json={"name": "test-worker", "token": "test-worker-token", "capabilities": {}},
+    )
+    assert response.status_code == 201, response.text
+    return {"X-Worker-Token": response.json()["token"], "worker_id": response.json()["worker_id"]}
+
+
+@pytest.fixture()
+def cuda_slim_science(monkeypatch):
+    """Simulate a qualified science response only for control-plane tests that reach native surfaces."""
+    from studio_api.services import capabilities
+
+    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "e" * 64)

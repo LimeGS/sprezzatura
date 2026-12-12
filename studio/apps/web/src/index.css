@@ -1,0 +1,152 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-latin-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #090a0a;
+  --foreground: #f5f5f5;
+  --card: #121414;
+  --card-foreground: #f5f5f5;
+  --popover: #121414;
+  --popover-foreground: #f5f5f5;
+  --primary: #fafafa;
+  --primary-foreground: #111111;
+  --secondary: #242626;
+  --secondary-foreground: #f5f5f5;
+  --muted: #242626;
+  --muted-foreground: #a3a3a3;
+  --accent: #242626;
+  --accent-foreground: #f5f5f5;
+  --destructive: #be3344;
+  --border: #343636;
+  --input: #343636;
+  --ring: #a3a3a3;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --color-ink-950: #090a0a;
+  --color-ink-900: #101212;
+  --color-ink-800: #171919;
+  --color-ink-700: #242626;
+  --color-ink-600: #343636;
+  --color-amber-glow: #facc15;
+  --color-teal-glow: #5eead4;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+}
+html,
+body,
+#root {
+  min-height: 100%;
+}
+body {
+  margin: 0;
+  background: #090a0a;
+  color: #f5f5f5;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #343636 transparent;
+}
+::selection {
+  background: #facc1540;
+}
+:focus-visible {
+  outline: 2px solid #d4d4d4;
+  outline-offset: 3px;
+}
+button,
+summary,
+select {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+@layer utilities {
+  .panel {
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: var(--radius);
+  }
+  .hairline {
+    border-color: var(--border);
+  }
+  .text-dim {
+    color: #a3a3a3;
+  }
+}
+.start-panel [data-slot="card-header"] {
+  padding-top: 12px;
+  padding-bottom: 8px;
+  border-bottom: 0;
+}
+.start-panel [data-slot="card-content"] {
+  padding-top: 8px;
+}
+.progress-active {
+  position: relative;
+}
+.progress-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 25%, #ffffff30 50%, transparent 75%);
+  background-size: 200% 100%;
+  animation: progress-flow 1.8s linear infinite;
+}
+@keyframes progress-flow {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

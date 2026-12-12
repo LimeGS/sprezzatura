@@ -1,0 +1,208 @@
+{
+  "accelerators": {
+    "cpu": {
+      "available": true,
+      "note": "CPU path available; timing qualification pending.",
+      "qualified": false
+    },
+    "cuda": {
+      "available": false,
+      "qualified": false,
+      "reason": "no NVIDIA device on this host"
+    },
+    "mps": {
+      "available": false,
+      "qualified": false,
+      "reason": "CLI targets cpu/cuda"
+    }
+  },
+  "captured_at": "2026-12-06T08:41:27.062935+00:00",
+  "cli": {
+    "checkout": "/tmp/claude-0/-home-claude/489a65bb-0d7b-5ac9-9420-e47b30ed58d7/scratchpad/cli203",
+    "console_candidates": [
+      "/opt/winding-field/bin/winding-field"
+    ],
+    "doctor": {
+      "argv": [
+        "/opt/winding-field/bin/winding-field",
+        "doctor"
+      ],
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "{\n  \"version\": \"2.0.3\",\n  \"python\": \"3.12.12\",\n  \"platform\": \"Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39\",\n  \"torch\": \"2.15.0+cu132\",\n  \"cuda\": false,\n  \"reader\": \"vc_reader-zarr-v2-checked-v1\"\n}\n"
+    },
+    "image": "ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110",
+    "python_candidates": [
+      "/opt/winding-field/bin/python"
+    ],
+    "python_requirement": ">=3.11,<3.13",
+    "reader": "portable-zarr-v2"
+  },
+  "declared_but_absent": [],
+  "external_tools": [
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_afv_import.py",
+      "sha256": "e4cdf7948fc784ddcec4fb125ac6af2a093a2639ace09ba38801620b970ae1c8"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_direct_tifxyz.py",
+      "sha256": "de838e41fb3d59f6f7e8c290eada0a3c258c6985b86e35788756072fa77b7d7b"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_exact_render.py",
+      "sha256": "f502c37f3c466c24f0ca38b43dc1bdb3caa5a582f64ee4c7ee2ae629d622fe8b"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_flattening.py",
+      "sha256": "400ca9b6ab116b9eab6e01682d339ada59238797a9fc1ecb05fd2318adfb0fa5"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_global_native.py",
+      "sha256": "d5636184f610b82605c35a108ba970d48668f5f5745dea75bb513c06e444b2a3"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_local_imports.py",
+      "sha256": "e2c62558c9d5308bbf0fc7d5cb210434c9543e87b2a420ea9eee620c47ccadf5"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_native_surfaces.py",
+      "sha256": "7a90c883688b1eeb48d5d355ae4aacc3f7b2dbf0516c4651393f8fea7bd6d21b"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/bench_solver.py",
+      "sha256": "314cd6b7c8b6d1aaf8c0cddc1b78d1864324273ef1205ac1ad753d08dee22b48"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/benchmark_blocks.py",
+      "sha256": "590d4237c0ff6603cdf936299e71a294d0a030f9444673afb307ae11c77b2b76"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/check_spiral_store.py",
+      "sha256": "7b2e33ec744cff674fd3bcd4eb8e416a7db934a1599c2533b8139c303a08aef5"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/crop_spiral_store.py",
+      "sha256": "51acfff53cd201d2cc5a5aa11e053cb492f9582e8d911a5cddfec4ada102a69f"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/flattening_ct.py",
+      "sha256": "0503e58aaa9ad2db6552c32a0cf778a9067167dce941a694bfef2f7e1d828784"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/flattening_metrics.py",
+      "sha256": "0fb60297f59d9a3cdd7b80f45283e83951efa4a5e2a549098617cd610bb66595"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/flattening_review.py",
+      "sha256": "1cb6b630a02935c91f8efb54c42a8a5006d81e3da4c740205889d16d52eaf669"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/merge_spiral_stores.py",
+      "sha256": "a6b77d11d551ee08742519cfb89d46c188c53e6e47d2c237797a6e937bee855b"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/native_historical_source.py",
+      "sha256": "4008fdcb686ed1ae0201eebb6432b75a59bec14ba082d0b9d3d331bc54b74457"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/run_field.py",
+      "sha256": "e8d19c65bdee706003d2a085277f73f176921f1944fc76929bbe2897947bce1f"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/run_surfaces.py",
+      "sha256": "578b5e9022c301953cc010ebbec6608e1eeb3f8d42ae8f628cfffe59820eef77"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/snap_spiral_store.py",
+      "sha256": "0d9b0d30817b94cbbbd621e9d2f0b1f8780d56b18a62cf2b84963bf0371ccdad"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/validate_tifxyz_witness.py",
+      "sha256": "d43811d0b41b82f2f86bc9ff6ed9203b2a51079eb49d07ab00ed80176fad5dc8"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/vendor.py",
+      "sha256": "739b656f13c4affe3ffabce3203adcc849b9d3fab0733589b2e08857cae2d54f"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/verify-core.py",
+      "sha256": "431220c86a7baab89271e787320818b116664a8c6540c2abc382aebf5a94b35b"
+    },
+    {
+      "classification": "dev",
+      "exposed": false,
+      "path": "tools/verify.py",
+      "sha256": "340fa912d6382615d08fd7784977f69bd81adee53f3aa810b5bd2462e34675a4"
+    }
+  ],
+  "host": {
+    "cuda_available": false,
+    "cuda_note": "No CUDA qualification performed; macOS arm64 host.",
+    "cuda_qualified": false,
+    "machine": "x86_64",
+    "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "python": "3.12.12"
+  },
+  "models": [],
+  "native": {
+    "c++": {
+      "path": "/usr/bin/c++"
+    },
+    "cc": {
+      "path": "/usr/bin/cc"
+    },
+    "nvcc": null,
+    "nvidia-smi": null
+  },
+  "schema": "winding-field-studio/runtime-capabilities/v1",
+  "storage": {
+    "filesystem": "/",
+    "free_bytes": 55820312576,
+    "total_bytes": 270553174016,
+    "used_bytes": 17992785920
+  }
+}

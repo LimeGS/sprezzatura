@@ -1,0 +1,124 @@
+import { expect, test } from "@playwright/test";
+import { installReferenceApi } from "./fixtures/reference-ui";
+
+test("shell: desktop header, workspace navigation and persistent mode", async ({ page }) => {
+  await page.setViewportSize({ width: 1586, height: 992 });
+  await installReferenceApi(page, "full");
+  await page.goto("/simple");
+  await expect(page.getByRole("banner")).toContainText("Studio");
+  await expect(page.getByRole("banner")).toContainText("WF Builder");
+  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link")).toHaveText([
+    "WF Builder",
+    "Runs",
+    "Mesh extractor",
+    "Mesh flattener",
+    "Mesh viewer",
+    "Assets",
+  ]);
+  await expect(page.getByRole("radio", { name: "Simple", exact: true })).toBeChecked();
+  await page.getByRole("radio", { name: "Expert", exact: true }).click();
+  await expect(
+    page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Catalog", exact: true }),
+  ).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("studio.view"))).toBe("expert");
+});
+
+test("shell: mobile drawer closes with Escape and restores focus without overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installReferenceApi(page, "full");
+  await page.goto("/simple");
+  const trigger = page.getByRole("button", { name: "Toggle sidebar" });
+  await trigger.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("navigation", { name: "Workspace" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.getByRole("dialog").getByRole("link", { name: "Assets", exact: true }).click();
+  await expect(page).toHaveURL(/\/resources$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("reflow: 200-percent equivalent viewport keeps Start controls reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 793, height: 496 });
+  await installReferenceApi(page, "section");
+  await page.goto("/simple");
+  await page.getByLabel(/^CT/).selectOption("p:PHerc0175A:20250521115057");
+  await page.getByRole("radio", { name: "Specific section", exact: true }).click();
+  await page.getByLabel("Z start").fill("100");
+  await page.getByLabel("Z start").press("Tab");
+  await expect(page.getByLabel("Z end")).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Run preflight" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "Run preflight" })).toBeInViewport();
+});
+
+test("assets: viewer can inspect but cannot import, rename, archive or verify", async ({ page }) => {
+  await installReferenceApi(page, "assets", "viewer");
+  await page.route("**/resources/asset-0", (route) =>
+    route.fulfill({
+      json: {
+        id: "asset-0",
+        name: "AFV fibres · PHerc0483B",
+        kind: "fibres_afv",
+        status: "AVAILABLE",
+        tags: [],
+        latest_revision: null,
+        revisions: [],
+      },
+    }),
+  );
+  await page.goto("/resources");
+  const asset = page.getByRole("button", { name: "AFV fibres · PHerc0483B", exact: true });
+  await asset.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("region", { name: "Resource detail" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Verify revision|Archive|Save changes/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Import assets", exact: true }).click();
+  await expect(page.getByText("Read-only role")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload and import" })).toHaveCount(0);
+});
+
+test("expert: shared controls remain semantic and pages fit desktop and tablet", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("studio.view", "expert"));
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  for (const width of [1586, 1024]) {
+    await page.setViewportSize({ width, height: 992 });
+    for (const path of ["/", "/resources", "/plan", "/viewer", "/explorer", "/experiments", "/admin"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.locator("a button, button a")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test("drawer: entering desktop closes the mobile modal and unlocks controls", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await installReferenceApi(page, "full");
+  await page.goto("/simple");
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(page.locator("aside")).toHaveCount(0);
+});
+
+test("drawer: short Expert viewport keeps Admin reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 793, height: 400 });
+  await installReferenceApi(page, "full");
+  await page.goto("/simple");
+  await page.getByRole("radio", { name: "Expert", exact: true }).click();
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("link", { name: "Admin & library" }).scrollIntoViewIfNeeded();
+  await expect(dialog.getByRole("link", { name: "Admin & library" })).toBeInViewport();
+});

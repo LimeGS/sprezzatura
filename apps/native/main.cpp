@@ -1,0 +1,184 @@
+#include "wf/session.hpp"
+
+#include <atomic>
+#include <charconv>
+#include <csignal>
+#include <iomanip>
+#include <iostream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace {
+std::atomic<int> stopped{0};
+static_assert(std::atomic<int>::is_always_lock_free);
+void request_stop(int number) { stopped.store(number, std::memory_order_relaxed); }
+
+int finish(int status = 0) {
+    if (!std::cout.flush()) throw std::runtime_error("result output failed");
+    return status;
+}
+
+std::size_t count(std::string_view text) {
+    std::size_t value;
+    const auto end = text.data() + text.size();
+    auto [ptr, err] = std::from_chars(text.data(), end, value);
+    if (err != std::errc{} || ptr != end || value > wf::iteration_limit)
+        throw std::invalid_argument("invalid budget or block size");
+    return value;
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+    std::size_t width = 0, workers = 0, factor = 0;
+    bool spill = false, events = false, amg = false;
+    while (argc > 2) {
+        const std::string_view flag(argv[1]);
+        if (flag == "--spill-rows" || flag == "--events" || flag == "--amg") {
+            auto& toggle = flag == "--events" ? events : flag == "--amg" ? amg : spill;
+            if (toggle) throw std::invalid_argument("duplicate option");
+            toggle = true;
+            --argc;
+            ++argv;
+            continue;
+        }
+        if (flag != "--coarse-factor" && flag != "--workers" && flag != "--block-size") break;
+        auto& option = flag == "--coarse-factor" ? factor : flag == "--workers" ? workers : width;
+        if (option) throw std::invalid_argument("duplicate option");
+        option = count(argv[2]);
+        if (!option) throw std::invalid_argument("zero option value");
+        argc -= 2;
+        argv += 2;
+    }
+    if (amg && (spill || width || workers || factor))
+        throw std::invalid_argument("--amg requires resident PCG");
+    if (workers && !width) throw std::invalid_argument("--workers requires --block-size");
+    if (factor && !width) throw std::invalid_argument("--coarse-factor requires --block-size");
+    constexpr auto usage =
+        "Optional --amg selects resident smoothed-aggregation PCG on grounded graphs.\n"
+        "Optional --coarse-factor N (2..65536) adds a trilinear Galerkin solve before each sweep.\n"
+        "Optional --spill-rows streams sparse rows to scratch and admits up to 524288 nodes.\n"
+        "Optional --workers N (1..32) enables guarded Schwarz batches. Use schedule INPUT to list exclusive batch ends.\n"
+        "Optional --block-size N before the command selects multiplicative Schwarz (budget in sweeps).\n"
+        "sprezzatura-native inspect|plan|canonical INPUT\n"
+        "Optional --events publishes each PCG iteration or Schwarz sweep and logs to stderr.\n"
+        "sprezzatura-native solve|resume|resume-to INPUT DIRECTORY ITERATIONS\n"
+        "sprezzatura-native verify|snapshot INPUT DIRECTORY\n";
+    const std::string_view op = argc > 1 ? argv[1] : "";
+    if (op == "--help") {
+        std::cout << usage;
+        return finish();
+    }
+    const bool info = op == "schedule" || op == "inspect" || op == "plan" || op == "canonical";
+    const bool verify = op == "verify";
+    const bool read_only = verify || op == "snapshot";
+    if ((!info && !read_only && op != "solve" && op != "resume" && op != "resume-to")
+        || argc != (info ? 3 : read_only ? 4 : 5)) throw std::invalid_argument(usage);
+    if (events && (info || read_only))
+        throw std::invalid_argument("--events requires solve or resume");
+    if (!info && !read_only) {
+        if (std::signal(SIGINT, request_stop) == SIG_ERR
+            || std::signal(SIGTERM, request_stop) == SIG_ERR
+            || (events && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR))
+            throw std::runtime_error("cannot register solver signals");
+    }
+    auto problem = wf::Problem::load_file(argv[2], spill);
+    if (amg) problem.use_amg();
+    if (width) problem.partition(width, workers ? workers : 1, factor);
+    if (op == "schedule") {
+        if (!width) throw std::invalid_argument("schedule requires --block-size");
+        std::cout << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
+        std::size_t index = 0;
+        for (auto end : problem.batch_ends()) std::cout << (index++ ? "," : "") << end;
+        std::cout << "]}\n";
+        return finish();
+    }
+    if (op == "canonical") {
+        problem.write_canonical(std::cout);
+        return finish();
+    }
+    std::cout << std::boolalpha << std::setprecision(17);
+    auto header = [&] {
+        std::cout << R"({"backend":"cpu","precision":"float64","method":")";
+        if (width) std::cout << R"(multiplicative-schwarz","block_size":)" << width
+                             << R"(,"blocks":)" << problem.blocks();
+        else if (amg) std::cout << R"(amg-pcg","amg_levels":)" << problem.amg_levels();
+        else std::cout << R"(jacobi-pcg")";
+        if (factor) std::cout << R"(,"coarse_factor":)" << factor;
+        std::cout << R"(,"problem_sha256":")"
+                  << problem.digest() << R"(","nodes":)" << problem.nodes()
+                  << R"(,"rows":)" << problem.rows() << R"(,"rtol":)" << wf::tolerance;
+    };
+    if (info) {
+        header();
+        std::cout << "}\n";
+        return finish();
+    }
+    auto budget = read_only ? 0 : count(argv[4]);
+    wf::Session session(argv[3], op == "solve", read_only);
+    auto execute = [&]<class S>() {
+        if (!read_only) {
+            auto s = [&]() {
+                if constexpr (std::is_same_v<S, wf::PagedState>)
+                    return op == "solve" ? problem.initial_paged() : session.load_paged(problem);
+                else return op == "solve" ? problem.initial() : session.load(problem);
+            }();
+            if (op == "resume-to") {
+                if (budget < s.iterations) throw std::invalid_argument("target precedes committed cursor");
+                budget -= s.iterations;
+            }
+            if (budget > wf::iteration_limit - s.iterations)
+                throw std::invalid_argument("iteration limit exceeded");
+            // Keep ordinary PCG's single publication per invocation. In journal
+            // mode each complete state, including the terminal one, is durable
+            // before notification. Never emit an event for the starting cursor.
+            const bool journal = width || events;
+            auto published = s.iterations;
+            if (journal && op == "solve") session.publish(problem, s);
+            auto commit = [&](const S& state) {
+                if (state.iterations == published) return;
+                const auto generation = session.publish(problem, state);
+                published = state.iterations;
+                if (events) {
+                    const char* event = width ? "SweepCommitted" : "IterationCommitted";
+                    std::cerr << R"({"event":")" << event << R"(","iterations":)" << published
+                              << R"(,"problem_sha256":")" << problem.digest()
+                              << R"(","generation_sha256":")" << generation << "\"}\n";
+                    if (!std::cerr) throw std::runtime_error("committed step notification failed");
+                }
+            };
+            s = problem.advance_until(std::move(s), budget, [&](const S& current) {
+                if (journal) commit(current);
+                return stopped.load() != 0;
+            });
+            if (journal) commit(s);
+            else session.publish(problem, s);
+        }
+        std::string generation;
+        const auto state = [&]() {
+            if constexpr (std::is_same_v<S, wf::PagedState>)
+                return session.load_paged(problem, &generation);
+            else return session.load(problem, &generation);
+        }();
+        const auto report = problem.verify(state);
+        header();
+        if (op == "snapshot") std::cout << R"(,"generation_sha256":")" << generation << '"';
+        std::cout << R"(,"iterations":)" << state.iterations
+                  << R"(,"residual_norm":)" << report.residual_norm
+                  << R"(,"relative_residual":)" << report.relative_residual
+                  << R"(,"energy":)" << report.energy
+                  << R"(,"converged":)" << report.converged
+                  << R"(,"reason":")" << (report.converged ? "converged" : "maxiter")
+                  << R"(","physical_review":"unassessed","field":[)";
+        for (std::size_t i = 0; i < problem.nodes(); ++i)
+            std::cout << (i ? "," : "") << state.field[i];
+        std::cout << "]}\n";
+        if (const auto number = stopped.load()) return finish(128 + number);
+        return finish(verify && !report.converged ? 2 : 0);
+    };
+    if (spill && width) return execute.operator()<wf::PagedState>();
+    return execute.operator()<wf::State>();
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

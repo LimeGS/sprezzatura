@@ -1,0 +1,374 @@
+# Sprezzatura integration · 20261211-main-01
+
+**Private checkpoint, unqualified.** P00 is complete. P01 is the first open
+gate. P02 through P12 contain partial implementations or evidence. Reproduce
+the code at `645f20a26bb970777a59d0979bbaf54a1c6a6e9d` on
+`migration/p05-recovery`. The status commit updates documentation and the evidence index.
+All changes are local. No production deployment, remote write or paid run.
+
+| Product | Active identity |
+|---|---|
+| Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
+| CLI 2.1.0 | Git tree `3c16c52451906e4eb6eda2a7e12f86ecb0325da0` |
+| Studio 2.0.0 | Git tree `87d71e8e9f86ec6063929158c3bf1622fe434a73` |
+| Native Linux x86-64 | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
+| SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
+
+The [source lock](../../provenance/sources.lock.json) preserves the upstream
+commits. [Import records](../../provenance/import.json) pin the locally adapted trees.
+See [state.json](state.json) for checksums and `evidence/recovery/README.md` plus `evidence/wave/README.md` in
+the private delivery for the commands and exact scope of individual runs.
+
+## Recovery and sampling update
+
+The product trees and solver binary match the previous CPU checkpoint
+`a760d01`. This branch updates the SDK, adds an optional CT shared library,
+extends certificate checks and includes [private SSH commands](../remote-cpu.md).
+The local pilot passed 93 tests, including simulated transport. No external
+SSH, macOS, production CT, Docker, OIDC or GPU runs occurred in this update.
+
+* P05 and P07. NPY gradients and pins stream through bounded crops. The
+  constraint archive, output mask and snapshot can still reside in memory.
+  The SDK holds a read lock through publication and journals managed Schwarz
+  decisions under an exclusive lock. Callbacks must tolerate repetition before
+  a decision is durable. Avoid raw native mutations on managed runs.
+  Restart checks passed on 171 Core, 102 CLI and 10 prepared cases. The
+  isolated SDK passed 25 cases. The prepared 3×4×6 field had maximum error
+  4.2455e-13 turns and relative residual 3.5385e-13 before Python extraction.
+* P07. On a fixed synthetic objective, tiles and CLI merge reduced Schwarz
+  sweeps from 13 to 8. Over ten measured pairs the total median increased
+  from 277.67 to 1,988.99 ms. Median paired time ratio was 7.22
+  (95% interval 6.93 to 7.53). Worst error was 3.644e-9 turns at ZYX
+  (0, 1, 0). Numerical checks passed. No promotion. E2 memory was unmeasured.
+* P09. C++ sampling matched the installed CLI exactly for values and masks
+  on 4,042 synthetic NPY samples and 450 Zarr samples repeated locally,
+  over loopback HTTP and offline. The CLI still supplies Zarr decoding.
+* P10. Each installed Core artifact verified four small fields including
+  AMG and rejected all four altered fields. Further checks refused an
+  incorrect objective and partial support.
+* P11. The 33-job plan is unexecuted as a full campaign. The matrix command
+  exited 2 with 244 open checks. CI now defines Linux science and Apple
+  Silicon jobs. Local validation covered workflow syntax only.
+
+For rollback use a fresh checkout at `a760d01`, the matching previous SDK
+from `evidence/recovery/previous-sdk` and a stopped copy of the previous
+session. Do not assume downgrade support for a managed journal.
+
+## Qualification by phase
+
+| Phase | Verified locally | Open work |
+|---|---|---|
+| P00 | Frozen inventory, provenance, catalog and dependency audit | Complete for this import |
+| P01 | CLI review, 1,490 options, demo and cross-version resume. Six CPU products matched by hash | Three CPU products refused admission on both revisions. Restore a visible memory cgroup, rerun all reference gates and complete the A/B profiles |
+| P02 | Reconciled historical imports and built Core, CLI and Studio from this checkout | Complete the installed comparison and image checks |
+| P03 | Host parser mapped 59 operations across 39 roots. Split Studio control, worker and preview profiles. Added native binary and SDK identity checks | Capture the real candidate image and demonstrate UI, API and MCP execution for each operation. Native prepared launch from Studio stays disabled |
+| P04 | Registry, public imports, lazy loading, observation SDK, explicit native prepared CLI and SDK, installed module comparison | Finish extracting the remaining CLI logic and notebook paths. Validate all profiles |
+| P05 | Native snapshots, budgets, process signals, event delivery, replay checks and same-format upgrade probes, managed restart journal | Complete event reconciliation, cache and concurrency matrix and legacy cross-format recovery |
+| P06 | C++20 FP64 Jacobi PCG and bounded AMG-PCG on prepared rows | Remaining operators, precision matrix and macOS arm64 |
+| P07 | Paged vectors, temporary rows, ordered Schwarz, two levels and tile merge comparison | Complete legacy block parity, mixed precision, full volume preparation and local tile solves |
+| P08 | Resident FP64 CUDA SLIM with cuDSS selected for native Linux flattening | Execute on NVIDIA hardware, migrate the GPU field solver and qualify multiple devices |
+| P09 | Prepared NPY to native field to verified mesh with original Python extraction, C++ CT samples | Remaining CT preparation, extraction, UV, TIFXYZ and real inputs |
+| P10 | Historical Core audit of 280 declarations and 153 selected checks. Both installed artifacts accepted four small native fields each and rejected their modified counterparts | Correspondence for other operators and the full recovery path |
+| P11 | Installed Studio suite passed 870 tests before the last inventory change. All 41 affected tests and 27 candidate API cases passed on the updated wheel | Real Docker workers, remote scan browser cases, live OIDC, production CT and upgrade drills |
+| P12 | Private Git bundle, distributions, evidence index and rollback procedure | Release evidence matrix, production measurements, physical review and independent acceptance |
+
+## CPU comparison and recovery
+
+The CLI accounting covers 4,039 cases across installed runs with targeted
+rechecks. There were 3,725 passes, **235 failures** and 79 skips. The earlier
+CLI tree differs in usage text and documentation. All affected README and
+verifier cases passed after preserving prepared subcommand discovery. The
+frozen Core distribution test passed with its own required upstream commit.
+The integrated Core, CLI and SDK payloads passed separate installed checks.
+
+The same 235 tests failed on the frozen CLI with its pinned Core. The
+test frame and initial error token matched in all 235. The first error
+line matched verbatim in 233 cases. The two remaining lines differed in
+the temporary directories for missing MAP.json and RESULT.json. This
+comparison cannot establish parity in code after the failing assertions.
+
+The separate clean-checkout `make test-resume` campaign passed all five jobs,
+including 171 Core and 102 CLI tests. It covers the selected restart contracts.
+The cross-host surfaces failure is outside that selection.
+
+The CPU golden verifier failed. Both revisions rejected
+`matrix.lscm.patches`, `matrix.lscm.sheet` and `native_sheet.mean_value_map`
+because the memory controller was unavailable. Repeating the cross-version
+probe separately passed. The native end-to-end probe reported a warning
+for missing CuPy and executed LSCM. This gives no CUDA evidence.
+The Linux product selects the project's resident implementation. The
+historical Flatboi reference remains isolated.
+
+The [native adapter](decisions/0008-prepared-cpu.md) passed all eight installed
+cases. The 72-node anchored example had maximum absolute error 4.2455e-13
+turns, relative residual 3.5385e-13 and 12 extracted faces. Paused and
+uninterrupted output matched. AMG agreed with Core across 12 anchored graph
+examples to 2.4367e-11 turns at worst on the 16 × 16 × 32 grid. The prepared
+tile merge exactly matched reference A on 10,367 supported nodes. The largest
+difference against the independent fit was 7.1893e-8 turns at ZYX (5, 0, 72).
+These comparisons cover different fixtures and objectives.
+
+| CPU comparison | Before | After | Scope |
+|---|---:|---:|---|
+| Ramp | 13.440 ms | 4.137 ms | Median of ten measured pairs, one level versus two |
+| Coupled | 6.377 ms | 4.760 ms | Same protocol, 12 prepared nodes |
+| Peak child RSS | 39,404 KiB | 10,848 KiB | One observation per build, same CPU, 96 MiB virtual address limit and identical final generation |
+
+The memory comparison uses an intermediate row-streaming build and the new
+paged implementation. At a tighter 20 MiB address cap the intermediate build
+failed and the new one resumed 524,288 nodes in 512 blocks with zero residual
+and 10,832 KiB peak child RSS. Files were on tmpfs. Host file storage and
+Python conversion are outside that child measurement. Production CT time,
+physical disk performance, GPU time and memory remain unmeasured. No default
+was promoted from these experiments.
+
+Run `bash CHECK.sh` in the unpacked delivery to verify the offline pilot.
+For P01, use a Linux runner with a readable memory controller, enough disk
+reserve and the [isolated environments](qualification.md). Run the original
+and candidate verifier and `make verify`. The plan from `make qualify PLAN=1`
+contains 29 unexecuted jobs. The separate release matrix check returned 2.
+Keep the known-good workspace, binary, SDK and scientific distributions
+together. Restore a copy and verify its generation before resuming. Use a
+fresh workspace to return to Python. See [rollback](rollback.md).
+
+## Prior multiscale pilot at 7fb48a7
+
+All sections below record earlier observations. The identities, timing,
+coverage and open items above supersede the older entries where they differ.
+
+
+The [opt-in correction](../native.md) reduced sweeps on the frozen 12-node
+ramp from 286 to 1 and on the coupled case from 66 to 12 at width 4
+and 63 to 12 at width 5. All eight one-level and two-level runs passed
+the rational checks. At 45 nodes, one full sweep differed by at most
+1.544e-15 turns from rational projection and 2.221e-15 turns from a
+reference using the frozen Python transfer and direct sparse solve.
+These checks exercise prepared rows. Legacy block storage, sampled pairs,
+AMG and real scroll data need separate evidence.
+
+The first large diagonal comparison missed eight exact values by at most
+4.441e-16 turns. A guarded final refinement resolved them. Regression
+tests also cover duplicate CLI factors, the legacy response shape and
+nonfinite numerical references. The final SDK passed 17 installed tests.
+Earlier development results are under evidence/multiscale/initial.
+
+## Numerical scope
+
+In three FP64 PCG cases the largest difference against the frozen Python
+solver was 2.665e-15 turns. Four ordered Schwarz cases passed the independent
+oracle. The largest error against the exact solution was 3.5742964144e-11
+turns on the ramp at ZYX (0, 0, 2). The worst relative residual was
+9.52678e-13. Restarted and continuous results agreed. A two-level diagonal
+case solved 65,536 nodes in 512 blocks with zero residual and 16,428 KiB
+peak RSS under a 128 MiB address-space cap. Its dense matrix alone would
+require 32 GiB. This case exercises sparse storage only. End-to-end real CT
+speed and GPU memory remain unmeasured.
+
+## Validation and next action
+
+Run `bash CHECK.sh` from the unpacked private delivery. The check covers
+archive integrity, source and distribution identities, the native oracle,
+restart and the installed SDK. See [rollback](rollback.md) for recovery.
+Repeat the frozen CLI golden verifier with a readable memory controller
+before any release decision. See the [validation guide](validation.md)
+and the machine-readable next commands for the remaining environment checks.
+
+### Guarded CPU validation
+
+The installed SDK passed 15 tests including SIGTERM and replay, altered
+checkpoint vectors, oversized rows and mixed worker counts. The clean source
+build and CMake release and sanitizer tests passed. Address and undefined
+behavior checks ran with leak detection disabled. The source distribution
+verifier ran in an isolated environment with system scientific dependencies
+and the pinned compiler. The GitHub workflow was checked locally only.
+
+In ten measured pairs after two warm-up pairs on the same CPU, the median
+elapsed times including output checks were 199.82 ms resident and 209.96 ms
+with row spill. Peak child RSS medians were 14,092 and 12,520 KiB. The paired
+median time ratio was 1.043 with a 95% bootstrap interval of 0.972 to 1.061.
+The speed criterion failed. File-backed rows remain opt-in. All 24 runs had
+identical generation and output hashes. This is a diagonal input on a host
+with memory-backed temporary storage. RSS omits host page-cache costs.
+
+### Previous integrated product checks
+
+The complete Core CPU suite passed 1,671 tests with 92.63% coverage.
+The proof selection overlaps some test groups. No aggregate test count is
+reported. The Studio browser cases ran against the host contract in local
+development mode. The later dispatch policy change passed the complete
+installed Python suite and the explicit contract selection. The isolated
+pre-change reproducer returned 202 for operator retry, clone and experiment
+launch. The integrated service returned 403 in all three cases.
+
+### Previous paired dispatch benchmark at 3343ea1
+
+On the same Linux CPU, the twelve-node ramp ran two warm-up pairs and ten
+measured pairs pinned to CPU 8. Both versions converged in eleven iterations.
+Median process time including verification was 1,352.95 ms for the Python
+reference and 171.44 ms for the prepared executable adapter. Median adapter
+peak RSS was 228,740 and 17,920 KiB respectively. Verification alone rose
+from 80.65 to 82.10 ms. These runs include different import, preparation and
+publication costs. CLI tests were active elsewhere on the same host.
+The recorded paired median ratio of 7.93 applies only to this startup-heavy
+fixture. It does not establish field solver speed, process-tree peak memory,
+GPU performance or CT throughput. The protocol marks the result ineligible
+for promotion.
+
+Two CLI tests that passed at the frozen source regressed when CUDA was
+requested before checking a changed CT or recording an empty CT failure.
+The revised workflow validates the recipe first and resolves the GPU in
+the native worker. A regression case also rejects any GPU probe before an
+invalid resume configuration is refused. The remaining whole-sheet LSCM
+failure reproduced on the frozen source and the candidate. The host lacks
+a readable cgroup memory controller. No resource checks were disabled.
+
+The final focused CLI pass ran 245 tests successfully and skipped five.
+A separate broader selection stopped at the first failed resource check
+after 260 passes and one skip. The full CLI suite is incomplete. The initial
+concurrent runs of Core, Studio and CLI were interrupted by memory pressure.
+The complete Core and Studio Python suites subsequently finished in isolated
+environments. No hardware qualification follows from the CPU tests.
+
+## Historical evidence through 2008076
+
+The remainder records earlier attempts and open items at that revision. The phase table above supersedes these historical dispositions.
+
+Work is local to the private Sprezzatura checkout. The evidence below covers
+the Python products and C++ pilot through `86e26d370a8a4f1f6971103cb6126e4e40dad02a`.
+The CUDA SLIM dispatch and image checks below cover CLI tree
+`0994903287fa59b8b851d6a151d75e377dcc8a37` in monorepo commit
+`3a355a456faf8a8d1cce4aeb930ee7d35f68bb8d`. Source history,
+wheel hashes and image identities refer to different artifacts.
+
+| Product | Frozen source | Verified use |
+|---|---|---|
+| Core 2.1.0 | `3107852b06012b55603d8ffd274ead4bee573999` | Installed CPU wheel, imported core test suite, independent field comparison |
+| CLI 2.1.0 | `ce32ca0981124f48cdaff64d4c01411054ab105e` | Reference uses core `16b95c1b9d6879c9128b86315ba09368a0c8f649`, with identical Git tree to core above. Local wheel pins the staged core distribution. |
+| Studio 2.0.0 | `f2dd65b675a577e1ebf332934c1a18a2d3e0fb5c` | Python suite used current science wheels in a combined test environment and the explicit historical B contract. Historical image declares CLI 2.0.3 and core 2.0.1. Production candidate image and contracts await qualification. |
+| Standalone CPU and SDK | `047545ca34ecbfd4d13784dd8efc1f8cfda204ec05d2d97516e1f6a50d2d2425` | Linux x86-64 native executable SHA-256. SDK 0.0.1.dev0 launches the same binary for prepared full-support FP64 row systems. |
+
+The immutable import at `6413a51647ddc15fd644cb1b91fb347265f32d90` accounts
+for all 1,120 files. Six Git identities cover A, B and the historical pins.
+A1 and B1 matched A and B at the source cut. Active component tree hashes
+and accepted path changes live in [import provenance](../../provenance/import.json).
+The [source lock](../../provenance/sources.lock.json) preserves the original identities.
+
+## Integrated CUDA-default candidate
+
+Checkout `d0e4c6a2b65339a9b44274189b8f0bc6e4f79de3` contains the reviewed CLI and Studio changes. Studio requires
+an explicit candidate image, applies GPU routing at the flatten stage and checks
+the solver source identity in the worker. New native jobs cannot substitute
+the historical CPU executable. Resource preparation and rendering from committed
+UV coordinates can run without CUDA. Use the candidate Studio runbook to build
+and select the image. [GPU procedure](slim.md) · [Studio runbook](../../studio/docs/RUNBOOK.md)
+
+All three local wheels and source distributions were rebuilt. The installed
+Studio suite passed 834 tests with the staged core, CLI and Studio wheels.
+A separate source-tree run showed a timing-sensitive monitor assertion (833
+passed, one failed). It passed individually after checking the file timestamp
+freshness condition. The installed CLI SLIM module passed ten tests and skipped four hardware cases.
+The six pilot checks passed, including 41 root unit tests and the independent
+numerical comparisons. The image has not run on NVIDIA in this environment.
+
+The candidate CLI verifier preserved all 1,482 flags and passed demo and
+cross-version resume. Its golden probe required 4,640 bytes with zero effective
+headroom. The native end-to-end step reported WARN after seven LSCM levels.
+The installed-package CUDA check exited nonzero because CuPy was unavailable.
+Candidate GPU runtime, peak device memory and end-to-end CT export remain unmeasured.
+
+## Checks and phase gates
+
+| Phase | Evidence and outstanding gate |
+|---|---|
+| P00 | Source inventory, profile owners, static dependency and operation maps verified. See [catalog](catalog.md) and [Studio matrix](compatibility.csv). |
+| P01 | Three exact-field fixtures passed with support, hard anchors, independent residual and restart checks. Historical core verifier passed all five steps. Native CLI reference verification has an unexecuted SLIM step. The historical golden step failed because the sandbox cannot establish effective cgroup memory. |
+| P02 | Immutable source import and local distribution builds passed. The staged CLI sdist includes the requested notebook. The installed wheels ran the CPU demo. The full CLI suite, container install and isolated profile matrix remain open. |
+| P03 | Fixed Studio’s CT reader identity, PostgreSQL backup URI handling and lock version. Removed an unused development validator. Historical contract has 55 operations. The host parser has 59, with four additions and nine changed. Candidate image introspection, operation dispatch and UI/API/MCP receipt checks remain open. |
+| P04 | Minimal SDK and native entry point run. Full CLI restructuring, elimination of private imports and stage-specific identity remain open. |
+| P05 | Native single-writer generations, an input-bound resume cursor, rollback on a disposable copy, corrupt checkpoints and invalid residual receipts were exercised. Historical multi-block session interchange remains open. |
+| P06 | Standalone C++20 CPU Jacobi-PCG ran without Python or CUDA at execution time. Portable package tests on macOS arm64 and the remaining solver/operator matrix remain open. |
+| P07 | Python Schwarz ran on a small 4×4×8 volume. Decoded FP32 and FP64 maxima versus the dense solve were 1.840e-7 and 1.401e-8 turns respectively. Autonomous multi-block Schwarz and out-of-core recovery remain open. |
+| P08 | The CLI includes the project’s FP64 symmetric-Dirichlet GPU SLIM with CuPy, CUDA kernels and cuDSS. This host lacks an NVIDIA device. GPU solve, repeatability, UV quality, cuDSS memory and multi-GPU qualification are blocked here. |
+| P09 | The prepared CPU pilot and CLI demo do not cover the full CT, surface extraction, UV and TIFXYZ matrix. Flatboi is a historical comparison for SLIM. The CUDA candidate requires a real mesh comparison with identical inputs and iterations. |
+| P10 | Lean 4.19.0 built 37 targets, and the axiom audit checked 280 declarations. Across the initial bridge run and diagnosed retries, 94 of 96 tests passed. Two certificate tests still returned inconclusive verdicts. Installed-wheel and sdist certification remain open. |
+| P11 | Studio Python tests, generated client and disposable SQLite/PostgreSQL recovery ran. Full-stack OIDC, browser, image identity, MCP-to-CLI and real CT workloads remain open. |
+| P12 | Local bundles, hashes, failure logs and rollback procedures are available for the pilot. Final cut, mandatory release checks and hardware/product qualification remain open. |
+
+Core passed **1,664 tests**, including all tests required by the imported CPU
+workflow, with **93.04%** coverage. The isolated Studio Python run passed **806
+tests**, with 85 warnings. The historical CLI preflight passed 67 tests with
+one skip. Seven selected CLI test modules passed 87 tests with two skips.
+The CLI demo and cross-version resume passed with the pinned reader wheel.
+The verifier's native step reported WARN because only LSCM ran. These results
+refer to the candidate and reference versions above.
+
+Studio’s control profile passed 84 contract tests and live client generation
+after removing seven development lock records. A synthetic PostgreSQL restore
+matched all 37 tables and rows and passed 6,403 block checks. SQLite rejected
+a corrupted payload. The staged Radix experiment removed 39 production lock
+entries and added 1,356 bytes of compressed JavaScript. Browser acceptance
+remains open. [Validation](validation.md) and [Studio tests](studio.md)
+
+## CUDA SLIM dispatch
+
+On Linux x86-64 native sheet and chart SLIM select the project's resident FP64
+CUDA solver by default. Its recipe is `cuda-resident-fp64-v1`. The GPU performs
+the local SLIM update, normal-equation assembly and cuDSS factorization. Field
+or mesh work can finish before GPU initialization. When flattening starts, a
+missing runtime raises an error. Existing matrix, patch and checkpoint routes
+can reproduce historical CPU results by explicit selection.
+
+The focused CLI run passed 68 tests and skipped 15. In the broader sample the
+reference and candidate each had 21 passes, six skips and the same 37 failed
+node IDs. The resource guards require visible effective memory and cgroup
+limits. Rerun these cases with those limits available. Image and installation
+configuration tests passed 71 cases with one skip. These checks exercised
+dependency pins and image definitions on the host. A built image and a real
+GPU remain mandatory qualification gates.
+
+For the hardware check, install the candidate wheel in the CLI environment
+with its pinned CUDA dependencies. From the root, with
+`WINDING_SLIM_BACKEND` unset, run
+`make test-slim-cuda PYTHON=/path/to/cli/bin/python`. This command verifies
+the installed dispatcher, chart/global exporters, kernels and cuDSS binding
+against the candidate, runs the actual solver and compares the decoded UV
+orientation and energy. Save the JSON receipt with device and library versions.
+[GPU SLIM qualification and original L4 evidence](slim.md)
+
+## Numerical and timing evidence
+
+The CLI source includes an upstream NVIDIA L4 measurement from 2026-12-10.
+Against the improved CPU reference, whole-sheet flattening on the 1447 and
+0306B fixtures was **10.84×** and **10.02×** faster respectively. These values
+belong to that recorded geometry, solver and hardware. Timing for the
+migration's own CUDA candidate is pending.
+[Original CUDA measurements](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+
+The worst absolute C++ versus Python difference was **2.6645352591003757e-15
+turns** at ZYX (1, 0, 0) on the synthetic FP64 ramp. Against the exact rational
+field the C++ maximum was 1.942890293094024e-15 turns. The ramp and coupled
+cases resumed to the same checkpoint bytes as a continuous run.
+
+On the same shared Linux x86-64 CPU, median elapsed time including independent
+verification was 2,381.48 ms for the Python adapter and 196.19 ms for C++ over
+ten measured pairs following two warmup pairs. Median peak RSS of the adapter
+process was 228,732 KiB and 17,920 KiB respectively. Setup, repository checks
+and output differ. Total process-tree memory, production solver speedup and GPU
+timings for the migration candidate remain unmeasured. [Measurement protocol](benchmarks.md)
+
+## Resume and recovery
+
+From a restored checkout run `make sources-check`, `make deps-audit` and
+`make verify-pilot`. From the historical CLI checkout run `python tools/verify.py
+--baseline ce32ca0981124f48cdaff64d4c01411054ab105e` with visible effective
+cgroup limits. Preserve the existing oracle campaigns. On a CUDA runner with
+the declared dependencies, run `WINDING_REQUIRE_CUDA=1 python -m pytest -q
+tests/test_slim_cuda.py` from the candidate CLI. Record the GPU and native
+library versions, UVs and acceptance metrics. Use
+`benchmarks/slim_cuda_latency.py --help` for the seeded end-to-end comparison.
+
+On rollback, start with a separate checkout of the immutable import. Restore
+the tested generation on a stopped private copy of a pilot run. For Studio
+restore the database and managed payloads together and verify the application
+revision before starting clients. The machine-readable checklist includes
+relative evidence paths and hashes. [Rollback](rollback.md) · [State](state.json)

@@ -13,8 +13,9 @@ import json
 import math
 import os
 import tempfile
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 
 from .problem import _scalar, edge_rows
@@ -121,6 +122,59 @@ def _stencils(rows, max_rows):
                 yield record
 
 
+_CROP_NODES = 8192
+
+
+def _batches(shape, spill):
+    """Partition C order. Only one axis can be partial after the leading singleton axes."""
+    step = [1, 1, 1]
+    budget = _CROP_NODES if spill else math.prod(shape)
+    for axis in (2, 1, 0):
+        step[axis] = min(budget, shape[axis])
+        budget = max(1, budget // step[axis])
+    first = 0
+    for lo in product(*(range(0, n, k) for n, k in zip(shape, step, strict=True))):
+        hi = tuple(min(a + k, n) for a, k, n in zip(lo, step, shape, strict=True))
+        count = math.prod(b - a for a, b in zip(lo, hi, strict=True))
+        yield first, count, lo, hi
+        first += count
+
+
+def _anchors(fixed, shape, spill):
+    import numpy as np
+
+    if fixed is None:
+        yield 0, 0.0
+        return
+    for first, _, lo, hi in _batches(shape, spill):
+        data = fixed(lo, hi).ravel()
+        for i in np.flatnonzero(np.isfinite(data)):
+            yield first + int(i), float(data[i])
+
+
+def _observations(stream, loader, shape, spacing, spill):
+    import numpy as np
+
+    observed = np.empty(math.prod(shape), dtype=bool)
+    for first, count, lo, hi in _batches(shape, spill):
+        # A full suffix after the split axis keeps the interior at the
+        # beginning of the crop, followed by any forward neighbours.
+        high = tuple(min(n, b + 1) for n, b in zip(shape, hi, strict=True))
+        target, weights, mask, _ = loader(lo, high)
+        observed[first : first + count] = mask.ravel()[:count]
+        for line in edge_rows(
+            shape,
+            target.reshape(-1, 3).astype(float),
+            weights.ravel().astype(float),
+            spacing,
+            first=first,
+            count=count,
+            storage_shape=weights.shape,
+        ):
+            stream.write((line + "\n").encode("ascii"))
+    return observed.reshape(shape)
+
+
 def _load(config, spill):
     import numpy as np
     from field_sources import NpyFixedValues, NpyObservations
@@ -155,11 +209,10 @@ def _load(config, spill):
     if loader.shape != shape:
         raise ValueError("prepared observations/grid shape differs")
     fixed = None
-    origin = (0, 0, 0)
     if "fixed" in config:
         entry = config["fixed"]
         fixed = NpyFixedValues(entry["path"], entry["sha256"], shape)
-        if not np.isfinite(fixed(origin, shape)).any():
+        if next(_anchors(fixed, shape, spill), None) is None:
             fixed = None
     constraints = None
     if "constraints" in config:
@@ -188,13 +241,8 @@ def _load(config, spill):
 
 
 def _write(stream, inputs, spacing, spill):
-    import numpy as np
-
     shape, loader, fixed, constraints = inputs
     lo = (0, 0, 0)
-    target, weights, observed, _ = loader(lo, shape)
-    anchor = fixed(lo, shape).ravel() if fixed else np.array([0.0])
-    anchored = np.flatnonzero(np.isfinite(anchor))
     n = math.prod(shape)
     edges = sum(n - n // axis for axis in shape)
     row_cap = 2097152 if spill else 131072
@@ -217,20 +265,15 @@ def _write(stream, inputs, spacing, spill):
             count += 1
             if extra.tell() > byte_cap:
                 raise ValueError("prepared constraint byte limit exceeded")
+        anchors = sum(1 for _ in _anchors(fixed, shape, spill))
         stream.write(
-            f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {len(anchored)} {edges + count}\n".encode(
+            f"WFROWS1 {shape[0]} {shape[1]} {shape[2]} {anchors} {edges + count}\n".encode(
                 "ascii"
             )
         )
-        for i in anchored:
-            stream.write(f"{i} {float(anchor[i]):.17g}\n".encode("ascii"))
-        for line in edge_rows(
-            shape,
-            target.reshape(n, 3).astype(float),
-            weights.ravel().astype(float),
-            spacing,
-        ):
-            stream.write((line + "\n").encode("ascii"))
+        for i, value in _anchors(fixed, shape, spill):
+            stream.write(f"{i} {value:.17g}\n".encode("ascii"))
+        observed = _observations(stream, loader, shape, spacing, spill)
         if stream.tell() + extra.tell() > byte_cap:
             raise ValueError("prepared input byte limit exceeded")
         extra.seek(0)
@@ -314,7 +357,8 @@ class PreparedRun:
         shape, loader, fixed, rows = inputs
         spacing = tuple(map(float, config["grid"]["spacing_xyz"]))
         identity_file = root / "native-source.json"
-        with tempfile.NamedTemporaryFile() as stream:
+        with ExitStack() as resources:
+            stream = resources.enter_context(tempfile.NamedTemporaryFile())
             observed = _write(stream, inputs, spacing, self.spill_rows)
             session = Session(
                 stream.name,
@@ -354,55 +398,67 @@ class PreparedRun:
                 report = session.extend_budget(iterations)
             else:
                 report = session.verify()
+            # Keep CURRENT stable across the independent residual and both
+            # immutable publications. Native writers require LOCK_EX on state.
+            import fcntl
+
+            fd = os.open(root / "state", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            resources.callback(os.close, fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise EngineError("native generation is being updated") from exc
             snap = session.snapshot()
             if asdict(snap) != asdict(report) | {
                 "generation_sha256": snap.generation_sha256
             }:
                 raise EngineError("native generation advanced during verification")
-        values = np.array(snap.field, dtype=np.float64).reshape(shape)
+            values = np.array(snap.field, dtype=np.float64).reshape(shape)
 
-        def read(lo, hi):
-            return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
+            def read(lo, hi):
+                return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
 
-        check = verify(
-            shape,
-            config["execution"]["chunk"],
-            spacing,
-            read,
-            loader,
-            fixed=fixed,
-            constraints=rows.restrict if rows else None,
-            rtol=config["solver"]["rtol"],
-        )
-        if not math.isfinite(check["residual_l2"]) or not math.isfinite(
-            check["rhs_l2"]
-        ):
-            raise EngineError("nonfinite independent residual")
-        _confirm_inputs(self.config, config)
-        if _implementation() != identity["implementation_sha256"]:
-            raise ValueError("implementation changed during solve")
-        result = asdict(snap)
-        result.pop("field")
-        result.update(
-            identity,
-            verification=check,
-            geometry={
-                **config["grid"],
-                **{
-                    k: config[k]
-                    for k in ("frame", "voxel_um", "sheet_step", "calibration")
+            check = verify(
+                shape,
+                config["execution"]["chunk"],
+                spacing,
+                read,
+                loader,
+                fixed=fixed,
+                constraints=rows.restrict if rows else None,
+                rtol=config["solver"]["rtol"],
+            )
+            if not math.isfinite(check["residual_l2"]) or not math.isfinite(
+                check["rhs_l2"]
+            ):
+                raise EngineError("nonfinite independent residual")
+            _confirm_inputs(self.config, config)
+            if _implementation() != identity["implementation_sha256"]:
+                raise ValueError("implementation changed during solve")
+            result = asdict(snap)
+            result.pop("field")
+            result.update(
+                identity,
+                verification=check,
+                geometry={
+                    **config["grid"],
+                    **{
+                        k: config[k]
+                        for k in ("frame", "voxel_um", "sheet_step", "calibration")
+                    },
                 },
-            },
-        )
-        if snap.converged and not check["global_converged"]:
-            raise EngineError("native convergence rejected by global residual")
-        if snap.converged:
-            # Downstream readers use only an immutable, verified generation.
-            prefix = root / snap.generation_sha256
-            read_only = action == "verify"
-            mask = _publish_array(prefix.with_suffix(".mask.npy"), observed, read_only)
-            field = _publish_array(prefix.with_suffix(".npy"), values, read_only)
-            if not read_only:
-                _sync(root)
-            result["field"] = {"kind": "npy", **field, "mask": mask}
-        return result
+            )
+            if snap.converged and not check["global_converged"]:
+                raise EngineError("native convergence rejected by global residual")
+            if snap.converged:
+                # Downstream readers use only an immutable, verified generation.
+                prefix = root / snap.generation_sha256
+                read_only = action == "verify"
+                mask = _publish_array(
+                    prefix.with_suffix(".mask.npy"), observed, read_only
+                )
+                field = _publish_array(prefix.with_suffix(".npy"), values, read_only)
+                if not read_only:
+                    _sync(root)
+                result["field"] = {"kind": "npy", **field, "mask": mask}
+            return result

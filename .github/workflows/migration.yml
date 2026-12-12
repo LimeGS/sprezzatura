@@ -68,3 +68,64 @@ jobs:
           ruff format --check .
           ruff check .
           python -m pytest -q --durations=30 -o pythonpath= .github/tests/test_ci_workflows.py tests/test_container_layout.py tests/test_install_script.py
+  native-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build and exercise the native CPU and standalone SDK on Apple Silicon
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          python -m pip install setuptools==84.2.1 wheel==0.48.0 build==1.6.1
+          cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          cmake --build "$RUNNER_TEMP/cpu" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error
+          export PATH="$RUNNER_TEMP/cpu:$PATH"
+          make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
+  installed-science:
+    runs-on: ubuntu-24.04
+    env:
+      WINDING_FLATBOI_OFFLINE: '1'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12.12'
+      - name: Install the locked CPU runtime and current wheels
+        run: |
+          python -m pip install uv==0.9.17 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
+          make test-packages PYTHON=python OUT="$RUNNER_TEMP/products"
+          python -m build --wheel --no-isolation -o "$RUNNER_TEMP/sdk" python/sprezzatura
+          python -m venv "$RUNNER_TEMP/science"
+          py="$RUNNER_TEMP/science/bin/python"
+          export CMAKE_ARGS=-DVC_READER_ENABLE_CUDA=OFF CMAKE_BUILD_PARALLEL_LEVEL=2
+          uv pip sync --python "$py" --require-hashes --torch-backend cpu \
+            --build-constraints components/cli/docker/build-constraints.txt components/cli/docker/cli-cpu.txt
+          uv pip install --python "$py" --offline --no-index --no-deps \
+            "$RUNNER_TEMP/products/core/"*.whl "$RUNNER_TEMP/products/cli/"*.whl "$RUNNER_TEMP/sdk/"*.whl
+          uv pip install --python "$py" pytest==8.4.2
+          uv pip check --python "$py"
+          echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
+          echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Compare CT masks and values with the installed scientific CLI
+        run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
+      - name: Check portable restarts and interrupted publications
+        run: make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
+      - name: Transfer a CPU run between fresh directories through surfaces
+        working-directory: components/cli
+        run: >-
+          "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
+          tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli

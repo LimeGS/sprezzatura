@@ -15,3 +15,7 @@ For ordered multiplicative Schwarz, supply `block_size=N` to `Session` or
 `inspect`, or pass `--block-size N` before the command. Each iteration counts
 one full sweep. The native runtime commits a generation after each sweep.
 Use the original width on verify and resume. Omitting the option selects PCG.
+
+For durable policy decisions across complete Schwarz sweeps, start a
+fresh workspace with `Session.run_policy`. Keep the adjacent journal and
+native checkpoint together. See docs/recovery.md in the repository.

@@ -24,6 +24,7 @@ CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
 ACTIONS = (
     "test-cpu",
+    "test-ct",
     "test-cuda",
     "test-multigpu",
     "test-resume",
@@ -133,7 +134,8 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("native",),
             inputs=("CORE",) if verify else (),
         )
-    if cpu or resume or cuda:
+    ct = cpu or action == "test-ct"
+    if ct or resume or cuda:
         add(
             "installed-identity",
             science,
@@ -141,6 +143,50 @@ def plan(action: str, out: Path) -> list[Check]:
             "tools/installed_identity.py",
             "--root",
             ROOT,
+        )
+    if ct:
+        build_dir = out / "ct"
+        library = build_dir / (
+            "libwf_ct.dylib" if sys.platform == "darwin" else "libwf_ct.so"
+        )
+        add(
+            "ct-configure",
+            "cmake",
+            "-S",
+            ".",
+            "-B",
+            build_dir,
+            "-DWF_CT=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_TESTING=ON",
+        )
+        add(
+            "ct-build",
+            "cmake",
+            "--build",
+            build_dir,
+            "--target",
+            "ct_test",
+            requires=("ct-configure",),
+        )
+        add(
+            "ct-native",
+            "ctest",
+            "--test-dir",
+            build_dir,
+            "--output-on-failure",
+            "--no-tests=error",
+            "-R",
+            "^surface-grid$",
+            requires=("ct-build",),
+        )
+        add(
+            "ct-reference",
+            science,
+            "-I",
+            "tests/native_ct.py",
+            library,
+            requires=("ct-native", "installed-identity"),
         )
     if cpu or resume:
         add(

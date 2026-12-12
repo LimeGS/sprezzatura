@@ -406,6 +406,174 @@ class SDK(unittest.TestCase):
         whole = sp.Session(source, self.root / "whole", backend="cpu", block_size=1)
         self.assertEqual(resumed, whole.solve(snap.iterations + 1))
 
+    def test_managed_policy_never_adopts_a_foreign_directory(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        other = session._journal
+        other.mkdir()
+        (other / "CURRENT").write_text("foreign")
+        with self.assertRaisesRegex(sp.EngineError, "journal"):
+            session.run_policy(0, policy_sha256="b" * 64, decide=lambda event: False)
+        self.assertEqual(list(other.iterdir()), [other / "CURRENT"])
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(session.solve(0).iterations, 0)
+
+    def test_managed_sweeps_include_initial_and_terminal(self):
+        session = sp.Session(
+            self.problem, self.workspace, backend="cpu", block_size=4, coarse_factor=2
+        )
+        dig = hashlib.sha256(b"observe-v1").hexdigest()
+        seen = []
+
+        def decide(event):
+            self.assertEqual(event.policy_sha256, dig)
+            self.assertEqual(
+                event.snapshot.generation_sha256,
+                (self.workspace / "CURRENT").read_text(),
+            )
+            seen.append(event.snapshot)
+            return False
+
+        def run(n):
+            return session.run_policy(n, policy_sha256=dig, decide=decide)
+
+        self.assertEqual(run(0).reason, "budget")
+        self.assertEqual(run(2).reason, "budget")
+        self.assertEqual(run(2).snapshot, seen[-1])
+        with self.assertRaisesRegex(ValueError, "reduce"):
+            run(1)
+        result = run(128)
+        self.assertEqual(result.reason, "converged")
+        self.assertEqual(run(128), result)
+        self.assertEqual(
+            [s.iterations for s in seen], list(range(result.snapshot.iterations + 1))
+        )
+        self.assertEqual(seen[-1], result.snapshot)
+        whole = sp.Session(
+            self.problem,
+            self.root / "direct",
+            backend="cpu",
+            block_size=4,
+            coarse_factor=2,
+        )
+        whole.solve(128)
+        self.assertEqual(result.snapshot, whole.snapshot())
+
+    def test_managed_crash_and_replay(self):
+        # End the interpreter after the native generation is durable but
+        # before Python can persist the next decision.
+        script = """
+import os, sys
+import sprezzatura as sp
+run=sp.Session(sys.argv[1],sys.argv[2],backend="cpu",block_size=4)
+def interrupted(event):
+    if event.snapshot.iterations==1:
+        os._exit(71)
+    return False
+run.run_policy(4,policy_sha256="1"*64,decide=interrupted)
+"""
+        child = subprocess.run(
+            [sys.executable, "-I", "-c", script, self.problem, self.workspace],
+            check=False,
+        )
+        self.assertEqual(child.returncode, 71)
+        session = sp.Session(
+            self.problem,
+            self.workspace,
+            backend="cpu",
+            block_size=4,
+            workers=2,
+            spill_rows=True,
+        )
+        self.assertEqual(session.snapshot().iterations, 1)
+        seen = []
+
+        def decide(event):
+            seen.append(event.snapshot.iterations)
+            return event.snapshot.iterations == 3
+
+        def run(n, **kw):
+            return session.run_policy(n, policy_sha256="1" * 64, decide=decide, **kw)
+
+        self.assertEqual(run(4, cancelled=lambda: True).reason, "cancelled")
+        self.assertEqual(seen, [1])
+        result = run(4)
+        self.assertFalse(result.snapshot.converged)
+        self.assertEqual(result.reason, "policy_stop")
+        self.assertEqual(run(6), result)
+        self.assertEqual(seen, [1, 2, 3])
+        with self.assertRaisesRegex(sp.EngineError, "managed session"):
+            session.resume(1)
+
+    def test_pending_intent_before_native_commit(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        seen = []
+
+        def decide(event):
+            seen.append(event.snapshot.iterations)
+            return False
+
+        def run():
+            return session.run_policy(1, policy_sha256="a" * 64, decide=decide)
+
+        original = session._execute
+
+        def interrupt(action, *args):
+            if action == "resume-to":
+                raise InterruptedError
+            return original(action, *args)
+
+        with (
+            patch.object(session, "_execute", side_effect=interrupt),
+            self.assertRaises(InterruptedError),
+        ):
+            run()
+        self.assertEqual(seen, [0])
+        self.assertEqual(session.snapshot().iterations, 0)
+        self.assertEqual(run().snapshot.iterations, 1)
+        self.assertEqual(seen, [0, 1])
+
+    def test_policy_rejects_competing_consumer_and_rewind(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+
+        def run(policy="b" * 64):
+            return session.run_policy(1, policy_sha256=policy, decide=decide)
+
+        def decide(event):
+            with self.assertRaisesRegex(sp.EngineError, "consumer"):
+                run()
+            return False
+
+        initial = session.run_policy(0, policy_sha256="b" * 64, decide=decide)
+        run()
+        with self.assertRaisesRegex(sp.EngineError, "identity"):
+            run("c" * 64)
+        (self.workspace / "CURRENT").write_text(initial.snapshot.generation_sha256)
+        with self.assertRaisesRegex(sp.EngineError, "disagrees"):
+            run()
+
+    def test_policy_rejects_damaged_decision_and_invalid_requests(self):
+        import sqlite3
+        from contextlib import closing
+
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+
+        def run():
+            return session.run_policy(1, policy_sha256="3" * 64, decide=lambda e: False)
+
+        with self.assertRaisesRegex(TypeError, "Schwarz"):
+            self.session.run_policy(1, policy_sha256="3" * 64, decide=lambda e: False)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            session.run_policy(1, policy_sha256="x", decide=lambda e: False)
+        self.assertFalse(self.workspace.exists())
+        with self.assertRaisesRegex(TypeError, "bool"):
+            session.run_policy(1, policy_sha256="3" * 64, decide=lambda e: 1)
+        self.assertEqual(run().snapshot.iterations, 1)
+        with closing(sqlite3.connect(session._journal / "history.sqlite")) as db, db:
+            db.execute("UPDATE history SET state='{}' WHERE id=2")
+        with self.assertRaisesRegex(sp.EngineError, "journal"):
+            run()
+        self.assertEqual(session.snapshot().iterations, 1)
+
     def test_execution_options(self):
         for kwargs in (
             {"workers": True},

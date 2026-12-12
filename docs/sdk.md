@@ -117,3 +117,23 @@ reuse a saved Python request, resource override or supervisor setting.
 The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
+
+### Prepared storage and concurrent reads
+
+With `spill_rows=True` the converter visits at most 8,192 contiguous core
+nodes per batch. It reads a positive halo of one sample to preserve the
+three forward edges. The loader validates each source crop, including
+unobserved gradients. Fixed values are read in the same order without
+a halo. Conversion preserves the exact WFROWS1 bytes across batch sizes.
+The output mask and decoded snapshot remain resident. The NPZ constraint
+operator is still built in memory. Temporary storage must hold the row file.
+
+Verification keeps a shared native state lock from the snapshot through
+independent residual evaluation and publication. A competing native writer
+must wait until the caller releases its lock or retry after a lock error.
+Use the original SDK and native binary for older NPY workspaces. Their
+implementation hashes change when the adapter changes. A fresh run uses
+a separate output directory.
+
+See [managed sweep recovery](recovery.md) for a durable policy consumer on
+standalone Schwarz sessions.

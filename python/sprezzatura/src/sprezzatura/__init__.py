@@ -8,6 +8,7 @@ import math
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -168,6 +169,20 @@ class AMGSnapshot(Snapshot, AMGPlan):
 @dataclass(frozen=True)
 class SchwarzSnapshot(Snapshot, SchwarzPlan):
     """Verified field and generation identity under one shared lock."""
+
+
+@dataclass(frozen=True)
+class SweepCommitted:
+    """Durable Schwarz publication. Cursor zero denotes the initial field."""
+
+    snapshot: SchwarzSnapshot
+    policy_sha256: str
+
+
+@dataclass(frozen=True)
+class SweepResult:
+    snapshot: SchwarzSnapshot
+    reason: Literal["converged", "policy_stop", "budget", "cancelled"]
 
 
 def _unique(items: list[tuple[str, object]]) -> dict:
@@ -375,15 +390,53 @@ class Session:
             raise ValueError("iterations must be an integer from 0 to 1000000")
         return str(value)
 
+    @property
+    def _journal(self) -> Path:
+        return self._workspace.with_name(f".{self._workspace.name}.sweeps")
+
+    def run_policy(
+        self,
+        target_iterations: int,
+        *,
+        policy_sha256: str,
+        decide: Callable[[SweepCommitted], bool],
+        cancelled: Callable[[], bool] | None = None,
+    ) -> SweepResult:
+        """Reconcile and advance a managed Schwarz run to an absolute budget.
+
+        Use a fresh workspace. A pure decision returning True stops the run
+        permanently. Cancellation pauses it. Reuse the same policy digest on
+        restart. See docs/recovery.md for the durability contract.
+        """
+        from .sweeps import run
+
+        self._budget(target_iterations)
+        if not isinstance(self.plan, SchwarzPlan):
+            raise TypeError("policy execution requires Schwarz")
+        if not isinstance(policy_sha256, str) or not re.fullmatch(
+            "[0-9a-f]{64}", policy_sha256
+        ):
+            raise ValueError("invalid policy SHA-256")
+        if not callable(decide) or (cancelled is not None and not callable(cancelled)):
+            raise TypeError("invalid policy callbacks")
+        return run(self, target_iterations, policy_sha256, decide, cancelled)
+
+    def _update(self, action: str, iterations: int) -> VerificationReport:
+        if (self._journal / "history.sqlite").exists() or (
+            self._journal / "managed"
+        ).exists():
+            raise EngineError("managed session requires run_policy")
+        return self._execute(action, self._budget(iterations))
+
     def solve(self, iterations: int) -> VerificationReport:
-        return self._execute("solve", self._budget(iterations))
+        return self._update("solve", iterations)
 
     def resume(self, additional_iterations: int) -> VerificationReport:
-        return self._execute("resume", self._budget(additional_iterations))
+        return self._update("resume", additional_iterations)
 
     def extend_budget(self, target_iterations: int) -> VerificationReport:
         """Advance to an absolute cursor under one exclusive lock."""
-        return self._execute("resume-to", self._budget(target_iterations))
+        return self._update("resume-to", target_iterations)
 
     def snapshot(self) -> Snapshot:
         result = self._execute("snapshot")

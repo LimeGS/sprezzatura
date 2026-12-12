@@ -1,0 +1,404 @@
+"""Resample an existing winding-field surface grid on a local CT array."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import tempfile
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+import numpy as np
+
+_DTYPES = tuple(map(np.dtype, ("u1", "u2", "f4", "f8")))
+_MAX_PIXELS = 4_000_000
+
+
+def _vector(values):
+    v = np.require(values, dtype=np.float64, requirements=("C", "A"))
+    if v.shape != (3,) or not np.isfinite(v).all():
+        raise ValueError("expected three finite XYZ values")
+    return v
+
+
+def _sha(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sample_ct_stack(
+    ct, metadata, points_xyz, normals_xyz, depth_offsets, *, frame, voxel_um, library
+):
+    """Call the CPU sampler with the surface_export.sample_ct_stack conventions."""
+    ct = np.asarray(ct)
+    if (
+        ct.ndim != 3
+        or min(ct.shape) < 2
+        or ct.dtype not in _DTYPES
+        or not ct.flags.c_contiguous
+        or not ct.flags.aligned
+    ):
+        raise ValueError(
+            "expected aligned C-order ZYX CT in uint8, uint16, float32 or float64"
+        )
+    origin, spacing, points, normals, offsets, um = _request(
+        ct.shape, metadata, points_xyz, normals_xyz, depth_offsets, frame, voxel_um
+    )
+    support = metadata.get("support")
+    if support is not None:
+        support = np.asarray(support)
+        if (
+            support.shape != ct.shape
+            or support.dtype != bool
+            or not support.flags.c_contiguous
+        ):
+            raise ValueError("expected C-order boolean CT support matching CT shape")
+    shape = np.asarray(ct.shape, dtype=np.uintp)
+    lib = Path(library).resolve(strict=True)
+    sha = _sha(lib)
+    call = ctypes.CDLL(str(lib)).wf_ct_stack_v1
+    ptr, size = ctypes.c_void_p, ctypes.c_size_t
+    call.argtypes = [
+        ptr,
+        ctypes.c_int,
+        ptr,
+        ptr,
+        ptr,
+        ptr,
+        ptr,
+        ptr,
+        size,
+        ptr,
+        size,
+        ptr,
+        ptr,
+    ]
+    call.restype = ctypes.c_int
+    stack = np.empty((offsets.size, *points.shape[:2]), np.float32)
+    mask = np.empty(stack.shape, bool)
+    rc = call(
+        ct.ctypes.data,
+        _DTYPES.index(ct.dtype),
+        shape.ctypes.data,
+        None if support is None else support.ctypes.data,
+        origin.ctypes.data,
+        spacing.ctypes.data,
+        points.ctypes.data,
+        normals.ctypes.data,
+        points.size // 3,
+        offsets.ctypes.data,
+        offsets.size,
+        stack.ctypes.data,
+        mask.ctypes.data,
+    )
+    if rc or sha != _sha(lib):
+        raise ValueError("invalid native CT request or changed sampler")
+    return _result(stack, mask, sha, frame, um, origin, spacing, offsets)
+
+
+def _request(shape, metadata, points_xyz, normals_xyz, depth_offsets, frame, voxel_um):
+    if "shape_zyx" in metadata and tuple(metadata["shape_zyx"]) != tuple(shape):
+        raise ValueError("CT shape mismatch")
+    if not isinstance(frame, str) or not frame or frame != metadata.get("frame"):
+        raise ValueError("frame mismatch")
+    um = float(metadata["voxel_um"])
+    if (
+        not np.isfinite(um)
+        or um <= 0
+        or not np.isclose(um, voxel_um, rtol=1e-12, atol=0)
+    ):
+        raise ValueError("voxel_um mismatch")
+    origin, spacing = _vector(metadata["origin_xyz"]), _vector(metadata["spacing_xyz"])
+    points, normals = np.asarray(points_xyz), np.asarray(normals_xyz)
+    offsets = np.require(depth_offsets, dtype=np.float64, requirements=("C", "A"))
+    if (
+        points.ndim != 3
+        or points.shape[-1] != 3
+        or normals.shape != points.shape
+        or offsets.ndim != 1
+        or not offsets.size
+        or not points.size
+        or points.size // 3 > _MAX_PIXELS
+        or offsets.size * (points.size // 3) > 64_000_000
+        or not np.isfinite(offsets * um).all()
+    ):
+        raise ValueError("expected bounded H,W,3 maps and finite depth offsets")
+    points, normals = [
+        np.require(a, dtype=np.float64, requirements=("C", "A"))
+        for a in (points, normals)
+    ]
+    if np.any(spacing <= 0):
+        raise ValueError("expected positive spacing")
+    return origin, spacing, points, normals, offsets, um
+
+
+def _result(stack, mask, sha, frame, um, origin, spacing, offsets):
+    return (
+        stack,
+        mask,
+        {
+            "status": "SAMPLED" if mask.any() else "NO_COVERAGE",
+            "sampler_sha256": sha,
+            "frame": frame,
+            "voxel_um": um,
+            "ct_origin_xyz": origin.tolist(),
+            "ct_spacing_xyz": spacing.tolist(),
+            "depth_offsets_world": offsets.tolist(),
+            "depth_offsets_um": (offsets * um).tolist(),
+            "shape_lhw": list(stack.shape),
+            "valid_samples_per_layer": mask.sum(axis=(1, 2)).tolist(),
+            "interpolation": "trilinear",
+            "out_of_bounds": "NaN",
+            "hole_filling": False,
+            "normal_direction": "exported triangle winding; writing face unknown",
+            "ink": "NOT_MEASURED",
+        },
+    )
+
+
+def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
+    """Convert to global fractional indices once, then gather only touched boxes."""
+    shape = np.array(volume.shape[::-1], dtype=np.int64)
+    if np.any(shape < 2) or np.any(shape > 2**52):
+        raise ValueError("invalid CT extent")
+    stack = np.full((len(offsets), *points.shape[:2]), np.nan, dtype=np.float32)
+    valid = np.zeros(stack.shape, dtype=bool)
+    xyz = points.reshape(-1, 3)
+    vectors = normals.reshape(-1, 3)
+    unit = {
+        "frame": "index",
+        "voxel_um": 1.0,
+        "origin_xyz": [0, 0, 0],
+        "spacing_xyz": [1, 1, 1],
+    }
+    for start in range(0, len(xyz), 65536):
+        p = xyz[start : start + 65536]
+        n = vectors[start : start + 65536]
+        covered = np.isfinite(p).all(axis=1)
+        if not np.allclose(np.linalg.norm(n[covered], axis=1), 1, rtol=0, atol=1e-7):
+            raise ValueError("invalid covered normals")
+        for layer, offset in enumerate(offsets):
+            coords = (p + offset * n - origin) / spacing
+            select = np.flatnonzero(
+                covered & ((coords >= 0) & (coords <= shape - 1)).all(axis=1)
+            )
+            if not len(select):
+                continue
+            # Bound the crop independent of the source chunk layout. Exact
+            # upper boundary samples need a second node on the negative side.
+            cell = np.minimum(coords[select].astype(np.int64), shape - 2)
+            keys = cell // 32
+            order = np.lexsort(keys.T)
+            cuts = np.flatnonzero(np.any(np.diff(keys[order], axis=0), axis=1)) + 1
+            for group in np.split(order, cuts):
+                lo = cell[group].min(axis=0)
+                hi = np.minimum(
+                    shape,
+                    np.ceil(coords[select[group]].max(axis=0)).astype(np.int64) + 1,
+                )
+                hi = np.maximum(hi, lo + 2)
+                crop = volume.read(lo[::-1].tolist(), hi[::-1].tolist())
+                if tuple(crop.shape) != tuple((hi - lo)[::-1]):
+                    raise ValueError("CT reader returned wrong crop")
+                indices = select[group]
+                data, mask, part = sample_ct_stack(
+                    np.ascontiguousarray(crop, dtype=volume.dtype.newbyteorder("=")),
+                    unit,
+                    (coords[indices] - lo)[None, ...],
+                    n[indices][None, ...],
+                    [0],
+                    frame="index",
+                    voxel_um=1,
+                    library=lib,
+                )
+                if part["sampler_sha256"] != sha:
+                    raise ValueError("CT sampler changed between crops")
+                stack[layer].ravel()[start + indices] = data.ravel()
+                valid[layer].ravel()[start + indices] = mask.ravel()
+    return stack, valid
+
+
+def sample_zarr(
+    source,
+    metadata,
+    points,
+    normals,
+    offsets,
+    *,
+    frame,
+    voxel_um,
+    library,
+    cache,
+    level=0,
+    offline=False,
+):
+    """Consume encoded source pins from the installed, bounded CLI Zarr v2 reader."""
+    from winding_field.io import Volume
+
+    url = urlsplit(str(source))
+    if url.scheme and (
+        url.scheme not in ("http", "https", "s3")
+        or not url.hostname
+        or url.username is not None
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError("expected a public CT source without credentials or query")
+    if "support" in metadata:
+        raise ValueError("external support requires the NPY path")
+    sha = _sha(library)
+    with (
+        tempfile.TemporaryDirectory() as temp,
+        closing(
+            Volume(
+                str(source),
+                level=level,
+                cache=cache,
+                offline=offline,
+                voxel_um=voxel_um,
+                decoded_cache_bytes=64 << 20,
+            )
+        ) as volume,
+    ):
+        origin, spacing, points, normals, offsets, um = _request(
+            volume.shape, metadata, points, normals, offsets, frame, voxel_um
+        )
+        if volume.dtype.newbyteorder("=") not in _DTYPES:
+            raise ValueError("unsupported CT dtype")
+        if not np.allclose(
+            origin * um, volume.origin_xyz, rtol=1e-12, atol=0
+        ) or not np.allclose(spacing * um, volume.spacing_xyz, rtol=1e-12, atol=0):
+            raise ValueError("CT physical geometry mismatch")
+        volume.bind_ledger(Path(temp) / "pins.sqlite")
+        with (
+            volume.capture_pins() as pins,
+            volume.verified_chunks(pins=pins),
+            volume.chunk_batch(),
+        ):
+            stack, mask = _sample_blocks(
+                volume, points, normals, offsets, origin, spacing, library, sha
+            )
+        if volume.remote:
+            volume.validate_metadata()
+        if mask.any() and not pins:
+            raise ValueError("CT samples have no source pins")
+        _, _, receipt = _result(stack, mask, sha, frame, um, origin, spacing, offsets)
+        receipt["zarr"] = {**volume.identity, "chunks_sha256": pins}
+        return stack, mask, receipt
+
+
+def _read_grid(path):
+    # Bound each member before allocating. Surface exports use NPY 1.0.
+    arrays = []
+    with ZipFile(path) as archive:
+        if len(set(archive.namelist())) != len(archive.namelist()):
+            raise ValueError("duplicate grid members")
+        for key in ("points_xyz", "normals_xyz", "valid"):
+            with archive.open(key + ".npy") as f:
+                if np.lib.format.read_magic(f) != (1, 0):
+                    raise ValueError("expected NPY 1.0 grid members")
+                shape, fortran, dtype = np.lib.format.read_array_header_1_0(f)
+                tail, expected = (
+                    ((), np.bool_) if key == "valid" else ((3,), np.float64)
+                )
+                if (
+                    fortran
+                    or shape[2:] != tail
+                    or len(shape) < 2
+                    or min(shape) < 1
+                    or shape[0] * shape[1] > _MAX_PIXELS
+                    or dtype != expected
+                ):
+                    raise ValueError("invalid surface grid member")
+                data = np.empty(shape, dtype)
+                if f.readinto(data) != data.nbytes or f.read(1):
+                    raise ValueError("grid payload size mismatch")
+                arrays.append(data)
+    xyz, normals, valid = arrays
+    if not np.array_equal(np.isfinite(xyz).all(-1), valid):
+        raise ValueError("grid validity differs from XYZ coverage")
+    return xyz, normals
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("library", "ct-metadata", "grid", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--ct", type=Path)
+    source.add_argument("--zarr")
+    parser.add_argument("--level", type=int)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--ct-support", type=Path)
+    parser.add_argument("--frame", required=True)
+    parser.add_argument("--voxel-um", type=float, required=True)
+    parser.add_argument("--depth-offsets", nargs="+", type=float, required=True)
+    args = parser.parse_args(argv)
+    if args.zarr is not None:
+        if not args.zarr or args.cache is None or args.ct_support is not None:
+            parser.error("--zarr requires --cache and cannot take --ct-support")
+    elif args.level is not None or args.cache is not None or args.offline:
+        parser.error("--level, --cache and --offline require --zarr")
+    sources = [args.grid, args.ct_metadata]
+    if args.ct:
+        sources.append(args.ct)
+    if args.ct_support:
+        sources.append(args.ct_support)
+    hashes = {str(path): _sha(path) for path in sources}
+    metadata = json.loads(args.ct_metadata.read_text())
+    if args.ct_support:
+        metadata["support"] = np.load(
+            args.ct_support, mmap_mode="r", allow_pickle=False
+        )
+    if args.zarr is not None:
+        sample = sample_zarr
+        volume = args.zarr
+        options = {
+            "cache": args.cache,
+            "offline": args.offline,
+            "level": args.level or 0,
+        }
+    else:
+        sample = sample_ct_stack
+        volume = np.load(args.ct, mmap_mode="r", allow_pickle=False)
+        options = {}
+    values, valid, receipt = sample(
+        volume,
+        metadata,
+        *_read_grid(args.grid),
+        args.depth_offsets,
+        frame=args.frame,
+        voxel_um=args.voxel_um,
+        library=args.library,
+        **options,
+    )
+    if not valid.any():
+        raise ValueError("CT stack has no covered samples")
+    if any(_sha(path) != hashes[str(path)] for path in sources):
+        raise ValueError("sampling inputs changed")
+    args.output.mkdir(exist_ok=False)
+    target = args.output / "ct_stack.npz"
+    np.savez(
+        target,
+        values=values,
+        valid=valid,
+        depth_offsets=args.depth_offsets,
+        depth_offsets_um=receipt["depth_offsets_um"],
+    )
+    receipt.update(
+        inputs_sha256=hashes,
+        source_sha256=_sha(__file__),
+        stack_sha256=_sha(target),
+        backend="wf_ct_stack_v1",
+        physical_acceptance=False,
+    )
+    (args.output / "receipt.json").write_text(
+        json.dumps(receipt, indent=2, allow_nan=False) + "\n"
+    )
+
+
+if __name__ == "__main__":
+    main()

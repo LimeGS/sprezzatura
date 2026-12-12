@@ -137,17 +137,23 @@ class FieldProblem:
         return target
 
 
-def edge_rows(shape, gradients, weights, spacing):
-    """Rows in XYZ order from flattened, already validated binary64 samples."""
+def edge_rows(
+    shape, gradients, weights, spacing, *, first=0, count=None, storage_shape=None
+):
+    """Emit forward edges in global ZYX order from a contiguous run and its positive halo."""
     nz, ny, nx = shape
-    for i, gradient in enumerate(gradients):
-        for axis, (stride, length) in enumerate(((1, nx), (nx, ny), (nx * ny, nz))):
+    _, sy, sx = storage_shape or shape
+    strides = ((1, nx, 1), (nx, ny, sx), (nx * ny, nz, sx * sy))
+    for local in range(len(gradients) if count is None else count):
+        i = first + local
+        gradient = gradients[local]
+        for axis, (stride, length, offset) in enumerate(strides):
             if i // stride % length == length - 1:
                 continue
-            j = i + stride
-            weight = _mean(weights[i], weights[j])
-            mean = _mean(gradient[axis], gradients[j][axis])
+            other = local + offset
+            weight = _mean(weights[local], weights[other])
+            mean = _mean(gradient[axis], gradients[other][axis])
             target = _scalar(mean * spacing[axis])
             if mean != 0 and target == 0:
                 raise ValueError("unrepresentable observation")
-            yield f"{weight:.17g} {target:.17g} 2 {i} -1 {j} 1"
+            yield f"{weight:.17g} {target:.17g} 2 {i} -1 {i + stride} 1"

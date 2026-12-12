@@ -36,6 +36,7 @@ class Qualification(unittest.TestCase):
                 "native",
                 "precision",
                 "cli-reference",
+                "ct-reference",
                 "tiles",
                 "amg",
                 "sdk-cli",
@@ -64,6 +65,20 @@ class Qualification(unittest.TestCase):
         )
         self.assertNotIn("core-resume", local)
         self.assertNotIn("cli-resume", local)
+
+    def test_ct_sampler_requires_native_and_installed_science(self):
+        for action in ("test-ct", "test-cpu", "verify", "qualify"):
+            jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertIn("-DWF_CT=ON", jobs["ct-configure"].argv)
+            self.assertEqual(jobs["ct-build"].requires, ("ct-configure",))
+            self.assertEqual(jobs["ct-native"].requires, ("ct-build",))
+            self.assertIn("--no-tests=error", jobs["ct-native"].argv)
+            self.assertEqual(
+                set(jobs["ct-reference"].requires), {"ct-native", "installed-identity"}
+            )
+            self.assertTrue(
+                Path(jobs["ct-reference"].argv[-1]).is_relative_to(self.out / "ct")
+            )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (

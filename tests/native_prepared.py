@@ -81,6 +81,61 @@ class NativePrepared(unittest.TestCase):
         }
         self.path.write_text(json.dumps(self.cfg))
 
+    def test_verification_holds_generation_until_publication(self):
+        import fcntl
+
+        from winding_field import global_residual
+
+        run = sp.PreparedRun(self.path, self.run)
+        original = global_residual.verify
+
+        def probe(*args, **kwargs):
+            fd = os.open(self.run / "state", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            return original(*args, **kwargs)
+
+        with patch.object(global_residual, "verify", probe):
+            run.execute("build", 0)
+            ready = run.execute("resume", 100)
+            self.assertEqual(ready, run.execute("verify"))
+
+    def test_streamed_crops_preserve_bytes_across_all_three_axes(self):
+        from sprezzatura import prepared
+        from winding_field.field_workflow import load_run_config
+
+        rng = np.random.default_rng(723)
+        for key, shape in (("weights", self.shape), ("target", (*self.shape, 3))):
+            path = self.root / (key + ".npy")
+            np.save(path, np.asfortranarray(rng.uniform(0.125, 2, shape).astype(">f8")))
+            self.cfg["observations"][key] = artifact(path)
+        self.path.write_text(json.dumps(self.cfg))
+        cfg = load_run_config(self.path)
+        shape, loader, fixed, stencils = prepared._load(cfg, False)
+        spacing = cfg["grid"]["spacing_xyz"]
+        reference = io.BytesIO()
+        prepared._write(reference, (shape, loader, fixed, stencils), spacing, False)
+        for budget in (1, 4, 13, 40):
+            with (
+                self.subTest(budget=budget),
+                patch.object(prepared, "_CROP_NODES", budget),
+            ):
+
+                def bounded(lo, hi, budget=budget):
+                    self.assertLessEqual(np.prod(np.subtract(hi, lo)), 8 * budget)
+                    self.assertNotEqual(tuple(np.subtract(hi, lo)), shape)
+                    return loader(lo, hi)
+
+                stream = io.BytesIO()
+                mask = prepared._write(
+                    stream, (shape, bounded, fixed, stencils), spacing, True
+                )
+                self.assertEqual(reference.getvalue(), stream.getvalue())
+                np.testing.assert_array_equal(self.mask, mask)
+
     def test_cross_frontend(self):
         command = [
             sys.executable,

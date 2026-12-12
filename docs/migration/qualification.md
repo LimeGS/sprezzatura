@@ -143,3 +143,18 @@ The optional historical comparison retains its own verdict in
 product check only if the historical comparison is the sole outstanding
 item and the candidate comparison passed. The receipt retains that exit
 code and the separate verdicts. No skipped pytest test is exempted.
+
+## Native CT and installed CPU checks
+
+Run `make test-ct SCIENCE_PYTHON=/path/to/science/bin/python OUT=/new/output`
+to configure the C++20 CT target, exercise its ABI and compare the shared
+library against the installed scientific sampler. Use the same three wheels
+as the other installed jobs. The comparison requires successful package
+identity and CTest checks. CPU verification and release qualification also
+run this chain. See [local grid sampling](../native-ct.md).
+
+The migration workflow includes a macOS ARM64 native and SDK check and a
+Linux CPU installation using the CLI's hashed lock. The latter exercises CT,
+restart and a separate cross-host transfer test through surface generation.
+A workflow definition does not establish that a remote job ran. Repository
+administrators must configure required checks on the destination branch.

@@ -174,3 +174,12 @@ Pass a FieldProblem or prepared bytes. Optional amg=True selects AMG.
 Use block_size with optional workers and coarse_factor for ordered Schwarz.
 Each solve starts over. See the [ABI decision](migration/decisions/0009-solver-binding.md)
 and [notebook](../notebooks/prepared_cpu.ipynb).
+
+## Optional operators and profiles
+
+The shared library also exposes [physical grids and interpolation](grid.md)
+and [sparse consensus](consensus.md). They can be used independently of a
+solver session. The [CT API](native-ct.md) uses a separate sampler library
+built with `-DWF_CT=ON`. See [storage limits](prepared-spill.md) for the
+prepared workflow and [profile diagnostics](diagnostics.md) for package
+discovery in the current interpreter.

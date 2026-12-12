@@ -182,3 +182,13 @@ The saved-run export case checks the precise missing-CuPy error and absence
 of a published sheet on the CPU-only runtime. CUDA campaigns set
 WINDING_REQUIRE_CUDA=1 and require both publication and resume. A CPU pass
 does not certify successful GPU rendering.
+
+## Incremental CI
+
+GitHub cancels superseded runs of the same workflow on the same pull
+request. Pushes to main and manually triggered proof runs use independent
+groups. The installed science job caches uv downloads and native builds
+for the locked CPU dependencies. Cache keys include architecture, Python
+and uv versions, the OS package fingerprint, workflow and both lock inputs.
+The job still synchronizes with hash checking and installs the current
+wheels into a fresh environment. A cache hit never replaces a job result.

@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
@@ -113,6 +117,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config libcurl4-openssl-dev libblosc-dev libzstd-dev liblz4-dev libsqlite3-dev nlohmann-json3-dev zlib1g-dev libtiff-dev libpng-dev libjpeg-dev
+      - name: Identify the native reader build environment
+        id: native-env
+        run: |
+          set -o pipefail
+          packages=$(dpkg-query -W cmake ninja-build pkg-config g++ libcurl4-openssl-dev libblosc-dev libzstd-dev liblz4-dev libsqlite3-dev nlohmann-json3-dev zlib1g-dev libtiff-dev libpng-dev libjpeg-dev | sha256sum)
+          echo "digest=${packages%% *}" >> "$GITHUB_OUTPUT"
+      # Cache only the hash-locked external inputs and their native builds.
+      # Always install candidate wheels from the current checkout in a new venv.
+      - name: Restore locked CPU build cache
+        id: cpu-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/locked-uv
+          key: science-ubuntu24-${{ runner.arch }}-cp31212-uv0917-cpu-${{ steps.native-env.outputs.digest }}-${{ hashFiles('components/cli/docker/cli-cpu.txt', 'components/cli/docker/build-constraints.txt', '.github/workflows/migration.yml') }}
       - name: Install the locked CPU runtime and current wheels
         run: |
           python -m pip install uv==0.9.17 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
@@ -121,7 +139,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/science"
           py="$RUNNER_TEMP/science/bin/python"
           export CMAKE_ARGS=-DVC_READER_ENABLE_CUDA=OFF CMAKE_BUILD_PARALLEL_LEVEL=2
-          uv pip sync --python "$py" --require-hashes --torch-backend cpu \
+          UV_CACHE_DIR="$RUNNER_TEMP/locked-uv" uv pip sync --python "$py" --require-hashes --torch-backend cpu \
             --build-constraints components/cli/docker/build-constraints.txt components/cli/docker/cli-cpu.txt
           uv pip install --python "$py" --offline --no-index --no-deps \
             "$RUNNER_TEMP/products/core/"*.whl "$RUNNER_TEMP/products/cli/"*.whl "$RUNNER_TEMP/sdk/"*.whl
@@ -129,6 +147,12 @@ jobs:
           uv pip check --python "$py"
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Save locked CPU build cache
+        if: steps.cpu-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/locked-uv
+          key: ${{ steps.cpu-cache.outputs.cache-primary-key }}
       - name: Compare native grid operators with installed Core
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release

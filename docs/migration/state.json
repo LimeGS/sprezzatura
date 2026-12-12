@@ -1,4 +1,12 @@
 {
+  "native_operator_work": {
+    "base": "93d17874fcf3ce43a7699f3c14714b3b1d3aa005",
+    "branch": "integration/native-operators",
+    "qualified": false,
+    "scope": "SDK profiles, grid and consensus bindings, prepared constraint storage, installed CT sampler and CI build cache.",
+    "local_execution": "NOT_RUN",
+    "next": "Review CI on the integrated revision and obtain operator comparisons, installed image checks and outstanding phase evidence."
+  },
   "integration_work": {
     "base": "79cfe6d5edfe34425789994609bba00b109deba7",
     "branch": "integration/qualification-recovery",

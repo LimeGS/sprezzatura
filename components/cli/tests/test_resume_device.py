@@ -106,6 +106,10 @@ def test_split_cpu_host_then_field_host_through_the_cli(tmp_path):
         "--prediction", "classical", "--field-chunk", "64", "--sweeps", "1",
         "--seed-stride", "4", "--chart-faces", "1024", "--device", "cpu",
     ]  # fmt: skip
+    # The field device is independent of native SLIM, which needs CUDA on Linux.
+    require_cuda = os.environ.get("WINDING_REQUIRE_CUDA") == "1"
+    if not require_cuda:
+        common.extend(["--flattening-method", "default"])
     done = invoke("run", *common, "--output", host_a / "run", "--until", "fibres", cwd=tmp_path)
     assert done.returncode == 0, done.stderr[-2000:]
     archive = tmp_path / "transfer.tar"
@@ -115,8 +119,11 @@ def test_split_cpu_host_then_field_host_through_the_cli(tmp_path):
     with tarfile.open(archive) as tar:
         tar.extractall(tmp_path, filter="tar")
     done = invoke("resume", host_a / "run", "--device", "cpu:0", "--offline", cwd=tmp_path)
-    assert done.returncode == 0, done.stderr[-2000:]
     state = json.loads((host_a / "run/RUN.json").read_bytes())
+    assert done.returncode == 0, (done.stderr[-2000:], done.stdout[-4000:])
+    assert state["config"]["surface_output"] == "native"
+    assert state["config"]["flattening_method"] == ("slim" if require_cuda else "default")
+    assert "surfaces" in state["stages"]
     assert state["status"] == "COMPLETE" and state["config"]["device"] == "cpu:0"
     # Once the field exists the device is fixed.
     done = invoke("resume", host_a / "run", "--device", "cpu", cwd=tmp_path)

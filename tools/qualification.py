@@ -347,6 +347,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-cli",
             science,
             CLI,
+            "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
             "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
             "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
             "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",

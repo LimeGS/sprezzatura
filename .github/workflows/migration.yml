@@ -133,3 +133,5 @@ jobs:
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
           tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli
+          tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
+          tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary

@@ -3,7 +3,7 @@
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
     "core": "aeefff15f74851626b94c84980da5e8a209749f8",
-    "cli": "3c16c52451906e4eb6eda2a7e12f86ecb0325da0",
+    "cli": "a423977a5da594072e7719db9f00c86f8df4c88b",
     "studio": "87d71e8e9f86ec6063929158c3bf1622fe434a73"
   },
   "adaptations": {
@@ -145,6 +145,7 @@
       "components/cli/tests/test_minimal_profiles.py",
       "components/cli/tests/test_native_slim.py",
       "components/cli/tests/test_native_source.py",
+      "components/cli/tests/test_resume_device.py",
       "components/cli/tests/test_slim_cuda.py",
       "components/cli/tests/test_surface_mesh_regressions.py",
       "components/cli/tests/test_surface_sources.py",

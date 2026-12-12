@@ -5,9 +5,33 @@ import unittest
 from pathlib import Path
 
 from tools import test_profiles as profiles
+from tools.bare_runtime import _libraries
 
 
 class Profiles(unittest.TestCase):
+    def test_cpu_loader_anonymous_mapping_and_named_dependencies(self):
+        paths = {
+            name: Path("/lib/x86_64-linux-gnu") / name
+            for name in ("libc.so.6", "libcrypto.so.3", "libstdc++.so.6")
+        }
+        listing = "".join(
+            f"\t{name} => {path} (0x2350)\n" for name, path in paths.items()
+        )
+        for mapping in ("(0x00007306086df000)", "linux-vdso.so.1 (0x2350)"):
+            self.assertEqual(_libraries(f"\t{mapping}\n{listing}"), paths)
+        for entry in (
+            "libcuda.so.1 => /lib/libcuda.so.1",
+            "libm.so.6 => not found",
+            "(unknown)",
+        ):
+            with (
+                self.subTest(entry=entry),
+                self.assertRaisesRegex(ValueError, "unexpected"),
+            ):
+                _libraries(listing + entry)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            _libraries("(0x2350)")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

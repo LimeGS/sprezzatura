@@ -49,11 +49,17 @@ with an uninterrupted installed SDK and a rational oracle. The Studio
 web job builds the locked frontend and checks browser requests against
 fixtures. Studio waits for mesh outputs before enabling submission and
 keeps the default native whole-sheet route. The installed job checks the
-generated client. A, A1 and the
-candidate record separate wall times and peak RSS with one shared
+generated client. A, A1 and the candidate record separate wall times and peak RSS with one shared
 dependency inventory. Review the new job receipts before assigning
 coverage. Input provenance, live services and physical data are still
 required for release.
+
+On [PR 13](https://github.com/LimeGS/sprezzatura/pull/13) the first
+[Linux pilot](https://github.com/LimeGS/sprezzatura/actions/runs/49002518867/job/150722367952)
+stopped at runtime assembly when the Ubuntu 26.04 loader printed an
+address without a filename. The parser now handles an address-only line,
+requires the core libraries and rejects unknown or unresolved dependencies.
+Require the corrected pilot to pass before accepting the container run.
 
 ## Source cut and phase decisions
 
@@ -101,7 +107,7 @@ rebuild its matching products. Use stopped data copies and the
 |---|---|
 | Core 2.1.1 | Git tree `877cb04c9886201f130d9de055c42b8e8991fe24` |
 | CLI 2.1.1 | Git tree `bf82600c8087736dad43a1ef8af0fc7aa3d1be1b` |
-| Studio 2.0.0 | Git tree `bcfecdf5208522c232db3782cf8a07b5a02f6b24` |
+| Studio 2.0.0 | Git tree `0dd4cf2d09f7c933dc99b135c9b9a914676a32ed` |
 | Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
 

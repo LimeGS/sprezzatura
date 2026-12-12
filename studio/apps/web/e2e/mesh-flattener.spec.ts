@@ -44,8 +44,8 @@ test.describe("Mesh flattener", () => {
           sheets: [],
           truncated: false,
           meshes: [
-            { path: "level-0000/mesh.obj", bytes: 10 },
-            { path: "level-0001/mesh.obj", bytes: 10 },
+            { path: "level-0000.obj", bytes: 10 },
+            { path: "level-0001.obj", bytes: 10 },
           ],
         },
       }),
@@ -103,7 +103,7 @@ test.describe("Mesh flattener", () => {
           exists: true,
           sheets: [],
           truncated: false,
-          meshes: [{ path: "level-0000/mesh.obj", bytes: 10 }],
+          meshes: [{ path: "level-0000.obj", bytes: 10 }],
         },
       });
     });

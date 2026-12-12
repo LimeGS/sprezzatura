@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,29 @@ LIBRARIES = {
     "libgcc_s.so.1",
     "libm.so.6",
     "libc.so.6",
+    # OpenSSL 3 builds can use the system compression codecs.
+    "libz.so.1",
+    "libzstd.so.1",
 }
+
+
+def _libraries(listing: str) -> dict[str, Path]:
+    result = {}
+    for line in listing.splitlines():
+        entry = line.strip().split(" (", 1)[0]
+        # Ubuntu 26.04's loader can also print an anonymous mapping.
+        # It has only an address and no file to stage.
+        if re.fullmatch(r"\(0x[0-9a-fA-F]+\)", entry):
+            continue
+        name, _, source = entry.partition(" => ")
+        if name in ("linux-vdso.so.1", str(LOADER)):
+            continue
+        if name not in LIBRARIES or not Path(source).is_absolute() or name in result:
+            raise ValueError(f"unexpected CPU runtime dependency: {entry}")
+        result[name] = Path(source)
+    if not {"libcrypto.so.3", "libc.so.6", "libstdc++.so.6"} <= result.keys():
+        raise ValueError("incomplete CPU runtime dependency list")
+    return result
 
 
 def _stage(binary: Path, context: Path) -> None:
@@ -33,13 +56,7 @@ def _stage(binary: Path, context: Path) -> None:
     libs = root / "lib/x86_64-linux-gnu"
     libs.mkdir(parents=True)
     shutil.copy(LOADER, root / "lib64" / LOADER.name)
-    for line in listing.splitlines():
-        entry = line.strip().split(" (", 1)[0]
-        name, _, source = entry.partition(" => ")
-        if name in ("linux-vdso.so.1", str(LOADER)):
-            continue
-        if name not in LIBRARIES or not Path(source).is_absolute():
-            raise ValueError(f"unexpected CPU runtime dependency: {entry}")
+    for name, source in _libraries(listing).items():
         shutil.copy(source, libs / name)
     shutil.copy(binary, root / "sprezzatura-native")
     (context / "Dockerfile").write_text(

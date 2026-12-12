@@ -10,6 +10,7 @@ paths the attempt needs, and keeps stdout/stderr in the run workspace.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -50,6 +51,21 @@ CONTAINER_ENV = (
     "LC_ALL",
 )
 DOCKER_TIMEOUT = 15
+
+
+NATIVE_EXEC = """
+import hashlib, json, os, pathlib, subprocess, sys
+root = pathlib.Path("/opt/runtime-provenance")
+check = root / "verify_native.py"
+if hashlib.sha256(check.read_bytes()).hexdigest() != sys.argv[1]:
+    raise SystemExit("Native verifier differs from the Studio lock")
+actual = subprocess.check_output([sys.executable, "-I", str(check), str(root)], timeout=180)
+if json.loads(actual) != json.loads(sys.argv[2]):
+    raise SystemExit("Installed native runtime differs from the Studio lock")
+if hashlib.sha256(pathlib.Path("surface-run.json").read_bytes()).hexdigest() != sys.argv[3]:
+    raise SystemExit("Prepared config changed before dispatch")
+os.execv(sys.executable, [sys.executable, "-I", "-m", "winding_field", *sys.argv[4:]])
+"""
 
 
 CUDA_SLIM_EXEC = """
@@ -240,6 +256,16 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         ):
             raise RuntimeImageRequired("Worker CLI image ID differs from the Studio runtime lock")
         image = expected_id
+    native = env.get("STUDIO_NATIVE_INPUTS")
+    if (
+        tail[:1] == ["prepared"]
+        and (
+            "--engine=native" in tail
+            or any(key == "--engine" and value == "native" for key, value in zip(tail, tail[1:], strict=False))
+        )
+        and not native
+    ):
+        raise RuntimeImageRequired("Native prepared launches require registered inputs and a locked SDK")
     attempt = env.get("STUDIO_ATTEMPT_ID")
     args = [
         "docker",
@@ -257,7 +283,7 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "--user",
         env.get("STUDIO_WORKER_CONTAINER_USER") or "1000:1000",
         "--network",
-        env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
+        "none" if native else env.get("STUDIO_WORKER_CONTAINER_NETWORK") or "host",
         "--security-opt",
         "no-new-privileges",
         "-e",
@@ -271,14 +297,56 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "-e",
         "XDG_CACHE_HOME=/tmp/.cache",
     ]
-    for path, mode in container_mounts(tail, env, cwd, output_path):
-        args += ["-v", f"{path}:{path}" + (":ro" if mode == "ro" else "")]
+    if native:
+        from studio_contracts.snapshot import load_contract
+
+        identity = load_contract().data.get("runtime_identity") or {}
+        if (
+            not expected_id
+            or identity.get("image_id") != expected_id
+            or not identity.get("native")
+            or identity["native"].get("status") != "PASS"
+            or tail[:2] not in (["prepared", "build"], ["prepared", "resume"])
+            or env.get("STUDIO_CUDA_SLIM_SHA256")
+            or not output_path
+            or Path(output_path).parent != cwd
+            or not re.fullmatch("cli-output(?:-[0-9]+)?", Path(output_path).name)
+            or not env.get("STUDIO_NATIVE_CONFIG_SHA256")
+            or tail.count("--engine") != 1
+            or tail[tail.index("--engine") + 1 :][:1] != ["native"]
+            or tail.count("--config") != 1
+            or tail[tail.index("--config") + 1 :][:1] != [str(cwd / "surface-run.json")]
+            or tail.count("--output") != 1
+            or tail[tail.index("--output") + 1 :][:1] != [output_path]
+            or not cwd.is_absolute()
+            or ":" in str(cwd)
+            or cwd.resolve() != cwd
+            or any(cwd.is_relative_to(parent) for parent in ("/opt", "/usr", "/etc", "/studio-prepared"))
+            or cwd == Path("/")
+        ):
+            raise RuntimeImageRequired("Expected the current locked native image and managed workspace")
+        inputs = json.loads(native)
+        required = {"target", "weights", "observed"}
+        if not isinstance(inputs, dict) or not required <= set(inputs) <= required | {"fixed", "constraints"}:
+            raise ValueError("Invalid native inputs")
+        # Only the parent is writable. An output bind creates an empty directory
+        # before the SDK can atomically claim a new workspace.
+        args += ["-v", f"{cwd}:{cwd}"]
+        for name, path in sorted(inputs.items()):
+            source = Path(path)
+            if ":" in path or source.resolve() != source or not source.is_file():
+                raise ValueError("Invalid native input path")
+            suffix = ".npz" if name == "constraints" else ".npy"
+            args += ["-v", f"{path}:/studio-prepared/{name}{suffix}:ro"]
+    else:
+        for path, mode in container_mounts(tail, env, cwd, output_path):
+            args += ["-v", f"{path}:{path}" + (":ro" if mode == "ro" else "")]
     args += ["-w", str(cwd)]
     if env.get("STUDIO_WORKER_CONTAINER_MEMORY"):
         args += ["--memory", env["STUDIO_WORKER_CONTAINER_MEMORY"]]
     if env.get("STUDIO_WORKER_CONTAINER_MEMORY_SWAP"):
         args += ["--memory-swap", env["STUDIO_WORKER_CONTAINER_MEMORY_SWAP"]]
-    if env.get("STUDIO_WORKER_CONTAINER_GPUS"):
+    if not native and env.get("STUDIO_WORKER_CONTAINER_GPUS"):
         args += ["--gpus", env["STUDIO_WORKER_CONTAINER_GPUS"]]
     for key in CONTAINER_ENV:
         if env.get(key):
@@ -286,7 +354,20 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
     # Recheck the image that executes the job. The science service can use a
     # different image or device from the worker. A stale CLI must stop before
     # opening any inputs or publishing a different solver's output.
-    if expected := env.get("STUDIO_CUDA_SLIM_SHA256"):
+    if native:
+        args += [
+            "--entrypoint",
+            "/opt/winding-field/bin/python",
+            image,
+            "-I",
+            "-c",
+            NATIVE_EXEC,
+            identity["native_verifier_sha256"],
+            json.dumps(identity["native"], sort_keys=True),
+            env["STUDIO_NATIVE_CONFIG_SHA256"],
+            *tail,
+        ]
+    elif expected := env.get("STUDIO_CUDA_SLIM_SHA256"):
         if not re.fullmatch(r"[a-f0-9]{64}", expected) or not env.get("STUDIO_WORKER_CONTAINER_GPUS"):
             raise RuntimeImageRequired("CUDA SLIM requires its source hash and a configured worker GPU")
         args += ["--entrypoint", "/opt/winding-field/bin/python", image, "-I", "-c", CUDA_SLIM_EXEC, expected, *tail]

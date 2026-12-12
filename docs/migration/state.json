@@ -1,4 +1,17 @@
 {
+  "integration_work": {
+    "base": "79cfe6d5edfe34425789994609bba00b109deba7",
+    "branch": "integration/qualification-recovery",
+    "pull_request": 9,
+    "component_trees": {
+      "core": "aeefff15f74851626b94c84980da5e8a209749f8",
+      "cli": "78e3482b8aef1648c35e1f2469111f70c0524592",
+      "studio": "b78cd93777ca811ca35b2620a496604a7e37470b"
+    },
+    "qualified": false,
+    "scope": "Prepared CPU, native grids, in-process SDK, Studio, managed recovery, mapped spill, CT crops, coupled certificate and installed CLI replay. Existing counts refer to their recorded revisions.",
+    "next": "Inspect all PR jobs and run the remaining P01 reference gates in their pinned environments. Capture independent image, hardware and production evidence before promotion."
+  },
   "campaign": "20261211-main-01",
   "phase": "P01",
   "next": "P01",

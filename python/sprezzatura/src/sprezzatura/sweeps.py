@@ -7,8 +7,10 @@ import hashlib
 import json
 import os
 import sqlite3
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from copy import copy
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -97,59 +99,100 @@ def _boolean(value: bool) -> bool:
     return value
 
 
+def _publish(source: Path, target: Path, *, workspace: Path | None = None) -> None:
+    # Serialize only the namespace change, never a solve or a callback. Neither
+    # empty foreign directories nor dangling symlinks are ours to replace.
+    with _lock(target.parent, fcntl.LOCK_EX) as parent:
+        if os.path.lexists(target):
+            raise EngineError("sweep publication target already exists")
+        # A plain solve can win while the private seed is being computed.
+        # Never claim its sibling namespace or leave a journal blocking resume.
+        if workspace is not None and os.path.lexists(workspace):
+            raise EngineError(
+                "cannot adopt an existing workspace without its sweep journal"
+            )
+        os.rename(source, target)
+        os.fsync(parent)
+        origin = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(origin)
+        finally:
+            os.close(origin)
+
+
+def _bootstrap(session: Session, binding: dict, budget: int) -> None:
+    folder = session._journal
+    if os.path.lexists(session._workspace):
+        raise EngineError(
+            "cannot adopt an existing workspace without its sweep journal"
+        )
+    # A killed interpreter or an orphaned native child can leave only a private
+    # staging tree until the DB, marker and generation zero are all durable.
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".sweep-init-") as temp:
+        stage = Path(temp) / "journal"
+        stage.mkdir(mode=0o700)
+        with (stage / "managed").open("xb") as stream:
+            stream.write(b"WF-SWEEPS-2\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        with closing(sqlite3.connect(stage / "history.sqlite", timeout=0)) as db:
+            _Journal(db, binding, budget, True)
+        seed = copy(session)
+        seed._workspace = stage / "initial"
+        Session._execute(seed, "solve", "0")
+        with _lock(stage, fcntl.LOCK_EX) as fd:
+            os.fsync(fd)
+            _publish(stage, folder, workspace=session._workspace)
+
+
 @contextmanager
 def _open(session: Session, budget: int, policy: str) -> Iterator[_Journal]:
     folder, work = session._journal, session._workspace
     binding = {
-        "version": 1,
+        "version": 2,
         "plan": asdict(session.plan),
         "policy": policy,
         "binary": session.binary_sha256,
     }
-    creating = not folder.exists()
-    if creating:
-        if work.exists():
-            raise EngineError(
-                "cannot adopt an existing workspace without its sweep journal"
-            )
-        try:
-            folder.mkdir(mode=0o700)
-        except FileExistsError as exc:
-            raise EngineError("sweep journal already exists") from exc
-        parent = os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(parent)
-        finally:
-            os.close(parent)
     path = folder / "history.sqlite"
-    with _lock(folder, fcntl.LOCK_EX) as fd:
-        marker = folder / "managed"
-        if creating:
-            with marker.open("xb") as stream:
-                stream.write(b"WF-SWEEPS-1\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.fsync(fd)
-        elif (
-            marker.is_symlink()
-            or not marker.is_file()
-            or marker.stat().st_size != 12
-            or marker.read_bytes() != b"WF-SWEEPS-1\n"
-        ):
-            raise EngineError("refusing foreign sweep journal directory")
-        if (
-            path.is_symlink()
-            or (creating and work.exists())
-            or (not creating and not path.is_file())
-        ):
-            raise EngineError("missing or invalid sweep journal")
-        try:
-            with closing(sqlite3.connect(path, timeout=0)) as db:
-                journal = _Journal(db, binding, budget, creating)
+    try:
+        if not os.path.lexists(folder):
+            _bootstrap(session, binding, budget)
+        with _lock(folder, fcntl.LOCK_EX) as fd:
+            marker = folder / "managed"
+            if (
+                marker.is_symlink()
+                or not marker.is_file()
+                or marker.stat().st_size != 12
+                or (tag := marker.read_bytes())
+                not in (b"WF-SWEEPS-1\n", b"WF-SWEEPS-2\n")
+            ):
+                raise EngineError("refusing foreign sweep journal directory")
+            if tag == b"WF-SWEEPS-1\n":
+                binding["version"] = 1
+            if path.is_symlink() or not path.is_file():
+                raise EngineError("missing or invalid sweep journal")
+            with closing(
+                sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)
+            ) as db:
+                journal = _Journal(db, binding, budget, False)
+                initial = folder / "initial"
+                if binding["version"] == 2 and os.path.lexists(initial):
+                    if (
+                        journal.state.cursor != -1
+                        or initial.is_symlink()
+                        or not initial.is_dir()
+                    ):
+                        raise EngineError("unexpected staged generation")
+                    _publish(initial, work)
+                elif not work.exists():
+                    if binding["version"] != 1 or journal.state.cursor != -1:
+                        raise EngineError("missing managed workspace")
+                    session._execute("solve", "0")
                 os.fsync(fd)
                 yield journal
-        except sqlite3.Error as exc:
-            raise EngineError("unreadable sweep journal") from exc
+    except sqlite3.Error as exc:
+        raise EngineError("unreadable sweep journal") from exc
 
 
 def run(
@@ -161,11 +204,6 @@ def run(
 ) -> SweepResult:
     work = session._workspace
     with _open(session, budget, policy) as journal:
-        state = journal.state
-        if not work.exists():
-            if state.cursor != -1:
-                raise EngineError("missing managed workspace")
-            session._execute("solve", "0")
         while True:
             # Native snapshot takes another shared lock. Exclude a native
             # writer until the decision and the next intent are durable.

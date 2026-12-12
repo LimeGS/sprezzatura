@@ -373,8 +373,21 @@ def build_plan(
             raise ApiError(422, "MESH_SOURCE_REQUIRED", "Select a single field source, not arbitrary input paths.")
         mesh_source, mesh_config = prepare(session, project_id, effective_parameters)
         merged = {"config": CONFIG_PLACEHOLDER, "output": OUTPUT_PLACEHOLDER}
-    for parameter, item in resolved.items():
-        merged[parameter] = item["path"]
+    if merged.get("engine") == "native" and recipe.operation_id.startswith("wf.prepared_"):
+        from studio_adapters.native import bind_config
+
+        if recipe.id != "prepared.build.npy" or "config" in merged:
+            raise ApiError(
+                422, "NATIVE_RECIPE", "Use the prepared NPY build with registered resources. Resume the original job."
+            )
+        try:
+            mesh_config = bind_config(resolved)
+        except (KeyError, OSError, ValueError, TypeError) as error:
+            raise ApiError(422, "NATIVE_INPUT", f"Invalid prepared inputs: {error}") from error
+        merged["config"] = CONFIG_PLACEHOLDER
+    else:
+        for parameter, item in resolved.items():
+            merged[parameter] = item["path"]
     from studio_adapters.stages import FIELD_REFERENCES
 
     for name in sorted(FIELD_REFERENCES.get(recipe.operation_id, set())):

@@ -249,6 +249,14 @@ def test_explicit_slim_rejects_nonnative_branches_before_io(branch, tmp_path, ca
         assert not (tmp_path / "out").exists()
 
 
+def _native_backend_args():
+    # Exercise CPU chart recovery on CPU hosts and the unmodified native
+    # whole-sheet default in the required CUDA campaign.
+    return (
+        [] if os.environ.get("WINDING_REQUIRE_CUDA") == "1" else ["--flattening-method", "default"]
+    )
+
+
 def test_installed_cli_native_renders_and_resumes_from_other_directory(tmp_path):
     from winding_field.demo import synthetic
 
@@ -268,6 +276,7 @@ def test_installed_cli_native_renders_and_resumes_from_other_directory(tmp_path)
         "0",
         "--levels",
         ".5",
+        *_native_backend_args(),
         "--chart-faces",
         "128",
         "--surface-time-limit",
@@ -310,6 +319,7 @@ def test_actual_cli_cancellation_preserves_checkpoints_and_resumes(tmp_path, met
         "0",
         "--levels",
         ".5",
+        *_native_backend_args(),
         "--chart-faces",
         "8",
         "--surface-time-limit",
@@ -396,6 +406,7 @@ def test_completed_cli_resume_revalidates_native_ct_snapshots(tmp_path):
         "0",
         "--levels",
         ".5",
+        *_native_backend_args(),
         "--chart-faces",
         "128",
         "--surface-time-limit",

@@ -167,6 +167,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
+            *(["grid_test", "wf_solver"] if cpu else []),
             requires=("ct-configure",),
         )
         add(
@@ -188,6 +189,35 @@ def plan(action: str, out: Path) -> list[Check]:
             library,
             requires=("ct-native", "installed-identity"),
         )
+    if cpu:
+        add(
+            "grid-native",
+            "ctest",
+            "--test-dir",
+            build_dir,
+            "--output-on-failure",
+            "--no-tests=error",
+            "-R",
+            "^grid-operators$",
+            requires=("ct-build",),
+        )
+        add(
+            "grid-reference",
+            science,
+            "-I",
+            "tests/native_grid.py",
+            build_dir / "grid_test",
+            requires=("grid-native", "installed-identity"),
+        )
+        if not verify:
+            add(
+                "profiles",
+                py,
+                "tools/test_profiles.py",
+                "--output",
+                out / "profiles",
+                requires=("native", "ct-build"),
+            )
     if cpu or resume:
         add(
             "sdk-cli",
@@ -272,7 +302,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tools/test_profiles.py",
             "--output",
             out / "profiles",
-            requires=("native",),
+            requires=("native", "ct-build"),
         )
     if cpu or lean:
         add(
@@ -347,7 +377,11 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-cli",
             science,
             CLI,
+            "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes",
+            "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
+            "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
             "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
+            "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
             "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
             "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
             "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
@@ -687,6 +721,9 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "profiles":
+        lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
+        env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
     if check.name == "cli-cpu":
         env.pop("WINDING_REQUIRE_CUDA", None)
         if Path("/opt/vc3d/AppRun").is_file():

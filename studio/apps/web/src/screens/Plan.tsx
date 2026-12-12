@@ -26,6 +26,7 @@ import {
 import { Link, navigate, useSearchParam } from "../router";
 import { ArrowLeft, FileCheck2, Play, SlidersHorizontal } from "lucide-react";
 
+const PREPARED_ARRAYS = ["target", "weights", "observed"];
 const SERVER_OWNED = new Set(["output", "run", "field_run"]);
 // Refused by the API: they name files or programs the CLI would load.
 const FORBIDDEN = new Set(["_cli_config", "executable"]);
@@ -126,7 +127,15 @@ export function PlanScreen() {
     setIdempotencyKey(newIdempotencyKey());
   }, [recipe?.id]);
 
+  const preparedNpy = recipe?.id === "prepared.build.npy";
+  const nativeNpy = preparedNpy && values.engine === "native";
   const pathParameters = useMemo(() => {
+    if (nativeNpy) {
+      return [
+        ...["config", ...PREPARED_ARRAYS].map((name) => ({ name, required: true })),
+        ...["fixed", "constraints"].map((name) => ({ name, required: false })),
+      ];
+    }
     const result = new Set<string>();
     if (operation) {
       for (const [name, spec] of Object.entries(operation.parameters)) {
@@ -139,7 +148,7 @@ export function PlanScreen() {
         (name) => !SERVER_OWNED.has(name) && (RESOURCE_OR_RUN.has(name) || !(name in (recipe?.run_references ?? {}))),
       )
       .map((name) => ({ name, required: required.has(name) }));
-  }, [operation, recipe]);
+  }, [operation, recipe, nativeNpy]);
   const runReferences = Object.entries(recipe?.run_references ?? {}).map(([name, producers]) => ({
     name,
     producers,
@@ -179,6 +188,8 @@ export function PlanScreen() {
   const canOperate = role === "operator" || role === "admin";
   const schemaProperties = Object.entries(recipe?.parameters.properties ?? {}).filter(
     ([name]) =>
+      // The native JSON recipe owns device, precision and all scientific controls.
+      (!preparedNpy || name === "engine" || name.startsWith("native_") === nativeNpy) &&
       !SERVER_OWNED.has(name) &&
       !FORBIDDEN.has(name) &&
       !(name in (recipe?.run_references ?? {})) &&
@@ -419,9 +430,16 @@ export function PlanScreen() {
                     key={name}
                     name={name}
                     schema={schema}
-                    required={(recipe.parameters.required ?? []).includes(name)}
+                    required={
+                      (nativeNpy && name === "native_iterations") || (recipe.parameters.required ?? []).includes(name)
+                    }
                     value={values[name]}
                     onChange={(value) => {
+                      if (preparedNpy && name === "engine") {
+                        setRevisions((current) =>
+                          current.config ? { config: current.config } : ({} as Record<string, string>),
+                        );
+                      }
                       setValues((current) => ({ ...current, [name]: value }));
                       setPlan(null);
                     }}

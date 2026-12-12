@@ -104,7 +104,7 @@ def check_inputs(science: dict, dist: Path, repo: Path) -> None:
 
 
 def _native_identity(science: dict, image_id: str, profile: Path, repo: Path) -> dict:
-    """Validate the installed SDK and CPU engine without enabling Studio launches."""
+    """Capture the installed SDK and CPU engine for explicit prepared launches."""
     revision = science["revision"]
     sdk = science["sdk"]
     receipt = json.loads((profile / "summary.json").read_bytes())

@@ -80,6 +80,23 @@ class Qualification(unittest.TestCase):
                 Path(jobs["ct-reference"].argv[-1]).is_relative_to(self.out / "ct")
             )
 
+    def test_cpu_qualifies_installed_binding_and_grid(self):
+        for action in ("test-cpu", "verify", "qualify"):
+            jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertIn("grid_test", jobs["ct-build"].argv)
+            self.assertIn("wf_solver", jobs["ct-build"].argv)
+            self.assertIn("ct-build", jobs["profiles"].requires)
+            self.assertEqual(
+                set(jobs["grid-reference"].requires),
+                {"grid-native", "installed-identity"},
+            )
+        self.assertNotIn(
+            "grid_test",
+            next(
+                job for job in q.plan("test-ct", self.out) if job.name == "ct-build"
+            ).argv,
+        )
+
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (
             "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
@@ -278,6 +295,13 @@ class Qualification(unittest.TestCase):
         with patch.dict(os.environ, settings):
             result = q.execute(command, self.root, {}, "head")
         self.assertEqual(result["status"], "PASS")
+
+    def test_saved_export_requires_real_cuda_in_hardware_campaigns(self):
+        case = "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route"
+        for action in ("test-cuda", "qualify"):
+            job = next(j for j in q.plan(action, self.out) if j.name == "cuda-cli")
+            self.assertEqual(job.backend, "cuda")
+            self.assertIn(case, job.argv)
 
     def test_installed_clients_require_matching_candidate(self):
         with patch.dict(

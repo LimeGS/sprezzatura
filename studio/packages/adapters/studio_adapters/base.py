@@ -109,6 +109,7 @@ class OperationAdapter:
     recovery_actions: tuple[str, ...] = ()
 
     def __init__(self, contract: dict) -> None:
+        self.runtime_identity: dict | None = None
         self.contract = contract
         self.operation_id = contract["operation_id"]
 
@@ -145,6 +146,8 @@ class OperationAdapter:
         from .field_rules import requires_cuda_slim
 
         requirements = {"runtime_profile": device, "cuda": device == "cuda", "mps": device == "mps", "native_tools": []}
+        if self.operation_id.startswith("wf.prepared_") and parameters.get("engine") == "native":
+            requirements["native_tools"] = ["sprezzatura-native"]
         if requires_cuda_slim(self.operation_id, parameters):
             requirements["slim_backend"] = "cuda-resident-fp64-v1"
         return requirements

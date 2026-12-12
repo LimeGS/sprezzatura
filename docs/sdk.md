@@ -1,6 +1,6 @@
 # Prepared CPU SDK pilot
 
-The private wheel supplies the typed Python facade and the `sprezzatura` command. It calls the separately installed [native pilot](native.md) as a subprocess. The executable owns parsing, planning, all numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
+The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
 
 Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
 
@@ -125,8 +125,15 @@ nodes per batch. It reads a positive halo of one sample to preserve the
 three forward edges. The loader validates each source crop, including
 unobserved gradients. Fixed values are read in the same order without
 a halo. Conversion preserves the exact WFROWS1 bytes across batch sizes.
-The output mask and decoded snapshot remain resident. The NPZ constraint
-operator is still built in memory. Temporary storage must hold the row file.
+The observation mask and FP64 field use temporary file mappings. The adapter
+reads each native JSON receipt in batches of at most 64 KiB, verifies every
+field value against the locked snapshot and publishes standard NPY products.
+The public standalone `Session` still returns a tuple. The NPZ constraint
+operator is still built in memory. Verification uses the recipe's chunk size.
+Budget temporary disk space for the row file, a native JSON receipt, one byte
+per mask entry and eight bytes per field value, plus published products.
+Use a disk-backed temporary directory when RAM is limited. Memory mappings
+can still contribute to the process working set.
 
 Verification keeps a shared native state lock from the snapshot through
 independent residual evaluation and publication. A competing native writer
@@ -137,3 +144,33 @@ a separate output directory.
 
 See [managed sweep recovery](recovery.md) for a durable policy consumer on
 standalone Schwarz sessions.
+
+## In-process CPU solve
+
+Build from the same checkout as the installed SDK. Use libwf_solver.dylib
+on macOS. Select only a trusted local library. The doctor command compares
+the executable and the library on a fixed problem.
+
+```sh
+cmake -S . -B build/cpu -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cpu --parallel 2
+export PATH="$PWD/build/cpu:$PATH"
+export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
+sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
+python -I tests/solver_binding.py
+```
+
+```python
+import os
+from pathlib import Path
+from sprezzatura.solver import solve_rows
+
+rows = Path("fixtures/oracle/coupled.rows").read_bytes()
+report = solve_rows(rows, 100, library=os.environ["WF_SOLVER_LIBRARY"])
+print(report.converged, report.relative_residual)
+```
+
+Pass a FieldProblem or prepared bytes. Optional amg=True selects AMG.
+Use block_size with optional workers and coarse_factor for ordered Schwarz.
+Each solve starts over. See the [ABI decision](migration/decisions/0009-solver-binding.md)
+and [notebook](../notebooks/prepared_cpu.ipynb).

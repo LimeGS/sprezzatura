@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -134,7 +135,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
             (run.request or {}).get("parameters") or {},
             (run.request or {}).get("input_revisions") or {},
         )
-        resolve_inputs(session, run.project_id, effective_inputs)
+        resolved = resolve_inputs(session, run.project_id, effective_inputs)
         if source := (run.frozen_request or {}).get("__mesh_source"):
             from .mesh_extraction import check_frozen
 
@@ -248,6 +249,20 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         compiled = adapter.compile(parameters, digest({"run": run.id}))
         if identity:
             compiled.env["STUDIO_EXPECTED_CLI_ID"] = identity["image_id"]
+        if parameters.get("engine") == "native" and adapter.operation_id in {"wf.prepared_build", "wf.prepared_resume"}:
+            from studio_adapters.native import bind_config
+
+            recipe = bind_config(resolved)
+            raw = (json.dumps(recipe, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
+            if (
+                Path(parameters["config"]) != output.parent / "surface-run.json"
+                or raw != Path(parameters["config"]).read_bytes()
+            ):
+                raise ValueError("Native input recipe changed. Revalidate the run.")
+            compiled.env["STUDIO_NATIVE_INPUTS"] = json.dumps(
+                {name: item["path"] for name, item in resolved.items() if name != "config"}
+            )
+            compiled.env["STUDIO_NATIVE_CONFIG_SHA256"] = hashlib.sha256(raw).hexdigest()
         if surface_sha:
             compiled.env["STUDIO_CUDA_SLIM_SHA256"] = surface_sha
         if (run.frozen_request or {}).get("__mesh_source"):
@@ -283,7 +298,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         fencing_token=secrets.token_hex(16),
     )
     logs = Path(run_output_path(run.id)).parent / "logs"
-    if (worker.capabilities or {}).get("attempt_logs") is True:
+    if (worker.capabilities or {}).get("attempt_logs") is True or "STUDIO_NATIVE_INPUTS" in compiled.env:
         logs = logs / f"attempt-{last_no + 1}"
     attempt.log_stdout = str(logs / "stdout.log")
     attempt.log_stderr = str(logs / "stderr.log")
@@ -435,7 +450,15 @@ def complete(
     from .paths import mesh_output_path
 
     output = mesh_output_path(run, (attempt.compiled or {}).get("output_path"))
-    observation = adapter.observe(output, {"status": "EXITED"})
+    frozen = run.frozen_request or {}
+    if adapter_operation in {"wf.prepared_build", "wf.prepared_resume"} and frozen.get("engine") == "native":
+        from studio_adapters.native import observe
+
+        observation = observe(
+            output, Path(attempt.log_stdout), Path(frozen["config"]), frozen["__runtime_identity"], exit_code
+        )
+    else:
+        observation = adapter.observe(output, {"status": "EXITED"})
     if (run.frozen_request or {}).get("__mesh_source"):
         from .mesh_extraction import observe_mesh
 

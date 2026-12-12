@@ -657,7 +657,7 @@ studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/resolve-uri,3.1.2,MIT
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/sourcemap-codec,1.6.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/trace-mapping,0.3.31,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@napi-rs/wasm-runtime,1.2.2,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,33,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,34,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rolldown/pluginutils,1.0.0-beta.27,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm-eabi,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm64,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -856,7 +856,7 @@ studio,apps/web/package.json,dependencies,npm-direct,radix-ui,^1.8.1,MIT,unknown
 studio,apps/web/package.json,dependencies,npm-direct,react,^19.0.0,MIT,unknown,31,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,react-dom,^19.0.0,MIT,unknown,1,apps/web/src/main.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,tailwind-merge,^3.7.0,MIT,unknown,1,apps/web/src/lib/utils.ts,web,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,33,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,34,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@tailwindcss/vite,^4.0.0,MIT,unknown,1,apps/web/vite.config.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/node,^26.6.6,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/react,^19.0.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -884,7 +884,7 @@ studio,pyproject.toml,runtime,python-direct,pydantic-settings,"pydantic-settings
 studio,pyproject.toml,runtime,python-direct,python-multipart,python-multipart>=0.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,uvicorn,"uvicorn[standard]>=0.30,<1",unknown,unknown,2,services/api/studio_api/main.py,nested,"base server / SSE, MCP and load tests",NOT_RUN
 studio,pyproject.toml,runtime,python-direct,zarr,"zarr>=3,<4",unknown,unknown,0,,,Studio v2 reader only / chunk and metadata parity,NOT_RUN
-studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,47,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,48,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,test,python-direct,pytest-cov,"pytest-cov>=5,<7",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,alembic,1.20.1,unknown,unknown,3,migrations/env.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,annotated-doc,0.0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -930,7 +930,7 @@ studio,uv.lock,all-markers,python-lock,pydantic-core,2.50.4,unknown,unknown,0,,,
 studio,uv.lock,all-markers,python-lock,pydantic-settings,2.16.3,unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pygments,2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pyjwt,2.15.1,unknown,unknown,1,services/api/studio_api/auth.py,nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,pytest,8.4.2,unknown,unknown,47,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,pytest,8.4.2,unknown,unknown,48,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pytest-cov,6.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,python-dotenv,1.2.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,python-multipart,0.0.33,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN

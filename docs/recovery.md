@@ -47,7 +47,32 @@ Do not perform external side effects in callbacks.
 Use the managed API exclusively for writes. Standalone native commands
 do not consult this journal. Back up or restore both directories together
 while quiescent. Missing history, pointer rewind, unexpected advancement
-and corrupt generations require investigation. If the initial native
-publication was interrupted before a valid CURRENT exists, preserve both
-directories for diagnostics and start fresh elsewhere. Checksums detect
-damage in trusted storage. They do not authenticate a writer.
+and corrupt generations require investigation. Checksums detect damage in
+trusted storage. They do not authenticate a writer.
+
+## Interrupted initialization
+
+New managed sessions use a version 2 marker and binding. The SDK stages
+the journal and the native generation zero under a private sibling
+`.sweep-init-*` directory. It publishes the journal first, then moves
+the complete initial workspace from the journal to the requested path.
+Both moves require a short exclusive parent directory lock. Before publishing
+the journal, the SDK checks both reserved paths under this lock. A plain SDK
+writer targeting an absent workspace holds a shared lock on the same parent
+through native execution. The child inherits that lock in case the SDK
+process dies. Plain builds can run concurrently, but a managed start in
+the same parent may report contention until the plain solve exits. The parent
+must support POSIX directory locking, durable rename and fsync. Keep the
+parent private and leave both reserved names to the SDK.
+
+Rerun the same policy after an interruption. Before journal publication,
+a fresh attempt starts independently. A hard kill can leave a staging
+directory for later cleanup while all writers are stopped. Between the
+two publications, the SDK checks the binding and history before completing
+the move. It refuses an occupied target. After the move, a missing
+workspace is an error even if the initial decision is still outstanding.
+
+Existing version 1 journals keep their original binding and format. If a
+version 1 workspace was interrupted before a valid CURRENT existed, preserve
+both directories for diagnostics and start fresh elsewhere. Older SDKs
+cannot resume version 2 journals.

@@ -5,7 +5,7 @@ import ctypes
 import hashlib
 import json
 import tempfile
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from urllib.parse import urlsplit
 from zipfile import ZipFile
@@ -224,6 +224,83 @@ def _sample_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
     return stack, valid
 
 
+def _sample_native_blocks(volume, points, normals, offsets, origin, spacing, lib, sha):
+    """Gather bounded boxes through the pinned reader on the calling thread."""
+    index = ctypes.POINTER(ctypes.c_size_t)
+    pointer = ctypes.c_void_p
+    reader = ctypes.CFUNCTYPE(ctypes.c_int, pointer, index, index, pointer)
+    failure = None
+
+    def record_failure(_kind, error, _traceback):
+        # ctypes cannot propagate an exception through C. Stop the gather and
+        # restore the original exception before returning any partial results.
+        nonlocal failure
+        failure = error
+        return True
+
+    dtype = volume.dtype.newbyteorder("=")
+
+    @reader
+    def read(_context, lo, hi, target):
+        with ExitStack() as stack:
+            stack.push(record_failure)
+            start, stop = lo[:3], hi[:3]
+            crop = volume.read(start, stop)
+            shape = tuple(b - a for a, b in zip(start, stop, strict=True))
+            if crop.shape != shape or crop.dtype.newbyteorder("=") != dtype:
+                raise ValueError("CT reader returned wrong crop")
+            data = np.ascontiguousarray(crop, dtype=np.float64)
+            ctypes.memmove(target, data.ctypes.data, data.nbytes)
+            return 0
+        return 1
+
+    shape = np.asarray(volume.shape, dtype=np.uintp)
+    chunks = np.asarray(volume.chunks, dtype=np.uintp)
+    if shape.shape != (3,) or chunks.shape != (3,):
+        raise ValueError("expected three CT dimensions")
+    stack = np.empty((len(offsets), *points.shape[:2]), np.float32)
+    valid = np.empty(stack.shape, bool)
+    call = ctypes.CDLL(str(Path(lib).resolve(strict=True))).wf_ct_crop_stack_v1
+    call.argtypes = [
+        reader,
+        pointer,
+        pointer,
+        pointer,
+        pointer,
+        pointer,
+        pointer,
+        pointer,
+        ctypes.c_size_t,
+        pointer,
+        ctypes.c_size_t,
+        pointer,
+        pointer,
+    ]
+    call.restype = ctypes.c_int
+    rc = call(
+        read,
+        None,
+        shape.ctypes.data,
+        chunks.ctypes.data,
+        origin.ctypes.data,
+        spacing.ctypes.data,
+        points.ctypes.data,
+        normals.ctypes.data,
+        points.size // 3,
+        offsets.ctypes.data,
+        offsets.size,
+        stack.ctypes.data,
+        valid.ctypes.data,
+    )
+    if failure is not None:
+        raise failure
+    if rc == 3:
+        raise MemoryError("native CT crop allocation failed")
+    if rc or sha != _sha(lib):
+        raise ValueError("invalid native CT crop request or changed sampler")
+    return stack, valid
+
+
 def sample_zarr(
     source,
     metadata,
@@ -237,6 +314,7 @@ def sample_zarr(
     cache,
     level=0,
     offline=False,
+    native_crops=False,
 ):
     """Consume encoded source pins from the installed, bounded CLI Zarr v2 reader."""
     from winding_field.io import Volume
@@ -281,7 +359,8 @@ def sample_zarr(
             volume.verified_chunks(pins=pins),
             volume.chunk_batch(),
         ):
-            stack, mask = _sample_blocks(
+            gather = _sample_native_blocks if native_crops else _sample_blocks
+            stack, mask = gather(
                 volume, points, normals, offsets, origin, spacing, library, sha
             )
         if volume.remote:
@@ -336,6 +415,11 @@ def main(argv=None):
     parser.add_argument("--level", type=int)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument(
+        "--native-crops",
+        action="store_true",
+        help="use the C++ crop planner with the verified Zarr reader",
+    )
     parser.add_argument("--ct-support", type=Path)
     parser.add_argument("--frame", required=True)
     parser.add_argument("--voxel-um", type=float, required=True)
@@ -344,8 +428,13 @@ def main(argv=None):
     if args.zarr is not None:
         if not args.zarr or args.cache is None or args.ct_support is not None:
             parser.error("--zarr requires --cache and cannot take --ct-support")
-    elif args.level is not None or args.cache is not None or args.offline:
-        parser.error("--level, --cache and --offline require --zarr")
+    elif (
+        args.level is not None
+        or args.cache is not None
+        or args.offline
+        or args.native_crops
+    ):
+        parser.error("--level, --cache, --offline and --native-crops require --zarr")
     sources = [args.grid, args.ct_metadata]
     if args.ct:
         sources.append(args.ct)
@@ -363,6 +452,7 @@ def main(argv=None):
         options = {
             "cache": args.cache,
             "offline": args.offline,
+            "native_crops": args.native_crops,
             "level": args.level or 0,
         }
     else:
@@ -396,7 +486,7 @@ def main(argv=None):
         inputs_sha256=hashes,
         source_sha256=_sha(__file__),
         stack_sha256=_sha(target),
-        backend="wf_ct_stack_v1",
+        backend="wf_ct_crop_stack_v1" if args.native_crops else "wf_ct_stack_v1",
         physical_acceptance=False,
     )
     (args.output / "receipt.json").write_text(

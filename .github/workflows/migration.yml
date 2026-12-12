@@ -20,11 +20,15 @@ jobs:
       - run: |
           ruff check tools tests benchmarks python/sprezzatura deploy/native
           ruff format --check tools tests benchmarks python/sprezzatura deploy/native
-          make verify-pilot PYTHON=python
+          cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cpu" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
+          make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
       - name: Check minimal SDK reproducibility, installation and both native build contexts
         run: |
-          export PATH="$PWD/build/pilot:$PATH"
+          export PATH="$RUNNER_TEMP/cpu:$PATH"
+          export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
           for variant in cpu cuda; do
             python tools/build_image.py "$RUNNER_TEMP/distributions" --variant "$variant" \
@@ -87,6 +91,7 @@ jobs:
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           cmake --build "$RUNNER_TEMP/cpu" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error
+          export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.dylib"
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
   installed-science:
@@ -124,14 +129,47 @@ jobs:
           uv pip check --python "$py"
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Compare native grid operators with installed Core
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/grid" --target grid_test --parallel 2
+          "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test"
       - name: Compare CT masks and values with the installed scientific CLI
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
       - name: Check portable restarts and interrupted publications
         run: make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
-      - name: Transfer a CPU run between fresh directories through surfaces
+      - name: Replay CLI regressions and verify CPU transfer through native surfaces
         working-directory: components/cli
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
-          tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli
+          --tb=short @../../tests/cli-regressions.txt
           tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
           tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary
+          tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory
+          --junitxml="$RUNNER_TEMP/cli-replay.xml"
+      - name: Require all 235 historical cases and seven selection and admission checks
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          from tools.qualification import junit_status
+          report = Path(os.environ["RUNNER_TEMP"]) / "cli-replay.xml"
+          if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
+              raise SystemExit("incomplete installed CLI replay")
+          PY
+      - name: Verify Studio with the installed CPU candidate and frozen host contract
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        working-directory: studio
+        run: |
+          python -m pip install uv==0.13.13
+          uv sync --frozen --extra test --extra dev --python "$(command -v python)"
+          # The test fixture calls preview in-process. Only this disposable test
+          # environment can import the science stack. Never change the CLI venv.
+          site=$(.venv/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          "$SCIENCE_PYTHON" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))' > "$site/zz_science.pth"
+          .venv/bin/python -I -c 'import vc_reader, winding_field'
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
+          .venv/bin/python -m pytest -q --tb=short
+          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"

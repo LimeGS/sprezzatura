@@ -9,6 +9,7 @@ from typing import Any
 from studio_contracts.digests import digest
 
 from .base import CompiledCommand, Issue, OperationAdapter, PreflightResult
+from .native import native_issue
 from .stages import FILE_OUTPUT_OPERATIONS
 
 ENV_ALLOWLIST = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "WINDING_CT_ROOTS", "CUDA_VISIBLE_DEVICES")
@@ -91,30 +92,13 @@ def _validate_one(name: str, spec: dict, value: Any, errors: list[Issue]) -> Any
     return value
 
 
-def _requires_host_engine(adapter: OperationAdapter, request: dict) -> bool:
-    if adapter.operation_id not in {"wf.prepared_build", "wf.prepared_resume", "wf.prepared_verify"}:
-        return False
-    return request.get("engine") == "native" or any(
-        key in request and request[key] is not None
-        for key in (
-            "native_iterations",
-            "native_block_size",
-            "native_coarse_factor",
-            "native_workers",
-            "native_spill_rows",
-        )
-    )
-
-
 def validate_parameters(adapter: OperationAdapter, request: dict) -> PreflightResult:
     result = PreflightResult()
     if not isinstance(request, dict):
         result.errors.append(Issue("INVALID_BODY", "parameters must be an object"))
         return result
-    if _requires_host_engine(adapter, request):
-        result.errors.append(
-            Issue("NATIVE_ENGINE_UNAVAILABLE", "The native prepared engine is currently host-only.", "engine")
-        )
+    if issue := native_issue(adapter, request):
+        result.errors.append(issue)
     parameters = adapter.contract["parameters"]
     for name in request:
         if name not in parameters:
@@ -155,8 +139,8 @@ def _format_scalar(value: Any) -> str:
 
 
 def compile_parameters(adapter: OperationAdapter, frozen_request: dict, stable_namespace: str) -> CompiledCommand:
-    if _requires_host_engine(adapter, frozen_request):
-        raise ValueError("The native prepared engine is currently host-only")
+    if issue := native_issue(adapter, frozen_request):
+        raise ValueError(issue.message)
     contract = adapter.contract
     parameters = contract["parameters"]
     effective: dict[str, Any] = {}

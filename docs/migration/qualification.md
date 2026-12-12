@@ -158,3 +158,27 @@ Linux CPU installation using the CLI's hashed lock. The latter exercises CT,
 restart and a separate cross-host transfer test through surface generation.
 A workflow definition does not establish that a remote job ran. Repository
 administrators must configure required checks on the destination branch.
+
+## Pull request checks
+
+The installed Linux CPU job runs the historical CLI cases from
+[the replay list](../../tests/cli-regressions.txt). Pytest must report all
+242 cases, including six default-selection checks and one worker admission
+check, with no skips.
+This replay supplements the full CLI and reference campaigns. The Studio
+host suite runs in a disposable test environment with read access to the
+installed scientific packages for its in-process preview fixture. The
+candidate API test captures parsers using the isolated CLI interpreter.
+Neither fixture supplies a production image contract.
+
+Linux and Apple Silicon exercise the shared solver with the minimal installed
+SDK. Set WF_SOLVER_LIBRARY to the absolute path of the matching build when
+running make test-profiles locally. See the [SDK guide](../sdk.md#in-process-cpu-solve).
+
+The reverse-order preparation fixture models three CPU slots and sufficient
+memory for two real workers. A separate admission test checks that reserving
+one parent slot on a two-CPU host limits this workload to one worker.
+The saved-run export case checks the precise missing-CuPy error and absence
+of a published sheet on the CPU-only runtime. CUDA campaigns set
+WINDING_REQUIRE_CUDA=1 and require both publication and resume. A CPU pass
+does not certify successful GPU rendering.

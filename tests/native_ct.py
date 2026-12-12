@@ -127,6 +127,57 @@ class Sampling(unittest.TestCase):
                     ct, self.metadata, xyz, n, offsets, library=library, **self.grid
                 )
 
+    def test_crop_gather_matches_dense_across_batches(self):
+        rng = np.random.default_rng(322)
+        # Exceed the native query batch. Probe the final face, holes, asymmetric
+        # chunks and singleton reads, including non-native byte order and NaNs.
+        shape = (35, 37, 66)
+        ct = rng.standard_normal(shape)
+        ct[31, 31, 31] = np.nan
+        meta = self.metadata | {"shape_zyx": shape}
+        origin = np.array(meta["origin_xyz"], dtype=float)
+        spacing = np.array(meta["spacing_xyz"], dtype=float)
+        p = rng.random((257, 256, 3)) * (np.array(shape[::-1]) - 1)
+        p[-1, :4] = [[65, 36, 34], [31, 31, 31], [np.nan] * 3, [31.5, 0, 0]]
+        p = p * spacing + origin
+        n = np.zeros_like(p)
+        n[..., 2] = 1.0
+        offsets = np.array([-0.5, 0.0, 8.0])
+        expected, mask, _ = candidate.sample_ct_stack(
+            ct, meta, p, n, offsets, library=library, **self.grid
+        )
+        test = self
+
+        class Volume:
+            dtype = np.dtype(">f8")
+            shape = ct.shape
+            chunks = (17, 19, 32)
+
+            def read(self, lo, hi):
+                for a, b, limit in zip(lo, hi, self.shape, strict=True):
+                    test.assertTrue(0 <= a < b <= limit and b - a <= 33)
+                return ct[tuple(map(slice, lo, hi))].astype(self.dtype)
+
+        volume = Volume()
+        args = p, n, offsets, origin, spacing, library, candidate._sha(library)
+        values, valid = candidate._sample_native_blocks(volume, *args)
+        np.testing.assert_array_equal(valid, mask)
+        np.testing.assert_array_equal(values, expected)
+        self.assertTrue(valid[1, -1, 0])
+        self.assertFalse(valid[1, -1, 1:3].any())
+
+        class Broken(Volume):
+            def read(self, lo, hi):
+                raise OSError("CT transport failed")
+
+        with self.assertRaisesRegex(OSError, "CT transport failed"):
+            candidate._sample_native_blocks(Broken(), *args)
+        with self.assertRaisesRegex(ValueError, "changed sampler"):
+            candidate._sample_native_blocks(volume, *args[:-1], "wrong")
+        n[-1, 0] = 0
+        with self.assertRaisesRegex(ValueError, "invalid native CT crop request"):
+            candidate._sample_native_blocks(Broken(), *args)
+
     def test_tiled_zarr_local_and_http(self):
         import hashlib
         import threading
@@ -203,6 +254,7 @@ class Sampling(unittest.TestCase):
                 )
 
             check(source)
+            check(source, native_crops=True)
             with self.assertRaisesRegex(ValueError, "physical geometry"):
                 candidate.sample_zarr(
                     source,
@@ -229,6 +281,7 @@ class Sampling(unittest.TestCase):
                     server.shutdown()
                     thread.join()
             check(url, offline=True)
+            check(url, offline=True, native_crops=True)
 
             sample = candidate._sample_blocks
 
@@ -286,8 +339,13 @@ class Sampling(unittest.TestCase):
                 )
 
             grid(31.0)
+            candidate.main(["--native-crops", *args, str(root / "native")])
+            native = json.loads((root / "native/receipt.json").read_text())
+            self.assertEqual(native["backend"], "wf_ct_crop_stack_v1")
+            self.assertEqual(list(native["zarr"]["chunks_sha256"]), ["0/0.0.0"])
             candidate.main([*args, str(root / "integer")])
             receipt = json.loads((root / "integer/receipt.json").read_text())
+            self.assertEqual(receipt["backend"], "wf_ct_stack_v1")
             self.assertEqual(list(receipt["zarr"]["chunks_sha256"]), ["0/0.0.0"])
             with np.load(root / "integer/ct_stack.npz") as stack:
                 actual = stack["values"][0, 0, 0]
@@ -299,6 +357,9 @@ class Sampling(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "missing local CT chunk"):
                 candidate.main([*args, str(root / "fractional")])
             self.assertFalse((root / "fractional").exists())
+            with self.assertRaisesRegex(FileNotFoundError, "missing local CT chunk"):
+                candidate.main(["--native-crops", *args, str(root / "failed")])
+            self.assertFalse((root / "failed").exists())
 
     def test_saved_grid(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -207,6 +207,9 @@ class Registry:
         self.contract = contract
         self._adapters = {operation_id: _build(operation) for operation_id, operation in contract.operations.items()}
 
+        for adapter in self._adapters.values():
+            adapter.runtime_identity = contract.data.get("runtime_identity")
+
     def get(self, operation_id: str) -> StudioAdapter:
         try:
             return self._adapters[operation_id]

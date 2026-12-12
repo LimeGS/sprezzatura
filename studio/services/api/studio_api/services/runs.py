@@ -278,7 +278,13 @@ def resume_parameters(run: Run) -> dict:
         return {"run": str(run_output_path(run.id)), **extra}
     if operation == "wf.prepared_resume":
         source = run.frozen_request or {}
-        return {key: source[key] for key in ("config", "output") if source.get(key) is not None}
+        from studio_adapters.native import OPTIONS
+
+        keys = ("config", "output")
+        if source.get("engine") == "native":
+            keys += ("engine", *OPTIONS)
+            source = {**source, **(source.get("__resume_parameters") or {})}
+        return {key: source[key] for key in keys if source.get(key) is not None}
     return {**(run.frozen_request or {}), "resume": True}
 
 
@@ -287,6 +293,8 @@ def resume_override_names(run: Run) -> list[str]:
     operation = resume_operation(run.operation_id, (run.frozen_request or {}).get("until"))
     if operation in {"wf.resume", "wf.field"}:
         names = RESUME_OVERRIDES
+    elif operation == "wf.prepared_resume" and (run.frozen_request or {}).get("engine") == "native":
+        names = {"native_iterations"}
     elif operation is not None and operation == run.operation_id:
         names = SAME_OUTPUT_RESUME_OVERRIDES
     else:
@@ -369,7 +377,12 @@ def resume_parameter_overrides(run: Run, request: dict, session: Session | None 
     operation = resume_operation(run.operation_id, (run.frozen_request or {}).get("until"))
     request_parameters = {key: value for key, value in overrides.items() if value is not None}
     adapter = get_adapter(operation)
-    if operation == run.operation_id:
+    if operation == "wf.prepared_resume" and (run.frozen_request or {}).get("engine") == "native":
+        base = resume_parameters(run)
+        limit = request_parameters.get("native_iterations", base["native_iterations"])
+        if type(limit) is not int or limit < base["native_iterations"]:
+            raise ApiError(422, "INVALID_RESUME", "Native iteration budget cannot decrease.")
+    elif operation == run.operation_id:
         # Same command again with --resume: validate the whole request it will run.
         base = {key: value for key, value in resume_parameters(run).items() if key in adapter.contract["parameters"]}
     else:

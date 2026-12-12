@@ -1,0 +1,37 @@
+# P01 CLI CPU golden comparison
+
+Use the `installed-science` job's locked CPU interpreter on Linux with a
+readable memory controller, full Git history and a fresh output directory
+outside the checkout.
+
+```sh
+"$SCIENCE_PYTHON" -I tools/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"
+```
+
+The command resolves the CLI and its pinned core directly from the P02
+snapshot tree. It checks both tree IDs against `cli` and `cli_core` in
+`provenance/sources.lock.json`, then checks the historical core files against
+the frozen CLI's SHA-256 manifest. The original commit IDs in the receipt
+identify the upstream pins. The monorepo supplies the tree objects, so
+neither sibling clones nor synthetic commits are required. The candidate
+comes from `HEAD` with both active tree IDs checked against
+`provenance/import.json`.
+
+The runner checks `components/cli/tools/verify.py` from review #10
+(`26c97a5`) against SHA-256
+`6a902b7721ec4c85b761bb868bb63081fc1f8c4c282ddc846af1f052c3ebe83c`
+before either probe starts. Each process uses a private copy of the
+verified bytes. The P02 verifier invokes historical Flatboi and is excluded.
+Review any change to the CPU probe before updating this pin.
+
+Each side runs the same CLI golden probe in a fresh process with its own
+exported sources, tests, home and work directory. The reference export is
+removed before the candidate starts. Normal memory admission applies to
+both LSCM scopes and the native sheet mean-value map.
+
+A successful `receipt.json` requires exactly the nine products defined in
+`tools/verify_cli_import.py`, with identical SHA-256 digests on both sides.
+Resource denials, missing or additional products, and mismatches fail the
+command. A source or probe error can abort before a receipt is written.
+Only a zero exit and a matching PASS receipt establish this CPU comparison.
+The result covers neither CUDA SLIM nor the complete P01 campaign.

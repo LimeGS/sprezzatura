@@ -145,8 +145,9 @@ jobs:
           --tb=short @../../tests/cli-regressions.txt
           tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
           tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary
+          tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory
           --junitxml="$RUNNER_TEMP/cli-replay.xml"
-      - name: Require all 235 historical cases and six default-selection checks
+      - name: Require all 235 historical cases and seven selection and admission checks
         run: |
           python - <<'PY'
           import os
@@ -154,7 +155,7 @@ jobs:
           from pathlib import Path
           from tools.qualification import junit_status
           report = Path(os.environ["RUNNER_TEMP"]) / "cli-replay.xml"
-          if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 241:
+          if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
               raise SystemExit("incomplete installed CLI replay")
           PY
       - name: Verify Studio with the installed CPU candidate and frozen host contract

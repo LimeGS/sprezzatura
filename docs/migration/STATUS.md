@@ -15,7 +15,7 @@ select the corresponding commit in either history.
 | Product | Active identity |
 |---|---|
 | Core 2.1.0 | Git tree `aeefff15f74851626b94c84980da5e8a209749f8` |
-| CLI 2.1.0 | Git tree `6eac8fb317256ce694920318084a55488ed6e1c1` |
+| CLI 2.1.0 | Git tree `78e3482b8aef1648c35e1f2469111f70c0524592` |
 | Studio 2.0.0 | Git tree `b78cd93777ca811ca35b2620a496604a7e37470b` |
 | Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
@@ -32,9 +32,12 @@ the private delivery for the commands and exact scope of individual runs.
 revisions. Consult the PR checks for results on each new commit.
 
 * P01 and P11. Replay all 235 recorded failures on installed CPU wheels.
-  Six additional cases check default selection. CUDA SLIM remains the
+  Seven additional cases check defaults and CPU admission. CUDA SLIM remains the
   native Linux default. The CPU rendering tests select CPU charts explicitly.
-  The release plan now contains 35 jobs.
+  Saved-run export has no CPU chart switch. On the locked CPU runtime
+  this case must refuse both the first attempt and resume without
+  publishing a sheet. The CUDA suite requires the complete render and
+  resume. The release plan now contains 35 jobs.
 * P03. Studio can submit and resume the prepared CPU engine with a locked
   candidate image. The UI collects revision IDs for each declared array.
   Validate the checkpoint, receipt metrics and publication hashes before

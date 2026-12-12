@@ -1,6 +1,8 @@
 """The README's saved-run export needs no hand-maintained configuration."""
 
+import importlib.util
 import json
+import os
 
 import numpy as np
 import pytest
@@ -314,13 +316,35 @@ def test_producer_hashes_are_required_in_export_ledger_on_resume(
     assert file_sha(saved_run / "source.sqlite") == before
 
 
-def test_saved_run_defaults_to_the_render_ct_sheet_route(saved_run, tmp_path):
+def test_saved_run_defaults_to_the_render_ct_sheet_route(saved_run, tmp_path, capsys):
     from winding_field.flattening import flatboi
 
     if not flatboi.supported_platform():
         pytest.skip("Flatboi SLIM is available only on Linux x86_64")
     out = tmp_path / "export"
     argv = ["export-sheets", "--run", str(saved_run), "--levels", ".5", "--output", str(out)]
+    # Saved-run export has no CPU chart override. The locked CPU wheel
+    # must refuse the default CUDA route, even on resume. The required CUDA
+    # campaign must actually render the sheet and check both publications.
+    missing_cupy = importlib.util.find_spec("cupy") is None
+    if (
+        os.environ.get("WINDING_REQUIRE_CUDA") != "1"
+        and flatboi.selected_backend() == "cuda"
+        and (missing_cupy or os.environ.get("CUDA_VISIBLE_DEVICES") == "")
+    ):
+        for command in (argv, [*argv, "--resume"]):
+            assert main(command) == 1
+            error = capsys.readouterr().err
+            assert "CUDA SLIM requires a working CUDA 12 device" in error
+            if missing_cupy:
+                assert "No module named 'cupy'" in error
+            identity = json.loads((out / "EXPORT.json").read_text())
+            saved = json.loads((saved_run / "RUN.json").read_text())["config"]
+            assert identity["route"] == "native-sheet"
+            assert identity["ct_source"] == saved["source"] and identity["field"] is not None
+            assert not (out / "SHEETS.json").exists()
+            assert not (out / "level-0000" / "LEVEL.json").exists()
+        return
     assert main(argv) == 0
     receipt = json.loads((out / "SHEETS.json").read_text())
     assert receipt["route"] == "native-sheet" and receipt["status"] == "SHEETS_READY"

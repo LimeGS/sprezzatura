@@ -296,6 +296,13 @@ class Qualification(unittest.TestCase):
             result = q.execute(command, self.root, {}, "head")
         self.assertEqual(result["status"], "PASS")
 
+    def test_saved_export_requires_real_cuda_in_hardware_campaigns(self):
+        case = "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route"
+        for action in ("test-cuda", "qualify"):
+            job = next(j for j in q.plan(action, self.out) if j.name == "cuda-cli")
+            self.assertEqual(job.backend, "cuda")
+            self.assertIn(case, job.argv)
+
     def test_installed_clients_require_matching_candidate(self):
         with patch.dict(
             os.environ,

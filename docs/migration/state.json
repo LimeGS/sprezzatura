@@ -5,7 +5,7 @@
     "pull_request": 9,
     "component_trees": {
       "core": "aeefff15f74851626b94c84980da5e8a209749f8",
-      "cli": "6eac8fb317256ce694920318084a55488ed6e1c1",
+      "cli": "78e3482b8aef1648c35e1f2469111f70c0524592",
       "studio": "b78cd93777ca811ca35b2620a496604a7e37470b"
     },
     "qualified": false,

@@ -89,6 +89,10 @@ def test_parallel_preparation_preserves_serial_field_and_commit_order(tmp_path, 
     from field_store import BlockStore
 
     monkeypatch.setattr(field_cpu, "headroom_bytes", lambda: 8 << 30)
+    # The barrier requires two *real* worker processes plus the parent. A
+    # two-vCPU runner otherwise admits just one worker, which cannot release
+    # itself. Exercise host admission separately below.
+    monkeypatch.setattr(field_cpu, "cpu_limit", lambda: 3)
     monkeypatch.setattr(field_cpu, "prepare_static_block", reversed_prepare)
     validated = []
     validate = field_cpu.validate_block
@@ -228,8 +232,12 @@ def test_pool_admission_reserves_parent_threads_and_memory(monkeypatch):
     from field_runtime import ResourceUnavailable
     from winding_field import field_cpu
 
-    monkeypatch.setattr(field_cpu, "cpu_limit", lambda: 4)
     monkeypatch.setattr(field_cpu, "headroom_bytes", lambda: 8 << 30)
+    monkeypatch.setattr(field_cpu, "cpu_limit", lambda: 2)
+    assert field_cpu.admit_workers(2, 16 << 20, 0, parent_threads=1) == 1
+    monkeypatch.setattr(field_cpu, "cpu_limit", lambda: 3)
+    assert field_cpu.admit_workers(2, 16 << 20, 0, parent_threads=1) == 2
+    monkeypatch.setattr(field_cpu, "cpu_limit", lambda: 4)
     assert field_cpu.admit_workers(8, 16 << 20, 0, parent_threads=3) == 1
     with pytest.raises(ResourceUnavailable):
         field_cpu.admit_workers(2, 16 << 20, 0, parent_threads=4)

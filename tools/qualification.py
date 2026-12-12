@@ -381,6 +381,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
             "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
             "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
+            "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
             "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
             "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
             "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",

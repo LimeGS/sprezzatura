@@ -137,6 +137,16 @@ echo 'WFROWS1 1 1 1 1 1 0 0 1 1e-200 1 0 1' > "$tmp/tiny-fixed"
 reject --block-size 1 solve "$tmp/tiny-fixed" "$tmp/underflow-fixed" 1
 grep -q underflow "$tmp/error"
 test ! -e "$tmp/underflow-fixed/CURRENT"
+# Each small row contributes 2^-64. All 4096 together add exactly one
+# binary64 ulp to the first row, even when long double has 64 mantissa bits.
+awk 'BEGIN {
+    print "WFROWS1 1 1 1 1 4097"
+    print "0 0"
+    print "1 1 1 0 1"
+    for (i=0; i<4096; i++) print "1 2.3283064365386963e-10 1 0 1"
+}' > "$tmp/small-rows"
+"$exe" --block-size 1 solve "$tmp/small-rows" "$tmp/energy" 0 > "$tmp/energy-report"
+grep -Fq '"energy":1.0000000000000002,' "$tmp/energy-report"
 # A nonzero constant row can hide a tiny improvement when summing in FP64.
 echo 'WFROWS1 1 1 2 1 3 1 0 1 1 1 0 1 1 1.25 1 1 1 1 -0.9999999999999998 1 0 1' > "$tmp/near"
 "$exe" --block-size 1 solve "$tmp/near" "$tmp/schwarz" 1 > "$tmp/blocked"

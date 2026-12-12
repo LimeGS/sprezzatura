@@ -366,7 +366,7 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
         else return V(nodes());
     }();
     double total = 0;
-    long double block_total = 0;
+    long double block_total = 0, compensation = 0;
     RowCursor buffer;
     for (std::size_t j = 0; j < rows(); ++j) {
         const auto& row = row_at(j, buffer);
@@ -380,7 +380,13 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
             const auto contribution = row.weight * error * error;
             if (error != 0 && checked(static_cast<double>(contribution)) == 0)
                 throw std::underflow_error("energy underflow");
-            block_total += contribution;
+            // Neumaier summation retains contributions below one ulp even
+            // where long double has the same precision as double (arm64).
+            const auto next = block_total + contribution;
+            compensation += block_total >= contribution
+                ? (block_total - next) + contribution
+                : (contribution - next) + block_total;
+            block_total = next;
         } else if (energy) {
             total = checked(total + multiply(flux, delta));
         }
@@ -388,7 +394,7 @@ template<class V> V Problem::evaluate(const V& x, bool homogeneous, double* ener
             if (!fixed_[i]) result[i] = checked(result[i] + multiply(c, flux));
         }
     }
-    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total)) : total;
+    if (energy) *energy = block_size_ ? checked(static_cast<double>(block_total + compensation)) : total;
     return result;
 }
 

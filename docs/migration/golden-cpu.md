@@ -43,3 +43,15 @@ Resource denials, missing or additional products, and mismatches fail the
 command. A source or probe error can abort before a receipt is written.
 Only a zero exit and a matching PASS receipt establish this CPU comparison.
 The result covers neither CUDA SLIM nor the complete P01 campaign.
+
+## Replaying the 2.1.1 reference
+
+On the locked Ubuntu 24.04 x86-64 job with Python 3.12.12, pass
+`--recorded` to the command above. The job requires the SHA-256 of
+[the reviewed receipt](evidence/20261212-cpu.json), both upstream identities
+and all nine prior product hashes. It fails even if the same discrepancy
+affects A, A1 and the candidate. The receipt identifies the original
+[hosted run](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007).
+The candidate commit may change. A new campaign, verifier or reference
+requires separate review before the pin changes. Other platforms can run
+the three-way comparison without claiming replay of the Linux reference.

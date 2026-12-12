@@ -50,11 +50,11 @@ largest corner. This gives an exact unit sum for observation rows.
 ## Reproduction
 
 Run from the repository root. The CTest suite requires no Python. The
-last command needs the scientific environment with the installed Core.
+last command needs the scientific environment with the installed Core and SDK.
 
 ```sh
 cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build/grid --target grid_test --parallel 2
+cmake --build build/grid --target grid_test wf_solver --parallel 2
 ctest --test-dir build/grid --output-on-failure --no-tests=error -R '^grid-operators$'
 "$SCIENCE_PYTHON" -I tests/native_grid.py build/grid/grid_test
 ```
@@ -62,5 +62,5 @@ ctest --test-dir build/grid --output-on-failure --no-tests=error -R '^grid-opera
 The C++ tests cover the adjoint identity, hand-calculated pair and edge
 contributions, singleton dimensions, malformed inputs, mask support,
 translated boundaries and normalization. The differential checks exact
-array equality on a nonuniform anisotropic fixture against Core. These
+array equality on a nonuniform anisotropic fixture against Core. It also compares [consensus and two block restrictions](consensus.md) against Core and an independent pair formulation. These
 checks do not certify a full solver, mixed precision or a hardware backend.

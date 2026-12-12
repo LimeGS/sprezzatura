@@ -4,7 +4,7 @@
   "active_trees": {
     "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
     "cli": "bf82600c8087736dad43a1ef8af0fc7aa3d1be1b",
-    "studio": "b78cd93777ca811ca35b2620a496604a7e37470b"
+    "studio": "bcfecdf5208522c232db3782cf8a07b5a02f6b24"
   },
   "adaptations": {
     "studio": [
@@ -50,6 +50,7 @@
       "studio/services/api/studio_api/routers/execution.py",
       "studio/services/api/studio_api/routers/experiments.py",
       "studio/services/api/studio_api/routers/projects.py",
+      "studio/services/api/studio_api/services/artifacts.py",
       "studio/services/api/studio_api/services/capabilities.py",
       "studio/services/api/studio_api/services/experiments.py",
       "studio/services/api/studio_api/services/flattening.py",
@@ -76,6 +77,7 @@
       "studio/tests/unit/test_capabilities.py",
       "studio/tests/unit/test_cli_image.py",
       "studio/tests/unit/test_docker_deployment.py",
+      "studio/tests/unit/test_exited_observation.py",
       "studio/tests/unit/test_install_script.py",
       "studio/tests/unit/test_lasagna_runtime.py",
       "studio/tests/unit/test_launcher_container.py",

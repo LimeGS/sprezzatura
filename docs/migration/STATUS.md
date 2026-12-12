@@ -1,9 +1,44 @@
 # Sprezzatura integration · 20261212-main-01
 
-**Private candidate. P00 is closed. P01 is the first open qualification gate.**
-The historical P02 import is reconciled. Current installs, the CPU demo
-and scientific equivalence still require results from the new candidate.
-The checks below identify the revision they cover.
+**Private candidate. P00 and the P02 import are closed for this cut.**
+P01 is the first incomplete qualification gate. The full release remains open.
+
+## Evidence on main
+
+[PR 9](https://github.com/LimeGS/sprezzatura/pull/9),
+[PR 10](https://github.com/LimeGS/sprezzatura/pull/10) and
+[PR 11](https://github.com/LimeGS/sprezzatura/pull/11) were merged in order.
+The main merge `66244e87e444d4197c94a3e2efafe33e75753e96` and the reviewed
+PR 11 merge ref share tree `55f3f2f582b1bc85f4db6e6741223196602fa804`.
+All seven PR checks passed. The [Linux receipts](evidence/20261212-cpu.json)
+record the actual product hashes, wheel identities and installed demo.
+See [migration](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007)
+and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/48996171011).
+
+The installed job passed 242 CLI cases, five CT and five restart controls,
+the Studio suite and 27 candidate API cases. Fourteen Colab checks ran on
+CPU. The native GPU export is assigned to the CUDA campaign. Physical
+acceptance remains false for the synthetic demonstration.
+
+## Changes following PR 11
+
+These changes require their own CI receipts. The Ubuntu job now compares all
+three computations to the pinned hashes so a shared change cannot silently
+replace the reference. The isolated installs report wheel and installed
+sizes, metadata startup time, install time and peak RSS. Runtime dependencies
+and real product startup need separate full installations.
+
+Studio now uses the installed CPU demonstration in a host-side MCP and REST
+test. It compares the claimed arguments, checkpoint, field and publication
+digests. An unverified status-only receipt cannot establish success. The
+test uses a disposable host process and leaves real image, worker, UI and
+OIDC verification open.
+
+The SDK revokes a stale advance on pause. The spill path streams canonical
+CSR contrasts. The native consensus comparison covers two restrictions.
+Zarr crops reuse one CT binding. The installed Lean checks include resumed
+Schwarz fields and idempotent target replay. These changes do not establish
+a speedup or full-volume equivalence.
 
 ## Source cut and phase decisions
 
@@ -30,11 +65,11 @@ separately pins every adapted product tree.
 | Scope | Decision and evidence |
 |---|---|
 | P00 | Inventory complete for this cut. Core has 203 files, CLI 529 and Studio 391 before local adaptations. |
-| P01 | PR 10 closed the installed CPU replay of 235 failures plus seven controls. The new [comparison](golden-cpu.md) requires all nine product digests across A, A1 and the candidate. Full original profiles, measurements and real inputs remain open. |
-| P02 | Historical mechanical import complete for 20261211-main-01. The inventory, distributions and CPU demo are recorded below. The 2.1.1 delta is reconciled. Require the new [isolated installs](isolated-products.md) and installed CPU demo before accepting the current products. |
+| P01 | The [comparison](golden-cpu.md) matched all nine products across A, A1 and the PR 11 candidate. Full original profiles, measurements and real inputs remain open. |
+| P02 | Closed for this source cut. The 2.1.1 delta, three distribution builds, [isolated installs](isolated-products.md) and installed CPU demo passed on PR 11. |
 | P04 | Native CT workers now use the same typed request as the CLI. Parser defaults were reviewed. Runtime and remaining profile checks are pending. |
-| P05 | The child process keeps the managed journal lock if the SDK exits during a sweep. The new regression awaits CI. Legacy recovery and concurrency coverage remain open. |
-| P10 | PR 10 verified the installed Lean artifacts and selected bridges. This evidence is scoped to those cases. Other operators and complete recovery still require correspondence checks. |
+| P05 | The child process keeps the managed journal lock if the SDK exits during a sweep. The original recovery case passed on PR 11. Legacy recovery and concurrency coverage remain open. |
+| P10 | PR 11 verified the installed Lean artifacts and selected bridges. This evidence is scoped to those cases. Other operators and complete recovery still require correspondence checks. |
 
 Colab supports public, custom and inferred AFV inputs. Its standalone
 installation targets the pinned public 2.1.1 release. The notebook selects
@@ -42,8 +77,8 @@ resident CUDA SLIM for sample and full exports. The CPU workflow handles
 input selection and spiral recovery. Real export and resume run in
 `cuda-cli` with a device. No GPU result is recorded for this cut.
 
-Read the new PR's pilot and installed-science receipts first. For rollback
-use a fresh checkout of `c800023f8262e87ac86f9856cd6460d276fe6d23` and
+Review the pilot and installed-science jobs for the current revision first. For rollback
+use a fresh checkout of `66244e87e444d4197c94a3e2efafe33e75753e96` and
 rebuild its matching products. Use stopped data copies and the
 [recovery procedure](rollback.md).
 
@@ -51,7 +86,7 @@ rebuild its matching products. Use stopped data copies and the
 |---|---|
 | Core 2.1.1 | Git tree `877cb04c9886201f130d9de055c42b8e8991fe24` |
 | CLI 2.1.1 | Git tree `bf82600c8087736dad43a1ef8af0fc7aa3d1be1b` |
-| Studio 2.0.0 | Git tree `b78cd93777ca811ca35b2620a496604a7e37470b` |
+| Studio 2.0.0 | Git tree `bcfecdf5208522c232db3782cf8a07b5a02f6b24` |
 | Historical Linux x86-64 binary | SHA-256 `e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f` |
 | SDK 0.0.1.dev0 | Standard library client and matching executable. The scientific adapter needs matching Core and CLI wheels. |
 

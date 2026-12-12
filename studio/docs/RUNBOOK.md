@@ -122,7 +122,9 @@ make client-check       # generated TypeScript client matches OpenAPI
 
 Use an isolated Studio Python with the installed candidate adapters and contracts. Set `PY` to that interpreter and `PACKAGES` to the distribution directory. For a fresh capture, archive the previous `deploy/candidate` directory and run `make freeze-contract`. This creates the snapshot, lock, coverage matrix, inventory and runtime candidates together. Keep them together when rebuilding the services. Run `make runtime-check` with the original wheel directory. Never edit the snapshot by hand.
 
-For a CPU-only preflight, `make test-candidate-api CLI_PYTHON=/absolute/path/to/cli/python` introspects a locally installed CLI in an isolated subprocess. This tests the 59 API routes, new typed recipes, MCP permissions, rejected requests, simulated worker claims and receipt discovery. Its temporary parser capture cannot qualify an image or a scientific output.
+Run `make test-candidate-api CLI_PYTHON=/absolute/path/to/cli/python` with the installed CPU candidate. The test captures its parser, checks Studio's 59 route mappings, and exercises typed recipes, MCP permissions, rejected requests and receipt discovery.
+
+The classical demo creates a plan over MCP, queues the run through REST and claims the assignment as a test worker. An isolated host subprocess runs the installed CLI with the validated arguments in a temporary workspace. The test requires a nonempty gallery and a complete run, verifies the field and checkpoint digests and checks that REST and MCP report the same field artifact. Look for the `studio-host-cpu-demo` JSON record. A successful export does not establish convergence or physical acceptance. The worker registration and transport are local test fixtures. A deployed worker, Docker identity, OIDC, UI and GPU execution require separate qualification.
 
 ## Workers and runtime profiles
 

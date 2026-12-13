@@ -3,7 +3,75 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
-## Native field integration · 2026-12-13
+## Pre-GPU integration · 2026-12-13
+
+Base [PR 16](https://github.com/LimeGS/sprezzatura/pull/16) merged at
+`b10bc2464ebd735863370d861927b5e0a409e07a`. All older receipts below
+describe their original inputs. The following checks used the updated
+component trees identified in [the import record](../../provenance/import.json).
+
+The [private integration PR](https://github.com/LimeGS/sprezzatura/pull/17)
+adds [isolated GPU setup](gpu-runner.md#fresh-cu128-host). Local wheel
+installation matched all 301 files. Launcher tests cover one-device scope,
+physical device identity, failure propagation and checkout changes using
+fixtures. On the first PR head, [migration](https://github.com/LimeGS/sprezzatura/actions/runs/49178670942)
+and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49178670896)
+reported eight failed jobs with zero steps and no runner names. Check the
+newest run independently.
+
+### Changes
+
+* Rebuilt the [host matrix](compatibility.csv) from the shared CLI and SDK
+  configuration. Independent wheel capture matched 39 roots, 59 operations
+  and digest `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
+  The frozen 55-operation contract stays unchanged. Image checks remain open.
+* [Native Jacobi](../field-cpu.md#fp32-jacobi) supports FP32 iterations, exact
+  anchors and FP64 stopping checks. FP64 is the default. AMG requires FP64
+  CPU. The optional [observation cache](../field-dispatch.md) validates the
+  contents of each crop and refreshes exterior values on every visit.
+* [Spill conversion](../prepared-spill.md) streams prepared constraints to
+  disk. The standalone solver pages its schedule. The 256-cubed grid limit
+  is an admission ceiling. A synthetic run used 1,048,576 nodes, 2,097,153
+  rows and 1,024 blocks under a 24 MiB address-space limit per child. It
+  reproduced the continuous field after a pause. Disk space and filesystem
+  cache remain separate requirements. [E2](../tiles.md) stays opt-in because
+  tile initialization reduced sweeps but increased total time on this fixture.
+* The [scientific SDK](../sdk.md) exposes reconstruction, continuation,
+  independent residual verification, surface extraction, spirals and sheet
+  export. Configuration, field preparation, scroll processing, spiral geometry
+  and publication are separated from argument parsing. The optional
+  [C++20 Qual kernels](../../components/cli/docs/NATIVE_QUAL.md) cover bounded
+  fibre generation. YAML, model code and reference generation have separate
+  installation extras. Full installs retain them.
+
+### Local evidence and remaining checks
+
+* Linux x86-64 passed the fast and pilot checks, source reconstruction,
+  wheel and source packaging, isolated product installation, Core verification
+  and 1,690 Core tests. Release and ASan/UBSan each passed nine CTests with
+  leak detection disabled for the sanitized run. CUDA compiled for SM 75,
+  80, 86, 89 and 90. Physical device execution is pending.
+* The 16 installed scientific suites passed 108 cases. Synthetic CT, AFV,
+  Lasagna, field continuation, mesh, spiral and atlas ran through the SDK.
+  Local and HTTP Zarr checks reproduced the masks and returned zero maximum
+  sampled error. CT and restart campaigns passed all five checks each.
+  The Web UI backend passed 989 tests including dependency-related retries.
+  The separate installed CLI contract suite passed all 88 cases.
+* The Linux host reports a cgroup but has no readable controller mount.
+  The same 23 CLI cases failed on this tree and the base. The portable and
+  component comparisons refused three products (LSCM patches, LSCM sheet and
+  the native sheet mean-value map). Keep memory admission enabled. Rerun
+  `make test-cpu` on a host with a readable memory controller, including
+  `tests/scientific_sdk.py --sheets`. Docker is required for the bare runtime,
+  images and deployment. Local context staging did not build the images.
+* The [Lean retry on the base](https://github.com/LimeGS/sprezzatura/actions/runs/49172886939)
+  returned zero steps and no runner name. Recheck CI on the integrated SHA.
+  Run [GPU qualification](gpu-runner.md) with two visible devices, including
+  the [direct cuDSS comparison](slim-direct.md), followed by real CT,
+  deployment, browser, Lean, platform, performance and rollback checks.
+  No production defaults have been switched to experimental kernels.
+
+## Prior native field integration · 2026-12-13
 
 The [scientific CLI](../field-pipeline.md) accepts `--field-kernel native`.
 The [host library](../field-dispatch.md) runs the C++20 sweep plan, block
@@ -95,7 +163,7 @@ and receipts below retain their original identities.
 * P05–P07. Publish a new session with a durable initial cursor and admit
   prepared grids by node and row budgets before materializing inputs.
   Retain the previous executable and SDK to resume old workspaces.
-  Complete NPZ preparation still requires RAM.
+  This earlier check used the resident NPZ converter. See the current spill path above.
 * P08–P09. The [resident CUDA replay](slim.md) checks pinned crop inputs
   and the [sheet comparison](../../tools/compare_sheet_exports.py) validates
   stopped exports. Run on authorized hardware and real data before claiming
@@ -271,7 +339,7 @@ separately pins every adapted product tree.
 | P00 | Inventory complete for this cut. Core has 203 files, CLI 529 and Studio 391 before local adaptations. |
 | P01 | The [comparison](golden-cpu.md) matched all nine products across A, A1 and the PR 11 candidate. Full original profiles, measurements and real inputs remain open. |
 | P02 | Closed for this source cut. The 2.1.1 delta, three distribution builds, [isolated installs](isolated-products.md) and installed CPU demo passed on PR 11. |
-| P04 | Native CT workers now use the same typed request as the CLI. Parser defaults were reviewed. Runtime and remaining profile checks are pending. |
+| P04 | Shared configuration, typed reconstruction and field SDK, surface and sheet adapters, split CLI processing | Validate remaining notebook and deployment entry points against the installed SDK |
 | P05 | The child process keeps the managed journal lock if the SDK exits during a sweep. The original recovery case passed on PR 11. Legacy recovery and concurrency coverage remain open. |
 | P10 | PR 11 verified the installed Lean artifacts and selected bridges. This evidence is scoped to those cases. Other operators and complete recovery still require correspondence checks. |
 
@@ -410,10 +478,10 @@ on `migration/p05-recovery`.
 | P03 | Host parser mapped 59 operations across 39 roots. Split Studio control, worker and preview profiles. Added native binary and SDK identity checks | Capture the real candidate image and demonstrate UI, API and MCP execution for each operation. Exercise the opt-in native prepared launcher on the real image |
 | P04 | Registry, public imports, lazy loading, observation SDK, explicit native prepared CLI and SDK, installed module comparison | Finish extracting the remaining CLI logic and notebook paths. Validate all profiles |
 | P05 | Native snapshots, budgets, process signals, event delivery, replay checks and same-format upgrade probes, managed restart journal | Complete event reconciliation, cache and concurrency matrix and legacy cross-format recovery |
-| P06 | C++20 FP64 Jacobi PCG and bounded AMG-PCG on prepared rows | Remaining operators and full precision and platform matrix |
-| P07 | Paged vectors, temporary rows, ordered Schwarz, two levels and tile merge comparison | Complete legacy block parity, mixed precision, full volume preparation and local tile solves |
-| P08 | Resident FP64 CUDA SLIM with cuDSS selected for native Linux flattening | Execute on NVIDIA hardware, migrate the GPU field solver and qualify multiple devices |
-| P09 | Prepared NPY to native field to verified mesh with original Python extraction, C++ CT samples | Remaining CT preparation, extraction, UV, TIFXYZ and real inputs |
+| P06 | C++20 FP64 and FP32 Jacobi, FP64 AMG, spectral grids, nonlinear relations and absolute bounds | Complete the platform and real-input precision matrix |
+| P07 | Paged schedules, streamed NPZ conversion, bounded cache, Schwarz restart and paired tile initialization | Measure full-volume memory, disk traffic, concurrency and numerical parity |
+| P08 | FP32 and FP64 CUDA Jacobi, resident SLIM and isolated direct cuDSS comparison | Run the hardware, multi-device, determinism and memory campaigns |
+| P09 | Native CT sampling and optional bounded Qual tracing and fitting. SDK surface and sheet workflows | Validate LSCM and full-volume products, profile remaining Python geometry and verify GPU flattening |
 | P10 | Historical Core audit of 280 declarations and 153 selected checks. Both installed artifacts accepted four small native fields each and rejected their modified counterparts | Correspondence for other operators and the full recovery path |
 | P11 | Installed Studio suite passed 870 tests before the last inventory change. All 41 affected tests and 27 candidate API cases passed on the updated wheel | Real Docker workers, remote scan browser cases, live OIDC, production CT and upgrade drills |
 | P12 | Private Git bundle, distributions, evidence index and rollback procedure | Release evidence matrix, production measurements, physical review and independent acceptance |

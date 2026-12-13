@@ -706,19 +706,33 @@ def test_solver_kernel_reaches_options_only_when_nondefault(tmp_path, kernel):
         field_workflow.load_run_config(path)
 
 
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_native_prepared_preserves_precision_and_cache_settings(tmp_path, dtype):
+    path, config = prepared(tmp_path)
+    config["solver"].update(kernel="native", dtype=dtype)
+    config["execution"]["prepared_cache_bytes"] = 1024
+    path.write_text(json.dumps(config))
+    loaded = field_workflow.load_run_config(path)
+    assert loaded["solver"]["kernel"] == "native"
+    assert loaded["solver"]["dtype"] == dtype
+    assert loaded["execution"]["prepared_cache_bytes"] == 1024
+
+
 @pytest.mark.parametrize(
-    "key, name, value",
+    "solver, budget, message",
     [
-        ("solver", "dtype", "float32"),
-        ("execution", "prepared_cache_bytes", 1024),
+        ({"dtype": "float16"}, 0, "float32/float64"),
+        ({"dtype": "float32", "preconditioner": "amg"}, 0, "native float32"),
+        ({}, -1, "prepared_cache_bytes"),
+        ({}, True, "prepared_cache_bytes"),
     ],
 )
-def test_native_prepared_rejects_incompatible_settings(tmp_path, key, name, value):
+def test_native_prepared_rejects_incompatible_settings(tmp_path, solver, budget, message):
     path, config = prepared(tmp_path)
-    config["solver"]["kernel"] = "native"
-    config[key][name] = value
+    config["solver"].update(kernel="native", **solver)
+    config["execution"]["prepared_cache_bytes"] = budget
     path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match="native field"):
+    with pytest.raises(ValueError, match=message):
         field_workflow.load_run_config(path)
 
 

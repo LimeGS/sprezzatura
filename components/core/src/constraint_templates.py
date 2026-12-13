@@ -211,6 +211,34 @@ class StencilConstraints:
         self._lock = threading.Lock()
         self._entries: OrderedDict[tuple[bool, tuple[int, ...], tuple[int, ...]], tuple[Any, int]] = OrderedDict()
 
+    def canonical_rows(self) -> tuple[NDArray[Any], ...]:
+        """Read-only nodes, folded coefficients, weights, targets and original group IDs.
+
+        A repeated node contributes once, at its first nonzero slot. The retained
+        provenance and archive still include all original coefficients. Views
+        protect the internal array shapes from caller changes.
+        """
+        return tuple(a.view() for a in (self._nodes, self._coeff, self._weights, self._targets, self._groups))
+
+    @staticmethod
+    def canonical_gauge(coefficients, weights, groups, rows, precision):
+        """Check complete groups or plain rows from a validated, possibly mapped snapshot.
+
+        Only the selected row IDs, scalar statistics and one coefficient window
+        need be resident. Callers must keep each positive-weight group together.
+        A reliable witness in another window overrides UnreliableGauge.
+        """
+        step = max(1, 65536 // coefficients.shape[1])
+
+        def batches():
+            for start in range(0, len(rows), step):
+                yield start, csr_matrix(coefficients[rows[start : start + step]])
+
+        selected = groups[rows].copy()
+        used = selected >= 0
+        unique, selected[used] = np.unique(selected[used], return_inverse=True)
+        return _constant_gauge(batches, weights[rows], selected, len(unique), precision)
+
     def constant_gauge(self, precision):
         """Check the original rows in bounded batches, including shared-node coalescing."""
 

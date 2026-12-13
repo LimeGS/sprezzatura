@@ -1,7 +1,9 @@
 # Private GPU checks
 
 Use a trusted, disposable Linux x86-64 host with two visible CUDA devices,
-a readable memory controller, Bash, Git, GNU Make, coreutils and
+a readable memory controller, Bash, Git, GNU Make, coreutils, CMake 3.20 or
+later, OpenSSL 3 development files, a C++20 compiler, a compatible CUDA
+toolkit with nvcc and
 `nvidia-smi` access to both physical GPUs. Provide a
 dedicated Python 3.12 virtual environment outside the checkout. Install the
 Core, CLI and SDK wheels built from the reviewed commit, the CLI test stack,
@@ -17,6 +19,83 @@ version reported by PyTorch, independently of the host driver version.
 Other PyTorch runtimes fail preflight. Keep the historical launcher off the host. The launcher
 checks the installed payload and CUDA package versions. It does not install
 software, provision a runner or change device visibility.
+
+## Fresh cu128 host
+
+Use an Ubuntu 24.04 CUDA 12.8 development image with a compatible driver.
+Install [the Ubuntu development packages](../../components/cli/tools/ubuntu-packages.txt),
+`libssl-dev`, `ca-certificates` and `uv`. The runtime wheels alone do not
+provide the full CUDA compiler. Keep a writable, executable temporary
+directory available for the direct cuDSS probe. Set `TMPDIR` if needed.
+Make sure the process can read its cgroup memory limits and usage.
+Two matching physical cards, such as two L4s or two A100s, are recommended
+for the exact cross-device comparisons. MIG slices cannot establish two
+independent physical devices.
+
+Use a full clone at the reviewed revision. Set `WORK` to a new absolute
+directory with an existing parent outside the checkout. Use a canonical
+path without spaces. Run the following from the repository root.
+
+```bash
+bash tools/prepare_gpu.sh "$REVIEWED_SHA" "$WORK"
+export SCIENCE_PYTHON="$WORK/science/bin/python"
+export OUT="$WORK/results"
+bash tools/qualify_gpu.sh "$REVIEWED_SHA"
+```
+
+Preparation checks the toolchain and memory controller before syncing
+both hashed cu128 locks. It builds the local Core, CLI and SDK wheels in
+isolation, installs them offline into the new science environment and
+checks the installed files. The two upstream archive dependencies require
+GitHub access for a cold install. The standalone CLI application installer
+pins its historical Core. Avoid running that installer over this environment.
+The separate Lasagna inference environment is outside the fixture campaign.
+Preparation alone produces no hardware qualification.
+
+For a single visible device, use the following **instead of** the last
+command with a fresh `OUT`. This runs only `test-cuda`. It cannot qualify
+the two-device case. The default launcher still requires both campaigns.
+
+```bash
+bash tools/qualify_gpu.sh "$REVIEWED_SHA" --single
+```
+
+The launcher verifies the installed files, CUDA pins, device availability
+and memory controller. For two devices it matches distinct physical UUIDs
+using `nvidia-smi`. It derives `CUDAARCHS` from visible capabilities unless
+the operator supplies it. It rejects checkout changes during the run.
+
+## Remaining CPU checks on a host with memory accounting
+
+These focused checks cover the cases refused on a host with no visible
+memory controller. Keep the installed environment and use fresh output
+directories. The full CPU and release campaigns remain separate.
+
+```bash
+(
+  set -eu
+  export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+  cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+  cmake --build "$WORK/cpu" --target wf_solver --parallel 2
+  export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"
+  "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
+    components/cli/tests/test_field_cpu.py \
+    components/cli/tests/test_cli_flags_end_to_end.py::test_prepared_mesh_to_whole_sheet_lscm_ct_xyz_without_user_json
+  "$SCIENCE_PYTHON" -I tests/scientific_sdk.py --sheets
+  "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$WORK/portable"
+)
+```
+
+## Solver checks
+
+`test-cuda` includes the production CuPy SLIM checks and a separate
+`cuda-cudss-direct` comparison. The latter compiles a temporary C++20
+probe against the installed CUDA 12 headers and libraries. For a two-face
+mesh it compares a single direct cuDSS step with the locked CuPy path and
+an independent dense reference. Inspect matrix, RHS, UV and energy errors
+in the log. Passing this experiment does not switch the production backend
+or qualify full-sheet performance. The field checks also cover FP32 Jacobi
+and the FP64 residual. Use two visible devices for the multi-GPU comparison.
 
 ## Before merge
 

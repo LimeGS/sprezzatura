@@ -94,6 +94,10 @@ def _row_statistics(matrix, precision=np.float64):
     return response, magnitude, error
 
 
+class UnreliableGauge(ValueError):
+    """No reliable witness in this set of rows, but exact shift invariance also failed."""
+
+
 def _constant_gauge(batches, weights, groups, group_count, precision):
     """Resolve an absolute witness, or establish exact shift invariance of the stored rows."""
     _require_gradual_underflow()
@@ -133,7 +137,9 @@ def _constant_gauge(batches, weights, groups, group_count, precision):
             else:
                 nonzero = math.fsum(chain(values, reference[group])) != 0
             if nonzero:
-                raise ValueError("the absolute constraint gauge is not representable reliably in the selected dtype")
+                raise UnreliableGauge(
+                    "the absolute constraint gauge is not representable reliably in the selected dtype"
+                )
     return False
 
 

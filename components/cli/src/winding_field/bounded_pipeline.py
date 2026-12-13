@@ -293,7 +293,7 @@ def _store_curves(db, root, key, pieces, family, source_id, quota, reserve):
         db.execute("INSERT OR REPLACE INTO progress VALUES (1,?)", (key + 1,))
 
 
-def _trace_and_fit(volume, root, meta, config, stop):
+def _trace_and_fit(volume, root, meta, config, stop, engine):
     from .bounded_predictions import QualWindows
     from .bounded_qual import QualFields, PagedField, trace_seeds, finish_curves, sample_field
     from .bounded_journal import CurveJournal
@@ -304,7 +304,9 @@ def _trace_and_fit(volume, root, meta, config, stop):
     )
     reader = QualWindows(volume, model, invalid_value=config.get("invalid_value"))
     factor = config.get("fibre_downsample", 2)
-    fields = QualFields(tuple(map(int, volume.shape)), reader.read, downsample=factor)
+    fields = QualFields(
+        tuple(map(int, volume.shape)), reader.read, downsample=factor, engine=engine
+    )
     lo = np.asarray(meta["roi_lo_zyx"]) // factor
     hi = np.asarray(meta["roi_hi_zyx"]) // factor
 
@@ -317,6 +319,7 @@ def _trace_and_fit(volume, root, meta, config, stop):
     identity = dict(
         producer=meta["producer_identity"],
         seed_order="region1024-priority-centrality-zyx-v1",
+        **({"native_qual_sha256": engine.sha256} if engine is not None else {}),
         roi_lo=meta["roi_lo_zyx"],
         roi_hi=meta["roi_hi_zyx"],
         fibre_downsample=factor,
@@ -338,7 +341,9 @@ def _trace_and_fit(volume, root, meta, config, stop):
                     finally:
                         source.close()
 
-                status = trace_seeds(global_seeds(), family, families[family], journal, stop=stop)
+                status = trace_seeds(
+                    global_seeds(), family, families[family], journal, stop=stop, engine=engine
+                )
                 if status == "PAUSED":
                     return False
             atomic_json(
@@ -364,7 +369,8 @@ def _trace_and_fit(volume, root, meta, config, stop):
 
         class Native:
             def sample(self, xyz):
-                return np.column_stack([sample_field(p, xyz) for p in native])
+                read = engine.sample if engine is not None else sample_field
+                return np.column_stack([read(p, xyz) for p in native])
 
         db = _curve_db(root / "candidates.sqlite")
         try:
@@ -383,6 +389,7 @@ def _trace_and_fit(volume, root, meta, config, stop):
                     family,
                     Native(),
                     downsample=factor,
+                    engine=engine,
                 )
                 pieces = (
                     fitted[a:b].astype("f8") * factor + (factor - 1) / 2
@@ -411,17 +418,24 @@ def fibres(volume, run, config, stop=None):
         raise ValueError(
             f"bounded Qual ROI origin must be a multiple of{2 * factor} to preserve seed parity"
         )
+    from .qual_native import configured
+
+    engine = configured()
+    native_identity = {"native_qual_sha256": engine.sha256} if engine is not None else {}
     bind(
         root / "INPUT.json",
         dict(
             producer=meta["producer_identity"],
             algorithm="paged-global-qual-v1",
+            **native_identity,
             fibre_downsample=factor,
         ),
     )
     marker = run / "FIBRES.json"
     if marker.exists():
         receipt = json.loads(marker.read_bytes())
+        if receipt.get("native_qual_sha256") != native_identity.get("native_qual_sha256"):
+            raise ValueError("bounded Qual binary identity changed")
         if any(
             file_sha(root / name) != receipt[key]
             for name, key in [
@@ -433,7 +447,7 @@ def fibres(volume, run, config, stop=None):
             raise ValueError("bounded fibre artifacts changed")
         return receipt
     try:
-        if not _trace_and_fit(volume, root, meta, config, stop):
+        if not _trace_and_fit(volume, root, meta, config, stop, engine):
             return dict(status="PAUSED")
     finally:
         # Release all Qual readers/model references before the Lasagna support pass.
@@ -477,6 +491,7 @@ def fibres(volume, run, config, stop=None):
     receipt = dict(
         status="FIBRES_READY",
         method="qual-v2-bounded-global",
+        **native_identity,
         spatial_index=True,
         curves=count,
         sha256=file_sha(root / "fibres.sqlite"),

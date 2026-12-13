@@ -54,6 +54,7 @@ VARIABLE = set(EXECUTION) | {
     "field_local_workers",
     "field_local_devices",
     "field_kernel",
+    "field_dtype",
     "field_memory",
     "field_pair_scope",
     "field_prior_calibration",

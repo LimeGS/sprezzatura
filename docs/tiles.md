@@ -2,8 +2,8 @@
 
 This CPU check compares the installed CLI and core against reference A on one
 synthetic scroll. It starts from finished tile checkpoints. It covers the merge
-and its readers, leaving tile inference, local reconstruction and initialization
-of Schwarz from a merged field for separate experiments.
+and its readers. See [the E2 experiment](#e2-experiment-with-tile-initialization)
+for local reconstruction and initialization of Schwarz from a merged field.
 
 Use a candidate science environment containing installed CLI and core wheels.
 Use a second interpreter with the original CLI-pinned core and the same
@@ -114,3 +114,30 @@ is independent of `numerical_status`. Failure to converge stops the campaign
 and retains the failed sample. Exit zero means numerical checks completed.
 Production CT throughput, database recovery and hardware scaling remain
 outside this experiment.
+
+### Reproducibility and memory
+
+After timing, the harness runs each arm once more in a fresh interpreter.
+It verifies the digest, problem, partition and cursor of every generation
+from zero through the committed sweep. A continuous solve must reproduce
+that entire sequence. Repeating the absolute resume target must preserve
+it. Both checks reload the seed from the corresponding merged field for
+the candidate and reconstruct the published physical values. All timed
+samples and the separate run must agree on inputs, seed, correction,
+checkpoint sequence, output and sweep count.
+
+The `restart` section in `report.json` records these identities and separate
+peak RSS figures in bytes for each adapter and its largest child. The
+measurements end before continuous replay. They can include pages inherited
+at launch, exclude temporary storage and do not measure simultaneous
+process-tree memory. To inspect one arm independently, append
+`--audit reference` or `--audit candidate` to the command above. Its fresh
+directory receives `restart.json` with no paired timing verdict.
+
+In a Linux x86-64 development run on a shared host, ten measured pairs
+passed the numerical comparison and both fresh restarts matched. The
+tile seed reduced the sweep count from 13 to 8. End-to-end median times
+were 310 ms from zero and 1,931 ms with tile initialization. The median
+paired time ratio was 6.19 with a 95% bootstrap interval from 5.97 to
+6.59. The worst field error was 3.644e-9 turns. This synthetic case
+does not justify enabling tile initialization by default.

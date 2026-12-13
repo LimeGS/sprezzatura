@@ -76,6 +76,12 @@ int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
                            const int64_t* indptr, const double* data, const double* weights,
                            const int64_t* groups, int* anchored, char error[256]);
 
+// Same original coefficients and buffers. Check the FP32 summation envelope
+// before restricting a full-domain constraint archive to Dirichlet blocks.
+int wf_constraint_gauge_fp32_v1(size_t rows, size_t width, size_t count,
+                                const int64_t* indptr, const double* data, const double* weights,
+                                const int64_t* groups, int* anchored, char error[256]);
+
 // Stack two local CSR inventories with independent consensus namespaces.
 // The caller concatenates data, columns, weights and values verbatim. Output
 // capacities are left.rows + right.rows (+1 for indptr) and the combined

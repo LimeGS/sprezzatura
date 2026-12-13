@@ -34,6 +34,13 @@ Use the CUDA image for native sheet and chart SLIM. On CPU, explicitly select
 projection/LSCM charts with `--flattening-method default` when creating a run.
 Historical checkpointed SLIM exports are outside this candidate.
 
+For a wheel install, select `[models]` to run the Qual model, `[generation]` for
+the reference spline generator, and `[yaml]` to read YAML settings. Install
+`[models,generation,yaml]` for the original full CLI. Prepared arrays and
+imported AFV with imported surfaces do not need these extras. Bounded Qual
+runs can use the [C++ spline library](docs/NATIVE_QUAL.md) with `[models]`.
+The existing full Docker locks retain all three capabilities.
+
 The installation steps below describe the standalone CLI checkout. **Docker is the default**. Use `wf` in place of `winding-field` in the examples.
 
 ### 1A. Install with `wf` (default)
@@ -622,7 +629,7 @@ Use `--lasagna-cos-downsample`, `--lasagna-grad-mag-downsample`,
 | `--tifxyz-config FILE` | Separate request for the Linux-only experimental direct route |
 | `--coverage-target 1 --surface-time-limit 1800` | Native mapped mesh-area target / cumulative active seconds per W |
 | `--preconditioner jacobi\|amg` | Field PCG preconditioner: Jacobi (default) or algebraic multigrid, far fewer iterations on large blocks; Jacobi runs keep their identity |
-| `--field-kernel eager\|fused\|native` | Choose eager PyTorch (default), fused Triton (CUDA) or [native C++](../../docs/field-pipeline.md) for field solves and checkpointing. Native requires FP64, zero prepared cache and the matching host library. CPU supports Jacobi and AMG. CUDA also requires the device library and supports Jacobi. A missing backend fails the request. |
+| `--field-kernel eager\|fused\|native` | Choose eager PyTorch (default), fused Triton (CUDA) or [native C++](../../docs/field-pipeline.md) for field solves and checkpointing. Native needs the matching host library. Jacobi accepts `--field-dtype float64` (default) or `float32`. AMG requires CPU and FP64. CUDA Jacobi also requires the device library. A positive `--prepared-cache-bytes` retains immutable observation buffers within the requested budget. A missing backend fails the request. |
 | `--field-memory auto\|disk\|field\|all` | Host RAM use of the field solve: measured at start (default), every block on disk, whole field in RAM with one checkpoint per sweep, or field plus all observations in RAM; same field in every tier ([memory tiers](docs/SOLVER-PERFORMANCE.md#host-memory-tiers-and-multi-block-solves)) |
 | `--field-observation-disk auto\|off` | Observations also on disk (default auto): RAM first, then RAM and disk, then disk; a resume or extension reads them instead of sampling again; same field either way ([disk tier](docs/SOLVER-PERFORMANCE.md#host-memory-tiers-and-multi-block-solves)) |
 | `--field-coarse-factor F`, `--field-pair-scope global` | Experimental: two-level Schwarz coarse correction / fibre pairs over the whole grid (the default scope with a coarse factor); both change the field; whole scrolls use the [tile workflow](docs/SCROLL.md) |
@@ -686,7 +693,7 @@ controls). Statement coverage was **84.01%**: 14,683 of 17,478 statements across
 qualification. To run the checks from the checkout:
 
 ```bash
-uv pip install --constraint docker/cli.in '.[test,tifxyz]' pytest-cov
+uv pip install --constraint docker/cli.in '.[test,tifxyz,generation,models,yaml]' pytest-cov
 python -m pytest -q --cov=winding_field --cov-report=term-missing
 ```
 

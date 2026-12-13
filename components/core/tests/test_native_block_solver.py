@@ -41,7 +41,7 @@ def sdk(monkeypatch, tmp_path, host):
     calls, probes = [], []
     cpu_digest = hashlib.sha256(Path(os.environ["WF_SOLVER_LIBRARY"]).read_bytes()).hexdigest()
 
-    def digest(device, *, probe):
+    def digest(device, *, probe, dtype="float64"):
         if probe:
             probes.append(device)
         return cpu_digest if device == "cpu" else DIGEST
@@ -80,9 +80,11 @@ def sdk(monkeypatch, tmp_path, host):
 @pytest.mark.parametrize(
     "change, message",
     [
-        (dict(dtype="float32"), "float64"),
+        (dict(dtype="float16"), "dtype"),
+        (dict(dtype="float32", preconditioner="amg"), "jacobi"),
         (dict(preconditioner="amg", device="cuda:0"), "jacobi"),
-        (dict(prepared_cache_bytes=1), "prepared_cache_bytes"),
+        (dict(prepared_cache_bytes=-1), "integer run setting"),
+        (dict(prepared_cache_bytes=True), "integer run setting"),
         (dict(device="mps"), "device"),
         (dict(maxiter=1 << 64), "maxiter"),
         (dict(rtol=True), "rtol"),
@@ -94,6 +96,34 @@ def test_invalid_native_settings_never_open_a_store(tmp_path, sdk, change, messa
         solve_blocks(tmp_path / "run", kernel="native", **dict(case(tmp_path), **change))
     assert not (tmp_path / "run").exists()
     assert not sdk.calls and not sdk.probes
+
+
+def test_fp32_probes_selected_precision_and_caches_only_static_inputs(tmp_path, host, monkeypatch):
+    probes = []
+    original = host.library_digest
+
+    def digest(device, *, probe, dtype="float64"):
+        if probe:
+            probes.append((device, dtype))
+        return original(device, probe=probe, dtype=dtype)
+
+    monkeypatch.setattr(host, "library_digest", digest)
+    settings = dict(case(tmp_path), kernel="native", dtype="float32", rtol=2e-5)
+    fields = []
+    for name, budget in (("tiny", 1), ("warm", 65536)):
+        root = tmp_path / name
+        result = solve_blocks(root, **settings, prepared_cache_bytes=budget)
+        checkpoint, field, support = state(root)
+        assert checkpoint["identity"]["dtype"] == "float32"
+        assert result["solver_kernels"] == {"native-cpu-v1": 4}
+        stats = result["prepared_cache_stats"]
+        assert stats["peak_bytes"] <= budget
+        assert (stats["hits"] > 0) == (name == "warm")
+        assert support.all() and field.flat[0] == 0.0
+        fields.append(field)
+    assert probes == [("cpu", "float32"), ("cpu", "float32")]
+    np.testing.assert_array_equal(fields[0], fields[1])
+    np.testing.assert_allclose(fields[0], np.broadcast_to(np.arange(6) * 0.25, settings["shape"]), rtol=0, atol=2e-4)
 
 
 def test_native_dispatch_passes_live_values_and_pins_the_binary(tmp_path, sdk):
@@ -138,7 +168,7 @@ def test_native_dispatch_passes_live_values_and_pins_the_binary(tmp_path, sdk):
     with pytest.raises(ValueError, match="checkpoint identity"):
         solve_blocks(root, resume=True, **options)
     adapter.write_bytes(b"# SDK adapter\n")
-    sdk.library_digest = lambda device, *, probe: "b" * 64
+    sdk.library_digest = lambda device, *, probe, dtype="float64": "b" * 64
     for kernel in ("native", "eager", "fused"):
         with pytest.raises(ValueError, match="checkpoint identity"):
             solve_blocks(root, resume=True, **dict(options, kernel=kernel))
@@ -162,7 +192,7 @@ def test_colour_workers_use_the_probed_cuda_library(tmp_path, sdk):
 def test_secondary_device_failure_precedes_any_store_write(tmp_path, sdk):
     options = dict(case(tmp_path), kernel="native", colours=8, checkpoint="sweep", local_devices=["cuda", "cuda:1"])
 
-    def digest(device, *, probe):
+    def digest(device, *, probe, dtype="float64"):
         if device == "cuda:1":
             raise RuntimeError("unavailable CUDA device")
         return DIGEST
@@ -170,7 +200,7 @@ def test_secondary_device_failure_precedes_any_store_write(tmp_path, sdk):
     sdk.library_digest = digest
     with pytest.raises(RuntimeError, match="unavailable CUDA device"):
         solve_blocks(tmp_path / "run", **options)
-    sdk.library_digest = lambda device, *, probe: DIGEST if device == "cuda:0" else "c" * 64
+    sdk.library_digest = lambda device, *, probe, dtype="float64": DIGEST if device == "cuda:0" else "c" * 64
     with pytest.raises(ValueError, match="differs across"):
         solve_blocks(tmp_path / "run", **options)
     assert not (tmp_path / "run").exists() and not sdk.calls
@@ -184,7 +214,7 @@ def test_device_probe_waits_for_admission_and_rechecks_library(tmp_path, sdk):
 
     def admit():
         assert not sdk.probes and not sdk.calls
-        sdk.library_digest = lambda device, *, probe: "b" * 64
+        sdk.library_digest = lambda device, *, probe, dtype="float64": "b" * 64
 
     with pytest.raises(RuntimeError, match="identity changed during admission"):
         solve_blocks(root, admit=admit, **options)

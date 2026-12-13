@@ -89,6 +89,7 @@ class Qualification(unittest.TestCase):
                 "studio",
                 "browser",
                 "cuda-slim",
+                "cuda-cudss-direct",
                 "cuda-eager",
                 "cuda-fused",
                 "multigpu",
@@ -130,7 +131,10 @@ class Qualification(unittest.TestCase):
                 self.assertEqual(
                     jobs[name].requires, ("field-native", "installed-identity")
                 )
-                self.assertEqual(jobs[name].argv[1:], ("-I", script))
+                expected = ("-I", script)
+                if name == "scientific-sdk":
+                    expected += ("--sheets",)
+                self.assertEqual(jobs[name].argv[1:], expected)
             self.assertIn("ct-build", jobs["profiles"].requires)
             self.assertEqual(
                 "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
@@ -165,6 +169,8 @@ class Qualification(unittest.TestCase):
         self.assertEqual(
             q.FIELD_SUITES["field-pipeline"], "tests/native_field_pipeline.py"
         )
+        self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/scientific_sdk.py")
+        self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/cudss_direct.py")
         self.assertFalse(scripts - separate - suites)
         self.assertFalse(suites & separate)
 
@@ -531,6 +537,7 @@ class Qualification(unittest.TestCase):
                     "cli-resume",
                     "sdk-cli",
                     "cuda-slim",
+                    "cuda-cudss-direct",
                     "cuda-cli",
                 }:
                     self.assertIn("installed-identity", jobs[name].requires)

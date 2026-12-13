@@ -216,12 +216,14 @@ def validate_field_kernel(
     if kernel not in ("eager", "fused", "native"):
         raise ValueError("field_kernel must be eager, fused or native")
     if kernel == "native":
-        if dtype != "float64" or preconditioner not in ("jacobi", "amg"):
-            raise ValueError("native field solves require float64 and jacobi or amg")
+        if dtype not in ("float32", "float64") or preconditioner not in ("jacobi", "amg"):
+            raise ValueError("native fields require float32 or float64 and jacobi or amg")
+        if dtype == "float32" and preconditioner != "jacobi":
+            raise ValueError("native float32 fields require jacobi")
         if preconditioner == "amg" and any(d != "cpu" for d in devices):
             raise ValueError("native CUDA field solves require the jacobi preconditioner")
-        if prepared_cache_bytes != 0:
-            raise ValueError("native field solves require prepared_cache_bytes=0")
+        if type(prepared_cache_bytes) is not int or prepared_cache_bytes < 0:
+            raise ValueError("native prepared_cache_bytes must be a nonnegative integer")
 
 
 def native_field_identity(config):
@@ -230,7 +232,10 @@ def native_field_identity(config):
     from block_solver import native_solver_identity
 
     return native_solver_identity(
-        config.get("device", "cpu"), config.get("field_local_devices"), probe=False
+        config.get("device", "cpu"),
+        config.get("field_local_devices"),
+        probe=False,
+        **({"dtype": config["field_dtype"]} if "field_dtype" in config else {}),
     )
 
 
@@ -270,10 +275,13 @@ def validate_config(config):
         raise ValueError("field_observation_disk must be auto or off")
     if config.get("preconditioner", "jacobi") not in ("jacobi", "amg"):
         raise ValueError("block workflows require preconditioner='jacobi' or 'amg'")
+    if "field_dtype" in config and config.get("field_kernel") != "native":
+        raise ValueError("--field-dtype requires --field-kernel native")
     validate_field_kernel(
         config.get("field_kernel", "eager"),
         config.get("preconditioner", "jacobi"),
         config.get("prepared_cache_bytes", 0),
+        config.get("field_dtype", "float64"),
         devices=config.get("field_local_devices") or [config.get("device", "cpu")],
     )
     if config.get("field_status_policy", "all") not in ("all", "checkpoints"):

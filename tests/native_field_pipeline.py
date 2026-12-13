@@ -385,13 +385,47 @@ class FieldPipeline(unittest.TestCase):
         verified = self.cli("prepared", "verify", "--output", run)
         self.assertTrue(verified["global_converged"])
 
+    def test_fp32_cli_solve_and_cache(self):
+        recipe, truth, mask = fixture(self.root)
+        config = read(recipe)
+        config["solver"]["rtol"] = 2e-5
+        recipe.write_text(json.dumps(config))
+        fields = []
+        for budget in (0, 65536):
+            run = self.root / f"run-{budget}"
+            result = self.cli(
+                "prepared",
+                "build",
+                "--config",
+                recipe,
+                "--output",
+                run,
+                "--dtype",
+                "float32",
+                "--prepared-cache-bytes",
+                str(budget),
+            )
+            self.assertEqual(
+                read(run / "CHECKPOINT.json")["identity"]["dtype"], "float32"
+            )
+            self.assertTrue(result["local_solves_converged"])
+            field, observed = decoded(run)
+            np.testing.assert_array_equal(observed, mask)
+            np.testing.assert_allclose(field, truth, atol=0.002, rtol=0)
+            fields.append(field)
+        np.testing.assert_array_equal(*fields)
+
     def test_explicit_native_never_falls_back(self) -> None:
         recipe, _, _ = fixture(self.root)
         for name, library, flags in (
             ("missing", self.root / "absent.so", []),
-            ("float32", LIBRARY, ["--dtype", "float32"]),
+            ("float32-amg", LIBRARY, ["--dtype", "float32", "--preconditioner", "amg"]),
             ("cuda-amg", LIBRARY, ["--preconditioner", "amg", "--device", "cuda:0"]),
-            ("cache", LIBRARY, ["--prepared-cache-bytes", "65536"]),
+            (
+                "unsupported",
+                LIBRARY,
+                ["--preconditioner", "amg", "--dtype", "float32", "--device", "cuda:0"],
+            ),
         ):
             with self.subTest(name=name):
                 run = self.root / name

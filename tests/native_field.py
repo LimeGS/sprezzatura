@@ -1,4 +1,4 @@
-"""Compare the installed FP64 field SDK with Core and an independent dense solve."""
+"""Compare the installed field SDK with Core and an independent dense solve."""
 
 import hashlib
 import json
@@ -146,6 +146,81 @@ class Field(unittest.TestCase):
             field.ravel()[free], np.linalg.solve(reduced, rhs), rtol=1e-10, atol=1e-10
         )
         self.assertAlmostEqual(info["residual_scale"], np.linalg.norm(rhs), places=11)
+
+        single, receipt = solve_field(
+            self.target,
+            self.weights,
+            self.spacing,
+            pairs=pairs,
+            lam=0.375,
+            fixed=fixed,
+            reference=reference,
+            reference_weight=penalty,
+            initial=initial,
+            constraints=rows,
+            dtype="float32",
+            rtol=1e-5,
+        )
+        self.assertTrue(receipt["converged"])
+        self.assertEqual(receipt["dtype"], "float32")
+        np.testing.assert_array_equal(single[anchors], fixed[anchors])
+        solve_values = single.ravel()[free]
+        np.testing.assert_array_equal(solve_values, solve_values.astype(np.float32))
+        np.testing.assert_allclose(
+            solve_values, np.linalg.solve(reduced, rhs), rtol=1e-4, atol=1e-4
+        )
+        self.assertAlmostEqual(
+            receipt["residual_norm"],
+            np.linalg.norm(rhs - reduced @ solve_values),
+            places=11,
+        )
+
+    def test_fp32_fresh_residual_and_repeatability(self):
+        settings = {"dtype": "float32", "rtol": 1e-5, "maxiter": 200}
+        args = (self.target, self.weights, self.spacing)
+        expected, eager = core_solve(*args, **settings)
+        actual, receipt = solve_field(*args, **settings)
+        self.assertTrue(eager["converged"] and receipt["converged"])
+        self.assertEqual(receipt["kernel"], "native-cpu-v1")
+        self.assertEqual(receipt["dtype"], "float32")
+        self.assertEqual(
+            receipt["library_sha256"], library_digest("cpu", dtype="float32")
+        )
+        np.testing.assert_allclose(actual, expected, rtol=2e-4, atol=2e-4)
+        again, same = solve_field(*args, **settings)
+        np.testing.assert_array_equal(again, actual)
+        for key in ("iterations", "residual_norm", "reason"):
+            self.assertEqual(same[key], receipt[key])
+
+        shape = (1, 1, 2)
+        target = np.zeros((*shape, 3))
+        target[..., 0] = 1
+        fixed = np.array([[[1 + 2.0**-28, np.nan]]])
+        field, report = solve_field(
+            target, np.ones(shape), fixed=fixed, dtype="float32", rtol=1e-12, maxiter=3
+        )
+        np.testing.assert_array_equal(field, [[[fixed.flat[0], 2]]])
+        self.assertEqual(report["iterations"], 3)
+        self.assertEqual(report["reason"], "maxiter")
+        self.assertEqual(report["residual_norm"], 2.0**-28)
+
+    def test_fp32_requires_representable_operator_and_matching_library(self):
+        args = (self.target, self.weights, self.spacing)
+        with self.assertRaisesRegex(ValueError, "dtype"):
+            library_digest("cpu", dtype="float16")
+        with (
+            patch("sprezzatura.field._load", return_value=object()),
+            self.assertRaisesRegex(EngineError, "lacks float32"),
+        ):
+            solve_field(*args, dtype="float32")
+        for value in (1e40, 1e-42, 1e-50):
+            with self.subTest(value=value), self.assertRaisesRegex(EngineError, "FP32"):
+                solve_field(*args, dtype="float32", initial=np.full(self.shape, value))
+        matrix = np.zeros((1, self.n))
+        matrix[0, :2] = [1, -1 + 2.0**-30]
+        lost = QuadraticConstraints(matrix)
+        with self.assertRaisesRegex(EngineError, "FP32 constraint gauge"):
+            solve_field(*args, dtype="float32", constraints=lost)
 
     def test_gauges_and_group_offsets(self):
         matrix = np.eye(self.n)[[3, 4, 11]]
@@ -343,7 +418,7 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
             solve_field(self.target, self.weights, self.spacing, field_atol=1e-6)[0],
         )
         for options in (
-            {"dtype": "float32"},
+            {"dtype": "float32", "preconditioner": "amg"},
             {"dtype": "float64", "return_tensor": True},
         ):
             with self.assertRaisesRegex(ValueError, "native"):
@@ -403,7 +478,9 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
         ambiguous = np.zeros((1, self.n))
         ambiguous[0, :2] = [1, np.nextafter(-1.0, 0)]
         for bad in (
-            {"dtype": "float32"},
+            {"dtype": "float32", "preconditioner": "amg"},
+            {"dtype": "float32", "preconditioner": "spectral"},
+            {"dtype": "float32", "field_atol": 1e-4},
             {"dtype": "complex128"},
             {"preconditioner": "amg", "device": "cuda:0"},
             {"preconditioner": "spectral", "device": "cuda"},

@@ -23,7 +23,9 @@ inline void require_constraint_arithmetic() {
 
 // A nonzero response to ones can be an artifact of centering. A single plain
 // row or two rows in a group must resolve an offset beyond summation error.
-template<class Coefficients>
+// Evaluate the original binary64 coefficients, including their low bits,
+// with the error envelope and curvature floor of the iteration precision.
+template<class Precision = double, class Coefficients>
 bool absolute_witness(std::size_t rows, const double* weights, const std::int64_t* labels,
                       Coefficients coefficients, bool padded = false) {
     require_constraint_arithmetic();
@@ -33,7 +35,9 @@ bool absolute_witness(std::size_t rows, const double* weights, const std::int64_
         double lower_weight = 0, upper_weight = 0;
     };
     std::map<std::int64_t, Bounds> groups;
-    const auto floor = std::sqrt(std::numeric_limits<double>::denorm_min());
+    constexpr double epsilon = std::numeric_limits<Precision>::epsilon();
+    constexpr double smallest = std::numeric_limits<Precision>::denorm_min();
+    const auto floor = std::sqrt(smallest);
     for (std::size_t i = 0; i < rows; ++i) {
         const double w = weights[i];
         if (!w) continue;
@@ -45,7 +49,7 @@ bool absolute_witness(std::size_t rows, const double* weights, const std::int64_
             magnitude = arithmetic::checked(magnitude + std::abs(value));
             ++length;
         }
-        const double error = (length + 2) * std::numeric_limits<double>::epsilon() * magnitude;
+        const double error = (length + 2) * epsilon * magnitude;
         if (labels[i] < 0) {
             if (std::sqrt(w) * (std::abs(sum) - error) >= floor) return true;
         } else {

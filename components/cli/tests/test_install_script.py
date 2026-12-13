@@ -178,7 +178,8 @@ def test_shared_auto_runtime_installs_specs_extras_and_wheel(installer):
     assert_core_from_git(calls, work)
     cli = next(c for c in installs if "--extra" in c)
     assert cli[cli.index("--requirements") + 1] == str(work / "pyproject.toml")
-    assert cli.count("--extra") == 2 and "plot" in cli and "tifxyz" in cli
+    extras = [cli[i + 1] for i, item in enumerate(cli) if item == "--extra"]
+    assert sorted(extras) == ["generation", "models", "plot", "tifxyz", "yaml"]
     assert cli[cli.index("--torch-backend") + 1] == "auto"
     assert cli[cli.index("--constraint") + 1] == str(ROOT / "docker/cli.in")
     lasagna = next(c for c in installs if str(home / "lasagna/bin/python") in c)

@@ -1,6 +1,7 @@
 #include "wf/field.hpp"
 
 #include "../../src/solvers/arithmetic.hpp"
+#include "../../src/solvers/gauge.hpp"
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <map>
 #include <numeric>
+#include <type_traits>
 
 namespace {
 using wf::arithmetic::require;
@@ -54,13 +56,65 @@ public:
     T* get() const { return data_; }
 };
 
+// The v1 host ABI carries doubles. Narrow only the Krylov state, never the
+// fixed values, reduced right hand side or the original operator used for
+// the stopping decision. Reject a nonzero scalar rounded to zero.
+template<class Real> Real scalar(double x) {
+    if constexpr (std::is_same_v<Real, float>) {
+        require(x == 0 || (std::abs(x) >= FLT_MIN && std::abs(x) <= FLT_MAX),
+                "CUDA operand outside normal float32 range");
+    }
+    return static_cast<Real>(x);
+}
+
+template<class Real> Buffer<Real> upload(const wf::Vector& host) {
+    if constexpr (std::is_same_v<Real, double>) {
+        return Buffer<double>(host);
+    } else {
+        std::vector<Real> values(host.size());
+        std::transform(host.begin(), host.end(), values.begin(), scalar<Real>);
+        return Buffer<Real>(values);
+    }
+}
+
+template<class Real> void download(const Buffer<Real>& x, double* out, size_t n) {
+    if constexpr (std::is_same_v<Real, double>) {
+        check(cudaMemcpy(out, x.get(), n * sizeof(double), cudaMemcpyDeviceToHost));
+    } else {
+        std::vector<Real> values(n);
+        check(cudaMemcpy(values.data(), x.get(), n * sizeof(Real), cudaMemcpyDeviceToHost));
+        std::copy(values.begin(), values.end(), out);
+    }
+}
+
+// Reject unrepresentable coefficients even on a zero-step solve. A row
+// such as [1, -1 + 2^-30] can lose the only anchor on the constant mode.
+// If that gauge relies on the CSR, also test its response on the device.
+bool validate_fp32(const wf_field_input_v1& a, const wf::FieldSystem& host) {
+    wf::require_constraint_arithmetic();
+    if (a.pair_count) scalar<float>(a.pair_weight);
+    for (auto w : host.grid.edge_weights()) scalar<float>(w);
+    for (auto w : host.reference_weight) scalar<float>(w);
+    for (size_t i = 0; i < a.rows; ++i) scalar<float>(a.row_weights[i]);
+    for (size_t j = 0; j < a.nnz; ++j) scalar<float>(a.data[j]);
+    if (std::any_of(host.fixed.begin(), host.fixed.end(), [](auto f) { return f != 0; }) ||
+        std::any_of(host.reference_weight.begin(), host.reference_weight.end(), [](auto w) { return w > 0; }))
+        return false;
+    const auto row = [&](size_t i) {
+        return std::span(a.data, a.nnz).subspan(a.indptr[i], a.indptr[i + 1] - a.indptr[i]);
+    };
+    require(wf::absolute_witness<float>(a.rows, a.row_weights, a.groups, row), "lost FP32 constraint gauge");
+    return true;
+}
+
 // Convert every transpose/scatter into stable gathers once on the host.
 // Keeping both orientations of each pair preserves duplicate multiplicity.
 struct Sparse {
     Indices pair_ptr, neighbor, col_ptr, row, group_ptr, member;
     wf::Vector coefficient, mass;
+    std::vector<float> mass32;
 
-    explicit Sparse(const wf_field_input_v1& a) {
+    Sparse(const wf_field_input_v1& a, bool fp32) {
         if (a.pair_count && a.pair_weight) {
             pair_ptr.resize(a.nodes + 1);
             for (size_t i = 0; i < a.pair_count; ++i) {
@@ -97,9 +151,15 @@ struct Sparse {
         group_ptr.push_back(0);
         for (const auto& [id, rows] : groups) {
             double total = 0;
+            float rounded = 0;
             for (auto i : rows) {
                 member.push_back(i);
                 total += a.row_weights[i];  // already checked by ConsensusOperator
+                if (fp32) rounded += scalar<float>(a.row_weights[i]);
+            }
+            if (fp32) {
+                require(std::isfinite(rounded), "nonfinite FP32 group mass");
+                mass32.push_back(rounded);
             }
             mass.push_back(total);
             group_ptr.push_back(member.size());
@@ -121,36 +181,51 @@ __device__ double valid(double x) {
     return isfinite(x) && (x == 0 || fabs(x) >= DBL_MIN) ? x : CUDART_NAN;
 }
 
-__device__ double product(double x, double y) {
-    const double z = valid(x * y);
-    return z == 0 && x != 0 && y != 0 ? CUDART_NAN : z;
+__device__ float valid(float x) {
+    return isfinite(x) && (x == 0 || fabsf(x) >= FLT_MIN) ? x : CUDART_NAN_F;
 }
 
+template<class Real> __device__ Real operand(double x) {
+    if constexpr (std::is_same_v<Real, float>) {
+        if (x != 0 && !(fabs(x) >= FLT_MIN && fabs(x) <= FLT_MAX)) return CUDART_NAN_F;
+    }
+    return static_cast<Real>(x);
+}
+
+template<class Real> __device__ Real product(Real x, Real y) {
+    const Real z = valid(x * y);
+    return z == 0 && x != 0 && y != 0 ? static_cast<Real>(CUDART_NAN) : z;
+}
+
+// The scratch arrays are shared between rounded search products and the
+// full precision residual. Widening a rounded product to double is exact.
+template<class Math, class Real>
 __global__ void project(size_t rows, const size_t* ptr, const size_t* cols,
                         const double* data, const double* weights,
-                        const double* x, double* values) {
+                        const Real* x, double* values) {
     for (auto i = first(); i < rows; i += step()) {
-        double total = 0;
+        Math total = 0;
         for (auto j = ptr[i]; j < ptr[i + 1]; ++j)
-            total = valid(total + product(data[j], x[cols[j]]));
-        values[i] = product(weights[i], total);
+            total = valid(total + product(operand<Math>(data[j]), Math(x[cols[j]])));
+        values[i] = product(operand<Math>(weights[i]), total);
     }
 }
 
+template<class Math>
 __global__ void center(size_t groups, const size_t* ptr, const size_t* member,
-                       const double* mass, const double* weights, double* values) {
+                       const Math* mass, const double* weights, double* values) {
     // Groups are disjoint. Walk each in input order, including exterior-only rows.
     for (auto i = first(); i < groups; i += step()) {
         if (!mass[i]) continue;
-        double total = 0;
+        Math total = 0;
         for (auto j = ptr[i]; j < ptr[i + 1]; ++j)
-            total = valid(total + values[member[j]]);
-        double mean = valid(total / mass[i]);
-        if (mean == 0 && total != 0) mean = CUDART_NAN;
+            total = valid(total + Math(values[member[j]]));
+        Math mean = valid(total / mass[i]);
+        if (mean == 0 && total != 0) mean = static_cast<Math>(CUDART_NAN);
         bool invalid = false;
         for (auto j = ptr[i]; j < ptr[i + 1]; ++j) {
             const auto r = member[j];
-            values[r] = valid(values[r] - product(weights[r], mean));
+            values[r] = valid(Math(values[r]) - product(operand<Math>(weights[r]), mean));
             invalid |= !isfinite(values[r]);
         }
         // An empty row has no transpose entries to propagate its own error.
@@ -168,9 +243,11 @@ struct Operator {
     double lambda;
 };
 
-__global__ void apply(Operator a, const double* x, double* out) {
+template<class Math, class Real>
+__global__ void apply(Operator a, const Real* x, double* out) {
     for (auto i = first(); i < a.n; i += step()) {
-        double sum = 0;
+        Math sum = 0;
+        const Math xi = x[i];
         auto stride = a.n;
         for (int d = 0; d < 3; ++d) {
             stride /= a.shape[d];
@@ -178,26 +255,28 @@ __global__ void apply(Operator a, const double* x, double* out) {
             for (int side = 0; side < 2; ++side) {
                 if (side ? !position : position + 1 == a.shape[d]) continue;
                 const auto j = side ? i - stride : i + stride;
-                const auto w = 0.5 * a.weights[i] + 0.5 * a.weights[j];
-                sum = valid(sum + product(w, valid(x[i] - x[j])));
+                const Math w = operand<Math>(0.5 * a.weights[i] + 0.5 * a.weights[j]);
+                sum = valid(sum + product(w, valid(xi - Math(x[j]))));
             }
         }
         if (a.pair_ptr)
             for (auto k = a.pair_ptr[i]; k < a.pair_ptr[i + 1]; ++k)
-                sum = valid(sum + product(a.lambda, valid(x[i] - x[a.neighbor[k]])));
+                sum = valid(sum + product(operand<Math>(a.lambda), valid(xi - Math(x[a.neighbor[k]]))));
         if (a.col_ptr) {
-            double contribution = 0;
+            Math contribution = 0;
             for (auto k = a.col_ptr[i]; k < a.col_ptr[i + 1]; ++k)
-                contribution = valid(contribution + product(a.coefficient[k], a.values[a.row[k]]));
+                contribution = valid(contribution + product(operand<Math>(a.coefficient[k]),
+                                                            Math(a.values[a.row[k]])));
             sum = valid(sum + contribution);
         }
-        if (a.reference) sum = valid(sum + product(a.reference[i], x[i]));
+        if (a.reference) sum = valid(sum + product(operand<Math>(a.reference[i]), xi));
         out[i] = a.fixed[i] && isfinite(sum) ? 0 : sum;
     }
 }
 
-__global__ void direction(size_t n, const double* inverse, const double* r,
-                          double beta, double* p) {
+template<class Real>
+__global__ void direction(size_t n, const Real* inverse, const Real* r,
+                          Real beta, Real* p) {
     for (auto i = first(); i < n; i += step()) {
         const auto z = product(inverse[i], r[i]);
         p[i] = beta ? valid(z + product(beta, p[i])) : z;
@@ -230,34 +309,41 @@ __global__ void finish(unsigned count, const Sums* partials, Sums* total) {
     reduce(value, total);
 }
 
-__global__ void dot(size_t n, const double* x, const double* y, Sums* partials) {
+template<class Real>
+__global__ void dot(size_t n, const Real* x, const double* y, Sums* partials) {
     Sums value{};
     for (auto i = first(); i < n; i += step())
-        value.dot = valid(value.dot + product(x[i], y[i]));
+        value.dot = valid(value.dot + product(double(x[i]), y[i]));
     reduce(value, partials);
 }
 
-__global__ void residual(size_t n, const double* rhs, const double* inverse,
-                         const double* ap, const double* p, double alpha,
-                         double* x, double* r, Sums* partials) {
+template<class Real>
+__global__ void residual(size_t n, const double* rhs, const Real* inverse,
+                         const double* ap, const Real* p, Real alpha,
+                         Real* x, Real* r, Sums* partials) {
     Sums value{};
     for (auto i = first(); i < n; i += step()) {
+        double error;
         if (p) {
             x[i] = valid(x[i] + product(alpha, p[i]));
-            r[i] = valid(r[i] - product(alpha, ap[i]));
+            r[i] = valid(r[i] - product(alpha, Real(ap[i])));
+            error = r[i];
         } else {
-            r[i] = valid(rhs[i] - ap[i]);
+            error = valid(rhs[i] - ap[i]);
+            r[i] = operand<Real>(error);
         }
         const auto z = product(inverse[i], r[i]);
-        value = add(value, {product(r[i], z), product(r[i], r[i])});
+        value = add(value, {product(double(r[i]), double(z)), product(error, error)});
     }
     reduce(value, partials);
 }
 
+template<class Real>
 wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host, double* out) {
     using wf::arithmetic::checked;
     using wf::arithmetic::divide;
-    const Sparse sparse(a);
+    const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(a, host);
+    const Sparse sparse(a, std::is_same_v<Real, float>);
     const auto n = a.nodes;
     const auto count = blocks(n);
     Buffer<uint8_t> fixed(host.fixed);
@@ -267,46 +353,64 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
     Buffer<size_t> group_ptr(sparse.group_ptr), member(sparse.member);
     Buffer<double> data(a.nnz, a.data), weights(a.rows, a.row_weights), values(a.rows);
     Buffer<double> mass(sparse.mass), coefficient(sparse.coefficient);
+    Buffer<float> mass32(sparse.mass32);
     Buffer<double> grid(n, a.weights), reference(host.reference_weight);
-    Buffer<double> rhs(host.rhs), inverse(host.inverse), x(host.initial), r(n), p(n), ap(n);
+    Buffer<double> rhs(host.rhs), ap(n);
+    auto inverse = upload<Real>(host.inverse);
+    auto x = upload<Real>(host.initial);
+    Buffer<Real> r(n), p(n);
     Buffer<Sums> partials(count), total(1);
     const Operator op{n, {a.shape_zyx[0], a.shape_zyx[1], a.shape_zyx[2]},
                       grid.get(), reference.get(), fixed.get(), pair_ptr.get(), neighbor.get(),
                       col_ptr.get(), row.get(), coefficient.get(), values.get(), a.pair_weight};
 
-    auto matvec = [&](const double* input) {
+    auto matvec = [&](const Real* input, auto group_mass) {
+        using Math = std::remove_pointer_t<decltype(group_mass)>;
         if (a.rows) {
-            project<<<blocks(a.rows), threads>>>(a.rows, ptr.get(), cols.get(), data.get(),
-                                                weights.get(), input, values.get());
+            project<Math><<<blocks(a.rows), threads>>>(a.rows, ptr.get(), cols.get(), data.get(),
+                                                       weights.get(), input, values.get());
             check(cudaGetLastError());
         }
         const auto groups = sparse.mass.size();
         if (groups) {
-            center<<<blocks(groups), threads>>>(groups, group_ptr.get(), member.get(), mass.get(),
-                                                weights.get(), values.get());
+            center<Math><<<blocks(groups), threads>>>(groups, group_ptr.get(), member.get(), group_mass,
+                                                      weights.get(), values.get());
             check(cudaGetLastError());
         }
-        apply<<<count, threads>>>(op, input, ap.get());
+        apply<Math><<<count, threads>>>(op, input, ap.get());
         check(cudaGetLastError());
     };
-    auto collect = [&]() {
+    auto search_product = [&]() {
+        if constexpr (std::is_same_v<Real, float>) matvec(p.get(), mass32.get());
+        else matvec(p.get(), mass.get());
+    };
+    auto collect = [&](bool defer_dot = false) {
         check(cudaGetLastError());
         finish<<<1, threads>>>(count, partials.get(), total.get());
         check(cudaGetLastError());
         Sums value;
         check(cudaMemcpy(&value, total.get(), sizeof(value), cudaMemcpyDeviceToHost));
-        checked(value.dot);
+        // The FP64 true norm decides success independently of whether its
+        // residual fits a subsequent FP32 step. Check that dot on restart.
+        if (!defer_dot) checked(value.dot);
         checked(value.square);
         return value;
     };
     auto update = [&](double alpha) {
         // A zero alpha requests the true residual, never a recurrence step.
-        if (!alpha) matvec(x.get());
+        if (!alpha) matvec(x.get(), mass.get());
         residual<<<count, threads>>>(n, rhs.get(), inverse.get(), ap.get(), alpha ? p.get() : nullptr,
-                                     alpha, x.get(), r.get(), partials.get());
-        return collect();
+                                     scalar<Real>(alpha), x.get(), r.get(), partials.get());
+        return collect(std::is_same_v<Real, float>);
     };
 
+    if (check_gauge) {
+        std::vector<Real> ones(n, 1);
+        check(cudaMemcpy(p.get(), ones.data(), n * sizeof(Real), cudaMemcpyHostToDevice));
+        search_product();
+        dot<<<count, threads>>>(n, ap.get(), ap.get(), partials.get());
+        require(collect().dot > 0, "lost FP32 normal-equation gauge");
+    }
     dot<<<count, threads>>>(n, rhs.get(), rhs.get(), partials.get());
     const double norm = checked(std::sqrt(collect().dot));
     const double scale = norm ? norm : 1;
@@ -315,10 +419,10 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
     size_t iterations = 0;
     double beta = 0;
     while (std::sqrt(state.square) > tolerance && iterations < a.maxiter) {
-        require(state.dot > 0, "nonpositive CUDA preconditioned residual");
-        direction<<<count, threads>>>(n, inverse.get(), r.get(), beta, p.get());
+        require(checked(state.dot) > 0, "nonpositive CUDA preconditioned residual");
+        direction<<<count, threads>>>(n, inverse.get(), r.get(), scalar<Real>(beta), p.get());
         check(cudaGetLastError());
-        matvec(p.get());
+        search_product();
         dot<<<count, threads>>>(n, p.get(), ap.get(), partials.get());
         const auto curvature = collect().dot;
         require(curvature > 0, "nonpositive CUDA PCG curvature");
@@ -328,28 +432,28 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
             state = update(0);
             beta = 0;  // restart if recurrence drift gave a false positive
         } else {
-            beta = divide(next.dot, state.dot);
+            beta = divide(checked(next.dot), state.dot);
             state = next;
         }
     }
     const auto residual_norm = checked(std::sqrt(state.square));
-    check(cudaMemcpy(out, x.get(), n * sizeof(double), cudaMemcpyDeviceToHost));
+    download(x, out, n);
     for (size_t i = 0; i < n; ++i) {
         checked(out[i]);
         if (host.fixed[i]) out[i] = host.fixed_values[i];
     }
     return {iterations, residual_norm, scale, residual_norm <= tolerance};
 }
-}  // namespace
 
-extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
-                                 size_t capacity, wf_field_report_v1* report, char error[256]) {
+template<class Real>
+int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
+             wf_field_report_v1* report, char error[256]) {
     if (error) error[0] = '\0';
     try {
         require(input && output && report && capacity >= input->nodes, "invalid CUDA field buffers");
         require(input->device >= 0, "CUDA field requires an explicit device ordinal");
         Device selected(input->device);
-        *report = solve(*input, wf::FieldSystem(*input), output);
+        *report = solve<Real>(*input, wf::FieldSystem(*input), output);
         return 0;
     } catch (const std::exception& e) {
         if (error) std::snprintf(error, 256, "%s", e.what());
@@ -357,4 +461,15 @@ extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
         if (error) std::snprintf(error, 256, "unknown CUDA field failure");
     }
     return 1;
+}
+}  // namespace
+
+extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
+                                 size_t capacity, wf_field_report_v1* report, char error[256]) {
+    return dispatch<double>(input, output, capacity, report, error);
+}
+
+extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
+                                      size_t capacity, wf_field_report_v1* report, char error[256]) {
+    return dispatch<float>(input, output, capacity, report, error);
 }

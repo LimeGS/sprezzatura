@@ -25,8 +25,8 @@ Use `--host --output NEW.csv` to inspect a new matrix without replacing a file.
 ## Host comparison
 
 The reviewed 2.1.1 host matrix now has 39 roots and 59 operations, with
-43 unchanged, 12 changed and four added relative to B. The normalized digest
-is `0e1b6754ce5c88e16a5d363b66a63fd9e28e9d2b8b0e27967671ab199ffe2515`.
+42 unchanged, 13 changed and four added relative to B. The normalized digest
+is `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
 The prior `f6451904` digest included the old 2.1.0 version. Running the
 introspector as a script also changed the default argparse program names
 and produced `99f979f8` on 2.1.1. The installed wheel and image capture

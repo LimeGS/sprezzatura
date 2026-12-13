@@ -48,7 +48,12 @@ assert info["library_sha256"] == library_digest("cpu")
 
 The positional parameters follow Core's `field_solver.solve_field`. This
 entry point defaults to `dtype="float64"` and `preconditioner="jacobi"`.
-CPU solves also support [AMG and spectral preconditioning](field-preconditioners.md).
+Jacobi accepts `dtype="float32"` on CPU and CUDA. The SDK returns an FP64
+array in both modes to preserve the original hard values. In FP32 mode
+the free values are exact widenings of FP32 iterates. The receipt's `dtype`
+identifies iteration precision. The solver checks the original system's
+residual in FP64, including at zero budget. See [FP32 Jacobi](field-cpu.md#fp32-jacobi).
+FP64 CPU solves also support [AMG and spectral preconditioning](field-preconditioners.md).
 CUDA supports Jacobi only. The SDK rejects other precisions, a prepared
 workspace, `return_tensor=True` and kernel overrides. It keeps the requested
 device and propagates failures. To call this implementation through Core,
@@ -98,7 +103,7 @@ can change low bits and the number of iterations relative to Core.
 
 ## Request an absolute error bound
 
-Pass a finite positive `field_atol` to `solve_field` on CPU to require a
+Pass a finite positive `field_atol` to `solve_field` on FP64 CPU to require a
 [bound on the maximum algebraic error](field-cpu.md#optional-absolute-field-error-bound)
 in field units. The SDK reports convergence only when the returned field
 meets both the residual criterion and this bound. If the residual test
@@ -165,7 +170,9 @@ Before reserving a GPU, `library_digest("cuda:0", probe=False)` hashes the
 configured file without loading the library. It cannot verify device
 availability. After admission, `library_digest("cuda:0")` exercises a
 two-node solve on that device. The first solve also performs this probe.
-A successful probe is cached per loaded library and device in the process.
+Use `library_digest("cuda:0", dtype="float32")` to exercise the FP32
+entry point. Missing symbols fail the request. The process caches a
+successful probe per loaded library, device and precision.
 
 ## Verification
 

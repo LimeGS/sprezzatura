@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// One FP64 Jacobi-PCG solve. Caller owns all contiguous host buffers until
+// One field solve. Caller owns all contiguous host buffers until
 // return. Flatten ZYX in C order. All node arrays have nodes entries except
 // target_xyz (3 * nodes interleaved triples). fixed uses NaN for free nodes.
 // The caller declares the gauge, including any implicit zero anchor. No
@@ -44,6 +44,13 @@ typedef struct {
 // capacity is measured in doubles. A non-NULL error buffer holds 256 bytes.
 int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
                       size_t capacity, wf_field_report_v1* report, char error[256]);
+
+// Same buffer contract. Jacobi-PCG uses binary32 for the reduced iterate,
+// preconditioner, operator application and vector updates. Binary64 setup,
+// reductions and a fresh binary64 residual check bind convergence to the
+// original system. Outputs are doubles to preserve hard anchors exactly.
+int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
+                           size_t capacity, wf_field_report_v1* report, char error[256]);
 
 // Optional CPU-only choices. The Jacobi ABI above stays unchanged on both
 // backends. A spectral solve needs one fixed point, all six faces or all

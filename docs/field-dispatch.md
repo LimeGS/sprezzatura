@@ -1,7 +1,7 @@
 # Native block sweeps in Core
 
-Set `kernel="native"` in `block_solver.solve_blocks` to run FP64 sweeps with
-the C++20 host library. Core defaults to `eager`. The Python `eager` and
+Set `kernel="native"` in `block_solver.solve_blocks` to run sweeps with the
+C++20 host library. Jacobi supports FP64 and FP32 iterations. Core defaults to `eager`. The Python `eager` and
 `fused` paths keep their existing checkpoint formats.
 
 ## What runs where
@@ -69,8 +69,12 @@ with TemporaryDirectory() as work:
 ```
 
 For real runs, use a persistent directory and include observation, calibration,
-coordinate and boundary identities. Use `dtype="float64"` and
-`prepared_cache_bytes=0`. The chunk and observation caches remain available.
+coordinate and boundary identities. Choose `dtype="float64"` or `"float32"` for Jacobi. A positive
+`prepared_cache_bytes` caps retained native observation buffers, including
+an overhead allowance per entry. The default zero disables reuse. A content
+digest detects changes even when the caller updates the same storage.
+The solver always rebuilds exterior values and row targets for each visit.
+This budget is separate from chunk caches, transient buffers and peak RSS.
 To try CPU AMG, change the example to `preconditioner="amg"`. Block
 workflows reject spectral preconditioning because a crop can have a
 partially fixed boundary.

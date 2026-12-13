@@ -1,9 +1,12 @@
 """Check the E2 change of coordinates without loading scientific packages."""
 
+import hashlib
 import math
+import tempfile
 import unittest
+from pathlib import Path
 
-from benchmarks.tiles_e2 import WIDTH, rows, validate
+from benchmarks.tiles_e2 import WIDTH, generations, rows, validate
 
 
 class TileExperiment(unittest.TestCase):
@@ -39,6 +42,29 @@ class TileExperiment(unittest.TestCase):
         for seed in ([0], [math.nan, 0], [0, math.inf]):
             with self.assertRaises(ValueError):
                 list(rows((1, 1, 2), [0, 0], seed, 0))
+
+    def test_restart_rejects_corruption_gaps_and_other_objectives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = []
+            for i in range(3):
+                payload = f"WFSCHWARZ1 {WIDTH} problem {i}\n".encode()
+                names.append(hashlib.sha256(payload).hexdigest())
+                (root / names[-1]).write_bytes(payload)
+            pointer = root / "CURRENT"
+            pointer.write_text(names[-1])
+            self.assertEqual(generations(root, "problem", 2), names)
+            with self.assertRaisesRegex(ValueError, "wrong checkpoint"):
+                generations(root, "changed", 2)
+            pointer.write_text(names[1])
+            with self.assertRaisesRegex(ValueError, "wrong committed"):
+                generations(root, "problem", 2)
+            (root / names[0]).unlink()
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                generations(root, "problem", 2)
+            (root / names[1]).write_text("corrupt")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                generations(root, "problem", 2)
 
     def test_reject_wrong_execution_identity(self):
         shape = (5, 5, 48)

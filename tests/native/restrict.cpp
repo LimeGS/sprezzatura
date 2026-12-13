@@ -80,6 +80,26 @@ void gauge() {
               && anchored, "lost gauge with round-to-nearest");
 }
 
+void fp32_gauge() {
+    char error[256]{};
+    const Index labels[] = {-1, -1}, grouped[] = {42, 42}, offsets[] = {0, 1, 2};
+    const double data[] = {1, -1 + std::ldexp(1.0, -30)};
+    const double centered[] = {1, 1 + std::ldexp(1.0, -30)};
+    const double weights[] = {1, 1};
+    int anchored = 0;
+    check(!wf_constraint_gauge_v1(1, 2, 2, nullptr, data, weights, labels, &anchored, error) &&
+              anchored, "FP64 absolute gauge");
+    check(wf_constraint_gauge_fp32_v1(1, 2, 2, nullptr, data, weights, labels, &anchored, error) &&
+              *error, "lost FP32 plain gauge accepted");
+    check(wf_constraint_gauge_fp32_v1(2, 0, 2, offsets, centered, weights, grouped, &anchored, error) &&
+              *error, "lost FP32 group gauge accepted");
+    const double same[] = {1, 1};
+    check(!wf_constraint_gauge_fp32_v1(2, 0, 2, offsets, same, weights, grouped, &anchored, error) &&
+              !anchored, "invariant group needs no witness");
+    check(!wf_constraint_gauge_fp32_v1(2, 0, 2, offsets, data, weights, grouped, &anchored, error) &&
+              anchored, "reliable group witness rejected");
+}
+
 void stack() {
     char error[256]{};
     const Index offsets[] = {0, 2, 2, 3}, labels[] = {0, 0, -1}, rows[] = {1, 2};
@@ -105,5 +125,6 @@ int main() {
     gather();
     stencil();
     gauge();
+    fp32_gauge();
     stack();
 }

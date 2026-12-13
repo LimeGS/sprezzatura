@@ -1,6 +1,6 @@
-# Prepared CPU SDK pilot
+# Sprezzatura SDK
 
-The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
+The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. The standalone session accepts prepared inputs. For CT preparation and scientific solvers use the [scientific workflow](#scientific-workflow-from-ct).
 
 For the separate in-process field solver, use
 [`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
@@ -105,14 +105,14 @@ adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 
 Admission counts both grid nodes and forward edges before opening the
 observation arrays. The resident limits are 65,536 nodes and 131,072 rows.
-With `spill_rows=True` they are 524,288 nodes and 2,097,152 rows. A
+With `spill_rows=True` they are 16,777,216 nodes and 67,108,864 rows. A
 32 × 32 × 64 grid has 65,536 nodes and 191,488 edges, so it needs spill
 even before constraints. AMG is limited to 8,192 resident nodes.
 Each positive-weight plain constraint reserves one additional row and each
-group of k positive-weight members reserves k(k−1)/2. A group of 2,049
-already exceeds the spill budget. The adapter checks the NPZ members
-and normalized array sizes against the same 24 MiB or 272 MiB limit
-as the prepared row file before loading constraints. The converter refuses the complete
+group of k positive-weight members reserves k(k−1)/2. A group of 11,586
+already exceeds the entire spill budget even before charging grid edges.
+The adapter checks the NPZ members and normalized array sizes against the
+24 MiB or 8,704 MiB limit before loading constraints. The converter refuses the complete
 request when limits are exceeded. See [storage limits](prepared-spill.md)
 for term, byte and temporary space requirements.
 
@@ -196,8 +196,11 @@ a halo. Conversion preserves the exact WFROWS1 bytes across batch sizes.
 The observation mask and FP64 field use temporary file mappings. The adapter
 reads each native JSON receipt in batches of at most 64 KiB, verifies every
 field value against the locked snapshot and publishes standard NPY products.
-The public standalone `Session` still returns a tuple. The NPZ constraint
-operator is still built in memory. Verification uses the recipe's chunk size.
+The public standalone `Session` still returns a tuple. Use `PreparedRun`
+with spill enabled for bounded readback. The adapter streams archive
+members to temporary file mappings. Validation and projections use bounded
+source windows. The verification chunk in the recipe bounds local grid arrays.
+See [constraint storage](prepared-spill.md) and [native memory budgets](native.md#file-backed-jacobi-pcg-and-schwarz).
 Budget temporary disk space for the row file, a native JSON receipt, one byte
 per mask entry and eight bytes per field value, plus published products.
 Use a disk-backed temporary directory when RAM is limited. Memory mappings
@@ -263,3 +266,143 @@ solver session. The [CT API](native-ct.md) uses a separate sampler library
 built with `-DWF_CT=ON`. See [storage limits](prepared-spill.md) for the
 prepared workflow and [profile diagnostics](diagnostics.md) for package
 discovery in the current interpreter.
+
+## Scientific workflow from CT
+
+Install Core, CLI and SDK wheels built together as in the
+[field build instructions](field-pipeline.md). Point `WF_SOLVER_LIBRARY` to the
+matching CPU or host library. For local CUDA solves also set `WF_CUDA_LIBRARY`.
+These operations load the scientific stack on demand. Importing the SDK on
+the standalone profile still requires only the standard library.
+
+The following notebook cells use one new directory in the current working
+directory. The first cell builds a local demonstration volume and reads its
+selected CT level. The reader closes on leaving the context. Use an explicit
+device and a positive disk reserve for a production request.
+
+```python
+from pathlib import Path
+from tempfile import mkdtemp
+
+import sprezzatura as sp
+from sprezzatura.surfaces import Spiral, export_sheets, extract
+from winding_field.demo import synthetic
+
+root = Path(mkdtemp(prefix="science-", dir=".")).resolve()
+source = synthetic(root / "ct.zarr")
+job = sp.Reconstruction(
+    source, root / "observations", cache=root / "cache",
+    prediction="classical", offline=True, threads=1,
+    seed_stride=4, device="cpu", reserve_gib=0,
+    field_kernel="native", prepared_cache_bytes=0,
+    surface_output="atlas", sweeps=1,
+)
+estimate = job.plan()
+with job.open_volume() as volume:
+    assert volume.identity == estimate["source"]
+    assert tuple(volume.shape) == (24, 32, 56)
+state = job.prepare()
+assert {"prepare", "fibres"} <= set(state["stages"])
+```
+
+The preparation stage stops at a checkpoint and can report `PAUSED`. Check
+both receipts before starting an independent global solve. The solver reads
+a fixed snapshot of the observations and global fibre pairs. It uses the
+automatic Jacobi policy with its own sweep limit and global tolerance.
+Local arithmetic defaults to FP64 and inherits an explicit `field_dtype`
+from the preparation request. The call below exercises an interruption. On a later process, construct
+`GlobalField` with the same path and call `resume()` directly.
+
+```python
+field = sp.GlobalField(root / "global")
+initial = field.solve(
+    job, kernel="native", max_sweeps=4, global_rtol=1e-3, stop=lambda: True,
+)
+assert initial["reason"] == "PAUSED"
+finished = field.resume()
+assert finished["reason"] == "VERIFIED_CONVERGED"
+receipt = field.verify()
+print(receipt["verification"]["relative_residual"])
+mesh = extract(field, root / "mesh", levels=[3.15])
+assert mesh["status"] == "MESH_READY" and mesh["levels"][0]["faces"] > 0
+```
+
+`verify()` checks a published generation read-only. It checks the input
+inventory, solver identity, verification journal, checkpoint chunks and the
+residual measured on the decoded snapshot. It does not rerun PCG or assess
+physical correctness. A run that stopped with `SWEEP_LIMIT` can continue
+with `field.extend_budget(root / "next", max_sweeps=8)`. The original
+generation remains intact. An interrupted mesh can resume with
+`extract(field, root / "mesh", levels=[3.15], resume=True)`.
+
+To use the ordinary stage sequence instead, run `job.run()` on a fresh
+request, or `sp.Reconstruction.load(job.workspace).run(resume=True)` after
+preparation. The latter example finishes a separate CPU atlas. That sequence
+uses its own solver controls, including optional AMG, a coarse correction
+and local devices. Check the published numerical status separately. A
+completed atlas alone gives no global convergence guarantee.
+
+### Existing AFV and surface observations
+
+Supply the original CT, an AFV file with its coordinate frame, and a complete
+Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
+Classical demo exports lack cos. The [integration case](../tests/scientific_sdk.py)
+uses a synthetic cosine of known period to exercise the full import.
+Replace the two input paths below with compatible products. For external
+winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
+
+```python
+imported = sp.Reconstruction(
+    source, root / "import", cache=root / "cache",
+    fibres="observations/curves.afv",
+    lasagna_input="observations/surface.lasagna.json",
+    device="cpu", offline=True, field_kernel="native", prepared_cache_bytes=0,
+)
+imported.prepare()
+```
+
+`Reconstruction.from_options(values)` resolves the complete set of CLI run
+options, including catalog selections, through the same declarations as the
+command. Pass sparse JSON values with underscore keys. Use `run(until="mesh")`
+for a stage limit. The `config` property returns a detached copy of the
+resolved settings. Use `Reconstruction.from_config(config)` for that exact
+format, with no new defaults.
+
+### Spiral extraction and sheet export
+
+The synthetic axis below uses XYZ world coordinates. Inspect the turn files
+and supported area in `SPIRAL.json`. A cylindrical grid is an intermediate
+geometry product. `Spiral.correct` can write a separate correction from
+AFV fibres. Supply the resulting directory to `Spiral.extract` with
+`correction=...` only after a `GAIN` result for the same field and axis.
+
+```python
+spiral = Spiral(umbilicus=((100., 102., 60.), (100., 102., 190.)), h=1)
+turns = spiral.extract(
+    field, root / "turns", turns=(2, 3), nth=64, min_area_mm2=0, smoothing_um=1,
+)
+assert turns["status"] == "SPIRAL_READY"
+```
+
+Use the indexed mesh bundle from the global solve for CT rendering and
+TIFXYZ. On a Linux x86-64 GPU host, set `CUDA_VISIBLE_DEVICES` to the
+intended GPU UUID and `WINDING_SLIM_BACKEND=cuda` before starting Python.
+The native sheet path uses the existing resident CUDA SLIM dispatcher.
+A request for native sheets rejects the historical backend. Inspect the
+per-level results and coverage before consuming the export.
+
+```python
+sheets = export_sheets(
+    root / "mesh", root / "sheets", source=source,
+    pitch_um=4.0, cache=root / "cache", solver="native",
+)
+print(sheets["levels"])
+```
+
+For an explicit CPU comparison use `solver="lscm"` and
+`scope="patches"` or `scope="sheet"`. Use `stages="uv"` first and
+`stages="ct"` later with the same mesh, settings and output directory
+to avoid a second UV solve. A readable memory limit and sufficient disk
+reserve are required for that path. Run `python -I tests/scientific_sdk.py`
+for the offline scientific integration check. Add `--sheets` on a suitable
+Linux runner to exercise the separate CPU UV and CT stages.

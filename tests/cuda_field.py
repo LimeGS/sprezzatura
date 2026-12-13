@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.sparse import csr_matrix
 from sprezzatura import EngineError
-from sprezzatura.field import solve_field
+from sprezzatura.field import Precision, library_digest, solve_field
 
 
 def problem() -> tuple[dict, np.ndarray, np.ndarray]:
@@ -99,22 +99,26 @@ def problem() -> tuple[dict, np.ndarray, np.ndarray]:
     return args, normal, rhs
 
 
-def check(library: Path, ordinal: int) -> None:
-    os.environ["WF_CUDA_LIBRARY"] = str(library)
-    device = f"cuda:{ordinal}"
+def check_dense(device: str, digest: str, dtype: Precision) -> None:
     args, normal, rhs = problem()
+    args["dtype"] = dtype
+    if dtype == "float32":
+        args["rtol"] = 2e-6
     fixed = args["fixed"].ravel()
     free = np.isnan(fixed)
     reduced = normal[np.ix_(free, free)]
     b = (rhs - normal @ np.nan_to_num(fixed))[free]
     expected = np.linalg.solve(reduced, b)
-    digest = hashlib.sha256(library.read_bytes()).hexdigest()
+    if library_digest(device, dtype=dtype) != digest:
+        raise AssertionError(f"unexpected {dtype} library")
     for budget in (0, 1, 500):
         x, info = solve_field(**args, device=device, maxiter=budget)
         if (
             info["backend"] != "native"
             or info["kernel"] != "native-cuda-v1"
             or info["device"] != device
+            or info["dtype"] != dtype
+            or "kernel_fallback" in info
             or info["library_sha256"] != digest
             or x.dtype != np.float64
             or x.shape != args["fixed"].shape
@@ -122,6 +126,8 @@ def check(library: Path, ordinal: int) -> None:
             raise AssertionError(info)
         np.testing.assert_array_equal(x.ravel()[~free], fixed[~free])
         result = x.ravel()[free]
+        if dtype == "float32":
+            np.testing.assert_array_equal(result, result.astype(np.float32))
         norm = np.linalg.norm(b - reduced @ result)
         scale = np.linalg.norm(b)
         np.testing.assert_allclose(info["residual_norm"], norm, rtol=2e-13, atol=2e-13)
@@ -136,13 +142,98 @@ def check(library: Path, ordinal: int) -> None:
         else:
             if not info["converged"]:
                 raise AssertionError(info)
-            np.testing.assert_allclose(result, expected, rtol=0, atol=1e-9)
+            # This fixture has lambda_min > 0.14 and ||b|| < 11, giving
+            # ||x - x*|| < 1.58e-4 at rtol 2e-6 from its true residual.
+            atol = 1e-9 if dtype == "float64" else 1.58e-4
+            np.testing.assert_allclose(result, expected, rtol=0, atol=atol)
             repeat, again = solve_field(**args, device=device, maxiter=budget)
             np.testing.assert_array_equal(x, repeat)
             for key in ("iterations", "residual_norm", "residual_scale"):
                 if info[key] != again[key]:
                     raise AssertionError((info, again))
 
+
+def check_fp32(device: str) -> None:
+    # A float32 recurrence and a rounded system both see a zero residual
+    # after one step. The original free equation has no exact float32 solution.
+    target = np.zeros((1, 1, 2, 3))
+    target[..., 0] = 1
+    weights = np.ones((1, 1, 2))
+    fixed = np.array([[[3 + 2.0**-30, np.nan]]])
+    for budget in (1, 2):
+        x, info = solve_field(
+            target,
+            weights,
+            fixed=fixed,
+            dtype="float32",
+            device=device,
+            rtol=1e-12,
+            maxiter=budget,
+        )
+        np.testing.assert_array_equal(x.ravel(), [fixed.flat[0], 4.0])
+        if (
+            info["converged"]
+            or info["reason"] != "maxiter"
+            or info["iterations"] != budget
+            or info["residual_norm"] != 2.0**-30
+            or info["residual_scale"] != 4 + 2.0**-30
+        ):
+            raise AssertionError(info)
+    # A constraint that provides the only absolute gauge in FP64 becomes
+    # a pure difference after rounding. A zero-step solve must reject it.
+    from field_constraints import QuadraticConstraints
+
+    lost = QuadraticConstraints(np.array([[1.0, -1 + 2.0**-30]]))
+    with np.testing.assert_raises_regex(EngineError, "FP32 constraint gauge"):
+        solve_field(
+            target, weights, constraints=lost, device=device, dtype="float32", maxiter=0
+        )
+    oversized = SimpleNamespace(
+        matrix=csr_matrix(np.eye(2)),
+        weights=np.full(2, 2.0**127),
+        targets=np.zeros(2),
+        groups=np.zeros(2, dtype=np.int64),
+    )
+    with np.testing.assert_raises_regex(EngineError, "FP32 group mass"):
+        solve_field(
+            target,
+            weights,
+            fixed=fixed,
+            constraints=oversized,
+            device=device,
+            dtype="float32",
+            maxiter=0,
+        )
+    # The recurrence step fits FP32 but its square needs the FP64 reduction.
+    target[..., 0] = 2.0**-76
+    x, info = solve_field(target, weights, dtype="float32", device=device, maxiter=1)
+    np.testing.assert_array_equal(x.ravel(), [0.0, 2.0**-76])
+    if not info["converged"] or info["residual_scale"] != 2.0**-76:
+        raise AssertionError(info)
+    for bad in (2.0**-150, 2.0**128):
+        with np.testing.assert_raises_regex(EngineError, "normal float32 range"):
+            solve_field(
+                target, weights, dtype="float32", initial=weights * bad, device=device
+            )
+    # A true residual below the FP32 range can still be reported at budget
+    # zero. Reject the attempted restart if it would round that value to zero.
+    target[..., 0] = 2.0**-150
+    _, info = solve_field(target, weights, dtype="float32", device=device, maxiter=0)
+    if info["converged"] or info["residual_norm"] != 2.0**-150:
+        raise AssertionError(info)
+    with np.testing.assert_raises(EngineError):
+        solve_field(target, weights, dtype="float32", device=device, maxiter=1)
+    with np.testing.assert_raises(EngineError):
+        solve_field(target, weights, dtype="float32", device="cuda:2147483647")
+
+
+def check(library: Path, ordinal: int) -> None:
+    os.environ["WF_CUDA_LIBRARY"] = str(library)
+    device = f"cuda:{ordinal}"
+    digest = hashlib.sha256(library.read_bytes()).hexdigest()
+    check_dense(device, digest, "float64")
+    check_dense(device, digest, "float32")
+    check_fp32(device)
     weights = np.ones((1, 1, 4))
     target = np.zeros((*weights.shape, 3))
     x, info = solve_field(target, weights, initial=weights, device=device, rtol=1e-12)
@@ -203,7 +294,9 @@ def check(library: Path, ordinal: int) -> None:
         np.testing.assert_array_equal(x.ravel(), [0, budget - 1])
         if info["converged"] != (budget == 2) or info["residual_norm"] != 2 - budget:
             raise AssertionError(info)
-    print(f"Verified native FP64 field solve on {device} with SHA-256 {digest}")
+    print(
+        f"Verified native FP64 and FP32 field solves on {device} with SHA-256 {digest}"
+    )
 
 
 if __name__ == "__main__":

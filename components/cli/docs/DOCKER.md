@@ -360,7 +360,7 @@ the Pillow 13 security fix:
 
 ```sh
 for backend in cpu cu128; do
-  uv pip compile pyproject.toml docker/cli.in --extra plot --extra tifxyz \
+  uv pip compile pyproject.toml docker/cli.in --extra plot --extra tifxyz --extra generation --extra models --extra yaml \
     --python-version 3.12.12 --python-platform x86_64-manylinux_2_39 \
     --torch-backend "$backend" --generate-hashes \
     --build-constraints docker/build-constraints.txt -o "docker/cli-$backend.txt"

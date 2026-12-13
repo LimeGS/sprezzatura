@@ -72,6 +72,7 @@ def run(
     source: NpyObservations,
     devices: tuple[str, ...],
     implementation: dict[str, str],
+    dtype: sdk.Precision,
     *,
     resume: bool = False,
     pause: bool = False,
@@ -99,10 +100,10 @@ def run(
             halo=1,
             checkpoint="sweep",
             colours=8,
-            dtype="float64",
+            dtype=dtype,
             preconditioner="jacobi",
             kernel="native",
-            rtol=1e-10,
+            rtol=1e-10 if dtype == "float64" else 1e-5,
             maxiter=500,
             device=devices[0],
             local_workers=len(devices),
@@ -121,6 +122,7 @@ def run(
         or result["native_solver"] != implementation
         or result["solver_kernels"] != {kernel: expected}
         or manifest["identity"]["kernel"] != "native"
+        or manifest["identity"]["dtype"] != dtype
         or manifest["identity"]["native_solver"] != implementation
         or len(calls) != expected
     ):
@@ -132,7 +134,7 @@ def run(
             or info["kernel"] != kernel
             or "kernel_fallback" in info
             or info["library_sha256"] != implementation["library_sha256"]
-            or info["dtype"] != "float64"
+            or info["dtype"] != dtype
             or info["preconditioner"] != "jacobi"
             or not info["converged"]
             or info["iterations"] <= 0
@@ -164,11 +166,11 @@ def state(root: Path) -> tuple[np.ndarray, dict]:
     }
 
 
-def check(library: Path, root: Path) -> None:
+def check(library: Path, root: Path, dtype: sdk.Precision) -> None:
     os.environ["WF_CUDA_LIBRARY"] = str(library)
     one = ("cuda:0",)
     both = ("cuda:0", "cuda:1")
-    identity = native_solver_identity("cuda:0", both, probe=False)
+    identity = native_solver_identity("cuda:0", both, probe=False, dtype=dtype)
     expected = {
         "engine": "native-blocks-v1",
         "engine_sha256": digest(Path(os.environ["WF_SOLVER_LIBRARY"])),
@@ -180,15 +182,17 @@ def check(library: Path, root: Path) -> None:
     if any(identity[k] != value for k, value in expected.items()):
         raise AssertionError("wrong native field implementation")
     for device in both:
-        if sdk.library_digest(device) != identity["library_sha256"]:
+        if sdk.library_digest(device, dtype=dtype) != identity["library_sha256"]:
             raise AssertionError(f"wrong CUDA field library on {device}")
     source = observations(root)
-    counts = {"one": run(root / "one", source, one, identity)}
-    counts["two"] = run(root / "two", source, both, identity)
+    counts = {"one": run(root / "one", source, one, identity, dtype)}
+    counts["two"] = run(root / "two", source, both, identity, dtype)
     for label, first, second in (("1-2", one, both), ("2-1", both, one)):
         path = root / label
-        counts[f"{label}-first"] = run(path, source, first, identity, pause=True)
-        counts[f"{label}-resume"] = run(path, source, second, identity, resume=True)
+        counts[f"{label}-first"] = run(path, source, first, identity, dtype, pause=True)
+        counts[f"{label}-resume"] = run(
+            path, source, second, identity, dtype, resume=True
+        )
 
     expected, metadata = state(root / "one")
     for label in ("two", "1-2", "2-1"):
@@ -202,6 +206,7 @@ def check(library: Path, root: Path) -> None:
         json.dumps(
             {
                 **identity,
+                "dtype": dtype,
                 "solves": counts,
                 "field_sha256": hashlib.sha256(expected.tobytes()).hexdigest(),
             },
@@ -214,5 +219,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
     options = parser.parse_args()
-    with TemporaryDirectory(prefix="cuda-multi-field-") as directory:
-        check(options.library.resolve(strict=True), Path(directory))
+    for dtype in ("float64", "float32"):
+        with TemporaryDirectory(prefix=f"cuda-multi-field-{dtype}-") as directory:
+            check(options.library.resolve(strict=True), Path(directory), dtype)

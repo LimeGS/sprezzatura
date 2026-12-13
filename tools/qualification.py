@@ -49,6 +49,8 @@ FIELD_SUITES = {
     "field-checkpoint": "tests/native_checkpoint.py",
     "field-blocks": "tests/native_blocks.py",
     "field-pipeline": "tests/native_field_pipeline.py",
+    "scientific-sdk": "tests/scientific_sdk.py",
+    "cudss-reference": "tests/cudss_direct.py",
 }
 ACTIONS = (
     "test-cpu",
@@ -264,6 +266,7 @@ def plan(action: str, out: Path) -> list[Check]:
                 science,
                 "-I",
                 script,
+                *(("--sheets",) if job == "scientific-sdk" else ()),
                 requires=("field-native", "installed-identity"),
             )
         if not verify:
@@ -484,6 +487,14 @@ def plan(action: str, out: Path) -> list[Check]:
             science,
             "-I",
             "tools/check_slim_cuda.py",
+            backend="cuda",
+            requires=("installed-identity",),
+        )
+        add(
+            "cuda-cudss-direct",
+            science,
+            "-I",
+            "tools/check_cudss_direct.py",
             backend="cuda",
             requires=("installed-identity",),
         )
@@ -1086,6 +1097,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         "cli-resume",
         "cli-reference",
         "cuda-slim",
+        "cuda-cudss-direct",
         "cuda-cli",
     ):
         env["PATH"] = os.pathsep.join(

@@ -4,6 +4,7 @@ import argparse
 from . import __version__
 from .flattening.selection import EXPORT_METHODS, SCOPES, SOLVERS
 from .run_options import add_run_options
+from .spiral_workflow import EXTRACTION_WORKERS, FIBRE_FAMILY, SpiralScan
 
 
 def parse_command(argv, tools):
@@ -362,14 +363,16 @@ def parse_command(argv, tools):
         help="origin in um added before scaling --splice-patches (default: patch meta or 0 0 0)",
     )
     p.add_argument("--source", help="CT Zarr path or URL for --phase auto")
-    p.add_argument("--level", type=int, default=0, help="CT pyramid level")
+    p.add_argument("--level", type=int, default=SpiralScan.level, help="CT pyramid level")
     p.add_argument("--voxel-um", type=float, help="CT voxel size when the Zarr has no units")
     p.add_argument("--scroll", help="public catalog scroll identifier")
     p.add_argument("--scan", help="public catalog scan identifier")
     p.add_argument("--offline", action="store_true", help="disable network catalog access")
     p.add_argument("--cache", help="catalog or CT cache directory")
     p.add_argument("--turns", nargs=2, type=int, required=True, metavar=("K0", "K1"))
-    p.add_argument("--workers", type=int, default=1, help="parallel jobs (processes)")
+    p.add_argument(
+        "--workers", type=int, default=EXTRACTION_WORKERS, help="parallel jobs (processes)"
+    )
     p.add_argument(
         "--turn-workers",
         type=int,
@@ -414,7 +417,7 @@ def parse_command(argv, tools):
     )
     p.add_argument(
         "--fibre-family",
-        default="H",
+        default=FIBRE_FAMILY,
         help="AFV family to use (H: along the sheet; HV: H and V together; 'all' for every fibre)",
     )
     p.add_argument(
@@ -521,7 +524,7 @@ def parse_command(argv, tools):
     )
     p.add_argument(
         "--fibre-family",
-        default="H",
+        default=FIBRE_FAMILY,
         help="AFV family to use (H: along the sheet; HV: H and V together; 'all' for every fibre)",
     )
     p.add_argument("--source", help="CT Zarr: field units per sheet from the CT sheet pitch")
@@ -533,7 +536,7 @@ def parse_command(argv, tools):
         action="store_true",
         help="skip CT measurement (use --scroll only for catalog orientation)",
     )
-    p.add_argument("--level", type=int, default=0, help="CT pyramid level")
+    p.add_argument("--level", type=int, default=SpiralScan.level, help="CT pyramid level")
     p.add_argument("--voxel-um", type=float, help="CT voxel size when the Zarr has no units")
     p.add_argument("--cache", help="CT cache directory")
     calibration = p.add_argument_group("calibration settings", argument_default=argparse.SUPPRESS)

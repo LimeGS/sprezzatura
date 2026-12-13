@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// C++20 adaptation of Qualzz/AVF_SPLINE_GENERATOR core.py at 3c8b736.
+// C++20 adaptation of Qualzz/AVF_SPLINE_GENERATOR core.py and prepare.py at 3c8b736.
 // Paged input, one seed per transaction, and deferred windowed coverage.
 // See THIRD_PARTY.md and licenses/qual-Apache-2.0.txt for provenance.
 #include <algorithm>
@@ -549,6 +549,114 @@ void sample(I shape, const Source &src, const double *xyz, int count, float *out
     }
 }
 
+// Qual pools in z,y,x offset order. Binary32 summation, including the
+// operation order before nearest-even quantization, affects seed priority.
+void pool(I n, const float *input, int factor, U8 *output) {
+    if (!input || !output || (factor != 2 && factor != 4) ||
+        n.x > 256 || n.y > 256 || n.z > 256 ||
+        n.x % factor || n.y % factor || n.z % factor) throw invalid;
+    const float count = float(factor * factor * factor);
+    for (int family = 0; family < 2; ++family) {
+        for (int z = 0; z < n.z; z += factor)
+            for (int y = 0; y < n.y; y += factor)
+                for (int x = 0; x < n.x; x += factor) {
+                    float sum = 0;
+                    for (int dz = 0; dz < factor; ++dz)
+                        for (int dy = 0; dy < factor; ++dy) {
+                            const float *row = input + flat({x, y + dy, z + dz}, n);
+                            for (int dx = 0; dx < factor; ++dx) {
+                                if (!(row[dx] >= 0 && row[dx] <= 1)) throw invalid;
+                                sum += row[dx];
+                            }
+                        }
+                    *output++ = static_cast<U8>(std::nearbyint(sum / count * 255.0f));
+                }
+        input += n.x * n.y * n.z;
+    }
+}
+
+// Half-sample reflection includes the boundary sample. Several reflections
+// can be needed on axes shorter than the stencil radius.
+int reflect(int x, int n) {
+    while (x < 0 || x >= n) x = x < 0 ? -1 - x : 2 * n - 1 - x;
+    return x;
+}
+
+// Rounded binary64 exp(-x*x/(2*sigma*sigma))/sum over [-r,r], from
+// the outer tap to the centre. r = round(4*sigma). Freeze the two kernels
+// used by prepare.tensor_axes so platform libm does not perturb ties.
+constexpr std::array pre_blur{
+    0x1.7dff10d1ee066p-16, 0x1.c138a6b624c17p-10, 0x1.336a4e8e9e375p-5,
+    0x1.e9aeb020a6f44p-3, 0x1.c5e85af5bea50p-2}; // sigma 0.9
+constexpr std::array tensor_blur{
+    0x1.7638649a0fcd1p-14, 0x1.0d891ab53680ap-10, 0x1.f1e741f80c9b8p-8,
+    0x1.26dd9e7a284e1p-5, 0x1.bfdc88289323cp-4, 0x1.b42851d1c8a96p-3,
+    0x1.1058ef29a59d7p-2}; // sigma 1.5
+
+template <std::size_t taps>
+void gaussian(I n, std::vector<float> &data, std::vector<float> &scratch,
+              const std::array<double, taps> &weights) {
+    const int size = n.z * n.y * n.x;
+    int stride = size;
+    for (const int width : {n.z, n.y, n.x}) {
+        stride /= width;
+        // Preserve the symmetric pair sum in binary64, centre first, then
+        // outside-in, and round back to float after each one-dimensional pass.
+        std::array<std::array<int, taps - 1>, 128> left, right;
+        for (int p = 0; p < width; ++p)
+            for (int j = 0; j < int(taps) - 1; ++j) {
+                const int d = int(taps) - 1 - j;
+                left[p][j] = (reflect(p - d, width) - p) * stride;
+                right[p][j] = (reflect(p + d, width) - p) * stride;
+            }
+        for (int base = 0; base < size; base += stride * width)
+            for (int p = 0; p < width; ++p) {
+                const int first = base + p * stride;
+                for (int i = first; i < first + stride; ++i) {
+                    double sum = weights.back() * data[i];
+                    for (int j = 0; j < int(taps) - 1; ++j)
+                        sum += weights[j] * (double(data[i + left[p][j]]) + data[i + right[p][j]]);
+                    scratch[i] = float(sum);
+                }
+            }
+        data.swap(scratch);
+    }
+}
+
+void tensors(I n, const U8 *input, const int *ids, int count, float *output) {
+    if (n.x > 128 || n.y > 128 || n.z > 128 || !input || !ids || !output) throw invalid;
+    const int size = n.z * n.y * n.x;
+    if (count < 0 || count > size) throw invalid;
+    for (int i = 0; i < count; ++i)
+        if (ids[i] < 0 || ids[i] >= size) throw invalid;
+    std::vector<float> data(size), scratch(size);
+    for (int i = 0; i < size; ++i) data[i] = input[i] / 255.0f;
+    gaussian(n, data, scratch, pre_blur);
+    std::array<std::vector<float>, 3> gradient;
+    int stride = size;
+    int axis = 0;
+    for (const int width : {n.z, n.y, n.x}) {
+        auto &g = gradient[axis++];
+        g.resize(size);
+        stride /= width;
+        for (int base = 0; base < size; base += stride * width)
+            for (int p = 0; p < width; ++p) {
+                const int left = p ? stride : 0, right = p + 1 < width ? stride : 0;
+                const float scale = left && right ? 0.5f : 1.0f;
+                const int first = base + p * stride;
+                for (int i = first; i < first + stride; ++i)
+                    g[i] = (data[i + right] - data[i - left]) * scale;
+            }
+    }
+    for (int u = 0; u < 3; ++u)
+        for (int v = u; v < 3; ++v) {
+            for (int i = 0; i < size; ++i) data[i] = gradient[u][i] * gradient[v][i];
+            gaussian(n, data, scratch, tensor_blur);
+            for (int i = 0; i < count; ++i)
+                output[9 * i + 3 * u + v] = output[9 * i + 3 * v + u] = data[ids[i]];
+        }
+}
+
 template <typename Work> int checked(Work work) noexcept {
     try {
         work();
@@ -565,7 +673,16 @@ template <typename Work> int checked(Work work) noexcept {
 
 // The versioned private bridge is used only by qual_native.py. Arrays are
 // C-contiguous, shapes and seeds use ZYX, point coordinates use XYZ.
-extern "C" int wf_qual_abi() noexcept { return 1; }
+extern "C" int wf_qual_abi() noexcept { return 2; }
+
+extern "C" int wf_qual_pool(const int *shape, const float *input, int factor, U8 *output) noexcept {
+    return checked([&] { pool(dimensions(shape), input, factor, output); });
+}
+
+extern "C" int wf_qual_tensors(const int *shape, const U8 *input, const int *ids, int count,
+                               float *output) noexcept {
+    return checked([&] { tensors(dimensions(shape), input, ids, count, output); });
+}
 
 extern "C" int wf_qual_ridges(const int *shape, const Source *src, U16 *cent, U8 *seeds) noexcept {
     return checked([&] {

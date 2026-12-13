@@ -21,6 +21,7 @@ import field_store
 from field_runtime import check_resources
 from field_store import atomic_json
 
+from . import geometry_native
 from .util import file_sha as sha
 
 # Tile geometry and the tile cursor become durable together at most this often. One
@@ -458,12 +459,14 @@ class MeshDB:
         self.close()
 
 
-class _LatticePrecisionError(ValueError):
-    pass
+_LatticePrecisionError = geometry_native.LatticePrecisionError
 
 
 def _prepare_tile(values, valid):
     """Level-independent support and range; retain only one tile's boolean mask."""
+    engine = geometry_native.configured()
+    if engine is not None:
+        return engine.prepare(values, valid)
     c = valid[:-1, :, :] & valid[1:, :, :]
     c = c[:, :-1, :] & c[:, 1:, :]
     cells = c[:, :, :-1] & c[:, :, 1:]
@@ -476,6 +479,9 @@ def _prepare_tile(values, valid):
 
 
 def _tile_vertices_vectorized(values, vertices, low, level, origin, spacing):
+    engine = geometry_native.configured()
+    if engine is not None:
+        return engine.vertices(values, vertices, low, level, origin, spacing)
     n = len(vertices)
     if n == 0:
         return (
@@ -561,14 +567,18 @@ def _marching_cubes_tile(values, valid, level, flips=(), *, prepared=None):
     mask, minimum, maximum = _prepare_tile(values, valid) if prepared is None else prepared
     if mask is None or not minimum <= level <= maximum:
         return None
-    with np.errstate(over="ignore", invalid="ignore"):
-        work = (values - level).astype(np.float32)
-    if not valid.all():
-        work[~valid] = 0.0
-    if not np.isfinite(work).all():
-        raise ValueError("shifted field cannot be represented as finite float32")
-    if (valid & (work == 0) & (values != level)).any():
-        raise _LatticePrecisionError("level crossing underflows float32")
+    engine = geometry_native.configured()
+    if engine is not None:
+        work = engine.shift(values, valid, level)
+    else:
+        with np.errstate(over="ignore", invalid="ignore"):
+            work = (values - level).astype(np.float32)
+        if not valid.all():
+            work[~valid] = 0.0
+        if not np.isfinite(work).all():
+            raise ValueError("shifted field cannot be represented as finite float32")
+        if (valid & (work == 0) & (values != level)).any():
+            raise _LatticePrecisionError("level crossing underflows float32")
     if flips:
         work = np.flip(work, axis=flips)
     try:
@@ -724,6 +734,7 @@ def extract_mesh(
         tile=tile,
         total_tiles=total,
         algorithm="lewiner-shifted-f32-adaptive-global-edges-v2",
+        **geometry_native.identity(),
         numpy=np.__version__,
         skimage=version("scikit-image"),
         code={

@@ -9,6 +9,7 @@ import platform
 import numpy as np
 
 
+from . import geometry_native
 from .spiral_cut import SEAM_HALF_WIDTH_CELLS
 from .spiral_orientation import (
     handedness_from_sense,
@@ -180,6 +181,7 @@ def spiral_recipe(request, source, turns):
         "spiral_grid.py",
         "spiral_cut.py",
         "native_mesh.py",
+        "surface_mesh.py",
         "spiral_recipe.py",
         "spiral_io.py",
         "spiral_slabs.py",
@@ -209,6 +211,7 @@ def spiral_recipe(request, source, turns):
         smoothing_um=float(settings["smoothing_um"]),
         seam_half_width_cells=SEAM_HALF_WIDTH_CELLS,
         numeric_contract=dict(
+            **geometry_native.identity(),
             python=platform.python_version(),
             numpy=np.__version__,
             scikit_image=version("scikit-image"),

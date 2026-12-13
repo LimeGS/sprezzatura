@@ -420,6 +420,7 @@ def render_mesh(reader, output, volume, config, stop=None, *, turn_stage=None, p
 
 def work(run, config, until="render", stop=None, token=None, started_epoch=None, only=None):
     from .surface_mesh import MeshReader
+    from . import geometry_native
     from .native_mesh import extract_mesh
     from .field import open_field
     from .meshes import select_levels
@@ -449,6 +450,7 @@ def work(run, config, until="render", stop=None, token=None, started_epoch=None,
             volume.validate_used()
             identity = dict(
                 schema="native-surfaces-v1",
+                **geometry_native.identity(),
                 field_sha256=file_sha(run / "FIELD.json"),
                 source=source.identity,
                 ct=volume.identity,

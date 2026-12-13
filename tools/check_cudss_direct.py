@@ -1,16 +1,15 @@
-"""Compare one direct C++ cuDSS step to the installed CuPy SLIM and a dense oracle."""
+"""Compare iterative C++ cuDSS SLIM to the installed CuPy solver and a dense oracle."""
 
 from __future__ import annotations
 
+import argparse
 import ctypes as ct
 import hashlib
 import json
 import math
-import os
 import subprocess
 import sys
 import tempfile
-from importlib.metadata import distribution
 from pathlib import Path
 
 import numpy as np
@@ -18,18 +17,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import check_slim_cuda as baseline
+from tools import direct_slim as native
 from tools import gpu_environment
 
-SOURCE = ROOT / "engine/backends/cuda/slim"
 XYZ = np.array([[0, 0, 0], [1, 0, 0], [0.9, 1.1, 0.2], [0, 1.3, 0]])
 FACES = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32)
 SEED = np.array([[0, 0], [1.38, 0.1], [1.2, 0.6], [0.05, 1.0]])
 
 
-def dense():
+def dense(seed=SEED):
     # Independent local SVD and dense normal equations without the CSR maps.
     normal = np.eye(8) * 1e-4
-    rhs = SEED.ravel() * 1e-4
+    rhs = seed.ravel() * 1e-4
     for face in FACES:
         a, b, c = XYZ[face]
         first, second = b - a, c - a
@@ -39,7 +38,7 @@ def dense():
         gradients = np.linalg.solve(
             basis, np.array([[-1.0, 1.0, 0.0], [-1.0, 0.0, 1.0]])
         ).T
-        jacobian = SEED[face].T @ gradients
+        jacobian = seed[face].T @ gradients
         u, s, vt = np.linalg.svd(jacobian)
         w = np.where(abs(s - 1) < 1e-8, 1, 1 + 1 / s + 1 / s**2 + 1 / s**3)
         q = (u * w) @ u.T
@@ -91,48 +90,6 @@ def check_geometry(geometry):
         rhs_offsets, np.searchsorted(np.sort(FACES.ravel()), np.arange(5))
     ):
         raise ValueError("invalid RHS references")
-
-
-class Chart(ct.Structure):
-    _fields_ = [
-        (key, ct.c_void_p)
-        for key in (
-            "indices",
-            "uv",
-            "grad",
-            "area",
-            "offsets",
-            "refs",
-            "rows",
-            "cols",
-            "ptr",
-            "rhs_offsets",
-            "rhs_refs",
-            "values",
-            "rhs",
-            "solution",
-            "trial",
-            "energies",
-        )
-    ]
-
-
-def direct(binary: Path, kernels: bytes, geometry):
-    check_geometry(geometry)
-    output = [np.full(k, np.nan) for k in (32, 8, 8, 8, 2)]
-    buffers = (FACES, SEED, *geometry, *output)
-    chart = Chart(*(a.ctypes.data for a in buffers))
-    # Resolve libcuda against the host driver. The pinned wheel libraries
-    # have already been loaded by the reference's package checks.
-    driver = ct.CDLL("libcuda.so.1", mode=ct.RTLD_GLOBAL)
-    step = ct.CDLL(str(binary)).wf_slim_step
-    step.argtypes = [ct.c_char_p, ct.POINTER(Chart), ct.POINTER(ct.c_char)]
-    step.restype = ct.c_int
-    error = ct.create_string_buffer(512)
-    if step(kernels, ct.byref(chart), error):
-        raise RuntimeError(error.value.decode(errors="replace"))
-    del driver
-    return output
 
 
 def validate(geometry, output, reference):
@@ -192,72 +149,308 @@ def validate(geometry, output, reference):
     }
 
 
-def build(binary: Path):
-    def locate(name, path):
-        return str(
-            distribution("nvidia-" + name + "-cu12")
-            .locate_file("nvidia/" + path)
-            .resolve(strict=True)
-        )
-
-    packages = (
-        ("cuda-runtime", "cuda_runtime"),
-        ("cuda-nvcc", "cuda_nvcc"),
-        ("cuda-nvrtc", "cuda_nvrtc"),
-        ("cudss", "cu12"),
+def sheet(height: int, width: int, *, perforated: bool = False, warped: bool = False):
+    """A rolled strip, optionally with a through-hole and nonzero intrinsic curvature."""
+    y, x = np.indices((height, width), dtype=np.float64).reshape(2, -1)
+    i = np.arange(height * width).reshape(height, width)[:-1, :-1].ravel()
+    if perforated:
+        hole = (abs(x[i] - width // 2) <= 2) & (abs(y[i] - height // 2) <= 1)
+        i = i[~hole]
+    faces = np.vstack(
+        [
+            np.column_stack(tri)
+            for tri in ((i, i + 1, i + width), (i + 1, i + width + 1, i + width))
+        ]
     )
-    cmd = [
-        os.environ.get("CXX", "c++"),
-        "-std=c++20",
-        "-O2",
-        "-fno-fast-math",
-        "-ffp-contract=off",
-        "-fPIC",
-        "-shared",
-        *(f"-I{locate(name, path + '/include')}" for name, path in packages),
-        str(SOURCE / "step.cpp"),
-        str(SOURCE / "factor.cpp"),
-        locate("cudss", "cu12/lib/libcudss.so.1"),
-        locate("cuda-nvrtc", "cuda_nvrtc/lib/libnvrtc.so.12"),
-        locate("cuda-runtime", "cuda_runtime/lib/libcudart.so.12"),
-        "-o",
-        str(binary),
-    ]
-    subprocess.run(cmd, check=True)
+    used, compact = np.unique(faces.ravel(), return_inverse=True)
+    faces = compact.reshape(-1, 3).astype(np.int32)
+    x, y = x[used], y[used]
+    radius = width / 3
+    angle = x / radius
+    radial = radius + (0.48 * np.sin(0.35 * x) * np.cos(0.54 * y) if warped else 0)
+    xyz = np.column_stack([radial * np.sin(angle), y, radial * np.cos(angle)])
+    seed = np.column_stack([1.21 * x + 0.09 * y, 0.83 * y + 0.07 * np.sin(0.8 * x)])
+    return xyz, faces, seed
 
 
-def run():
+CLIPPED = np.array([[-0.105, 1.529], [-1.179, 2.044], [-1.680, 2.142], [0.292, -2.477]])
+BACKTRACK = np.array([[1.315, 1.972], [2.39, 1.842], [-1.151, 2.699], [2.344, 1.422]])
+
+
+def fixtures():
+    yield "two-triangles-one-step", (XYZ, FACES, SEED), 1, 0.0
+    yield "two-triangles-converged", (XYZ, FACES, SEED), 200, 1e-6
+    yield "flip-bound", (XYZ, FACES, CLIPPED), 5, 0.0
+    yield "backtrack", (XYZ, FACES, BACKTRACK), 5, 0.0
+    yield "cylinder", sheet(17, 18), 200, 1e-6
+    yield "perforated", sheet(19, 23, perforated=True, warped=True), 12, 0.0
+    yield "rolled-sheet", sheet(97, 97, warped=True), 12, 0.0
+
+
+def frozen(path: Path, sha256: str):
+    xyz, faces, seed = baseline.seed_mesh(baseline.pinned_bytes(path, sha256))
+    seed = np.asarray(seed, dtype=np.float64)
+    return (
+        np.asarray(xyz, dtype=np.float64),
+        np.asarray(faces, dtype=np.int32),
+        seed - seed.min(axis=0),
+    )
+
+
+def digest(array: np.ndarray) -> str:
+    return hashlib.sha256(array.tobytes()).hexdigest()
+
+
+def quality(mesh, result, limit: int, tolerance: float) -> dict:
+    xyz, faces, seed = mesh
+    uv, history = result["uv"], result["energies"]
+    steps = result["iterations"]
+    if (
+        type(steps) is not int
+        or not 1 <= steps <= limit
+        or uv.shape != seed.shape
+        or uv.dtype != np.float64
+        or not np.isfinite(uv).all()
+        or np.any(uv.min(axis=0) != 0)
+        or history.shape != (steps + 1,)
+        or history.dtype != np.float64
+        or not np.isfinite(history).all()
+        or np.any(history <= 0)
+        or np.any(np.diff(history) > 0)
+        or not 0 <= result["backtracks"] <= 12 * steps
+    ):
+        raise ValueError("invalid SLIM history or UV support")
+    # Apply the reference stopping rule independently, including the minimum of two steps.
+    stops = np.flatnonzero(-np.diff(history)[1:] / history[1:-1] < tolerance) + 2
+    if (
+        (steps < limit and not len(stops))
+        or (len(stops) and steps != stops[0])
+        or result["converged"] is not bool(len(stops))
+    ):
+        raise ValueError("invalid SLIM stopping decision")
+    initial = baseline.mesh_energy(xyz, faces, seed)
+    final = baseline.mesh_energy(xyz, faces, uv)
+    if not (
+        final < initial
+        and math.isclose(initial, history[0], rel_tol=1e-10)
+        and math.isclose(final, history[-1], rel_tol=1e-10)
+    ):
+        raise ValueError("invalid decoded SLIM objective")
+    edges = uv[faces[:, 1:]] - uv[faces[:, :1]]
+    det = edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 1, 0] * edges[:, 0, 1]
+    return {
+        "uv_sha256": digest(uv),
+        "initial_energy": initial,
+        "final_energy": final,
+        "inverted": 0,
+        "min_signed_area": float(det.min()) / 2,
+        "energies": history.tolist(),
+        "iterations": steps,
+        "converged": result["converged"],
+        "nnz": result["nnz"],
+        "backtracks": result["backtracks"],
+    }
+
+
+def compare(name, mesh, direct, reference, limit, tolerance, atol=None):
+    measured = quality(mesh, direct, limit, tolerance)
+    expected = quality(mesh, reference, limit, tolerance)
+    if any(
+        measured[k] != expected[k]
+        for k in ("iterations", "converged", "nnz", "backtracks")
+    ):
+        raise ValueError(f"{name}: CuPy and direct solve decisions differ")
+    if (
+        direct["analyses"] != 1
+        or direct["factorizations"] != direct["iterations"]
+        or direct["accepted"] != np.count_nonzero(np.diff(direct["energies"]) < 0)
+        or direct["clipped"] > direct["iterations"]
+        or (name == "flip-bound" and not direct["clipped"])
+        or (name == "backtrack" and not direct["backtracks"])
+        or (name in ("two-triangles-converged", "cylinder") and not direct["converged"])
+    ):
+        raise ValueError(f"{name}: unexpected solver counters")
+    extent = float(np.max(np.ptp(reference["uv"], axis=0)))
+    if atol is None:
+        atol = 1e-8 * max(1.0, extent)
+    errors = np.linalg.norm(direct["uv"] - reference["uv"], axis=1)
+    relative = np.abs(direct["energies"] / reference["energies"] - 1.0)
+    if not (0 <= errors.max() <= atol and relative.max() <= 1e-8):
+        raise ValueError(
+            f"{name}: UV or history mismatch ({errors.max():.6g}, {relative.max():.6g})"
+        )
+    xyz, faces, seed = mesh
+    return {
+        "case": name,
+        "vertices": len(xyz),
+        "faces": len(faces),
+        "input_sha256": {
+            "xyz": digest(xyz),
+            "faces": digest(faces),
+            "seed": digest(seed),
+        },
+        "limit": limit,
+        "tolerance": tolerance,
+        "max_uv_difference": float(errors.max()),
+        "rms_uv_difference": math.sqrt(float(np.mean(errors**2))),
+        "p99_uv_difference": float(np.quantile(errors, 0.99)),
+        "max_relative_energy_difference": float(relative.max()),
+        "uv_bound": atol,
+        "direct": measured,
+        "reference": expected,
+    }
+
+
+def counters(n: int, nf: int, result: dict) -> None:
+    """Check the expected bytes of user buffers, independent of CUDA's allocator."""
+    nnz, steps = result["nnz"], result["iterations"]
+    upload = 4 * (27 * nf + 5 * n + 3 * nnz + 3) + 8 * (2 * n + 7 * nf)
+    arrays = upload + 8 * (9 * nf + nnz + 6 * n + 2 * ((nf + 255) // 256))
+    # One initial objective, one flip bound per step, one objective per trial,
+    # final UVs and (only in the one-step oracle) the system and raw solution.
+    trials = result["accepted"] + result["backtracks"]
+    diagnostic = (
+        (nnz + 4 * n + (2 * n + nf) * trials) if result["trace"] is not None else 0
+    )
+    download = 8 * (1 + steps + trials + 2 * n + diagnostic)
+    if (
+        result["upload_bytes"] != upload
+        or result["download_bytes"] != download
+        or result["array_bytes"] != arrays
+        or result["sampled_device_delta_bytes"] < 0
+        or any(not 0 <= result[key] < math.inf for key in native.TIMINGS)
+        or not 0 < result["compile_s"] <= result["setup_s"] <= result["seconds"]
+        or not 0 < result["iteration_s"] <= result["seconds"]
+    ):
+        raise ValueError("invalid direct timings, buffers or transfers")
+
+
+def same_result(first, repeat) -> None:
+    for key in ("uv", "energies"):
+        if first[key].tobytes() != repeat[key].tobytes():
+            raise ValueError("nonrepeatable direct SLIM output")
+    for key in ("nnz", "iterations", "converged", *native.COUNTERS):
+        if key != "sampled_device_delta_bytes" and first[key] != repeat[key]:
+            raise ValueError("nonrepeatable direct SLIM execution")
+
+
+def check_case(solve, backend, name, mesh, limit, tolerance, atol=None):
+    import cupy as cp
+    from winding_field.native_patches import admit_memory
+
+    xyz, faces, _seed = mesh
+    admit_memory(1536 * len(faces) + 128 * len(xyz), phase="direct SLIM comparison")
+    trace = name == "two-triangles-one-step"
+    before = tuple(map(digest, mesh))
+    options = {"iterations": limit, "tolerance": tolerance}
+    free = cp.cuda.runtime.memGetInfo()[0]
+    sampled = [0]
+
+    def sample():
+        sampled.append(free - cp.cuda.runtime.memGetInfo()[0])
+
+    reference = backend.solve(*mesh, **options, profile=True, check=sample)
+    sample()
+    if before != tuple(map(digest, mesh)):
+        raise ValueError("CuPy modified the inputs")
+    direct = native.direct(solve, *mesh, **options, trace_nnz=32 if trace else 0)
+    counters(len(xyz), len(faces), direct)
+    report = compare(name, mesh, direct, reference, limit, tolerance, atol)
+    if trace:
+        geometry = backend.prepare(xyz, faces)
+        report["dense_oracle"] = validate(geometry, direct["trace"], reference)
+    repeat = native.direct(solve, *mesh, **options, trace_nnz=32 if trace else 0)
+    counters(len(xyz), len(faces), repeat)
+    same_result(direct, repeat)
+    if before != tuple(map(digest, mesh)):
+        raise ValueError("direct solver modified the inputs")
+    report["direct"].update(
+        {key: direct[key] for key in (*native.COUNTERS, *native.TIMINGS)}
+    )
+    report["direct"].update(repeat_identical=True, repeat_seconds=repeat["seconds"])
+    profile = {
+        key: float(reference[key])
+        for key in ("host_setup_s", "setup_s", "iteration_s", "seconds")
+    }
+    phases = {k: float(v) for k, v in reference["phases_s"].items()}
+    if set(phases) != {"local_and_assembly", "factor_and_solve", "line_search"} or any(
+        not 0 <= t < math.inf for t in (*profile.values(), *phases.values())
+    ):
+        raise ValueError("invalid CuPy timings")
+    report["reference"].update(
+        profile,
+        phases_s=phases,
+        sampled_device_delta_bytes=int(max(sampled)),
+    )
+    return report
+
+
+def run(
+    seed: Path | None = None,
+    seed_sha256: str | None = None,
+    atol_um: float | None = None,
+):
     import torch
 
     revision = baseline.clean_revision()
     gpu_environment.verify(torch.version.cuda)
     backend, identity, hashes = baseline.installed_backend()
-    geometry = backend.prepare(XYZ, FACES)
-    check_geometry(geometry)
     kernels = baseline.pinned_bytes(
         Path(backend.__file__).with_name("slim_cuda.cu"), hashes["slim_cuda.cu"]
     )
-    reference = backend.solve(XYZ, FACES, SEED, iterations=1)
+    # Resolve driver symbols in the candidate independently of the pinned
+    # runtime, NVRTC and cuDSS shared libraries loaded by the reference.
+    driver = ct.CDLL("libcuda.so.1", mode=ct.RTLD_GLOBAL)
     with tempfile.TemporaryDirectory(prefix="direct-cudss-") as tmp:
         binary = Path(tmp) / "probe.so"
-        build(binary)
+        native.build(binary, kernels)
         sha = hashlib.sha256(binary.read_bytes()).hexdigest()
-        output = direct(binary, kernels, geometry)
+        solve = native.bind(binary)
+        cases = [check_case(solve, backend, *case) for case in fixtures()]
+        if seed is not None:
+            cases.append(
+                check_case(
+                    solve,
+                    backend,
+                    "frozen-obj",
+                    frozen(seed, seed_sha256),
+                    200,
+                    1e-6,
+                    atol_um,
+                )
+            )
+    del driver
+    if baseline.clean_revision() != revision:
+        raise ValueError("candidate changed during comparison")
     return {
         "status": "PASS",
         "candidate": revision,
-        "case": "two-triangles-one-step",
         "reference_runtime": identity,
-        "candidate_backend": "cpp-cudss-direct",
+        "candidate_backend": "cpp-cudss-direct-v1",
         "reference_sha256": hashes,
         "binary_sha256": sha,
-        "metrics": validate(geometry, output, reference),
+        "seed_sha256": seed_sha256,
+        "cases": cases,
     }
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=Path)
+    parser.add_argument("--seed-sha256")
+    parser.add_argument("--atol-um", type=float)
+    args = parser.parse_args()
+    if any(x is not None for x in vars(args).values()) and not (
+        args.seed
+        and args.seed_sha256
+        and args.atol_um is not None
+        and 0 <= args.atol_um < math.inf
+    ):
+        parser.error(
+            "frozen replay requires --seed, --seed-sha256 and finite nonnegative --atol-um"
+        )
     try:
-        print(json.dumps(run(), sort_keys=True, allow_nan=False))
+        print(json.dumps(run(**vars(args)), sort_keys=True, allow_nan=False))
     except (
         ImportError,
         OSError,

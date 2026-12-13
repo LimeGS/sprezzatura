@@ -6,6 +6,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 
+from . import geometry_native
 from .spiral_cut import centre_xy as _centre
 
 
@@ -154,58 +155,8 @@ def _gaussian_filter_2d_exact(arr, sigma, truncate=4.0):
     return _gaussian_filter1d_exact(out, sigma[1], axis=1, truncate=truncate)
 
 
-def rasterise(vertices, faces, areas, recipe, rows_origin, *, precomputed_ranks=None):
-    """Rasterise one turn's triangles (world XYZ) onto the global theta x z grid.
-
-    Returns None when nothing is kept, else dict(rows=[r0, r1], xyz (rows, nth, 3) world
-    float64 with NaN for empty, stats). ``rows_origin`` is (origin_z, spacing_z).
-    """
-    nth = recipe["nth"]
-    voxel_um = recipe["geometry"]["voxel_um"]
-    z_origin, dz = rows_origin
-    if not len(vertices) or not len(faces):
-        return None
-    if precomputed_ranks is not None:
-        rank = np.asarray(precomputed_ranks, dtype=np.float64)
-        stats = dict(
-            kept_area_mm2=float(np.asarray(areas, dtype=np.float64).sum() * voxel_um**2 / 1e6),
-            dropped_components=0,
-            dropped_area_mm2=0.0,
-        )
-    else:
-        n = len(vertices)
-        graph = coo_matrix(
-            (
-                np.ones(3 * len(faces), dtype=np.int8),
-                (
-                    np.r_[faces[:, 0], faces[:, 1], faces[:, 2]],
-                    np.r_[faces[:, 1], faces[:, 2], faces[:, 0]],
-                ),
-            ),
-            shape=(n, n),
-        )
-        _, label = connected_components(graph, directed=False)
-        component_mm2 = (
-            np.bincount(label[faces[:, 0]], weights=areas, minlength=label.max() + 1)
-            * voxel_um**2
-            / 1e6
-        )
-        kept_components = component_mm2 >= recipe["min_area_mm2"]
-        stats = dict(
-            kept_area_mm2=float(component_mm2[kept_components].sum()),
-            dropped_components=int((~kept_components).sum()),
-            dropped_area_mm2=float(component_mm2[~kept_components].sum()),
-        )
-        keep = kept_components[label[faces[:, 0]]]
-        if not keep.any():
-            return None
-        faces = faces[keep]
-        rank = component_mm2[label[faces[:, 0]]]
-    cx, cy = _centre(recipe["umbilicus"], vertices[:, 2])
-    theta = np.arctan2(vertices[:, 1] - cy, vertices[:, 0] - cx)
-    np.mod(theta, 2 * np.pi, out=theta)
-    u = theta / (2 * np.pi) * nth - 0.5  # column centres at integers
-    w = (vertices[:, 2] - z_origin) / dz  # global field Z node index
+def _reference_hits(vertices, faces, u, w, nth, rank):
+    """NumPy candidate expansion, kept as a parity oracle."""
     f0_all, f1_all, f2_all = faces[:, 0], faces[:, 1], faces[:, 2]
     u0, u1, u2 = u[f0_all], u[f1_all], u[f2_all]
     w0, w1, w2 = w[f0_all], w[f1_all], w[f2_all]
@@ -307,9 +258,79 @@ def rasterise(vertices, faces, areas, recipe, rows_origin, *, precomputed_ranks=
         qq = np.concatenate(qq_chunks)
         P = np.concatenate(p_chunks)
 
+    return tri, cc, qq, P, r_sub
+
+
+def rasterise(vertices, faces, areas, recipe, rows_origin, *, precomputed_ranks=None):
+    """Rasterise one turn's triangles (world XYZ) onto the global theta x z grid.
+
+    Returns None when nothing is kept, else dict(rows=[r0, r1], xyz (rows, nth, 3) world
+    float64 with NaN for empty, stats). ``rows_origin`` is (origin_z, spacing_z).
+    """
+    engine = geometry_native.for_recipe(recipe)
+    nth = recipe["nth"]
+    voxel_um = recipe["geometry"]["voxel_um"]
+    z_origin, dz = rows_origin
+    if not len(vertices) or not len(faces):
+        return None
+    if precomputed_ranks is not None:
+        rank = np.asarray(precomputed_ranks, dtype=np.float64)
+        stats = dict(
+            kept_area_mm2=float(np.asarray(areas, dtype=np.float64).sum() * voxel_um**2 / 1e6),
+            dropped_components=0,
+            dropped_area_mm2=0.0,
+        )
+    else:
+        n = len(vertices)
+        graph = coo_matrix(
+            (
+                np.ones(3 * len(faces), dtype=np.int8),
+                (
+                    np.r_[faces[:, 0], faces[:, 1], faces[:, 2]],
+                    np.r_[faces[:, 1], faces[:, 2], faces[:, 0]],
+                ),
+            ),
+            shape=(n, n),
+        )
+        _, label = connected_components(graph, directed=False)
+        component_mm2 = (
+            np.bincount(label[faces[:, 0]], weights=areas, minlength=label.max() + 1)
+            * voxel_um**2
+            / 1e6
+        )
+        kept_components = component_mm2 >= recipe["min_area_mm2"]
+        stats = dict(
+            kept_area_mm2=float(component_mm2[kept_components].sum()),
+            dropped_components=int((~kept_components).sum()),
+            dropped_area_mm2=float(component_mm2[~kept_components].sum()),
+        )
+        keep = kept_components[label[faces[:, 0]]]
+        if not keep.any():
+            return None
+        faces = faces[keep]
+        rank = component_mm2[label[faces[:, 0]]]
+    cx, cy = _centre(recipe["umbilicus"], vertices[:, 2])
+    theta = np.arctan2(vertices[:, 1] - cy, vertices[:, 0] - cx)
+    np.mod(theta, 2 * np.pi, out=theta)
+    u = theta / (2 * np.pi) * nth - 0.5  # column centres at integers
+    w = (vertices[:, 2] - z_origin) / dz  # global field Z node index
+    if engine is None:
+        result = _reference_hits(vertices, faces, u, w, nth, rank)
+        if result is None:
+            return None
+        tri, cc, qq, P, r_sub = result
+    else:
+        result = engine.hits(vertices, faces, u, w, nth, EPS)
+        if result is None:
+            return None
+        tri, cc, qq, P = result
+        r_sub = rank
+
     r0, r1 = int(qq.min()), int(qq.max()) + 1
-    node = (qq - r0) * nth + cc
     nrow = r1 - r0
+    if nrow * int(nth) > np.iinfo(np.intp).max // (3 * np.dtype(np.float64).itemsize):
+        raise ValueError("spiral grid exceeds addressable XYZ output")
+    node = (qq - r0) * nth + cc
     order = np.argsort(node, kind="stable")
     sorted_node = node[order]
     change = np.empty(len(sorted_node), dtype=bool)
@@ -372,10 +393,13 @@ def rasterise(vertices, faces, areas, recipe, rows_origin, *, precomputed_ranks=
             c_change[1:] = c_sorted[1:] != c_sorted[:-1]
             c_start = np.flatnonzero(c_change)
             c_uniq = c_sorted[c_start]
-            c_cnt = np.diff(np.append(c_start, len(c_sorted)))
-            c_med = np.array(
-                [np.median(v_sorted[s : s + n_c]) for s, n_c in zip(c_start, c_cnt)], np.float64
-            )
+            if engine is not None:
+                c_med = engine.medians(v_sorted, c_start)
+            else:
+                c_cnt = np.diff(np.append(c_start, len(c_sorted)))
+                c_med = np.array(
+                    [np.median(v_sorted[s : s + n_c]) for s, n_c in zip(c_start, c_cnt)], np.float64
+                )
             fallback_col = np.interp(np.arange(nth, dtype=np.float64), c_uniq, c_med)
         fallback = np.broadcast_to(fallback_col[None, :], (nrow, nth)).ravel()
         reference = np.where(good_s, R / np.maximum(S, 1e-9), fallback)
@@ -389,6 +413,9 @@ def rasterise(vertices, faces, areas, recipe, rows_origin, *, precomputed_ranks=
         multi_hit_sep_gt80um=int((spread > 80).sum()),
         multi_hit_share=round(float(n_multi / total), 6),
     )
+    if engine is not None:
+        xyz = engine.resolve(node, order, radius, r_sub[tri], reference, P)
+        return dict(rows=[r0, r1], xyz=xyz.reshape(nrow, nth, 3), stats=stats)
     xyz = np.full((nrow * nth, 3), np.nan)
     single = hits == 1
     if single.any():

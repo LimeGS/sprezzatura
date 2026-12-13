@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import Any, Literal
 
 import numpy as np
 
@@ -294,6 +295,96 @@ _WINDING_PLAN_FLAGS = (
     ("afv_cut_phase_turns", "--afv-cut-phase-turns", repr),
     ("afv_cut_min_cosine", "--afv-cut-min-cosine", repr),
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScrollPlan:
+    """One global lattice, physical CT source and registered fibres."""
+
+    source: str
+    voxel_um: float
+    field_spacing_um: float
+    fibres: str
+    output: str
+    level: int = 0
+    stride: int | None = None
+    bounds: tuple[int, int, int, int, int, int] | None = None
+    tile_nodes: int | str = "auto"
+    gpu_memory_gib: float | None = None
+    jobs_per_gpu: int = 1
+    tile_preconditioner: Literal["jacobi", "amg", "auto"] = "jacobi"
+    tile_kernel: Literal["eager", "fused", "native"] = "eager"
+    tile_dtype: Literal["float32", "float64"] | None = None
+    overlap_nodes: int = DEFAULT_OVERLAP
+    surface_model: Literal["lasagna", "winding-surface"] = "lasagna"
+    coarse: str | None = None
+    fibres_geometry: str | None = None
+    lasagna_input: str | None = None
+    winding_model_path: str | None = None
+    winding_tiles: str | None = None
+    winding_tile_size: int | None = None
+    winding_tile_stride: int | None = None
+    phase_pair_weight: float | None = None
+    max_phase_span_turns: float | None = None
+    embedding_pair_weight: float | None = None
+    embedding_min_cosine: float | None = None
+    afv_cut_phase_turns: float | None = None
+    afv_cut_min_cosine: float | None = None
+    sweeps: int = 8
+    device: str = "cuda"
+    threads: int = 2
+    import_workers: int = 0
+    run_arg: tuple[str, ...] | None = None
+    split_fibres: bool = True
+
+    def execute(self) -> dict[str, Any]:
+        if (
+            self.tile_kernel not in TILE_KERNELS
+            or self.tile_preconditioner not in TILE_PRECONDITIONERS
+        ):
+            raise ValueError("invalid tile kernel or preconditioner")
+        if self.tile_dtype not in (None, "float32", "float64"):
+            raise ValueError("invalid tile dtype")
+        if self.bounds is not None and len(self.bounds) != 6:
+            raise ValueError("bounds must contain six CT coordinates")
+        if self.stride is not None and self.stride <= 0:
+            raise ValueError("stride must be positive")
+        return plan(self)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScrollTiles:
+    """Run the same isolated tile workers for CLI and Python clients."""
+
+    plan: str
+    jobs: int | None = None
+    gpus: str | None = None
+    ids: tuple[str, ...] | None = None
+    executable: tuple[str, ...] | None = None
+    cache: str | None = None
+    cleanup_surface_cache: bool = False
+
+    def execute(self) -> dict[str, Any]:
+        if self.jobs is not None and self.jobs < 1:
+            raise ValueError("tile jobs must be positive")
+        return run_tiles(self)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScrollMerge:
+    """Publish one blended field plus overlap diagnostics."""
+
+    plan: str
+    output: str
+    workers: int = max(1, (os.cpu_count() or 2) // 2)
+    allow_missing: bool = False
+    join: Literal["overlap", "coarse", "none"] = "overlap"
+    coarse_sigma_mm: float = 0.5
+
+    def execute(self) -> dict[str, Any]:
+        if self.join not in JOINS or self.workers < 1:
+            raise ValueError("invalid merge method or worker count")
+        return merge(self)
 
 
 def plan(args):
@@ -1115,13 +1206,13 @@ def _parser():
     p = sub.add_parser("plan", help="choose overlapping tile ROIs on one global field grid")
     p.add_argument("--source", required=True)
     p.add_argument("--voxel-um", type=float, required=True)
-    p.add_argument("--level", type=int, default=0)
+    p.add_argument("--level", type=int, default=ScrollPlan.level)
     p.add_argument("--stride", type=int, help="observation stride (default: field/CT ratio)")
     p.add_argument("--field-spacing-um", type=float, required=True)
     p.add_argument("--bounds", type=int, nargs=6, metavar=("Z0", "Z1", "Y0", "Y1", "X0", "X1"))
     p.add_argument(
         "--tile-nodes",
-        default="auto",
+        default=ScrollPlan.tile_nodes,
         help="largest core nodes per axis (x64; an axis's cores share its 64-node chunks "
         "evenly), or auto (default): the largest tile that one GPU "
         "solves as one block (--gpu-memory-gib, else the smallest visible GPU); auto tiles "
@@ -1136,13 +1227,13 @@ def _parser():
     p.add_argument(
         "--jobs-per-gpu",
         type=int,
-        default=1,
+        default=ScrollPlan.jobs_per_gpu,
         help="with --tile-nodes auto: tiles solved at once on one GPU (memory is divided)",
     )
     p.add_argument(
         "--tile-preconditioner",
         choices=TILE_PRECONDITIONERS,
-        default="jacobi",
+        default=ScrollPlan.tile_preconditioner,
         help="jacobi (default); auto: with --tile-nodes auto, AMG on the largest tile that "
         f"fits the GPU down to {AMG_MIN_TILE_NODES} nodes per axis, else Jacobi; amg forces "
         "AMG. AMG needs ~3.4x the GPU and host memory of Jacobi and was slower with strong "
@@ -1151,7 +1242,7 @@ def _parser():
     p.add_argument(
         "--tile-kernel",
         choices=TILE_KERNELS,
-        default="eager",
+        default=ScrollPlan.tile_kernel,
         help="eager (default); fused: solve tiles with the fused Triton GPU kernels "
         "(run --field-kernel fused; CUDA only, same system and stopping rules). "
         "native selects C++ for each tile (CPU Jacobi or FP64 AMG, CUDA Jacobi)",
@@ -1164,13 +1255,13 @@ def _parser():
     p.add_argument(
         "--overlap-nodes",
         type=int,
-        default=DEFAULT_OVERLAP,
+        default=ScrollPlan.overlap_nodes,
         help=f"extra nodes per side (x{OVERLAP_STEP}, default {DEFAULT_OVERLAP})",
     )
     p.add_argument(
         "--surface-model",
         choices=("lasagna", "winding-surface"),
-        default="lasagna",
+        default=ScrollPlan.surface_model,
         help="surface prediction input for tiles: lasagna (default) or winding-surface",
     )
     p.add_argument("--coarse", default=None, help="completed coarse field run (the prior)")
@@ -1191,14 +1282,15 @@ def _parser():
     p.add_argument("--embedding-min-cosine", type=float, default=None)
     p.add_argument("--afv-cut-phase-turns", type=float, default=None)
     p.add_argument("--afv-cut-min-cosine", type=float, default=None)
-    p.add_argument("--sweeps", type=int, default=8)
-    p.add_argument("--device", default="cuda")
-    p.add_argument("--threads", type=int, default=2)
-    p.add_argument("--import-workers", type=int, default=0)
+    p.add_argument("--sweeps", type=int, default=ScrollPlan.sweeps)
+    p.add_argument("--device", default=ScrollPlan.device)
+    p.add_argument("--threads", type=int, default=ScrollPlan.threads)
+    p.add_argument("--import-workers", type=int, default=ScrollPlan.import_workers)
     p.add_argument("--run-arg", action="append", help="extra flag passed to every tile run")
     p.add_argument(
         "--no-split-fibres",
         dest="split_fibres",
+        default=ScrollPlan.split_fibres,
         action="store_false",
         help="give every tile the full AFV instead of a per-tile copy of its fibres",
     )
@@ -1225,6 +1317,7 @@ def _parser():
     )
     p.add_argument(
         "--cleanup-surface-cache",
+        default=ScrollTiles.cleanup_surface_cache,
         action="store_true",
         help="remove each completed tile's inferred winding-surface cache after it finishes",
     )
@@ -1232,12 +1325,12 @@ def _parser():
     p = sub.add_parser("merge", help="blend completed tiles into one field checkpoint")
     p.add_argument("plan")
     p.add_argument("--output", required=True)
-    p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
-    p.add_argument("--allow-missing", action="store_true")
+    p.add_argument("--workers", type=int, default=ScrollMerge.workers)
+    p.add_argument("--allow-missing", default=ScrollMerge.allow_missing, action="store_true")
     p.add_argument(
         "--join",
         choices=JOINS,
-        default="overlap",
+        default=ScrollMerge.join,
         help="how tiles are made to agree before blending: overlap (default) gives each "
         "tile one constant and one tilt from all the nodes tiles share and keeps their "
         "sheet-following; coarse pulls each tile to the coarse field above "
@@ -1247,7 +1340,7 @@ def _parser():
     p.add_argument(
         "--coarse-sigma-mm",
         type=float,
-        default=0.5,
+        default=ScrollMerge.coarse_sigma_mm,
         help="with --join coarse: replace each tile's (tile - coarse) content above this "
         "Gaussian scale by the coarse field before blending (0 disables)",
     )
@@ -1390,12 +1483,12 @@ def main(argv=None):
             from .counted_density import build
 
             result = build(args)
-        elif args.action == "plan":
-            result = plan(args)
-        elif args.action == "tiles":
-            result = run_tiles(args)
-        elif args.action == "merge":
-            result = merge(args)
+        elif args.action in ("plan", "tiles", "merge"):
+            request_type = {"plan": ScrollPlan, "tiles": ScrollTiles, "merge": ScrollMerge}[
+                args.action
+            ]
+            request = request_type(**{f.name: getattr(args, f.name) for f in fields(request_type)})
+            result = request.execute()
         elif args.action == "site":
             result = site(args)
         else:

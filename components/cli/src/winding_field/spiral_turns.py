@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 
+from . import geometry_native
 from .spiral_cut import cut_width, recover_cuts
 from .spiral_orientation import (
     METADATA_KEY,
@@ -26,6 +27,9 @@ def _fill_seam_rows(valid, xyz, occupied=None, max_jump=None):
     """Safety net: fill an isolated empty row between two non-empty rows by their 3D average."""
     if occupied is None:
         occupied = valid.any(axis=1)
+    engine = geometry_native.configured()
+    if engine is not None:
+        return engine.seams(valid, xyz, occupied, max_jump)
     rows = (1 + np.flatnonzero(~occupied[1:-1] & occupied[:-2] & occupied[2:])).tolist()
     filled = np.zeros(valid.shape, bool)
     for i in rows:
@@ -269,6 +273,7 @@ def _read_turn_edges(output, k, lo, hi, width):
 
 def _cut_slab(field, geometry, recipe, output, start, stop, correction=None, base_source=None):
     """Use the full-scroll native flanks to recover 2D cut columns and 3D seam-bridge ribbons."""
+    geometry_native.for_recipe(recipe)
     nz = geometry["shape_zyx"][0]
     dz = float(geometry["spacing_xyz"][2])
     # One halo row for inter-row faces, one more for the legacy empty-row interpolation.
@@ -342,6 +347,7 @@ def _grid_layout(recipe):
 
 def stitch_turn(output, recipe, k, rows_origin, cut_updates=(), bridge_patches=(), slabs=1):
     """Finalize turns/turn_<k>/: true 3D surface.npz + tiled 2D cylindrical tifxyz."""
+    geometry_native.for_recipe(recipe)
     output = Path(output)
     native_path = output / "work" / "native" / f"turn_{k}.npz"
     if not native_path.is_file():

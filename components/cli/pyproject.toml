@@ -54,7 +54,7 @@ Documentation = "https://github.com/LimeGS/winding-field-cli/blob/main/README.md
 where = ["src"]
 
 [tool.setuptools.package-data]
-winding_field = ["flattening/slim_cuda.cu", "native/predicates.h", "native/predicates.cpp", "native/predicates.cu", "native/afv_clip.cpp", "native/qual_spline.cpp"]
+winding_field = ["flattening/slim_cuda.cu", "native/predicates.h", "native/predicates.cpp", "native/predicates.cu", "native/afv_clip.cpp", "native/qual_spline.cpp", "native/geometry.cpp"]
 "winding_field._vendor" = ["qual_plans.json"]
 
 [tool.setuptools.data-files]

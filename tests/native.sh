@@ -62,6 +62,38 @@ grep -Fq '"field":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0,1,2]' "$tmp/result
 
 "$exe" canonical "$ramp" > "$tmp/canonical"
 cmp "$ramp" "$tmp/canonical"
+# A warm start is an arbitrary field with fixed nodes and a problem binding.
+# The importer must recompute the recurrence at cursor zero in both modes.
+problem=$("$exe" inspect "$ramp" | sed -n 's/.*"problem_sha256":"\([0-9a-f]*\)".*/\1/p')
+test "${#problem}" = 64
+printf 'WFSEED1 %s\n' "$problem" > "$tmp/header"
+{
+    cat "$tmp/header"
+    # little-endian doubles [2, 3, 4, 4]
+    printf '\000\000\000\000\000\000\000\100\000\000\000\000\000\000\010\100'
+    printf '\000\000\000\000\000\000\020\100\000\000\000\000\000\000\020\100'
+} > "$tmp/warm"
+"$exe" seed "$ramp" "$tmp/resident-warm" "$tmp/warm" > "$tmp/receipt"
+grep -Fq '"field":[2,3,4,4]' "$tmp/receipt"
+grep -q '"iterations":0' "$tmp/receipt"
+"$exe" --spill-rows seed "$ramp" "$tmp/paged-warm" "$tmp/warm" | cmp "$tmp/receipt" -
+"$exe" resume-to "$ramp" "$tmp/resident-warm" 8 > "$tmp/receipt"
+grep -q '"converged":true' "$tmp/receipt"
+"$exe" --spill-rows resume-to "$ramp" "$tmp/paged-warm" 8 | cmp "$tmp/receipt" -
+reject seed "$ramp" "$tmp/resident-warm" "$tmp/warm"
+reject --events seed "$ramp" "$tmp/bad-warm" "$tmp/warm"
+reject seed "$ramp" "$tmp/bad-warm" "$tmp/header"
+reject seed "$tmp/cancel" "$tmp/bad-warm" "$tmp/warm"
+ln -s warm "$tmp/indirect"
+reject seed "$ramp" "$tmp/bad-warm" "$tmp/indirect"
+{ cat "$tmp/warm"; printf x; } > "$tmp/corrupt"
+reject --spill-rows seed "$ramp" "$tmp/bad-warm" "$tmp/corrupt"
+{ cat "$tmp/header"; printf '\000%.0s' {1..32}; } > "$tmp/corrupt"
+reject seed "$ramp" "$tmp/bad-warm" "$tmp/corrupt"
+{ head -c 97 "$tmp/warm"; printf '\000\000\000\000\000\000\370\177'; } > "$tmp/corrupt"
+reject --spill-rows seed "$ramp" "$tmp/bad-warm" "$tmp/corrupt"
+test ! -e "$tmp/bad-warm"
+
 "$exe" solve "$ramp" "$tmp/run" 1 > "$tmp/paused"
 grep -q '"converged":false' "$tmp/paused"
 rc=0

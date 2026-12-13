@@ -15,6 +15,9 @@ from winding_field import qual_native as native
 
 @pytest.fixture(scope="module")
 def library(tmp_path_factory):
+    requested = os.environ.get("WF_QUAL_LIBRARY")
+    if requested is not None:
+        return Path(requested).resolve(strict=True)
     build = tmp_path_factory.mktemp("native-qual")
     path = build / "qual.so"
     source = Path(native.__file__).parent / "native" / "qual_spline.cpp"
@@ -62,7 +65,7 @@ def test_tensor_and_seed_priorities_are_exact(engine):
         block = rng.integers(0, 256, (2, *shape), dtype="u1")
         for inner in [(slice(None),) * 3, (slice(2, 15), slice(3, 17), slice(4, 18))]:
             expected = prepare.tensor_axes(block, inner)
-            actual = native.tensor_axes(block, inner)
+            actual = engine.tensor_axes(block, inner)
             np.testing.assert_array_equal(actual, expected)
         presence = np.minimum(block[0].astype("u2") + block[1], 255).astype("u1")
         presence[block[0] < block[1]] = 0
@@ -278,7 +281,7 @@ def test_library_identity_and_no_implicit_fallback(library, monkeypatch):
 def test_native_trace_without_generator_or_numba(library):
     code = """
 import sys
-sys.modules.update(numba=None, avf_spline_generator=None)
+sys.modules.update(numba=None, avf_spline_generator=None, scipy=None)
 import numpy as np
 from winding_field import bounded_qual as q, qual_native
 engine = qual_native.configured()
@@ -300,7 +303,8 @@ fitted, offsets = q.finish_curves([raw[0][0]],tracing,fields["presence"],1,Reade
 assert offsets[-1] == len(fitted) > 2
 """
     env = dict(os.environ, WF_QUAL_LIBRARY=str(library))
-    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+    command = [sys.executable, "-I"] if sys.flags.isolated else [sys.executable]
+    subprocess.run([*command, "-c", code], check=True, env=env)
 
 
 def test_replaced_library_requires_a_fresh_process(library, tmp_path):
@@ -371,3 +375,81 @@ def test_randomized_noise_and_fitted_shape_parity(engine):
             controls, span, np.array([0], "i8"), np.r_[0, counts], shape=shape
         )
         np.testing.assert_array_equal(engine.fit(p, presence), expected)
+
+
+@pytest.mark.parametrize("factor", [2, 4])
+def test_native_probabilities_and_axes_follow_bounded_windows(engine, factor):
+    from avf_spline_generator.prepare import tensor_axes
+
+    rng = np.random.default_rng(403)
+    shape = tuple(factor * n for n in (7, 9, 11))
+    probabilities = rng.random((2, *shape), dtype="f4")
+    probabilities[1, :, :factor] = np.float32(0.5)
+    probabilities[:, :factor] = 0
+    probabilities[:, -factor:] = 1
+
+    def read(lo, hi):
+        return probabilities[:, *(slice(i, j) for i, j in zip(lo, hi))]
+
+    reference = q.QualFields(shape, read, downsample=factor)
+    native_fields = q.QualFields(shape, read, downsample=factor, engine=engine)
+    low, high = np.zeros(3, int), np.array(reference.shape)
+    full = reference.pooled(low, high)
+    np.testing.assert_array_equal(native_fields.pooled(low, high), full)
+    np.testing.assert_array_equal(
+        native_fields.pooled(low + 1, high - 1), full[:, 1:-1, 1:-1, 1:-1]
+    )
+    np.testing.assert_array_equal(
+        native_fields.axes(low + 1, high), tensor_axes(full, (slice(1, None),) * 3)
+    )
+
+
+def test_reflected_tensor_stencils_match_before_eigensolve(engine):
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(219)
+    for shape in ((2, 3, 2), (7, 5, 8), (21, 14, 17)):
+        block = rng.integers(0, 256, shape, dtype="u1")[:, ::-1]
+        grad = np.gradient(gaussian_filter(block.astype("f4") / 255, 0.9))
+        ids = np.arange(block.size, dtype="i4")[::-1]
+        tensor = engine.tensors(block, ids)
+        for i in range(3):
+            for j in range(3):
+                expected = gaussian_filter(grad[i] * grad[j], 1.5)
+                np.testing.assert_array_equal(tensor[:, i, j], expected.ravel()[ids])
+
+
+def test_native_tensor_ties_support_and_bounds(engine):
+    from avf_spline_generator.prepare import tensor_axes
+
+    full = (slice(None),) * 3
+    for value in (0, 19, 20, 255):
+        # Equal family support is vertical. Constant fields have a repeated
+        # smallest eigenvalue, for which the selected LAPACK basis matters.
+        block = np.full((2, 3, 7, 5), value, "u1")
+        np.testing.assert_array_equal(engine.tensor_axes(block, full), tensor_axes(block, full))
+    with pytest.raises(ValueError, match="invalid native"):
+        engine.tensors(block[0], np.array([block[0].size], np.int32))
+    with pytest.raises(ValueError, match="tensor window"):
+        engine.tensor_axes(np.zeros((2, 129, 3, 2), "u1"), full)
+    with pytest.raises(ValueError, match="probability windows"):
+        engine.pool(np.ones((2, 3, 2, 5), "f4"), 2)
+
+
+@pytest.mark.parametrize("value", [np.nan, -0.125, 1.125])
+def test_reject_individually_invalid_native_probabilities(engine, value):
+    probabilities = np.full((2, 4, 2, 6), 0.5, "f4")
+    probabilities[-1, -1, -1, -1] = value
+    with pytest.raises(ValueError, match="invalid native Qual"):
+        engine.pool(probabilities, 2)
+
+
+def test_diagonal_gradient_retains_reference_lapack_basis(engine):
+    from avf_spline_generator.prepare import tensor_axes
+
+    # The gradient is constant away from the boundary. The repeated lowest
+    # eigenvalue makes the selected 3-D basis observable in the packed bytes.
+    block = np.zeros((2, 32, 32, 32), dtype="u1")
+    block[0] = np.indices(block.shape[1:]).sum(axis=0)
+    full = (slice(None),) * 3
+    np.testing.assert_array_equal(engine.tensor_axes(block, full), tensor_axes(block, full))

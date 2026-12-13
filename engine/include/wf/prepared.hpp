@@ -93,6 +93,10 @@ public:
     const std::vector<std::size_t>& batch_ends() const;
     std::size_t block_size() const { return block_size_; }
     std::size_t blocks() const { return block_size_ ? 1 + (nodes() - 1) / block_size_ : 0; }
+    // A field alone is never a solver cursor. Rebuild a fresh recurrence
+    // against this problem and enforce the current anchors and operator.
+    State seed(const char* path) const;
+    PagedState seed_paged(const char* path) const;
     State initial() const;
     PagedState initial_paged() const;
     Report verify(const PagedState& s) const;
@@ -106,6 +110,8 @@ public:
 
 private:
     Problem() = default;
+    State from_field(Vector x) const;
+    PagedState from_field(PagedVector x) const;
     struct Hierarchy;
     std::shared_ptr<const Hierarchy> amg_;
     Vector apply_amg(const Vector& residual) const;

@@ -50,6 +50,7 @@ FIELD_SUITES = {
     "field-blocks": "tests/native_blocks.py",
     "field-pipeline": "tests/native_field_pipeline.py",
     "scientific-sdk": "tests/scientific_sdk.py",
+    "sdk-notebook": "tests/sdk_notebook.py",
     "cudss-reference": "tests/cudss_direct.py",
 }
 ACTIONS = (
@@ -187,6 +188,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "-B",
             build_dir,
             "-DWF_CT=ON",
+            *(["-DWF_QUAL=ON", "-DWF_GEOMETRY=ON"] if cpu else []),
             "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON",
         )
@@ -197,7 +199,11 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
-            *(["grid_test", *FIELD_NATIVE, "wf_solver"] if cpu else []),
+            *(
+                ["grid_test", *FIELD_NATIVE, "wf_solver", "wf_qual", "wf_geometry"]
+                if cpu
+                else []
+            ),
             requires=("ct-configure",),
         )
         add(
@@ -260,6 +266,22 @@ def plan(action: str, out: Path) -> list[Check]:
             f"^({'|'.join(FIELD_NATIVE.values())})$",
             requires=("ct-build",),
         )
+        add(
+            "native-crops",
+            science,
+            "-I",
+            "-m",
+            "pytest",
+            "-q",
+            "-o",
+            "pythonpath=",
+            "tests/test_qual_native.py",
+            "tests/test_geometry_native.py",
+            "--junitxml",
+            out / "native-crops.xml",
+            cwd=CLI,
+            requires=("ct-build", "installed-identity"),
+        )
         for job, script in FIELD_SUITES.items():
             add(
                 job,
@@ -267,7 +289,8 @@ def plan(action: str, out: Path) -> list[Check]:
                 "-I",
                 script,
                 *(("--sheets",) if job == "scientific-sdk" else ()),
-                requires=("field-native", "installed-identity"),
+                requires=("field-native", "installed-identity")
+                + (("native",) if job == "field-pipeline" else ()),
             )
         if not verify:
             add(
@@ -1066,6 +1089,8 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         COVERAGE_FILE=str(out / ".coverage"),
     )
     for variable in (
+        "WF_GEOMETRY_LIBRARY",
+        "WF_QUAL_LIBRARY",
         "PYTEST_ADDOPTS",
         "PYTEST_PLUGINS",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
@@ -1077,6 +1102,12 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "native-crops":
+        suffix = "dylib" if sys.platform == "darwin" else "so"
+        for kernel in ("geometry", "qual"):
+            env[f"WF_{kernel.upper()}_LIBRARY"] = str(
+                out / "ct" / f"libwf_{kernel}.{suffix}"
+            )
     if check.name == "profiles" or check.name in FIELD_SUITES:
         lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
         env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)

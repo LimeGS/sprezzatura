@@ -159,11 +159,22 @@ affect memory use, update order or numerical work per sweep.
 
 Use CPU or CUDA (`device="cuda"`) for the core block solver. Its terminal
 status `SWEEP_BUDGET_REACHED` records that the requested sweeps finished.
-For a full domain with built-in stencil constraints or no constraint rows,
-`verify_final_residual=True` checks the free-node equations and hard anchors
-on the decoded checkpoint. Inspect `global_converged` and `final_residual`
-in the returned receipt. The check is off by default and reports unavailable
-for partial orders and custom constraint providers. See the
+Set `verify_final_residual=True` to check free-node equations and hard
+anchors on the decoded checkpoint. The default is off. Inspect
+`final_residual` for availability, scope and convergence. Only a full-domain
+pass can set `global_converged`.
+
+With `partial_order=True` the scope is `saved_owned_free_node_equations`.
+Supply a positive halo for a proper subdomain and explicit finite values
+from `fixed` at every unowned halo node and remote stencil endpoint.
+An unknown exterior value leaves the check unavailable. Unowned nodes
+contribute boundary data to both norms and have no stored anchor error.
+
+Pass built-in stencils directly, their bound `restrict` method, or a
+provider whose `verification_stencil` attribute holds the complete original
+`StencilConstraints`. The solver compares conditional rows with this
+snapshot on every visit and recomputes the final residual from the original
+rows. Callbacks without this declaration remain unverifiable. See the
 [migration guide](docs/MIGRATION.md#resuming-a-block-checkpoint) before resuming
 an older run.
 

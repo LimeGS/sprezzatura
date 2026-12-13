@@ -1,4 +1,4 @@
-"""Batched native mesh storage; the vendored numerical extraction kernel is unchanged."""
+"""Batched native mesh storage and shared tiled surface extraction."""
 
 import hashlib
 import itertools
@@ -13,6 +13,7 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from . import geometry_native
 from . import surface_mesh as core
 from .util import atomic_json, file_sha
 
@@ -327,6 +328,7 @@ def extract_mesh(
         tile=tile,
         total_tiles=total,
         algorithm="lewiner-shifted-f32-adaptive-global-edges-v2+batched-store-v1",
+        **geometry_native.identity(),
         numpy=np.__version__,
         skimage=version("scikit-image"),
         storage_sha256=file_sha(__file__),

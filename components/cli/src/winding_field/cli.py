@@ -297,8 +297,15 @@ def _export_spiral_crossings(args):
     return result, False, False
 
 
+def _spiral_scan(args):
+    from dataclasses import fields
+    from .spiral_workflow import SpiralScan
+
+    return SpiralScan(**{f.name: getattr(args, f.name) for f in fields(SpiralScan)})
+
+
 def _extract_spiral(args):
-    from .spiral_grid import extract_spiral
+    from .spiral_workflow import SpiralRecipe
     from .export_settings import range_request
 
     request = range_request(args)
@@ -320,51 +327,6 @@ def _extract_spiral(args):
     ):
         if key in vars(args):
             request[key] = vars(args)[key]
-    selected = None
-    if args.scroll:
-        selected = resolve_source(
-            args.scroll,
-            None,
-            args.scan,
-            cache=args.cache,
-            offline=args.offline,
-        )
-        has_orient_or_catalog = request.get("grid_layout") == "catalog" or any(
-            k in request
-            for k in (
-                "z_direction_is_top_to_bottom",
-                "left_handed_coordinates",
-                "spiral_outward_sense",
-            )
-        )
-        if has_orient_or_catalog:
-            for key in ("z_direction_is_top_to_bottom", "left_handed_coordinates"):
-                if key not in request and key in selected:
-                    request[key] = selected[key]
-        elif (
-            request.get("h") is None
-            and "z_direction_is_top_to_bottom" in selected
-            and "left_handed_coordinates" in selected
-        ):
-            from .spiral_orientation import (
-                handedness_from_sense,
-                radial_w_sign,
-                spiral_outward_sense_for,
-            )
-            from .surface_sources import FieldSource
-
-            sense = spiral_outward_sense_for(
-                selected["z_direction_is_top_to_bottom"],
-                selected["left_handed_coordinates"],
-            )
-            with FieldSource(request["field"], request["geometry"]) as src:
-                w_sign = radial_w_sign(src, request["umbilicus"])
-            request["h"] = handedness_from_sense(sense, w_sign)
-    correction = None
-    if args.correction:
-        from .correction_workflow import load_correction
-
-        correction = load_correction(args.correction, request, allow_no_gain=args.allow_no_gain)
     splice_settings = {}
     for flag, key in (
         ("splice_erosion_cells", "erosion_cells"),
@@ -378,40 +340,21 @@ def _extract_spiral(args):
         voxel_um=args.splice_patches_voxel_um,
         origin_xyz_um=args.splice_patches_origin_xyz_um,
     )
-    ct = None
-    volume = None
-    if request.get("phase") == "auto":
-        from .spiral_calibration import ct_line_from_volume
-
-        ct_source = args.source or (selected["source"] if selected is not None else None)
-        if not ct_source:
-            raise ValueError("--phase auto requires --source or --scroll")
-        ct_voxel_um = (
-            args.voxel_um
-            if args.voxel_um is not None
-            else (selected.get("voxel_um") if selected is not None else None)
-        )
-        volume = Volume(ct_source, voxel_um=ct_voxel_um, level=args.level, cache=args.cache)
-        ct = ct_line_from_volume(volume, float(request["geometry"]["voxel_um"]))
-    try:
-        result = extract_spiral(
-            request,
-            args.turns,
-            args.output,
-            workers=args.workers,
-            turn_workers=args.turn_workers,
-            validate_hashes=not args.no_validate_all_hashes,
-            resume=args.resume,
-            keep_pieces=args.keep_pieces,
-            correction=correction,
-            splice_patches=args.splice_patches,
-            splice_settings=splice_settings or None,
-            splice_frame=splice_frame,
-            ct=ct,
-        )
-    finally:
-        if volume is not None:
-            volume.close()
+    result = SpiralRecipe(request).extract(
+        args.output,
+        turns=args.turns,
+        scan=_spiral_scan(args),
+        workers=args.workers,
+        turn_workers=args.turn_workers,
+        validate_hashes=not args.no_validate_all_hashes,
+        resume=args.resume,
+        keep_pieces=args.keep_pieces,
+        correction=args.correction,
+        allow_no_gain=args.allow_no_gain,
+        splice_patches=args.splice_patches,
+        splice_settings=splice_settings or None,
+        splice_frame=splice_frame,
+    )
     # Per-turn details are in SPIRAL.json.
     result = {
         k: v for k, v in result.items() if k not in ("per_turn", "per_sheet", "pairs", "spliced")
@@ -421,93 +364,42 @@ def _extract_spiral(args):
 
 def _correct_field(args):
     from .export_settings import range_request
-    from .correction_workflow import DEFAULTS as CORRECTION_DEFAULTS, correct_field
+    from .correction_workflow import DEFAULTS
+    from .spiral_workflow import SpiralRecipe
 
-    if not args.fibres_afv and not args.verified_patches:
-        raise ValueError("give --fibres-afv, --verified-patches, or both")
-    settings = {k: vars(args)[k] for k in CORRECTION_DEFAULTS if k in vars(args)}
-    fibres = (
-        (args.fibres_afv, args.fibres_afv_geometry, args.fibre_family) if args.fibres_afv else None
-    )
-    patch_frame = dict(
-        voxel_um=args.verified_patches_voxel_um,
-        origin_xyz_um=args.verified_patches_origin_xyz_um,
-    )
-    result = correct_field(
-        range_request(args),
+    result = SpiralRecipe(range_request(args)).correct(
         args.output,
-        fibres=fibres,
+        fibres=args.fibres_afv,
+        geometry=args.fibres_afv_geometry,
+        family=args.fibre_family,
         verified_patches=args.verified_patches,
-        patch_frame=patch_frame,
-        settings=settings,
+        patch_frame=dict(
+            voxel_um=args.verified_patches_voxel_um,
+            origin_xyz_um=args.verified_patches_origin_xyz_um,
+        ),
+        settings={k: vars(args)[k] for k in DEFAULTS if k in vars(args)},
     )
     return result, False, False
 
 
 def _calibrate_spiral(args):
     from .export_settings import range_request
-    from .spiral_calibration import DEFAULTS, calibrate_spiral, ct_line_from_volume
+    from .spiral_calibration import DEFAULTS
+    from .spiral_workflow import ORIENTATION, SpiralRecipe
 
-    request = range_request(args)
-    settings = {k: vars(args)[k] for k in DEFAULTS if k in vars(args)}
-    fibres = None
-    if args.fibres_afv:
-        fibres = (args.fibres_afv, args.fibres_afv_geometry, args.fibre_family)
-    correction = None
-    if args.correction:
-        from .correction_workflow import load_correction
-
-        correction = load_correction(args.correction, request, allow_no_gain=args.allow_no_gain)
-    selected = None
-    if args.scroll:
-        selected = resolve_source(
-            args.scroll,
-            None,
-            args.scan,
-            cache=args.cache,
-            offline=args.offline,
-        )
-    orient_keys = (
-        "z_direction_is_top_to_bottom",
-        "left_handed_coordinates",
-        "spiral_outward_sense",
+    result = SpiralRecipe(range_request(args)).calibrate(
+        args.output,
+        scan=_spiral_scan(args),
+        fibres=args.fibres_afv,
+        geometry=args.fibres_afv_geometry,
+        family=args.fibre_family,
+        correction=args.correction,
+        allow_no_gain=args.allow_no_gain,
+        apply_estimates=args.apply_estimates,
+        no_ct=args.no_ct,
+        settings={k: vars(args)[k] for k in DEFAULTS if k in vars(args)},
+        orientation={k: vars(args)[k] for k in ORIENTATION if k in vars(args)},
     )
-    orientation = {}
-    if selected is not None:
-        for key in ("z_direction_is_top_to_bottom", "left_handed_coordinates"):
-            if key in selected:
-                orientation[key] = selected[key]
-    for key in orient_keys:
-        if key in request:
-            orientation[key] = request[key]
-    for key in orient_keys:
-        if key in vars(args):
-            orientation[key] = vars(args)[key]
-    ct_source = args.source or (selected["source"] if selected is not None else None)
-    ct_voxel_um = (
-        args.voxel_um
-        if args.voxel_um is not None
-        else (selected.get("voxel_um") if selected is not None else None)
-    )
-    ct = None
-    volume = None
-    if ct_source and not args.no_ct:
-        volume = Volume(ct_source, voxel_um=ct_voxel_um, level=args.level, cache=args.cache)
-        ct = ct_line_from_volume(volume, float(request["geometry"]["voxel_um"]))
-    try:
-        result = calibrate_spiral(
-            request,
-            args.output,
-            fibres=fibres,
-            ct=ct,
-            orientation=orientation or None,
-            correction=correction,
-            settings=settings,
-            apply_estimates=args.apply_estimates,
-        )
-    finally:
-        if volume is not None:
-            volume.close()
     result = dict(
         status="CALIBRATED",
         output=str(args.output),

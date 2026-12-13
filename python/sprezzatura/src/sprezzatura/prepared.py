@@ -510,12 +510,15 @@ def _decode_report(stream, values, compare):
     return header
 
 
-def _spilled_receipt(session, action, values, iterations=None):
+def _spilled_receipt(session, action, values, iterations=None, *, seed_path=None):
     from . import EngineError, SchwarzPlan, _ReportSummary, _SchwarzSummary
 
     args = ()
     if action in ("solve", "resume-to"):
         args = (session._budget(iterations),)
+
+    if action == "seed":
+        args = (os.fspath(seed_path),)
 
     def read(stream):
         return _decode_report(stream, values, action == "snapshot")
@@ -538,7 +541,7 @@ def _spilled_receipt(session, action, values, iterations=None):
         raise EngineError("invalid or incompatible engine receipt") from exc
 
 
-def _initialize(session, encoded, field):
+def _initialize(session, encoded, field, initial=None):
     """Publish the prepared identity with a complete, resumable generation zero."""
     from .sweeps import _publish
 
@@ -555,7 +558,21 @@ def _initialize(session, encoded, field):
             os.fsync(dst.fileno())
         seed = copy(session)
         seed._workspace = stage / "state"
-        if field is None:
+        if initial is not None:
+            import numpy as np
+
+            with tempfile.NamedTemporaryFile(dir=tmp) as warm:
+                warm.write(f"WFSEED1 {session.plan.problem_sha256}\n".encode("ascii"))
+                warm.flush()
+                np.asarray(initial, dtype="<f8").tofile(warm.file)
+                if field is None:
+                    with seed._unmanaged_writer() as fds:
+                        report = vars(
+                            seed._execute("seed", warm.name, pass_fds=fds)
+                        ).copy()
+                else:
+                    report = _spilled_receipt(seed, "seed", field, seed_path=warm.name)
+        elif field is None:
             report = vars(seed.solve(0)).copy()
         else:
             report = _spilled_receipt(seed, "solve", field, 0)
@@ -581,6 +598,9 @@ class PreparedRun:
     executable: str | Path = "sprezzatura-native"
 
     def execute(self, action: str, iterations: int | None = None) -> dict:
+        return self._execute(action, iterations)
+
+    def _execute(self, action, iterations, *, initial=None, problem_path=None) -> dict:
         from . import EngineError, Session
 
         if action not in ("build", "resume", "verify"):
@@ -621,8 +641,14 @@ class PreparedRun:
         spacing = tuple(map(float, config["grid"]["spacing_xyz"]))
         identity_file = root / "native-source.json"
         with ExitStack() as resources:
-            stream = resources.enter_context(tempfile.NamedTemporaryFile())
+            stream = (
+                resources.enter_context(tempfile.NamedTemporaryFile())
+                if problem_path is None
+                else resources.enter_context(problem_path.open("xb"))
+            )
             observed = _write(stream, inputs, spacing, self.spill_rows)
+            if problem_path is not None:
+                os.fsync(stream.fileno())
             session = Session(
                 stream.name,
                 root / "state",
@@ -649,7 +675,7 @@ class PreparedRun:
                 else None
             )
             if action == "build":
-                report = _initialize(session, encoded, field)
+                report = _initialize(session, encoded, field, initial)
             elif (
                 identity_file.is_symlink()
                 or not identity_file.is_file()
@@ -696,6 +722,14 @@ class PreparedRun:
                 values = np.array(snapshot, dtype=np.float64).reshape(shape)
             if result != report | {"generation_sha256": result["generation_sha256"]}:
                 raise EngineError("native generation advanced during verification")
+
+            if initial is not None:
+                if result["iterations"] != 0 or initial.shape != shape:
+                    raise EngineError("invalid seeded cursor or dimensions")
+                for _, _, lo, hi in _batches(shape, self.spill_rows):
+                    region = tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
+                    if not np.array_equal(values[region], initial[region]):
+                        raise EngineError("seeded field differs from source")
 
             def read(lo, hi):
                 return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]

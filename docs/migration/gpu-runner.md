@@ -89,12 +89,13 @@ directories. The full CPU and release campaigns remain separate.
 ## Solver checks
 
 `test-cuda` includes the production CuPy SLIM checks and a separate
-`cuda-cudss-direct` comparison. The latter compiles a temporary C++20
-probe against the installed CUDA 12 headers and libraries. For a two-face
-mesh it compares a single direct cuDSS step with the locked CuPy path and
-an independent dense reference. Inspect matrix, RHS, UV and energy errors
-in the log. Passing this experiment does not switch the production backend
-or qualify full-sheet performance. The field checks also cover FP32 Jacobi
+[iterative C++ cuDSS comparison](slim-direct.md). The latter builds a
+temporary library against the installed CUDA 12 headers and libraries.
+It checks a single step against an independent dense oracle and compares
+CuPy with C++ on seven cases up to 18,432 faces. Inspect the energy histories,
+UV errors, repeatability, memory samples and transfer counts in
+`cuda-cudss-direct.log`. Production selection and full-sheet performance
+qualification remain separate. The field checks also cover FP32 Jacobi
 and the FP64 residual. Use two visible devices for the multi-GPU comparison.
 
 ## Before merge

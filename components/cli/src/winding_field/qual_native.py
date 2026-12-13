@@ -114,39 +114,18 @@ class _Views:
         status = kernel(self.shape, self.sources, *args)
         if self.errors:
             raise self.errors[0]
-        if status == 1:
-            raise ValueError("invalid native Qual input")
-        if status == 3:
-            raise RuntimeError("Qual tracing capacity reached, refusing an artificial endpoint")
-        if status == 4:
-            raise MemoryError("insufficient workspace for native Qual")
-        if status:
-            raise RuntimeError(f"native Qual kernel failed with status {status}")
+        _check(status)
 
 
-def tensor_axes(block: np.ndarray, inner: tuple[slice, ...]) -> tuple[np.ndarray, np.ndarray]:
-    """Match the upstream Gaussian and LAPACK implementation on a local window."""
-    from scipy.ndimage import gaussian_filter
-
-    support = (block[0].astype("u2") + block[1])[inner] >= 40
-    horizontal = (block[1] > block[0])[inner]
-    result = np.full((2, *support.shape), 128, "u1")
-    for family in (0, 1):
-        ids = np.flatnonzero(support & (horizontal == family))
-        if not len(ids):
-            continue
-        grad = np.gradient(gaussian_filter(block[family].astype("f4") / 255, 0.9))
-        tensor = np.empty((len(ids), 3, 3), "f4")
-        for u in range(3):
-            for v in range(u, 3):
-                values = gaussian_filter(grad[u] * grad[v], 1.5)[inner].reshape(-1)[ids]
-                tensor[:, u, v] = tensor[:, v, u] = values
-        for start in range(0, len(ids), 250000):
-            span = slice(start, start + 250000)
-            xyz = np.linalg.eigh(tensor[span])[1][:, :, 0][:, ::-1]
-            xyz *= np.where(xyz[:, 2:3] < 0, -1, 1)
-            result.reshape(2, -1)[:, ids[span]] = np.rint(xyz[:, :2].T * 127 + 128).clip(1, 255)
-    return result[0], result[1]
+def _check(status: int) -> None:
+    if status == 1:
+        raise ValueError("invalid native Qual input")
+    if status == 3:
+        raise RuntimeError("Qual tracing capacity reached, refusing an artificial endpoint")
+    if status == 4:
+        raise MemoryError("insufficient workspace for native Qual")
+    if status:
+        raise RuntimeError(f"native Qual kernel failed with status {status}")
 
 
 def _stamp(path: Path) -> tuple[int, ...]:
@@ -175,14 +154,77 @@ class QualNative:
         self.lib = C.CDLL(str(path))
         if _stamp(path) != stamp:
             raise RuntimeError("WF_QUAL_LIBRARY changed during load")
-        if self.lib.wf_qual_abi() != 1:
+        if self.lib.wf_qual_abi() != 2:
             raise RuntimeError("incompatible native Qual ABI")
         p, i = C.c_void_p, C.c_int
+        self.lib.wf_qual_pool.argtypes = [p, p, i, p]
+        self.lib.wf_qual_tensors.argtypes = [p, p, p, i, p]
         self.lib.wf_qual_ridges.argtypes = [p, p, p, p]
         self.lib.wf_qual_trace.argtypes = [p, p, p, i, p, p, p, p]
         self.lib.wf_qual_mark.argtypes = [p, p, p, p, p, p, p, i]
         self.lib.wf_qual_fit.argtypes = [p, p, p, i, p, i, p]
         self.lib.wf_qual_sample.argtypes = [p, p, i, p, i, p]
+
+    def pool(self, native: np.ndarray, factor: int) -> np.ndarray:
+        """Pool a validated pair of native probability windows."""
+        shape = _shape(native.shape[1:])
+        if (
+            native.dtype != np.float32
+            or native.shape[0] != 2
+            or type(factor) is not int
+            or factor not in (2, 4)
+            or any(n > 256 or n % factor for n in shape)
+        ):
+            raise ValueError("invalid bounded Qual probability windows")
+        native = np.require(native, requirements=["C", "A", "E"])
+        out = np.empty((2, *(n // factor for n in shape)), "u1")
+        _check(self.lib.wf_qual_pool(shape, native.ctypes.data, factor, out.ctypes.data))
+        return out
+
+    def tensors(self, block: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+        """Gather symmetric ZYX structure tensors at selected flat indices."""
+        shape = _shape(block.shape)
+        if (
+            block.dtype != np.uint8
+            or max(shape) > 128
+            or offsets.dtype != np.int32
+            or offsets.ndim != 1
+            or offsets.size > block.size
+        ):
+            raise ValueError("invalid bounded Qual tensor input")
+        block = np.require(block, requirements=["C", "A", "E"])
+        offsets = np.require(offsets, requirements=["C", "A", "E"])
+        tensor = np.empty((len(offsets), 3, 3), "f4")
+        _check(
+            self.lib.wf_qual_tensors(
+                shape, block.ctypes.data, offsets.ctypes.data, len(offsets), tensor.ctypes.data
+            )
+        )
+        return tensor
+
+    def tensor_axes(
+        self, block: np.ndarray, inner: tuple[slice, ...]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Use upstream LAPACK for its basis choice on repeated eigenvalues."""
+        if block.dtype != np.uint8 or max(_shape(block.shape[1:])) > 128 or block.shape[0] != 2:
+            raise ValueError("invalid bounded Qual tensor window")
+        if len(inner) != 3 or not all(isinstance(s, slice) for s in inner):
+            raise ValueError("expected three Qual window slices")
+        support = (block[0].astype("u2") + block[1])[inner] >= 40
+        horizontal = (block[1] > block[0])[inner]
+        result = np.full((2, *support.shape), 128, "u1")
+        offsets = np.arange(block[0].size, dtype=np.int32).reshape(block[0].shape)[inner].ravel()
+        for family in (0, 1):
+            ids = np.flatnonzero(support & (horizontal == family))
+            if not len(ids):
+                continue
+            tensor = self.tensors(block[family], offsets[ids])
+            for start in range(0, len(ids), 250000):
+                span = slice(start, start + 250000)
+                xyz = np.linalg.eigh(tensor[span])[1][:, :, 0][:, ::-1]
+                xyz *= np.where(xyz[:, 2:3] < 0, -1, 1)
+                result.reshape(2, -1)[:, ids[span]] = np.rint(xyz[:, :2].T * 127 + 128).clip(1, 255)
+        return result[0], result[1]
 
     def sample(self, field: Field, xyz: np.ndarray) -> np.ndarray:
         points = np.require(xyz, dtype=np.float64, requirements=["C", "A", "E"])

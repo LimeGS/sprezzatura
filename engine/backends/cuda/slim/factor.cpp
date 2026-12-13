@@ -13,16 +13,15 @@ void check(cudssStatus_t status, const char* name) {
         throw std::runtime_error(std::string(name) + " failed with cuDSS status " + std::to_string(int(status)));
 }
 
-struct Factor {
+}  // namespace
+
+struct Factor::State {
     cudssHandle_t handle = nullptr;
     cudssConfig_t config = nullptr;
     cudssData_t data = nullptr;
     cudssMatrix_t a = nullptr, x = nullptr, b = nullptr;
 
-    Factor() = default;
-    Factor(const Factor&) = delete;
-    Factor& operator=(const Factor&) = delete;
-    ~Factor() {
+    ~State() {
         if (a) cudssMatrixDestroy(a);
         if (x) cudssMatrixDestroy(x);
         if (b) cudssMatrixDestroy(b);
@@ -41,10 +40,10 @@ struct Factor {
             throw std::runtime_error("cuDSS numerical failure at phase " + std::to_string(int(phase)));
     }
 };
-}  // namespace
 
-void solve(int n, int nnz, int* ptr, int* cols, double* values, double* rhs, double* solution) {
-    Factor f;
+Factor::Factor(int n, int nnz, int* ptr, int* cols, double* values, double* rhs, double* solution)
+    : state(std::make_unique<State>()) {
+    auto& f = *state;
     check(cudssCreate(&f.handle), "create");
     check(cudssSetStream(f.handle, nullptr), "stream");
     check(cudssConfigCreate(&f.config), "config");
@@ -58,7 +57,12 @@ void solve(int n, int nnz, int* ptr, int* cols, double* values, double* rhs, dou
     check(cudssMatrixCreateDn(&f.x, n, 1, n, solution, CUDA_R_64F, CUDSS_LAYOUT_COL_MAJOR), "solution");
     check(cudssMatrixCreateDn(&f.b, n, 1, n, rhs, CUDA_R_64F, CUDSS_LAYOUT_COL_MAJOR), "rhs");
     f.execute(CUDSS_PHASE_ANALYSIS);
-    f.execute(CUDSS_PHASE_FACTORIZATION);
-    f.execute(CUDSS_PHASE_SOLVE);
+}
+
+Factor::~Factor() = default;
+
+void Factor::solve() {
+    state->execute(CUDSS_PHASE_FACTORIZATION);
+    state->execute(CUDSS_PHASE_SOLVE);
 }
 }  // namespace wf::slim_probe

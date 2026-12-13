@@ -11,9 +11,10 @@ request this is the tested merge ref. Use the matching push for a main build.
   prepared mesh, CT, recovery and CLI replay receipts even when the comparison
   fails. The recorded nine-product comparison runs immediately after installing
   the wheels. A failed comparison still fails the job.
-* `cpu-pilot-<sha>-<attempt>` is the pilot job's tar for internal evaluation.
-  It contains the verified SDK wheel, native executable, solver and CT shared
-  libraries, coupled rows fixture, SDK profile and checksums. The native engine
+* `cpu-pilot-<sha>-<attempt>` contains a tar and its `recovery.json` receipt
+  for internal evaluation. The tar includes the verified SDK wheel,
+  native executable, solver and CT shared libraries, coupled rows fixture,
+  SDK profile and checksums. The native engine
   requires a compatible Linux x86-64 system with OpenSSL 3 and libstdc++.
   A pilot artifact can exist while scientific or release checks are failing.
   Review those results independently before any promotion.
@@ -41,8 +42,18 @@ python tools/package_cpu.py --build "$RUN/cpu" --profile "$RUN/profiles" \
 
 The packager checks the installed profile, [standalone restart](../native.md#run-without-python-in-the-image)
 and oracle receipt, wheel payload against Git, executable and library hashes.
-It refuses an existing output directory. Preserve the printed tar SHA-256 in
-the trusted build record.
+It refuses an existing output directory. It unpacks its tar in a disposable
+directory, checks the hashes, installs the wheel offline in a clean venv,
+tests the shared solver and compares the SDK and native plans. The native
+process stops after two sweeps. The packager verifies a copy before resuming
+it to an absolute budget of 128. It requires the same report as a continuous
+solve and the same checkpoint digest as the tested profile. The original
+must remain intact.
+
+Keep the printed tar SHA-256 in the trusted build record. Require the matching
+`candidate`, `archive_sha256` and `PASS` in `recovery.json` before accepting the
+pilot. The receipt covers the coupled fixture on the build host only. It
+does not establish recovery across architectures, a CT result or a release.
 
 ## Verify and use on a compatible host
 
@@ -59,15 +70,28 @@ tar -xf "$ARCHIVE"
 sha256sum --check --strict SHA256SUMS
 export PATH="$work:$PATH"
 export WF_SOLVER_LIBRARY="$work/libwf_solver.so"
-./sprezzatura-native --block-size 4 solve coupled.rows session 2
-./sprezzatura-native --block-size 4 resume-to coupled.rows session 128
-./sprezzatura-native --block-size 4 verify coupled.rows session
+./sprezzatura-native --block-size 4 solve coupled.rows stopped 2 > paused.json
+cp -R stopped session
+rc=0
+./sprezzatura-native --block-size 4 verify coupled.rows session > copy.json || rc=$?
+test "$rc" = 2
+cmp paused.json copy.json
+./sprezzatura-native --block-size 4 resume-to coupled.rows session 128 > resumed.json
+./sprezzatura-native --block-size 4 verify coupled.rows session > verified.json
+./sprezzatura-native --block-size 4 solve coupled.rows continuous 128 > direct.json
+cmp resumed.json verified.json
+cmp resumed.json direct.json
+cmp session/CURRENT continuous/CURRENT
+sha256sum resumed.json
 python3.12 -m venv env
 env/bin/python -I -m pip install --no-index --no-deps ./*.whl
-env/bin/sprezzatura plan coupled.rows
+env/bin/sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
+env/bin/sprezzatura --block-size 4 plan coupled.rows
 ```
 
-Compare the final iteration count and `session/CURRENT` with the
-`bare_runtime` results in `summary.json`. Keep the executable and its
-libraries together. Follow the [recovery procedure](rollback.md) with
+For a replay in the same floating-point environment, compare the report
+checksum with `report_sha256` in `recovery.json`. Check the final iteration
+count and `session/CURRENT` against the `bare_runtime` results in
+`summary.json`. Keep the executable and its libraries together.
+Follow the [recovery procedure](rollback.md) with
 stopped copies and one writer. Never point this pilot at a legacy session.

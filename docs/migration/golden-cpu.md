@@ -166,6 +166,53 @@ for core in ("Haswell", "SkylakeX"):
 PY
 ```
 
+## Portable numerical comparison
+
+Run the candidate in its installed science environment on the target CPU.
+The default BLAS dispatch stays enabled. The CLI, Core, source locks,
+verifier and historical receipt retain their original identity checks.
+This mode records the actual platform and Python version. The release also
+requires the independent Linux `--recorded` replay with all nine exact hashes.
+AVX-512 is a property of that reference environment.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/portable_cpu.py
+"$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
+```
+
+The unmodified verifier hashes all nine candidate products. A second
+isolated process reconstructs five small UV maps and reads both saved charts.
+Their digests must match the actual probe. For each of these six products,
+substituting just the [reviewed UV array](../../fixtures/oracle/uv-2.1.1.json)
+must reproduce the original pinned SHA-256. This binds the masks, XYZ,
+indices, source correspondence, shapes and array order included in each
+product. The strip has a separately pinned face digest. Disk cutting must
+preserve its identity mapping.
+
+These curved strip, two-island and native chart fixtures require finite
+FP64 UV, strictly positive signed triangle area and at most `1e-8` absolute
+error per coordinate in fixture UV units, with zero relative tolerance.
+The receipt gives the largest error and its vertex and axis per product.
+`native._lscm`, `native._pieces` and `field.solve.chunks` still require
+the exact digests. Any denied admission fails. `scope: portable-cpu` never
+certifies the historical replay. Production convergence criteria and CUDA
+bounds are unchanged. Recalibrate for other geometries before extending
+this allowance.
+
+The UV fixture was recovered from the 2.1.1 probe inputs with the locked
+SkylakeX libraries. Each original full digest was verified before extracting
+the coordinates. The two native chart arrays are concatenated in sorted
+archive order. Their boundaries and face correspondence are checked by
+re-encoding the original archive members. Never replace the UV fixture
+from a failing run.
+
+A diagnostic on one AMD EPYC machine exercised SkylakeX, Haswell,
+Sandybridge, Nehalem and Katmai kernels. The largest measured coordinate
+difference was 1.659e-9. An unfused centroid projection also changed the
+patch map from 111 vertices to 105. Deterministic partitioning restores
+the reviewed cuts. A changed topology still fails regardless of UV error.
+These kernel diagnostics cover neither separate physical CPU models nor ARM.
+
 ## Hosted evidence
 
 The installed Linux job uses the locked science interpreter for

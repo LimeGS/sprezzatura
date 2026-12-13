@@ -283,7 +283,21 @@ from Studio on a disposable Docker runner. It generates a unique Compose
 project with a private PostgreSQL 16 instance and four stopped containers
 sharing a test bind. It checks for a known SQL row and receipt, removes
 the source project and restores the archive without published ports.
-This exercises data recovery. The application upgrade is a separate check.
+For a schema upgrade and rollback rehearsal, run the following command from
+Studio with its locked Python environment on a disposable Linux Docker host.
+
+```bash
+.venv/bin/python -I tools/check_docker_backup.py --upgrade
+```
+
+This check runs Studio's Alembic migrations over a private PostgreSQL Unix
+socket. It backs up the initial schema with a project, completed run and
+managed receipt. After removing the source stack it verifies the dump and
+files, restores them in a fresh database, upgrades to head and checks the
+schema, run states and publication digest. It changes the upgraded copy,
+discards it and restores the original pair again. The final check requires
+the original revision and receipt. These checks cover disposable data.
+Rehearse application startup and production data recovery separately.
 
 Run from the configured Studio checkout on a trusted Linux Docker host with
 Python 3.12. Drain jobs and stop all writers, including any external workers.

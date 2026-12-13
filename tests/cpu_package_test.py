@@ -12,7 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from tools.build_image import git
-from tools.package_cpu import assemble
+from tools.package_cpu import assemble, generation
 
 
 def digest(data):
@@ -62,6 +62,13 @@ class CpuPackage(unittest.TestCase):
             "solver_library_sha256": digest(b"libwf_solver.so"),
             "artifacts": {self.wheel.name: {"sha256": digest(self.wheel.read_bytes())}},
             "bare_runtime": {
+                "case": "coupled",
+                "paused_at": 2,
+                "iterations": 66,
+                "target": 128,
+                "blocks": 3,
+                "problem_sha256": digest(b"problem"),
+                "generation_sha256": digest(b"checkpoint"),
                 "input_sha256": digest(
                     git("show", "HEAD:fixtures/oracle/coupled.rows")
                 ),
@@ -111,6 +118,36 @@ class CpuPackage(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.package(**change)
         self.assertFalse(self.output.exists())
+
+    def test_reject_incomplete_restart_identity(self):
+        bare = self.receipt["bare_runtime"]
+        for change in (
+            {"case": "other"},
+            {"generation_sha256": None},
+            {"problem_sha256": "bad"},
+            {"blocks": 1},
+            {"paused_at": 0},
+            {"target": 2},
+            {"iterations": 2},
+            {"iterations": 129},
+            {"iterations": 66.0},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.package(bare_runtime=bare | change)
+        self.assertFalse(self.output.exists())
+
+    def test_reject_damaged_generation_even_if_current_is_unchanged(self):
+        target = self.build / digest(b"generation")
+        target.write_bytes(b"generation")
+        pointer = self.build / "CURRENT"
+        pointer.write_text(target.name)
+        self.assertEqual(generation(self.build), target.name)
+        target.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            generation(self.build)
+        pointer.write_text(target.name + "\n")
+        with self.assertRaisesRegex(ValueError, "pointer"):
+            generation(self.build)
 
     def test_dirty_native_build_input_blocks_packaging(self):
         with (

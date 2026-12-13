@@ -3,8 +3,8 @@
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
     "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
-    "cli": "bf82600c8087736dad43a1ef8af0fc7aa3d1be1b",
-    "studio": "9f79b5b37e99d4df864511ae7b5f6883b53e9ab2"
+    "cli": "b2f572d69bee836c3167d7e1e4a524ce75e9313e",
+    "studio": "99c5c0afd54deef0cf7f73c9f1da0e093084d6ff"
   },
   "adaptations": {
     "studio": [
@@ -35,6 +35,7 @@
       "studio/deploy/nginx.conf",
       "studio/docker-compose.yml",
       "studio/docs/ARCHITECTURE.md",
+      "studio/docs/MCP.md",
       "studio/docs/RUNBOOK.md",
       "studio/docs/wiki/Configuration.md",
       "studio/docs/wiki/Mesh-flattener.md",
@@ -60,6 +61,7 @@
       "studio/packages/science/studio_science/probes.py",
       "studio/pyproject.toml",
       "studio/services/api/studio_api/auth.py",
+      "studio/services/api/studio_api/mcp_server.py",
       "studio/services/api/studio_api/routers/execution.py",
       "studio/services/api/studio_api/routers/experiments.py",
       "studio/services/api/studio_api/routers/projects.py",
@@ -175,6 +177,7 @@
       "components/cli/src/winding_field/native_pipeline.py",
       "components/cli/src/winding_field/scroll.py",
       "components/cli/src/winding_field/splines.py",
+      "components/cli/src/winding_field/surface_atlas.py",
       "components/cli/src/winding_field/surface_mesh.py",
       "components/cli/src/winding_field/surface_parallel.py",
       "components/cli/src/winding_field/surface_sources.py",
@@ -197,6 +200,7 @@
       "components/cli/tests/test_resume_device.py",
       "components/cli/tests/test_run_sheet_export.py",
       "components/cli/tests/test_slim_cuda.py",
+      "components/cli/tests/test_surface_atlas.py",
       "components/cli/tests/test_surface_mesh_regressions.py",
       "components/cli/tests/test_surface_sources.py",
       "components/cli/tests/test_verify_tool.py",

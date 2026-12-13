@@ -267,6 +267,92 @@ class NativePrepared(unittest.TestCase):
                 run.execute("build", 1)
             self.assertFalse(self.run.exists())
 
+    def test_interrupted_initialization_is_absent_or_resumable(self):
+        request = sp.Session._request
+
+        def interrupt(session, action, *args, **kwargs):
+            if action == stop_at:
+                raise InterruptedError("simulated stop")
+            return request(session, action, *args, **kwargs)
+
+        for spill in (False, True):
+            with self.subTest(spill=spill):
+                output = self.root / f"start-{spill}"
+                run = sp.PreparedRun(self.path, output, spill_rows=spill)
+
+                with patch.object(sp.Session, "_request", interrupt):
+                    stop_at = "solve"
+                    with self.assertRaises(InterruptedError):
+                        run.execute("build", 100)
+                    self.assertFalse(output.exists())
+                    stop_at = "resume-to"
+                    with self.assertRaises(InterruptedError):
+                        run.execute("build", 100)
+                self.assertEqual(run.execute("verify")["iterations"], 0)
+                ready = run.execute("resume", 100)
+                whole = sp.PreparedRun(self.path, self.root / f"whole-{spill}").execute(
+                    "build", 100
+                )
+                self.assertEqual(ready["generation_sha256"], whole["generation_sha256"])
+                self.assertEqual(ready["field"]["sha256"], whole["field"]["sha256"])
+
+    def test_check_constraint_budget_before_core_materializes_the_npz(self):
+        path = self.root / "large.npz"
+        # Two 16 MiB dense arrays fit comfortably in a small compressed file.
+        shape = (131072, 16)
+        np.savez_compressed(
+            path,
+            nodes=np.broadcast_to(np.int64(0), shape),
+            coefficients=np.broadcast_to(np.float64(1), shape),
+            shape_zyx=self.shape,
+            groups=np.full(shape[0], -1),
+            weights=1.0,
+            targets=0.0,
+        )
+        self.assertLess(path.stat().st_size, 1 << 20)
+        self.cfg["constraints"] = artifact(path)
+        self.path.write_text(json.dumps(self.cfg))
+        with (
+            patch.object(StencilConstraints, "load", side_effect=AssertionError),
+            self.assertRaisesRegex(ValueError, "constraint NPZ"),
+        ):
+            sp.PreparedRun(self.path, self.run).execute("build", 1)
+        self.assertFalse(self.run.exists())
+
+    def test_constraint_headers_bound_normalized_arrays_and_lengths(self):
+        from zipfile import ZipFile
+
+        from sprezzatura import prepared
+
+        # Compact input dtypes and two broadcast scalars hide the actual cost.
+        data = io.BytesIO()
+        np.savez_compressed(
+            data,
+            nodes=np.zeros((64, 4), dtype="u1"),
+            coefficients=np.ones((64, 4), dtype="i1"),
+            shape_zyx=self.shape,
+            groups=np.full(64, -1, dtype="i1"),
+            weights=1,
+            targets=0,
+        )
+        normalized = 8 * (2 * 64 * 4 + 3 * 64 + 3)
+        with patch.object(prepared, "_byte_cap", return_value=normalized):
+            prepared._admit_constraints(data, False)
+            self.assertEqual(StencilConstraints.load(data).shape, self.shape)
+        with (
+            patch.object(prepared, "_byte_cap", return_value=normalized - 1),
+            self.assertRaisesRegex(ValueError, "normalized byte budget"),
+        ):
+            prepared._admit_constraints(data, False)
+
+        truncated = io.BytesIO()
+        with ZipFile(data) as archive, ZipFile(truncated, "w") as dst:
+            for name in archive.namelist():
+                raw = archive.read(name)
+                dst.writestr(name, raw[:-1] if name == "nodes.npy" else raw)
+        with self.assertRaisesRegex(ValueError, "invalid constraint NPZ array"):
+            prepared._admit_constraints(truncated, True)
+
     def test_verification_holds_generation_until_publication(self):
         import fcntl
 

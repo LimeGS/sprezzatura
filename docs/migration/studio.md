@@ -31,7 +31,11 @@ The prior `f6451904` digest included the old 2.1.0 version. Running the
 introspector as a script also changed the default argparse program names
 and produced `99f979f8` on 2.1.1. The installed wheel and image capture
 now share the same Python entry point. CI checks the installed operation
-IDs and digest against the host matrix. Use `make history-check HOST=1`
+IDs and digest against the host matrix. Studio repeats this comparison
+with the parser captured inside the selected immutable CUDA image before
+generating or verifying its runtime lock. The parser digest excludes the
+interpreter and package paths. Review a mismatch before freezing any
+new contract. Use `make history-check HOST=1`
 with the scientific interpreter to compare the source capture. All four
 candidate results per operation still require deployment evidence.
 

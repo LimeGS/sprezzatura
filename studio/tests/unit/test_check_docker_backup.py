@@ -65,3 +65,36 @@ def test_compose_rehearsal_isolation(monkeypatch, fail):
     else:
         check.main()
         assert calls[-3:] == ["create", "down", "restore-test"]
+
+
+@pytest.mark.parametrize("change", ["schema", "migration", "ledger", "row-count", "artifact", "digest"])
+def test_upgrade_rejects_mixed_restores(monkeypatch, tmp_path, change):
+    sentinel = tmp_path / "receipt.json"
+    sentinel.write_bytes(check.PAYLOAD)
+    digest = hashlib.sha256(check.PAYLOAD).hexdigest()
+    record = (
+        f"{check.HEAD}|t|probe_project|workspaces/run|COMPLETED|PUBLISHED|RECORDED|UNVALIDATED|"
+        f"receipt.json|t|{digest}|{len(check.PAYLOAD)}\n"
+    )
+
+    def query(args, **kwargs):
+        assert args == check.PSQL and "ON_ERROR_STOP=1" in args
+        assert b"import_roots" in kwargs["input"] and b"JOIN artifacts" in kwargs["input"]
+        return record.encode()
+
+    monkeypatch.setattr(subprocess, "check_output", query)
+    check._check_ledger(tmp_path, {}, check.HEAD, sentinel)
+    if change == "schema":
+        record = record.replace("|t|probe_project", "|f|probe_project")
+    elif change == "migration":
+        record = record.replace(check.HEAD, check.BASE)
+    elif change == "ledger":
+        record = record.replace("UNVALIDATED", "APPROVED")
+    elif change == "row-count":
+        record += record
+    elif change == "artifact":
+        sentinel.write_bytes(b"post_upgrade")
+    elif change == "digest":
+        record = record.replace(digest, "0" * 64)
+    with pytest.raises(ValueError, match="restored artifact differs"):
+        check._check_ledger(tmp_path, {}, check.HEAD, sentinel)

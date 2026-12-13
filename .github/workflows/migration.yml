@@ -48,16 +48,7 @@ jobs:
         run: |
           python tools/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
             --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
-          mkdir "$RUNNER_TEMP/unpacked"
-          cd "$RUNNER_TEMP/unpacked"
-          tar -xf "$RUNNER_TEMP/cpu-pilot/sprezzatura-cpu-pilot-$GITHUB_SHA.tar"
-          sha256sum --check --strict SHA256SUMS
-          ./sprezzatura-native --block-size 4 plan coupled.rows
-          ./sprezzatura-native --block-size 4 solve coupled.rows paused 2
-          ./sprezzatura-native --block-size 4 resume-to coupled.rows paused 128
-          ./sprezzatura-native --block-size 4 verify coupled.rows paused
-          ./sprezzatura-native --block-size 4 solve coupled.rows continuous 128
-          cmp paused/CURRENT continuous/CURRENT
+          test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
         run: python -I studio/tools/check_docker_backup.py
       - name: Check instrumented native recovery and grid operators
@@ -72,7 +63,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cpu-pilot/*.tar
+          path: |
+            ${{ runner.temp }}/cpu-pilot/*.tar
+            ${{ runner.temp }}/cpu-pilot/recovery.json
           if-no-files-found: error
   studio-web:
     runs-on: ubuntu-24.04
@@ -228,6 +221,16 @@ jobs:
             ${{ runner.temp }}/golden-cpu/receipt.json
             ${{ runner.temp }}/golden-cpu/dependencies.json
           if-no-files-found: error
+      - name: Compare native CPU UV coordinates, topology and exact non-UV products
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        run: |
+          "$SCIENCE_PYTHON" -I tests/portable_cpu.py
+          (cd components/cli && "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
+            tests/test_surface_atlas.py::test_pca_split_keeps_the_two_single_face_domains_on_diagonal_ties \
+            tests/test_surface_atlas.py::test_symmetric_grid_split_is_stable_when_the_first_two_pca_axes_are_close)
+          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
+          test -s "$RUNNER_TEMP/portable-cpu/receipt.json"
+          test -s "$RUNNER_TEMP/portable-cpu/dependencies.json"
       # Keep independent evidence after a failed comparison. A failed step
       # still fails the job and an incomplete installation cannot run tests.
       - name: Compare grid operators, consensus and restrictions with installed Core
@@ -274,6 +277,7 @@ jobs:
         run: |
           python -m pip install uv==0.13.13
           uv sync --frozen --extra test --extra dev --python "$(command -v python)"
+          .venv/bin/python -I tools/check_docker_backup.py --upgrade
           # The test fixture calls preview in-process. Only this disposable test
           # environment can import the science stack. Never change the CLI venv.
           site=$(.venv/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
@@ -292,6 +296,8 @@ jobs:
           path: |
             ${{ runner.temp }}/golden-cpu/receipt.json
             ${{ runner.temp }}/golden-cpu/dependencies.json
+            ${{ runner.temp }}/portable-cpu/receipt.json
+            ${{ runner.temp }}/portable-cpu/dependencies.json
             ${{ runner.temp }}/prepared-mesh.json
             ${{ runner.temp }}/ct-check/result.json
             ${{ runner.temp }}/restarts/result.json

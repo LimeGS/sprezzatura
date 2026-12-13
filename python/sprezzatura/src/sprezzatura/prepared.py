@@ -15,10 +15,12 @@ import os
 import re
 import tempfile
 from contextlib import ExitStack, nullcontext
+from copy import copy
 from dataclasses import asdict, dataclass
 from io import StringIO
 from itertools import combinations, product
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 from .problem import _grid_budget, _scalar, edge_rows
 
@@ -41,6 +43,7 @@ def _implementation():
         __name__,
         __package__,
         __package__ + ".problem",
+        __package__ + ".sweeps",
         "winding_field.field_workflow",
         "winding_field.global_residual",
         "field_sources",
@@ -240,6 +243,64 @@ def _observations(stream, loader, shape, spacing, spill):
     return observed.reshape(shape)
 
 
+def _byte_cap(spill):
+    return (272 if spill else 24) << 20
+
+
+def _admit_constraints(stream, spill):
+    """Bound both the archive payload and Core's expanded 64-bit row inputs."""
+    import numpy as np
+
+    expected = {"nodes", "coefficients", "shape_zyx", "weights", "targets", "groups"}
+    cap = _byte_cap(spill)
+    shapes = {}
+    try:
+        with ZipFile(stream) as archive:
+            members = archive.infolist()
+            if len(members) != len(expected) or set(archive.namelist()) != {
+                name + ".npy" for name in expected
+            }:
+                raise ValueError("expected six constraint NPZ members")
+            if sum(info.file_size for info in members) > cap:
+                raise ValueError("constraint NPZ exceeds uncompressed byte budget")
+            for info in members:
+                with archive.open(info) as src:
+                    version = np.lib.format.read_magic(src)
+                    if version == (1, 0):
+                        shape, _, dtype = np.lib.format.read_array_header_1_0(src)
+                    elif version == (2, 0):
+                        shape, _, dtype = np.lib.format.read_array_header_2_0(src)
+                    else:
+                        raise ValueError("unsupported constraint NPZ header")
+                    if (
+                        dtype.kind not in "iuf"
+                        or any(type(n) is not int or n < 0 for n in shape)
+                        or src.tell() + math.prod(shape) * dtype.itemsize
+                        != info.file_size
+                    ):
+                        raise ValueError("invalid constraint NPZ array")
+                    shapes[info.filename.removesuffix(".npy")] = shape
+    except BadZipFile as exc:
+        raise ValueError("invalid constraint NPZ") from exc
+
+    nodes = shapes["nodes"]
+    if (
+        len(nodes) != 2
+        or not nodes[1]
+        or shapes["coefficients"] != nodes
+        or shapes["shape_zyx"] != (3,)
+        or shapes["groups"] != (nodes[0],)
+        or any(
+            shapes[key] not in ((), (1,), (nodes[0],)) for key in ("weights", "targets")
+        )
+    ):
+        raise ValueError("invalid constraint NPZ dimensions")
+    # Core broadcasts weights and targets and normalizes all six inputs.
+    if 8 * (2 * math.prod(nodes) + 3 * nodes[0] + 3) > cap:
+        raise ValueError("constraint NPZ exceeds normalized byte budget")
+    stream.seek(0)
+
+
 def _load(config, spill):
     import numpy as np
     from field_sources import NpyFixedValues, NpyObservations
@@ -285,7 +346,7 @@ def _load(config, spill):
         with Path(entry["path"]).open("rb") as src:
             if hashlib.file_digest(src, "sha256").hexdigest() != entry["sha256"]:
                 raise ValueError("constraint source hash differs")
-            src.seek(0)
+            _admit_constraints(src, spill)
             constraints = StencilConstraints.load(src)
         if constraints.shape != shape:
             raise ValueError("constraint/grid shape differs")
@@ -307,7 +368,7 @@ def _write(stream, inputs, spacing, spill):
     shape, loader, fixed, constraints = inputs
     lo = (0, 0, 0)
     edges, available = _grid_budget(shape, spill)
-    byte_cap = (272 if spill else 24) << 20
+    byte_cap = _byte_cap(spill)
     remaining = 2 * available
 
     def exterior(_):
@@ -436,6 +497,32 @@ def _spilled_receipt(session, action, values, iterations=None):
         raise EngineError("invalid or incompatible engine receipt") from exc
 
 
+def _initialize(session, encoded, field):
+    """Publish the prepared identity with a complete, resumable generation zero."""
+    from .sweeps import _publish
+
+    root = session._workspace.parent
+    if os.path.lexists(root):
+        raise FileExistsError(root)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root.parent, prefix=".prepared-init-") as tmp:
+        stage = Path(tmp) / "run"
+        stage.mkdir(mode=0o700)
+        with (stage / "native-source.json").open("xb") as dst:
+            dst.write(encoded)
+            dst.flush()
+            os.fsync(dst.fileno())
+        seed = copy(session)
+        seed._workspace = stage / "state"
+        if field is None:
+            report = vars(seed.solve(0)).copy()
+        else:
+            report = _spilled_receipt(seed, "solve", field, 0)
+        _sync(stage)
+        _publish(stage, root)
+        return report
+
+
 @dataclass(frozen=True)
 class PreparedRun:
     """An opt-in CPU run bound to a winding-field-run-v1 recipe.
@@ -515,30 +602,34 @@ class PreparedRun:
             encoded = (
                 json.dumps(identity, sort_keys=True, allow_nan=False) + "\n"
             ).encode()
+            field = (
+                _storage(math.prod(shape), np.float64, True)
+                if self.spill_rows
+                else None
+            )
             if action == "build":
-                root.mkdir(parents=True, exist_ok=False)
-                _sync(root.parent)
-                with identity_file.open("xb") as dst:
-                    dst.write(encoded)
-                    dst.flush()
-                    os.fsync(dst.fileno())
-                _sync(root)
-            elif identity_file.is_symlink() or identity_file.read_bytes() != encoded:
+                report = _initialize(session, encoded, field)
+            elif (
+                identity_file.is_symlink()
+                or not identity_file.is_file()
+                or identity_file.stat().st_size != len(encoded)
+                or identity_file.read_bytes() != encoded
+            ):
                 raise ValueError(
                     "native source, implementation, binary or plan changed"
                 )
-            if self.spill_rows:
-                field = _storage(math.prod(shape), np.float64, True)
-                native = {"build": "solve", "resume": "resume-to", "verify": "verify"}
-                report = _spilled_receipt(session, native[action], field, iterations)
-            else:
-                if action == "build":
-                    receipt = session.solve(iterations)
-                elif action == "resume":
-                    receipt = session.extend_budget(iterations)
+            if action != "build" or iterations:
+                if self.spill_rows:
+                    command = "verify" if action == "verify" else "resume-to"
+                    report = _spilled_receipt(session, command, field, iterations)
                 else:
-                    receipt = session.verify()
-                report = vars(receipt).copy()
+                    receipt = (
+                        session.verify()
+                        if action == "verify"
+                        else session.extend_budget(iterations)
+                    )
+                    report = vars(receipt).copy()
+            if not self.spill_rows:
                 field = report.pop("field")
             # Keep CURRENT stable across the independent residual and both
             # immutable publications. Native writers require LOCK_EX on state.

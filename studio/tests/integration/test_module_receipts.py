@@ -5,6 +5,7 @@ import json
 
 import pytest
 from studio_adapters.module_receipts import PREDICATE_SOURCES
+from studio_adapters.publications import observe_workspace
 from studio_adapters.registry import registry
 
 SOURCE = b'{"test":"source"}'
@@ -40,6 +41,14 @@ def observe(root, operation="wf.tifxyz_build", **changes):
     return (
         registry().get(operation).observe(root, {"status": "EXITED", "exit_code": 0, "parameters": params, **changes})
     )
+
+
+def test_unbound_workspace_cannot_publish_a_module_from_its_files_alone(tmp_path):
+    write_accelerator(tmp_path)
+    observed = observe_workspace(tmp_path, None, {"status": "EXITED", "exit_code": 0})
+    assert observed.execution_state == "EXITED"
+    assert observed.publication_state == "NONE"
+    assert not observed.publications
 
 
 def test_run_receipts_still_apply_to_regular_jobs_only(tmp_path):

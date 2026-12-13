@@ -3,6 +3,29 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Portable CPU and recovery follow-up · 2026-12-13
+
+The [second PR 16 run](https://github.com/LimeGS/sprezzatura/actions/runs/49115743602/job/151085482405)
+on merge ref `6b2df67` matched all nine CPU hashes and failed five Web UI
+tests during unbound field inspection. This revision guards that path,
+checks signed OIDC tokens over REST and MCP with a loopback key server,
+and keeps key retrieval off the event loop. Deployment evidence is pending.
+
+The [portable check](golden-cpu.md#portable-numerical-comparison) covers
+native CPU dispatch and preserves the strict replay as a separate gate.
+The CLI now resolves nearly tied planar centroid projections consistently.
+The SDK admits the constraint archive before loading and publishes initial
+state atomically. The [private pilot](private-cpu.md) verifies a restored
+copy and retains a separate receipt. The disposable PostgreSQL rehearsal
+now includes an upgrade and rollback. Image capture checks all 59 operation
+IDs and the parser digest. No matrix cell is promoted by these changes alone.
+
+Use [manual GPU checks](gpu-runner.md) on an isolated, authorized host.
+The comparison requires physical devices, one- and two-device results and a
+restart across device counts. Real CT, GPU SLIM crops, live authentication,
+worker and operator review remain open. Review receipts for the current SHA
+before promotion. Retain the previous binaries and stopped copies for rollback.
+
 ## Integration for release review · 2026-12-13
 
 This branch combines PRs 14 and 15 with the changes below. It starts from

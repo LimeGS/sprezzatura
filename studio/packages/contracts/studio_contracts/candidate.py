@@ -212,6 +212,9 @@ def capture_image(image: str, dist: Path, sdk_profile: Path | None = None) -> di
         Path.cwd().parent / "components/cli", Path.cwd().parent / "components/core", image_id
     )
     snapshot = build_snapshot(capture, science, image, image_id)
+    freeze.check_host_matrix(
+        repo / "docs/migration/compatibility.csv", snapshot["operations"], snapshot["contract_digest"]
+    )
     identity = snapshot["runtime_identity"]
     identity.update(extra)
     identity["platform"] = info["Os"] + "/" + info["Architecture"]

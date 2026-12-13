@@ -44,6 +44,19 @@ class GoldenCPU(unittest.TestCase):
         ):
             golden.recorded_products(source)
 
+    def test_portability_preserves_reference_identity_and_cannot_claim_replay(self):
+        source = self.record["source"] | {"python": "3.12.16"}
+        with patch.object(golden.platform, "machine", return_value="arm64"):
+            self.assertEqual(
+                golden.recorded_products(source, portable=True), self.expected
+            )
+            with self.assertRaisesRegex(ValueError, "Linux x86_64"):
+                golden.recorded_products(source)
+            with self.assertRaisesRegex(ValueError, "campaign"):
+                golden.recorded_products(source | {"campaign": "new"}, portable=True)
+        with self.assertRaisesRegex(ValueError, "cannot certify"):
+            golden.verify(Path("."), portable=True, recorded=True)
+
     def test_replay_checks_all_processors_before_requesting_skylakex(self):
         with tempfile.TemporaryDirectory() as tmp:
             info = Path(tmp) / "cpuinfo"

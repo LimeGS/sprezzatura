@@ -6,6 +6,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -191,6 +192,16 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("ct-native", "installed-identity"),
         )
     if cpu:
+        add(
+            "portable-cpu",
+            science,
+            "-I",
+            "tools/golden_cpu.py",
+            "--portable",
+            "--output",
+            out / "portable-cpu",
+            requires=("installed-identity",),
+        )
         add(
             "grid-native",
             "ctest",
@@ -469,8 +480,103 @@ def installed_proof(kind, dist, binary):
             subprocess.run([interpreter, "-I", script, *args], cwd=temp, check=True)
 
 
+# (CUDA workers, starting sweep, ending sweep). The last two share a journal.
+_GPU_TRIALS = ((1, 0, 3), (2, 0, 3), (1, 0, 1), (2, 1, 3))
+_GPU_SHAPE = (20, 16, 16)
+_GPU_CHUNK = 8
+
+
+def gpu_inventory(torch):
+    """Match visible CUDA ordinals to separate physical boards, excluding MIG slices."""
+    from uuid import UUID
+
+    if not torch.version.cuda or torch.cuda.device_count() < 2:
+        raise RuntimeError("two visible CUDA GPUs required")
+    physical = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True
+    )
+    boards = {UUID(line.strip().removeprefix("GPU-")) for line in physical.splitlines()}
+    devices = {}
+    for index in (0, 1):
+        props = torch.cuda.get_device_properties(index)
+        identity = UUID(str(props.uuid).removeprefix("GPU-"))
+        if not identity.int or identity not in boards:
+            raise RuntimeError("cannot confirm physical CUDA GPU")
+        devices[f"cuda:{index}"] = {
+            "model": props.name,
+            "uuid_sha256": hashlib.sha256(identity.bytes).hexdigest(),
+        }
+    if devices["cuda:0"]["uuid_sha256"] == devices["cuda:1"]["uuid_sha256"]:
+        raise RuntimeError("two distinct CUDA GPUs required")
+    return devices
+
+
+def valid_multigpu(report, head):
+    """Reject exit-only checks and incomplete or contradictory hardware receipts."""
+
+    def sha(value):
+        return (
+            isinstance(value, str)
+            and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value)
+        )
+
+    try:
+        devices = report["devices"]
+        trials = report["trials"]
+        if not (
+            report["candidate"] == head
+            and isinstance(report["cuda"], str)
+            and report["cuda"].strip()
+            and isinstance(report["torch"], str)
+            and report["torch"].strip()
+            and set(devices) == {"cuda:0", "cuda:1"}
+            and all(
+                isinstance(item["model"], str) and item["model"].strip()
+                for item in devices.values()
+            )
+            and all(sha(item["uuid_sha256"]) for item in devices.values())
+            and len({item["uuid_sha256"] for item in devices.values()}) == 2
+            and isinstance(trials, list)
+            and len(trials) == len(_GPU_TRIALS)
+            and sha(report["field_sha256"])
+            and sha(trials[2]["end_checkpoint"])
+            and trials[2]["end_checkpoint"] == trials[3]["start_checkpoint"]
+        ):
+            return False
+        blocks = math.prod(math.ceil(n / _GPU_CHUNK) for n in _GPU_SHAPE)
+        for row, (width, first, last) in zip(trials, _GPU_TRIALS, strict=True):
+            used = {f"cuda:{i}" for i in range(width)}
+            solves, peaks = row["solves"], row["peak_allocated_bytes"]
+            if not (
+                sha(row["start_checkpoint"])
+                and sha(row["end_checkpoint"])
+                and row["start_checkpoint"] != row["end_checkpoint"]
+                and all(type(s) is int for s in row["sweeps"])
+                and row["sweeps"] == list(range(first, last + 1))
+                and row["status"]
+                == ("CHECKPOINTED_STOP" if last == 1 else "SWEEP_BUDGET_REACHED")
+                and row["local_solves_converged"] is True
+                and set(solves) == set(peaks) == used
+                and all(
+                    type(n) is int and n > 0
+                    for n in (*solves.values(), *peaks.values())
+                )
+                and sum(solves.values()) == (last - first) * blocks
+                and sha(row["field_sha256"])
+                and (last < 3 or row["field_sha256"] == report["field_sha256"])
+                and type(row["elapsed"]) in (float, int)
+                and math.isfinite(row["elapsed"])
+                and row["elapsed"] > 0
+            ):
+                return False
+        return True
+    except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+        return False
+
+
 def compare_gpus():
-    """Repeat the same Core colour batches on one then two CUDA devices."""
+    """Compare the same Core colour batches on one, two and resumed CUDA devices."""
     from unittest.mock import patch
 
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
@@ -479,67 +585,94 @@ def compare_gpus():
     import test_block_coarse as fixture
     import torch
 
-    if torch.cuda.device_count() < 2:
-        raise RuntimeError("two visible CUDA devices required")
-    fields = []
+    head = git("rev-parse", "HEAD")
+    if git("status", "--porcelain"):
+        raise RuntimeError("multi-GPU evidence requires a clean checkout")
+    devices = gpu_inventory(torch)
     trials = []
     solve_field = block_solver.solve_field
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        base = fixture.problem(root, pairs=False)
-        for width in (1, 2):
-            devices = [f"cuda:{i}" for i in range(width)]
+        base = fixture.problem(root, shape=_GPU_SHAPE, pairs=False)
+        for width, first, last in _GPU_TRIALS:
+            selected = list(devices)[:width]
             seen = []
+            events = []
 
             def recorded(*args, seen=seen, **kwargs):
                 field, report = solve_field(*args, **kwargs)
+                if (
+                    str(field.device) != kwargs["device"]
+                    or field.dtype != torch.float64
+                ):
+                    raise RuntimeError("wrong device or precision in local solve")
                 seen.append(str(field.device))
                 return field, report
 
-            for dev in devices:
+            def boundary(event, events=events, last=last):
+                events.append((event.sweep, event.snapshot.checkpoint_sha256))
+                return last == 1 and event.sweep == 1
+
+            for dev in selected:
                 torch.cuda.synchronize(dev)
                 torch.cuda.reset_peak_memory_stats(dev)
             start = time.monotonic()
-            folder = root / str(width)
+            folder = root / ("split" if first or last < 3 else str(width))
             with patch.object(block_solver, "solve_field", recorded):
                 result = fixture.run(
                     folder,
                     base,
-                    8,
+                    _GPU_CHUNK,
                     sweeps=3,
-                    device=devices[0],
+                    resume=bool(first),
+                    on_sweep=boundary,
+                    device=selected[0],
                     local_workers=width,
-                    local_devices=devices,
+                    local_devices=selected,
                     **fixture.COLOURED,
                 )
-            for dev in devices:
+            for dev in selected:
                 torch.cuda.synchronize(dev)
+            elapsed = time.monotonic() - start
+            field, meta = fixture.field(folder)
             if (
-                result["status"] != "SWEEP_BUDGET_REACHED"
-                or len(result["completed_sweeps"]) != 3
-                or set(seen) != set(devices)
+                len(result["completed_sweeps"]) != last
+                or len(meta["progress"]["completed_sweeps"]) != last
+                or not events
+                or events[-1][1] != digest(folder / "CHECKPOINT.json")
+                or field.shape != _GPU_SHAPE
+                or field.dtype != np.float64
+                or not np.isfinite(field).all()
             ):
-                raise RuntimeError(f"missing sweep or wrong devices: {Counter(seen)}")
+                raise RuntimeError("invalid published sweep or decoded GPU field")
             trials.append(
                 {
-                    "elapsed": time.monotonic() - start,
+                    "elapsed": elapsed,
+                    "status": result["status"],
+                    "local_solves_converged": result["local_solves_converged"],
+                    "sweeps": [event[0] for event in events],
+                    "start_checkpoint": events[0][1],
+                    "end_checkpoint": events[-1][1],
+                    "field_sha256": hashlib.sha256(field.tobytes()).hexdigest(),
                     "solves": Counter(seen),
                     "peak_allocated_bytes": {
-                        dev: torch.cuda.max_memory_allocated(dev) for dev in devices
+                        dev: torch.cuda.max_memory_allocated(dev) for dev in selected
                     },
                 }
             )
-            fields.append(fixture.field(folder)[0])
-        if not all(np.isfinite(a).all() for a in fields) or not np.array_equal(*fields):
-            raise ValueError("decoded multi-GPU field differs")
-    print(
-        json.dumps(
-            {
-                "trials": trials,
-                "field_sha256": hashlib.sha256(fields[0].tobytes()).hexdigest(),
-            }
-        )
-    )
+    if head != git("rev-parse", "HEAD") or git("status", "--porcelain"):
+        raise RuntimeError("checkout changed during GPU comparison")
+    report = {
+        "candidate": head,
+        "devices": devices,
+        "torch": str(torch.__version__),
+        "cuda": torch.version.cuda,
+        "trials": trials,
+        "field_sha256": trials[0]["field_sha256"],
+    }
+    if not valid_multigpu(report, head):
+        raise ValueError(f"multi-GPU execution or field mismatch: {report}")
+    print(json.dumps(report))
 
 
 def _unique_fields(pairs):
@@ -547,6 +680,37 @@ def _unique_fields(pairs):
     if len(result) != len(pairs):
         raise ValueError("duplicate evidence field")
     return result
+
+
+def _valid_multigpu_job(receipt, path, folder, artifacts, head):
+    """Require the successful campaign job and the exact log it measured."""
+    log = path.with_name("multigpu.log")
+    if not (
+        receipt.get("name") == "multigpu"
+        and receipt.get("backend") == "multi-gpu"
+        and type(receipt.get("exit")) is int
+        and receipt["exit"] == 0
+        and receipt.get("log") == log.name
+        and log.is_file()
+        and log.resolve() == log
+        and valid_multigpu(receipt.get("measurement"), head)
+    ):
+        return False
+    try:
+        raw = log.read_bytes()
+        if not (
+            hashlib.sha256(raw).hexdigest()
+            == receipt.get("sha256")
+            == artifacts.get(str(log.relative_to(folder)))
+        ):
+            return False
+        measured = json.loads(raw, object_pairs_hook=_unique_fields)
+        # JSON serialization distinguishes true from 1 and false from 0.
+        return json.dumps(measured, sort_keys=True, allow_nan=False) == json.dumps(
+            receipt["measurement"], sort_keys=True, allow_nan=False
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def valid_artifacts(folder: Path, artifacts, *, check: str, head: str) -> bool:
@@ -578,6 +742,10 @@ def valid_artifacts(folder: Path, artifacts, *, check: str, head: str) -> bool:
             return False
         if isinstance(receipt, dict) and receipt.get("check") == check:
             if receipt.get("candidate") != head or receipt.get("status") != "PASS":
+                return False
+            if check == "multigpu" and not _valid_multigpu_job(
+                receipt, path, folder, artifacts, head
+            ):
                 return False
             matched = True
     return matched
@@ -864,6 +1032,14 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
             record["skipped_tests"] = []
             record["status"] = junit_status(path, record["skipped_tests"])
             record["junit_sha256"] = digest(path)
+        elif check.name == "multigpu":
+            report = json.loads(log.read_bytes(), object_pairs_hook=_unique_fields)
+            record.update(
+                check=check.name,
+                candidate=candidate,
+                measurement=report,
+                status="PASS" if valid_multigpu(report, candidate) else "FAIL",
+            )
         elif check.name in ("precision", "cuda-eager", "cuda-fused"):
             report = json.loads(log.read_bytes())
             record["device"] = report["hardware"]["device"]

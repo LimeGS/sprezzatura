@@ -222,9 +222,10 @@ def _load(path: Path) -> dict | None:
         return None
 
 
-def observe_workspace(workspace: Path, adapter: OperationAdapter, attempt: dict) -> Observation:
+def observe_workspace(workspace: Path, adapter: OperationAdapter | None, attempt: dict) -> Observation:
+    """Inspect legacy workspaces without an adapter. Module receipts require a bound operation."""
     workspace = Path(workspace)
-    if adapter.operation_id in MODULE_OPERATIONS:
+    if adapter is not None and adapter.operation_id in MODULE_OPERATIONS:
         result = observe_module(workspace, adapter.operation_id, attempt)
         if result.execution_state == "FAILED" and not workspace.is_symlink():
             failure = _read_candidate(workspace / "FAILED.json", workspace)

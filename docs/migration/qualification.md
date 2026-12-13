@@ -43,7 +43,9 @@ JUnit reports and require candidate installation identity. Colab's real
 native export and resume is required in `cuda-cli` on a CUDA runner.
 Its input, AFV and spiral restart cases run on CPU.
 
-The migration workflow also runs the [CPU comparisons](golden-cpu.md) and
+Each CPU campaign now records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
+under `portable-cpu/`. The migration workflow separately requires both
+the exact reference replay and native comparison. It also checks
 [isolated installs](isolated-products.md) on the same PR. Qualification
 receipts include both source lock hashes. Keep historical A/B records
 separate from the active A1/B1 campaign.
@@ -80,17 +82,22 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
 
 ## Hardware and services
 
+See [the private GPU runner](gpu-runner.md) for the two-device procedure.
+
 - `test-cuda` exercises eager and fused Schwarz on CUDA device 0, checks
   the reported hardware, runs the installed FP64 SLIM planar solve, and
   tests CUDA selection, cancellation and fresh-process resume. It never requests
   the historical CPU launcher. Comparisons that need that executable
   remain a separate historical control. CLI verification reports missing
   historical evidence independently. No automatic provisioning occurs.
-- `test-multigpu` compares the Core coloured Schwarz fixture on one and
-  two CUDA GPUs. It requires local solve tensors on the named devices,
-  complete sweeps and exactly equal finite decoded fields. It reports
-  synchronized trial times and peak allocation per device. It is a
-  reproducibility test, not a claim about production scaling.
+- `test-multigpu` requires a clean checkout, a CUDA build of Torch with
+  device UUIDs, and `nvidia-smi` access to two distinct physical GPUs.
+  The Core coloured Schwarz fixture runs three sweeps on one GPU, then
+  on both GPUs. A third run stops at the first committed sweep on one GPU
+  and resumes on both from that checkpoint. All three final FP64 fields
+  must be finite and byte-identical. The fixture tests reproducibility and
+  recovery. It does not measure production scaling or run the separate
+  [SLIM real crop and CT export checks](slim.md).
 - For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
   matching the verified contract, with Docker available. Follow the
   [image instructions](image.md) and Studio runbook to generate the
@@ -110,6 +117,27 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   evidence including real volumes, macOS and OIDC. The current migration
   is open. Review external receipts, hardware profiles, benchmark gates,
   recovery and physical evidence separately before a release decision.
+
+### Reproduce the multi-GPU check
+
+Choose two authorized physical GPU UUIDs in `CUDA_VISIBLE_DEVICES` and a
+new private output directory. Use the CUDA-enabled Core test environment.
+
+```sh
+make test-multigpu CORE_PYTHON="$CORE_PYTHON" OUT="$RUN/multigpu"
+```
+
+Check `result.json` and `SHA256` after a successful exit. Keep
+`multigpu.json` and `multigpu.log` in the same directory. Include both
+relative paths and SHA-256 digests in the campaign's `multigpu` artifacts.
+The checker requires the `multi-gpu` backend, exit code 0 and the same
+measurement in the job JSON and its verified log. This measurement binds the
+revision, hashed physical device UUIDs, runtime versions and four execution
+segments. Each segment reports its committed boundaries, tensor counts,
+synchronized elapsed time, peak PyTorch allocations and decoded field hash.
+The release checker rejects a status-only receipt, missing GPU work, broken
+checkpoint handoff or differing final fields. Keep a trusted execution log
+as the receipt alone cannot authenticate hardware.
 
 ## Minimal SDK profile
 

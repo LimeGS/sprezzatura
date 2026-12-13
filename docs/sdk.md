@@ -104,7 +104,9 @@ With `spill_rows=True` they are 524,288 nodes and 2,097,152 rows. A
 even before constraints. AMG is limited to 8,192 resident nodes.
 Each positive-weight plain constraint reserves one additional row and each
 group of k positive-weight members reserves k(k−1)/2. A group of 2,049
-already exceeds the spill budget. The converter refuses the complete
+already exceeds the spill budget. The adapter checks the NPZ members
+and normalized array sizes against the same 24 MiB or 272 MiB limit
+as the prepared row file before loading constraints. The converter refuses the complete
 request when limits are exceeded. See [storage limits](prepared-spill.md)
 for term, byte and temporary space requirements.
 
@@ -205,11 +207,16 @@ a separate output directory.
 See [managed sweep recovery](recovery.md) for a durable policy consumer on
 standalone Schwarz sessions.
 
-For ordinary PCG, [native initialization](native.md) commits the initial
-cursor before iteration. On a stopped prepared workspace with a matching
-source identity and valid `state/CURRENT`, use `run.execute("resume", iterations=N)`
-with the original absolute target. If a build stopped before publishing
-`state/CURRENT`, preserve the incomplete workspace and build in a fresh one.
+Prepared builds stage the input identity and [initial native cursor](native.md)
+in a private sibling directory. A short parent lock protects a single rename
+before any solve steps. Keep the parent private and use a local filesystem
+with directory locks, atomic rename and fsync. If interrupted before the
+workspace appears, retry the build. A hard stop can leave an orphaned
+`.prepared-init-*` staging tree. Inspect it only after all writers stop.
+Once the workspace appears, check the source identity and `state/CURRENT`,
+then use `run.execute("resume", iterations=N)` with the original absolute
+target. A missing or damaged cursor in an existing workspace requires
+investigation. Preserve the directory and start a separate run.
 The initial checkpoint does not imply numerical convergence.
 
 ## In-process CPU solve

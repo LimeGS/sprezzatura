@@ -4,9 +4,41 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import qualification as q
+
+
+def gpu_measurement(head):
+    # Synthetic receipt for parser tests only. Never dispatch this as a GPU job.
+    devices = {
+        f"cuda:{i}": {"uuid_sha256": str(i) * 64, "model": "test"} for i in range(2)
+    }
+    trials = []
+    for width, first, last in ((1, 0, 3), (2, 0, 3), (1, 0, 1), (2, 1, 3)):
+        used = list(devices)[:width]
+        trials.append(
+            {
+                "start_checkpoint": str(first) * 64,
+                "end_checkpoint": str(last) * 64,
+                "sweeps": list(range(first, last + 1)),
+                "status": "CHECKPOINTED_STOP" if last == 1 else "SWEEP_BUDGET_REACHED",
+                "local_solves_converged": True,
+                "solves": {key: (last - first) * 12 // width for key in used},
+                "peak_allocated_bytes": {key: 1024 for key in used},
+                "elapsed": 1.0,
+                "field_sha256": str(last) * 64,
+            }
+        )
+    return {
+        "candidate": head,
+        "cuda": "test",
+        "torch": "test",
+        "devices": devices,
+        "trials": trials,
+        "field_sha256": "3" * 64,
+    }
 
 
 class Qualification(unittest.TestCase):
@@ -83,6 +115,9 @@ class Qualification(unittest.TestCase):
     def test_cpu_qualifies_installed_binding_and_grid(self):
         for action in ("test-cpu", "verify", "qualify"):
             jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertEqual(jobs["portable-cpu"].requires, ("installed-identity",))
+            self.assertIn("--portable", jobs["portable-cpu"].argv)
+            self.assertNotIn("--recorded", jobs["portable-cpu"].argv)
             self.assertIn("grid_test", jobs["ct-build"].argv)
             self.assertIn("wf_solver", jobs["ct-build"].argv)
             self.assertIn("ct-build", jobs["profiles"].requires)
@@ -218,6 +253,54 @@ class Qualification(unittest.TestCase):
                 backend="cuda",
             )
             self.assertEqual(q.execute(check, out, {}, "head")["status"], expected)
+
+    def test_multigpu_rejects_exit_only_or_contradictory_evidence(self):
+        check = q.Check("multigpu", (sys.executable, "-c", "pass"), backend="multi-gpu")
+        self.assertEqual(q.execute(check, self.root, {}, "head")["status"], "FAIL")
+        self.assertTrue(q.valid_multigpu(gpu_measurement("head"), "head"))
+        self.assertFalse(q.valid_multigpu(gpu_measurement("old"), "head"))
+        for trial, change in (
+            (0, {"field_sha256": "4" * 64}),
+            (1, {"solves": {"cuda:0": 36}}),
+            (1, {"solves": {"cuda:0": 18, "cuda:1": 17}}),
+            (1, {"peak_allocated_bytes": {"cuda:0": 100, "cuda:1": 0}}),
+            (1, {"elapsed": float("nan")}),
+            (2, {"status": "SWEEP_BUDGET_REACHED"}),
+            (3, {"start_checkpoint": "4" * 64}),
+            (3, {"sweeps": [0, 1, 2, 3]}),
+            (3, {"field_sha256": "5" * 64}),
+            (3, {"local_solves_converged": False}),
+        ):
+            with self.subTest(change=change):
+                data = gpu_measurement("head")
+                data["trials"][trial].update(change)
+                self.assertFalse(q.valid_multigpu(data, "head"))
+        data = gpu_measurement("head")
+        data["devices"]["cuda:1"] = data["devices"]["cuda:0"]
+        self.assertFalse(q.valid_multigpu(data, "head"))
+
+    def test_gpu_inventory_requires_two_distinct_physical_boards(self):
+        boards = ["00000000-0000-0000-0000-00000000000" + str(n) for n in (1, 2, 3)]
+        visible = boards[:2]
+        torch = SimpleNamespace(
+            version=SimpleNamespace(cuda="test"),
+            cuda=SimpleNamespace(
+                device_count=lambda: 2,
+                get_device_properties=lambda i: SimpleNamespace(
+                    uuid=visible[i], name="test"
+                ),
+            ),
+        )
+        with patch.object(
+            q.subprocess,
+            "check_output",
+            return_value="".join(f"GPU-{d}\n" for d in boards[:2]),
+        ):
+            self.assertEqual(set(q.gpu_inventory(torch)), {"cuda:0", "cuda:1"})
+            for other in (boards[0], boards[2]):
+                visible[1] = other
+                with self.assertRaises(RuntimeError):
+                    q.gpu_inventory(torch)
 
     def test_partial_reference_cannot_pass_full_gate(self):
         path = self.root / "cli-reference"
@@ -414,13 +497,27 @@ class Qualification(unittest.TestCase):
             "multigpu",
         ):
             receipt = self.root / (name + ".json")
-            receipt.write_text(
-                json.dumps({"candidate": head, "check": name, "status": "PASS"})
-            )
+            result = {"candidate": head, "check": name, "status": "PASS"}
+            artifacts = {}
+            if name == "multigpu":
+                measurement = gpu_measurement(head)
+                gpu_log = self.root / "multigpu.log"
+                gpu_log.write_text(json.dumps(measurement))
+                artifacts[gpu_log.name] = q.digest(gpu_log)
+                result.update(
+                    name=name,
+                    measurement=measurement,
+                    backend="multi-gpu",
+                    exit=0,
+                    log=gpu_log.name,
+                    sha256=artifacts[gpu_log.name],
+                )
+            receipt.write_text(json.dumps(result, sort_keys=True))
+            artifacts[receipt.name] = q.digest(receipt)
             state["checks"][name] = {
                 "status": "PASS",
                 "revision": head,
-                "artifacts": {receipt.name: q.digest(receipt)},
+                "artifacts": artifacts,
             }
         self.root.joinpath("compatibility.csv").write_text(
             "operation_id,C_contract,C_UI_API_MCP,C_execution,C_science\nx,PASS,PASS,PASS,PASS\n"
@@ -504,11 +601,40 @@ class Qualification(unittest.TestCase):
             {"status": "FAIL"},
             {"candidate": "stale"},
             {"check": "macos-arm64"},
+            {"measurement": None},
+            {"measurement": gpu_measurement("old")},
+            {"exit": 1},
+            {"exit": False},
+            {"exit": 0.0},
+            {"exit": None},
+            {"backend": "cpu"},
+            {"log": "device.log"},
+            {"sha256": "0" * 64},
         ):
             with self.subTest(changes=changes):
                 artifact.write_text(json.dumps(receipt | changes))
                 item["artifacts"][artifact.name] = q.digest(artifact)
                 self.assertIn("multigpu", gaps())
+        raw = gpu_log.read_text()
+        for altered in (
+            raw.replace('"elapsed": 1.0', '"elapsed": 2.0'),
+            raw.replace(
+                '"local_solves_converged": true', '"local_solves_converged": 1'
+            ),
+            '{"cuda":"test",' + raw[1:],
+        ):
+            gpu_log.write_text(altered)
+            item["artifacts"][gpu_log.name] = q.digest(gpu_log)
+            artifact.write_text(json.dumps(receipt | {"sha256": q.digest(gpu_log)}))
+            item["artifacts"][artifact.name] = q.digest(artifact)
+            self.assertIn("multigpu", gaps())
+        gpu_log.write_text(raw)
+        artifact.write_text(json.dumps(receipt))
+        item["artifacts"][artifact.name] = q.digest(artifact)
+        del item["artifacts"][gpu_log.name]
+        self.assertIn("multigpu", gaps())
+        item["artifacts"][gpu_log.name] = q.digest(gpu_log)
+        self.assertEqual(gaps(), [])
         artifact.write_text('{"status":"FAIL",' + json.dumps(receipt)[1:])
         item["artifacts"][artifact.name] = q.digest(artifact)
         self.assertIn("multigpu", gaps())
@@ -517,7 +643,9 @@ class Qualification(unittest.TestCase):
         self.assertIn("multigpu", gaps())
         conflicting = self.root / "failed.json"
         conflicting.write_text(json.dumps(receipt | {"status": "FAIL"}))
-        item["artifacts"] = {f.name: q.digest(f) for f in [artifact, conflicting]}
+        item["artifacts"] = {
+            f.name: q.digest(f) for f in [artifact, conflicting, gpu_log]
+        }
         self.assertIn("multigpu", gaps())
         for path, expected in [
             ("no-such-file.json", "hash absent"),

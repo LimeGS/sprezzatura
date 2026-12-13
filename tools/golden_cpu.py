@@ -15,11 +15,13 @@ from importlib import metadata
 from pathlib import Path
 
 if __package__:
+    from . import portable_cpu
     from .sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
     from .verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 else:
     # The science interpreter uses -I, without the checkout on sys.path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import portable_cpu
     from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
     from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
@@ -83,6 +85,8 @@ def identities() -> dict:
         "components/core",
         "provenance",
         "tools/golden_cpu.py",
+        "tools/portable_cpu.py",
+        "fixtures/oracle/uv-2.1.1.json",
         "tools/sources.py",
         "tools/verify_cli_import.py",
     ):
@@ -254,7 +258,12 @@ def dependency_graph(output: Path, declared: dict) -> dict:
 
 
 def probe(
-    trees: dict, verifier: bytes, *, reference: dict | None, profile: dict | None = None
+    trees: dict,
+    verifier: bytes,
+    *,
+    reference: dict | None,
+    profile: dict | None = None,
+    portable: bool = False,
 ) -> tuple[dict, dict, dict]:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
@@ -298,17 +307,26 @@ def probe(
             "core": declared_dependencies(src.parent),
         }
         products, metrics = measured_probe(script, work, env)
+        if portable and "_resource_failures" not in products:
+            uv_work = root / "uv"
+            uv_work.mkdir()
+            measurements, metrics["uv_probe"] = measured_probe(
+                Path(portable_cpu.__file__).resolve(),
+                uv_work,
+                {**env, "HOME": str(uv_work), "TMPDIR": str(uv_work)},
+            )
+            metrics["uv"] = measurements
         return products, metrics, declarations
 
 
-def recorded_products(identity: dict) -> dict:
+def recorded_products(identity: dict, *, portable: bool = False) -> dict:
     """Load the reviewed Linux receipt before importing any candidate sources."""
     data = RECORDED.read_bytes()
     if hashlib.sha256(data).hexdigest() != RECORDED_SHA256:
         raise ValueError("CPU reference receipt digest changed")
     record = json.loads(data)
     prior = record["golden"]
-    if (
+    if not portable and (
         sys.platform != "linux"
         or platform.machine() != record["platform"]["architecture"]
     ):
@@ -323,6 +341,10 @@ def recorded_products(identity: dict) -> dict:
         "source_commits",
         "current_commits",
     ):
+        if portable and field == "python":
+            # Runtime patch versions are recorded with the portable measurement.
+            # Exact replay still requires the original interpreter.
+            continue
         if identity[field] != prior["source"][field]:
             raise ValueError(f"CPU reference changed: {field}")
     return prior["baseline"]
@@ -361,7 +383,9 @@ def compare(results: dict, failures: dict, expected: dict | None) -> dict:
     }
 
 
-def verify(output: Path, *, recorded: bool = False) -> int:
+def verify(output: Path, *, recorded: bool = False, portable: bool = False) -> int:
+    if portable and recorded:
+        raise ValueError("portable comparison cannot certify a recorded replay")
     output = output.resolve()
     if output.is_relative_to(ROOT):
         raise ValueError("output must be outside the checkout")
@@ -370,6 +394,38 @@ def verify(output: Path, *, recorded: bool = False) -> int:
     if hashlib.sha256(verifier).hexdigest() != VERIFIER_SHA256:
         raise ValueError("CLI verifier differs from the reviewed CPU probe")
     identity = identities()
+    if portable:
+        expected = recorded_products(identity, portable=True)
+        if expected.keys() != CPU_OUTPUTS:
+            raise ValueError("invalid CPU reference inventory")
+        products, metrics, declared = probe(
+            identity["candidate"],
+            verifier,
+            reference=None,
+            profile={"openblas_coretype": None},
+            portable=True,
+        )
+        failures = products.pop("_resource_failures", {})
+        verdict = (
+            {"status": "FAIL", "resource_failures": failures}
+            if failures
+            else portable_cpu.evaluate(products, expected, metrics.pop("uv"))
+        )
+        receipt = {
+            "scope": "portable-cpu",
+            **verdict,
+            "source": identity,
+            "candidate": products,
+            "reference_sha256": RECORDED_SHA256,
+            "measurements": metrics,
+            "shared_runtime": {
+                "platform": platform.platform(),
+                "machine": platform.machine(),
+                "openblas_wheel_sha256": blas_wheels(),
+                **dependency_graph(output, {"candidate": declared}),
+            },
+        }
+        return write_receipt(output, receipt)
     expected = recorded_products(identity) if recorded else None
     profile = replay_profile() if recorded else None
     if profile is not None and not profile["openblas_coretype"]:
@@ -409,6 +465,10 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         "resource_failures": failures,
         **results,
     }
+    return write_receipt(output, receipt)
+
+
+def write_receipt(output: Path, receipt: dict) -> int:
     (output / "receipt.json").write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     )
@@ -419,10 +479,18 @@ def verify(output: Path, *, recorded: bool = False) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--portable",
+        action="store_true",
+        help="compare the native CPU candidate with the pinned numerical UV references",
+    )
+    mode.add_argument(
         "--recorded",
         action="store_true",
         help="also require the pinned Linux CI product digests",
     )
     args = parser.parse_args()
-    raise SystemExit(verify(args.output, recorded=args.recorded))
+    raise SystemExit(
+        verify(args.output, recorded=args.recorded, portable=args.portable)
+    )

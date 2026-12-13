@@ -69,6 +69,8 @@ class Settings(BaseSettings):
                 value = getattr(self, name)
                 if len(value) < 24 or value.startswith("dev-"):
                     raise ValueError(f"production requires a strong STUDIO_{name.upper()}")
+            if self.worker_token == self.preview_token:
+                raise ValueError("production requires distinct STUDIO_WORKER_TOKEN and STUDIO_PREVIEW_TOKEN")
         return self
 
     @property

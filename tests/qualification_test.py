@@ -427,16 +427,48 @@ class Qualification(unittest.TestCase):
         )
         contract = self.root / "deploy/candidate/cli-contract.snapshot.json"
         contract.parent.mkdir(parents=True)
+        lock = contract.with_name("runtime.lock.json")
+        runtime = {
+            "revision": head,
+            "variant": "cuda",
+            "contract_digest": "a" * 64,
+            "core": {"source_tree": trees["core"]},
+            "cli": {"source_tree": trees["cli"]},
+        }
+        lock.write_text(json.dumps(runtime))
 
-        def gaps(cases=1):
+        def gaps(cases=1, identity=runtime):
             contract.write_text(
-                json.dumps({"operations": [{"operation_id": "x"}] * cases})
+                json.dumps(
+                    {
+                        "operations": [{"operation_id": "x"}] * cases,
+                        "runtime_identity": identity,
+                        "contract_digest": "a" * 64,
+                    }
+                )
             )
             self.root.joinpath("state.json").write_text(json.dumps(state))
             with patch.object(q, "STUDIO", self.root):
                 return q.matrix_gaps(self.root)
 
         self.assertEqual(gaps(), [])
+        stale = "Studio runtime does not match candidate"
+        for change in (
+            {"revision": "0" * 40},
+            {"variant": "cpu"},
+            {"contract_digest": "b" * 64},
+            {"cli": {"source_tree": "1" * 40}},
+            {"core": {"source_tree": "2" * 40}},
+        ):
+            with self.subTest(change=change):
+                other = runtime | change
+                lock.write_text(json.dumps(other))
+                self.assertIn(stale, gaps(identity=other))
+        lock.write_text(json.dumps(runtime | {"image_id": "changed"}))
+        self.assertIn(stale, gaps())
+        lock.unlink()
+        self.assertIn(stale, gaps())
+        lock.write_text(json.dumps(runtime))
         matrix = self.root / "compatibility.csv"
         original = matrix.read_text()
         matrix.write_text(

@@ -1,6 +1,9 @@
 # Private Linux CPU pilot
 
 The migration workflow keeps two independent artifacts on a private repository.
+If the CPU replay fails with a receipt, an additional
+`cpu-diagnostic-<sha>-<attempt>` exposes that failure before the longer
+integration checks complete. Keep it separate from passing evidence.
 The name identifies the exact checkout SHA and workflow attempt. On a pull
 request this is the tested merge ref. Use the matching push for a main build.
 

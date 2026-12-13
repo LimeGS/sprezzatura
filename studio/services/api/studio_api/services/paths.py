@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+from studio_adapters.module_receipts import MODULE_OPERATIONS
 
 from ..settings import settings
 
@@ -41,10 +44,20 @@ def run_output_path(run_id: str) -> Path:
 
 
 def mesh_output_path(run, output: str | None = None, *, read_only: bool = False) -> Path:
-    """Resolve mesh retry results inside their assigned run workspace."""
+    """Resolve mesh and dedicated module retry results inside their assigned workspace."""
     from ..errors import ApiError
     from ..storage import secure_join
 
+    if run.operation_id in MODULE_OPERATIONS:
+        target = output if output is not None else (run.frozen_request or {}).get("output")
+        name = Path(target).name if isinstance(target, str) else ""
+        # allocate_retry_workspace assigns disjoint suffixes 2 through 1000.
+        if not re.fullmatch(r"cli-output(?:-(?:[2-9]|[1-9][0-9]{1,2}|1000))?", name):
+            raise ApiError(409, "MODULE_OUTPUT_INVALID", "Invalid module attempt directory.")
+        assigned = secure_join(data_root(), f"workspaces/{run.id}/{name}")
+        if target != str(assigned):
+            raise ApiError(409, "MODULE_OUTPUT_INVALID", "Module output is outside its assigned workspace.")
+        return assigned
     root = data_root() / "workspaces" / run.id if read_only else workspace_root(run.id)
     if not (run.frozen_request or {}).get("__mesh_source"):
         return root / "cli-output"

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from .base import Observation, OperationAdapter, Publication
+from .module_receipts import MODULE_OPERATIONS, observe_module
 
 MAX_RECEIPT_BYTES = 64 << 20
 RECEIPT_NAMES = {
@@ -223,6 +224,13 @@ def _load(path: Path) -> dict | None:
 
 def observe_workspace(workspace: Path, adapter: OperationAdapter, attempt: dict) -> Observation:
     workspace = Path(workspace)
+    if adapter.operation_id in MODULE_OPERATIONS:
+        result = observe_module(workspace, adapter.operation_id, attempt)
+        if result.execution_state == "FAILED" and not workspace.is_symlink():
+            failure = _read_candidate(workspace / "FAILED.json", workspace)
+            if failure is not None:
+                result.publications.append(failure)
+        return result
     publications = discover(workspace)
     run = _load(workspace / "RUN.json")
     field = _load(workspace / "FIELD.json")

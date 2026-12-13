@@ -42,7 +42,7 @@ lint:
 .PHONY: freeze-contract runtime-check test-candidate-api
 test-candidate-api:
 	@test -n "$(CLI_PYTHON)"
-	$(PY) tools/test_candidate_api.py --cli-python "$(CLI_PYTHON)"
+	$(PY) tools/test_candidate_api.py --cli-python "$(CLI_PYTHON)" $(if $(HOST_MATRIX),--host-matrix "$(HOST_MATRIX)")
 
 freeze-contract:
 	@test -n "$(PACKAGES)"

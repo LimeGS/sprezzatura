@@ -293,6 +293,39 @@ def then_flatten_path(output: str | Path) -> str:
     return f"{output}-flatten"
 
 
+def _module_parameters(operation: str, parameters: dict, revisions: dict) -> dict | None:
+    """Keep module paths in project revisions and select tools from the pinned image's PATH."""
+    if operation == "wf.patch_continue":
+        inputs = {"source_export", "mesh_bundle", "config"}
+        if parameters.keys() - {"source_identity_sha256"}:
+            raise ApiError(422, "SERVER_OWNED_PATH", "Select project revisions for patch continuation inputs.")
+        if revisions.keys() != inputs:
+            raise ApiError(422, "INPUT_REQUIRED", "Select source_export, mesh_bundle and config revisions only.")
+        identity = parameters.get("source_identity_sha256")
+        if not isinstance(identity, str) or not re.fullmatch("[0-9a-f]{64}", identity):
+            raise ApiError(422, "INVALID_DIGEST", "Provide the lowercase SHA-256 of the original export identity.")
+        return {"source_identity_sha256": identity}
+    if operation == "wf.tifxyz_build":
+        if parameters.keys() - {"backend"} or revisions:
+            raise ApiError(422, "PARAMETER_NOT_ALLOWED", "Only the backend is selectable for the image build tools.")
+        # Absolute compiler paths would be treated as host input mounts by the worker.
+        if parameters.get("backend") == "cuda":
+            return {"backend": "cuda", "compiler": "nvcc", "host_compiler": "g++"}
+        return {**parameters, "compiler": "c++"}
+    return None
+
+
+def verify_module_bindings(operation: str, request: dict, resolved: dict, frozen: dict, output: str) -> None:
+    """Recheck saved plans and queued jobs created before module admission was enforced."""
+    expected = _module_parameters(operation, request.get("parameters") or {}, request.get("input_revisions") or {})
+    if expected is None:
+        return
+    expected.update({name: item["path"] for name, item in resolved.items()})
+    expected["output"] = output
+    if frozen != expected:
+        raise ApiError(409, "MODULE_BINDING_CHANGED", "The image tools or project input paths changed. Revalidate.")
+
+
 def build_plan(
     session: Session,
     *,
@@ -315,6 +348,7 @@ def build_plan(
         resolve_run_reference,
     )
 
+    module_parameters = _module_parameters(recipe.operation_id, parameters, input_revisions)
     blocked = FORBIDDEN_PARAMETERS | OPERATION_FORBIDDEN_PARAMETERS.get(recipe.operation_id, set())
     from studio_adapters.stages import SPIRAL_OPERATIONS
 
@@ -356,6 +390,8 @@ def build_plan(
     effective_parameters, effective_inputs = expand_request(session, project_id, parameters, input_revisions)
     merged: dict[str, Any] = {key: value for key, value in recipe.defaults.items() if value != "$required"}
     merged.update({key: value for key, value in (effective_parameters or {}).items() if value is not None})
+    if module_parameters is not None:
+        merged = module_parameters
     reuse_id = merged.pop("reuse_run_id", None)
     reuse = None
     if reuse_id is not None:
@@ -733,12 +769,13 @@ def require_ready_plan(session: Session, project_id: str, plan_id: str) -> Plan:
     _, effective_inputs = expand_request(
         session, project_id, payload.get("parameters") or {}, payload.get("input_revisions") or {}
     )
-    resolve_inputs(session, project_id, effective_inputs)
+    resolved = resolve_inputs(session, project_id, effective_inputs)
     if source := payload.get("mesh_source"):
         from .mesh_extraction import check_frozen
 
         check_frozen(session, project_id, source)
     merged = payload.get("merged_parameters") or {}
+    verify_module_bindings(payload["operation_id"], payload, resolved, merged, OUTPUT_PLACEHOLDER)
     if issue := capabilities_service.run_runtime_issue(
         payload.get("operation_id"), merged, build_capabilities(session)
     ):

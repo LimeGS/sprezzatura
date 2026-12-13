@@ -60,6 +60,13 @@ jobs:
           cmp paused/CURRENT continuous/CURRENT
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
         run: python -I studio/tools/check_docker_backup.py
+      - name: Check instrumented native recovery and grid operators
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build "$RUNNER_TEMP/sanitized" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
       - name: Retain the pilot for private evaluation only
         if: github.event.repository.private
         uses: actions/upload-artifact@v7
@@ -89,7 +96,7 @@ jobs:
       - name: Exercise browser requests against the reference API fixtures
         run: |
           npx --no-install playwright install --with-deps chromium
-          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts
+          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts e2e/module-inputs.spec.ts
   core-cpu:
     runs-on: ubuntu-latest
     strategy:
@@ -150,7 +157,9 @@ jobs:
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
   installed-science:
-    runs-on: ubuntu-24.04
+    # A repository administrator may select an isolated compatible Linux
+    # runner. Fork PRs must stay on the standard hosted pool.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.SPREZZATURA_REPLAY_RUNNER || 'ubuntu-24.04' }}
     env:
       WINDING_FLATBOI_OFFLINE: '1'
       OMP_NUM_THREADS: '1'
@@ -203,11 +212,22 @@ jobs:
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
       - name: Compare the nine CPU products with both frozen references
+        id: golden
         run: |
+          python -c 'from tools.golden_cpu import replay_profile; print(replay_profile())'
           "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
           "$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"
           test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
           test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
+      - name: Keep a failed comparison available during the remaining checks
+        if: ${{ failure() && steps.golden.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cpu-diagnostic-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/golden-cpu/receipt.json
+            ${{ runner.temp }}/golden-cpu/dependencies.json
+          if-no-files-found: error
       # Keep independent evidence after a failed comparison. A failed step
       # still fails the job and an incomplete installation cannot run tests.
       - name: Compare grid operators, consensus and restrictions with installed Core
@@ -263,7 +283,7 @@ jobs:
           .venv/bin/ruff format --check .
           make client-check
           .venv/bin/python -m pytest -q --tb=short
-          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
+          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../docs/migration/compatibility.csv
       - name: Preserve the evidence for the installed CPU run
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         uses: actions/upload-artifact@v7

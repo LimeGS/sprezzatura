@@ -105,16 +105,20 @@ import json
 import os
 import numpy as np
 from winding_field.flattening import slim_cuda
-from winding_field.flattening.flatboi import native_slim_recipe
 
-# Check the CLI build itself. Older images accepted the selector only as an override.
-os.environ.pop("WINDING_SLIM_BACKEND", None)
-if native_slim_recipe() != slim_cuda.RECIPE:
-    raise SystemExit(1)
 identity = slim_cuda.identity()
+if not (
+    os.environ.get("WINDING_SLIM_BACKEND", "cuda") == "cuda"
+    and identity["recipe"] == slim_cuda.RECIPE == "cuda-resident-fp64-v1"
+    and identity["backend"] == "cuda-resident"
+    and identity["precision"] == "float64"
+):
+    raise SystemExit(1)
 vertices = np.array([[0., 0., 0.], [1., 0., .1], [0., 1., .2], [1., 1., 0.]])
 faces = np.array([[0, 1, 2], [1, 3, 2]])
 solved = slim_cuda.solve(vertices, faces, vertices[:, :2].copy(), iterations=2)
+if solved["uv"].dtype != np.float64 or solved["uv"].shape != (len(vertices), 2):
+    raise SystemExit(1)
 if not np.isfinite(solved['uv']).all() or not np.isfinite(solved['energies']).all():
     raise SystemExit(1)
 print(json.dumps(identity))

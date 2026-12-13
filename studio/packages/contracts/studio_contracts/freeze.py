@@ -271,6 +271,29 @@ def image_argv(image: str, entrypoint: str, *args: str, mounts: tuple[str, ...] 
     return [*argv, image, *args]
 
 
+def check_host_matrix(path: Path, operations: list[dict], digest: str) -> None:
+    with path.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if (
+        not rows
+        or sorted(row["operation_id"] for row in rows) != sorted(op["operation_id"] for op in operations)
+        or any(row["host_digest"] != digest for row in rows)
+    ):
+        raise ValueError("installed CLI does not match the reviewed host operation matrix")
+
+
+def introspection_program(contracts: str) -> str:
+    """Use the same python -c entry point for installed wheels and images.
+
+    Several parsers derive prog from sys.argv[0]. A script launcher would
+    introduce a different program name into the frozen parser digest.
+    """
+    return (
+        f"import sys; sys.path.insert(0, {contracts!r}); "
+        "from studio_contracts.introspect import main; raise SystemExit(main())"
+    )
+
+
 def capture_contract(root: Path, core: Path, image: str) -> tuple[dict, dict]:
     """Introspect the CLI parsers inside the pinned image; the host never imports the CLI."""
     if not image:
@@ -283,8 +306,7 @@ def capture_contract(root: Path, core: Path, image: str) -> tuple[dict, dict]:
         image,
         IMAGE_PYTHON,
         "-c",
-        f"import sys; sys.path.insert(0, {IMAGE_CONTRACTS!r}); "
-        "from studio_contracts.introspect import main; raise SystemExit(main())",
+        introspection_program(IMAGE_CONTRACTS),
         mounts=(f"{contracts}:{IMAGE_CONTRACTS}:ro",),
     )
     result = _run(argv, timeout=600)

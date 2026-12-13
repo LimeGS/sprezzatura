@@ -34,7 +34,42 @@ and receipts below retain their original identities.
   inputs. Check the exact revision, build artifacts and all required checks.
   The release matrix and the separate hardware campaign remain open.
 
-Next, inspect the integrated PR's migration and Lean jobs. Keep the original
+### Additional checks on PR 16
+
+The first [Linux pilot](https://github.com/LimeGS/sprezzatura/actions/runs/49112643407/job/151075753292)
+ran on merge ref `64c9737`. It unpacked the private archive, verified the
+checksums and compared a restarted session to the continuous result.
+The disposable Compose bind and PostgreSQL restore passed on that ref.
+Do not reuse its archive as the release of a later commit.
+The downloaded archive's SHA-256 matched the assembly log, and a restored
+copy of sweep 2 converged at sweep 66 with the same CURRENT and report
+as the original session. The relative residual was 7.11e-13.
+The [Lean job](https://github.com/LimeGS/sprezzatura/actions/runs/49112643430)
+passed 153 tests and both installed certificate checks on this ref.
+The [recorded CPU comparison](https://github.com/LimeGS/sprezzatura/actions/runs/49112643407/job/151075752947)
+failed. Preserve its receipt and compare dispatch before promoting a new build.
+
+The follow-up requires separate production service credentials and tests
+SQLite schema upgrade and restoration on a disposable copy. Studio now
+checks all 59 installed operation routes up to Docker argument generation.
+The two module entry points require matching operation IDs. The
+[host matrix](studio.md) uses the 2.1.1 parser and keeps image qualification
+open. Local testing covered the launch routes. The host demo requires the
+locked `vc_reader` build in the installed job. The release check rejects a
+stale runtime lock, and CUDA qualification rejects low precision or incomplete
+coordinates before restoring the chart origin. The worker and preview
+check the resident solver directly. Local LeakSanitizer could not start
+in the isolated environment. The Linux pilot runs all three native tests
+in a separate instrumented build.
+
+The dedicated module routes accept project inputs and use image-owned
+compilers. The browser treats patch identity as a checksum, and the API
+rechecks bindings before dispatch. A CPU TIFXYZ build from the installed
+wheel produced a verified manifest and library. The patch receipt tests
+use synthetic data. Run a real continuation before qualifying its outputs.
+
+Next, inspect [PR 16](https://github.com/LimeGS/sprezzatura/pull/16)'s
+latest migration and Lean jobs. Keep the original
 distributions, image digests and stopped data snapshots together. For a
 rollback restore the last accepted set in isolation following [rollback](rollback.md).
 

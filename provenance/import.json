@@ -4,7 +4,7 @@
   "active_trees": {
     "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
     "cli": "bf82600c8087736dad43a1ef8af0fc7aa3d1be1b",
-    "studio": "6b76485f5d541a66c514414b3f94f90ad6ce5666"
+    "studio": "9f79b5b37e99d4df864511ae7b5f6883b53e9ab2"
   },
   "adaptations": {
     "studio": [
@@ -14,12 +14,14 @@
       "studio/README.md",
       "studio/apps/web/e2e/coverage.spec.ts",
       "studio/apps/web/e2e/mesh-flattener.spec.ts",
+      "studio/apps/web/e2e/module-inputs.spec.ts",
       "studio/apps/web/e2e/native-prepared.spec.ts",
       "studio/apps/web/e2e/session-auth.spec.ts",
       "studio/apps/web/e2e/studio.spec.ts",
       "studio/apps/web/oidc/session.spec.ts",
       "studio/apps/web/playwright.oidc.config.ts",
       "studio/apps/web/src/api/client.ts",
+      "studio/apps/web/src/api/types.ts",
       "studio/apps/web/src/mesh/mesh.worker.ts",
       "studio/apps/web/src/screens/Admin.tsx",
       "studio/apps/web/src/screens/Catalog.tsx",
@@ -42,6 +44,7 @@
       "studio/packages/adapters/studio_adapters/base.py",
       "studio/packages/adapters/studio_adapters/field_rules.py",
       "studio/packages/adapters/studio_adapters/generic.py",
+      "studio/packages/adapters/studio_adapters/module_receipts.py",
       "studio/packages/adapters/studio_adapters/native.py",
       "studio/packages/adapters/studio_adapters/publications.py",
       "studio/packages/adapters/studio_adapters/recipes.py",
@@ -65,9 +68,11 @@
       "studio/services/api/studio_api/services/experiments.py",
       "studio/services/api/studio_api/services/flattening.py",
       "studio/services/api/studio_api/services/mesh_extraction.py",
+      "studio/services/api/studio_api/services/paths.py",
       "studio/services/api/studio_api/services/plans.py",
       "studio/services/api/studio_api/services/runs.py",
       "studio/services/api/studio_api/services/worker_service.py",
+      "studio/services/api/studio_api/settings.py",
       "studio/services/worker/studio_worker/launcher.py",
       "studio/services/worker/studio_worker/main.py",
       "studio/services/worker/studio_worker/telemetry.py",
@@ -80,10 +85,13 @@
       "studio/tests/integration/test_lasagna_stream.py",
       "studio/tests/integration/test_mesh_extraction.py",
       "studio/tests/integration/test_mesh_flattening.py",
+      "studio/tests/integration/test_module_admission.py",
+      "studio/tests/integration/test_module_receipts.py",
       "studio/tests/integration/test_monitoring.py",
       "studio/tests/integration/test_native_prepared.py",
       "studio/tests/integration/test_oidc_mcp.py",
       "studio/tests/integration/test_public_ct_assets.py",
+      "studio/tests/integration/test_sqlite_recovery.py",
       "studio/tests/unit/test_candidate_identity.py",
       "studio/tests/unit/test_capabilities.py",
       "studio/tests/unit/test_check_docker_backup.py",
@@ -91,6 +99,7 @@
       "studio/tests/unit/test_docker_backup.py",
       "studio/tests/unit/test_docker_deployment.py",
       "studio/tests/unit/test_exited_observation.py",
+      "studio/tests/unit/test_freeze_image.py",
       "studio/tests/unit/test_install_script.py",
       "studio/tests/unit/test_lasagna_runtime.py",
       "studio/tests/unit/test_launcher_container.py",
@@ -98,6 +107,7 @@
       "studio/tests/unit/test_native_capture.py",
       "studio/tests/unit/test_oidc_roles.py",
       "studio/tests/unit/test_service_profiles.py",
+      "studio/tests/unit/test_settings.py",
       "studio/tests/unit/test_smoke_auth.py",
       "studio/tests/unit/test_worker_telemetry.py",
       "studio/tools/backup.py",
@@ -222,6 +232,6 @@
   "active_file_counts": {
     "core": 202,
     "cli": 531,
-    "studio": 412
+    "studio": 417
   }
 }

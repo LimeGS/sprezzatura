@@ -3,9 +3,20 @@
     "branch": "integration/release-readiness",
     "base": "3060a369f78810f43925cf62b42131348fb47fa1",
     "stack_head": "681fdc7ba2012cf59d2a5472486a8b040fe4e5ab",
-    "studio_tree": "6b76485f5d541a66c514414b3f94f90ad6ce5666",
+    "studio_tree": "9f79b5b37e99d4df864511ae7b5f6883b53e9ab2",
     "qualified": false,
-    "next": "Inspect integrated installed-science, pilot, macOS, Studio and proof jobs. Capture the image contract and collect hardware, live OIDC, restore and real volume evidence in the external campaign.",
+    "first_review": {
+      "pr": 16,
+      "head": "9952b604d986f8decdac5b23129fe2dba9289c4f",
+      "merge_ref": "64c9737b1250754320ed69f23b2d003c1e60fde5",
+      "pilot_archive_sha256": "0e989707a92422686711817a16b904d886f227c3a16de75a63d7caad82b6b204",
+      "migration_run": 49112643407,
+      "recorded_cpu": "FAIL",
+      "lean_run": 49112643430,
+      "lean": "PASS",
+      "scope": "First private pilot, synthetic Compose restore and coupled recovery. Superseded by the module and runtime validation changes."
+    },
+    "next": "Review the latest PR 16 checks, CPU dispatch and pinned hashes. Capture the image contract and collect hardware, live OIDC, restore and real volume evidence in the external campaign.",
     "rollback": "Use a fresh checkout with the previous matching SDK, native binary, wheels, images and a stopped data copy. Preserve existing generation hashes."
   },
   "surface_work": {

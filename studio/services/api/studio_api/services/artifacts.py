@@ -17,7 +17,7 @@ from ..errors import ApiError
 from ..models import Artifact, Attempt, Resource, ResourceLocation, ResourceRevision, Run
 from ..settings import settings
 from ..storage import secure_join
-from .paths import mesh_output_path
+from .paths import MODULE_OPERATIONS, mesh_output_path
 
 RENDERABLE_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 MAX_RENDER_BYTES = 64 << 20
@@ -89,7 +89,7 @@ def record_observation(
                 "raw_interpretation": publication.raw_interpretation,
                 **(
                     {"output_path": str(mesh_output_path(run, (attempt.compiled or {}).get("output_path")))}
-                    if (run.frozen_request or {}).get("__mesh_source")
+                    if run.operation_id in MODULE_OPERATIONS or (run.frozen_request or {}).get("__mesh_source")
                     else {}
                 ),
             },
@@ -127,7 +127,10 @@ def _run_state(observation: Observation, exit_code: int | None) -> str:
 
 
 def publish_run_bundle(session: Session, run: Run, attempt: Attempt) -> Resource | None:
-    artifacts = list(session.scalars(select(Artifact).where(Artifact.run_id == run.id, Artifact.verified.is_(True))))
+    selection = select(Artifact).where(Artifact.run_id == run.id, Artifact.verified.is_(True))
+    if run.operation_id in MODULE_OPERATIONS:
+        selection = selection.where(Artifact.attempt_id == attempt.id)
+    artifacts = list(session.scalars(selection))
     if not artifacts:
         return None
     existing = session.scalar(

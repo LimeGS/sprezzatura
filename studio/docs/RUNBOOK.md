@@ -124,6 +124,12 @@ Use an isolated Studio Python with the installed candidate adapters and contract
 
 Run `make test-candidate-api CLI_PYTHON=/absolute/path/to/cli/python` with the installed CPU candidate. The test captures its parser, checks Studio's 59 route mappings, and exercises typed recipes, MCP permissions, rejected requests and receipt discovery.
 
+For each operation the test compiles required arguments and checks the Docker command without starting a container. The console routes use the image's default entrypoint. Only `wf.patch_continue` and `wf.tifxyz_build` use dedicated modules. The worker checks each module against the assignment's operation ID and starts it with the image's isolated Python interpreter. The host test checks both installed modules with `--help`. This verifies command routing only. Actual job execution and image identity require the deployment checks.
+
+For `patch.continue`, supply `source_export`, `mesh_bundle` and `config` as project input revisions. Pass `source_identity_sha256` as a lowercase hexadecimal digest in parameters. For `admin.tifxyz_build`, select only the backend. Studio selects `c++` for CPU and `nvcc` with `g++` for CUDA from the image. Revalidate older plans and queued jobs if their input or compiler bindings differ.
+
+The installed CPU check also builds the TIFXYZ library in a temporary workspace. Studio verifies the v1 `accelerator.json` manifest, pinned source hashes and `predicates.so` size and digest without loading the library. Review the pins in `studio_adapters/module_receipts.py` when updating the three CLI predicate sources. Patch continuation requires the final root `PATCHES.json`, matching source identity, tile counts and the SHA-256 of the CT ledger. The receipt check does not re-render tiles or confer physical acceptance. A generic `RUN.json` cannot complete either module job.
+
 The classical demo creates a plan over MCP, queues the run through REST and claims the assignment as a test worker. An isolated host subprocess runs the installed CLI with the validated arguments in a temporary workspace. The test requires a nonempty gallery and a complete run, verifies the field and checkpoint digests and checks that REST and MCP report the same field artifact. Look for the `studio-host-cpu-demo` JSON record. A successful export does not establish convergence or physical acceptance. The worker registration and transport are local test fixtures. A deployed worker, Docker identity, OIDC, UI and GPU execution require separate qualification.
 
 ## Workers and runtime profiles
@@ -228,6 +234,9 @@ local authentication or binding insecure development services to a network.
 Production settings refuse to start unless `STUDIO_ENV=production`,
 `STUDIO_AUTH_MODE=oidc`, issuer/audience, `STUDIO_REQUIRE_HTTPS=1` and
 separate worker and preview tokens of at least 24 characters are set.
+Before upgrading a deployment that reused one token, provision distinct values
+for the API and their matching services while writers are stopped. The API
+rejects a shared value at startup.
 
 Use a trusted HTTPS gateway for OIDC. Route `/v1/` and `/mcp` to the API on
 loopback and `/` to the web service. Preserve the original Host with port,
@@ -323,6 +332,13 @@ application-level recovery. Resume the original stack only after review
 with `docker compose start api preview scheduler worker`.
 
 ### Native archive format and restore
+
+Run `.venv/bin/python -m pytest -q tests/integration/test_sqlite_recovery.py`
+from Studio to rehearse a SQLite upgrade and rollback. The test uses a temporary
+database at the initial Alembic revision, committed WAL data and a synthetic
+run receipt. It checks the migrated rows and the receipt through Studio,
+sets aside the upgraded copy, then restores the original schema, rows and
+managed file from the verified snapshot.
 
 A backup contains `manifest.json`, a consistent database snapshot
 (`database/studio.sqlite` or `studio.sql`), and hashed payload files. The live

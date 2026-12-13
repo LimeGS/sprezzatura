@@ -59,11 +59,35 @@ def test_production_requires_a_digest_pinned_image():
         ["/opt/python", "-m", "os"],
         ["/opt/python", "-c", "import winding_field"],
         ["/opt/python", "-m", "winding_field_evil", "run"],
+        ["python", "-m", "winding_field.other"],
+        ["python", "-m", "winding_field.tifxyz_build.extra"],
+        ["python", "-m", "winding_field.flattening.patch_continue.extra"],
+        ["winding-field", "-m", "winding_field.tifxyz_build"],
     ],
 )
 def test_non_cli_argv_is_refused(argv):
     with pytest.raises(ValueError):
         validate_cli_argv(argv)
+
+
+@pytest.mark.parametrize(
+    "operation, argv, extra",
+    [
+        ("", ["python", "-m", "winding_field.tifxyz_build"], {}),
+        ("wf.field", ["python", "-m", "winding_field.flattening.patch_continue"], {}),
+        ("wf.patch_continue", ["python", "-m", "winding_field.tifxyz_build"], {}),
+        ("wf.tifxyz_build", ["winding-field", "field"], {}),
+        ("wf.tifxyz_build", ["python", "-m", "winding_field.tifxyz_build"], {"STUDIO_NATIVE_INPUTS": "{}"}),
+        (
+            "wf.patch_continue",
+            ["python", "-m", "winding_field.flattening.patch_continue"],
+            {"STUDIO_CUDA_SLIM_SHA256": "a" * 64},
+        ),
+    ],
+)
+def test_dedicated_modules_require_their_own_operation_and_launcher(operation, argv, extra):
+    with pytest.raises(ValueError, match="CLI module"):
+        containerize(argv, {**ENV, "STUDIO_OPERATION_ID": operation, **extra}, WORK)
 
 
 def test_mounts_are_derived_from_the_attempt(tmp_path):
@@ -226,21 +250,65 @@ def test_cuda_slim_worker_checks_actual_image_and_requires_gpu():
     assert out[out.index(IMAGE) + 1 :] == ["-I", "-c", launcher.CUDA_SLIM_EXEC, "e" * 64, *requested[1:]]
 
 
-@pytest.mark.parametrize("recipe,identity", [("historical", "a" * 64), ("cuda-resident-fp64-v1", "b" * 64)])
-def test_worker_exec_refuses_replaced_solver_before_running_cli(monkeypatch, recipe, identity):
+@pytest.mark.parametrize(
+    "change",
+    [{"recipe": "historical"}, {"source_sha256": "b" * 64}, {"precision": "float32"}, {"backend": "cpu"}, {}],
+)
+def test_worker_exec_checks_resident_solver_before_running_cli(monkeypatch, change):
     import sys
     from types import ModuleType
 
     package = ModuleType("winding_field.flattening")
     package.slim_cuda = ModuleType("slim_cuda")
     package.slim_cuda.RECIPE = "cuda-resident-fp64-v1"
-    package.slim_cuda.identity = lambda: {"source_sha256": identity}
-    dispatch = ModuleType("winding_field.flattening.flatboi")
-    dispatch.native_slim_recipe = lambda: recipe
+    package.slim_cuda.identity = lambda: (
+        {
+            "source_sha256": "a" * 64,
+            "recipe": "cuda-resident-fp64-v1",
+            "backend": "cuda-resident",
+            "precision": "float64",
+        }
+        | change
+    )
     monkeypatch.setitem(sys.modules, "winding_field.flattening", package)
-    monkeypatch.setitem(sys.modules, "winding_field.flattening.flatboi", dispatch)
     monkeypatch.setattr(sys, "argv", ["-c", "a" * 64, "export-sheets"])
     monkeypatch.setenv("WINDING_SLIM_BACKEND", "cuda")
-    monkeypatch.setattr(os, "execv", lambda *args: pytest.fail("a changed worker image must not start the CLI"))
-    with pytest.raises(SystemExit, match="identity differs"):
+    calls = []
+    monkeypatch.setattr(os, "execv", lambda *args: calls.append(args))
+    if change:
+        with pytest.raises(SystemExit, match="identity differs"):
+            exec(launcher.CUDA_SLIM_EXEC, {})
+        assert not calls
+    else:
         exec(launcher.CUDA_SLIM_EXEC, {})
+        assert calls == [(sys.executable, [sys.executable, "-I", "-m", "winding_field", "export-sheets"])]
+        monkeypatch.setenv("WINDING_SLIM_BACKEND", "cpu")
+        with pytest.raises(SystemExit, match="identity differs"):
+            exec(launcher.CUDA_SLIM_EXEC, {})
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize("dtype,columns", [("float32", 2), ("float64", 1), ("float64", 2)])
+def test_preview_probe_requires_complete_fp64_solution(monkeypatch, capsys, dtype, columns):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    import numpy as np
+    from studio_science.probes import CUDA_SLIM_PROBE
+
+    identity = {"recipe": "cuda-resident-fp64-v1", "backend": "cuda-resident", "precision": "float64"}
+    solver = SimpleNamespace(
+        RECIPE=identity["recipe"],
+        identity=lambda: identity,
+        solve=lambda v, f, uv, iterations: {"uv": np.ones((len(v), columns), dtype=dtype), "energies": [8.0]},
+    )
+    monkeypatch.setitem(sys.modules, "winding_field.flattening", SimpleNamespace(slim_cuda=solver))
+    monkeypatch.setenv("WINDING_SLIM_BACKEND", "cuda")
+    if (dtype, columns) == ("float64", 2):
+        exec(CUDA_SLIM_PROBE, {})
+        assert json.loads(capsys.readouterr().out) == identity
+    else:
+        with pytest.raises(SystemExit):
+            exec(CUDA_SLIM_PROBE, {})
+        assert not capsys.readouterr().out

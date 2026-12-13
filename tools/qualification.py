@@ -583,6 +583,24 @@ def valid_artifacts(folder: Path, artifacts, *, check: str, head: str) -> bool:
     return matched
 
 
+def current_runtime(contract: dict, lock: Path, head: str, trees: dict) -> bool:
+    """Bind the deployed Studio inventory to the release being assessed."""
+    try:
+        runtime = json.loads(lock.read_bytes(), object_pairs_hook=_unique_fields)
+        return (
+            isinstance(runtime, dict)
+            and contract["runtime_identity"] == runtime
+            and runtime["revision"] == head
+            and runtime["variant"] == "cuda"
+            and runtime["contract_digest"] == contract["contract_digest"]
+            and all(
+                runtime[name]["source_tree"] == trees[name] for name in ("core", "cli")
+            )
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def matrix_gaps(folder: Path) -> list[str]:
     """The maintained release inventory must cover the current candidate."""
     folder = folder.resolve()
@@ -618,7 +636,14 @@ def matrix_gaps(folder: Path) -> list[str]:
         )
     except ValueError:
         return ["invalid Studio contract"]
+    if not isinstance(installed, dict):
+        return ["invalid Studio contract"]
     operations = installed.get("operations", [])
+    if not isinstance(operations, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("operation_id"), str)
+        for row in operations
+    ):
+        return ["invalid Studio contract"]
     ids = {r["operation_id"] for r in rows}
     if (
         not ids
@@ -642,6 +667,10 @@ def matrix_gaps(folder: Path) -> list[str]:
     current = dict(zip(("core", "cli", "studio"), trees, strict=True))
     if candidate["component_trees"] != locked or locked != current:
         gaps.append("component trees changed")
+    if identity.is_file() and not current_runtime(
+        installed, identity.with_name("runtime.lock.json"), head, current
+    ):
+        gaps.append("Studio runtime does not match candidate")
     for name in (
         "real-scroll-qualification",
         "macos-arm64",

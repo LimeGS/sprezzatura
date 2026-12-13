@@ -96,10 +96,18 @@ def solve_chart(
     result = solver.solve(
         vertices, faces, seed - origin, iterations=iterations, tolerance=tolerance
     )
+    # Restoring the origin can silently promote FP32 or broadcast a missing column.
+    uv = result["uv"]
+    if (
+        not isinstance(uv, np.ndarray)
+        or uv.dtype != np.float64
+        or uv.shape != seed.shape
+    ):
+        raise ValueError("CUDA output changed support or precision")
     history = result["energies"]
     if len(history) != result["iterations"] + 1 or not np.isfinite(history).all():
         raise ValueError("invalid CUDA energy history")
-    return result["uv"] + origin, {
+    return uv + origin, {
         "backend": identity["backend"],
         "precision": identity["precision"],
         "steps": result["iterations"],

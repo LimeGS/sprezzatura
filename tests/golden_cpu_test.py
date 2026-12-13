@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,47 @@ class GoldenCPU(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "digest"),
         ):
             golden.recorded_products(source)
+
+    def test_replay_checks_all_processors_before_requesting_skylakex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = Path(tmp) / "cpuinfo"
+            self.assertIsNone(golden.replay_profile(info)["openblas_coretype"])
+            complete = "model name : A\nflags : avx avx2 fma avx512f avx512cd avx512bw avx512dq avx512vl"
+            info.write_text(complete)
+            profile = golden.replay_profile(info)
+            self.assertEqual(profile["openblas_coretype"], "SkylakeX")
+            self.assertEqual(profile["missing_skylakex_flags"], [])
+            for other in ("", "flags : avx avx2 fma", "flags : avx512f"):
+                info.write_text(complete + "\n\nmodel name : B\n" + other)
+                profile = golden.replay_profile(info)
+                self.assertIsNone(profile["openblas_coretype"])
+                self.assertIn("avx512vl", profile["missing_skylakex_flags"])
+                self.assertEqual(profile["cpu_models"], ["A", "B"])
+
+    def test_isolated_probe_receives_only_the_selected_profile(self):
+        script = b"""
+import json, os, sys
+print("Core: simulated", file=sys.stderr)
+print("other diagnostic", file=sys.stderr)
+print(json.dumps([os.getenv("OPENBLAS_CORETYPE"), os.getenv("OPENBLAS_VERBOSE")]))
+"""
+        with (
+            patch.dict(os.environ, OPENBLAS_CORETYPE="user override"),
+            patch.object(golden, "export_tree", return_value=Path("unused")),
+            patch.object(golden, "declared_dependencies", return_value={}),
+            patch.object(golden.sys, "stderr", new_callable=StringIO) as errors,
+        ):
+            for profile, expected in (
+                (None, [None, None]),
+                ({"openblas_coretype": None}, [None, "2"]),
+                ({"openblas_coretype": "SkylakeX"}, ["SkylakeX", "2"]),
+            ):
+                products, cost, _ = golden.probe(
+                    {"cli": "a", "core": "b"}, script, reference=None, profile=profile
+                )
+                self.assertEqual(products, expected)
+                self.assertEqual(cost["openblas_cores"], ["simulated"])
+            self.assertIn("other diagnostic", errors.getvalue())
 
     def test_measured_probe_separates_products_and_propagates_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

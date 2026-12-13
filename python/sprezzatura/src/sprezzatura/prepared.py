@@ -20,7 +20,7 @@ from io import StringIO
 from itertools import combinations, product
 from pathlib import Path
 
-from .problem import _scalar, edge_rows
+from .problem import _grid_budget, _scalar, edge_rows
 
 
 def _digest(path):
@@ -90,7 +90,9 @@ def _stencils(rows, max_rows, *, spill=False):
             size = np.count_nonzero(members.data[start:end])
             count += size * (size - 1) // 2
         if count > max_rows:
-            raise ValueError("expanded constraint row budget exceeded")
+            raise ValueError(
+                f"expanded constraint row budget exceeded: at least {count} > {max_rows}"
+            )
 
     def terms(i):
         start, end = matrix.indptr[i : i + 2]
@@ -261,9 +263,7 @@ def _load(config, spill):
             "native cannot honor a custom block order, advice or legacy resource limits"
         )
     shape = tuple(config["grid"]["shape_zyx"])
-    n = math.prod(shape)
-    if n > (524288 if spill else 65536):
-        raise ValueError("native node limit exceeded")
+    _grid_budget(shape, spill)
     inputs = config["observations"]
     loader = NpyObservations(
         *(inputs[k]["path"] for k in ("target", "weights", "observed")),
@@ -306,13 +306,9 @@ def _load(config, spill):
 def _write(stream, inputs, spacing, spill):
     shape, loader, fixed, constraints = inputs
     lo = (0, 0, 0)
-    n = math.prod(shape)
-    edges = sum(n - n // axis for axis in shape)
-    row_cap = 2097152 if spill else 131072
+    edges, available = _grid_budget(shape, spill)
     byte_cap = (272 if spill else 24) << 20
-    remaining = 2 * (row_cap - edges)
-    if remaining < 0:
-        raise ValueError("prepared edge row budget exceeded")
+    remaining = 2 * available
 
     def exterior(_):
         raise ValueError("unexpected exterior read on full grid")
@@ -320,7 +316,7 @@ def _write(stream, inputs, spacing, spill):
     rows = constraints.restrict(lo, shape, exterior) if constraints else None
     count = 0
     with tempfile.TemporaryFile() as extra:
-        for width, line in _stencils(rows, row_cap - edges, spill=spill):
+        for width, line in _stencils(rows, available, spill=spill):
             remaining -= width
             if remaining < 0:
                 raise ValueError("prepared term budget exceeded")

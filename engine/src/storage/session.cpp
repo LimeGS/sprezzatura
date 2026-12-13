@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
@@ -203,12 +205,56 @@ std::string sha256(std::string_view bytes) {
     return hex_string(digest);
 }
 
+// A new workspace must not become visible until its first CURRENT is
+// durable. Keep the directory lock across the rename, including when two
+// writers race to start the same run. Never replace an empty foreign folder.
+struct Session::InitialDirectory {
+    std::filesystem::path target;
+    std::string staging;
+
+    explicit InitialDirectory(const char* path) : target(path) {
+        if (!target.has_filename()) target = target.parent_path();
+        if (target.empty() || std::filesystem::exists(std::filesystem::symlink_status(target)))
+            throw std::runtime_error("create new session: path already exists or is empty");
+        target = std::filesystem::absolute(target);
+        staging = (target.parent_path() / ".wf-init-XXXXXX").string();
+        if (!mkdtemp(staging.data()))
+            throw std::system_error(errno, std::generic_category(), "stage new session");
+    }
+
+    ~InitialDirectory() {
+        if (!staging.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(staging, ignored);
+        }
+    }
+
+    void install() {
+        if (staging.empty()) return;
+        const auto parent = target.parent_path();
+        File base(open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+#if defined(__APPLE__)
+        check(renamex_np(staging.c_str(), target.c_str(), RENAME_EXCL), "install session");
+#elif defined(__linux__)
+        check(renameat2(AT_FDCWD, staging.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE),
+              "install session");
+#endif
+        staging.clear();
+        check(fsync(base.fd), "sync session parent");
+    }
+};
+
 Session::Session(const char* path, bool create, bool read_only) : read_only_(read_only) {
     if (create) {
+#if defined(__APPLE__) || defined(__linux__)
+        initial_ = std::make_unique<InitialDirectory>(path);
+        path = initial_->staging.c_str();
+#else
         check(mkdir(path, 0700), "create new session");
         auto parent = std::filesystem::path(path).parent_path();
         File base(open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         check(fsync(base.fd), "sync session parent");
+#endif
     }
     File dir(open(path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
     check(flock(dir.fd, LOCK_NB | (read_only ? LOCK_SH : LOCK_EX)), "session lock");
@@ -291,6 +337,7 @@ template<class S> std::string Session::publish_state(const Problem& p, const S& 
     File pointer = start_stage(directory_);
     write_all(pointer.fd, hash);
     commit(directory_, pointer, "CURRENT");
+    if (initial_) initial_->install();
     return hash;
 }
 }  // namespace wf

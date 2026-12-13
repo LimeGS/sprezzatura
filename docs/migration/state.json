@@ -1,4 +1,13 @@
 {
+  "release_review": {
+    "branch": "integration/release-readiness",
+    "base": "3060a369f78810f43925cf62b42131348fb47fa1",
+    "stack_head": "681fdc7ba2012cf59d2a5472486a8b040fe4e5ab",
+    "studio_tree": "6b76485f5d541a66c514414b3f94f90ad6ce5666",
+    "qualified": false,
+    "next": "Inspect integrated installed-science, pilot, macOS, Studio and proof jobs. Capture the image contract and collect hardware, live OIDC, restore and real volume evidence in the external campaign.",
+    "rollback": "Use a fresh checkout with the previous matching SDK, native binary, wheels, images and a stopped data copy. Preserve existing generation hashes."
+  },
   "surface_work": {
     "base": "38273ea7f7946fa5705c14d41dff0fbc2c752813",
     "branch": "integration/verified-mesh",

@@ -19,6 +19,8 @@ public:
     std::string publish(const Problem& problem, const State& state) const;
 
 private:
+    struct InitialDirectory;
+    std::unique_ptr<InitialDirectory> initial_;
     template<class S> S load_state(const Problem& problem, std::string* generation) const;
     template<class S> std::string publish_state(const Problem& problem, const S& state) const;
     int directory_;

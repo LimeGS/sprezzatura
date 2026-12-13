@@ -53,12 +53,43 @@ def test_frozen_requirements_and_selected_modules(tmp_path):
         profiles.check(ROOT, tmp_path, "worker")
 
 
-@pytest.mark.parametrize("key", ["image", "target", "worker", "preview", "socket", "mode", "contract", "backend"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "image",
+        "target",
+        "worker",
+        "preview",
+        "socket",
+        "mode",
+        "contract",
+        "backend",
+        "root",
+        "bind",
+        "readonly",
+        "socket-target",
+        "web-socket",
+    ],
+)
 def test_resolved_compose_drift(key):
-    config = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    source = (ROOT / "docker-compose.yml").read_text()
+    config = yaml.safe_load(
+        source.replace("${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}", "/srv/test data")
+    )
     services = config["services"]
     for service in services.values():
-        service["volumes"] = [{"source": v.split(":")[0]} for v in service.get("volumes", [])]
+        volumes = []
+        for volume in service.get("volumes", []):
+            src, target, *flags = volume.split(":")
+            volumes.append(
+                {
+                    "type": "bind" if src.startswith("/") else "volume",
+                    "source": src,
+                    "target": target,
+                    "read_only": "ro" in flags,
+                }
+            )
+        service["volumes"] = volumes
     identity = {"image": services["preview"]["build"]["args"]["CLI_IMAGE"]}
     candidate.check_compose(config, identity)
     if key == "image":
@@ -67,6 +98,16 @@ def test_resolved_compose_drift(key):
         services["worker"]["build"]["target"] = "control"
     elif key == "socket":
         services["scheduler"]["volumes"].append({"source": "/var/run/docker.sock"})
+    elif key == "root":
+        services["preview"]["environment"]["STUDIO_DATA_ROOT"] = "/data"
+    elif key == "bind":
+        services["worker"]["volumes"][0]["source"] = "/other"
+    elif key == "readonly":
+        services["preview"]["volumes"][0]["read_only"] = False
+    elif key == "socket-target":
+        services["worker"]["volumes"][1]["target"] = "/elsewhere"
+    elif key == "web-socket":
+        services["web"]["volumes"].append({"source": "/var/run/docker.sock"})
     elif key == "mode":
         services["worker"]["environment"].pop("STUDIO_ENV")
     elif key == "contract":

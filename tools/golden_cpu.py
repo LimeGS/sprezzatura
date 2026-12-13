@@ -28,6 +28,46 @@ RECORDED_SHA256 = "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105
 VERIFIER = ROOT / "components/cli/tools/verify.py"
 # Reviewed CPU-only golden probe from #10 (c800023). Only the reviewed CPU paths are allowed.
 VERIFIER_SHA256 = "6a902b7721ec4c85b761bb868bb63081fc1f8c4c282ddc846af1f052c3ebe83c"
+SKYLAKEX_FLAGS = frozenset(
+    ["avx", "avx2", "fma", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl"]
+)
+
+
+def replay_profile(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict:
+    """Select the recorded OpenBLAS kernels only on capable Linux x86-64 hosts."""
+    try:
+        records = cpuinfo.read_text().strip().split("\n\n")
+    except OSError:
+        records = []
+    models = set()
+    flags = set(SKYLAKEX_FLAGS) if records else set()
+    for record in records:
+        fields = {}
+        for line in record.splitlines():
+            name, _, value = line.partition(":")
+            fields[name.strip()] = value.strip()
+        models.add(fields.get("model name", "unknown"))
+        flags.intersection_update(fields.get("flags", "").split())
+    missing = sorted(SKYLAKEX_FLAGS - flags)
+    return {
+        "cpu_models": sorted(models),
+        "missing_skylakex_flags": missing,
+        "openblas_coretype": None if missing else "SkylakeX",
+    }
+
+
+def blas_wheels() -> dict:
+    """Fingerprint bundled OpenBLAS objects outside the timed probes."""
+    hashes = {}
+    for package in ("numpy", "scipy"):
+        dist = metadata.distribution(package)
+        for file in dist.files or ():
+            if file.match(f"{package}.libs/*openblas*.so*"):
+                with dist.locate_file(file).open("rb") as stream:
+                    hashes[str(file)] = hashlib.file_digest(
+                        stream, "sha256"
+                    ).hexdigest()
+    return hashes
 
 
 def identities() -> dict:
@@ -118,12 +158,24 @@ def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
     argv = [sys.executable, "-I", "-B", script, "--probe", "golden", "--work", work]
     # wait4 attributes RSS to this PID. RUSAGE_CHILDREN would carry past peaks
     # across the three runs. A file avoids a full stdout pipe blocking wait4.
-    with tempfile.TemporaryFile(dir=work) as output:
+    with (
+        tempfile.TemporaryFile(dir=work) as output,
+        tempfile.TemporaryFile(dir=work) as errors,
+    ):
         start = time.monotonic()
-        with subprocess.Popen(argv, cwd=work, env=env, stdout=output) as process:
+        with subprocess.Popen(
+            argv, cwd=work, env=env, stdout=output, stderr=errors
+        ) as process:
             _, status, usage = os.wait4(process.pid, 0)
             process.returncode = os.waitstatus_to_exitcode(status)
             elapsed = time.monotonic() - start
+            errors.seek(0)
+            cores = []
+            for line in errors:
+                message = line.decode(errors="replace")
+                sys.stderr.write(message)
+                if message.startswith("Core: "):
+                    cores.append(message.removeprefix("Core: ").strip())
             if process.returncode:
                 raise subprocess.CalledProcessError(process.returncode, argv)
         output.seek(0)
@@ -132,6 +184,7 @@ def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
     return products, {
         "wall_s": elapsed,
         "peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024,
+        "openblas_cores": cores,
     }
 
 
@@ -201,7 +254,7 @@ def dependency_graph(output: Path, declared: dict) -> dict:
 
 
 def probe(
-    trees: dict, verifier: bytes, *, reference: dict | None
+    trees: dict, verifier: bytes, *, reference: dict | None, profile: dict | None = None
 ) -> tuple[dict, dict, dict]:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
@@ -236,6 +289,10 @@ def probe(
         }
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
+        if profile is not None:
+            env["OPENBLAS_VERBOSE"] = "2"
+            if profile["openblas_coretype"]:
+                env["OPENBLAS_CORETYPE"] = profile["openblas_coretype"]
         declarations = {
             "cli": declared_dependencies(cli),
             "core": declared_dependencies(src.parent),
@@ -314,6 +371,14 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         raise ValueError("CLI verifier differs from the reviewed CPU probe")
     identity = identities()
     expected = recorded_products(identity) if recorded else None
+    profile = replay_profile() if recorded else None
+    if profile is not None and not profile["openblas_coretype"]:
+        print(
+            "Recorded SkylakeX dispatch unavailable. Checking all nine pinned "
+            "products with host dispatch. Missing CPU flags: "
+            + ", ".join(profile["missing_skylakex_flags"]),
+            file=sys.stderr,
+        )
     results = {}
     failures = {}
     measurements = {}
@@ -324,7 +389,7 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         ("candidate", None),
     ):
         data, measurements[side], declared[side] = probe(
-            identity[side], verifier, reference=reference
+            identity[side], verifier, reference=reference, profile=profile
         )
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
@@ -336,6 +401,8 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         "shared_runtime": {
             "platform": platform.platform(),
             "machine": platform.machine(),
+            "recorded_profile": profile,
+            "openblas_wheel_sha256": blas_wheels() if recorded else {},
             **dependency_graph(output, declared),
         },
         "measurements": measurements,

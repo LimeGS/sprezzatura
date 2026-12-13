@@ -6,7 +6,7 @@ import math
 import os
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Sequence, Sized
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +42,20 @@ def _index(i: int, n: int) -> int:
     return i
 
 
+def _grid_budget(shape: tuple[int, ...], spill: bool) -> tuple[int, int]:
+    """Count WFROWS1 forward edges and remaining rows before opening samples."""
+    if len(shape) != 3 or any(type(axis) is not int or axis < 1 for axis in shape):
+        raise ValueError("expected positive ZYX dimensions")
+    nodes = math.prod(shape)
+    node_cap, row_cap = (524288, 2097152) if spill else (65536, 131072)
+    if nodes > node_cap:
+        raise ValueError(f"native node limit exceeded: {nodes} > {node_cap}")
+    edges = sum(nodes - nodes // axis for axis in shape)
+    if edges > row_cap:
+        raise ValueError(f"prepared edge row budget exceeded: {edges} > {row_cap}")
+    return edges, row_cap - edges
+
+
 @dataclass(frozen=True)
 class FieldProblem:
     """Immutable full-support observations, in flattened ZYX order."""
@@ -55,10 +69,9 @@ class FieldProblem:
 
     def __post_init__(self) -> None:
         shape = tuple(self.shape_zyx)
-        if len(shape) != 3 or any(type(axis) is not int or axis < 1 for axis in shape):
-            raise ValueError("expected positive ZYX dimensions")
+        _, available = _grid_budget(shape, False)
         n = math.prod(shape)
-        if n > 65536 or len(self.gradients_xyz) != n or len(self.weights) != n:
+        if len(self.gradients_xyz) != n or len(self.weights) != n:
             raise ValueError("invalid sample count")
         spacing = tuple(map(_scalar, self.spacing_xyz_um))
         if len(spacing) != 3 or min(spacing) <= 0:
@@ -79,7 +92,7 @@ class FieldProblem:
         )
         if any(i == j or w <= 0 for i, j, w in pairs):
             raise ValueError("pairs require distinct nodes and positive weights")
-        if sum(n - n // axis for axis in shape) + len(pairs) > 131072:
+        if len(pairs) > available:
             raise ValueError("prepared row limit exceeded")
         for name, value in (
             ("shape_zyx", shape),
@@ -102,6 +115,11 @@ class FieldProblem:
         anchors: Sequence[tuple[int, float]],
         pairs: Sequence[tuple[int, int, float]] = (),
     ) -> FieldProblem:
+        # Sequences can be backed by large or remote arrays. Reject an
+        # impossible request before materializing even the first sample.
+        _, available = _grid_budget(shape_zyx, False)
+        if isinstance(pairs, Sized) and len(pairs) > available:
+            raise ValueError("prepared row limit exceeded")
         return cls(
             shape_zyx,
             spacing_xyz_um,
@@ -114,8 +132,8 @@ class FieldProblem:
     def prepared(self) -> bytes:
         """Emit FP64 row values in turns. Keep duplicate pair observations."""
         nz, ny, nx = self.shape_zyx
-        n = len(self.weights)
-        count = sum(n - n // axis for axis in self.shape_zyx) + len(self.pairs)
+        edges, _ = _grid_budget(self.shape_zyx, False)
+        count = edges + len(self.pairs)
         lines = [f"WFROWS1 {nz} {ny} {nx} {len(self.anchors)} {count}"]
         lines.extend(f"{i} {v:.17g}" for i, v in self.anchors)
         lines.extend(

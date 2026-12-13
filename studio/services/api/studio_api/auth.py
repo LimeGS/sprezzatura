@@ -53,7 +53,14 @@ def _verify_oidc(token: str, config: Settings) -> Principal:
     except Exception as error:
         raise ApiError(401, "UNAUTHENTICATED", "invalid bearer token") from error
     groups = claims.get("groups") or claims.get("roles") or []
-    is_admin = bool(config.oidc_admin_group and config.oidc_admin_group in groups)
+    if isinstance(groups, str):
+        groups = [groups]
+    is_admin = bool(
+        config.oidc_admin_group
+        and isinstance(groups, list)
+        and all(isinstance(group, str) for group in groups)
+        and config.oidc_admin_group in groups
+    )
     return Principal(
         subject=str(claims["sub"]),
         email=claims.get("email"),

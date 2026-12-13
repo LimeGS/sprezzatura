@@ -26,6 +26,8 @@ jobs:
           ruff format --check tools tests benchmarks python/sprezzatura deploy/native
           cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/cpu" --parallel 2
+          ct_digest=$(sha256sum "$RUNNER_TEMP/cpu/libwf_ct.so")
+          echo "CT_SHA256=${ct_digest%% *}" >> "$GITHUB_ENV"
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
@@ -41,6 +43,30 @@ jobs:
               --native-profile "$RUNNER_TEMP/profiles" --stage-only "$RUNNER_TEMP/context-$variant"
           done
           make qualify PLAN=1 PYTHON=python
+      - name: Assemble the private Linux CPU pilot from the tested binaries
+        if: github.event.repository.private
+        run: |
+          python tools/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
+            --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
+          mkdir "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP/unpacked"
+          tar -xf "$RUNNER_TEMP/cpu-pilot/sprezzatura-cpu-pilot-$GITHUB_SHA.tar"
+          sha256sum --check --strict SHA256SUMS
+          ./sprezzatura-native --block-size 4 plan coupled.rows
+          ./sprezzatura-native --block-size 4 solve coupled.rows paused 2
+          ./sprezzatura-native --block-size 4 resume-to coupled.rows paused 128
+          ./sprezzatura-native --block-size 4 verify coupled.rows paused
+          ./sprezzatura-native --block-size 4 solve coupled.rows continuous 128
+          cmp paused/CURRENT continuous/CURRENT
+      - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
+        run: python -I studio/tools/check_docker_backup.py
+      - name: Retain the pilot for private evaluation only
+        if: github.event.repository.private
+        uses: actions/upload-artifact@v7
+        with:
+          name: cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cpu-pilot/*.tar
+          if-no-files-found: error
   studio-web:
     runs-on: ubuntu-24.04
     defaults:
@@ -63,7 +89,7 @@ jobs:
       - name: Exercise browser requests against the reference API fixtures
         run: |
           npx --no-install playwright install --with-deps chromium
-          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts
+          npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts
   core-cpu:
     runs-on: ubuntu-latest
     strategy:
@@ -176,20 +202,32 @@ jobs:
           uv pip check --python "$py"
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
+      - name: Compare the nine CPU products with both frozen references
+        run: |
+          "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
+          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"
+          test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
+          test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
+      # Keep independent evidence after a failed comparison. A failed step
+      # still fails the job and an incomplete installation cannot run tests.
       - name: Compare grid operators, consensus and restrictions with installed Core
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/grid" --target grid_test wf_solver --parallel 2
           "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test"
       - name: Compare CT masks and values with the installed scientific CLI
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
       - name: Check portable restarts and interrupted publications
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         env:
           SPREZZATURA_PREPARED_RECEIPT: ${{ runner.temp }}/prepared-mesh.json
         run: |
           make test-resume PYTHON=python OUT="$RUNNER_TEMP/restarts"
           test -s "$SPREZZATURA_PREPARED_RECEIPT"
       - name: Replay CLI regressions and verify CPU transfer through native surfaces
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         working-directory: components/cli
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
@@ -199,6 +237,7 @@ jobs:
           tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory
           --junitxml="$RUNNER_TEMP/cli-replay.xml"
       - name: Require all 235 historical cases and seven selection and admission checks
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
           python - <<'PY'
           import os
@@ -225,14 +264,8 @@ jobs:
           make client-check
           .venv/bin/python -m pytest -q --tb=short
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON"
-      - name: Compare the nine CPU products with both frozen references
-        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
-        run: |
-          "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
-          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"
-          test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
-          test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
       - name: Preserve the evidence for the installed CPU run
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: cpu-evidence-${{ github.sha }}-${{ github.run_attempt }}
@@ -240,6 +273,9 @@ jobs:
             ${{ runner.temp }}/golden-cpu/receipt.json
             ${{ runner.temp }}/golden-cpu/dependencies.json
             ${{ runner.temp }}/prepared-mesh.json
+            ${{ runner.temp }}/ct-check/result.json
+            ${{ runner.temp }}/restarts/result.json
+            ${{ runner.temp }}/cli-replay.xml
           if-no-files-found: error
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}

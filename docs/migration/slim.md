@@ -2,8 +2,8 @@
 
 New native sheet and chart exports use the project's symmetric Dirichlet solver by default. It keeps
 FP64 working arrays on the device, assembles the normal equations in CUDA and
-performs sparse factorization and solution with cuDSS. The historical Flatboi
-executable supplies a CPU control for equivalence experiments. Keep existing
+performs sparse factorization and solution with cuDSS. The comparison below reads
+frozen reference arrays offline. Keep existing
 runs bound to their original backend and create a fresh output directory when
 switching. Matrix, patch and constant-sheet checkpoint formats have their own
 compatibility requirements.
@@ -43,14 +43,15 @@ installed, remove any explicit backend override and run from the monorepo root.
 env -u WINDING_SLIM_BACKEND make test-slim-cuda PYTHON=/path/to/cli/bin/python
 ```
 
-The command verifies the installed dispatch and solver files against the checkout, exercises the default selection, performs a fresh solve through
-the CLI's chart adapter, and checks a decoded triangle against its known
+The command checks the installed solver sources against the checkout,
+requires the resident FP64 runtime identity, calls `slim_cuda.solve` directly
+and checks a decoded triangle against its known
 minimum. A rigid planar embedding has energy 8 in the CLI's normalization.
 The test uses a stretched seed so returning its input cannot pass. It prints
 the solver identity and decoded UV coordinates. Full export qualification
 also requires the upstream real-mesh comparisons, original inputs and
-iteration limits. For the legacy CPU comparator, provision the reference
-separately. Capture candidate measurements and GPU peak memory before deployment.
+iteration limits. Use the archived outputs for comparison.
+Capture candidate measurements and GPU peak memory before deployment.
 
 ## Validation order
 
@@ -60,3 +61,72 @@ change detection and the failure record for an empty volume on a CPU host.
 The worker verifies or records CUDA-SLIM.json before consuming a new GPU
 result. A mesh-only request leaves the runtime unbound. A failed CUDA
 probe cannot switch the run to the historical executable.
+
+## Replay frozen scroll crops without the historical executable
+
+Use a clean checkout and the installed scientific interpreter for that revision.
+The existing no-argument planar check remains unchanged. For the real crop
+comparison, obtain the original `1447`, `0306B`, `1447-native` and
+`0306B-native` OBJ seeds and the matching archived FP64
+`<case>-historical-<rep>.npy` UV outputs of the original benchmark. Preserve
+their trusted SHA-256 values and the approved absolute UV bound in micrometres
+before executing the candidate. The checked-in observations contain summary
+metrics only. Missing raw inputs leave this check outstanding.
+
+For each case, set `CASE`, `SEED`, `SEED_SHA`, `REFERENCE`, `REFERENCE_SHA`
+and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
+`CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
+
+```bash
+env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/check_slim_cuda.py \
+  --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
+  --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
+```
+
+Add `--preflight` to validate the inputs on CPU with NumPy. It reports
+`NOT_RUN`. The hardware path sends two fresh solves through the installed
+native CUDA solver with the original 200-step cap and 1e-6 tolerance. The
+historical rows supply the expected step count, stop reason and energies.
+The check reconstructs symmetric Dirichlet energy from XYZ and UV, rejects
+inversions, compares each coordinate to the reference and requires identical
+FP64 output bytes between both solves. The recorded energy relative tolerance
+is 1e-8, as in the planar check. A matched cap on 0306B-native is still
+unconverged. Synchronized timings are diagnostics. CuPy pool reservation
+excludes other GPU allocators and does not measure peak VRAM.
+
+## Compare interrupted and uninterrupted sheet exports
+
+Use separate workspaces for the same mesh bundle, scan, runtime and settings.
+Some multi-level, rescaled or decimated inputs include the absolute path
+of a derived mesh in its identity. Mount each isolated workspace at the
+same absolute path for its run. After stopping both writers, expose their
+results at distinct paths for read-only comparison. Retain the original
+mesh identities. The checker rejects any faces set aside for fallback.
+Follow the [SDK handoff](../sdk.md) for native
+`export-sheets`. Finish one uninterrupted run, then freeze its product digest.
+
+```bash
+python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS"
+```
+
+Record `reference_sha256` as `REFERENCE_SHA` and keep the reference read-only.
+This first command reports `NOT_RUN`. Interrupt the other run at a committed
+checkpoint and continue with the same arguments plus `--resume`. Keep both
+command logs and the checkpoint receipt as evidence of interruption. Once
+both writers have exited, compare their products.
+
+```bash
+python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS" \
+  --reference-sha256 "$REFERENCE_SHA" --candidate "$RESUMED"
+```
+
+This strict replay covers completed, fully mapped native sheet bundle exports
+with CUDA SLIM, CT texture, no fallback, and TIFXYZ for every component.
+It checks nested receipts and hashes all committed files against each
+read-only SQLite journal. The comparison includes identities and the exact
+chart UV, tile, mask, image and TIFXYZ payload bytes. Elapsed times and
+database layout may differ. Keep the effective scan and mesh IDs, installed
+build receipt and CT snapshot verification alongside the comparison.
+A matching digest alone cannot establish independent source authenticity,
+interruption, physical validity or full release qualification. The two
+tools produce scoped evidence for review and leave the release matrix intact.

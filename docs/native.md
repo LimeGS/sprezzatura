@@ -125,7 +125,15 @@ has a header `WFPCG1 problem_sha256 iterations` followed by full field,
 recurrence residual and direction vectors as round-trip decimal text.
 The generation filename is its SHA-256. The writer syncs a staging file,
 renames it, syncs the directory and repeats that protocol for the CURRENT
-pointer. After interruption, resume from the last published pointer.
+pointer. Before any solve step the writer commits generation zero, even for
+ordinary PCG. On Linux and macOS, the writer prepares this first generation in
+a private sibling directory, then atomically installs it without replacing
+an existing path. This requires no-replace rename support on the filesystem.
+The directory lock spans that rename. A hard kill during initialization can
+leave a private `.wf-init-*` directory. Preserve it for inspection and never
+resume from it. If the requested session path is absent and all writers
+have stopped, start a fresh solve. After publication, resume from the last
+committed pointer with the original solver and problem.
 Without a valid CURRENT, preserve the directory and start fresh elsewhere.
 To roll back deliberately, copy a quiescent session, put the known earlier
 64-character generation name without a newline in the copy's CURRENT,
@@ -342,8 +350,10 @@ is refused. An equal target performs no additional iterations. Convergence
 can stop a larger request early. This is an invocation budget, with no
 persistent reservation for a future process.
 
-Schwarz commits each complete sweep. By default PCG publishes once at
-the end of each solve or resume invocation. `--events` enables durable
+After generation zero, Schwarz commits each complete sweep. By default PCG
+publishes at the end of each solve or resume that advances the cursor.
+Use `resume-to` with the original absolute target after interruption.
+The starting cursor generates no notification. `--events` enables durable
 publication at every PCG iteration too, with the corresponding storage cost.
 Each new iteration emits an IterationCommitted JSON line on stderr and
 each new Schwarz sweep emits SweepCommitted when events are enabled.

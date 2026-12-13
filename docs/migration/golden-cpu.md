@@ -79,12 +79,91 @@ The candidate commit may change. A new campaign, verifier or reference
 requires separate review before the pin changes. Other platforms can run
 the three-way comparison without claiming replay of the Linux reference.
 
+### CPU dispatch and reproducibility
+
+For recorded replay use a Linux x86-64 runner with AVX2, FMA and the
+AVX-512 SKX extensions (F, CD, BW, DQ, VL). The runner selects the
+`SkylakeX` OpenBLAS kernels inside all three isolated probes only if every
+processor in `/proc/cpuinfo` advertises the required instructions. A runner
+label and the wheel versions alone do not guarantee this profile. If CPU
+information is missing or a processor lacks a required flag, the probe
+keeps automatic dispatch and reports the missing capabilities. Forcing
+unsupported kernels can terminate the process with an illegal instruction.
+The same nine pinned hashes remain mandatory on every recorded run.
+
+Inspect `shared_runtime.recorded_profile` for the model, missing flags and
+requested core, `shared_runtime.openblas_wheel_sha256` for the bundled
+OpenBLAS libraries and each side's `measurements.*.openblas_cores` for
+the dispatch names reported by OpenBLAS. The unrecorded comparison and
+the production runtime retain automatic dispatch.
+
+On 2026-12-13, changing just the single-threaded OpenBLAS core on an AMD
+EPYC 9V74 reproduced the three differing hashes from
+[main](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350/job/150785193554)
+and the corresponding [PR 13 hashes](https://github.com/LimeGS/sprezzatura/actions/runs/49002900203/job/150723729891).
+The same hash change occurred on Python 3.12.16 and on Python 3.12.12
+in six isolated processes (A, A1 and C under each dispatch). All used
+the hash-locked NumPy 2.4.6
+(OpenBLAS 0.3.31.188.0), SciPy 1.18.1 (OpenBLAS 0.3.31.dev) and
+libigl 2.6.3. The table gives SHA-256 prefixes and absolute differences
+in the fixtures' UV units.
+
+| Product | Haswell | SkylakeX | Max and index | RMS | p99 |
+|---|---|---|---|---|---|
+| legacy.parameterize | 4186388e32f | 6b1ca4f2c2a | 1.558e-9 (27, 1) | 3.746e-10 | 1.308e-9 |
+| matrix.lscm.patches | e4091a8a45e | 90cfdd1ee54 | 3.553e-15 (51, 0) | 7.777e-16 | 1.776e-15 |
+| native_sheet.mean_value_map | 056305f5f6d | f5b3530a726 | 3.553e-15 (19, 1) | 4.754e-16 | 2.780e-15 |
+
+The diagnostic isolated the three numerical paths with the same
+`curved_strip` and `geometry` inputs, 32 faces per patch and the reviewed
+digest encoding. It compared the LSQR result, the uniform and mean-value
+disk solves, and each libigl UV, least-squares orientation and packed map.
+All seven libigl patch outputs were byte-identical. The least-squares
+directions differed in patches 2 and 4 (zero-based). The inputs, topology,
+parent and source-face correspondence were identical. Both profiles
+produced finite UVs with zero inverted or collapsed faces. The diagnostic
+host lacked a readable memory cgroup, so this kernel comparison cannot
+qualify the full replay.
+
+For a controlled reproduction with the original memory admission checks,
+use a clean full checkout on the compatible host described above, the
+recording's Python and the locked science environment. First run the
+required `--recorded` command. To compare the two dispatches independently
+on the frozen A source, run this diagnostic from the same checkout.
+It never updates a pin or issues a qualification receipt.
+
+```sh
+"$SCIENCE_PYTHON" -I - <<'PY'
+import hashlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+from tools import golden_cpu as golden
+profile = golden.replay_profile()
+if profile["openblas_coretype"] != "SkylakeX":
+    raise SystemExit("This experiment requires AVX-512 SKX")
+identity = golden.identities()
+reference = golden.recorded_products(identity)
+verifier = golden.VERIFIER.read_bytes()
+if hashlib.sha256(verifier).hexdigest() != golden.VERIFIER_SHA256:
+    raise SystemExit("Verifier digest changed")
+for core in ("Haswell", "SkylakeX"):
+    products, metrics, _ = golden.probe(
+        identity["baseline"], verifier, reference=golden.LOCK,
+        profile={**profile, "openblas_coretype": core},
+    )
+    if products.keys() != reference.keys():
+        raise SystemExit("Incomplete CPU probe")
+    print(core, metrics, {k: v for k, v in products.items() if v != reference[k]})
+PY
+```
+
 ## Hosted evidence
 
 The installed Linux job uses the locked science interpreter for
-`tests/installed_dependencies.py`. It requires nonempty
+`tests/installed_dependencies.py`. A passing run requires nonempty
 `golden-cpu/receipt.json`, `golden-cpu/dependencies.json` and
-`prepared-mesh.json` before uploading the three files together. The
+`prepared-mesh.json`. The job retains partial evidence after a failure,
+including available restart, CT and CLI results. The
 artifact name includes the tested commit and workflow attempt. Check
 the graph digest in the golden receipt before using it. The mesh receipt
 comes from the installed CLI and SDK handoff fixture. The notebook uses

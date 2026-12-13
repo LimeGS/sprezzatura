@@ -14,8 +14,24 @@ export class ApiError extends Error {
 
 const USER_KEY = "studio.user";
 
+// On HTTPS the gateway authenticates the same-origin session and passes
+// an access token to Studio. The browser never stores the bearer token.
 export function studioUser(): string {
+  if (location.protocol === "https:") return "";
   return localStorage.getItem(USER_KEY) || import.meta.env.VITE_STUDIO_USER || "dev";
+}
+
+export function sessionHeaders(): Record<string, string> {
+  const user = studioUser();
+  return user ? { "X-Studio-User": user } : {};
+}
+
+export function studioFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(options.headers);
+  headers.delete("Authorization");
+  headers.delete("X-Studio-User");
+  for (const [key, value] of Object.entries(sessionHeaders())) headers.set(key, value);
+  return fetch(url, { ...options, headers, credentials: "same-origin", mode: "same-origin", redirect: "error" });
 }
 
 export interface RequestOptions {
@@ -58,17 +74,13 @@ async function failure(response: Response): Promise<ApiError> {
   );
 }
 
-function headers(body: unknown): Record<string, string> {
-  const result: Record<string, string> = { "X-Studio-User": studioUser() };
-  if (body !== undefined) result["Content-Type"] = "application/json";
-  return result;
-}
-
 export async function api<T>(name: OperationName, options: RequestOptions = {}): Promise<T> {
   const endpoint = endpoints[name];
-  const response = await fetch(apiUrl(name, options), {
+  const headers = new Headers(options.headers);
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  const response = await studioFetch(apiUrl(name, options), {
     method: endpoint.method.toUpperCase(),
-    headers: { ...headers(options.body), ...options.headers },
+    headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
   });
@@ -79,9 +91,9 @@ export async function api<T>(name: OperationName, options: RequestOptions = {}):
 
 export async function apiBlob(name: OperationName, options: RequestOptions = {}): Promise<Blob> {
   const endpoint = endpoints[name];
-  const response = await fetch(apiUrl(name, options), {
+  const response = await studioFetch(apiUrl(name, options), {
     method: endpoint.method.toUpperCase(),
-    headers: { ...headers(undefined), Accept: "image/png, application/octet-stream" },
+    headers: { Accept: "image/png, application/octet-stream" },
     signal: options.signal,
   });
   if (!response.ok) throw await failure(response);
@@ -94,14 +106,13 @@ export async function uploadChunk(
   offset: number,
   chunk: Blob,
 ): Promise<{ id: string; offset: number; state: string }> {
-  const response = await fetch(
+  const response = await studioFetch(
     apiUrl("append_chunk_v1_projects__project_id__uploads__upload_id__chunks_put", {
       path: { project_id: projectId, upload_id: uploadId },
     }),
     {
       method: "PUT",
       headers: {
-        "X-Studio-User": studioUser(),
         "X-Upload-Offset": String(offset),
         "Content-Type": "application/octet-stream",
       },
@@ -135,7 +146,7 @@ export interface StreamHandlers {
 }
 
 /**
- * Fetch-based SSE: EventSource cannot attach the dev auth header.
+ * Use the same session policy for SSE as for other API requests.
  * Returns an abort function; the caller decides whether to reconnect.
  */
 export function openRunEvents(projectId: string, runId: string, handlers: StreamHandlers): () => void {
@@ -144,14 +155,13 @@ export function openRunEvents(projectId: string, runId: string, handlers: Stream
 
   const run = async () => {
     try {
-      const response = await fetch(
+      const response = await studioFetch(
         apiUrl("run_events_v1_projects__project_id__runs__run_id__events_get", {
           path: { project_id: projectId, run_id: runId },
           query: { after: cursor },
         }),
         {
           headers: {
-            "X-Studio-User": studioUser(),
             Accept: "text/event-stream",
             ...(cursor ? { "Last-Event-ID": String(cursor) } : {}),
           },

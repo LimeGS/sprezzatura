@@ -3,6 +3,41 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Integration for release review · 2026-12-13
+
+This branch combines PRs 14 and 15 with the changes below. It starts from
+main `3060a36` and the stack at `681fdc7`. The source branches still match
+the active source lock. The new Studio tree is recorded in
+[`provenance/import.json`](../../provenance/import.json). Historical scopes
+and receipts below retain their original identities.
+
+* P01. The three CPU discrepancies on [main](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350)
+  reproduce by changing OpenBLAS dispatch with fixed inputs and wheels.
+  [Recorded replay](golden-cpu.md) preserves every pinned hash. A host without
+  the required flags can still fail. Review the installed job on this revision.
+* P03 and P11. Studio handles same-origin HTTPS sessions and MCP routing.
+  It validates exact OIDC group membership. Use the [runbook](../../studio/docs/RUNBOOK.md)
+  for the trusted gateway, Playwright session and stopped data backup.
+  The Docker rehearsal uses a disposable database. An isolated fixture
+  does not qualify a live deployment or the full operation matrix.
+* P05–P07. Publish a new session with a durable initial cursor and admit
+  prepared grids by node and row budgets before materializing inputs.
+  Retain the previous executable and SDK to resume old workspaces.
+  Complete NPZ preparation still requires RAM.
+* P08–P09. The [resident CUDA replay](slim.md) checks pinned crop inputs
+  and the [sheet comparison](../../tools/compare_sheet_exports.py) validates
+  stopped exports. Run on authorized hardware and real data before claiming
+  GPU or physical results.
+* P10. [Certificate checks](../certificate.md) now include a coupled edge
+  across proof owners for AMG and one- and two-level Schwarz.
+* P12. The [CPU pilot](private-cpu.md) is private and limited to prepared
+  inputs. Check the exact revision, build artifacts and all required checks.
+  The release matrix and the separate hardware campaign remain open.
+
+Next, inspect the integrated PR's migration and Lean jobs. Keep the original
+distributions, image digests and stopped data snapshots together. For a
+rollback restore the last accepted set in isolation following [rollback](rollback.md).
+
 ## Evidence on main
 
 [PR 9](https://github.com/LimeGS/sprezzatura/pull/9),

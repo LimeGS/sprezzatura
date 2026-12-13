@@ -50,6 +50,25 @@ COUPLED_ROWS = b"""WFROWS1 1 1 3 1 4
 4 0 3 0 -2 1 1 2 1
 """
 
+# AMG accepts scalar rows and differences, not the three-term observation
+# above. Two contradictory measurements leave a nonzero minimum. The last
+# edge joins separate proof owners and separate Schwarz blocks.
+EDGE_SPEC = {
+    "shape_zyx": [1, 1, 3],
+    "anchors": [[0, 1]],
+    "observations": [
+        {"terms": [[0, -1], [1, 1]], "weight": 1, "target": 0},
+        {"terms": [[0, -1], [1, 1]], "weight": 1, "target": 2},
+        {"terms": [[1, -1], [2, 1]], "weight": 2, "target": -2},
+    ],
+}
+EDGE_ROWS = b"""WFROWS1 1 1 3 1 3
+0 1
+1 0 2 0 -1 1 1
+1 2 2 0 -1 1 1
+2 -2 2 1 -1 2 1
+"""
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -225,14 +244,9 @@ def exact_metrics(model, vector):
     return energy, sum(r**2 for r in residual)
 
 
-def recover(binary, problem, folder, tag, args, model, rows):
+def recover(binary, problem, folder, tag, args, model, rows, steps):
     """Compare committed states against the exact model and an uninterrupted solve."""
-    if tag.startswith("WFSCHWARZ"):
-        event = "SweepCommitted"
-        steps = ((0, (2, 0, 0, 0)), (1, (2, 3, 4, 5)))
-    else:
-        event = "IterationCommitted"
-        steps = ((1, (1, 1.5, 0)), (2, (1, 2, -1)))
+    event = "SweepCommitted" if tag.startswith("WFSCHWARZ") else "IterationCommitted"
     count = math.prod(model["shape_zyx"])
     generations = []
     for op, (cursor, expected) in zip(("solve", "resume-to"), steps, strict=True):
@@ -288,23 +302,30 @@ def recover(binary, problem, folder, tag, args, model, rows):
     return generations
 
 
-def check_fixture(binary, root, script, *, recovery):
+def check_fixture(binary, root, script, *, fixture):
     import numpy as np
 
-    if recovery:
+    schwarz = [
+        (
+            "WFSCHWARZ2 1 2",
+            ["--block-size", "1", "--coarse-factor", "2", "--spill-rows"],
+        ),
+        ("WFSCHWARZ1 1", ["--block-size", "1", "--workers", "4", "--spill-rows"]),
+    ]
+    if fixture == "coupled":
         model, rows, block_nodes = COUPLED_SPEC, COUPLED_ROWS, 2
         solvers = [("WFPCG1", [])]
-    else:
+        steps = ((1, (1, 1.5, 0)), (2, (1, 2, -1)))
+    elif fixture == "edges":
+        model, rows, block_nodes = EDGE_SPEC, EDGE_ROWS, 2
+        solvers = [("WFAMG1", ["--amg"]), *schwarz]
+        steps = ((0, (1, 0, 0)), (1, (1, 2, 0)))
+    elif fixture == "anchored":
         model, rows, block_nodes = SPEC, ROWS, 1
-        solvers = [
-            ("WFPCG1", []),
-            ("WFAMG1", ["--amg"]),
-            (
-                "WFSCHWARZ2 1 2",
-                ["--block-size", "1", "--coarse-factor", "2", "--spill-rows"],
-            ),
-            ("WFSCHWARZ1 1", ["--block-size", "1", "--workers", "4", "--spill-rows"]),
-        ]
+        solvers = [("WFPCG1", []), ("WFAMG1", ["--amg"]), *schwarz]
+        steps = ((0, (2, 0, 0, 0)), (1, (2, 3, 4, 5)))
+    else:
+        raise ValueError("unrecognized proof fixture")
     cases = []
     rejected = {}
     check_input_rows(model, rows)
@@ -325,14 +346,16 @@ def check_fixture(binary, root, script, *, recovery):
     for tag, args in solvers:
         folder = root / tag
         generations = []
-        if recovery or tag.startswith("WFSCHWARZ"):
-            generations = recover(binary, problem, folder, tag, args, model, rows)
+        if fixture != "anchored" or tag.startswith("WFSCHWARZ"):
+            generations = recover(
+                binary, problem, folder, tag, args, model, rows, steps
+            )
             generation, vector = decode(
                 folder,
                 tag,
                 rows=rows,
                 count=math.prod(model["shape_zyx"]),
-                cursor=2 if recovery else 1,
+                cursor=steps[-1][0],
             )
             require(generation == generations[-1], "recovered checkpoint changed")
         else:
@@ -384,7 +407,8 @@ def check_fixture(binary, root, script, *, recovery):
             if tamper:
                 require(not bundle.exists(), "perturbed field published")
                 require(
-                    receipt.get("failed_owner") == ([0, 2] if recovery else [3, 4])
+                    receipt.get("failed_owner")
+                    == ([3, 4] if fixture == "anchored" else [0, 2])
                     and "checkOwner" in receipt.get("kernel_diagnostic", "")
                     and "is false" in receipt["kernel_diagnostic"],
                     "missing owner counterexample",
@@ -411,14 +435,16 @@ def check_fixture(binary, root, script, *, recovery):
 
 def check(binary, root, script):
     binary_hash = digest(binary.read_bytes())
-    baseline = check_fixture(binary, root / "anchored", script, recovery=False)
-    recovered = check_fixture(binary, root / "coupled", script, recovery=True)
+    baseline = check_fixture(binary, root / "anchored", script, fixture="anchored")
+    recovered = check_fixture(binary, root / "coupled", script, fixture="coupled")
+    edges = check_fixture(binary, root / "edges", script, fixture="edges")
     require(digest(binary.read_bytes()) == binary_hash, "native executable changed")
     return {
         "status": "PASS",
         "binary_sha256": binary_hash,
         **baseline,
         "coupled_recovery": recovered,
+        "edge_recovery": edges,
     }
 
 

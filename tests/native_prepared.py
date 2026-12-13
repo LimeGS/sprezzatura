@@ -107,6 +107,24 @@ class PreparedStorage(unittest.TestCase):
                 with self.assertRaisesRegex(sp.EngineError, "generation advanced"):
                     prepared._spilled_receipt(session, "snapshot", values)
 
+    def test_reject_large_group_before_expanding_pairs(self):
+        from sprezzatura import prepared
+
+        shape = (2, 2, 2)
+        size = 2049
+        constraints = StencilConstraints(
+            (np.arange(size) % 8)[:, None],
+            np.ones((size, 1)),
+            shape,
+            groups=np.zeros(size, dtype=np.int64),
+        )
+        rows = constraints.restrict((0, 0, 0), shape, self.fail)
+        with (
+            patch.object(prepared, "combinations", side_effect=AssertionError),
+            self.assertRaisesRegex(ValueError, "2098176 > 2097152"),
+        ):
+            next(prepared._stencils(rows, 2097152, spill=True))
+
     def test_spill_contrast_order_coalescing_and_width_after_cancellation(self):
         from sprezzatura import prepared
 
@@ -232,6 +250,22 @@ class NativePrepared(unittest.TestCase):
             "solver": {"rtol": 1e-10},
         }
         self.path.write_text(json.dumps(self.cfg))
+
+    def test_check_grid_budget_before_opening_observations(self):
+        for shape, spill, reason in (
+            ((32, 32, 64), False, "191488 > 131072"),
+            ((64, 64, 129), True, "528384 > 524288"),
+        ):
+            self.cfg["grid"]["shape_zyx"] = shape
+            self.path.write_text(json.dumps(self.cfg))
+            run = sp.PreparedRun(self.path, self.run, spill_rows=spill)
+            with (
+                self.subTest(shape=shape),
+                patch("field_sources.NpyObservations", side_effect=AssertionError),
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                run.execute("build", 1)
+            self.assertFalse(self.run.exists())
 
     def test_verification_holds_generation_until_publication(self):
         import fcntl

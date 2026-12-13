@@ -90,6 +90,22 @@ cmp "$tmp/verified" "$tmp/full"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 test -f "$tmp/run/$(cat "$tmp/pointer")"
 grep -q '"converged":true' "$tmp/full"
+# A plain PCG solve must retain a verified zero cursor. Replaying the same
+# target from this generation must reconstruct the uninterrupted result.
+"$exe" solve "$ramp" "$tmp/seed" 0 > /dev/null
+seed=$(cat "$tmp/seed/CURRENT")
+cmp "$tmp/continuous/$seed" "$tmp/seed/$seed"
+"$exe" resume-to "$ramp" "$tmp/seed" 8 > "$tmp/replayed"
+cmp "$tmp/replayed" "$tmp/full"
+cmp "$tmp/seed/CURRENT" "$tmp/continuous/CURRENT"
+mkdir "$tmp/occupied"
+reject solve "$ramp" "$tmp/occupied" 1
+test -d "$tmp/occupied"
+test ! -e "$tmp/occupied/CURRENT"
+ln -s "$tmp/absent" "$tmp/dangling"
+reject solve "$ramp" "$tmp/dangling" 1
+test -L "$tmp/dangling"
+test ! -e "$tmp/absent"
 # Truncating a generation must block both verify and resume.
 gen=$tmp/run/$(cat "$tmp/run/CURRENT")
 printf 'damaged' > "$gen"
@@ -380,6 +396,13 @@ reject --events verify "$ramp" "$tmp/continuous"
 # Worker failure must not publish a partial sweep. The first local solve
 # detects an underflowing dot product despite a finite global energy.
 echo 'WFROWS1 1 1 2 0 3 1 1 1 0 1e-150 1 0 1 0 1e15 1 1 1 1 1' > "$tmp/overflow"
+# Ordinary PCG fails during its first product on the same data. The error
+# must still reach the caller and leave a durable, verifiable cursor zero.
+reject solve "$tmp/overflow" "$tmp/pcg-failed" 1
+grep -q underflow "$tmp/error"
+"$exe" solve "$tmp/overflow" "$tmp/pcg-zero" 0 > "$tmp/pcg-initial"
+cmp "$tmp/pcg-failed/CURRENT" "$tmp/pcg-zero/CURRENT"
+"$exe" resume-to "$tmp/overflow" "$tmp/pcg-failed" 0 | cmp "$tmp/pcg-initial" -
 reject --workers 2 --block-size 1 solve "$tmp/overflow" "$tmp/failed" 1
 grep -q underflow "$tmp/error"
 "$exe" --block-size 1 --spill-rows solve "$tmp/overflow" "$tmp/before" 0 > /dev/null

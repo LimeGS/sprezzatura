@@ -80,6 +80,17 @@ class NativeCertificate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             cert._load('{"lo": 2,"lo": 0}')
 
+    def test_cross_owner_edge_witness_and_perturbation(self):
+        model = cert.EDGE_SPEC
+        cert.check_input_rows(model, cert.EDGE_ROWS)
+        self.assertEqual(cert.exact_metrics(model, [1, 0, 0]), (18, 80))
+        self.assertEqual(cert.exact_metrics(model, [1, 2, 0]), (2, 0))
+        self.assertEqual(cert.exact_metrics(model, [1, 2, 1]), (4, 8))
+        incomplete = model | {"observations": model["observations"][:-1]}
+        self.assertEqual(cert.exact_metrics(incomplete, [1, 2, 1]), (2, 0))
+        with self.assertRaisesRegex(ValueError, "prepared rows differ"):
+            cert.check_input_rows(incomplete, cert.EDGE_ROWS)
+
     def test_published_partition_is_checked_against_proofs(self):
         path = self.root / "bundle.zip"
         files = {

@@ -129,12 +129,11 @@ int main(int argc, char** argv) try {
             }
             if (budget > wf::iteration_limit - s.iterations)
                 throw std::invalid_argument("iteration limit exceeded");
-            // Keep ordinary PCG's single publication per invocation. In journal
-            // mode each complete state, including the terminal one, is durable
-            // before notification. Never emit an event for the starting cursor.
+            // A first-step failure must leave a recoverable generation even for
+            // ordinary PCG. Never emit an event for the starting cursor.
             const bool journal = width || events;
             auto published = s.iterations;
-            if (journal && op == "solve") session.publish(problem, s);
+            if (op == "solve") session.publish(problem, s);
             auto commit = [&](const S& state) {
                 if (state.iterations == published) return;
                 const auto generation = session.publish(problem, state);
@@ -151,8 +150,7 @@ int main(int argc, char** argv) try {
                 if (journal) commit(current);
                 return stopped.load() != 0;
             });
-            if (journal) commit(s);
-            else session.publish(problem, s);
+            commit(s);
         }
         std::string generation;
         const auto state = [&]() {

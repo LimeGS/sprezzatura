@@ -101,6 +101,8 @@ def test_fused_field_kernel_matches_eager_and_is_recorded(tmp_path):
     [
         {"preconditioner": "spectral"},
         {"field_kernel": "triton"},
+        {"field_kernel": "native", "preconditioner": "amg"},
+        {"field_kernel": "native", "prepared_cache_bytes": 1},
         {"prepared_cache_bytes": True},
         {"prepared_cache_bytes": -1},
         {"prepared_cache_bytes": 1.5},
@@ -115,6 +117,24 @@ def test_general_solver_rejects_invalid_execution_before_io(tmp_path, config):
     with pytest.raises(ValueError):
         solve(tmp_path / "absent", config)
     assert not (tmp_path / "absent").exists()
+
+
+def test_native_field_binds_stage_even_with_supplied_fibres(monkeypatch):
+    import block_solver
+    from winding_field.workflow import stage_dependencies
+
+    calls = []
+
+    def identify(device, devices, *, probe):
+        calls.append((device, devices, probe))
+        return {"library_sha256": "a" * 64}
+
+    monkeypatch.setattr(block_solver, "native_solver_identity", identify, raising=False)
+    config = {"fibres": "input.afv", "field_kernel": "native", "device": "cuda:0"}
+    assert stage_dependencies("fibres", config) == {}
+    assert stage_dependencies("field", config) == {"native_solver": {"library_sha256": "a" * 64}}
+    assert stage_dependencies("field", dict(config, field_kernel="eager")) == {}
+    assert calls == [("cuda:0", None, False)]
 
 
 def test_nonconstant_layer_separation_is_not_replaced_by_mean(tmp_path):

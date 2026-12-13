@@ -210,6 +210,26 @@ def field_defaults(config):
     return config
 
 
+def validate_field_kernel(kernel, preconditioner, prepared_cache_bytes, dtype="float64"):
+    if kernel not in ("eager", "fused", "native"):
+        raise ValueError("field_kernel must be eager, fused or native")
+    if kernel == "native":
+        if preconditioner != "jacobi" or dtype != "float64":
+            raise ValueError("native field solves require float64 and the jacobi preconditioner")
+        if prepared_cache_bytes != 0:
+            raise ValueError("native field solves require prepared_cache_bytes=0")
+
+
+def native_field_identity(config):
+    if config.get("field_kernel") != "native":
+        return None
+    from block_solver import native_solver_identity
+
+    return native_solver_identity(
+        config.get("device", "cpu"), config.get("field_local_devices"), probe=False
+    )
+
+
 def validate_config(config):
     validate_field_cpu(config)
     if type(config.get("field_advice", False)) is not bool:
@@ -246,8 +266,11 @@ def validate_config(config):
         raise ValueError("field_observation_disk must be auto or off")
     if config.get("preconditioner", "jacobi") not in ("jacobi", "amg"):
         raise ValueError("block workflows require preconditioner='jacobi' or 'amg'")
-    if config.get("field_kernel", "eager") not in ("eager", "fused"):
-        raise ValueError("field_kernel must be eager or fused")
+    validate_field_kernel(
+        config.get("field_kernel", "eager"),
+        config.get("preconditioner", "jacobi"),
+        config.get("prepared_cache_bytes", 0),
+    )
     if config.get("field_status_policy", "all") not in ("all", "checkpoints"):
         raise ValueError("field_status_policy must be all or checkpoints")
     prior = config.get("field_prior")

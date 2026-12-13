@@ -232,6 +232,52 @@ def _block_order(order, shape, chunk, partial=False):
     return ordered
 
 
+def _native_device(device: str) -> str:
+    if (
+        not isinstance(device, str)
+        or not re.fullmatch(r"cpu|cuda(?::(?:0|[1-9][0-9]*))?", device)
+        or (device.startswith("cuda:") and int(device[5:]) > 2**31 - 1)
+    ):
+        raise ValueError("native solver device must be cpu, cuda or cuda:<index>")
+    return "cuda:0" if device == "cuda" else device
+
+
+def _native_dispatch(
+    device: str, local_devices: Sequence[str] | None, *, probe: bool
+) -> tuple[dict[str, str], Callable[..., Any]]:
+    primary = _native_device(device)
+    if local_devices is not None and (isinstance(local_devices, str) or not local_devices):
+        raise ValueError("local_devices must name at least one device")
+    devices = tuple(dict.fromkeys(_native_device(d) for d in local_devices)) if local_devices else (primary,)
+    family = devices[0].split(":")[0]
+    if any(d.split(":")[0] != family for d in devices):
+        raise ValueError("native local solves require all CPU or all CUDA devices")
+    try:
+        from sprezzatura.field import __file__ as adapter
+        from sprezzatura.field import library_digest
+        from sprezzatura.field import solve_field as solve_native
+    except ImportError as error:
+        raise RuntimeError("kernel='native' requires the Sprezzatura SDK with field solver support") from error
+    # One implementation even when several CUDA ordinals run the local solves.
+    digests = {library_digest(d, probe=probe) for d in devices}
+    if len(digests) != 1:
+        raise ValueError("native solver library differs across local devices")
+    digest = digests.pop()
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("invalid native solver library SHA-256")
+    identity = dict(
+        backend="native", kernel=f"native-{family}-v1", library_sha256=digest, adapter_sha256=_file_sha(Path(adapter))
+    )
+    return identity, solve_native
+
+
+def native_solver_identity(
+    device: str, local_devices: Sequence[str] | None = None, *, probe: bool = True
+) -> dict[str, str]:
+    """Return the native workers' shared identity. Use probe=False to hash files before device admission."""
+    return _native_dispatch(device, local_devices, probe=probe)[0]
+
+
 # Local solves stop at ``rtol``, so the relative residual of a sweep levels off a few times above
 # it (6-9x on the test problems) and wobbles there by roundoff. Rises at or below this multiple
 # of ``rtol`` are that floor, not divergence.
@@ -259,7 +305,7 @@ def solve_blocks(
     preconditioner: Literal["jacobi", "amg"] = "jacobi",
     nonconvergence_policy: Literal["fail", "continue"] = "fail",
     device: str = "cpu",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     cache_bytes: int = 0,
     prepared_cache_bytes: int = 0,
     status_policy: Literal["all", "checkpoints"] = "all",
@@ -352,6 +398,13 @@ def solve_blocks(
     ``'amg'`` is recorded in the identity, so a run cannot switch policy on resume.
     The AMG hierarchy is built per block and retained with the prepared workspace.
     Spectral preconditioning is rejected before opening the store.
+
+    ``kernel="native"`` calls the optional Sprezzatura SDK for every local solve.
+    It requires float64, Jacobi and ``prepared_cache_bytes=0``. Select CPU or CUDA
+    for all local workers. The library digest, SDK adapter digest and kernel
+    version enter the run identity. A missing library fails before opening
+    the store. If ``admit`` controls a device lease the library is first loaded
+    after admission. Native solves never fall back to PyTorch.
 
     ``coarse_factor`` (an integer >= 2) turns the sweeps into two-level multiplicative Schwarz:
     each sweep starts with a pass that gathers the global residual, restricts it with the
@@ -482,16 +535,25 @@ def solve_blocks(
             )
         if nonconvergence_policy not in ("fail", "continue"):
             raise ValueError("nonconvergence_policy must be fail or continue")
-        if kernel not in ("eager", "fused"):
-            raise ValueError("kernel must be eager or fused")
+        if kernel not in ("eager", "fused", "native"):
+            raise ValueError("kernel must be eager or fused for PyTorch, or native for the C++ solver")
         if status_policy not in ("all", "checkpoints"):
             raise ValueError("status_policy must be all or checkpoints")
         prepared_cache_bytes = _integer(prepared_cache_bytes)
+        if kernel == "native":
+            if dtype != "float64" or preconditioner != "jacobi":
+                raise ValueError("kernel='native' requires dtype='float64' and preconditioner='jacobi'")
+            if prepared_cache_bytes:
+                raise ValueError("kernel='native' requires prepared_cache_bytes=0")
         prepared_stats["budget"] = prepared_cache_bytes
         shape = tuple(_integer(n, 1) for n in shape)
         if len(shape) != 3 or math.prod(shape) > np.iinfo(np.intp).max:
             raise ValueError("invalid ZYX run shape")
         chunk, halo, sweeps, maxiter = _integer(chunk, 1), _integer(halo), _integer(sweeps, 1), _integer(maxiter)
+        if kernel == "native" and (maxiter > np.iinfo(np.uintp).max or isinstance(rtol, bool)):
+            raise ValueError("invalid native solver maxiter or rtol")
+        if kernel == "native" and isinstance(rtol, int):
+            rtol = float(declared_float64(rtol, "rtol"))
         origin, spacing = _vector(origin_xyz, "origin"), _vector(spacing_xyz, "spacing", True)
         if (
             dtype not in ("float32", "float64")
@@ -537,7 +599,7 @@ def solve_blocks(
             raise ValueError("colours must be 0 (sequential order) or 8")
         local_workers = _integer(local_workers, 1)
         if local_devices is not None:
-            local_devices = [str(torch.device(d)) for d in local_devices]
+            local_devices = list(local_devices) if kernel == "native" else [str(torch.device(d)) for d in local_devices]
             if not local_devices:
                 raise ValueError("local_devices must name at least one device")
         if colours and checkpoint != "sweep":
@@ -565,6 +627,10 @@ def solve_blocks(
             constraint_identity = "caller-bound-provider"
         if prefetch is not None and tuple(prefetch.shape) != shape:
             raise ValueError("prefetch/grid identity differs")
+        native_solver = None
+        probe_pending = kernel == "native" and admit is not None
+        if kernel == "native":
+            native_solver, solve_native = _native_dispatch(device, local_devices, probe=not probe_pending)
 
         def bounds(key):
             low = key * chunk
@@ -639,8 +705,9 @@ def solve_blocks(
             device=str(device),
             # Jacobi stays implicit so v1 identities (and their checkpoints) are unchanged.
             **({} if preconditioner == "jacobi" else {"preconditioner": preconditioner}),
-            # Fused kernels round differently, so a run never resumes across kernels.
+            # Local kernels round differently, so a run never resumes across kernels.
             **({} if kernel == "eager" else {"kernel": kernel}),
+            **({"native_solver": native_solver} if native_solver is not None else {}),
             **(
                 {}
                 if coarse_factor is None
@@ -841,6 +908,7 @@ def solve_blocks(
                     cache_stats=dict(store.stats),
                     prepared_cache_stats=dict(prepared_stats),
                     **({} if kernel == "eager" else {"solver_kernels": dict(kernel_counts)}),
+                    **({"native_solver": native_solver} if native_solver is not None else {}),
                     prefetched_blocks=prefetched,
                     prefetch_parity=parity,
                     nonconvergence_policy=nonconvergence_policy,
@@ -870,9 +938,14 @@ def solve_blocks(
                     boundary_s += time.perf_counter() - before_boundary
 
             def admitted():
+                nonlocal probe_pending
                 check_resources(root, reserve_bytes=reserve_bytes)
                 if admit is not None:
                     admit()
+                if probe_pending:
+                    if native_solver_identity(device, local_devices) != native_solver:
+                        raise RuntimeError("native solver identity changed during admission")
+                    probe_pending = False
 
             def global_fixed(lo, hi, crop_shape):
                 """Exact global fixed values of a crop (NaN where free), as the block solve uses them."""
@@ -1514,6 +1587,8 @@ def solve_blocks(
                         del primary
                     prefetched += 1
                 target, weights, observed, receipts = values
+                if native_solver is not None:
+                    target, weights, observed = _numpy(target), _numpy(weights), _numpy(observed)
                 _record_sources(seen, receipts)
                 if prefetch is not None and prefetch.available and block + 1 < len(ordered):
                     _, _, next_lo, next_hi = bounds(ordered[block + 1])
@@ -1557,7 +1632,7 @@ def solve_blocks(
                 prepared = prepared_cache.get(prepared_key)
                 if prepared is not None:
                     prepared_stats["hits"] += 1
-                else:
+                elif native_solver is None:
                     prepared_stats["builds"] += 1
                     if prepared_cache_bytes and token is not None:
                         if prepared_key in denied_keys:
@@ -1664,9 +1739,10 @@ def solve_blocks(
 
                 Returns the owned core and everything the commit needs, so the crop arrays can go.
                 """
-                where = torch.device(local_device(slot))
+                selected = local_device(slot)
+                where = _native_device(selected) if native_solver is not None else torch.device(selected)
                 context = contextlib.ExitStack()
-                if where.type == "cuda" and (local_workers > 1 or local_devices):
+                if isinstance(where, torch.device) and where.type == "cuda" and (local_workers > 1 or local_devices):
                     streams = getattr(worker_state, "streams", None)
                     if streams is None:
                         streams = worker_state.streams = {}
@@ -1678,24 +1754,42 @@ def solve_blocks(
                 if job["rows_reader"] is not None:
                     rows = constraints.restrict(job["lo"], job["hi"], job["rows_reader"])
                 with context:
-                    result, solver = solve_field(
-                        job["target"],
-                        job["weights"],
-                        spacing,
+                    arguments = dict(
                         constraints=rows,
                         fixed=job["fixed_values"],
                         initial=job["current"],
-                        device=str(where) if local_devices else device,
+                        device=str(where) if native_solver is not None or local_devices else device,
                         dtype=dtype,
                         preconditioner=preconditioner,
-                        kernel=kernel,
                         rtol=rtol,
                         maxiter=maxiter,
-                        return_tensor=True,
-                        prepared=job["prepared"],
                     )
                     owned = job["owned"]
-                    core = _numpy(result[owned])
+                    if native_solver is not None:
+                        result, solver = solve_native(job["target"], job["weights"], spacing, **arguments)
+                        solver.setdefault("adapter_sha256", native_solver["adapter_sha256"])
+                        expected = dict(native_solver, device=str(where), dtype=dtype, preconditioner=preconditioner)
+                        if any(solver.get(k) != v for k, v in expected.items()) or "kernel_fallback" in solver:
+                            raise RuntimeError("native solver receipt differs from the selected implementation")
+                        if (
+                            not isinstance(result, np.ndarray)
+                            or result.shape != job["current"].shape
+                            or result.dtype != np.float64
+                        ):
+                            raise RuntimeError("invalid native solver crop")
+                        # A colour batch retains just the owned cores until its ordered commits.
+                        core = result[owned].copy()
+                    else:
+                        result, solver = solve_field(
+                            job["target"],
+                            job["weights"],
+                            spacing,
+                            **arguments,
+                            kernel=kernel,
+                            return_tensor=True,
+                            prepared=job["prepared"],
+                        )
+                        core = _numpy(result[owned])
                 del result
                 delta = core - job["current"][owned]
                 step = 1.0
@@ -1706,7 +1800,9 @@ def solve_blocks(
                     start = np.where(np.isfinite(fixed_owned), fixed_owned, job["current"][owned])
                     move = np.where(np.isfinite(fixed_owned), 0.0, core - start)
                     if move.any():
-                        step = energy_step(job, rows, move, where if local_devices else device)
+                        step = energy_step(
+                            job, rows, move, where if native_solver is not None or local_devices else device
+                        )
                     if step != 1.0:
                         core = (start + step * move).astype(core.dtype, copy=False)
                         delta = core - job["current"][owned]

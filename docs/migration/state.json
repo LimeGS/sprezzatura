@@ -18,7 +18,7 @@
     },
     "next": "Review strict and portable receipts and CI for the new PR 16 revision. Recheck concurrent first sign-in on the deployed API. Check the paired cu128 locks or the CUDA 12.9 extra on the GPU host. Verify the CUDA image contract, OIDC deployment, worker, two physical GPUs and real volume. Keep all qualification claims bound to their tested commit.",
     "rollback": "Use a fresh checkout with the previous matching SDK, native binary, wheels, images and a stopped data copy. Preserve existing generation hashes.",
-    "cli_tree": "b2f572d69bee836c3167d7e1e4a524ce75e9313e",
+    "cli_tree": "0b11406083945cdd1051e547ac0360c37e05b626",
     "second_review": {
       "pr": 16,
       "head": "555eb4d1db832da61b72cf18cc2f6943c87f0383",
@@ -29,7 +29,17 @@
       "lean_run": 49115743603,
       "lean": "PASS",
       "scope": "Nine reference hashes matched. Five Web UI tests failed on unbound workspaces. Separate from the portable candidate."
-    }
+    },
+    "core_tree": "4557f20d19af60128e13afdf4420f67de85ffacd"
+  },
+  "native_field": {
+    "base": "bf09e5acb3f4eee584164360faa0417ecdcefe29",
+    "scope": "C++20 FP64 Jacobi PCG for local field solves, with explicit CPU and CUDA libraries. The scientific scheduler, coarse correction and durable publication remain in Core. Standalone spill sessions page PCG state and sparse indices.",
+    "abi": "wf_field_solve_v1",
+    "checks": ["field-native", "field-reference", "field-pipeline", "cuda-field", "cuda-field-multi"],
+    "qualified": false,
+    "next": "Collect installed comparisons, device results, interrupted restarts and real CT receipts on the exact integrated revision.",
+    "rollback": "Restore the corresponding SDK, Core, CLI, native libraries and a stopped workspace together."
   },
   "surface_work": {
     "base": "38273ea7f7946fa5705c14d41dff0fbc2c752813",

@@ -120,6 +120,12 @@ class Qualification(unittest.TestCase):
             self.assertNotIn("--recorded", jobs["portable-cpu"].argv)
             self.assertIn("grid_test", jobs["ct-build"].argv)
             self.assertIn("wf_solver", jobs["ct-build"].argv)
+            self.assertIn("field_test", jobs["ct-build"].argv)
+            self.assertEqual(jobs["field-native"].requires, ("ct-build",))
+            for name in ("field-reference", "field-pipeline"):
+                self.assertEqual(
+                    jobs[name].requires, ("field-native", "installed-identity")
+                )
             self.assertIn("ct-build", jobs["profiles"].requires)
             self.assertEqual(
                 "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
@@ -134,6 +140,21 @@ class Qualification(unittest.TestCase):
                 job for job in q.plan("test-ct", self.out) if job.name == "ct-build"
             ).argv,
         )
+
+    def test_field_gpu_uses_the_candidate_library_and_installed_sdk(self):
+        for action in ("test-cuda", "test-multigpu", "qualify"):
+            jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertIn("-DWF_CUDA=ON", jobs["cuda-field-configure"].argv)
+            self.assertIn("wf_cuda", jobs["cuda-field-build"].argv)
+            self.assertEqual(
+                jobs["cuda-field"].requires, ("cuda-field-build", "installed-identity")
+            )
+            library = str(self.out / "field-cuda/libwf_cuda.so")
+            self.assertIn(library, jobs["cuda-field"].argv)
+            self.assertEqual("cuda-field-multi" in jobs, action != "test-cuda")
+            if action != "test-cuda":
+                self.assertIn(library, jobs["cuda-field-multi"].argv)
+                self.assertEqual(jobs["cuda-field-multi"].requires, ("cuda-field",))
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (

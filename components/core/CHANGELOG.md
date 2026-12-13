@@ -6,6 +6,9 @@ versions follow the GitHub releases.
 ## [Unreleased]
 
 ### Added
+- `solve_blocks(kernel="native")` runs FP64 Jacobi local solves through the
+  optional C++ CPU or CUDA library. Checkpoints pin the kernel and library
+  digest. See [native field dispatch](../../docs/field-dispatch.md).
 - Public checkpoint readers, mesh decoding, observation validation, graph
   operators, dataset paths and profiler hooks for the integrated CLI.
   Existing callables keep their identities and input validation. See

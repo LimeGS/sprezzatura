@@ -10,12 +10,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 
@@ -278,33 +278,54 @@ template<class S> S Session::load_state(const Problem& p, std::string* generatio
         throw std::runtime_error("invalid checkpoint pointer");
     InputBuffer input(directory_, hash.c_str(), checkpoint_limit(p));
     if (input.checksum() != hash) throw std::runtime_error("checkpoint checksum mismatch");
-    std::istream in(&input);
-    in.imbue(std::locale::classic());
-    std::string tag, id;
-    using V = decltype(S::field);
-    S s{0, V(p.nodes()), V(p.nodes()), V(p.nodes())};
-    in >> std::setw(32) >> tag;
+    // The longest canonical token is the 64-byte problem digest. Bound
+    // integer extraction as well as decimals, even across input refills.
+    constexpr auto eof = std::char_traits<char>::eof();
+    std::array<char, 64> buffer;
+    auto token = [&](char separator) {
+        std::size_t size = 0;
+        for (auto ch = input.sbumpc(); ch != separator; ch = input.sbumpc()) {
+            if (ch == eof || size == buffer.size())
+                throw std::runtime_error("invalid checkpoint data");
+            buffer[size++] = static_cast<char>(ch);
+        }
+        return std::string_view(buffer.data(), size);
+    };
+    auto count = [&](char separator) {
+        const auto word = token(separator);
+        std::size_t value;
+        const auto end = word.data() + word.size();
+        const auto [ptr, ec] = std::from_chars(word.data(), end, value);
+        if (ec != std::errc{} || ptr != end) throw std::runtime_error("invalid checkpoint count");
+        return value;
+    };
+    const auto tag = token(' ');
     if (p.block_size()) {
-        std::size_t width;
-        std::size_t factor;
         if (tag != (p.coarse_factor() ? "WFSCHWARZ2" : "WFSCHWARZ1")
-            || !(in >> width) || width != p.block_size()
-            || (p.coarse_factor() && (!(in >> factor) || factor != p.coarse_factor())))
+            || count(' ') != p.block_size()
+            || (p.coarse_factor() && count(' ') != p.coarse_factor()))
             throw std::runtime_error("incompatible Schwarz partition");
     } else if (tag != (p.amg_levels() ? "WFAMG1" : "WFPCG1")) {
         throw std::runtime_error("incompatible solver");
     }
-    if (!(in >> std::setw(65) >> id >> s.iterations) || id != p.digest())
-        throw std::runtime_error("incompatible checkpoint");
+    // Reject the wrong solver, problem or cursor before allocating three
+    // resident vectors or opening any recurrence scratch files.
+    if (token(' ') != p.digest()) throw std::runtime_error("incompatible checkpoint");
+    const auto iterations = count('\n');
+    if (iterations > iteration_limit) throw std::runtime_error("invalid checkpoint cursor");
+    using V = decltype(S::field);
+    S s{iterations, V(p.nodes()), V(p.nodes()), V(p.nodes())};
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
         for (std::size_t i = 0; i < v->size(); ++i) {
             double x;
-            char token[26];
-            if (!(in >> token)) throw std::runtime_error("invalid checkpoint data");
-            if (!parse_decimal(token, x)) throw std::runtime_error("invalid checkpoint value");
+            const auto word = token(' ');
+            if (word.size() > 24 || !parse_decimal(word, x))
+                throw std::runtime_error("invalid checkpoint value");
             (*v)[i] = x;
         }
+        if (input.sbumpc() != '\n') throw std::runtime_error("invalid checkpoint data");
     }
+    if (input.sgetc() != eof) throw std::runtime_error("trailing checkpoint data");
     p.verify(s);
     if (checkpoint_digest(p, s) != hash) throw std::runtime_error("noncanonical checkpoint");
     if (generation) *generation = hash;

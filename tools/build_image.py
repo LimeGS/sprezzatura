@@ -139,7 +139,10 @@ def stage_native(profile, context, candidate, dest):
     if body.count(anchor) != 1:
         raise ValueError("unsupported native build stage")
     fragment = (native / "deploy/native/build.Dockerfile").read_text()
-    dockerfile.write_text(body.replace(anchor, anchor + fragment))
+    runtime = "ENV WF_SOLVER_LIBRARY=/opt/winding-field/lib/libwf_solver.so\n"
+    if context["variant"] == "cuda":
+        runtime += "ENV WF_CUDA_LIBRARY=/opt/winding-field/lib/libwf_cuda.so\n"
+    dockerfile.write_text(body.replace(anchor, anchor + fragment) + "\n" + runtime)
     with (dest / "tools/ubuntu-packages.txt").open("a") as apt:
         apt.write("\nlibssl-dev\n")
 

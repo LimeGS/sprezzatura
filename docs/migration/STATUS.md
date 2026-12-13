@@ -3,6 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native field integration · 2026-12-13
+
+The [scientific CLI](../field-pipeline.md) accepts `--field-kernel native`.
+The [SDK](../field-sdk.md) sends each overlapping FP64 Jacobi problem to the
+[CPU](../field-cpu.md) or [CUDA](../field-cuda.md) library. The block identity
+binds both the library and the SDK adapter. The [Core scheduler](../field-dispatch.md)
+still owns coarse corrections, energy checks and durable publication.
+The standalone [prepared engine](../native.md) pages PCG state and sparse
+indices with `--spill-rows`. Keep its workspace separate from scientific runs.
+
+The synthetic CT and restart checks exercise local numerical equivalence and
+checkpoint integrity. They do not qualify real CT. Run the installed CPU,
+CUDA and multi-GPU campaigns on this revision before promotion. CUDA device
+memory outside the PyTorch allocator is unmeasured. Restore the matching
+wheels, libraries and a stopped workspace copy together for rollback.
+
 ## First sign-in and GPU preflight · 2026-12-13
 
 Concurrent REST and MCP requests can race when creating the same user.

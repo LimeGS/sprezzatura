@@ -33,7 +33,7 @@ Expect a one-iteration budget stop, followed by a field near [2, 3, 4, 5].
 Use a fresh working directory for each new run. To test the direct compiler
 build use `bash tests/native.sh build/direct`. For ASan and UBSan configure
 a separate Debug build with `-DWF_SANITIZE=ON`. Tests use Bash, standard
-file utilities and, on Linux, flock from util-linux.
+file utilities, sha256sum or shasum and, on Linux, flock from util-linux.
 
 ## Run without Python in the image
 
@@ -298,47 +298,99 @@ reads a private window of 16 KiB or one oversized row. Problem parsing and
 checkpoint publication and reload use 16 KiB buffers. The native file reader
 never needs the full input text or a text copy of a generation in RAM.
 
-## File-backed Schwarz fields
+## File-backed Jacobi PCG and Schwarz
 
-With `--spill-rows`, the CLI stores anchors and the Jacobi diagonal in paged
-vectors. Schwarz uses them for the fine and coarse fields, residuals,
-directions, candidates and global work vectors. Each vector above 4,096
-values owns an anonymous file rounded up to a 4 KiB page, at most 4 MiB per
-file. Its private cache holds eight pages, 32 KiB of numbers. Smaller vectors
-stay in RAM. Copies have separate backing. Concurrent workers synchronize
-individual page accesses so disjoint blocks can share a page. Scattered
-access may trigger frequent eviction and readback. Scratch is rebuilt on
-restart. Only a completely verified, durable generation can replace CURRENT.
-A scratch error fails the command. Check the committed snapshot before retrying.
+Use `--spill-rows` for a standalone Jacobi PCG session with paged vectors.
+The same option covers the fine grid, coarse solve and local PCG corrections
+in Schwarz. It applies to initialization, every iteration, checkpoint replay,
+fresh residual evaluation and output.
+
+```sh
+casefile=fixtures/oracle/coupled.rows
+"$exe" --spill-rows solve "$casefile" "$work/paged" 1
+"$exe" --spill-rows snapshot "$casefile" "$work/paged"
+"$exe" --spill-rows --events resume-to "$casefile" "$work/paged" 128
+"$exe" --spill-rows verify "$casefile" "$work/paged"
+```
+
+The CLI pages anchors, diagonal, field, recurrence residual, direction,
+matrix products, preconditioned vectors and correction candidates. Each
+FP64 vector above 4,096 values owns an anonymous file rounded up to a
+4 KiB page, at most 4 MiB per vector. The same cache pages 32-bit index
+arrays above 8,192 entries. This includes row offsets, the coarse column
+lookup and the Schwarz block-to-row index. Each paged array needs one file
+descriptor and holds eight pages, or 32 KiB of values. Smaller arrays stay
+in RAM. Copies of vectors have separate backing. Concurrent workers
+synchronize individual accesses so disjoint blocks can share a page.
+
+Schwarz visits each row's distinct free blocks in ascending order to
+count entries and identify conflicts. A second pass fills each block's
+range in the original row order. Sorting block IDs for scheduling preserves
+the order of coefficients and floating-point additions within each row.
+The mask, batch ends, row windows and the currently assembled rows remain
+resident. Many workers increase memory, scratch and descriptor demand.
+Scattered access can trigger frequent eviction and readback.
 
 The C++ `State`, `initial()` and `Session::load()` retain their resident
 vectors. The CLI uses `PagedState`, `initial_paged()` and
-`Session::load_paged()` for file-backed Schwarz. Both paths use the same
-arithmetic and checkpoint encoding. Worker and storage choices do not affect
-numerical identity. Inputs above any resident bound need `--spill-rows`
-on every invocation, including verification and resume.
+`Session::load_paged()` with `--spill-rows`. Both paths use the same
+arithmetic, problem digest and checkpoint encoding. Within resident input
+limits a session can resume in either mode. Larger inputs need
+`--spill-rows` on every invocation, including verification and resume.
+The in-process C binding and AMG remain resident.
 
-Reserve RAM for the mask, 32-bit row offsets and incidence indices, block
-lists, batch scheduling and coarse projection indices. Each active worker
-also needs local PCG vectors proportional to the block width, row offsets
-and one row window. Reducing block width and workers limits that cost.
-Standalone PCG retains its resident recurrence vectors. Reserve temporary
-storage for fine, projected and restricted rows in addition to vectors
-and durable generations. Input limits alone cannot guarantee admission
-under a particular memory budget.
+Reserve temporary storage for fine, projected and restricted rows in
+addition to the arrays and durable generations. Scratch is rebuilt on
+restart. A scratch error fails the command. Check the committed snapshot
+before retrying. Input limits alone cannot guarantee admission under a
+particular memory or file descriptor budget.
 
-A Linux stress run used a 64×64×128 grid, one worker, width 1,024 and a
-26,627,563-byte input. Node zero was fixed at 3. Every other node had one
+An earlier Linux Schwarz stress run used a 64×64×128 grid, one worker,
+width 1,024 and a 26,627,563-byte input. Node zero was fixed at 3.
+Every other node had one
 unit-weight equation with target `((937 * i) % 524287) / 1048576` for
 `x[i] - x[0]`. Writing targets with 30 decimal places, solving with budget
 zero and resuming for one sweep reproduced all 524,288 exact dyadic values.
 Under a 20 MiB process address-space limit the paged implementation reached
 10,824 KiB maximum child RSS. The prior row-only implementation at
 `69031f4` failed allocation at that limit and reached 39,404 KiB at 96 MiB.
-Both successful runs produced the same generation digest. The host used
-tmpfs. Process limits and RSS exclude temporary file storage and kernel page
-cache. The test imposed no system memory or page-cache limit. Physical disk
-performance and full-volume admission remain unmeasured.
+Both successful runs produced the same generation digest.
+
+On the same synthetic grid, a Linux x86-64 Release build completed
+standalone PCG with a 20 MiB process address-space cap. A zero-budget start,
+resume to iteration one and verification reached a maximum of 4,992 KiB
+child RSS across those commands. All 524,288 values were exact and the
+global residual was zero. The earlier PCG build at `2c2ffb9` failed
+allocation at 20 MiB. At 96 MiB it used 27,052 KiB peak child RSS and
+produced byte-identical generations. The final generation SHA-256 was
+`bd163e2218f854612ab03a00e679fa1787b96cb520b0fc62fb843cb391f3da86`.
+Both stress tests used tmpfs. These individual process measurements
+exclude temporary file storage and kernel page cache. Physical disk
+performance, system memory pressure and full-volume admission remain
+unmeasured.
+
+To reproduce the PCG case with a Linux Release build and a fresh workspace,
+run the following commands in Bash. The subshell limits virtual memory
+for the solver commands.
+
+```sh
+probe=$(mktemp -d)
+LC_ALL=C awk 'BEGIN {
+    print "WFROWS1 64 64 128 1 524287"
+    print "0 3"
+    for (i=1; i<524288; ++i)
+        printf "1 %.30f 2 %d 1 0 -1\n", ((937*i)%524287)/1048576, i
+}' > "$probe/max.rows"
+(
+    set -e
+    ulimit -v 20480
+    "$exe" --spill-rows solve "$probe/max.rows" "$probe/run" 0 > /dev/null
+    "$exe" --spill-rows resume-to "$probe/max.rows" "$probe/run" 1 > "$probe/result.json"
+    "$exe" --spill-rows verify "$probe/max.rows" "$probe/run" > "$probe/check.json"
+)
+cmp "$probe/result.json" "$probe/check.json"
+cat "$probe/run/CURRENT"
+```
 
 ## Publication and recovery
 

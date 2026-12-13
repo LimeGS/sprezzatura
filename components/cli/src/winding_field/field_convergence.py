@@ -38,7 +38,7 @@ DEFAULTS = dict(
     prepared_cache_bytes=0,
     constraint_cache_bytes=0,
 )
-CONFIG_KEYS = set(DEFAULTS) | {"field_spacing_um", "field_advice"}
+CONFIG_KEYS = set(DEFAULTS) | {"field_spacing_um", "field_advice", "field_kernel"}
 
 
 def policy(max_sweeps, global_rtol=1e-6):
@@ -453,6 +453,13 @@ def _checkpoint(root, request):
         dtype="float64",
         device=config["device"],
     )
+    kernel = config.get("field_kernel", "eager")
+    if kernel != "eager":
+        problem["kernel"] = kernel
+    if kernel == "native":
+        from .config import native_field_identity
+
+        problem["native_solver"] = native_field_identity(config)
     # Core 2.0: a multi-block solve with constraints whose crops leave part of the grid outside
     # records the exterior-anchor revision (block_solver, `exterior_constraints_revision`).
     keys = np.asarray(order, dtype=np.int64)
@@ -726,6 +733,10 @@ def _admit(source, max_sweeps, global_rtol, config):
                 "source run uses fibre_long_lags_um; field-converge would drop the long fibre pairs"
             )
         effective = dict(DEFAULTS, **{k: v for k, v in state["config"].items() if k in CONFIG_KEYS})
+        # Prior workflows always started fresh convergence with eager, even if a
+        # Schwarz source defaulted to fused. Only inherit the new opt-in path.
+        if effective.get("field_kernel") != "native":
+            effective.pop("field_kernel", None)
         effective.update(config)
         effective["sweeps"] = settings["max_sweeps"]
         inputs = _inputs(source)
@@ -909,6 +920,11 @@ def main(argv=None):
     )
     group = parser.add_argument_group(
         "new field overrides (otherwise inherited from source)", argument_default=argparse.SUPPRESS
+    )
+    group.add_argument(
+        "--field-kernel",
+        choices=("eager", "fused", "native"),
+        help="block solver for the new field (native requires the FP64 Jacobi library)",
     )
     group.add_argument(
         "--field-advice",

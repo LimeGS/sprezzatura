@@ -58,7 +58,8 @@ libigl 2.6.3, imageio 2.38.2 and lazy-loader 0.6 to the CPU environment.
 The integrated candidate preserved the 39 roots and 59 operations. Its updated
 parser descriptions changed the reported differences for export-sheets, plan
 and run. The host digest is
-`bf144df1f003bbeb85a05aebbaea35872b06bfe7e7e8b7b6f60c079bbad73255`.
+`2c299e5a55a57e247f48e37807dddee335d7ba81cefdbde09c05fee9412aa5ac`
+including the opt-in native field and tile kernels.
 Studio requires an explicitly selected candidate CLI image to run jobs.
 
 The host digest is diagnostic. The probe applies Studio's existing normalization

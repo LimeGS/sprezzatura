@@ -56,6 +56,14 @@ The CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
 installed [prepared workflow](../sdk.md). Verification also compares a
 [tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
 
+CPU campaigns build the C++ field library and run the native test,
+[SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
+The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
+Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
+Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../tests/cuda_multi_field.py)
+on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
+
 The standalone `make test-profiles OUT=/new/path` expects the native binary
 on PATH and tests the supported profiles separately.
 

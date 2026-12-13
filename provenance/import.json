@@ -2,8 +2,8 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
-    "core": "877cb04c9886201f130d9de055c42b8e8991fe24",
-    "cli": "b2f572d69bee836c3167d7e1e4a524ce75e9313e",
+    "core": "4557f20d19af60128e13afdf4420f67de85ffacd",
+    "cli": "0b11406083945cdd1051e547ac0360c37e05b626",
     "studio": "e69a18f332ea87ebaeaf07cdc023641af6754392"
   },
   "adaptations": {
@@ -138,6 +138,7 @@
       "components/cli/docker/testing.Dockerfile",
       "components/cli/docker/verify-runtime.py",
       "components/cli/docker/verify-science.py",
+      "components/cli/docs/CLI-FLAGS.md",
       "components/cli/docs/DOCKER.md",
       "components/cli/docs/FIELD-ADVICE.md",
       "components/cli/docs/FIELD-CONVERGENCE.md",
@@ -197,8 +198,10 @@
       "components/cli/tests/test_native_cli.py",
       "components/cli/tests/test_native_slim.py",
       "components/cli/tests/test_native_source.py",
+      "components/cli/tests/test_prepared_flags.py",
       "components/cli/tests/test_resume_device.py",
       "components/cli/tests/test_run_sheet_export.py",
+      "components/cli/tests/test_scroll.py",
       "components/cli/tests/test_slim_cuda.py",
       "components/cli/tests/test_surface_atlas.py",
       "components/cli/tests/test_surface_mesh_regressions.py",
@@ -230,11 +233,13 @@
       "components/core/src/winding_surface_observations.py",
       "components/core/tests/test_advisory_observer.py",
       "components/core/tests/test_block_solver.py",
-      "components/core/tests/test_field_store.py"
+      "components/core/tests/test_field_store.py",
+      "components/core/tests/test_native_block_solver.py",
+      "components/core/tests/test_solver_interface.py"
     ]
   },
   "active_file_counts": {
-    "core": 202,
+    "core": 203,
     "cli": 531,
     "studio": 417
   }

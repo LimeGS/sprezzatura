@@ -33,6 +33,7 @@ constexpr std::size_t spill_terms = 4194304;
 // six digits per index, five digits per row width and a short header.
 static_assert(128 + spill_nodes * 32 + spill_rows * 56 + spill_terms * 32 <= spill_byte_limit);
 static_assert(spill_rows <= std::numeric_limits<std::uint32_t>::max());
+static_assert(spill_terms <= std::numeric_limits<std::uint32_t>::max());
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
 
 struct ScratchClose {
@@ -41,15 +42,15 @@ struct ScratchClose {
 using ScratchFile = std::unique_ptr<std::FILE, ScratchClose>;
 }  // namespace
 
-// Eight 4 KiB pages per vector. A distant anchor and a sequential scan
-// can coexist even when the two page numbers alias modulo eight.
-struct PagedVector::Cache {
-    static constexpr std::size_t width = 512;
+// Eight 4 KiB pages per vector or sparse index. A distant anchor and a
+// sequential scan can coexist even when their page numbers alias modulo eight.
+template<class T> class PageCache {
+    static constexpr std::size_t width = 4096 / sizeof(T);
     struct Page {
         std::size_t index = std::numeric_limits<std::size_t>::max();
         std::size_t used = 0;
         bool dirty = false;
-        std::array<double, width> values;
+        std::array<T, width> values;
     };
     std::array<Page, 8> pages;
     std::size_t clock = 0;
@@ -57,23 +58,16 @@ struct PagedVector::Cache {
     std::mutex mutex;
     ScratchFile file{std::tmpfile()};
 
-    explicit Cache(std::size_t n) {
-        // Sparse zero-filled backing. An allocation failure is an IO error
-        // on write, never a SIGBUS from touching an overcommitted mapping.
-        if (!file || ::ftruncate(::fileno(file.get()), ((n + width - 1) / width)
-                * width * sizeof(double)) < 0)
-            throw std::runtime_error("field scratch unavailable");
-    }
-
     void transfer(Page& page, bool writing) {
         auto* data = reinterpret_cast<char*>(page.values.data());
-        std::size_t left = sizeof(double) * width;
+        std::size_t left = sizeof(T) * width;
         auto offset = page.index * left;
         const int fd = ::fileno(file.get());
         while (left) {
             const auto n = writing ? ::pwrite(fd, data, left, offset) : ::pread(fd, data, left, offset);
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) throw std::runtime_error("field scratch IO failed");
+            if (n <= 0) throw std::runtime_error(std::is_same_v<T, double>
+                ? "field scratch IO failed" : "index scratch IO failed");
             left -= n;
             offset += n;
             data += n;
@@ -105,11 +99,39 @@ struct PagedVector::Cache {
         recent = selected;
         return *selected;
     }
+
+public:
+    static constexpr std::size_t capacity = 8 * width;
+
+    explicit PageCache(std::size_t n) {
+        // Sparse zero-filled backing. An allocation failure is an IO error
+        // on write, never a SIGBUS from touching an overcommitted mapping.
+        if (!file || ::ftruncate(::fileno(file.get()), ((n + width - 1) / width)
+                * width * sizeof(T)) < 0)
+            throw std::runtime_error(std::is_same_v<T, double>
+                ? "field scratch unavailable" : "index scratch unavailable");
+    }
+
+    T read(std::size_t i) {
+        std::lock_guard lock(mutex);
+        return fetch(i / width).values[i % width];
+    }
+
+    void write(std::size_t i, T x) {
+        std::lock_guard lock(mutex);
+        auto& page = fetch(i / width);
+        page.values[i % width] = x;
+        page.dirty = true;
+    }
+};
+
+struct PagedVector::Cache : PageCache<double> {
+    using PageCache::PageCache;
 };
 
 PagedVector::PagedVector(std::size_t n, bool spill) : count_(n) {
     require(n <= spill_nodes, "oversized field scratch");
-    if (spill && n > 4096) cache_ = std::make_unique<Cache>(n);
+    if (spill && n > Cache::capacity) cache_ = std::make_unique<Cache>(n);
     else resident_.resize(n);
 }
 
@@ -133,21 +155,13 @@ void PagedVector::swap(PagedVector& other) noexcept {
 
 double PagedVector::read(std::size_t i) const {
     require(i < count_, "field index out of bounds");
-    if (!cache_) return resident_[i];
-    std::lock_guard lock(cache_->mutex);
-    return cache_->fetch(i / Cache::width).values[i % Cache::width];
+    return cache_ ? cache_->read(i) : resident_[i];
 }
 
 void PagedVector::write(std::size_t i, double x) {
     require(i < count_, "field index out of bounds");
-    if (!cache_) {
-        resident_[i] = x;
-        return;
-    }
-    std::lock_guard lock(cache_->mutex);
-    auto& page = cache_->fetch(i / Cache::width);
-    page.values[i % Cache::width] = x;
-    page.dirty = true;
+    if (cache_) cache_->write(i, x);
+    else resident_[i] = x;
 }
 
 bool PagedVector::operator==(const PagedVector& other) const {
@@ -165,9 +179,35 @@ struct RowCursor {
     std::vector<char> window;
 };
 
-class RowFile {
+// Indices never store addresses into another cache. All accesses are by
+// value, including parallel visits to two blocks sharing an index page.
+class IndexArray {
+    using Cache = PageCache<std::uint32_t>;
+    std::size_t count_;
+    std::vector<std::uint32_t> resident_;
+    std::unique_ptr<Cache> cache_;
+
+public:
+    explicit IndexArray(std::size_t n, bool spill = true) : count_(n) {
+        require(n <= spill_terms + 1, "oversized index scratch");
+        if (spill && n > Cache::capacity) cache_ = std::make_unique<Cache>(n);
+        else resident_.resize(n);
+    }
+    std::uint32_t operator[](std::size_t i) const {
+        require(i < count_, "index scratch out of bounds");
+        return cache_ ? cache_->read(i) : resident_[i];
+    }
+    void write(std::size_t i, std::uint32_t value) {
+        require(i < count_, "index scratch out of bounds");
+        if (cache_) cache_->write(i, value);
+        else resident_[i] = value;
+    }
+};
+
+class RowData {
     ScratchFile file_{std::tmpfile()};
-    std::vector<std::uint32_t> offsets_{0};
+    IndexArray offsets_;
+    std::size_t count_ = 0, bytes_ = 0;
 
     void append_bytes(const void* data, std::size_t bytes) {
         if (std::fwrite(data, 1, bytes, file_.get()) != bytes)
@@ -186,30 +226,35 @@ class RowFile {
     }
 
 public:
-    RowFile() {
+    explicit RowData(std::size_t capacity) : offsets_(capacity + 1) {
         if (!file_) throw std::runtime_error("row scratch unavailable");
     }
     void append(const Row& row) {
         const double header[] = {row.weight, row.target};
         const auto size = row.terms.size() * sizeof(Term);
-        const auto end = offsets_.back() + sizeof(header) + size;
+        const auto end = bytes_ + sizeof(header) + size;
         require(end <= std::numeric_limits<std::uint32_t>::max(), "row scratch limit exceeded");
         append_bytes(header, sizeof(header));
         append_bytes(row.terms.data(), size);
-        offsets_.push_back(static_cast<std::uint32_t>(end));
+        offsets_.write(++count_, static_cast<std::uint32_t>(end));
+        bytes_ = end;
     }
     void seal() {
         if (std::fflush(file_.get()) != 0) throw std::runtime_error("row scratch flush failed");
     }
-    std::size_t size() const { return offsets_.size() - 1; }
+    std::size_t size() const { return count_; }
     void read(std::size_t j, RowCursor& cursor) const {
         const std::size_t start = offsets_[j];
         const std::size_t end = offsets_[j + 1];
+        require(end <= bytes_ && start < end && end - start >= 2 * sizeof(double) + sizeof(Term)
+                && end - start <= 2 * sizeof(double) + spill_nodes * sizeof(Term)
+                && (end - start - 2 * sizeof(double)) % sizeof(Term) == 0,
+                "invalid row scratch span");
         // Each cursor belongs to one traversal. Amortize sequential reads
         // without sharing a mutable cache between concurrent corrections.
         if (start < cursor.first || end > cursor.first + cursor.window.size()) {
             cursor.first = start;
-            const auto available = offsets_.back() - start;
+            const auto available = bytes_ - start;
             cursor.window.resize(std::min(available, std::max<std::size_t>(16384, end - start)));
             read_bytes(start, cursor.window.data(), cursor.window.size());
         }
@@ -224,11 +269,25 @@ public:
     }
 };
 
-std::size_t Problem::rows() const { return file_ ? file_->size() : rows_.size(); }
+struct BlockIndex {
+    IndexArray offsets, entries;
+
+    BlockIndex(IndexArray starts, std::size_t count)
+        : offsets(std::move(starts)), entries(count) {}
+};
+
+class RowFile {
+public:
+    explicit RowFile(std::size_t capacity) : data(std::make_shared<RowData>(capacity)) {}
+    std::shared_ptr<RowData> data;
+    std::shared_ptr<const BlockIndex> index;
+};
+
+std::size_t Problem::rows() const { return file_ ? file_->data->size() : rows_.size(); }
 
 const Row& Problem::row_at(std::size_t j, RowCursor& buffer) const {
     if (!file_) return rows_[j];
-    file_->read(j, buffer);
+    file_->data->read(j, buffer);
     return buffer.row;
 }
 
@@ -303,8 +362,8 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
         p.anchors_[i] = number();
     }
 
-    std::vector<std::uint32_t> seen(n, row_count);
-    if (spill) p.file_ = std::make_shared<RowFile>();
+    std::vector<bool> seen(n);
+    if (spill) p.file_ = std::make_shared<RowFile>(row_count);
     std::size_t remaining = spill ? spill_terms : max_terms;
     for (std::size_t j = 0; j < row_count; ++j) {
         Row row{number(), number(), {}};
@@ -316,19 +375,20 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
         for (std::size_t k = 0; k < width; ++k) {
             const auto i = count(n - 1);
             const auto c = number();
-            require(c != 0 && seen[i] != j, "zero or duplicate coefficient");
-            seen[i] = j;
+            require(c != 0 && !seen[i], "zero or duplicate coefficient");
+            seen[i] = true;
             row.terms.push_back({i, c});
             p.diagonal_[i] = checked(p.diagonal_[i] + multiply(multiply(row.weight, c), c));
         }
-        if (spill) p.file_->append(row);
+        for (const auto& term : row.terms) seen[term.index] = false;
+        if (spill) p.file_->data->append(row);
         else p.rows_.push_back(std::move(row));
     }
     require(skip() == eof, "trailing input");
     for (std::size_t i = 0; i < n; ++i) {
         require(p.fixed_[i] || p.diagonal_[i] > 0, "unconstrained node");
     }
-    if (spill) p.file_->seal();
+    if (spill) p.file_->data->seal();
     p.digest_ = p.canonical_digest();
     p.scale_ = norm(p.evaluate(p.anchors_, false));
     if (p.scale_ == 0) p.scale_ = 1;
@@ -458,31 +518,66 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
     require(!factor || (factor >= 2 && factor <= max_nodes), "invalid coarse factor");
     require(workers > 0 && workers <= 32, "workers must be in [1,32]");
     require(width > 0 && width <= nodes(), "invalid block size");
-    std::vector<std::vector<std::uint32_t>> incidence((nodes() + width - 1) / width);
-    RowCursor buffer;
-    for (std::size_t j = 0; j < rows(); ++j) {
-        for (const auto& term : row_at(j, buffer).terms) {
-            if (fixed_[term.index]) continue;
-            auto& indices = incidence[term.index / width];
-            if (indices.empty() || indices.back() != j) indices.push_back(j);
+    const auto count = (nodes() + width - 1) / width;
+    std::vector<std::vector<std::uint32_t>> incidence(file_ ? 0 : count);
+    IndexArray offsets(file_ ? count + 1 : 0);
+    IndexArray previous(count, file_ != nullptr);
+    // Visit a row's distinct writers in ascending order without changing
+    // term order in the equation. A row can cross many nonadjacent blocks.
+    auto visit = [&](auto consume) {
+        RowCursor buffer;
+        std::vector<std::uint32_t> touched;
+        for (std::size_t j = 0; j < rows(); ++j) {
+            touched.clear();
+            for (const auto& term : row_at(j, buffer).terms)
+                if (!fixed_[term.index]) touched.push_back(term.index / width);
+            std::sort(touched.begin(), touched.end());
+            touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+            std::uint32_t prior = 0;
+            for (auto b : touched) {
+                consume(b, static_cast<std::uint32_t>(j), prior);
+                prior = b + 1;
+            }
         }
-    }
+    };
+    visit([&](auto b, auto row, auto prior) {
+        if (file_) offsets.write(b + 1, offsets[b + 1] + 1);
+        else incidence[b].push_back(row);
+        if (prior > previous[b]) previous.write(b, prior);
+    });
     // A free variable has exactly one writer. Any block that reads it
-    // shares a row with that writer, even for nonlocal or centered rows.
-    // Close the current batch at the first conflict to preserve serial order.
+    // shares a row with that writer. Only the latest prior writer plus
+    // one is needed per block, even when the row count is much larger.
     std::vector<std::size_t> ends;
-    std::vector<std::uint32_t> last(rows(), 0);
+    ends.reserve((count + workers - 1) / workers);
     std::size_t first = 0;
-    for (std::size_t b = 0; b < incidence.size(); ++b) {
-        const auto& indices = incidence[b];
-        if (b - first == workers || std::any_of(indices.begin(), indices.end(),
-                [&](std::size_t row) { return last[row] > first; })) {
+    for (std::size_t b = 0; b < count; ++b) {
+        if (b - first == workers || previous[b] > first) {
             ends.push_back(b);
             first = b;
         }
-        for (auto row : indices) last[row] = b + 1;
     }
-    ends.push_back(incidence.size());
+    ends.push_back(count);
+    if (file_) {
+        // A second sequential pass fills the disk-backed CSR in original
+        // row order. Each incidence consumes at most one admitted term.
+        std::uint32_t total = 0;
+        for (std::size_t b = 0; b < count; ++b) {
+            previous.write(b, total);
+            total += offsets[b + 1];
+            offsets.write(b + 1, total);
+        }
+        auto index = std::make_shared<BlockIndex>(std::move(offsets), total);
+        visit([&](auto b, auto row, auto) {
+            const auto pos = previous[b];
+            index->entries.write(pos, row);
+            previous.write(b, pos + 1);
+        });
+        // A Problem copy can select another partition of the same rows.
+        auto partitioned = std::make_shared<RowFile>(*file_);
+        partitioned->index = std::move(index);
+        file_ = std::move(partitioned);
+    }
     // Cache only the three axis stencils. Expand one tensor-product row
     // at a time in the same order as the original resident transfer.
     std::array<std::vector<AxisWeight>, 3> axes;
@@ -512,6 +607,18 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
     incidence_ = std::move(incidence);
 }
 
+std::size_t Problem::incident_count(std::size_t block) const {
+    if (!file_) return incidence_[block].size();
+    const auto& offsets = file_->index->offsets;
+    return offsets[block + 1] - offsets[block];
+}
+
+std::size_t Problem::incident_row(std::size_t block, std::size_t k) const {
+    if (!file_) return incidence_[block][k];
+    const auto& index = *file_->index;
+    return index.entries[index.offsets[block] + k];
+}
+
 template<class V, class Previous>
 long double Problem::energy_delta(const V& field, const Previous& old, std::size_t block) const {
     // Form the difference before summing. Subtracting rounded objective
@@ -520,9 +627,9 @@ long double Problem::energy_delta(const V& field, const Previous& old, std::size
     const auto begin = global ? 0 : block * block_size_;
     long double change = 0;
     RowCursor buffer;
-    const auto count = global ? rows() : incidence_[block].size();
+    const auto count = global ? rows() : incident_count(block);
     for (std::size_t k = 0; k < count; ++k) {
-        const auto& row = row_at(global ? k : incidence_[block][k], buffer);
+        const auto& row = row_at(global ? k : incident_row(block, k), buffer);
         long double residual = -static_cast<long double>(row.target);
         long double update = 0;
         for (auto [i, c] : row.terms) {
@@ -538,21 +645,22 @@ long double Problem::energy_delta(const V& field, const Previous& old, std::size
 }
 
 template<class V> void Problem::correct_block(V& field, std::size_t block) const {
-    if (incidence_[block].empty()) return;
+    const auto count = incident_count(block);
+    if (!count) return;
     const auto begin = block * block_size_;
     const auto end = std::min(nodes(), begin + block_size_);
     Problem local;
-    if (file_) local.file_ = std::make_shared<RowFile>();
+    if (file_) local.file_ = std::make_shared<RowFile>(count);
     local.shape_ = {1, 1, end - begin};
     local.fixed_.assign(fixed_.begin() + begin, fixed_.begin() + end);
-    local.anchors_ = PagedVector(end - begin, false);
-    local.diagonal_ = PagedVector(end - begin, false);
+    local.anchors_ = PagedVector(end - begin, file_ != nullptr);
+    local.diagonal_ = PagedVector(end - begin, file_ != nullptr);
     for (auto i = begin; i < end; ++i) local.diagonal_[i - begin] = diagonal_[i];
     // Restrict the correction, not the residual. Long rows see the latest
     // field everywhere, including exterior anchors and prior blocks.
     RowCursor buffer;
-    for (auto j : incidence_[block]) {
-        const auto& row = row_at(j, buffer);
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto& row = row_at(incident_row(block, k), buffer);
         Row restricted{row.weight, 0, {}};
         double product = 0;
         for (auto [i, c] : row.terms) {
@@ -561,15 +669,18 @@ template<class V> void Problem::correct_block(V& field, std::size_t block) const
                 restricted.terms.push_back({i - begin, c});
         }
         restricted.target = checked(row.target - product);
-        if (file_) local.file_->append(restricted);
+        if (file_) local.file_->data->append(restricted);
         else local.rows_.push_back(std::move(restricted));
     }
-    if (local.file_) local.file_->seal();
-    auto initial = local.initial();
+    if (local.file_) local.file_->data->seal();
+    auto initial = [&] {
+        if constexpr (std::is_same_v<V, PagedVector>) return local.initial_paged();
+        else return local.initial();
+    }();
     local.scale_ = norm(initial.residual);
     if (local.scale_ == 0) return;
-    const auto step = local.advance(std::move(initial), std::min<std::size_t>(64, end - begin));
-    Vector old(end - begin);
+    const auto step = local.advance_until(std::move(initial), std::min<std::size_t>(64, end - begin), {});
+    V old(end - begin);
     for (auto i = begin; i < end; ++i) old[i - begin] = field[i];
     // Check the actual rounded FP64 update. If it increases the objective,
     // reject it and leave the next block a consistent field.
@@ -615,10 +726,11 @@ template<class V> void Problem::correct_coarse(V& field) const {
     // dense normal matrix. Merge repeated columns before computing Jacobi.
     Problem coarse;
     std::array<Term, 8> scratch;
-    if (file_) coarse.file_ = std::make_shared<RowFile>();
+    if (file_) coarse.file_ = std::make_shared<RowFile>(rows());
     coarse.anchors_ = PagedVector(coarse_nodes_, file_ != nullptr);
     coarse.diagonal_ = PagedVector(coarse_nodes_, file_ != nullptr);
-    std::vector<std::size_t> seen(coarse_nodes_, rows()), position(coarse_nodes_);
+    std::vector<bool> seen(coarse_nodes_);
+    IndexArray position(coarse_nodes_, file_ != nullptr);
     RowCursor buffer;
     for (std::size_t j = 0; j < rows(); ++j) {
         const auto& row = row_at(j, buffer);
@@ -627,25 +739,26 @@ template<class V> void Problem::correct_coarse(V& field) const {
         for (auto [i, c] : row.terms) {
             product = checked(product + multiply(c, field[i]));
             for (auto [k, w] : transfer(i, scratch)) {
-                if (seen[k] != j) {
-                    seen[k] = j;
-                    position[k] = projected.terms.size();
+                if (!seen[k]) {
+                    seen[k] = true;
+                    position.write(k, static_cast<std::uint32_t>(projected.terms.size()));
                     projected.terms.push_back({k, 0});
                 }
                 auto& value = projected.terms[position[k]].coefficient;
                 value = checked(value + multiply(c, w));
             }
         }
+        for (const auto& term : projected.terms) seen[term.index] = false;
         std::erase_if(projected.terms, [](Term t) { return t.coefficient == 0; });
         if (projected.terms.empty()) continue;
         projected.target = checked(row.target - product);
         for (auto [k, c] : projected.terms) {
             coarse.diagonal_[k] = checked(coarse.diagonal_[k] + multiply(multiply(row.weight, c), c));
         }
-        if (file_) coarse.file_->append(projected);
+        if (file_) coarse.file_->data->append(projected);
         else coarse.rows_.push_back(std::move(projected));
     }
-    if (coarse.file_) coarse.file_->seal();
+    if (coarse.file_) coarse.file_->data->seal();
     for (std::size_t i = 0; i < coarse_nodes_; ++i) coarse.fixed_.push_back(coarse.diagonal_[i] == 0);
     auto initial = [&] {
         if constexpr (std::is_same_v<V, PagedVector>) return coarse.initial_paged();
@@ -672,7 +785,7 @@ template<class V> void Problem::sweep(V& field) const {
         // The calling thread performs the last block. An exception joins
         // outstanding async tasks on unwind and aborts the entire sweep.
         for (auto b = first; b + 1 < end; ++b) {
-            if (incidence_[b].empty()) continue;
+            if (!incident_count(b)) continue;
             jobs.push_back(std::async(std::launch::async, [this, &field, b] {
                 correct_block(field, b);
             }));

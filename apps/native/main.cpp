@@ -57,7 +57,7 @@ int main(int argc, char** argv) try {
     constexpr auto usage =
         "Optional --amg selects resident smoothed-aggregation PCG on grounded graphs.\n"
         "Optional --coarse-factor N (2..65536) adds a trilinear Galerkin solve before each sweep.\n"
-        "Optional --spill-rows streams sparse rows to scratch and admits up to 524288 nodes.\n"
+        "Optional --spill-rows pages rows and vectors for Jacobi PCG or Schwarz (up to 524288 nodes).\n"
         "Optional --workers N (1..32) enables guarded Schwarz batches. Use schedule INPUT to list exclusive batch ends.\n"
         "Optional --block-size N before the command selects multiplicative Schwarz (budget in sweeps).\n"
         "sprezzatura-native inspect|plan|canonical INPUT\n"
@@ -174,7 +174,7 @@ int main(int argc, char** argv) try {
         if (const auto number = stopped.load()) return finish(128 + number);
         return finish(verify && !report.converged ? 2 : 0);
     };
-    if (spill && width) return execute.operator()<wf::PagedState>();
+    if (spill) return execute.operator()<wf::PagedState>();
     return execute.operator()<wf::State>();
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

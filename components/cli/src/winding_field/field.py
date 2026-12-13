@@ -18,7 +18,13 @@ from field_constraints import combine_constraints, pair_constraints
 from field_store import BlockStore
 from .surface_sources import FieldSource, chunk_cache_floor
 from .artifacts import Tiles
-from .config import fibre_long_pairs, field_geometry, validate_field_cpu
+from .config import (
+    fibre_long_pairs,
+    field_geometry,
+    native_field_identity,
+    validate_field_cpu,
+    validate_field_kernel,
+)
 from .util import atomic_json, digest, file_sha
 
 
@@ -749,8 +755,8 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
     if preconditioner not in ("jacobi", "amg"):
         raise ValueError("block workflows require preconditioner='jacobi' or 'amg'")
     kernel = config.get("field_kernel", "eager")
-    if kernel not in ("eager", "fused"):
-        raise ValueError("field_kernel must be eager or fused")
+    validate_field_kernel(kernel, preconditioner, budget)
+    native_solver = native_field_identity(config)
     status_policy = config.get("field_status_policy", "all")
     if status_policy not in ("all", "checkpoints"):
         raise ValueError("field_status_policy must be all or checkpoints")
@@ -1569,6 +1575,10 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 solve_blocks(initial, shape, chunk, identity, load, stop=lambda: True, **options)
                 initial.rename(root)
         saved = json.loads(checkpoint.read_bytes())
+        previous = saved["identity"]
+        if kernel == "native" or previous.get("kernel") == "native":
+            if previous.get("kernel") != kernel or previous.get("native_solver") != native_solver:
+                raise ValueError("native field solver differs from the checkpoint")
         if not saved["progress"].get("initialization_done") and not saved["progress"].get("solver"):
             with BlockStore(
                 root,
@@ -1739,12 +1749,19 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 field_chunk=chunk,
                 halo=options["halo"],
             )
+            if native_solver is not None:
+                backend["native_solver"] = native_solver
             if device.type == "cuda":
                 backend.update(
                     peak_allocated_bytes=torch.cuda.max_memory_allocated(device),
                     peak_reserved_bytes=torch.cuda.max_memory_reserved(device),
                     gpu_name=torch.cuda.get_device_name(device),
                 )
+                if native_solver is not None:
+                    backend.update(
+                        peak_memory_scope="torch_allocator_primary_device_only",
+                        native_peak_allocated_bytes=None,
+                    )
             descriptor = dict(
                 kind="chunks",
                 path=str(checkpoint.resolve()),

@@ -1,12 +1,37 @@
 """Caller contract checked by both pytest and mypy."""
 
-from typing import assert_type
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any, assert_type
 
 import numpy as np
+import pytest
 import torch
 from numpy.typing import NDArray
 
+from block_solver import solve_blocks
 from field_solver import PreparedField, solve_field
+
+
+def test_native_blocks_require_the_optional_sdk_before_creating_a_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "sprezzatura.field", ModuleType("sprezzatura.field"))
+    with pytest.raises(RuntimeError, match="Sprezzatura SDK"):
+        result = solve_blocks(
+            tmp_path / "run",
+            [1, 1, 2],
+            2,
+            {"case": "missing-sdk"},
+            lambda lo, hi: pytest.fail("observations read before native solver admission"),
+            origin_xyz=[0, 0, 0],
+            spacing_xyz=[1, 1, 1],
+            order=[[0, 0, 0]],
+            kernel="native",
+        )
+        assert_type(result, dict[str, Any])
+    assert not (tmp_path / "run").exists()
 
 
 def test_tensor_and_sequence_inputs_keep_the_typed_solver_contract() -> None:

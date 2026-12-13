@@ -2,7 +2,13 @@
 
 The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
 
-Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
+For the separate in-process field solver, use
+[`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
+a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
+that need multiple blocks use [Core dispatch](field-dispatch.md) or the
+[scientific CLI](field-pipeline.md) to manage windows and persistent state.
+
+Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no mandatory Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
 
 ```sh
 python -m venv /tmp/sprezzatura-sdk

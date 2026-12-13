@@ -137,7 +137,7 @@ def plan(action: str, out: Path) -> list[Check]:
             inputs=("CORE",) if verify else (),
         )
     ct = cpu or action == "test-ct"
-    if ct or resume or cuda:
+    if ct or resume or cuda or action == "test-multigpu":
         add(
             "installed-identity",
             science,
@@ -169,7 +169,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
-            *(["grid_test", "wf_solver"] if cpu else []),
+            *(["grid_test", "field_test", "wf_solver"] if cpu else []),
             requires=("ct-configure",),
         )
         add(
@@ -221,6 +221,28 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir / "grid_test",
             requires=("grid-native", "installed-identity"),
         )
+        add(
+            "field-native",
+            "ctest",
+            "--test-dir",
+            build_dir,
+            "--output-on-failure",
+            "--no-tests=error",
+            "-R",
+            "^field-solver$",
+            requires=("ct-build",),
+        )
+        for job, script in (
+            ("field-reference", "tests/native_field.py"),
+            ("field-pipeline", "tests/native_field_pipeline.py"),
+        ):
+            add(
+                job,
+                science,
+                "-I",
+                script,
+                requires=("field-native", "installed-identity"),
+            )
         if not verify:
             add(
                 "profiles",
@@ -374,6 +396,51 @@ def plan(action: str, out: Path) -> list[Check]:
                 dist,
                 binary,
                 requires=("proofs", "packages", "native"),
+            )
+    if cuda or action == "test-multigpu":
+        cuda_dir = out / "field-cuda"
+        add(
+            "cuda-field-configure",
+            "cmake",
+            "-S",
+            ".",
+            "-B",
+            cuda_dir,
+            "-DWF_CUDA=ON",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DBUILD_TESTING=OFF",
+            backend="cuda",
+        )
+        add(
+            "cuda-field-build",
+            "cmake",
+            "--build",
+            cuda_dir,
+            "--target",
+            "wf_cuda",
+            requires=("cuda-field-configure",),
+            backend="cuda",
+        )
+        add(
+            "cuda-field",
+            science,
+            "-I",
+            "tests/cuda_field.py",
+            cuda_dir / "libwf_cuda.so",
+            "--device",
+            "0",
+            requires=("cuda-field-build", "installed-identity"),
+            backend="cuda",
+        )
+        if action == "test-multigpu" or release:
+            add(
+                "cuda-field-multi",
+                science,
+                "-I",
+                "tests/cuda_multi_field.py",
+                cuda_dir / "libwf_cuda.so",
+                requires=("cuda-field",),
+                backend="multi-gpu",
             )
     if cuda:
         for kernel in ("eager", "fused"):
@@ -975,7 +1042,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
-    if check.name == "profiles":
+    if check.name in ("profiles", "field-reference", "field-pipeline"):
         lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
         env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
     if check.name == "cli-cpu":

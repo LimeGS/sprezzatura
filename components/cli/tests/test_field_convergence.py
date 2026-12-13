@@ -318,6 +318,19 @@ def test_end_to_end_new_mode_reuses_inputs_and_preserves_source(tmp_path, monkey
     assert snapshot(out) == completed
 
 
+def test_convergence_preserves_legacy_kernel_default(tmp_path):
+    from winding_field.field_convergence import converge
+
+    source = workflow_source(tmp_path / "source")
+    run = source / "RUN.json"
+    state = json.loads(run.read_bytes())
+    state["config"].update(field_kernel="fused", field_coarse_factor=4)
+    atomic_json(run, state)
+    out = tmp_path / "auto"
+    converge(source, out, max_sweeps=1, global_rtol=1e-8)
+    assert "kernel" not in json.loads((out / "field/CHECKPOINT.json").read_bytes())["identity"]
+
+
 def test_reference_actual_multiblock_controller_reaches_independent_dense_solution(tmp_path):
     from winding_field.field_convergence import converge
     from winding_field.field import open_field

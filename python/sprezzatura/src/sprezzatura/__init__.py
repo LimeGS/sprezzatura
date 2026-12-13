@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as _field
 from pathlib import Path
 from typing import Literal
 
@@ -134,7 +135,7 @@ class AMGReport(VerificationReport, AMGPlan):
 class SchwarzPlan(SolvePlan):
     block_size: int
     blocks: int
-    coarse_factor: int | None = field(default=None, kw_only=True)
+    coarse_factor: int | None = _field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()

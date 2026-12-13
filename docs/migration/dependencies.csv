@@ -580,7 +580,7 @@ cli,tools/ubuntu-packages.txt,ubuntu,system,zlib1g-dev,unversioned,unknown,unkno
 core,lean-verification/lean-toolchain,verification,toolchain,lean,leanprover/lean4:v4.19.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,1,src/field_sources.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,pyamg,"pyamg>=5.1,<6",unknown,unknown,1,src/field_amg.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,all,python-direct,pytest,"pytest>=8,<10",unknown,unknown,66,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,all,python-direct,pytest,"pytest>=8,<10",unknown,unknown,68,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,pytest-cov,"pytest-cov>=5,<8",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,zarr,"zarr>=3,<4",unknown,unknown,5,src/dataset_config.py,module|nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN
@@ -592,12 +592,12 @@ core,pyproject.toml,dev,python-direct,build,"build>=1.2,<2",unknown,unknown,0,,,
 core,pyproject.toml,dev,python-direct,mypy,mypy==2.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,dev,python-direct,ruff,ruff==0.17.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,fused,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,120,benchmarks/performance/cases.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,121,benchmarks/performance/cases.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,runtime,python-direct,scipy,"scipy>=1.11,<2",unknown,unknown,37,benchmarks/performance/pcg_bench.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,runtime,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,2,src/patch_check.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-core,pyproject.toml,runtime,python-direct,torch,"torch>=2.1,<3",unknown,unknown,37,benchmarks/performance/pcg_bench.py,module|nested,native solver only / decoded field parity,NOT_RUN
+core,pyproject.toml,runtime,python-direct,torch,"torch>=2.1,<3",unknown,unknown,38,benchmarks/performance/pcg_bench.py,module|nested,native solver only / decoded field parity,NOT_RUN
 core,pyproject.toml,test,python-direct,pyamg,"pyamg>=5.1,<6",unknown,unknown,1,src/field_amg.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,test,python-direct,pytest,"pytest>=8,<10",unknown,unknown,66,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,test,python-direct,pytest,"pytest>=8,<10",unknown,unknown,68,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,pytest-cov,"pytest-cov>=5,<8",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,zarr,"zarr>=3,<4",unknown,unknown,5,src/dataset_config.py,module|nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN

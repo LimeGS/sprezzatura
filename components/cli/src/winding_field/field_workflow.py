@@ -26,6 +26,8 @@ import numpy as np
 
 from dataset_config import frame, positive, xyz
 
+from .config import validate_field_kernel
+
 
 def _sha(path: str | Path) -> str:
     with Path(path).open("rb") as stream:
@@ -178,10 +180,8 @@ def validate_run_config(mapping: dict, *, base: Path) -> dict[str, Any]:
         if preconditioner == "amg":
             solver["preconditioner"] = "amg"
         kernel = solver.pop("kernel", "eager")
-        if kernel not in ("eager", "fused"):
-            raise ValueError("prepared block workflows require kernel='eager' or 'fused'")
-        if kernel == "fused":
-            solver["kernel"] = "fused"
+        if kernel != "eager":
+            solver["kernel"] = kernel
         if solver.get("nonconvergence_policy", "fail") not in ("fail", "continue"):
             raise ValueError("invalid nonconvergence_policy")
         if solver["dtype"] not in ("float32", "float64") or solver["device"] not in (
@@ -219,6 +219,9 @@ def validate_run_config(mapping: dict, *, base: Path) -> dict[str, Any]:
             ("reserve_bytes", 0, 0),
         ):
             execution[name] = _integer(execution.get(name, default), name, minimum)
+        validate_field_kernel(
+            kernel, preconditioner, execution["prepared_cache_bytes"], solver["dtype"]
+        )
         if execution.get("max_bytes") is not None:
             _integer(execution["max_bytes"], "max_bytes")
         if type(execution.get("field_advice", False)) is not bool:

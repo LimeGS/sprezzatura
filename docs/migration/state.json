@@ -3,7 +3,7 @@
     "branch": "integration/release-readiness",
     "base": "3060a369f78810f43925cf62b42131348fb47fa1",
     "stack_head": "681fdc7ba2012cf59d2a5472486a8b040fe4e5ab",
-    "studio_tree": "99c5c0afd54deef0cf7f73c9f1da0e093084d6ff",
+    "studio_tree": "e69a18f332ea87ebaeaf07cdc023641af6754392",
     "qualified": false,
     "first_review": {
       "pr": 16,
@@ -16,7 +16,7 @@
       "lean": "PASS",
       "scope": "First private pilot, synthetic Compose restore and coupled recovery. Superseded by the module and runtime validation changes."
     },
-    "next": "Review strict and portable receipts and CI for the new PR 16 revision. Verify the CUDA image contract, OIDC deployment, worker, two physical GPUs and real volume. Keep all qualification claims bound to their tested commit.",
+    "next": "Review strict and portable receipts and CI for the new PR 16 revision. Recheck concurrent first sign-in on the deployed API. Check the paired cu128 locks or the CUDA 12.9 extra on the GPU host. Verify the CUDA image contract, OIDC deployment, worker, two physical GPUs and real volume. Keep all qualification claims bound to their tested commit.",
     "rollback": "Use a fresh checkout with the previous matching SDK, native binary, wheels, images and a stopped data copy. Preserve existing generation hashes.",
     "cli_tree": "b2f572d69bee836c3167d7e1e4a524ce75e9313e",
     "second_review": {

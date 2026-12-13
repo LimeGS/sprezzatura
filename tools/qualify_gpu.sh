@@ -16,22 +16,7 @@ fi
 unset PYTHONPATH PYTHONHOME WINDING_SLIM_BACKEND MAKEFLAGS GNUMAKEFLAGS MAKEFILES PLAN
 export PYTHON="$SCIENCE_PYTHON" CORE_PYTHON="$SCIENCE_PYTHON"
 export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
-"$SCIENCE_PYTHON" -I - "$OUT" <<'PY'
-import sys
-import tomllib
-from importlib.metadata import version
-from pathlib import Path
-
-if sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix:
-    raise SystemExit("Require an isolated Python 3.12 environment")
-if any(Path(p).resolve().is_relative_to(Path.cwd()) for p in (sys.prefix, sys.argv[1])):
-    raise SystemExit("Keep SCIENCE_PYTHON and OUT outside the checkout")
-project = tomllib.loads(Path("components/cli/pyproject.toml").read_text())["project"]
-for pin in project["optional-dependencies"]["cuda-slim"]:
-    name, expected = pin.split("==")
-    if version(name) != expected:
-        raise SystemExit(f"Installed CUDA package differs from {pin}")
-PY
+"$SCIENCE_PYTHON" -I tools/gpu_environment.py "$OUT"
 "$SCIENCE_PYTHON" -I tools/installed_identity.py --root "$PWD"
 mkdir "$OUT"
 mkdir "$OUT/receipts"

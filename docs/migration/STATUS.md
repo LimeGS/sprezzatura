@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## First sign-in and GPU preflight · 2026-12-13
+
+Concurrent REST and MCP requests can race when creating the same user.
+The API now resolves conflicts on the unique subject and reads the winning
+row in the request transaction. The regression test interleaves two real
+SQLite sessions. Recheck deployment authentication on the candidate image.
+
+The [GPU launcher](gpu-runner.md) checks the paired cu128 locks or the CUDA
+12.9 extra according to the installed PyTorch runtime. A package check alone
+does not qualify hardware. Both device campaigns and real CT remain pending.
+
 ## Portable CPU and recovery follow-up · 2026-12-13
 
 The [second PR 16 run](https://github.com/LimeGS/sprezzatura/actions/runs/49115743602/job/151085482405)

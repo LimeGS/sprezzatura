@@ -5,8 +5,16 @@ a readable memory controller, Bash, Git, GNU Make, coreutils and
 `nvidia-smi` access to both physical GPUs. Provide a
 dedicated Python 3.12 virtual environment outside the checkout. Install the
 Core, CLI and SDK wheels built from the reviewed commit, the CLI test stack,
-CUDA-enabled PyTorch with device UUIDs, Triton and the CLI's exact `cuda-slim` extra
-including cuDSS. Keep the historical launcher off the host. The launcher
+CUDA-enabled PyTorch with device UUIDs, Triton and cuDSS. Match the CUDA
+version reported by PyTorch, independently of the host driver version.
+
+* For CUDA 12.8 use both [CLI](../../components/cli/docker/cli-cu128.txt) and
+  [SLIM](../../components/cli/docker/slim-cu128.txt) locks with hash checking,
+  as in the CLI runtime installer. The launcher checks the GPU package versions
+  from both files, including PyTorch, torchvision and Triton.
+* For CUDA 12.9 use the exact CLI `cuda-slim` extra. Do not overlay it on cu128.
+
+Other PyTorch runtimes fail preflight. Keep the historical launcher off the host. The launcher
 checks the installed payload and CUDA package versions. It does not install
 software, provision a runner or change device visibility.
 

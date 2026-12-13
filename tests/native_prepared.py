@@ -16,6 +16,7 @@ from unittest.mock import patch
 import numpy as np
 import sprezzatura as sp
 from constraint_templates import StencilConstraints
+from sprezzatura.surfaces import extract
 from winding_field.cli import main
 from winding_field.surface_sources import FieldSource
 from winding_field.surface_workflow import run_surfaces
@@ -26,6 +27,25 @@ def artifact(path):
 
 
 class PreparedStorage(unittest.TestCase):
+    def test_installed_mesh_notebook(self):
+        notebook = Path(__file__).resolve().parents[1] / "notebooks/prepared_mesh.ipynb"
+        cells = json.loads(notebook.read_bytes())["cells"]
+        code = "\n\n".join(
+            "".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"
+        )
+        # Run the shipped example against the installed wheels, outside the checkout.
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    code + "\nassert surface['status'] == 'MESH_READY'",
+                ],
+                cwd=directory,
+                check=True,
+            )
+
     def test_spill_mask_and_field_match_resident_publications(self):
         from sprezzatura import prepared
 
@@ -316,6 +336,11 @@ class NativePrepared(unittest.TestCase):
         self.assertNotIn("field", first)
         self._observe_in_studio(first, "PAUSED")
         opts = {"block_size": 8, "coarse_factor": 2}
+        run = sp.PreparedRun(self.path, self.run, **opts)
+        mesh = self.root / "surface"
+        with self.assertRaisesRegex(ValueError, "converged field"):
+            extract(run, mesh, levels=[1.7])
+        self.assertFalse(mesh.exists())
         resumed = sp.PreparedRun(
             self.path, self.run, workers=2, spill_rows=True, **opts
         ).execute("resume", 128)
@@ -349,9 +374,25 @@ class NativePrepared(unittest.TestCase):
                 }
             )
         )
-        surface = run_surfaces(request, self.root / "surface", render=False)
+        pointer = self.run / "state" / "CURRENT"
+        before = pointer.read_bytes()
+        alias = self.root / "alias"
+        alias.symlink_to(self.run, target_is_directory=True)
+        for invalid in (self.run, self.run / "state" / "mesh", alias / "mesh"):
+            with (
+                self.subTest(path=invalid),
+                self.assertRaisesRegex(ValueError, "workspace"),
+            ):
+                extract(run, invalid, levels=[1.7])
+        stopped = extract(run, mesh, levels=(1.7,), stop=lambda: True)
+        self.assertEqual(stopped["status"], "CHECKPOINTED_STOP")
+        self.assertFalse((mesh / "MESH.json").exists())
+        surface = run_surfaces(request, mesh, resume=True, render=False)
         self.assertEqual(surface["status"], "MESH_READY")
         self.assertGreater(surface["levels"][0]["faces"], 0)
+        self.assertEqual(extract(run, mesh, levels=[1.7], resume=True), surface)
+        self.assertFalse(surface["physical_acceptance"])
+        self.assertEqual(pointer.read_bytes(), before)
         if receipt := os.environ.get("SPREZZATURA_PREPARED_RECEIPT"):
             with Path(receipt).open("x") as out:
                 json.dump(

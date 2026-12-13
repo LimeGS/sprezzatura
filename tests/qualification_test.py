@@ -437,6 +437,23 @@ class Qualification(unittest.TestCase):
                 return q.matrix_gaps(self.root)
 
         self.assertEqual(gaps(), [])
+        matrix = self.root / "compatibility.csv"
+        original = matrix.read_text()
+        matrix.write_text(
+            original.replace("C_contract", "C_contract,C_contract").replace(
+                "x,", "x,FAIL,", 1
+            )
+        )
+        self.assertIn("invalid Studio matrix headers", gaps())
+        for row in ["x,PASS,PASS,PASS,PASS,FAIL", "x,PASS,PASS,PASS"]:
+            matrix.write_text(original.splitlines()[0] + "\n" + row + "\n")
+            self.assertIn("invalid Studio matrix row width", gaps())
+        matrix.write_text(original)
+        self.root.joinpath("state.json").write_text(
+            '{"phase":"P01",' + json.dumps(state)[1:]
+        )
+        with patch.object(q, "STUDIO", self.root):
+            self.assertIn("invalid campaign state", q.matrix_gaps(self.root))
         self.assertIn("incomplete Studio inventory", gaps(2))
         state["integrated_candidate"]["monorepo"] = "stale"
         self.assertIn("monorepo revision changed", gaps())
@@ -446,6 +463,30 @@ class Qualification(unittest.TestCase):
         self.assertIn("multigpu", gaps())
         item["revision"] = head
         artifact = self.root / "multigpu.json"
+        receipt = json.loads(artifact.read_bytes())
+        log = self.root / "device.log"
+        log.write_text("diagnostics")
+        item["artifacts"][log.name] = q.digest(log)
+        self.assertEqual(gaps(), [])
+        for changes in (
+            {"status": "FAIL"},
+            {"candidate": "stale"},
+            {"check": "macos-arm64"},
+        ):
+            with self.subTest(changes=changes):
+                artifact.write_text(json.dumps(receipt | changes))
+                item["artifacts"][artifact.name] = q.digest(artifact)
+                self.assertIn("multigpu", gaps())
+        artifact.write_text('{"status":"FAIL",' + json.dumps(receipt)[1:])
+        item["artifacts"][artifact.name] = q.digest(artifact)
+        self.assertIn("multigpu", gaps())
+        artifact.write_text(json.dumps(receipt))
+        item["artifacts"] = {log.name: q.digest(log)}
+        self.assertIn("multigpu", gaps())
+        conflicting = self.root / "failed.json"
+        conflicting.write_text(json.dumps(receipt | {"status": "FAIL"}))
+        item["artifacts"] = {f.name: q.digest(f) for f in [artifact, conflicting]}
+        self.assertIn("multigpu", gaps())
         for path, expected in [
             ("no-such-file.json", "hash absent"),
             ("missing.json", q.digest(artifact)),

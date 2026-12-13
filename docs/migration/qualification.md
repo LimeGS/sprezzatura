@@ -158,7 +158,22 @@ The integrated candidate's `monorepo` and each required check's `revision`
 must equal HEAD. The component trees must match the lock and the Git trees.
 Each required artifact path is relative to the campaign directory and
 must name a nonempty regular file with the specified SHA-256. Both operation
-inventories must have unique IDs and identical coverage.
+inventories must have unique IDs and identical coverage. The CSV must
+contain unique column names, including `operation_id`, `C_contract`,
+`C_UI_API_MCP`, `C_execution` and `C_science`. Each row must have exactly
+the declared number of fields. The campaign state and deployed contract
+must use unique JSON keys.
+
+The release matrix requires a hashed `.json` receipt for each of
+`real-scroll-qualification`, `macos-arm64`, `playwright-oidc-stack`,
+`gpu-slim-hardware` and `multigpu`. Each receipt must name the gate in
+`check`, the full HEAD SHA in `candidate` and `PASS` in `status`.
+The artifact list may include logs and additional JSON results. All
+declared JSON files must parse with unique keys and every receipt naming
+the gate must agree. Keep previous attempts in separate campaigns. This stricter
+requirement applies to release qualification only. It checks consistency
+with the submitted evidence. It cannot authenticate its producer or
+independently reproduce the underlying experiment.
 
 The CLI product check requires passing CPU and resident CUDA results.
 The optional historical comparison retains its own verdict in

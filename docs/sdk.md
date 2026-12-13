@@ -118,6 +118,55 @@ The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
 
+### From a verified field to CT and TIFXYZ
+
+The [CPU mesh notebook](../notebooks/prepared_mesh.ipynb) builds its own
+synthetic observations and checks the reconstructed field against an
+analytic ramp. Its demonstration stops at the mesh.
+
+Continue the prepared example with an explicit raw field level. For winding
+number `W`, use `W * sheet_step`. The value 1.7 below is from the installed
+integration fixture. Choose a level that intersects your supported field.
+
+```python
+from sprezzatura.surfaces import extract
+
+surface = extract(run, "mesh-run", levels=[1.7], render=False)
+if surface["status"] != "MESH_READY" or not surface["levels"][0]["faces"]:
+    raise RuntimeError("No completed mesh at the requested level")
+```
+
+Extraction verifies the saved generation read-only and requires native and
+global convergence. It uses the published mask and geometry. Keep the
+mesh directory separate from the solver workspace. Geometry previews are
+optional. CT sampling requires the original scan in the same spatial frame.
+
+For the [native sheet route](../components/cli/docs/FLATTENING.md), use
+Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
+This example selects the UUID of GPU 0 and assumes an isotropic level-zero
+scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
+for your scan. Pass the entire indexed bundle, including `MESH.json` and
+`mesh.sqlite`. The bundle already identifies the mesh levels.
+
+```sh
+(
+  set -eu
+  [ "$(uname -sm)" = "Linux x86_64" ] || exit 1
+  gpu=$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)
+  CUDA_VISIBLE_DEVICES="${gpu:?missing GPU UUID}" WINDING_SLIM_BACKEND=cuda \
+    winding-field export-sheets --mesh-bundle mesh-run \
+      --source "${CT_ZARR:?set the original CT path}" --level 0 \
+      --voxel-um 8.64 --pitch-um 17.28 --output sheets-run
+)
+```
+
+Missing CUDA fails the export. There is no CPU solver fallback in this
+example. The sheet quality gate can retry individual pieces as charts.
+Check the exit code and `sheets-run/SHEETS.json` together. Exit 4 means
+a pause or insufficient coverage. Inspect each `level-*/LEVEL.json` and
+the component TIFXYZ files before use. Numerical convergence and a
+completed export leave physical acceptance open.
+
 ### Prepared storage and concurrent reads
 
 With `spill_rows=True` the converter visits at most 8,192 contiguous core

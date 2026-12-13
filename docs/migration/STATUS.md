@@ -10,6 +10,15 @@ Base [PR 16](https://github.com/LimeGS/sprezzatura/pull/16) merged at
 describe their original inputs. The following checks used the updated
 component trees identified in [the import record](../../provenance/import.json).
 
+The [private integration PR](https://github.com/LimeGS/sprezzatura/pull/17)
+adds [isolated GPU setup](gpu-runner.md#fresh-cu128-host). Local wheel
+installation matched all 301 files. Launcher tests cover one-device scope,
+physical device identity, failure propagation and checkout changes using
+fixtures. On the first PR head, [migration](https://github.com/LimeGS/sprezzatura/actions/runs/49178670942)
+and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49178670896)
+reported eight failed jobs with zero steps and no runner names. Check the
+newest run independently.
+
 ### Changes
 
 * Rebuilt the [host matrix](compatibility.csv) from the shared CLI and SDK

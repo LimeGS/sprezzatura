@@ -2,12 +2,40 @@ import tempfile
 import unittest
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import gpu_environment as gpu
 
 
 class GpuEnvironment(unittest.TestCase):
+    def test_device_preflight_checks_visibility_and_physical_identity(self):
+        ids = ["00000000-0000-0000-0000-00000000000" + i for i in ("1", "2")]
+        caps = [(8, 9), (8, 0)]
+        cuda = SimpleNamespace(
+            is_available=lambda: True,
+            device_count=lambda: len(caps),
+            get_device_capability=lambda i: caps[i],
+            get_device_properties=lambda i: SimpleNamespace(name="gpu", uuid=ids[i]),
+        )
+        torch = SimpleNamespace(cuda=cuda, version=SimpleNamespace(cuda="12.8"))
+        boards = "\n".join("GPU-" + item for item in ids)
+        with patch("subprocess.check_output", return_value=boards) as inventory:
+            self.assertEqual(gpu.architectures(torch, 1), "89")
+            inventory.assert_not_called()
+            self.assertEqual(gpu.architectures(torch, 2), "80;89")
+            caps[1] = caps[0]
+            self.assertEqual(gpu.architectures(torch, 2), "89")
+            ids[1] = ids[0]
+            with self.assertRaisesRegex(RuntimeError, "distinct"):
+                gpu.architectures(torch, 2)
+            caps.pop()
+            with self.assertRaisesRegex(ValueError, "2 usable"):
+                gpu.architectures(torch, 2)
+            cuda.is_available = lambda: False
+            with self.assertRaisesRegex(ValueError, "1 usable"):
+                gpu.architectures(torch, 1)
+
     def test_cu128_installer_profile(self):
         versions = {}
         for filename in ("cli-cu128.txt", "slim-cu128.txt"):

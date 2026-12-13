@@ -1,6 +1,10 @@
 """Check the installed GPU profile without installing or repairing packages."""
 
+import argparse
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tomllib
 from importlib import metadata
@@ -77,7 +81,26 @@ def verify(cuda: str | None) -> None:
             raise ValueError(f"Installed CUDA package differs from {name}=={expected}")
 
 
-def main(output: Path) -> None:
+def architectures(torch, count: int) -> str:
+    """Select the compute capabilities used by this run without remapping devices."""
+    if (
+        count not in (1, 2)
+        or not torch.cuda.is_available()
+        or torch.cuda.device_count() < count
+    ):
+        raise ValueError(f"Require {count} usable CUDA device(s)")
+    if count == 2:
+        if __package__:
+            from .qualification import gpu_inventory
+        else:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from qualification import gpu_inventory
+        gpu_inventory(torch)
+    targets = {torch.cuda.get_device_capability(i) for i in range(count)}
+    return ";".join(f"{major}{minor}" for major, minor in sorted(targets))
+
+
+def main(output: Path, devices: int | None = None) -> None:
     if sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix:
         raise SystemExit("Require an isolated Python 3.12 environment")
     if any(Path(p).resolve().is_relative_to(Path.cwd()) for p in (sys.prefix, output)):
@@ -89,8 +112,42 @@ def main(output: Path) -> None:
         verify(torch.version.cuda)
     except (metadata.PackageNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error
-    print(f"Verified GPU package versions for PyTorch CUDA {torch.version.cuda}")
+    print(
+        f"Verified GPU package versions for PyTorch CUDA {torch.version.cuda}",
+        file=sys.stderr,
+    )
+    if devices is not None:
+        from winding_field.tifxyz_runtime import memory_report
+
+        memory = memory_report()
+        if not memory["known"] or not memory["effective_headroom_bytes"]:
+            raise SystemExit(
+                f"Require a readable memory cgroup with headroom: {memory['errors']}"
+            )
+        for program in (
+            "cmake",
+            "make",
+            os.environ.get("CXX", "c++"),
+            os.environ.get("CUDACXX", "nvcc"),
+        ):
+            if not shutil.which(program):
+                raise SystemExit(f"Missing {program}")
+        if devices == 2 and not shutil.which("nvidia-smi"):
+            raise SystemExit("Missing nvidia-smi for the two-device comparison")
+        try:
+            print(architectures(torch, devices))
+        except (
+            RuntimeError,
+            ValueError,
+            OSError,
+            subprocess.CalledProcessError,
+        ) as exc:
+            raise SystemExit(f"GPU preflight failed: {exc}") from exc
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--devices", type=int, choices=(1, 2))
+    args = parser.parse_args()
+    main(args.output, args.devices)

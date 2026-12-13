@@ -44,7 +44,28 @@
     },
     "next": "Run the installed CPU and sheet gates with readable memory limits. Run CUDA, multi-GPU and physical CT campaigns with matching installed builds.",
     "qualified": false,
-    "rollback": "Restore the previous matching wheels, libraries and stopped workspace copy together. Keep reference execution defaults."
+    "rollback": "Restore the previous matching wheels, libraries and stopped workspace copy together. Keep reference execution defaults.",
+    "gpu_setup": {
+      "entrypoint": "tools/prepare_gpu.sh",
+      "launcher": "tools/qualify_gpu.sh",
+      "profile": "cu128",
+      "installed_files_verified": 301,
+      "single_device": "test-cuda only",
+      "default": [
+        "test-cuda",
+        "test-multigpu"
+      ],
+      "device_execution": "NOT_RUN",
+      "initial_pr": {
+        "number": 17,
+        "sha": "657231d698520bc0c9d5df67218841fe91fd7f2a",
+        "runs": [
+          49178670942,
+          49178670896
+        ],
+        "jobs_with_no_steps": 8
+      }
+    }
   },
   "release_review": {
     "branch": "integration/release-readiness",

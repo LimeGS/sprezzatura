@@ -237,12 +237,13 @@ jobs:
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/grid" --target grid_test field_test wf_solver --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/grid" -R '^field-solver$' --output-on-failure
-          "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test"
+          cmake --build "$RUNNER_TEMP/grid" --parallel 2
+          status=0
+          ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error || status=1
+          "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
-          "$SCIENCE_PYTHON" -I tests/native_field.py
-          "$SCIENCE_PYTHON" -I tests/native_field_pipeline.py
+          "$SCIENCE_PYTHON" -I tools/qualification.py field-sdk || status=1
+          exit "$status"
       - name: Compare CT masks and values with the installed scientific CLI
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"

@@ -1,12 +1,17 @@
 # In-memory FP64 field solve
 
-The CPU implementation of [wf_field_solve_v1](../engine/include/wf/field.h)
-solves one nonperiodic block with Jacobi-preconditioned conjugate gradients.
-It uses the [weighted grid](grid-operators.md) and
-[grouped observations](consensus.md) directly. Working storage scales with
-nodes, edges, pairs, sparse rows and nonzeros. Each invocation owns its
-temporary vectors. It does not assemble a global normal matrix, expand groups
-into observation pairs or write a checkpoint.
+The [CPU field ABI](../engine/include/wf/field.h) solves one nonperiodic
+grid by preconditioned conjugate gradients. `wf_field_solve_v1` uses Jacobi.
+`wf_field_solve_preconditioned_v1` also accepts AMG and spectral
+[preconditioners](field-preconditioners.md). Each call owns its workspace
+and returns an in-memory field. For durable sweeps over many grids see the
+[block engine](field-dispatch.md).
+
+The operator applies the [weighted grid](grid-operators.md) and
+[grouped observations](consensus.md) directly. Jacobi storage scales with
+nodes, edges, pairs, sparse rows and nonzeros. AMG additionally builds a
+sparse matrix and hierarchy on the free nodes. The spectral policy needs
+transform buffers and a compatible fixed mask.
 
 ## Input and gauge
 
@@ -57,8 +62,21 @@ residual as `report.residual_norm / report.residual_scale`.
 The native arithmetic checks reject nonfinite and subnormal operands or
 operator results. CPU reductions rescale extreme norms and scalar products.
 Reduction order can affect low bits and iteration counts relative to Core.
-The stopping rule measures the algebraic residual. It provides no absolute
-field-error certificate.
+The ordinary stopping rule measures the algebraic residual.
+
+## Optional absolute field-error bound
+
+On CPU, call `wf_field_solve_certified_v1` with a finite, positive
+`field_atol` and a `wf_field_accuracy_v1` output. The solver uses the grid
+and an anchor witness to bound the maximum algebraic error in field units.
+It tightens the iteration threshold when needed, then encloses the physical
+flux residual at the returned field with outward rounding.
+
+Require `accuracy.accepted` before using a certified result. The residual
+test must pass and `accuracy.error_upper` must be at most `field_atol`.
+An infinite bound supplies no finite guarantee. The bound covers this grid
+and its declared objective. A checkpointed sweep needs its own verification
+after storage encoding.
 
 ## Native check
 

@@ -623,11 +623,12 @@ class PreparedRun:
                     command = "verify" if action == "verify" else "resume-to"
                     report = _spilled_receipt(session, command, field, iterations)
                 else:
-                    receipt = (
-                        session.verify()
-                        if action == "verify"
-                        else session.extend_budget(iterations)
-                    )
+                    if action == "verify":
+                        receipt = session.verify()
+                    elif iterations is not None:
+                        receipt = session.extend_budget(iterations)
+                    else:
+                        raise ValueError("missing iteration budget")
                     report = vars(receipt).copy()
             if not self.spill_rows:
                 field = report.pop("field")
@@ -643,6 +644,8 @@ class PreparedRun:
                 raise EngineError("native generation is being updated") from exc
             if self.spill_rows:
                 result = _spilled_receipt(session, "snapshot", field)
+                if field is None:
+                    raise EngineError("missing spill storage")
                 values = field.reshape(shape)
             else:
                 result = vars(session.snapshot()).copy()

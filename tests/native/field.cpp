@@ -1,4 +1,6 @@
 #include "wf/field.h"
+#include "wf/relations.h"
+#include "wf/schwarz.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -256,6 +258,104 @@ void gauges() {
     b.rejects(p);
 }
 
+void preconditioned() {
+    Block b(7, 3, 2);  // Covers arbitrary DCT lengths and a point gauge.
+    b.fixed[0] = 2;
+    for (std::size_t i = 0; i < b.field.size(); ++i) b.target[3 * i] = 1;
+    wf_field_report_v1 report{};
+    wf_field_preconditioner_v1 metadata{};
+    char error[256]{};
+    auto attempt = [&](int policy, wf_field_preconditioner_v1* receipt) {
+        return wf_field_solve_preconditioned_v1(&b.input, policy, b.field.data(),
+                                                 b.field.size(), &report, receipt, error);
+    };
+    check(attempt(-1, &metadata) && attempt(WF_FIELD_AMG, nullptr), "invalid preconditioner accepted");
+    for (auto policy : {WF_FIELD_AMG, WF_FIELD_SPECTRAL}) {
+        check(!attempt(policy, &metadata), error);
+        check(report.converged && report.iterations == 1, "inexact constant block inverse");
+        for (std::size_t i = 0; i < b.field.size(); ++i)
+            close(b.field[i], 2 + i % 7, "preconditioned ramp");
+    }
+    check(metadata.spectral_kind == WF_SPECTRAL_POINT && metadata.alpha == 1, "spectral receipt");
+    b.fixed[1] = 3;
+    check(attempt(WF_FIELD_SPECTRAL, &metadata), "partial spectral mask accepted");
+    check(!attempt(WF_FIELD_AMG, &metadata) && report.converged, "AMG partial mask");
+}
+
+void certified() {
+    Block b(2);
+    b.fixed[0] = 1e16;
+    b.target[0] = b.target[3] = 1;
+    char error[256]{};
+    wf_field_report_v1 report{};
+    wf_field_preconditioner_v1 metadata{};
+    wf_field_accuracy_v1 bound{};
+    auto solve = [&](double atol) {
+        return wf_field_solve_certified_v1(&b.input, WF_FIELD_JACOBI, atol, b.field.data(),
+                                            b.field.size(), &report, &metadata, &bound, error);
+    };
+    check(solve(0) && solve(INFINITY), "invalid absolute tolerance");
+    check(!solve(0.01), error);
+    check(report.converged && !bound.accepted && report.residual_norm == 0 &&
+          bound.nominal == 1 && bound.error_upper >= 1, "lost physical residual");
+    b.fixed[0] = 2;
+    check(!solve(0.01), error);
+    check(bound.accepted && bound.error_upper <= 0.01 && b.field[1] == 3, "ramp not certified");
+}
+
+void nonlinear() {
+    Block b(5);
+    b.fixed[0] = b.fixed[1] = b.fixed[3] = 0;
+    b.fixed[4] = 10;
+    const size_t offsets[] = {0, 1, 2, 3, 4, 5};
+    const double coefficients[] = {1, 1, 1, 1, 1}, weights[] = {10, 10, 10, 10, 10};
+    const double targets[] = {0, 0, 0, 0, 0};
+    const int64_t groups[] = {0, 0, 0, 0, 0};
+    auto& p = b.input;
+    p.rows = p.nnz = 5;
+    p.indptr = p.indices = offsets;
+    p.data = coefficients;
+    p.row_weights = weights;
+    p.targets = targets;
+    p.groups = groups;
+    p.rtol = 1e-10;
+    char error[256]{};
+    double factors[5]{};
+    wf_relation_iteration_v1 history[100]{};
+    wf_relation_report_v1 report{};
+    auto solve = [&](size_t capacity) {
+        return wf_relations_solve_v1(&p, nullptr, 1, 1e-8, 100, WF_FIELD_JACOBI, b.field.data(),
+                                     5, factors, 5, history, capacity, &report, error);
+    };
+    check(solve(99), "short relation history accepted");
+    check(!solve(100), error);
+    // For the profiled center c and free node x, 4c-x=1 and 12x-10c=0.
+    check(report.converged && report.iterations > 1 && report.iterations <= 100 &&
+          history[report.iterations - 1].measured && factors[4] < 0.11 &&
+          std::abs(b.field[2] - 5.0 / 19) <= report.bound && report.bound <= 1e-8,
+          "profiled Huber result");
+}
+
+void schwarz() {
+    Block b(12);
+    b.fixed[0] = 2;
+    for (size_t i = 0; i < b.field.size(); ++i) b.target[3 * i] = 1;
+    wf_schwarz_options_v1 options{4, 1, 2, 128, 50, 1e-10, 1e-7,
+                                  WF_SCHWARZ_TRILINEAR, WF_FIELD_AMG, 1, 1};
+    wf_schwarz_report_v1 report{};
+    char error[256]{};
+    auto solve = [&](wf_schwarz_callback_v1 callback) {
+        return wf_schwarz_solve_v1(&b.input, &options, b.field.data(), b.field.size(),
+                                   &report, callback, nullptr, error);
+    };
+    check(solve([](void*, size_t, double) { return 1; }), "ignored cancellation");
+    check(!solve(nullptr), error);
+    check(report.reason == WF_SCHWARZ_CONVERGED && report.tiles == 3 &&
+          report.coarse_size && report.field_error_bound <= options.field_atol, "Schwarz solve");
+    for (size_t i = 0; i < b.field.size(); ++i)
+        check(std::abs(b.field[i] - (2 + i)) <= report.field_error_bound, "Schwarz bound");
+}
+
 void invalid_arguments() {
     Block b(1);
     b.fixed[0] = 0;
@@ -324,5 +424,9 @@ int main() {
     extreme_units();
     fixed_and_initial();
     gauges();
+    preconditioned();
+    certified();
+    nonlinear();
+    schwarz();
     invalid_arguments();
 }

@@ -879,6 +879,31 @@ def test_tile_kernel_adds_the_field_kernel_run_flag(tmp_path, monkeypatch, kerne
     assert run_args[run_args.index("--field-kernel") + 1] == kernel
 
 
+def test_native_cpu_tile_requests_amg(tmp_path, monkeypatch):
+    from winding_field import workflow
+
+    monkeypatch.setattr(workflow, "open_volume", lambda config: _FakeVolume())
+    coarse = write_coarse(tmp_path / "coarse")
+    scroll.plan(
+        _plan_args(
+            tmp_path,
+            coarse,
+            "--tile-nodes",
+            "128",
+            "--tile-kernel",
+            "native",
+            "--tile-preconditioner",
+            "amg",
+            "--device",
+            "cpu",
+        )
+    )
+    argv = json.loads((tmp_path / "plan/TILES.json").read_text())["run_args"]
+    assert argv[argv.index("--device") + 1] == "cpu"
+    assert argv[argv.index("--field-kernel") + 1] == "native"
+    assert argv[argv.index("--preconditioner") + 1] == "amg"
+
+
 def test_native_tile_rejects_amg(tmp_path, monkeypatch):
     from winding_field import workflow
 

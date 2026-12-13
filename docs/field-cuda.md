@@ -15,9 +15,17 @@ compute capability 8.9.
 ```sh
 cmake -S . -B build/cuda -DWF_CUDA=ON -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_ARCHITECTURES=89
-cmake --build build/cuda --target wf_cuda --parallel 2
+cmake --build build/cuda --target wf_solver wf_cuda --parallel 2
+export WF_SOLVER_LIBRARY="$PWD/build/cuda/libwf_solver.so"
 export WF_CUDA_LIBRARY="$PWD/build/cuda/libwf_cuda.so"
 ```
+
+The [scientific block engine](field-dispatch.md) requires both libraries.
+`wf_solver` schedules the sweep, prepares the constraints and coarse
+correction, checks energy and commits checkpoints on the host. The
+`wf_cuda` library runs local PCG. For a standalone CUDA call with plain
+arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
+stencils or determines a gauge from constraints.
 
 With the matching Python SDK, NumPy and SciPy installed, run the
 [hardware check](../tests/cuda_field.py) from the repository root.
@@ -73,10 +81,11 @@ provide disk-backed iteration state.
 
 ## Two-device block and restart check
 
-Core can distribute independent blocks of the same color across CUDA
-workers. Each worker runs one complete local solve on its assigned
-device. Core orders the commits and publishes the checkpoint after the
-sweep. Keep the primary `device` and binary identity fixed when changing
+The host engine distributes independent blocks of the same color across
+CUDA workers. Each worker runs one complete local solve on its assigned
+device. The scheduler orders the commits and the host writer publishes
+the checkpoint after the sweep. Keep the primary `device`, both binaries
+and the matching Core and SDK adapters fixed when changing
 `local_workers` and `local_devices` on resume.
 
 Use Python 3.12 with the matching Core and SDK wheels installed and

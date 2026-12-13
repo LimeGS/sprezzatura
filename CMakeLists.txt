@@ -60,13 +60,33 @@ endif()
 set_target_properties(wf_cpu PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(wf_solver SHARED
   engine/src/solvers/field.cpp
+  engine/src/solvers/blocks.cpp
+  engine/src/solvers/schwarz.cpp
+  engine/src/solvers/relations.cpp
+  engine/src/solvers/global.cpp
+  engine/src/solvers/field_preconditioners.cpp
+  engine/src/solvers/coarse.cpp
+  engine/src/solvers/energy.cpp
+  engine/src/solvers/exact.cpp
+  engine/src/solvers/plan.cpp
+  engine/src/solvers/restrict.cpp
+  engine/src/storage/checkpoint.cpp
   engine/src/solvers/binding.cpp
   engine/src/solvers/grid_binding.cpp
   engine/src/solvers/consensus_binding.cpp)
-target_link_libraries(wf_solver PRIVATE wf_cpu)
+target_link_libraries(wf_solver PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads)
 wf_flags(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)
-install(FILES engine/include/wf/solver.h engine/include/wf/grid.h engine/include/wf/consensus.h engine/include/wf/field.h
+install(FILES engine/include/wf/solver.h engine/include/wf/grid.h engine/include/wf/consensus.h engine/include/wf/field.h engine/include/wf/blocks.h
+        engine/include/wf/schwarz.h
+        engine/include/wf/relations.h
+        engine/include/wf/global.h
+        engine/include/wf/coarse.h
+        engine/include/wf/energy.h
+        engine/include/wf/exact.h
+        engine/include/wf/plan.h
+        engine/include/wf/restrict.h
+        engine/include/wf/checkpoint.h
         DESTINATION include/wf)
 install(TARGETS wf_cpu ARCHIVE DESTINATION lib)
 install(FILES engine/include/wf/prepared.hpp engine/include/wf/grid.hpp engine/include/wf/consensus.hpp
@@ -77,6 +97,17 @@ if(BUILD_TESTING)
   target_link_libraries(field_test PRIVATE wf_solver wf_cpu)
   wf_flags(field_test)
   add_test(NAME field-solver COMMAND field_test)
+  function(wf_solver_test name label)
+    add_executable(${name}_test tests/native/${name}.cpp)
+    target_link_libraries(${name}_test PRIVATE wf_solver wf_cpu)
+    wf_flags(${name}_test)
+    add_test(NAME ${label} COMMAND ${name}_test)
+  endfunction()
+  wf_solver_test(blocks block-engine)
+  wf_solver_test(checkpoint field-checkpoint)
+  wf_solver_test(restrict stencil-restrictions)
+  wf_solver_test(coarse field-coarse)
+  wf_solver_test(energy field-energy)
 endif()
 
 option(WF_CUDA "Build the optional CUDA field solver" OFF)

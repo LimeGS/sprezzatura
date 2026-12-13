@@ -1,6 +1,8 @@
 #include "wf/field.hpp"
 
 #include "arithmetic.hpp"
+#include "accuracy.hpp"
+#include "field_preconditioners.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -71,12 +73,30 @@ Vector residual(const FieldSystem& system, const Vector& x) {
     return r;
 }
 
-wf_field_report_v1 solve(const wf_field_input_v1& input, double* output) {
+wf_field_report_v1 solve(const wf_field_input_v1& input, double* output, int policy,
+                         wf_field_preconditioner_v1& metadata, double field_atol = 0,
+                         wf_field_accuracy_v1* accuracy = nullptr) {
     FieldSystem system(input);
+    const auto precondition = detail::field_preconditioner(input, system, policy, metadata);
+    if (!accuracy) return detail::run_pcg(input, system, precondition, output);
+    accuracy->factor = detail::field_factor(input);
+    const double tolerance = accuracy->factor ? field_atol / accuracy->factor
+                                               : std::numeric_limits<double>::infinity();
+    const auto report = detail::run_pcg(input, system, precondition, output, tolerance);
+    accuracy->threshold = std::min(input.rtol * report.residual_scale, tolerance);
+    accuracy->residual_upper = detail::residual_upper(input, output, &accuracy->nominal);
+    accuracy->error_upper = detail::error_upper(accuracy->factor, accuracy->residual_upper);
+    accuracy->accepted = report.converged && accuracy->error_upper <= field_atol;
+    return report;
+}
+}  // namespace
+
+wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& system,
+                                   const Cycle& precondition, double* output, double tolerance) {
     auto x = std::move(system.initial);
     const double rhs_norm = norm2(system.rhs);
     const double scale = rhs_norm ? rhs_norm : 1;
-    const double threshold = input.rtol * scale;
+    const double threshold = std::min(input.rtol * scale, tolerance);
     auto r = residual(system, x);
     double length = norm2(r);
     std::size_t iterations = 0;
@@ -84,7 +104,11 @@ wf_field_report_v1 solve(const wf_field_input_v1& input, double* output) {
     Product previous{};
     bool restart = true;
     while (iterations < input.maxiter && length > threshold) {
-        for (std::size_t i = 0; i < x.size(); ++i) z[i] = multiply(r[i], system.inverse[i]);
+        if (precondition) {
+            z = precondition(r);
+        } else {
+            for (std::size_t i = 0; i < x.size(); ++i) z[i] = multiply(r[i], system.inverse[i]);
+        }
         const auto rz = positive_dot(r, z);
         if (restart) {
             p = z;
@@ -115,22 +139,52 @@ wf_field_report_v1 solve(const wf_field_input_v1& input, double* output) {
         output[i] = system.fixed[i] ? system.fixed_values[i] : x[i];
     return {iterations, length, scale, length <= threshold};
 }
-}  // namespace
 }  // namespace wf
 
-extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
-                                 size_t capacity, wf_field_report_v1* report, char error[256]) {
+extern "C" int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
+                                                double* output, size_t capacity, wf_field_report_v1* report,
+                                                wf_field_preconditioner_v1* metadata, char error[256]) {
     if (error) error[0] = '\0';
     try {
-        wf::arithmetic::require(input && report && output && capacity >= input->nodes,
+        wf::arithmetic::require(input && report && output && metadata && capacity >= input->nodes,
                                 "invalid field solve buffers");
         wf::arithmetic::require(input->device == -1, "CPU field solve requires device -1");
-        *report = wf::solve(*input, output);
+        *metadata = {};
+        *report = wf::solve(*input, output, policy, *metadata);
         return 0;
     } catch (const std::exception& e) {
         if (error) std::snprintf(error, 256, "%s", e.what());
     } catch (...) {
         if (error) std::snprintf(error, 256, "unknown field solve failure");
+    }
+    return 1;
+}
+
+extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
+                                 size_t capacity, wf_field_report_v1* report, char error[256]) {
+    wf_field_preconditioner_v1 metadata{};
+    return wf_field_solve_preconditioned_v1(input, WF_FIELD_JACOBI, output, capacity,
+                                             report, &metadata, error);
+}
+
+extern "C" int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy, double field_atol,
+                                            double* output, size_t capacity, wf_field_report_v1* report,
+                                            wf_field_preconditioner_v1* metadata, wf_field_accuracy_v1* accuracy,
+                                            char error[256]) {
+    if (error) *error = 0;
+    try {
+        wf::arithmetic::require(input && report && output && metadata && accuracy && capacity >= input->nodes,
+                                "invalid certified field buffers");
+        wf::arithmetic::require(input->device == -1 && field_atol > 0 && std::isfinite(field_atol),
+                                "CPU certification requires positive finite field_atol");
+        *metadata = {};
+        *accuracy = {};
+        *report = wf::solve(*input, output, policy, *metadata, field_atol, accuracy);
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown field certification failure");
     }
     return 1;
 }

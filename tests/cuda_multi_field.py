@@ -15,7 +15,7 @@ from types import CodeType
 
 import numpy as np
 import sprezzatura.field as sdk
-from block_solver import SweepCommitted, solve_blocks
+from block_solver import SweepCommitted, native_solver_identity, solve_blocks
 from field_sources import NpyObservations
 from field_store import BlockStore, checkpoint_snapshot
 
@@ -168,12 +168,17 @@ def check(library: Path, root: Path) -> None:
     os.environ["WF_CUDA_LIBRARY"] = str(library)
     one = ("cuda:0",)
     both = ("cuda:0", "cuda:1")
-    identity = {
+    identity = native_solver_identity("cuda:0", both, probe=False)
+    expected = {
+        "engine": "native-blocks-v1",
+        "engine_sha256": digest(Path(os.environ["WF_SOLVER_LIBRARY"])),
         "backend": "native",
         "kernel": "native-cuda-v1",
         "library_sha256": digest(library),
         "adapter_sha256": digest(Path(sdk.__file__)),
     }
+    if any(identity[k] != value for k, value in expected.items()):
+        raise AssertionError("wrong native field implementation")
     for device in both:
         if sdk.library_digest(device) != identity["library_sha256"]:
             raise AssertionError(f"wrong CUDA field library on {device}")

@@ -27,7 +27,12 @@ def extend(root, target, initial, *, reserve_bytes, max_bytes=None, reopen=False
         raise ValueError("positive field sweep target required")
     root = Path(root)
     saved = checkpoint_snapshot(root).manifest
-    with BlockStore(
+    store_type = BlockStore
+    if saved["identity"].get("kernel") == "native":
+        from field_store import NativeBlockStore
+
+        store_type = NativeBlockStore
+    with store_type(
         root,
         saved["shape"],
         saved["chunk"],

@@ -161,8 +161,9 @@ weaken its aggregation (41 iterations on a 128³ tile with weak fibres). Fixed
 block identity, so a tile keeps it when resumed.
 
 **Kernel (`--tile-kernel`, default `eager`).** `native` passes `--field-kernel native`
-to each tile. Use Jacobi and set `WF_SOLVER_LIBRARY` for CPU or `WF_CUDA_LIBRARY`
-for CUDA. The workers need the same SDK and library as the original run.
+to each tile. Set `WF_SOLVER_LIBRARY` for the host. With `--device cpu`, choose
+Jacobi or AMG. CUDA requires Jacobi and `WF_CUDA_LIBRARY` in addition to the
+host library. The workers need the same SDK and libraries as the original run.
 An unavailable native backend stops the tile.
 
 `fused` adds `--field-kernel fused` to every

@@ -6,15 +6,37 @@ P01 is the first incomplete qualification gate. The full release remains open.
 ## Native field integration · 2026-12-13
 
 The [scientific CLI](../field-pipeline.md) accepts `--field-kernel native`.
-The [SDK](../field-sdk.md) sends each overlapping FP64 Jacobi problem to the
-[CPU](../field-cpu.md) or [CUDA](../field-cuda.md) library. The block identity
-binds both the library and the SDK adapter. The [Core scheduler](../field-dispatch.md)
-still owns coarse corrections, energy checks and durable publication.
-The standalone [prepared engine](../native.md) pages PCG state and sparse
-indices with `--spill-rows`. Keep its workspace separate from scientific runs.
+The [host library](../field-dispatch.md) runs the C++20 sweep plan, block
+and stencil restrictions, coarse assembly, energy decisions, decoded residual
+checks and durable checkpoint transactions. The [SDK](../field-sdk.md) exposes
+CPU FP64 Jacobi, AMG and spectral field solves, Schwarz and nonlinear relations.
+A positive `field_atol` requests an additional absolute error bound on supported
+CPU solves. [CUDA](../field-cuda.md) handles FP64 Jacobi local PCG. CUDA runs
+also require the matching host library. A native request fails if unsupported.
 
-The synthetic CT and restart checks exercise local numerical equivalence and
-checkpoint integrity. They do not qualify real CT. Run the installed CPU,
+Python still supplies observations, user callbacks, worker dispatch and v1
+JSON, NPY and NPZ serialization. The existing eager and fused paths remain
+available as references. For a prepared problem without Python, use the
+[standalone executable](../native.md) in its own workspace. The scientific
+format and the standalone format have different restart contracts.
+
+The CPU regressions cover interrupted publication inside a colour, reuse of
+observation and index buffers, failure to preserve an anchor, worker-count
+changes on restart and cancellation in the physical residual. Binary and
+adapter digests bind scientific restarts to the implementation.
+
+The Linux x86-64 development check passed all 14 installed SDK suites
+(96 cases), the Core reference and restart checks, `make test-ct` and
+`make test-resume`. The standalone spill test used a 131,072-node synthetic
+system, 32 blocks and 262,143 rows. A pause after sweep one and a change
+of worker count reproduced the continuous generation after six sweeps.
+Release and ASan/UBSan CTests passed with leak detection disabled under
+the debugger. The local CLI comparison stopped at three memory checks
+on both sides because the host exposes no cgroup limits. The strict CPU
+profile also requires the recorded Python build. CUDA compiled for SM
+75, 80, 86, 89 and 90, with no usable driver in this environment.
+
+These development results cover synthetic inputs. Run the installed CPU,
 CUDA and multi-GPU campaigns on this revision before promotion. CUDA device
 memory outside the PyTorch allocator is unmeasured. Restore the matching
 wheels, libraries and a stopped workspace copy together for rollback.

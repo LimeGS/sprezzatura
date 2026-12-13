@@ -122,10 +122,15 @@ class Qualification(unittest.TestCase):
             self.assertIn("wf_solver", jobs["ct-build"].argv)
             self.assertIn("field_test", jobs["ct-build"].argv)
             self.assertEqual(jobs["field-native"].requires, ("ct-build",))
-            for name in ("field-reference", "field-pipeline"):
+            self.assertIn("--no-tests=error", jobs["field-native"].argv)
+            for target, test in q.FIELD_NATIVE.items():
+                self.assertIn(target, jobs["ct-build"].argv)
+                self.assertRegex(test, jobs["field-native"].argv[-1])
+            for name, script in q.FIELD_SUITES.items():
                 self.assertEqual(
                     jobs[name].requires, ("field-native", "installed-identity")
                 )
+                self.assertEqual(jobs[name].argv[1:], ("-I", script))
             self.assertIn("ct-build", jobs["profiles"].requires)
             self.assertEqual(
                 "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
@@ -141,20 +146,87 @@ class Qualification(unittest.TestCase):
             ).argv,
         )
 
+    def test_field_suites_cover_sdk_scripts_only(self):
+        # Separate campaigns, a helper imported by native_prepared, and a
+        # root unittest. These can't be run as standalone field suites.
+        separate = {
+            "tests/native_ct.py",
+            "tests/native_grid.py",
+            "tests/native_prepared.py",
+            "tests/native_observation.py",
+            "tests/native_certificate_test.py",
+        }
+        scripts = {
+            path.relative_to(q.ROOT).as_posix()
+            for path in (q.ROOT / "tests").glob("native_*.py")
+        }
+        suites = set(q.FIELD_SUITES.values())
+        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/native_field.py")
+        self.assertEqual(
+            q.FIELD_SUITES["field-pipeline"], "tests/native_field_pipeline.py"
+        )
+        self.assertFalse(scripts - separate - suites)
+        self.assertFalse(suites & separate)
+
+    def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
+        for failure in (None, "tests/native_field.py"):
+            results = [
+                SimpleNamespace(returncode=int(script == failure))
+                for script in q.FIELD_SUITES.values()
+            ]
+            with (
+                patch.object(sys, "argv", ["tools/qualification.py", "field-sdk"]),
+                patch.object(q.subprocess, "run", side_effect=results) as run,
+                patch("builtins.print"),
+            ):
+                self.assertEqual(q.main(), int(failure is not None))
+            self.assertEqual(
+                [call.args[0] for call in run.call_args_list],
+                [[sys.executable, "-I", script] for script in q.FIELD_SUITES.values()],
+            )
+
     def test_field_gpu_uses_the_candidate_library_and_installed_sdk(self):
         for action in ("test-cuda", "test-multigpu", "qualify"):
             jobs = {job.name: job for job in q.plan(action, self.out)}
             self.assertIn("-DWF_CUDA=ON", jobs["cuda-field-configure"].argv)
             self.assertIn("wf_cuda", jobs["cuda-field-build"].argv)
+            self.assertIn("wf_solver", jobs["cuda-field-build"].argv)
             self.assertEqual(
                 jobs["cuda-field"].requires, ("cuda-field-build", "installed-identity")
             )
             library = str(self.out / "field-cuda/libwf_cuda.so")
+            self.assertEqual(jobs["cuda-field"].argv[1], "-I")
             self.assertIn(library, jobs["cuda-field"].argv)
             self.assertEqual("cuda-field-multi" in jobs, action != "test-cuda")
             if action != "test-cuda":
+                self.assertEqual(jobs["cuda-field-multi"].argv[1], "-I")
                 self.assertIn(library, jobs["cuda-field-multi"].argv)
                 self.assertEqual(jobs["cuda-field-multi"].requires, ("cuda-field",))
+
+    def test_field_suites_pin_the_matching_host_library(self):
+        cpu = (
+            "ct/libwf_solver.dylib"
+            if sys.platform == "darwin"
+            else "ct/libwf_solver.so"
+        )
+        gpu = "field-cuda/libwf_solver.so"
+        jobs = {job.name: job for job in q.plan("qualify", self.root)}
+        with (
+            patch.dict(os.environ, WF_SOLVER_LIBRARY="/stale.so"),
+            patch.object(
+                q.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            ) as run,
+        ):
+            for name in (*q.FIELD_SUITES, "cuda-field", "cuda-field-multi"):
+                job = jobs[name]
+                prior = {dep: {"status": "PASS"} for dep in job.requires}
+                self.assertEqual(
+                    q.execute(job, self.root, prior, "head")["status"], "PASS"
+                )
+                expected = self.root / (cpu if name in q.FIELD_SUITES else gpu)
+                self.assertEqual(
+                    run.call_args.kwargs["env"]["WF_SOLVER_LIBRARY"], str(expected)
+                )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (

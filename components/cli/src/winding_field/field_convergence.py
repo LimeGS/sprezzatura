@@ -214,7 +214,10 @@ class Controller:
                         geometry["spacing_xyz"],
                         read,
                         load,
-                        constraints=provider,
+                        constraints=options["constraints"]
+                        if options.get("kernel") == "native"
+                        else provider,
+                        native=options.get("kernel") == "native",
                         rtol=self.policy["global_rtol"],
                         stop=stop,
                         gauge_offset=offset,
@@ -924,7 +927,7 @@ def main(argv=None):
     group.add_argument(
         "--field-kernel",
         choices=("eager", "fused", "native"),
-        help="block solver for the new field (native requires the FP64 Jacobi library)",
+        help="block solver for the new field (native FP64 uses CPU Jacobi or AMG, CUDA Jacobi)",
     )
     group.add_argument(
         "--field-advice",

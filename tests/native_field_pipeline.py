@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from constraint_templates import StencilConstraints
 from winding_field.demo import synthetic
-from winding_field.field_workflow import run_field
+from winding_field.field_workflow import run_field, verify_field
 from winding_field.surface_sources import FieldSource
 
 LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
@@ -143,6 +143,8 @@ class FieldPipeline(unittest.TestCase):
         self.assertEqual(identity["dtype"], "float64")
         native = identity["native_solver"]
         self.assertEqual(native["backend"], "native")
+        self.assertEqual(native["engine_sha256"], digest(LIBRARY))
+        self.assertEqual(native["engine"], "native-blocks-v1")
         self.assertEqual(native["kernel"], KERNEL)
         self.assertEqual(native["library_sha256"], digest(LIBRARY))
         adapter = import_module("sprezzatura.field")
@@ -157,6 +159,44 @@ class FieldPipeline(unittest.TestCase):
         self.assertEqual(solver["scope"], "pre_encoding_local_solve")
         self.assertTrue(solver["converged"])
         return manifest
+
+    def test_verification_rebuilds_the_gauge_from_the_prepared_problem(self):
+        recipe, truth, _ = fixture(self.root)
+        config = read(recipe)
+        config["execution"].update(chunk=6, sweeps=1)
+        for boundary in (
+            "caller-fixed",
+            "natural-zero-gauge",
+            "natural-constraint-offset",
+        ):
+            with self.subTest(boundary=boundary):
+                if boundary != "caller-fixed":
+                    config.pop("fixed", None)
+                if boundary == "natural-constraint-offset":
+                    rows = self.root / "absolute.npz"
+                    StencilConstraints(
+                        [[0]], [[1]], truth.shape, weights=[2], targets=[truth.flat[0]]
+                    ).save(rows)
+                    config["constraints"] = {"path": rows.name, "sha256": digest(rows)}
+                recipe.write_text(json.dumps(config))
+                run = self.root / boundary
+                run_field(recipe, run)
+                result = verify_field(recipe, run)
+                pins = (
+                    18
+                    if boundary == "caller-fixed"
+                    else int(boundary == "natural-zero-gauge")
+                )
+                self.assertEqual(result["free_nodes"], truth.size - pins)
+                checkpoint = run / "CHECKPOINT.json"
+                saved = read(checkpoint)
+                self.assertEqual(saved["identity"]["boundary"], boundary)
+                saved["identity"]["boundary"] = (
+                    "natural-constraint-offset" if pins else "natural-zero-gauge"
+                )
+                checkpoint.write_text(json.dumps(saved))
+                with self.assertRaisesRegex(ValueError, "verification boundary"):
+                    verify_field(recipe, run)
 
     def test_synthetic_ct_through_atlas(self) -> None:
         run = self.root / "atlas"
@@ -330,12 +370,27 @@ class FieldPipeline(unittest.TestCase):
         self.assertEqual(verified["checkpoint_sha256"], before)
         self.assertEqual(digest(run / "CHECKPOINT.json"), before)
 
+    def test_prepared_amg_cpu(self) -> None:
+        recipe, truth, mask = fixture(self.root)
+        config = read(recipe)
+        config["solver"]["preconditioner"] = "amg"
+        recipe.write_text(json.dumps(config))
+        run = self.root / "amg"
+        result = self.cli("prepared", "build", "--config", recipe, "--output", run)
+        checkpoint = self.check_solver(run, result, 2 * SWEEPS)
+        self.assertEqual(checkpoint["identity"]["preconditioner"], "amg")
+        values, support = decoded(run)
+        np.testing.assert_allclose(values, truth, rtol=0, atol=1e-6)
+        np.testing.assert_array_equal(support, mask)
+        verified = self.cli("prepared", "verify", "--output", run)
+        self.assertTrue(verified["global_converged"])
+
     def test_explicit_native_never_falls_back(self) -> None:
         recipe, _, _ = fixture(self.root)
         for name, library, flags in (
             ("missing", self.root / "absent.so", []),
             ("float32", LIBRARY, ["--dtype", "float32"]),
-            ("amg", LIBRARY, ["--preconditioner", "amg"]),
+            ("cuda-amg", LIBRARY, ["--preconditioner", "amg", "--device", "cuda:0"]),
             ("cache", LIBRARY, ["--prepared-cache-bytes", "65536"]),
         ):
             with self.subTest(name=name):

@@ -710,7 +710,6 @@ def test_solver_kernel_reaches_options_only_when_nondefault(tmp_path, kernel):
     "key, name, value",
     [
         ("solver", "dtype", "float32"),
-        ("solver", "preconditioner", "amg"),
         ("execution", "prepared_cache_bytes", 1024),
     ],
 )
@@ -720,6 +719,17 @@ def test_native_prepared_rejects_incompatible_settings(tmp_path, key, name, valu
     config[key][name] = value
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match="native field"):
+        field_workflow.load_run_config(path)
+
+
+def test_native_prepared_amg_requires_cpu(tmp_path):
+    path, config = prepared(tmp_path)
+    config["solver"].update(kernel="native", device="cpu", preconditioner="amg")
+    path.write_text(json.dumps(config))
+    assert field_workflow.load_run_config(path)["solver"]["preconditioner"] == "amg"
+    config["solver"]["device"] = "cuda:0"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="native CUDA field"):
         field_workflow.load_run_config(path)
 
 

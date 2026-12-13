@@ -24,6 +24,32 @@ CORE = ROOT / "components/core"
 CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
 COLAB_CUDA = "tests/test_colab_spiral.py::test_colab_native_export_and_resume"
+FIELD_NATIVE = {
+    "field_test": "field-solver",
+    "blocks_test": "block-engine",
+    "checkpoint_test": "field-checkpoint",
+    "restrict_test": "stencil-restrictions",
+    "coarse_test": "field-coarse",
+    "energy_test": "field-energy",
+}
+# Shared by installed-science CI and local campaigns. Missing suites must fail
+# the candidate, so keep the expected files explicit even in partial checkouts.
+FIELD_SUITES = {
+    "field-reference": "tests/native_field.py",
+    "field-preconditioners": "tests/native_preconditioners.py",
+    "field-schwarz": "tests/native_schwarz.py",
+    "field-plan": "tests/native_plan.py",
+    "field-restrict": "tests/native_restrict.py",
+    "field-relations": "tests/native_relations.py",
+    "field-buffers": "tests/native_buffers.py",
+    "field-coarse": "tests/native_coarse.py",
+    "field-energy": "tests/native_energy.py",
+    "field-exact": "tests/native_exact.py",
+    "field-global": "tests/native_global.py",
+    "field-checkpoint": "tests/native_checkpoint.py",
+    "field-blocks": "tests/native_blocks.py",
+    "field-pipeline": "tests/native_field_pipeline.py",
+}
 ACTIONS = (
     "test-cpu",
     "test-ct",
@@ -169,7 +195,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
-            *(["grid_test", "field_test", "wf_solver"] if cpu else []),
+            *(["grid_test", *FIELD_NATIVE, "wf_solver"] if cpu else []),
             requires=("ct-configure",),
         )
         add(
@@ -229,13 +255,10 @@ def plan(action: str, out: Path) -> list[Check]:
             "--output-on-failure",
             "--no-tests=error",
             "-R",
-            "^field-solver$",
+            f"^({'|'.join(FIELD_NATIVE.values())})$",
             requires=("ct-build",),
         )
-        for job, script in (
-            ("field-reference", "tests/native_field.py"),
-            ("field-pipeline", "tests/native_field_pipeline.py"),
-        ):
+        for job, script in FIELD_SUITES.items():
             add(
                 job,
                 science,
@@ -418,6 +441,7 @@ def plan(action: str, out: Path) -> list[Check]:
             cuda_dir,
             "--target",
             "wf_cuda",
+            "wf_solver",
             requires=("cuda-field-configure",),
             backend="cuda",
         )
@@ -1042,9 +1066,11 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
-    if check.name in ("profiles", "field-reference", "field-pipeline"):
+    if check.name == "profiles" or check.name in FIELD_SUITES:
         lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
         env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
+    elif check.name in ("cuda-field", "cuda-field-multi"):
+        env["WF_SOLVER_LIBRARY"] = str(out / "field-cuda/libwf_solver.so")
     if check.name == "cli-cpu":
         env.pop("WINDING_REQUIRE_CUDA", None)
         if Path("/opt/vc3d/AppRun").is_file():
@@ -1187,6 +1213,17 @@ def campaign(action, out, dry=False):
 
 
 def main():
+    if sys.argv[1:] == ["field-sdk"]:
+        # Preserve the results of independent suites after a failure in CI.
+        failed = False
+        for script in FIELD_SUITES.values():
+            print(script, flush=True)
+            child = subprocess.run(
+                [sys.executable, "-I", script], cwd=ROOT, check=False
+            )
+            if child.returncode:
+                failed = True
+        return int(failed)
     if sys.argv[1:2] == ["installed-proof"]:
         installed_proof(*sys.argv[2:])
         return 0

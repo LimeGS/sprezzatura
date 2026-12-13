@@ -9,7 +9,7 @@ import re
 import time
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from . import EngineError, _sha
 from ._native import number
@@ -26,19 +26,24 @@ if TYPE_CHECKING:
 
 
 class FieldInfo(TypedDict):
-    """JSON-compatible receipt for a native Jacobi PCG solve."""
+    """JSON-compatible receipt for a native PCG solve."""
 
     converged: bool
-    convergence_criterion: Literal["residual"]
+    convergence_criterion: Literal["residual", "residual_and_field_error_bound"]
+    field_atol: NotRequired[float]
+    field_error_bound: NotRequired[float | None]
+    field_residual_upper: NotRequired[float | None]
+    field_residual_norm: NotRequired[float | None]
+    max_anchor_error: NotRequired[float]
     iterations: int
     relative_residual: float | None
     residual_norm: float
     residual_scale: float
     gauge: dict[str, str | int | float]
-    reason: Literal["converged", "maxiter"]
+    reason: Literal["converged", "maxiter", "field_accuracy"]
     dtype: Literal["float64"]
-    preconditioner: Literal["jacobi"]
-    preconditioner_metadata: dict[str, Literal["jacobi"]]
+    preconditioner: Literal["jacobi", "spectral", "amg"]
+    preconditioner_metadata: dict[str, str | float | bool]
     backend: Literal["native"]
     device: str
     kernel: Literal["native-cpu-v1", "native-cuda-v1"]
@@ -91,27 +96,146 @@ class _Report(ct.Structure):
     ]
 
 
-def _run(lib: ct.CDLL, request: _Input, output: Any) -> _Report:
+class _Preconditioner(ct.Structure):
+    _fields_ = [
+        ("spectral_kind", ct.c_int),
+        ("projected_groups", ct.c_int),
+        ("alpha", ct.c_double),
+    ]
+
+
+class _Accuracy(ct.Structure):
+    _fields_ = [
+        ("factor", ct.c_double),
+        ("residual_upper", ct.c_double),
+        ("error_upper", ct.c_double),
+        ("threshold", ct.c_double),
+        ("nominal", ct.c_double),
+        ("accepted", ct.c_int),
+    ]
+
+
+def _run(
+    lib: ct.CDLL,
+    request: _Input,
+    output: Any,
+    policy: Literal["jacobi", "spectral", "amg"] = "jacobi",
+    field_atol: float | None = None,
+    accuracy: _Accuracy | None = None,
+) -> tuple[_Report, dict[str, str | float | bool]]:
     report = _Report()
     error = ct.create_string_buffer(256)
-    if lib.wf_field_solve_v1(
-        ct.byref(request), output, request.nodes, ct.byref(report), error
-    ):
+    details = _Preconditioner()
+    if field_atol is not None:
+        if accuracy is None:
+            raise EngineError("missing field certification buffer")
+        try:
+            run = lib.wf_field_solve_certified_v1
+        except AttributeError as exc:
+            raise EngineError(
+                "host library lacks field accuracy certification"
+            ) from exc
+        run.argtypes = [
+            ct.POINTER(_Input),
+            ct.c_int,
+            ct.c_double,
+            _Doubles,
+            _Size,
+            ct.POINTER(_Report),
+            ct.POINTER(_Preconditioner),
+            ct.POINTER(_Accuracy),
+            ct.POINTER(ct.c_char),
+        ]
+        run.restype = ct.c_int
+        failed = run(
+            ct.byref(request),
+            {"jacobi": 0, "amg": 1, "spectral": 2}[policy],
+            field_atol,
+            output,
+            request.nodes,
+            ct.byref(report),
+            ct.byref(details),
+            ct.byref(accuracy),
+            error,
+        )
+    elif policy == "jacobi":
+        failed = lib.wf_field_solve_v1(
+            ct.byref(request), output, request.nodes, ct.byref(report), error
+        )
+    else:
+        try:
+            run = lib.wf_field_solve_preconditioned_v1
+        except AttributeError as exc:
+            raise EngineError("host library lacks CPU field preconditioners") from exc
+        run.argtypes = [
+            ct.POINTER(_Input),
+            ct.c_int,
+            _Doubles,
+            _Size,
+            ct.POINTER(_Report),
+            ct.POINTER(_Preconditioner),
+            ct.POINTER(ct.c_char),
+        ]
+        run.restype = ct.c_int
+        failed = run(
+            ct.byref(request),
+            1 if policy == "amg" else 2,
+            output,
+            request.nodes,
+            ct.byref(report),
+            ct.byref(details),
+            error,
+        )
+    if failed:
         raise EngineError(
             error.value.decode("utf-8", errors="replace") or "native field solve failed"
         )
     norm, scale = report.residual_norm, report.residual_scale
+    threshold = request.rtol * scale
+    if field_atol is not None and accuracy is not None:
+        if accuracy.factor:
+            threshold = min(threshold, field_atol / accuracy.factor)
+        if (
+            not all(
+                x >= 0
+                for x in (
+                    accuracy.factor,
+                    accuracy.error_upper,
+                    accuracy.residual_upper,
+                    accuracy.nominal,
+                )
+            )
+            or accuracy.threshold != threshold
+            or accuracy.accepted
+            != int(bool(report.converged) and accuracy.error_upper <= field_atol)
+        ):
+            raise EngineError("incompatible native field accuracy response")
     if (
         not math.isfinite(norm)
         or norm < 0
         or not math.isfinite(scale)
         or scale <= 0
         or report.iterations > request.maxiter
-        or report.converged != int(norm <= request.rtol * scale)
+        or report.converged != int(norm <= threshold)
         or (not report.converged and report.iterations != request.maxiter)
     ):
         raise EngineError("incompatible native field response")
-    return report
+    metadata: dict[str, str | float | bool] = {"kind": policy}
+    if policy == "spectral":
+        kind = {1: "point", 2: "faces", 3: "all_fixed"}.get(details.spectral_kind)
+        if not kind or not math.isfinite(details.alpha) or details.alpha <= 0:
+            raise EngineError("invalid native spectral response")
+        metadata.update(kind=kind, alpha=details.alpha)
+    elif policy == "amg":
+        if details.spectral_kind or details.projected_groups not in (0, 1):
+            raise EngineError("invalid native AMG response")
+        metadata.update(
+            dtype="float64",
+            setup="native",
+            smoother="chebyshev",
+            projected_groups=bool(details.projected_groups),
+        )
+    return report, metadata
 
 
 @cache
@@ -130,7 +254,7 @@ def _probe(lib: ct.CDLL, ordinal: int) -> None:
         device=ordinal,
     )
     output = (ct.c_double * 2)()
-    if not _run(lib, request, output).converged or output[:] != [7, 8]:
+    if not _run(lib, request, output)[0].converged or output[:] != [7, 8]:
         raise EngineError("native field device probe failed")
 
 
@@ -296,7 +420,12 @@ def _bind_rows(
             raise ValueError(
                 "expected matching QuadraticConstraints or StencilConstraints"
             )
-        constraints = constraints.restrict((0, 0, 0), shape, _no_exterior)
+        if hasattr(constraints, "_prepare") and hasattr(constraints, "_coeff"):
+            from .restrict import restrict
+
+            constraints = restrict(constraints, (0, 0, 0), shape, _no_exterior)
+        else:
+            constraints = constraints.restrict((0, 0, 0), shape, _no_exterior)
         if constraints is None:
             return False, ()
     if not all(hasattr(constraints, key) for key in ("weights", "targets", "groups")):
@@ -349,10 +478,13 @@ def _bind_rows(
     request.row_weights = weights.ctypes.data_as(_Doubles)
     request.targets = targets.ctypes.data_as(_Doubles)
     request.groups = groups.ctypes.data_as(_Groups)
-    # Use Core's exact witness check only if there is no stronger anchor.
-    if need_gauge and not callable(getattr(constraints, "constant_gauge", None)):
-        raise ValueError("unanchored constraint provider needs constant_gauge")
-    anchored = need_gauge and bool(constraints.constant_gauge(np.float64))
+    anchored = False
+    if need_gauge:
+        if not callable(getattr(constraints, "constant_gauge", None)):
+            raise ValueError("unanchored constraint provider needs constant_gauge")
+        from .restrict import constant_gauge
+
+        anchored = constant_gauge(constraints)
     return anchored, (offsets, columns, data, weights, targets, groups)
 
 
@@ -374,29 +506,34 @@ def solve_field(
     dtype: Literal["float64"] = "float64",
     prepared: None = None,
     return_tensor: Literal[False] = False,
-    preconditioner: Literal["jacobi"] = "jacobi",
+    preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
     kernel: None = None,
-    field_atol: None = None,
+    field_atol: float | None = None,
 ) -> tuple[NDArray[np.float64], FieldInfo]:
     """Solve a nonperiodic ZYX grid and report the true free residual.
 
-    This native interface supports FP64 Jacobi PCG and returns a host array.
+    FP64 Jacobi runs on CPU and CUDA. AMG and spectral require a CPU.
+    Spectral requires a point gauge, all six faces prescribed or all fixed.
+    On CPU field_atol also requires an absolute error certificate.
     Read info["converged"] before using the result. Budget exhaustion returns
     the current iterate. Invalid requests and backend failures raise.
     """
     start = time.perf_counter()
-    if dtype != "float64" or preconditioner != "jacobi":
-        raise ValueError("native field solves require float64 and jacobi")
-    if (
-        prepared is not None
-        or return_tensor is not False
-        or kernel is not None
-        or field_atol is not None
-    ):
+    if dtype != "float64" or preconditioner not in ("jacobi", "amg", "spectral"):
+        raise ValueError("native fields require float64 and jacobi, amg or spectral")
+    if prepared is not None or return_tensor is not False or kernel is not None:
         raise ValueError(
-            "native solves do not support prepared, return_tensor, kernel or field_atol"
+            "native solves do not support prepared, return_tensor or kernel"
         )
     ordinal = _ordinal(device)
+    if field_atol is not None:
+        if ordinal >= 0:
+            raise ValueError("native field_atol requires a CPU solve")
+        field_atol = float(_real(field_atol, "field_atol", ()))
+        if field_atol <= 0:
+            raise ValueError("field_atol must be positive")
+    if ordinal >= 0 and preconditioner != "jacobi":
+        raise ValueError("native CUDA field solves require float64 and jacobi")
     try:
         import numpy as np
     except ImportError as exc:
@@ -482,7 +619,15 @@ def solve_field(
     lib, digest = _library(ordinal, probe=True)
     assert lib is not None
     field = np.full(shape, np.nan)
-    report = _run(lib, request, field.ctypes.data_as(_Doubles))
+    accuracy = _Accuracy() if field_atol is not None else None
+    report, metadata = _run(
+        lib,
+        request,
+        field.ctypes.data_as(_Doubles),
+        preconditioner,
+        field_atol,
+        accuracy,
+    )
     del row_buffers
     if not np.isfinite(field).all() or not np.all(
         np.isnan(anchors) | (field == anchors)
@@ -499,12 +644,28 @@ def solve_field(
         "gauge": gauge,
         "reason": "converged" if report.converged else "maxiter",
         "dtype": "float64",
-        "preconditioner": "jacobi",
-        "preconditioner_metadata": {"kind": "jacobi"},
+        "preconditioner": preconditioner,
+        "preconditioner_metadata": metadata,
         "backend": "native",
         "device": "cpu" if ordinal < 0 else f"cuda:{ordinal}",
         "kernel": "native-cpu-v1" if ordinal < 0 else "native-cuda-v1",
         "library_sha256": digest,
         "elapsed_s": time.perf_counter() - start,
     }
+    if field_atol is not None and accuracy is not None:
+        info["field_atol"] = field_atol
+        info["convergence_criterion"] = "residual_and_field_error_bound"
+        info["field_error_bound"] = (
+            accuracy.error_upper if math.isfinite(accuracy.error_upper) else None
+        )
+        info["field_residual_upper"] = (
+            accuracy.residual_upper if math.isfinite(accuracy.residual_upper) else None
+        )
+        info["field_residual_norm"] = (
+            accuracy.nominal if math.isfinite(accuracy.nominal) else None
+        )
+        info["max_anchor_error"] = 0.0
+        if report.converged and not accuracy.accepted:
+            info["converged"] = False
+            info["reason"] = "field_accuracy"
     return field, info

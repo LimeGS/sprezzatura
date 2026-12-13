@@ -18,7 +18,7 @@
     },
     "next": "Review strict and portable receipts and CI for the new PR 16 revision. Recheck concurrent first sign-in on the deployed API. Check the paired cu128 locks or the CUDA 12.9 extra on the GPU host. Verify the CUDA image contract, OIDC deployment, worker, two physical GPUs and real volume. Keep all qualification claims bound to their tested commit.",
     "rollback": "Use a fresh checkout with the previous matching SDK, native binary, wheels, images and a stopped data copy. Preserve existing generation hashes.",
-    "cli_tree": "0b11406083945cdd1051e547ac0360c37e05b626",
+    "cli_tree": "c9e2c0588fb8897bbea70465be0a195fad79b2b4",
     "second_review": {
       "pr": 16,
       "head": "555eb4d1db832da61b72cf18cc2f6943c87f0383",
@@ -30,16 +30,40 @@
       "lean": "PASS",
       "scope": "Nine reference hashes matched. Five Web UI tests failed on unbound workspaces. Separate from the portable candidate."
     },
-    "core_tree": "4557f20d19af60128e13afdf4420f67de85ffacd"
+    "core_tree": "7f722752721f0b45507db0c0ad4171a17c47d3bf"
   },
   "native_field": {
-    "base": "bf09e5acb3f4eee584164360faa0417ecdcefe29",
-    "scope": "C++20 FP64 Jacobi PCG for local field solves, with explicit CPU and CUDA libraries. The scientific scheduler, coarse correction and durable publication remain in Core. Standalone spill sessions page PCG state and sparse indices.",
+    "base": "de714f17c7a66bde09f2778aadaa114c7a5e4f16",
+    "scope": "C++20 host sweep plan, stencil and exterior restriction, Galerkin corrections, guarded commits, durable checkpoint transactions and decoded residual checks. FP64 CPU PCG, Schwarz, Huber and hinge solves, AMG, spectral and optional field accuracy bounds. CUDA Jacobi local PCG requires the same host engine. Python supplies data, callbacks, worker dispatch and v1 serialization. Standalone prepared CPU sessions require no interpreter.",
     "abi": "wf_field_solve_v1",
-    "checks": ["field-native", "field-reference", "field-pipeline", "cuda-field", "cuda-field-multi"],
+    "checks": [
+      "field-native",
+      "field-reference",
+      "field-preconditioners",
+      "field-schwarz",
+      "field-plan",
+      "field-restrict",
+      "field-relations",
+      "field-buffers",
+      "field-coarse",
+      "field-energy",
+      "field-exact",
+      "field-global",
+      "field-checkpoint",
+      "field-blocks",
+      "field-pipeline",
+      "cuda-field",
+      "cuda-field-multi"
+    ],
     "qualified": false,
-    "next": "Collect installed comparisons, device results, interrupted restarts and real CT receipts on the exact integrated revision.",
-    "rollback": "Restore the corresponding SDK, Core, CLI, native libraries and a stopped workspace together."
+    "next": "Collect installed comparisons on this tree, physical CUDA and multi-GPU results, interruption evidence and real CT receipts. Keep the reference defaults until qualification.",
+    "rollback": "Restore the corresponding SDK, Core, CLI, native libraries and a stopped workspace together.",
+    "host_apis": [
+      "wf_field_solve_preconditioned_v1",
+      "wf_field_solve_certified_v1",
+      "wf_schwarz_solve_v1",
+      "wf_relations_solve_v1"
+    ]
   },
   "surface_work": {
     "base": "38273ea7f7946fa5705c14d41dff0fbc2c752813",

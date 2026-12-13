@@ -245,7 +245,7 @@ def _call(
         raise ValueError("AMG requires resident PCG without a partition")
     if amg:
         options.append("--amg")
-    command = [binary, *options, action, problem, *args]
+    command: list[str | Path] = [binary, *options, action, problem, *args]
     if reader is None:
         proc = subprocess.run(
             command, check=False, text=True, capture_output=True, pass_fds=pass_fds
@@ -414,7 +414,9 @@ class Session:
             if not isinstance(data.get("field"), list):
                 raise TypeError("expected flat field")
             data["field"] = tuple(data["field"])
-            report = SchwarzReport if self._block_size else VerificationReport
+            report: type[VerificationReport] = (
+                SchwarzReport if self._block_size else VerificationReport
+            )
             if action == "snapshot":
                 report = SchwarzSnapshot if self._block_size else Snapshot
             if self._amg:

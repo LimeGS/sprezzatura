@@ -182,6 +182,7 @@ def solve_schwarz(
     restricted: bool = False,
     reuse_local: bool = True,
     callback: Callable[[dict[str, Any]], None] | None = None,
+    kernel: Literal["eager", "native"] = "eager",
 ) -> tuple[NDArray[np.float64], dict[str, Any]]:
     """Solve the ``solve_field`` system by two-level Schwarz-preconditioned flexible CG.
 
@@ -198,7 +199,42 @@ def solve_schwarz(
     ``reuse_local`` (default) keeps one :class:`field_solver.PreparedField` per tile, so each
     tile's operator and AMG hierarchy are built once; retained memory grows with the tile
     count. ``restricted=True`` writes only owned cores (RAS) instead of whole crops.
+    The default ``kernel="eager"`` retains the reference implementation.
+    ``kernel="native"`` selects the resident C++20 solver on CPU, including
+    local preconditioning, the coarse solve and the optional field gate.
     """
+    if kernel == "native":
+        try:
+            from sprezzatura.schwarz import solve_schwarz as native_schwarz
+        except ImportError as exc:
+            raise RuntimeError("kernel='native' requires the Sprezzatura SDK with Schwarz support") from exc
+
+        return native_schwarz(
+            target_xyz,
+            weights,
+            spacing_xyz,
+            pairs,
+            lam,
+            fixed,
+            chunk=chunk,
+            halo=halo,
+            coarse_factor=coarse_factor,
+            coarse_kind=coarse_kind,
+            rtol=rtol,
+            maxiter=maxiter,
+            field_atol=field_atol,
+            local_rtol=local_rtol,
+            local_maxiter=local_maxiter,
+            local_preconditioner=local_preconditioner,
+            device=device,
+            initial=initial,
+            direct_coarse_limit=direct_coarse_limit,
+            restricted=restricted,
+            reuse_local=reuse_local,
+            callback=callback,
+        )
+    if kernel != "eager":
+        raise ValueError("kernel must be eager or native")
     started = time.perf_counter()
     if type(chunk) is not int or chunk < 1 or type(halo) is not int or halo < 0:
         raise ValueError("chunk must be a positive integer and halo a nonnegative integer")

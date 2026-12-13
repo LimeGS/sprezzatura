@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import io
 import itertools
 import json
 import math
@@ -43,7 +44,7 @@ from field_constraints import QuadraticConstraints
 from field_prefetch import ObservationPrefetch
 from field_runtime import ResourceUnavailable, check_resources
 from field_solver import PreparedField, _FieldOperator, solve_field
-from field_store import BlockStore, CheckpointSnapshot, _sync_directory, atomic_json
+from field_store import BlockStore, CheckpointSnapshot, NativeBlockStore, _sync_directory, atomic_json, json_bytes
 
 _EXACT_VERIFY_NODES = 4096
 _EXACT_VERIFY_SLOTS = 8192
@@ -132,7 +133,8 @@ def _vector(value, name, positive=False):
     result = declared_float64(value, name)
     if result.shape != (3,) or not np.isfinite(result).all() or (positive and (result <= 0).any()):
         raise ValueError("invalid " + name)
-    return result
+    # Keep the durable identity and the numerical grid identical across callbacks.
+    return result.copy()
 
 
 def _numpy(value):
@@ -210,14 +212,18 @@ def _record_sources(seen, receipts):
         seen[name] = digest
 
 
-def _block_order(order, shape, chunk, partial=False):
+def _order_array(order):
     raw = np.asarray(order, dtype=object)
     if raw.ndim != 2 or raw.shape[1] != 3:
         raise ValueError("order must be Nx3 integer chunk keys")
     try:
-        ordered = np.array([_integer(n) for n in raw.flat], np.int64).reshape(raw.shape)
+        return np.array([_integer(n) for n in raw.flat], np.int64).reshape(raw.shape)
     except OverflowError as error:
         raise ValueError("order keys exceed integer indexing capacity") from error
+
+
+def _block_order(order, shape, chunk, partial=False):
+    ordered = _order_array(order)
     grid_shape = (np.asarray(shape) + chunk - 1) // chunk
     if (
         (len(ordered) != math.prod(map(int, grid_shape)) if not partial else not len(ordered))
@@ -253,9 +259,13 @@ def _native_dispatch(
     if any(d.split(":")[0] != family for d in devices):
         raise ValueError("native local solves require all CPU or all CUDA devices")
     try:
+        import sprezzatura._engine as _engine
         from sprezzatura.field import __file__ as adapter
         from sprezzatura.field import library_digest
         from sprezzatura.field import solve_field as solve_native
+
+        import constraint_templates
+        import field_store
     except ImportError as error:
         raise RuntimeError("kernel='native' requires the Sprezzatura SDK with field solver support") from error
     # One implementation even when several CUDA ordinals run the local solves.
@@ -268,6 +278,16 @@ def _native_dispatch(
     identity = dict(
         backend="native", kernel=f"native-{family}-v1", library_sha256=digest, adapter_sha256=_file_sha(Path(adapter))
     )
+    identity.update(_engine.identity(probe=probe))
+    if family == "cpu" and identity["engine_sha256"] != digest:
+        raise ValueError("native checkpoint identity requires matching CPU field and host libraries")
+    # Bind callback orchestration and container serialization as well as the
+    # arithmetic. An interrupted sweep cannot continue on different adapters.
+    identity["core_sha256"] = hashlib.sha256(
+        bytes.fromhex(_file_sha(Path(__file__)))
+        + bytes.fromhex(_file_sha(Path(field_store.__file__)))
+        + bytes.fromhex(_file_sha(Path(constraint_templates.__file__)))
+    ).hexdigest()
     return identity, solve_native
 
 
@@ -399,10 +419,11 @@ def solve_blocks(
     The AMG hierarchy is built per block and retained with the prepared workspace.
     Spectral preconditioning is rejected before opening the store.
 
-    ``kernel="native"`` calls the optional Sprezzatura SDK for every local solve.
-    It requires float64, Jacobi and ``prepared_cache_bytes=0``. Select CPU or CUDA
-    for all local workers. The library digest, SDK adapter digest and kernel
-    version enter the run identity. A missing library fails before opening
+    ``kernel="native"`` runs the block scheduler, transfers, field solves,
+    energy checks, persistence and verification through the C++20 engine.
+    It requires float64 and ``prepared_cache_bytes=0``. Use CPU Jacobi or AMG,
+    or CUDA Jacobi with the host library. The checkpoint binds both libraries,
+    all native adapters and the kernel version. A missing library fails before opening
     the store. If ``admit`` controls a device lease the library is first loaded
     after admission. Native solves never fall back to PyTorch.
 
@@ -541,8 +562,8 @@ def solve_blocks(
             raise ValueError("status_policy must be all or checkpoints")
         prepared_cache_bytes = _integer(prepared_cache_bytes)
         if kernel == "native":
-            if dtype != "float64" or preconditioner != "jacobi":
-                raise ValueError("kernel='native' requires dtype='float64' and preconditioner='jacobi'")
+            if dtype != "float64":
+                raise ValueError("kernel='native' requires dtype='float64'")
             if prepared_cache_bytes:
                 raise ValueError("kernel='native' requires prepared_cache_bytes=0")
         prepared_stats["budget"] = prepared_cache_bytes
@@ -573,7 +594,7 @@ def solve_blocks(
         for callback in (stop, admit):
             if callback is not None and not callable(callback):
                 raise ValueError("stop/admit must be callable")
-        ordered = _block_order(order, shape, chunk, partial_order)
+        ordered = _order_array(order) if kernel == "native" else _block_order(order, shape, chunk, partial_order)
         if coarse_factor is not None:
             coarse_factor = _integer(coarse_factor, 2)
             coarse_direct_limit = _integer(coarse_direct_limit)
@@ -618,6 +639,8 @@ def solve_blocks(
             raise ValueError("a positive halo is required between multiple owned cores")
         constraint_identity = None
         if isinstance(constraints, StencilConstraints):
+            if kernel == "native" and type(constraints) is not StencilConstraints:
+                raise ValueError("native stencils require an exact StencilConstraints object or a callable provider")
             if constraints.shape != shape:
                 raise ValueError("constraint/grid identity differs")
             constraint_identity = constraints.digest
@@ -628,11 +651,19 @@ def solve_blocks(
         if prefetch is not None and tuple(prefetch.shape) != shape:
             raise ValueError("prefetch/grid identity differs")
         native_solver = None
+        native_plan = None
         probe_pending = kernel == "native" and admit is not None
         if kernel == "native":
+            if preconditioner == "amg" and any(d != "cpu" for d in local_devices or [device]):
+                raise ValueError("native CUDA blocks require the jacobi preconditioner")
             native_solver, solve_native = _native_dispatch(device, local_devices, probe=not probe_pending)
+            from sprezzatura.plan import Plan
+
+            native_plan = Plan(ordered, shape, chunk, halo, partial_order, colours)
 
         def bounds(key):
+            if native_plan is not None:
+                return native_plan.bounds(key)
             low = key * chunk
             high = np.minimum(low + chunk, shape)
             return low, high, np.maximum(low - halo, 0), np.minimum(high + halo, shape)
@@ -659,7 +690,11 @@ def solve_blocks(
                     break
         row_anchor = False
         if not physical_pin and constraints is not None:
-            if isinstance(constraints, StencilConstraints):
+            if native_solver is not None and type(constraints) is StencilConstraints:
+                from sprezzatura.restrict import constant_gauge
+
+                row_anchor = constant_gauge(constraints)
+            elif isinstance(constraints, StencilConstraints):
                 row_anchor = constraints.constant_gauge(np.dtype(dtype))
             else:
                 declaration = getattr(constraints, "anchors_constant", None)
@@ -674,7 +709,12 @@ def solve_blocks(
                         not isinstance(rows, QuadraticConstraints) or rows.matrix.shape[1] != math.prod(shape)
                     ):
                         raise ValueError("constraint provider must return global QuadraticConstraints for full bounds")
-                    row_anchor = rows is not None and rows.constant_gauge(np.dtype(dtype))
+                    if native_solver is not None and type(rows) is QuadraticConstraints:
+                        from sprezzatura.restrict import constant_gauge
+
+                        row_anchor = constant_gauge(rows)
+                    else:
+                        row_anchor = rows is not None and rows.constant_gauge(np.dtype(dtype))
                     if declaration and not row_anchor:
                         raise ValueError(
                             "constraint provider declared an absolute gauge without a representable witness"
@@ -717,6 +757,7 @@ def solve_blocks(
                         factor=coarse_factor,
                         # Revision 2: fixed exterior nodes leave the operator, support floor, step.
                         revision=2,
+                        **({"direct_limit": coarse_direct_limit} if native_solver is not None else {}),
                         floor=coarse_floor,
                         step="energy" if coarse_step else "unit",
                     )
@@ -739,43 +780,63 @@ def solve_blocks(
         ):
             problem["exterior_constraints_revision"] = 2
         json.dumps(problem, allow_nan=False)
-        if colours:
-            colour = (ordered[:, 0] % 2) * 4 + (ordered[:, 1] % 2) * 2 + ordered[:, 2] % 2
-            ordered = ordered[np.argsort(colour, kind="stable")]
-            batch = np.unique(np.sort(colour), return_inverse=True)[1].astype(np.int64)
-            batch_starts = [*np.flatnonzero(np.diff(batch, prepend=-1)).tolist(), len(ordered)]
-        else:
-            batch = np.arange(len(ordered), dtype=np.int64)
-            batch_starts = list(range(len(ordered) + 1))
-        grid_shape = tuple(int(n) for n in (np.asarray(shape) + chunk - 1) // chunk)
-        visit = np.full(grid_shape, -1, np.int64)
-        visit[tuple(ordered.T)] = batch
         coupled_batches = set()
-        if colours and guard_requested and constraints is not None:
-            if type(constraints) is StencilConstraints:
-                coupled_batches = constraints._coupled_batches(visit, chunk)
+        coupled_mask = 0
+        if native_plan is not None:
+            # Bind the user's order to the identity before applying the stable colour permutation.
+            ordered, visit = native_plan.ordered, native_plan.visit
+            if colours and guard_requested and constraints is not None:
+                coupled_mask = native_plan.coupled(constraints if type(constraints) is StencilConstraints else None)
+        else:
+            if colours:
+                colour = (ordered[:, 0] % 2) * 4 + (ordered[:, 1] % 2) * 2 + ordered[:, 2] % 2
+                ordered = ordered[np.argsort(colour, kind="stable")]
+                batch = np.unique(np.sort(colour), return_inverse=True)[1].astype(np.int64)
+                batch_starts = [*np.flatnonzero(np.diff(batch, prepend=-1)).tolist(), len(ordered)]
             else:
-                coupled_batches = {i for i, (a, b) in enumerate(zip(batch_starts, batch_starts[1:])) if b - a > 1}
-            if coupled_batches:
-                problem["coupled_colour_guard_revision"] = 1
-        # Each frozen batch shares its first block's coarse-correction timestamp.
-        # Guarded serial batches below assign individual timestamps instead.
-        frozen_stamps = np.asarray(batch_starts[:-1], dtype=np.int64)[batch]
-        visit[tuple(ordered.T)] = frozen_stamps
+                batch = np.arange(len(ordered), dtype=np.int64)
+                batch_starts = list(range(len(ordered) + 1))
+            grid_shape = tuple(int(n) for n in (np.asarray(shape) + chunk - 1) // chunk)
+            visit = np.full(grid_shape, -1, np.int64)
+            visit[tuple(ordered.T)] = batch
+            if colours and guard_requested and constraints is not None:
+                if type(constraints) is StencilConstraints:
+                    coupled_batches = constraints._coupled_batches(visit, chunk)
+                else:
+                    coupled_batches = {i for i, (a, b) in enumerate(zip(batch_starts, batch_starts[1:])) if b - a > 1}
+            # Each frozen batch shares its first block's coarse-correction timestamp.
+            # Guarded serial batches below assign individual timestamps instead.
+            frozen_stamps = np.asarray(batch_starts[:-1], dtype=np.int64)[batch]
+            visit[tuple(ordered.T)] = frozen_stamps
+        if coupled_batches or coupled_mask:
+            problem["coupled_colour_guard_revision"] = 1
+        native_blocks = None
+        if native_solver is not None:
+            import sprezzatura._engine as _engine
+            from sprezzatura.blocks import Blocks, advance, gather_fixed
+
+            native_blocks = Blocks(shape, chunk, visit, zero_gauge)
         root, started = Path(root), time.perf_counter()
         prefetched, parity = 0, False
-        with BlockStore(
-            root,
-            shape,
-            chunk,
-            problem,
-            resume=resume,
-            cache_bytes=cache_bytes,
-            workers=read_workers,
-            max_bytes=max_bytes,
-            reserve_bytes=reserve_bytes,
-            write_back=checkpoint == "sweep",
-        ) as store:
+        store_type = NativeBlockStore if native_solver is not None else BlockStore
+        lease = (
+            _engine.session(native_solver["engine_sha256"]) if native_solver is not None else contextlib.nullcontext()
+        )
+        with (
+            lease,
+            store_type(
+                root,
+                shape,
+                chunk,
+                problem,
+                resume=resume,
+                cache_bytes=cache_bytes,
+                workers=read_workers,
+                max_bytes=max_bytes,
+                reserve_bytes=reserve_bytes,
+                write_back=checkpoint == "sweep",
+            ) as store,
+        ):
             manifest = store.manifest
             progress = manifest["progress"]
             unavailable = None
@@ -796,10 +857,13 @@ def solve_blocks(
                 raise ValueError("invalid persisted nonconverged solve count")
             first_sweep = _integer(progress.get("sweep"), 1)
             first_block = _integer(progress.get("next_block"))
-            if first_sweep > sweeps or first_block > len(ordered):
-                raise ValueError("checkpoint cursor exceeds run budget")
-            if first_block not in batch_starts:
-                raise ValueError("checkpoint cursor lies inside a colour batch")
+            if native_plan is not None:
+                native_plan.validate_cursor(sweeps, first_sweep, first_block)
+            else:
+                if first_sweep > sweeps or first_block > len(ordered):
+                    raise ValueError("checkpoint cursor exceeds run budget")
+                if first_block not in batch_starts:
+                    raise ValueError("checkpoint cursor lies inside a colour batch")
             maximum = progress.get("sweep_max_update")
             completed, seen = progress.get("completed_sweeps"), progress.get("source_receipts")
             if (
@@ -815,6 +879,14 @@ def solve_blocks(
             # verification pass is required before claiming exactness for all stored chunks.
             anchors_checked = progress.get("exact_anchors_on_committed_chunks", not manifest["chunks"])
             first_exact_sweep = progress.get("first_exact_sweep", first_sweep + int(first_block > 0))
+            if native_blocks is not None:
+                if (
+                    type(first_exact_sweep) is not int
+                    or not 1 <= first_exact_sweep <= first_sweep + 1
+                    or type(anchors_checked) is not bool
+                    or nonconverged > np.iinfo(np.uintp).max
+                ):
+                    raise ValueError("invalid native checkpoint counters")
             for i, value in enumerate(completed, 1):
                 if (
                     not isinstance(value, dict)
@@ -920,7 +992,27 @@ def solve_blocks(
                     **({} if memory_report is None else {"memory": memory_report}),
                     **extra,
                 )
-                atomic_json(root / "STATUS.json", result)
+                if isinstance(store, NativeBlockStore) and status in ("FAILED", "RESOURCE_UNAVAILABLE"):
+                    # An interrupted colour may have staged updates. Only the durable
+                    # cursor, after joining any previous flush, is safe to advertise.
+                    durable = store._failure_snapshot()
+                    manifest = durable.manifest if durable is not None else None
+                    saved = manifest["progress"] if manifest is not None else {}
+                    failures = saved.get("nonconverged_solves", 0) if saved else None
+                    result.update(
+                        checkpoint_sha256=durable.checkpoint_sha256 if durable is not None else None,
+                        sweep=saved.get("sweep"),
+                        next_block=saved.get("next_block"),
+                        completed_sweeps=saved.get("completed_sweeps"),
+                        nonconverged_solves=failures,
+                        local_solves_converged=failures == 0 if failures is not None else None,
+                        stored_bytes=store.stored_bytes if manifest is not None else None,
+                        checkpoint_policy=dict(policy=checkpoint, pending_chunks=0, **store.flush_stats),
+                    )
+                if native_blocks is not None:
+                    store._atomic_bytes("STATUS.json", json_bytes(result))
+                else:
+                    atomic_json(root / "STATUS.json", result)
                 if observer_requested and status != "RUNNING":
                     result.update(advisory=advice_state, advisory_errors=observer_errors)
                 if status == "RUNNING":
@@ -1002,6 +1094,16 @@ def solve_blocks(
                 reader = physical_nodes if reader is None else reader
                 if constraints is None:
                     rows = None
+                elif native_solver is not None and type(constraints) is StencilConstraints:
+                    from sprezzatura.restrict import restrict
+
+                    return restrict(constraints, lo, hi, reader)
+                elif native_solver is not None and callable(getattr(constraints, "native", None)):
+                    from sprezzatura.restrict import Rows
+
+                    rows = constraints.native(lo, hi, reader)
+                    if rows is None or isinstance(rows, Rows):
+                        return rows
                 elif isinstance(constraints, StencilConstraints):
                     rows = constraints.restrict(lo, hi, reader)
                 else:
@@ -1014,7 +1116,9 @@ def solve_blocks(
                 """Terms the constraint provider moved out of the crop, when it can name them."""
                 if rows is None:
                     return None
-                if isinstance(constraints, StencilConstraints):
+                if native_solver is not None and hasattr(rows, "_exterior"):
+                    terms = rows._exterior
+                elif isinstance(constraints, StencilConstraints):
                     template = constraints.prepare(lo, hi)
                     terms = None if template is None else template.exterior()
                 elif callable(getattr(constraints, "exterior", None)):
@@ -1060,7 +1164,9 @@ def solve_blocks(
                 for key, a, b in zip(plan.keys, plan.starts[:-1], plan.starts[1:]):
                     indices, values, _ = fixed_chunk(key)
                     order, local = plan.order[a:b], plan.local[a:b]
-                    if indices is None:
+                    if native_blocks is not None:
+                        gather_fixed(declared, indices, values, local, order)
+                    elif indices is None:
                         declared.flat[order] = values[local]
                     elif indices.size:
                         pos = np.minimum(np.searchsorted(indices, local), len(indices) - 1)
@@ -1136,12 +1242,15 @@ def solve_blocks(
 
                 def read(flat, *, plan=None):
                     if reads is not None:
-                        reads.append(np.asarray(flat, np.intp).ravel())
+                        reads.append(np.asarray(flat, np.intp).flatten())
                     with store_lock if locked else contextlib.nullcontext():
                         if plan is None:
                             plan = store.prepare_nodes(flat)
                         values = store.read_nodes_plan(plan)
                     flat = np.asarray(flat, np.intp)
+                    if native_blocks is not None:
+                        declared = None if fixed is None else exterior_fixed(plan)
+                        return native_blocks.exterior(flat, values, declared, stamp, space, correction)
                     if fixed is None:
                         anchored = flat == 0 if zero_gauge else np.zeros(flat.shape, bool)
                         values[anchored] = 0.0
@@ -1173,8 +1282,12 @@ def solve_blocks(
                     full_target, full_weights = np.empty((*shape, 3)), np.empty(shape)
                     full_values, full_fixed = np.empty(shape), np.empty(shape)
                 norm_upper = ref_lower = 0.0
-                ends = None
-                if not exact and constraints is not None:
+                ends = native_check = None
+                if not exact and native_solver is not None:
+                    from sprezzatura.energy import Verification
+
+                    native_check = Verification(shape, constraints, store.nodes, reference_nodes)
+                elif not exact and constraints is not None:
                     try:
                         ends = _stencil_flux_intervals(constraints, store.nodes, reference_nodes)
                     except ArithmeticError:
@@ -1193,6 +1306,20 @@ def solve_blocks(
                     mask = np.isfinite(declared)
                     owned = tuple(slice(int(a), int(b)) for a, b in zip(low - lo, high - lo))
                     values = store.read(lo, hi)
+                    if native_check is not None:
+                        native_check.check(
+                            lo,
+                            owned,
+                            target,
+                            weights,
+                            spacing,
+                            values,
+                            declared,
+                            local_rows(lo, hi, store.nodes),
+                            local_rows(lo, hi, reference_nodes),
+                            rtol,
+                        )
+                        continue
                     fixed_core = mask[owned]
                     if fixed_core.any():
                         anchors += int(fixed_core.sum())
@@ -1239,22 +1366,36 @@ def solve_blocks(
                     r0 = _current_residual(target, weights, spacing, rows, np.where(mask, declared, 0.0), mask, device)
                     reference_norm = math.hypot(reference_norm, la.norm(r0[owned].ravel(), check_finite=False))
                 if exact:
-                    squared = _exact_residual_squared(
-                        full_target, full_weights, spacing, full_values, full_fixed, constraints
-                    )
-                    ref_squared = _exact_residual_squared(
-                        full_target, full_weights, spacing, np.nan_to_num(full_fixed), full_fixed, constraints
-                    )
-                    norm, reference_norm = _sqrt_fraction(squared), _sqrt_fraction(ref_squared)
-                    relative = _sqrt_fraction(squared / ref_squared) if ref_squared else None
-                    converged = squared <= Fraction(float(rtol)) ** 2 * ref_squared
-                    zero_reference = ref_squared == 0
+                    if native_solver is not None:
+                        from sprezzatura.exact import verify as verify_exact
+
+                        norm, reference_norm, relative, converged, zero_reference = verify_exact(
+                            full_target, full_weights, spacing, full_values, full_fixed, constraints, rtol
+                        )
+                    else:
+                        squared = _exact_residual_squared(
+                            full_target, full_weights, spacing, full_values, full_fixed, constraints
+                        )
+                        ref_squared = _exact_residual_squared(
+                            full_target, full_weights, spacing, np.nan_to_num(full_fixed), full_fixed, constraints
+                        )
+                        norm, reference_norm = _sqrt_fraction(squared), _sqrt_fraction(ref_squared)
+                        relative = _sqrt_fraction(squared / ref_squared) if ref_squared else None
+                        converged = squared <= Fraction(float(rtol)) ** 2 * ref_squared
+                        zero_reference = ref_squared == 0
                     status, arithmetic = "measured", "exact_binary_inputs"
                 else:
+                    if native_check is not None:
+                        check = native_check.state
+                        anchors, anchor_error = check.anchors, check.anchor_error
+                        norm, reference_norm = check.norm, check.reference_norm
+                        norm_upper, ref_lower = check.upper, check.lower
+                        converged = bool(check.converged)
+                    else:
+                        # Round the gate downward, including at the subnormal boundary.
+                        threshold = max(0.0, math.nextafter(rtol * ref_lower, -math.inf))
+                        converged = math.isfinite(norm_upper) and norm_upper <= threshold
                     relative = norm / reference_norm if reference_norm else None
-                    # Round the gate downward, including at the subnormal boundary.
-                    threshold = max(0.0, math.nextafter(rtol * ref_lower, -math.inf))
-                    converged = math.isfinite(norm_upper) and norm_upper <= threshold
                     zero_reference = None
                     status = (
                         "precision_limited"
@@ -1307,11 +1448,20 @@ def solve_blocks(
                         ):
                             raise ValueError("invalid persisted coarse reference residual norm")
                 if space is None:
-                    space = CoarseSpace(shape, coarse_factor)
+                    if native_solver is not None:
+                        from sprezzatura.coarse import CoarseSpace as NativeCoarseSpace
+
+                        space = NativeCoarseSpace(shape, coarse_factor)
+                    else:
+                        space = CoarseSpace(shape, coarse_factor)
                     if recorded is not None:
-                        if not operator_path.is_file() or _file_sha(operator_path) != recorded.get("sha256"):
-                            raise ValueError("coarse operator file differs from the checkpoint")
-                        space.matrix = sp.load_npz(operator_path).tocsr()
+                        if native_blocks is not None:
+                            raw = store._verified_file(operator_path.name, recorded.get("sha256"))
+                            space.matrix = sp.load_npz(io.BytesIO(raw)).tocsr()
+                        else:
+                            if not operator_path.is_file() or _file_sha(operator_path) != recorded.get("sha256"):
+                                raise ValueError("coarse operator file differs from the checkpoint")
+                            space.matrix = sp.load_npz(operator_path).tocsr()
                     space.assembled = recorded is not None
                 if isinstance(state, dict) and state.get("sweep") == sweep:
                     digest = state.get("correction_sha256")
@@ -1324,9 +1474,19 @@ def solve_blocks(
                         raise ValueError("invalid coarse correction generation")
                     # A checkpoint from earlier releases names only the SHA of the fixed filename.
                     path = root / (generation or "COARSE_CORRECTION.npy")
-                    if path.is_symlink() or not path.is_file() or _file_sha(path) != digest:
-                        raise ValueError("coarse correction file differs from the checkpoint")
-                    correction = np.load(path, allow_pickle=False)
+                    if native_blocks is not None:
+                        raw = store._verified_file(path.name, digest)
+                        correction = np.load(io.BytesIO(raw), allow_pickle=False)
+                        if (
+                            correction.shape != (space.size,)
+                            or correction.dtype != np.float64
+                            or not np.isfinite(correction).all()
+                        ):
+                            raise ValueError("invalid coarse correction generation")
+                    else:
+                        if path.is_symlink() or not path.is_file() or _file_sha(path) != digest:
+                            raise ValueError("coarse correction file differs from the checkpoint")
+                        correction = np.load(path, allow_pickle=False)
                     if recover_coarse_files:
                         _prune_coarse_generations(root, state)
                         recover_coarse_files = False
@@ -1347,130 +1507,189 @@ def solve_blocks(
                         rows = rows.with_targets(rows.targets)
                     return rows
 
-                def residual_part(lo, hi, low, high, target, weights, declared, mask, rows, reference_rows):
-                    """Owned-core residual norms and ``P^T r`` of one block; pure, thread-safe."""
-                    values = np.where(mask, declared, 0.0 if cold_reference else store.read(lo, hi))
-                    r = _current_residual(target, weights, spacing, rows, values, mask, device)
-                    owned = tuple(slice(int(a), int(b)) for a, b in zip(low - lo, high - lo))
-                    r_core = r[owned]
-                    block_norm = float(la.norm(r_core.ravel(), check_finite=False))
-                    block_reference = 0.0
-                    if cold_reference:
-                        block_reference = block_norm
-                    elif need_reference:
-                        # Upgrade an older checkpoint in the current pass, even if free nodes have changed.
-                        anchored = np.where(mask, declared, 0.0)
-                        r0 = _current_residual(target, weights, spacing, reference_rows, anchored, mask, device)
-                        block_reference = float(la.norm(r0[owned].ravel(), check_finite=False))
-                    window, part = space.restrict_box_part(low, high, r_core, ~mask[owned])
-                    return block_norm, block_reference, window, part
+                def provide(block):
+                    """Keep provider calls on the coordinator in original traversal order."""
+                    if stopped():
+                        return None
+                    admitted()
+                    coarse_status.update(stage="residual", sweep=sweep, next_block=block)
+                    emit("RUNNING", phase="coarse-residual", active_sweep=sweep, active_block=block)
+                    low, high, lo, hi = bounds(ordered[block])
+                    crop_shape = tuple(map(int, hi - lo))
+                    target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
+                    _record_sources(seen, receipts)
+                    target, weights = _numpy(target), _numpy(weights)
+                    declared = global_fixed(lo, hi, crop_shape)
+                    rows = coarse_rows(lo, hi, reference_nodes if cold_reference else None)
+                    reference_rows = None
+                    if need_reference and not cold_reference:
+                        reference_rows = coarse_rows(lo, hi, reference_nodes)
+                    exterior = exterior_terms(lo, hi, rows) if assemble else None
+                    return lo, hi, low, high, target, weights, declared, rows, reference_rows, exterior
 
-                def reduce(item):
-                    """Add one block's part in block order; assemble its operator rows if needed."""
-                    nonlocal norm, norm0
-                    lo, low, high, weights, mask, rows, exterior, job = item
-                    block_norm, block_norm0, window, part = job.result() if workers else job
-                    norm = math.hypot(norm, block_norm)
-                    norm0 = math.hypot(norm0, block_norm0)
-                    rhs.reshape(space.coarse_shape)[window] += part
-                    if assemble:
-                        space.add_block(lo, low, high, weights, ~mask, rows, exterior=exterior)
+                if native_solver is not None:
 
-                # Providers (observations, fixed values, constraint rows) are called here, in block
-                # order: they may cache per caller. Workers only compute on the arrays they get.
-                workers = coarse_workers if coarse_workers > 1 and len(ordered) > 1 else 0
-                pool = ThreadPoolExecutor(workers, thread_name_prefix="coarse-residual") if workers else None
-                inflight: deque = deque()
-                try:
-                    for block, key in enumerate(ordered):
-                        if stopped():
-                            return emit("CHECKPOINTED_STOP")
-                        admitted()
-                        coarse_status.update(stage="residual", sweep=sweep, next_block=block)
-                        emit("RUNNING", phase="coarse-residual", active_sweep=sweep, active_block=block)
-                        low, high, lo, hi = bounds(key)
-                        crop_shape = tuple(map(int, hi - lo))
-                        target, weights, _, receipts = validate_observations(load_observations(lo, hi), crop_shape)
-                        _record_sources(seen, receipts)
-                        target, weights = _numpy(target), _numpy(weights)
-                        declared = global_fixed(lo, hi, crop_shape)
-                        mask = np.isfinite(declared)
-                        rows = coarse_rows(lo, hi, reference_nodes if cold_reference else None)
-                        reference_rows = None
-                        if need_reference and not cold_reference:
-                            reference_rows = coarse_rows(lo, hi, reference_nodes)
-                        exterior = exterior_terms(lo, hi, rows) if assemble else None
-                        arguments = (lo, hi, low, high, target, weights, declared, mask, rows, reference_rows)
-                        job = pool.submit(residual_part, *arguments) if pool else residual_part(*arguments)
-                        inflight.append((lo, low, high, weights, mask, rows, exterior, job))
-                        del target, weights, declared, mask, rows, reference_rows, exterior, arguments, job
-                        while inflight and (len(inflight) > 2 * workers or inflight[0][-1].done()):
+                    def native_crop(block):
+                        supplied = provide(block)
+                        if supplied is None:
+                            return None
+                        lo, hi, low, high, target, weights, declared, rows, reference_rows, exterior = supplied
+                        values = np.zeros_like(declared) if cold_reference else store.read(lo, hi)
+                        return lo, low, high, target, weights, declared, values, rows, reference_rows, exterior
+
+                    totals = space.pass_blocks(
+                        len(ordered),
+                        coarse_workers,
+                        rhs,
+                        spacing,
+                        native_crop,
+                        assemble=assemble,
+                        need_reference=need_reference,
+                        cold_reference=cold_reference,
+                    )
+                    if totals is None:
+                        return emit("CHECKPOINTED_STOP")
+                    norm, norm0 = totals
+                else:
+
+                    def residual_part(lo, hi, low, high, target, weights, declared, mask, rows, reference_rows):
+                        """Owned-core residual norms and ``P^T r`` of one block; pure, thread-safe."""
+                        values = np.where(mask, declared, 0.0 if cold_reference else store.read(lo, hi))
+                        r = _current_residual(target, weights, spacing, rows, values, mask, device)
+                        owned = tuple(slice(int(a), int(b)) for a, b in zip(low - lo, high - lo))
+                        r_core = r[owned]
+                        block_norm = float(la.norm(r_core.ravel(), check_finite=False))
+                        block_reference = 0.0
+                        if cold_reference:
+                            block_reference = block_norm
+                        elif need_reference:
+                            # Upgrade an older checkpoint in the current pass, even if free nodes have changed.
+                            anchored = np.where(mask, declared, 0.0)
+                            r0 = _current_residual(target, weights, spacing, reference_rows, anchored, mask, device)
+                            block_reference = float(la.norm(r0[owned].ravel(), check_finite=False))
+                        window, part = space.restrict_box_part(low, high, r_core, ~mask[owned])
+                        return block_norm, block_reference, window, part
+
+                    def reduce(item):
+                        """Add one block's part in block order; assemble its operator rows if needed."""
+                        nonlocal norm, norm0
+                        lo, low, high, weights, mask, rows, exterior, job = item
+                        block_norm, block_norm0, window, part = job.result() if workers else job
+                        norm = math.hypot(norm, block_norm)
+                        norm0 = math.hypot(norm0, block_norm0)
+                        rhs.reshape(space.coarse_shape)[window] += part
+                        if assemble:
+                            space.add_block(lo, low, high, weights, ~mask, rows, exterior=exterior)
+
+                    # Providers (observations, fixed values, constraint rows) are called here, in block
+                    # order: they may cache per caller. Workers only compute on the arrays they get.
+                    workers = coarse_workers if coarse_workers > 1 and len(ordered) > 1 else 0
+                    pool = ThreadPoolExecutor(workers, thread_name_prefix="coarse-residual") if workers else None
+                    inflight: deque = deque()
+                    try:
+                        for block in range(len(ordered)):
+                            supplied = provide(block)
+                            if supplied is None:
+                                return emit("CHECKPOINTED_STOP")
+                            lo, hi, low, high, target, weights, declared, rows, reference_rows, exterior = supplied
+                            del supplied
+                            mask = np.isfinite(declared)
+                            arguments = (lo, hi, low, high, target, weights, declared, mask, rows, reference_rows)
+                            job = pool.submit(residual_part, *arguments) if pool else residual_part(*arguments)
+                            inflight.append((lo, low, high, weights, mask, rows, exterior, job))
+                            del target, weights, declared, mask, rows, reference_rows, exterior, arguments, job
+                            while inflight and (len(inflight) > 2 * workers or inflight[0][-1].done()):
+                                reduce(inflight.popleft())
+                        while inflight:
                             reduce(inflight.popleft())
-                    while inflight:
-                        reduce(inflight.popleft())
-                finally:
-                    if pool is not None:
-                        pool.shutdown(wait=True, cancel_futures=True)
-                    inflight.clear()
+                    finally:
+                        if pool is not None:
+                            pool.shutdown(wait=True, cancel_futures=True)
+                        inflight.clear()
                 if assemble:
-                    temporary = operator_path.with_suffix(".pending")
-                    with temporary.open("wb") as stream:
-                        sp.save_npz(stream, space.matrix, compressed=False)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    os.replace(temporary, operator_path)
-                    _sync_directory(root)
+                    if native_blocks is not None:
+                        with io.BytesIO() as buf:
+                            sp.save_npz(buf, space.matrix, compressed=False)
+                            store._atomic_bytes(operator_path.name, buf.getvalue())
+                    else:
+                        temporary = operator_path.with_suffix(".pending")
+                        with temporary.open("wb") as stream:
+                            sp.save_npz(stream, space.matrix, compressed=False)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        os.replace(temporary, operator_path)
+                        _sync_directory(root)
                     space.assembled = True
                     recorded = dict(sha256=_file_sha(operator_path))
                 if need_reference:
                     reference_norm = norm0
                     progress = dict(progress, coarse_operator=dict(recorded, reference_residual_norm=reference_norm))
                     store.save_progress(progress)
-                if space.solve is None:
+                if space.info is None:
                     coarse_status.update(stage="solve")
                     emit("RUNNING", phase="coarse-solve", active_sweep=sweep)
-                    space.solve, space.info = space.solver(coarse_direct_limit, coarse_floor)
+                    if native_solver is not None:
+                        space.setup(coarse_direct_limit, coarse_floor)
+                    else:
+                        space.solve, space.info = space.solver(coarse_direct_limit, coarse_floor)
                 if stopped():
                     return emit("CHECKPOINTED_STOP")
-                relative = norm / reference_norm if reference_norm else None
-                if coarse_divergence_sweeps and relative is not None:
+                if native_solver is not None:
+                    relative, local_active = space.guard(
+                        norm,
+                        reference_norm,
+                        progress.get("completed_sweeps") or [],
+                        coarse_divergence_sweeps,
+                        rtol,
+                        local_step,
+                        halo,
+                    )
+                    solve_started = time.perf_counter()
+                    correction, step = space.solve(rhs, coarse_step)
+                else:
+                    relative = norm / reference_norm if reference_norm else None
+                    if coarse_divergence_sweeps and relative is not None:
+                        history = [s.get("relative_residual") for s in progress.get("completed_sweeps") or []]
+                        tail = history[-coarse_divergence_sweeps:] + [relative]
+                        if (
+                            len(tail) == coarse_divergence_sweeps + 1
+                            and None not in tail
+                            and all(b > a for a, b in zip(tail, tail[1:]))
+                            and tail[-1] > _DIVERGENCE_RTOL_FACTOR * rtol
+                        ):
+                            raise RuntimeError(
+                                f"coarse Schwarz diverging: relative residual rose {coarse_divergence_sweeps} sweeps "
+                                f"in a row ({', '.join(f'{v:.4g}' for v in tail)}); the checkpoint keeps the last sweep"
+                            )
                     history = [s.get("relative_residual") for s in progress.get("completed_sweeps") or []]
-                    tail = history[-coarse_divergence_sweeps:] + [relative]
-                    if (
-                        len(tail) == coarse_divergence_sweeps + 1
-                        and None not in tail
-                        and all(b > a for a, b in zip(tail, tail[1:]))
-                        and tail[-1] > _DIVERGENCE_RTOL_FACTOR * rtol
-                    ):
-                        raise RuntimeError(
-                            f"coarse Schwarz diverging: relative residual rose {coarse_divergence_sweeps} sweeps "
-                            f"in a row ({', '.join(f'{v:.4g}' for v in tail)}); the checkpoint keeps the last sweep"
-                        )
-                history = [s.get("relative_residual") for s in progress.get("completed_sweeps") or []]
-                local_active = local_step is True or (
-                    local_step == "auto"
-                    and halo > 1
-                    and (
-                        any(s.get("local_step_active") for s in progress.get("completed_sweeps") or [])
-                        or (
-                            relative is not None
-                            and bool(history)
-                            and history[-1] is not None
-                            and relative > history[-1]
+                    local_active = local_step is True or (
+                        local_step == "auto"
+                        and halo > 1
+                        and (
+                            any(s.get("local_step_active") for s in progress.get("completed_sweeps") or [])
+                            or (
+                                relative is not None
+                                and bool(history)
+                                and history[-1] is not None
+                                and relative > history[-1]
+                            )
                         )
                     )
-                )
-                solve_started = time.perf_counter()
-                correction = space.solve(rhs)
-                step = 1.0
-                if coarse_step:
-                    # Energy-optimal step along P e with the assembled operator; 1 for an exact solve.
-                    curvature = float(correction @ (space.matrix @ correction))
-                    slope = float(rhs @ correction)
-                    step = min(max(slope / curvature, 0.0), 1.0) if curvature > 0 else 0.0
-                    correction = correction * step
+                    solve_started = time.perf_counter()
+                    correction = space.solve(rhs)
+                    step = 1.0
+                    if coarse_step:
+                        # Energy-optimal step along P e with the assembled operator; 1 for an exact solve.
+                        curvature = float(correction @ (space.matrix @ correction))
+                        slope = float(rhs @ correction)
+                        step = min(max(slope / curvature, 0.0), 1.0) if curvature > 0 else 0.0
+                        correction = correction * step
                 solve_s = time.perf_counter() - solve_started
-                generation = _save_coarse_generation(root, correction)
+                generation = (
+                    store._save_correction(correction)
+                    if native_blocks is not None
+                    else _save_coarse_generation(root, correction)
+                )
                 previous = state
                 state = dict(
                     sweep=sweep,
@@ -1546,7 +1765,12 @@ def solve_blocks(
                 rows = local_rows(lo, hi, reader)
                 guard_rows = None
                 if local_steps["active"] and rows is not None and type(constraints) is StencilConstraints:
-                    guard_rows = local_stencil_energy_rows(constraints, rows._source_rows, lo, hi, reader)
+                    # Native restrictions already retain the exact exterior values of the original slots.
+                    guard_rows = (
+                        constraints
+                        if native_solver is not None
+                        else local_stencil_energy_rows(constraints, rows._source_rows, lo, hi, reader)
+                    )
                 if pool is not None and rows is not None and type(constraints) is not StencilConstraints:
                     rows = rows.with_targets(rows.targets)  # A callback may reuse its targets on the next block.
                 return rows, guard_rows
@@ -1589,6 +1813,9 @@ def solve_blocks(
                 target, weights, observed, receipts = values
                 if native_solver is not None:
                     target, weights, observed = _numpy(target), _numpy(weights), _numpy(observed)
+                    # Providers may recycle a crop when the next call starts.
+                    if pool is not None or prefetch is not None:
+                        target, weights, observed = (a.copy(order="C") for a in (target, weights, observed))
                 _record_sources(seen, receipts)
                 if prefetch is not None and prefetch.available and block + 1 < len(ordered):
                     _, _, next_lo, next_hi = bounds(ordered[block + 1])
@@ -1602,22 +1829,26 @@ def solve_blocks(
                     current = store.read(lo, hi)
                 reader = exterior_reader(stamp if correction is not None else None, locked=deferred, reads=reads)
                 declared = None if fixed is None else global_fixed(lo, hi, crop_shape)
-                if correction is not None:
+                if native_blocks is not None:
+                    fixed_values = native_blocks.prepare(lo, hi, current, declared, stamp, space, correction)
+                elif correction is not None:
                     current += pending_correction(lo, hi, stamp, declared)
+                if correction is not None:
                     coarse_status.update(stage="apply", next_block=block)
                 rows, guard_rows = (None, None) if deferred else block_rows(lo, hi, reader)
-                fixed_values = np.full(crop_shape, np.nan)
-                for axis in range(3):
-                    for side, internal in ((0, lo[axis] > 0), (-1, hi[axis] < shape[axis])):
-                        if internal:
-                            plane: list[slice | int] = [slice(None)] * 3
-                            plane[axis] = side
-                            fixed_values[tuple(plane)] = current[tuple(plane)]
-                if declared is None:
-                    if zero_gauge and not lo.any():
-                        fixed_values[0, 0, 0] = 0.0
-                else:
-                    np.copyto(fixed_values, declared, where=np.isfinite(declared))
+                if native_blocks is None:
+                    fixed_values = np.full(crop_shape, np.nan)
+                    for axis in range(3):
+                        for side, internal in ((0, lo[axis] > 0), (-1, hi[axis] < shape[axis])):
+                            if internal:
+                                plane: list[slice | int] = [slice(None)] * 3
+                                plane[axis] = side
+                                fixed_values[tuple(plane)] = current[tuple(plane)]
+                    if declared is None:
+                        if zero_gauge and not lo.any():
+                            fixed_values[0, 0, 0] = 0.0
+                    else:
+                        np.copyto(fixed_values, declared, where=np.isfinite(declared))
                 if gate and stopped():
                     return "stop"
                 admitted()
@@ -1752,7 +1983,7 @@ def solve_blocks(
                     context.enter_context(torch.cuda.stream(streams[where]))
                 rows = job["rows"]
                 if job["rows_reader"] is not None:
-                    rows = constraints.restrict(job["lo"], job["hi"], job["rows_reader"])
+                    rows = local_rows(job["lo"], job["hi"], job["rows_reader"])
                 with context:
                     arguments = dict(
                         constraints=rows,
@@ -1768,7 +1999,13 @@ def solve_blocks(
                     if native_solver is not None:
                         result, solver = solve_native(job["target"], job["weights"], spacing, **arguments)
                         solver.setdefault("adapter_sha256", native_solver["adapter_sha256"])
-                        expected = dict(native_solver, device=str(where), dtype=dtype, preconditioner=preconditioner)
+                        # The local kernel signs the local solve. The scheduler and
+                        # host engine are bound separately to the sweep identity.
+                        expected = {
+                            name: native_solver[name]
+                            for name in ("backend", "kernel", "adapter_sha256", "library_sha256")
+                        }
+                        expected.update(device=str(where), dtype=dtype, preconditioner=preconditioner)
                         if any(solver.get(k) != v for k, v in expected.items()) or "kernel_fallback" in solver:
                             raise RuntimeError("native solver receipt differs from the selected implementation")
                         if (
@@ -1778,7 +2015,22 @@ def solve_blocks(
                         ):
                             raise RuntimeError("invalid native solver crop")
                         # A colour batch retains just the owned cores until its ordered commits.
-                        core = result[owned].copy()
+                        from sprezzatura.energy import finish_core
+
+                        output = finish_core(
+                            job,
+                            rows,
+                            result[owned],
+                            shape,
+                            spacing,
+                            guard=local_steps["active"],
+                            damp=halo > 1,
+                            corrected=correction is not None,
+                            observe=observer is not None,
+                        )
+                        return dict(
+                            output, solver=solver, owned_observed=_numpy(job["observed"][owned]).copy(order="C")
+                        )
                     else:
                         result, solver = solve_field(
                             job["target"],
@@ -1800,9 +2052,7 @@ def solve_blocks(
                     start = np.where(np.isfinite(fixed_owned), fixed_owned, job["current"][owned])
                     move = np.where(np.isfinite(fixed_owned), 0.0, core - start)
                     if move.any():
-                        step = energy_step(
-                            job, rows, move, where if native_solver is not None or local_devices else device
-                        )
+                        step = energy_step(job, rows, move, where if local_devices else device)
                     if step != 1.0:
                         core = (start + step * move).astype(core.dtype, copy=False)
                         delta = core - job["current"][owned]
@@ -1828,7 +2078,7 @@ def solve_blocks(
                     delta=delta if observer is not None else None,
                     change=float(np.max(abs(delta))),
                     solver=solver,
-                    owned_observed=_numpy(job["observed"][owned]),
+                    owned_observed=_numpy(job["observed"][owned]).copy(order="C"),
                     exact_mask=exact_mask,
                 )
 
@@ -1857,15 +2107,37 @@ def solve_blocks(
                 if kernel != "eager":
                     used = solver.get("kernel", "eager")
                     kernel_counts[used] = kernel_counts.get(used, 0) + 1
-                block_converged = bool(solver["converged"])
-                if not block_converged and (nonconvergence_policy != "continue" or solver.get("reason") != "maxiter"):
-                    raise RuntimeError("conditional block did not converge")
                 core, change, owned_observed = solved["core"], solved["change"], solved["owned_observed"]
-                maximum = max(maximum, change)
-                if block == 0:
-                    local_steps.update(minimum=1.0, damped=0)
-                local_steps["minimum"] = min(local_steps["minimum"], solved["step"])
-                local_steps["damped"] += solved["step"] < 1.0
+                if native_blocks is not None:
+                    cursor = advance(
+                        progress,
+                        sweep,
+                        block,
+                        len(ordered),
+                        first_exact_sweep,
+                        anchors_checked,
+                        local_steps,
+                        solved,
+                        nonconvergence_policy,
+                    )
+                    maximum = cursor.largest_change
+                    local_steps.update(minimum=cursor.minimum_step, damped=cursor.damped)
+                    next_block, next_nonconverged = cursor.next_block, cursor.nonconverged
+                    anchors_checked = bool(cursor.anchors_checked)
+                else:
+                    block_converged = bool(solver["converged"])
+                    if not block_converged and (
+                        nonconvergence_policy != "continue" or solver.get("reason") != "maxiter"
+                    ):
+                        raise RuntimeError("conditional block did not converge")
+                    maximum = max(maximum, change)
+                    if block == 0:
+                        local_steps.update(minimum=1.0, damped=0)
+                    local_steps["minimum"] = min(local_steps["minimum"], solved["step"])
+                    local_steps["damped"] += solved["step"] < 1.0
+                    next_block, next_nonconverged = block + 1, nonconverged + (not block_converged)
+                    if next_block == len(ordered) and sweep >= first_exact_sweep:
+                        anchors_checked = True
                 if observer is not None:
                     telemetry_started = time.perf_counter()
                     delta, selected = solved.pop("delta"), None
@@ -1916,16 +2188,14 @@ def solve_blocks(
                         opened = progress.get("coarse") or {}
                         stats.update(relative_residual=opened.get("relative_residual"), coarse_s=opened.get("seconds"))
                     next_completed.append(stats)
-                if block + 1 == len(ordered) and sweep >= first_exact_sweep:
-                    anchors_checked = True
                 # The store verifies exact anchor round trips before publishing this progress.
                 pending = dict(
                     sweep=sweep,
-                    next_block=block + 1,
+                    next_block=next_block,
                     sweep_max_update=maximum,
                     completed_sweeps=next_completed,
                     source_receipts=seen,
-                    nonconverged_solves=nonconverged + (not block_converged),
+                    nonconverged_solves=next_nonconverged,
                     solver=dict(solver, scope="pre_encoding_local_solve"),
                     core_max_update=change,
                     **({"local_energy_guard": solved["guard"]} if solved["guard"] is not None else {}),
@@ -2087,65 +2357,135 @@ def solve_blocks(
                     slot = worker_state.slot = next(worker_slots)
                 return solve_block(job, slot)
 
+            finished = None
+
+            def begin_sweep(sweep, begin):
+                nonlocal maximum, advice_state, segment_started, segment_prefix, segment_boundary_start, finished
+                if not begin:
+                    maximum = 0.0
+                if observer is not None and (advice_state is None or advice_state["sweep"] != sweep):
+                    advice_state = _new_advice(sweep, 0, scientific_sha)
+                    segment_started, segment_prefix = time.perf_counter(), 0.0
+                    segment_boundary_start = boundary_s
+                if coarse_factor is not None:
+                    finished = coarse_phase(sweep)
+                    if finished is not None:
+                        return None
+                    if local_step == "auto":
+                        local_steps["active"] = bool((progress.get("coarse") or {}).get("local_step_active"))
+                return local_steps["active"]
+
+            def run_native_plan():
+                """Keep Python provider, worker and observer objects live until C++ retires their block."""
+                jobs: dict[int, dict[str, Any]] = {}
+                results: dict[int, Any] = {}
+                block_started = None
+                block_boundary = 0.0
+
+                def prepare(sweep, block, stamp, reads):
+                    nonlocal block_started, block_boundary
+                    if observer is not None:
+                        block_started, block_boundary = time.perf_counter(), boundary_s
+                    job = prepare_block(sweep, block, stamp, gate=not colours, reads=reads)
+                    if isinstance(job, str):
+                        return False
+                    jobs[block] = job
+                    return True
+
+                def refresh(block):
+                    job = jobs[block]
+                    reader = exterior_reader(block if correction is not None else None)
+                    job["rows"], job["guard_rows"] = block_rows(job["lo"], job["hi"], reader)
+
+                def submit(block):
+                    job = jobs[block]
+                    results[block] = pool.submit(worker, job) if pool is not None else solve_block(job)
+
+                def collect(block):
+                    if pool is not None:
+                        results[block] = results[block].result()
+                    # A frozen colour retains only its owned outputs and commit metadata.
+                    job = jobs[block]
+                    jobs[block] = {k: job[k] for k in ("block", "key", "low", "prepared", "prepared_key")}
+
+                def publish(sweep, block):
+                    commit_block(sweep, jobs.pop(block), results.pop(block), block_started, block_boundary)
+
+                return native_plan.run(
+                    sweeps,
+                    first_sweep,
+                    first_block,
+                    local_workers,
+                    coupled_mask,
+                    stop=stopped,
+                    policy=policy_stopped if on_sweep is not None else None,
+                    begin=begin_sweep,
+                    prepare=prepare,
+                    refresh=refresh,
+                    submit=submit,
+                    collect=collect,
+                    commit=publish,
+                )
+
             try:
                 if first_block == len(ordered):
                     completed_advice()
-                if stopped():
-                    return emit("CHECKPOINTED_STOP")
-                if first_block in (0, len(ordered)) and policy_stopped():
-                    return emit("CHECKPOINTED_STOP")
-                if first_block == len(ordered):
-                    first_sweep, first_block, maximum = first_sweep + 1, 0, 0.0
-                for sweep in range(first_sweep, sweeps + 1):
-                    if sweep != first_sweep:
-                        maximum = 0.0
-                    if observer is not None and (advice_state is None or advice_state["sweep"] != sweep):
-                        advice_state = _new_advice(sweep, 0, scientific_sha)
-                        segment_started, segment_prefix = time.perf_counter(), 0.0
-                        segment_boundary_start = boundary_s
-                    if coarse_factor is not None:
-                        finished = coarse_phase(sweep)
-                        if finished is not None:
-                            return finished
-                        if local_step == "auto":
-                            local_steps["active"] = bool((progress.get("coarse") or {}).get("local_step_active"))
-                    begin = first_block if sweep == first_sweep else 0
-                    if colours:
-                        for index, (start, end) in enumerate(zip(batch_starts[:-1], batch_starts[1:])):
-                            if end <= begin:
-                                continue
-                            if stopped():
-                                return emit("CHECKPOINTED_STOP")
-                            if local_steps["active"] and index in coupled_batches:
-                                # Different cores of the same colour can share a fibre row or
-                                # eliminated group centre. Their individual step estimates at
-                                # a frozen field omit the cross term. Each solve reads the
-                                # commits of the blocks before it.
-                                guarded_batch(sweep, start, end)
-                                continue
-                            if colour_batch(sweep, start, end) == "stop":
-                                return emit("CHECKPOINTED_STOP")
-                    else:
-                        for block in range(begin, len(ordered)):
-                            block_started = time.perf_counter() if observer is not None else None
-                            block_boundary_start = boundary_s
-                            job = prepare_block(sweep, block, block, gate=True)
-                            if isinstance(job, str):
-                                return emit("CHECKPOINTED_STOP")
-                            solved = solve_block(job)
-                            if stopped():
-                                return emit("CHECKPOINTED_STOP")
-                            commit_block(sweep, job, solved, block_started, block_boundary_start)
-                            del job, solved
-                    if on_sweep is not None and (stopped() or policy_stopped()):
+                if native_plan is not None:
+                    if not run_native_plan():
+                        return finished if finished is not None else emit("CHECKPOINTED_STOP")
+                else:
+                    if stopped():
                         return emit("CHECKPOINTED_STOP")
+                    if first_block in (0, len(ordered)) and policy_stopped():
+                        return emit("CHECKPOINTED_STOP")
+                    if first_block == len(ordered):
+                        first_sweep, first_block, maximum = first_sweep + 1, 0, 0.0
+                    for sweep in range(first_sweep, sweeps + 1):
+                        begin = first_block if sweep == first_sweep else 0
+                        if begin_sweep(sweep, begin) is None:
+                            if finished is None:
+                                raise RuntimeError("coarse phase stopped without a terminal status")
+                            return finished
+                        if colours:
+                            for index, (start, end) in enumerate(zip(batch_starts[:-1], batch_starts[1:])):
+                                if end <= begin:
+                                    continue
+                                if stopped():
+                                    return emit("CHECKPOINTED_STOP")
+                                if local_steps["active"] and index in coupled_batches:
+                                    # Different cores of the same colour can share a fibre row or
+                                    # eliminated group centre. Their individual step estimates at
+                                    # a frozen field omit the cross term. Each solve reads the
+                                    # commits of the blocks before it.
+                                    guarded_batch(sweep, start, end)
+                                    continue
+                                if colour_batch(sweep, start, end) == "stop":
+                                    return emit("CHECKPOINTED_STOP")
+                        else:
+                            for block in range(begin, len(ordered)):
+                                block_started = time.perf_counter() if observer is not None else None
+                                block_boundary_start = boundary_s
+                                job = prepare_block(sweep, block, block, gate=True)
+                                if isinstance(job, str):
+                                    return emit("CHECKPOINTED_STOP")
+                                solved = solve_block(job)
+                                if stopped():
+                                    return emit("CHECKPOINTED_STOP")
+                                commit_block(sweep, job, solved, block_started, block_boundary_start)
+                                del job, solved
+                        if on_sweep is not None and (stopped() or policy_stopped()):
+                            return emit("CHECKPOINTED_STOP")
                 if verify_final_residual and residual_check["available"] and not verify_checkpoint():
                     return emit("CHECKPOINTED_STOP")
                 return emit("SWEEP_BUDGET_REACHED")
             except Exception as error:
                 if pool is not None:
                     pool.shutdown(wait=True, cancel_futures=True)  # No solve outlives the failure.
-                emit("RESOURCE_UNAVAILABLE" if isinstance(error, ResourceUnavailable) else "FAILED", error=str(error))
+                try:
+                    status = "RESOURCE_UNAVAILABLE" if isinstance(error, ResourceUnavailable) else "FAILED"
+                    emit(status, error=str(error))
+                except Exception as reporting_error:
+                    error.add_note(f"Could not publish failure status: {reporting_error}")
                 raise
             finally:
                 if pool is not None:

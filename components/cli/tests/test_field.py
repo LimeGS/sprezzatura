@@ -101,7 +101,7 @@ def test_fused_field_kernel_matches_eager_and_is_recorded(tmp_path):
     [
         {"preconditioner": "spectral"},
         {"field_kernel": "triton"},
-        {"field_kernel": "native", "preconditioner": "amg"},
+        {"field_kernel": "native", "preconditioner": "amg", "device": "cuda:0"},
         {"field_kernel": "native", "prepared_cache_bytes": 1},
         {"prepared_cache_bytes": True},
         {"prepared_cache_bytes": -1},

@@ -1,20 +1,18 @@
 #include "wf/field.hpp"
 
 #include "arithmetic.hpp"
+#include "gauge.hpp"
 
 #include <algorithm>
-#include <limits>
-#include <map>
 
 namespace wf {
 using namespace arithmetic;
 namespace {
 GridOperator make_grid(const wf_field_input_v1& p) {
     require(p.nodes && p.nodes <= std::vector<XYZ>().max_size() &&
-            p.target_xyz && p.weights && p.fixed, "invalid field buffers");
+            p.target_xyz && p.weights, "invalid field buffers");
     require((p.reference == nullptr) == (p.reference_weight == nullptr),
             "reference and reference_weight must be supplied together");
-    require(checked(p.rtol) > 0, "rtol must be positive");
     require(p.pair_count <= std::vector<NodePair>().max_size() && (!p.pair_count || p.pairs),
             "invalid field pair buffer");
     std::vector<NodePair> pairs(p.pair_count);
@@ -22,6 +20,12 @@ GridOperator make_grid(const wf_field_input_v1& p) {
         pairs[i] = {p.pairs[2 * i], p.pairs[2 * i + 1]};
     const ShapeZYX shape{p.shape_zyx[0], p.shape_zyx[1], p.shape_zyx[2]};
     return GridOperator(shape, {p.weights, p.nodes}, pairs, p.pair_weight);
+}
+
+GridOperator make_solver_grid(const wf_field_input_v1& p) {
+    require(p.fixed, "invalid field buffers");
+    require(checked(p.rtol) > 0, "rtol must be positive");
+    return make_grid(p);
 }
 
 std::optional<ConsensusOperator> make_constraints(const wf_field_input_v1& p) {
@@ -51,49 +55,6 @@ std::optional<ConsensusOperator> make_constraints(const wf_field_input_v1& p) {
     return ConsensusOperator(p.nodes, rows, {p.groups, p.rows});
 }
 
-// The caller must supply an explicit gauge. In its absence, require an
-// absolute witness beyond the row-sum rounding error, as in Core. A nonzero
-// floating-point response to ones alone can be a centering artifact.
-bool absolute_witness(const wf_field_input_v1& p) {
-    struct Bounds {
-        double lower = -std::numeric_limits<double>::infinity();
-        double upper = std::numeric_limits<double>::infinity();
-        double lower_weight = 0, upper_weight = 0;
-    };
-    std::map<std::int64_t, Bounds> groups;
-    const auto floor = std::sqrt(std::numeric_limits<double>::denorm_min());
-    for (std::size_t i = 0; i < p.rows; ++i) {
-        const double w = p.row_weights[i];
-        if (!w) continue;
-        double sum = 0, magnitude = 0;
-        const auto begin = p.indptr[i], end = p.indptr[i + 1];
-        for (auto j = begin; j < end; ++j) {
-            sum = checked(sum + p.data[j]);
-            magnitude = checked(magnitude + std::abs(p.data[j]));
-        }
-        const double error = (end - begin + 2) * std::numeric_limits<double>::epsilon() * magnitude;
-        if (p.groups[i] < 0) {
-            if (std::sqrt(w) * (std::abs(sum) - error) >= floor) return true;
-        } else {
-            auto& g = groups[p.groups[i]];
-            if (sum - error >= g.lower) {
-                g.lower = sum - error;
-                g.lower_weight = w;
-            }
-            if (sum + error <= g.upper) {
-                g.upper = sum + error;
-                g.upper_weight = w;
-            }
-        }
-    }
-    // Two distinct responses within the same group anchor the uniform mode.
-    for (const auto& [id, g] : groups) {
-        const auto mass = std::min(g.lower_weight, g.upper_weight);
-        if (std::sqrt(mass) * ((g.lower - g.upper) / std::sqrt(2.0)) >= floor) return true;
-    }
-    return false;
-}
-
 Vector gradient_rhs(const GridOperator& grid, const wf_field_input_v1& p) {
     std::vector<XYZ> target(p.nodes);
     for (std::size_t i = 0; i < p.nodes; ++i)
@@ -109,7 +70,7 @@ void add(Vector& out, const Vector& term, double sign = 1) {
 }  // namespace
 
 FieldSystem::FieldSystem(const wf_field_input_v1& p)
-    : grid(make_grid(p)), constraints(make_constraints(p)), fixed(p.nodes), fixed_values(p.nodes),
+    : grid(make_solver_grid(p)), constraints(make_constraints(p)), fixed(p.nodes), fixed_values(p.nodes),
       rhs(gradient_rhs(grid, p)), inverse(grid.diagonal()), initial(p.nodes) {
     if (constraints) add(rhs, constraints->rhs());
     if (p.reference_weight) reference_weight.resize(p.nodes);
@@ -134,7 +95,11 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p)
         }
     }
     if (!anchored) {
-        require(constraints && absolute_witness(p), "missing or unresolved absolute constraint gauge");
+        const auto row = [&](size_t i) {
+            return std::span(p.data, p.nnz).subspan(p.indptr[i], p.indptr[i + 1] - p.indptr[i]);
+        };
+        require(constraints && absolute_witness(p.rows, p.row_weights, p.groups, row),
+                "missing or unresolved absolute constraint gauge");
         const auto response = constraints->matvec(Vector(p.nodes, 1));
         require(std::any_of(response.begin(), response.end(), [](double x) { return x != 0; }),
                 "absolute constraint gauge lost in normal equations");
@@ -156,6 +121,19 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p)
             inverse[i] = divide(1, inverse[i]);
         }
     }
+}
+
+Vector field_residual(const wf_field_input_v1& p, std::span<const double> values) {
+    require(!p.reference && !p.pair_count && values.size() == p.nodes, "invalid crop residual input");
+    const auto grid = make_grid(p);
+    auto rhs = gradient_rhs(grid, p);
+    auto product = grid.matvec(values);
+    if (const auto rows = make_constraints(p)) {
+        add(rhs, rows->rhs());
+        add(product, rows->matvec(values));
+    }
+    add(rhs, product, -1);
+    return rhs;
 }
 
 Vector FieldSystem::matvec(std::span<const double> x) const {

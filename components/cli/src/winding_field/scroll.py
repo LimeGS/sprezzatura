@@ -585,8 +585,8 @@ def plan(args):
         if tile_memory
         else ("jacobi" if args.tile_preconditioner == "auto" else args.tile_preconditioner)
     )
-    if args.tile_kernel == "native" and preconditioner != "jacobi":
-        raise ValueError("native tiles require --tile-preconditioner jacobi")
+    if args.tile_kernel == "native" and preconditioner != "jacobi" and args.device != "cpu":
+        raise ValueError("native tiles on CUDA require --tile-preconditioner jacobi")
     axes = [tile_ranges(n, tile_nodes, args.overlap_nodes) for n in grid["shape_zyx"]]
     grid_origin_xyz = np.asarray(grid["origin_zyx_um"])[::-1]
     margin_um = 2 * grid["spacing_um"]
@@ -2664,7 +2664,7 @@ def _parser():
         default="eager",
         help="eager (default); fused: solve tiles with the fused Triton GPU kernels "
         "(run --field-kernel fused; CUDA only, same system and stopping rules). "
-        "native selects the C++ FP64 Jacobi solver for each tile",
+        "native selects C++ FP64 for each tile (CPU Jacobi or AMG, CUDA Jacobi)",
     )
     p.add_argument(
         "--overlap-nodes",

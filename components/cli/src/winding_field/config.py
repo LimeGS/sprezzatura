@@ -210,12 +210,16 @@ def field_defaults(config):
     return config
 
 
-def validate_field_kernel(kernel, preconditioner, prepared_cache_bytes, dtype="float64"):
+def validate_field_kernel(
+    kernel, preconditioner, prepared_cache_bytes, dtype="float64", *, devices=("cpu",)
+):
     if kernel not in ("eager", "fused", "native"):
         raise ValueError("field_kernel must be eager, fused or native")
     if kernel == "native":
-        if preconditioner != "jacobi" or dtype != "float64":
-            raise ValueError("native field solves require float64 and the jacobi preconditioner")
+        if dtype != "float64" or preconditioner not in ("jacobi", "amg"):
+            raise ValueError("native field solves require float64 and jacobi or amg")
+        if preconditioner == "amg" and any(d != "cpu" for d in devices):
+            raise ValueError("native CUDA field solves require the jacobi preconditioner")
         if prepared_cache_bytes != 0:
             raise ValueError("native field solves require prepared_cache_bytes=0")
 
@@ -270,6 +274,7 @@ def validate_config(config):
         config.get("field_kernel", "eager"),
         config.get("preconditioner", "jacobi"),
         config.get("prepared_cache_bytes", 0),
+        devices=config.get("field_local_devices") or [config.get("device", "cpu")],
     )
     if config.get("field_status_policy", "all") not in ("all", "checkpoints"):
         raise ValueError("field_status_policy must be all or checkpoints")

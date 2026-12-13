@@ -19,4 +19,8 @@ struct FieldSystem {
     // Vectors in the reduced space have zero at every fixed node.
     Vector matvec(std::span<const double> x) const;
 };
+
+// Full b - A x before masking. Residuals on a crop need neither a gauge
+// nor a positive free diagonal. Field blocks express penalties as CSR rows.
+Vector field_residual(const wf_field_input_v1& input, std::span<const double> values);
 }  // namespace wf

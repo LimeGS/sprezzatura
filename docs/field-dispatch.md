@@ -1,10 +1,32 @@
-# Native local solves in Core
+# Native block sweeps in Core
 
-Set `kernel="native"` in `block_solver.solve_blocks` to run each local FP64
-Jacobi PCG solve in C++. Core continues to read the current halo, restrict the
-constraint rows, apply coarse corrections and energy checks, and publish owned
-cores in order. Existing eager and fused runs keep their checkpoint formats.
-The default kernel remains eager.
+Set `kernel="native"` in `block_solver.solve_blocks` to run FP64 sweeps with
+the C++20 host library. Core defaults to `eager`. The Python `eager` and
+`fused` paths keep their existing checkpoint formats.
+
+## What runs where
+
+- The [host scheduler](../engine/include/wf/plan.h) validates traversal and
+  orders preparation, worker submission and commits. It checks whether
+  a constraint crosses an active batch and refreshes stale exterior reads.
+- C++ builds the halo and fixed masks, [restricts stencils](../engine/include/wf/restrict.h)
+  to local CSR and shifts targets using the current exterior field. It keeps
+  all members of a touched group, including rows with no local columns.
+- Local PCG uses [CPU Jacobi or AMG](field-preconditioners.md) or
+  [CUDA Jacobi](field-cuda.md). The optional [coarse correction](../engine/include/wf/coarse.h)
+  runs on the host. C++ assembles the trilinear Galerkin operator, reduces
+  residuals in block order, solves by direct factorization or AMG-PCG and
+  prolongs the correction. Set `coarse_factor` to an integer of at least
+  two on a full domain to enable it.
+- The host evaluates energy safeguards and previews the decoded candidate
+  before a guarded commit. The [checkpoint writer](../engine/include/wf/checkpoint.h)
+  handles the exclusive lease, chunk encoding, hashes, durable publication
+  and recovery of the last committed generation.
+
+Python connects the scheduler to observation and boundary providers, custom
+constraint callbacks, device admission, stop requests and sweep policies.
+It also serializes JSON, NPY and NPZ records. Keep providers deterministic
+and pin their inputs in the caller's identity.
 
 ## CPU example
 
@@ -46,18 +68,21 @@ with TemporaryDirectory() as work:
     assert result["global_converged"]
 ```
 
-For real runs, use a persistent directory and bind the observation, calibration,
-coordinate and boundary identities in the caller's identity. Native runs reject
-FP32, AMG and nonzero `prepared_cache_bytes`. The chunk and observation caches
-remain available.
+For real runs, use a persistent directory and include observation, calibration,
+coordinate and boundary identities. Use `dtype="float64"` and
+`prepared_cache_bytes=0`. The chunk and observation caches remain available.
+To try CPU AMG, change the example to `preconditioner="amg"`. Block
+workflows reject spectral preconditioning because a crop can have a
+partially fixed boundary.
 
 ## CUDA workers
 
-Configure a CUDA build with `-DWF_CUDA=ON`, build the `wf_cuda` target and set
-`WF_CUDA_LIBRARY` to the resulting shared library. Select `device="cuda:0"`.
-Unindexed `"cuda"` selects visible ordinal zero for the local solver. Each
-call passes host arrays to the SDK and returns a host FP64 crop. Surrounding
-PyTorch operations on CUDA require CUDA-enabled PyTorch.
+Follow the [CUDA build instructions](field-cuda.md) for both `wf_solver`
+and `wf_cuda`. Set `WF_SOLVER_LIBRARY` and `WF_CUDA_LIBRARY` in the
+environment inherited by workers. The host engine is required even when
+every local solve runs on CUDA. Select `device="cuda:0"` and
+`preconditioner="jacobi"`. Unindexed `"cuda"` selects visible ordinal zero.
+The SDK passes host arrays to each device and returns a host FP64 crop.
 
 For two visible GPUs use `colours=8`, `checkpoint="sweep"`, `local_workers=2`
 and `local_devices=["cuda:0", "cuda:1"]`. The halo must fit within a chunk.
@@ -68,16 +93,33 @@ binary. Native dispatch never retries with PyTorch.
 ## Identity and recovery
 
 `native_solver_identity(device, local_devices)` probes every distinct worker
-device. Use `probe=False` to hash the files without loading the library before
-acquiring a device lease. When `solve_blocks` receives an `admit` callback,
-the probe waits for the first successful admission and checks the hashes
-again before computing a block.
+device. Use `probe=False` to hash the files without loading either library.
+When `solve_blocks` receives an `admit` callback, the local device probe
+waits for the first successful admission and checks the hashes again before
+computing a block. The host library is needed earlier for planning.
 
 `CHECKPOINT.json` records `identity.kernel="native"` and
-`identity.native_solver` with the backend, versioned kernel, library SHA-256
-and SDK field adapter SHA-256. `STATUS.json` includes the same `native_solver`
-and per-invocation `solver_kernels` counts. Keep the same implementation and
-problem when resuming. A different kernel, binary or adapter requires a new
-run. The last committed `progress.solver` describes the local solve before
-storage encoding. Sweep exhaustion alone establishes neither global numerical
-convergence nor physical acceptance.
+`identity.native_solver`. The latter identifies the host engine and local
+kernel, with SHA-256 digests for the host library (`engine_sha256`), local
+solver (`library_sha256`), field adapter (`adapter_sha256`), host bindings
+(`bindings_sha256`) and Core integration (`core_sha256`). `STATUS.json`
+includes the same `native_solver` and per-invocation `solver_kernels` counts.
+
+Keep the same implementation, preconditioner and problem when resuming.
+Start a new workspace for a changed binary, adapter or kernel. A block
+checkpoint resumes with the next unfinished block. A sweep checkpoint
+resumes from the last complete sweep, discarding unpublished work.
+
+## Check the saved field
+
+`progress.solver` describes the last local solve before storage encoding.
+Use `verify_final_residual=True` to check the decoded field after the sweep
+budget. It requires the full domain and either built-in `StencilConstraints`
+or no constraints. Partial domains and custom providers report the check
+as unavailable.
+
+With at most 4,096 nodes and 8,192 stencil slots, C++ compares the residual
+using exact arithmetic on the binary inputs. Larger problems use outward
+rounding bounds. A `precision_limited` result leaves global convergence
+unconfirmed. Inspect `global_converged` separately from local convergence
+and from physical acceptance of a reconstruction.

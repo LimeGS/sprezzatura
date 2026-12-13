@@ -45,6 +45,35 @@ typedef struct {
 int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
                       size_t capacity, wf_field_report_v1* report, char error[256]);
 
+// Optional CPU-only choices. The Jacobi ABI above stays unchanged on both
+// backends. A spectral solve needs one fixed point, all six faces or all
+// nodes fixed. AMG accepts the same fixed masks as Jacobi.
+enum { WF_FIELD_JACOBI = 0, WF_FIELD_AMG = 1, WF_FIELD_SPECTRAL = 2 };
+enum { WF_SPECTRAL_POINT = 1, WF_SPECTRAL_FACES = 2, WF_SPECTRAL_ALL_FIXED = 3 };
+typedef struct {
+    int spectral_kind;  // zero unless spectral
+    int projected_groups;  // AMG setup included group-mean rank-one terms
+    double alpha;  // mean nodal weight for spectral
+} wf_field_preconditioner_v1;
+
+// Same buffer and error contract as wf_field_solve_v1. The metadata pointer
+// must be non-NULL. Unknown choices and unsupported masks fail explicitly.
+int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
+                                     double* output, size_t capacity, wf_field_report_v1* report,
+                                     wf_field_preconditioner_v1* metadata, char error[256]);
+
+// CPU-only absolute field-error gate. Report the ordinary residual test and
+// the extra gate independently. The field passes only if both gates pass.
+// Infinity in a bound means there is no finite certificate.
+typedef struct {
+    double factor, residual_upper, error_upper, threshold, nominal;
+    int accepted;
+} wf_field_accuracy_v1;
+int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy, double field_atol,
+                                double* output, size_t capacity, wf_field_report_v1* report,
+                                wf_field_preconditioner_v1* metadata, wf_field_accuracy_v1* accuracy,
+                                char error[256]);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,11 +1,16 @@
 # C++ field solves in the scientific CLI
 
-Use `--field-kernel native` on `winding-field run` to solve each overlapping
-field block in C++. The [installed SDK](field-sdk.md) calls `libwf_solver`
-in process. Core schedules the blocks, applies the overlap and commits each
-owned core.
-The CLI prepares observations and fibre constraints, reads the field checkpoint
-and produces meshes and charts.
+Use `--field-kernel native` on `winding-field run` to run the
+[C++20 block engine](field-dispatch.md) in process. The host library
+schedules overlapping solves, restricts fibre and model constraints,
+applies coarse corrections, checks energy, publishes checkpoints and
+verifies saved fields. Python supplies observation and geometry providers,
+manages workflow callbacks and serializes the existing file formats.
+Prediction, mesh generation and chart export keep their own backends.
+
+The native kernel is opt-in. Ordinary CLI runs default to `eager` and
+select `fused` by default with `--field-coarse-factor`. Prepared block
+recipes default to `eager`.
 
 For [prepared observation arrays](../components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
 select `solver.kernel = "native"` in the recipe or pass `--kernel native`.
@@ -34,11 +39,16 @@ uv pip install --python "$SCIENCE_PYTHON" --offline --no-index --no-deps \
 "$SCIENCE_PYTHON" -I tests/native_field_pipeline.py
 ```
 
-These commands target Linux. Keep the shared library and the three project
-wheels from the same checkout. The CPU route uses FP64 Jacobi-preconditioned
-conjugate gradients with `prepared_cache_bytes=0`. An explicit native request
-fails if the library is unavailable, the precision is float32, the
-preconditioner is AMG or the prepared operator cache is enabled.
+These commands target Linux. Keep the shared libraries and all three
+wheels from the same checkout. Native block runs require FP64 and
+`prepared_cache_bytes=0`. On CPU choose `--preconditioner jacobi` (the
+default) or `--preconditioner amg`. Spectral preconditioning is available
+for [compatible in-memory grids](field-preconditioners.md) only.
+
+For [CUDA](field-cuda.md), build both `wf_solver` and `wf_cuda`, set
+`WF_SOLVER_LIBRARY` and `WF_CUDA_LIBRARY`, and use Jacobi. Even when
+the local solves run on CUDA the host library runs the sweep. A missing
+library or unsupported policy fails the request without a fallback.
 
 ## Run from synthetic CT to an atlas
 
@@ -59,9 +69,11 @@ synthetic(sys.argv[1])' "$work/ct.zarr"
 
 Open `$work/atlas/index.html` to inspect the chart previews. In
 `FIELD.json`, check `solver.solver_kernels` for `{"native-cpu-v1": 1}` and
-`solver.native_solver.library_sha256` for the digest of the loaded library.
-The field stage also records its checkpoint digest. For an interrupted CT
-run, remove any user-created `STOP` file and run
+`solver.native_solver.library_sha256` for the local solver digest.
+`solver.native_solver.engine_sha256` identifies the host engine. The two
+digests match in this CPU example. The field stage also records its
+checkpoint digest. For an interrupted CT run, remove any user-created
+`STOP` file and run
 `"$SCIENCE_PYTHON" -I -m winding_field resume "$work/atlas"`.
 
 ## Resume and verify prepared blocks
@@ -81,15 +93,19 @@ To request a stop during construction, create `$work/blocks/STOP`. Wait for
 `CHECKPOINTED_STOP`, remove the marker and run
 `"$SCIENCE_PYTHON" -I -m winding_field prepared resume --output "$work/blocks"`.
 Keep the sibling request file, inputs, runtime, `CHECKPOINT.json` and all its
-referenced chunks together. The checkpoint records the kernel, SDK adapter
-and library digests. Changing kernels requires a fresh output. In
+referenced chunks together. The [checkpoint identity](field-dispatch.md#identity-and-recovery)
+binds the kernel, Core and SDK adapters, and library digests. Changing
+kernels or preconditioners requires a fresh output. In
 `STATUS.json`, `solver_kernels` counts committed local solves in the current
 process. `completed_sweeps` includes earlier work.
 
 `SWEEP_BUDGET_REACHED` means the configured sweeps finished. Local residuals
 describe the solve before checkpoint encoding. Run `prepared verify` on the
-stored field to check the global free-node residual and fixed values. Exit 3
-indicates an unconverged field. The installed test compares an interrupted run
+stored field to check the global free-node residual and fixed values. This
+CLI check streams the decoded field and reports the nominal FP64 residual.
+Core's optional [final residual check](field-dispatch.md#check-the-saved-field)
+uses exact or interval arithmetic. Exit 3 from `prepared verify` indicates
+an unconverged field. The installed test compares an interrupted run
 with a continuous run, the eager solver and an analytic field. Synthetic CPU
 checks leave physical acceptance, real-volume performance and GPU qualification
 open.

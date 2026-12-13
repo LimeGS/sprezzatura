@@ -323,6 +323,75 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
         with self.assertRaisesRegex(ValueError, "initial"):
             solve_field(target, weights, initial=[[[7, free]]])
 
+    def test_core_dispatches_native_without_torch_iterations(self):
+        with patch(
+            "field_solver.field_kernels.pcg",
+            side_effect=AssertionError("unexpected fallback"),
+        ):
+            field, info = core_solve(
+                self.target,
+                self.weights,
+                self.spacing,
+                kernel="native",
+                dtype="float64",
+                field_atol=1e-6,
+            )
+        self.assertTrue(info["converged"])
+        self.assertEqual(info["kernel"], "native-cpu-v1")
+        np.testing.assert_array_equal(
+            field,
+            solve_field(self.target, self.weights, self.spacing, field_atol=1e-6)[0],
+        )
+        for options in (
+            {"dtype": "float32"},
+            {"dtype": "float64", "return_tensor": True},
+        ):
+            with self.assertRaisesRegex(ValueError, "native"):
+                core_solve(self.target, self.weights, kernel="native", **options)
+
+    def test_cpu_field_error_bound(self):
+        shape = (1, 1, 7)
+        target = np.zeros((*shape, 3))
+        target[..., 0] = 1.0
+        exact = np.arange(7.0).reshape(shape)
+        group = QuadraticConstraints(
+            np.eye(7)[[0, 3, 5]], [2, 3, 1], [7, 10, 12], [4, 4, 4]
+        )
+        for options in (
+            {},
+            {"preconditioner": "spectral"},
+            {"preconditioner": "amg"},
+            {"reference": exact, "reference_weight": 1.5},
+            {"constraints": group},
+            {"fixed": exact},
+        ):
+            with self.subTest(options=options):
+                field, info = solve_field(
+                    target, np.ones(shape), field_atol=1e-8, rtol=1e-12, **options
+                )
+                self.assertTrue(info["converged"])
+                self.assertEqual(
+                    info["convergence_criterion"], "residual_and_field_error_bound"
+                )
+                self.assertGreaterEqual(
+                    info["field_error_bound"], np.max(np.abs(field - exact))
+                )
+                self.assertLessEqual(info["field_error_bound"], 1e-8)
+                self.assertEqual(info["max_anchor_error"], 0)
+                json.dumps(info, allow_nan=False)
+
+    def test_cpu_certificate_detects_cancellation_at_large_anchor(self):
+        target = np.zeros((1, 1, 2, 3))
+        target[..., 0] = 1.0
+        _, info = solve_field(
+            target, np.ones((1, 1, 2)), fixed=[[[1e16, np.nan]]], field_atol=0.01
+        )
+        self.assertEqual(info["residual_norm"], 0.0)
+        self.assertEqual(info["field_residual_norm"], 1.0)
+        self.assertGreaterEqual(info["field_error_bound"], 1.0)
+        self.assertFalse(info["converged"])
+        self.assertEqual(info["reason"], "field_accuracy")
+
     def test_invalid_inputs_before_native_call(self):
         settings = {"target_xyz": self.target, "weights": self.weights}
         malformed = SimpleNamespace(
@@ -336,12 +405,17 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
         for bad in (
             {"dtype": "float32"},
             {"dtype": "complex128"},
-            {"preconditioner": "amg"},
-            {"preconditioner": "spectral"},
+            {"preconditioner": "amg", "device": "cuda:0"},
+            {"preconditioner": "spectral", "device": "cuda"},
+            {"preconditioner": "unsupported"},
             {"kernel": "fused"},
             {"return_tensor": True},
             {"prepared": object()},
-            {"field_atol": 1.0},
+            {"field_atol": 0},
+            {"field_atol": -1.0},
+            {"field_atol": 1.0, "device": "cuda:0"},
+            {"field_atol": math.nan},
+            {"field_atol": True},
             {"rtol": 0},
             {"rtol": math.inf},
             {"maxiter": False},

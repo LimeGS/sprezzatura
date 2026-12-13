@@ -540,8 +540,8 @@ def _parse_command(argv):
                 "default: eager (fused with --field-coarse-factor); fused runs the Jacobi/AMG field iterations with Triton GPU "
                 "kernels (CUDA only, ~2x faster Jacobi solves on a GTX 1660, same system and stopping "
                 "rules; falls back to eager elsewhere and records the kernel in the receipt). "
-                "native requires FP64 Jacobi, zero prepared cache and the matching C++ "
-                "library (CPU or CUDA). No fallback."
+                "native requires FP64, zero prepared cache and the matching C++ host engine. "
+                "Use CPU Jacobi or AMG, or CUDA Jacobi with the device library. No fallback."
             ),
         )
         p.add_argument(

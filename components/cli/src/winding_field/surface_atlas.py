@@ -10,6 +10,7 @@ Pitch/offsets are in the declared world units. This is NOT blind autonomous reco
 
 import argparse
 import json
+import math
 import sys
 import time
 from datetime import UTC, datetime
@@ -99,17 +100,69 @@ def face_components(faces, ids):
     return sorted([ids[labels == k] for k in range(count)], key=lambda x: int(x.min()))
 
 
+def _mul_add(x, y, value):
+    # Use Python floats for sumprod's extended precision, with one rounding
+    # back to binary64. Python 3.11 has no sumprod.
+    if hasattr(math, "sumprod"):
+        return math.sumprod((x, 1.0), (y, value))
+    from fractions import Fraction
+
+    return float(Fraction(x) * Fraction(y) + Fraction(value))
+
+
+def _planar_projection(centers, centered, i, j):
+    # Solve the 2x2 covariance eigenproblem directly. LAPACK's principal
+    # vectors can differ by an ulp even on a regular, axis-aligned grid.
+    x, y = centered[:, i], centered[:, j]
+    difference = (x * x).sum() - (y * y).sum()
+    cross = (x * y).sum()
+    if cross == 0:
+        return centers[:, i if difference >= 0 else j]
+    theta = 0.5 * math.atan2(2 * cross, difference)
+    dx, dy = math.cos(theta), math.sin(theta)
+    if abs(dy) > abs(dx) and dy < 0:
+        dx, dy = -dx, -dy
+
+    # Match the fused reference dot, including at median ties. Bound the
+    # temporaries and use scalar refinement only if the extended-precision
+    # product and sum could straddle a binary64 rounding boundary.
+    result = np.empty(len(centers))
+    for start in range(0, len(result), 65536):
+        rows = slice(start, start + 65536)
+        first = centers[rows, i] * dx
+        last = centers[rows, j]
+        product = last.astype(np.longdouble) * dy
+        value = first + product
+        error = 4 * np.finfo(np.longdouble).eps * (abs(first) + abs(product))
+        block = result[rows]
+        block[:] = value
+        ambiguous = (value - error).astype(float) != (value + error).astype(float)
+        for k in np.flatnonzero(ambiguous):
+            block[k] = _mul_add(float(last[k]), dy, float(first[k]))
+    return result
+
+
+def _centroid_projection(centers):
+    centered = centers - centers.mean(0)
+    varying = np.flatnonzero(centers.max(0) != centers.min(0))
+    if len(varying) == 2:
+        return _planar_projection(centers, centered, *varying)
+    if len(varying) < 2:
+        return centers[:, varying[0] if len(varying) else 0]
+    _, _, axes = np.linalg.svd(centered, full_matrices=False)
+    axis = axes[0]
+    if axis[np.argmax(np.abs(axis))] < 0:
+        axis = -axis
+    return (centers * axis).sum(axis=1)
+
+
 def split_faces(vertices, faces, face_ids):
     """Balanced longest-PCA-axis centroid cut, then edge-connected components."""
     face_ids = np.asarray(face_ids, dtype=np.int64)
     if len(face_ids) < 2:
         return [face_ids]
-    centers = vertices[faces[face_ids]].mean(1)
-    _, _, axes = np.linalg.svd(centers - centers.mean(0), full_matrices=False)
-    axis = axes[0]
-    if axis[np.argmax(np.abs(axis))] < 0:
-        axis = -axis
-    order = np.lexsort((face_ids, centers @ axis))
+    centers = vertices[faces[face_ids]].mean(1, dtype=np.float64)
+    order = np.lexsort((face_ids, _centroid_projection(centers)))
     halves = [face_ids[order[: len(order) // 2]], face_ids[order[len(order) // 2 :]]]
     return [piece for half in halves for piece in face_components(faces, half)]
 

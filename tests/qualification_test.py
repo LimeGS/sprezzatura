@@ -4,9 +4,41 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import qualification as q
+
+
+def gpu_measurement(head):
+    # Synthetic receipt for parser tests only. Never dispatch this as a GPU job.
+    devices = {
+        f"cuda:{i}": {"uuid_sha256": str(i) * 64, "model": "test"} for i in range(2)
+    }
+    trials = []
+    for width, first, last in ((1, 0, 3), (2, 0, 3), (1, 0, 1), (2, 1, 3)):
+        used = list(devices)[:width]
+        trials.append(
+            {
+                "start_checkpoint": str(first) * 64,
+                "end_checkpoint": str(last) * 64,
+                "sweeps": list(range(first, last + 1)),
+                "status": "CHECKPOINTED_STOP" if last == 1 else "SWEEP_BUDGET_REACHED",
+                "local_solves_converged": True,
+                "solves": {key: (last - first) * 12 // width for key in used},
+                "peak_allocated_bytes": {key: 1024 for key in used},
+                "elapsed": 1.0,
+                "field_sha256": str(last) * 64,
+            }
+        )
+    return {
+        "candidate": head,
+        "cuda": "test",
+        "torch": "test",
+        "devices": devices,
+        "trials": trials,
+        "field_sha256": "3" * 64,
+    }
 
 
 class Qualification(unittest.TestCase):
@@ -83,8 +115,22 @@ class Qualification(unittest.TestCase):
     def test_cpu_qualifies_installed_binding_and_grid(self):
         for action in ("test-cpu", "verify", "qualify"):
             jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertEqual(jobs["portable-cpu"].requires, ("installed-identity",))
+            self.assertIn("--portable", jobs["portable-cpu"].argv)
+            self.assertNotIn("--recorded", jobs["portable-cpu"].argv)
             self.assertIn("grid_test", jobs["ct-build"].argv)
             self.assertIn("wf_solver", jobs["ct-build"].argv)
+            self.assertIn("field_test", jobs["ct-build"].argv)
+            self.assertEqual(jobs["field-native"].requires, ("ct-build",))
+            self.assertIn("--no-tests=error", jobs["field-native"].argv)
+            for target, test in q.FIELD_NATIVE.items():
+                self.assertIn(target, jobs["ct-build"].argv)
+                self.assertRegex(test, jobs["field-native"].argv[-1])
+            for name, script in q.FIELD_SUITES.items():
+                self.assertEqual(
+                    jobs[name].requires, ("field-native", "installed-identity")
+                )
+                self.assertEqual(jobs[name].argv[1:], ("-I", script))
             self.assertIn("ct-build", jobs["profiles"].requires)
             self.assertEqual(
                 "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
@@ -99,6 +145,88 @@ class Qualification(unittest.TestCase):
                 job for job in q.plan("test-ct", self.out) if job.name == "ct-build"
             ).argv,
         )
+
+    def test_field_suites_cover_sdk_scripts_only(self):
+        # Separate campaigns, a helper imported by native_prepared, and a
+        # root unittest. These can't be run as standalone field suites.
+        separate = {
+            "tests/native_ct.py",
+            "tests/native_grid.py",
+            "tests/native_prepared.py",
+            "tests/native_observation.py",
+            "tests/native_certificate_test.py",
+        }
+        scripts = {
+            path.relative_to(q.ROOT).as_posix()
+            for path in (q.ROOT / "tests").glob("native_*.py")
+        }
+        suites = set(q.FIELD_SUITES.values())
+        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/native_field.py")
+        self.assertEqual(
+            q.FIELD_SUITES["field-pipeline"], "tests/native_field_pipeline.py"
+        )
+        self.assertFalse(scripts - separate - suites)
+        self.assertFalse(suites & separate)
+
+    def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
+        for failure in (None, "tests/native_field.py"):
+            results = [
+                SimpleNamespace(returncode=int(script == failure))
+                for script in q.FIELD_SUITES.values()
+            ]
+            with (
+                patch.object(sys, "argv", ["tools/qualification.py", "field-sdk"]),
+                patch.object(q.subprocess, "run", side_effect=results) as run,
+                patch("builtins.print"),
+            ):
+                self.assertEqual(q.main(), int(failure is not None))
+            self.assertEqual(
+                [call.args[0] for call in run.call_args_list],
+                [[sys.executable, "-I", script] for script in q.FIELD_SUITES.values()],
+            )
+
+    def test_field_gpu_uses_the_candidate_library_and_installed_sdk(self):
+        for action in ("test-cuda", "test-multigpu", "qualify"):
+            jobs = {job.name: job for job in q.plan(action, self.out)}
+            self.assertIn("-DWF_CUDA=ON", jobs["cuda-field-configure"].argv)
+            self.assertIn("wf_cuda", jobs["cuda-field-build"].argv)
+            self.assertIn("wf_solver", jobs["cuda-field-build"].argv)
+            self.assertEqual(
+                jobs["cuda-field"].requires, ("cuda-field-build", "installed-identity")
+            )
+            library = str(self.out / "field-cuda/libwf_cuda.so")
+            self.assertEqual(jobs["cuda-field"].argv[1], "-I")
+            self.assertIn(library, jobs["cuda-field"].argv)
+            self.assertEqual("cuda-field-multi" in jobs, action != "test-cuda")
+            if action != "test-cuda":
+                self.assertEqual(jobs["cuda-field-multi"].argv[1], "-I")
+                self.assertIn(library, jobs["cuda-field-multi"].argv)
+                self.assertEqual(jobs["cuda-field-multi"].requires, ("cuda-field",))
+
+    def test_field_suites_pin_the_matching_host_library(self):
+        cpu = (
+            "ct/libwf_solver.dylib"
+            if sys.platform == "darwin"
+            else "ct/libwf_solver.so"
+        )
+        gpu = "field-cuda/libwf_solver.so"
+        jobs = {job.name: job for job in q.plan("qualify", self.root)}
+        with (
+            patch.dict(os.environ, WF_SOLVER_LIBRARY="/stale.so"),
+            patch.object(
+                q.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+            ) as run,
+        ):
+            for name in (*q.FIELD_SUITES, "cuda-field", "cuda-field-multi"):
+                job = jobs[name]
+                prior = {dep: {"status": "PASS"} for dep in job.requires}
+                self.assertEqual(
+                    q.execute(job, self.root, prior, "head")["status"], "PASS"
+                )
+                expected = self.root / (cpu if name in q.FIELD_SUITES else gpu)
+                self.assertEqual(
+                    run.call_args.kwargs["env"]["WF_SOLVER_LIBRARY"], str(expected)
+                )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (
@@ -218,6 +346,54 @@ class Qualification(unittest.TestCase):
                 backend="cuda",
             )
             self.assertEqual(q.execute(check, out, {}, "head")["status"], expected)
+
+    def test_multigpu_rejects_exit_only_or_contradictory_evidence(self):
+        check = q.Check("multigpu", (sys.executable, "-c", "pass"), backend="multi-gpu")
+        self.assertEqual(q.execute(check, self.root, {}, "head")["status"], "FAIL")
+        self.assertTrue(q.valid_multigpu(gpu_measurement("head"), "head"))
+        self.assertFalse(q.valid_multigpu(gpu_measurement("old"), "head"))
+        for trial, change in (
+            (0, {"field_sha256": "4" * 64}),
+            (1, {"solves": {"cuda:0": 36}}),
+            (1, {"solves": {"cuda:0": 18, "cuda:1": 17}}),
+            (1, {"peak_allocated_bytes": {"cuda:0": 100, "cuda:1": 0}}),
+            (1, {"elapsed": float("nan")}),
+            (2, {"status": "SWEEP_BUDGET_REACHED"}),
+            (3, {"start_checkpoint": "4" * 64}),
+            (3, {"sweeps": [0, 1, 2, 3]}),
+            (3, {"field_sha256": "5" * 64}),
+            (3, {"local_solves_converged": False}),
+        ):
+            with self.subTest(change=change):
+                data = gpu_measurement("head")
+                data["trials"][trial].update(change)
+                self.assertFalse(q.valid_multigpu(data, "head"))
+        data = gpu_measurement("head")
+        data["devices"]["cuda:1"] = data["devices"]["cuda:0"]
+        self.assertFalse(q.valid_multigpu(data, "head"))
+
+    def test_gpu_inventory_requires_two_distinct_physical_boards(self):
+        boards = ["00000000-0000-0000-0000-00000000000" + str(n) for n in (1, 2, 3)]
+        visible = boards[:2]
+        torch = SimpleNamespace(
+            version=SimpleNamespace(cuda="test"),
+            cuda=SimpleNamespace(
+                device_count=lambda: 2,
+                get_device_properties=lambda i: SimpleNamespace(
+                    uuid=visible[i], name="test"
+                ),
+            ),
+        )
+        with patch.object(
+            q.subprocess,
+            "check_output",
+            return_value="".join(f"GPU-{d}\n" for d in boards[:2]),
+        ):
+            self.assertEqual(set(q.gpu_inventory(torch)), {"cuda:0", "cuda:1"})
+            for other in (boards[0], boards[2]):
+                visible[1] = other
+                with self.assertRaises(RuntimeError):
+                    q.gpu_inventory(torch)
 
     def test_partial_reference_cannot_pass_full_gate(self):
         path = self.root / "cli-reference"
@@ -414,29 +590,92 @@ class Qualification(unittest.TestCase):
             "multigpu",
         ):
             receipt = self.root / (name + ".json")
-            receipt.write_text(
-                json.dumps({"candidate": head, "check": name, "status": "PASS"})
-            )
+            result = {"candidate": head, "check": name, "status": "PASS"}
+            artifacts = {}
+            if name == "multigpu":
+                measurement = gpu_measurement(head)
+                gpu_log = self.root / "multigpu.log"
+                gpu_log.write_text(json.dumps(measurement))
+                artifacts[gpu_log.name] = q.digest(gpu_log)
+                result.update(
+                    name=name,
+                    measurement=measurement,
+                    backend="multi-gpu",
+                    exit=0,
+                    log=gpu_log.name,
+                    sha256=artifacts[gpu_log.name],
+                )
+            receipt.write_text(json.dumps(result, sort_keys=True))
+            artifacts[receipt.name] = q.digest(receipt)
             state["checks"][name] = {
                 "status": "PASS",
                 "revision": head,
-                "artifacts": {receipt.name: q.digest(receipt)},
+                "artifacts": artifacts,
             }
         self.root.joinpath("compatibility.csv").write_text(
             "operation_id,C_contract,C_UI_API_MCP,C_execution,C_science\nx,PASS,PASS,PASS,PASS\n"
         )
         contract = self.root / "deploy/candidate/cli-contract.snapshot.json"
         contract.parent.mkdir(parents=True)
+        lock = contract.with_name("runtime.lock.json")
+        runtime = {
+            "revision": head,
+            "variant": "cuda",
+            "contract_digest": "a" * 64,
+            "core": {"source_tree": trees["core"]},
+            "cli": {"source_tree": trees["cli"]},
+        }
+        lock.write_text(json.dumps(runtime))
 
-        def gaps(cases=1):
+        def gaps(cases=1, identity=runtime):
             contract.write_text(
-                json.dumps({"operations": [{"operation_id": "x"}] * cases})
+                json.dumps(
+                    {
+                        "operations": [{"operation_id": "x"}] * cases,
+                        "runtime_identity": identity,
+                        "contract_digest": "a" * 64,
+                    }
+                )
             )
             self.root.joinpath("state.json").write_text(json.dumps(state))
             with patch.object(q, "STUDIO", self.root):
                 return q.matrix_gaps(self.root)
 
         self.assertEqual(gaps(), [])
+        stale = "Studio runtime does not match candidate"
+        for change in (
+            {"revision": "0" * 40},
+            {"variant": "cpu"},
+            {"contract_digest": "b" * 64},
+            {"cli": {"source_tree": "1" * 40}},
+            {"core": {"source_tree": "2" * 40}},
+        ):
+            with self.subTest(change=change):
+                other = runtime | change
+                lock.write_text(json.dumps(other))
+                self.assertIn(stale, gaps(identity=other))
+        lock.write_text(json.dumps(runtime | {"image_id": "changed"}))
+        self.assertIn(stale, gaps())
+        lock.unlink()
+        self.assertIn(stale, gaps())
+        lock.write_text(json.dumps(runtime))
+        matrix = self.root / "compatibility.csv"
+        original = matrix.read_text()
+        matrix.write_text(
+            original.replace("C_contract", "C_contract,C_contract").replace(
+                "x,", "x,FAIL,", 1
+            )
+        )
+        self.assertIn("invalid Studio matrix headers", gaps())
+        for row in ["x,PASS,PASS,PASS,PASS,FAIL", "x,PASS,PASS,PASS"]:
+            matrix.write_text(original.splitlines()[0] + "\n" + row + "\n")
+            self.assertIn("invalid Studio matrix row width", gaps())
+        matrix.write_text(original)
+        self.root.joinpath("state.json").write_text(
+            '{"phase":"P01",' + json.dumps(state)[1:]
+        )
+        with patch.object(q, "STUDIO", self.root):
+            self.assertIn("invalid campaign state", q.matrix_gaps(self.root))
         self.assertIn("incomplete Studio inventory", gaps(2))
         state["integrated_candidate"]["monorepo"] = "stale"
         self.assertIn("monorepo revision changed", gaps())
@@ -446,6 +685,61 @@ class Qualification(unittest.TestCase):
         self.assertIn("multigpu", gaps())
         item["revision"] = head
         artifact = self.root / "multigpu.json"
+        receipt = json.loads(artifact.read_bytes())
+        log = self.root / "device.log"
+        log.write_text("diagnostics")
+        item["artifacts"][log.name] = q.digest(log)
+        self.assertEqual(gaps(), [])
+        for changes in (
+            {"status": "FAIL"},
+            {"candidate": "stale"},
+            {"check": "macos-arm64"},
+            {"measurement": None},
+            {"measurement": gpu_measurement("old")},
+            {"exit": 1},
+            {"exit": False},
+            {"exit": 0.0},
+            {"exit": None},
+            {"backend": "cpu"},
+            {"log": "device.log"},
+            {"sha256": "0" * 64},
+        ):
+            with self.subTest(changes=changes):
+                artifact.write_text(json.dumps(receipt | changes))
+                item["artifacts"][artifact.name] = q.digest(artifact)
+                self.assertIn("multigpu", gaps())
+        raw = gpu_log.read_text()
+        for altered in (
+            raw.replace('"elapsed": 1.0', '"elapsed": 2.0'),
+            raw.replace(
+                '"local_solves_converged": true', '"local_solves_converged": 1'
+            ),
+            '{"cuda":"test",' + raw[1:],
+        ):
+            gpu_log.write_text(altered)
+            item["artifacts"][gpu_log.name] = q.digest(gpu_log)
+            artifact.write_text(json.dumps(receipt | {"sha256": q.digest(gpu_log)}))
+            item["artifacts"][artifact.name] = q.digest(artifact)
+            self.assertIn("multigpu", gaps())
+        gpu_log.write_text(raw)
+        artifact.write_text(json.dumps(receipt))
+        item["artifacts"][artifact.name] = q.digest(artifact)
+        del item["artifacts"][gpu_log.name]
+        self.assertIn("multigpu", gaps())
+        item["artifacts"][gpu_log.name] = q.digest(gpu_log)
+        self.assertEqual(gaps(), [])
+        artifact.write_text('{"status":"FAIL",' + json.dumps(receipt)[1:])
+        item["artifacts"][artifact.name] = q.digest(artifact)
+        self.assertIn("multigpu", gaps())
+        artifact.write_text(json.dumps(receipt))
+        item["artifacts"] = {log.name: q.digest(log)}
+        self.assertIn("multigpu", gaps())
+        conflicting = self.root / "failed.json"
+        conflicting.write_text(json.dumps(receipt | {"status": "FAIL"}))
+        item["artifacts"] = {
+            f.name: q.digest(f) for f in [artifact, conflicting, gpu_log]
+        }
+        self.assertIn("multigpu", gaps())
         for path, expected in [
             ("no-such-file.json", "hash absent"),
             ("missing.json", q.digest(artifact)),

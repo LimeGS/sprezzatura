@@ -209,6 +209,38 @@ class SDK(unittest.TestCase):
         )
         self.assertEqual(run.solve(1).field, (2, 8))
 
+    def test_grid_budget_before_sample_conversion(self):
+        from sprezzatura.problem import _grid_budget
+
+        class Samples:
+            def __iter__(self):
+                raise AssertionError("read samples before grid admission")
+
+            def __len__(self):
+                return 65538
+
+        shape = (32, 32, 64)
+        with self.assertRaisesRegex(ValueError, "191488 > 131072"):
+            sp.FieldProblem.from_observations(
+                Samples(),
+                (),
+                shape_zyx=shape,
+                spacing_xyz_um=(1, 1, 1),
+                anchors=[(0, 0)],
+            )
+        with self.assertRaisesRegex(ValueError, "prepared row limit exceeded"):
+            sp.FieldProblem.from_observations(
+                Samples(),
+                (),
+                shape_zyx=(1, 1, 65536),
+                spacing_xyz_um=(1, 1, 1),
+                anchors=[(0, 0)],
+                pairs=Samples(),
+            )
+        self.assertEqual(_grid_budget(shape, True), (191488, 2097152 - 191488))
+        self.assertEqual(_grid_budget((1, 1, 65536), False), (65535, 65537))
+        self.assertEqual(_grid_budget((1, 1, 524288), True), (524287, 1572865))
+
     def test_reject_underflow_before_publication(self):
         path = self.root / "invalid.rows"
         for gradient, spacing in [(1e-200, 1e-200), (1e-200, 1e-110), (5e-324, 1)]:

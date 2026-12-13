@@ -2,7 +2,7 @@
 
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor, TimeoutError
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 import multiprocessing as mp
 import os
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -24,6 +25,9 @@ from .import_parallel import _spawn_environment
 from .surface_parallel import cpu_limit
 from .tifxyz_runtime import memory_report
 from .util import digest, file_sha
+
+if TYPE_CHECKING:
+    from sprezzatura.restrict import Rows
 
 _STATE = None
 WORKER_BASE_BYTES = 512 << 20
@@ -82,7 +86,7 @@ class PreparedBlock:
     hi: tuple
     identity: str
     observations: tuple
-    rows: QuadraticConstraints | None
+    rows: "QuadraticConstraints | Rows | None"
     retained_bytes: int
     worker_info: dict
 
@@ -140,22 +144,26 @@ def prepare_static_block(spec, lo, hi, build_rows=True):
         orientation=spec.get("orientation"),
     )
     observations = (*values, {"maps": spec["meta"]["tiles_sha256"]})
+    engine = spec.get("engine_sha256")
+    rows = None
     try:
-        rows = (
-            _constraint_rows(
-                db,
-                spec["meta"],
-                spec["fibres"],
-                spec["geometry"],
-                maps,
-                low,
-                high,
-                spec["weight"],
-                max_pairs=spec["max_pairs"],
-            )
-            if build_rows
-            else None
-        )
+        if build_rows:
+            if engine is not None:
+                from sprezzatura._engine import session
+
+            with session(engine) if engine is not None else nullcontext():
+                rows = _constraint_rows(
+                    db,
+                    spec["meta"],
+                    spec["fibres"],
+                    spec["geometry"],
+                    maps,
+                    low,
+                    high,
+                    spec["weight"],
+                    max_pairs=spec["max_pairs"],
+                    native=engine is not None,
+                )
     except sqlite3.DataError as error:
         if error.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
             raise
@@ -208,7 +216,13 @@ def validate_block(block, spec, lo, hi, *, build_rows):
     if (values[1] < 0).any():
         raise ValueError("CPU payload has negative weights")
     rows = block.rows
-    if rows is not None:
+    if rows is not None and spec.get("engine_sha256") is not None:
+        from sprezzatura.restrict import Rows
+
+        if not build_rows or not isinstance(rows, Rows):
+            raise ValueError("CPU payload has invalid native constraints")
+        rows.validate_local_pairs(shape, spec["weight"])
+    elif rows is not None:
         if (
             not build_rows
             or not isinstance(rows, QuadraticConstraints)

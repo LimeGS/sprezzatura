@@ -693,16 +693,43 @@ def test_solver_preconditioner_reaches_options_only_when_not_jacobi(tmp_path, po
         field_workflow.load_run_config(path)
 
 
-@pytest.mark.parametrize("kernel", ["eager", "fused"])
-def test_solver_kernel_reaches_options_only_when_fused(tmp_path, kernel):
+@pytest.mark.parametrize("kernel", ["eager", "fused", "native"])
+def test_solver_kernel_reaches_options_only_when_nondefault(tmp_path, kernel):
     path, config = prepared(tmp_path)
     config["solver"]["kernel"] = kernel
     path.write_text(json.dumps(config))
     loaded = field_workflow.load_run_config(path)
-    assert loaded["solver"].get("kernel") == (None if kernel == "eager" else "fused")
+    assert loaded["solver"].get("kernel") == (None if kernel == "eager" else kernel)
     config["solver"]["kernel"] = "triton"
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError):
+        field_workflow.load_run_config(path)
+
+
+@pytest.mark.parametrize(
+    "key, name, value",
+    [
+        ("solver", "dtype", "float32"),
+        ("execution", "prepared_cache_bytes", 1024),
+    ],
+)
+def test_native_prepared_rejects_incompatible_settings(tmp_path, key, name, value):
+    path, config = prepared(tmp_path)
+    config["solver"]["kernel"] = "native"
+    config[key][name] = value
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="native field"):
+        field_workflow.load_run_config(path)
+
+
+def test_native_prepared_amg_requires_cpu(tmp_path):
+    path, config = prepared(tmp_path)
+    config["solver"].update(kernel="native", device="cpu", preconditioner="amg")
+    path.write_text(json.dumps(config))
+    assert field_workflow.load_run_config(path)["solver"]["preconditioner"] == "amg"
+    config["solver"]["device"] = "cuda:0"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="native CUDA field"):
         field_workflow.load_run_config(path)
 
 

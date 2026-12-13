@@ -23,6 +23,13 @@ byte ranges until complete. Responses are bounded at 4 MiB; use existing paginat
 log limits or smaller ranges instead of requesting an unbounded payload. A mutation
 must not be blindly retried after a transport/response-limit error.
 
+From the Studio directory, run
+`.venv/bin/python -m pytest tests/integration/test_oidc_mcp.py` to check bearer
+verification, project permissions and API availability during a signing-key
+fetch. The test serves temporary public keys over loopback HTTP and calls
+the application in process with production OIDC settings. Qualify the
+deployed HTTPS gateway, issuer and browser session separately.
+
 In deployments, keep `/mcp` behind the same authenticated HTTPS proxy as the API.
 `STUDIO_MCP_ALLOWED_HOSTS` and `STUDIO_MCP_ALLOWED_ORIGINS` are comma-separated exact
 transport trust lists (Host also supports the SDK's `:*` port wildcard). Hosts default

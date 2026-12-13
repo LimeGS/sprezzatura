@@ -23,6 +23,8 @@ REGISTRY = "registry.example/cli@sha256:" + "c" * 64
         "source",
         "revision",
         "tag_revision",
+        "parser",
+        "operations",
         "verifier",
         "profile",
         "hash",
@@ -132,7 +134,15 @@ def test_native_capture(tmp_path, monkeypatch, case):
     monkeypatch.setattr(subprocess, "check_output", output)
     monkeypatch.setattr(candidate, "check_inputs", lambda *_: None)
     monkeypatch.setattr(freeze, "capture_contract", lambda *_: ({}, {}))
-    monkeypatch.setattr(candidate, "build_snapshot", lambda *_: {"runtime_identity": {}})
+    matrix = tmp_path / "docs/migration/compatibility.csv"
+    matrix.parent.mkdir(parents=True)
+    matrix.write_text("operation_id,host_digest\nwf.run,reviewed\n")
+    snapshot = {
+        "runtime_identity": {},
+        "contract_digest": "other" if case == "parser" else "reviewed",
+        "operations": [{"operation_id": "wf.plan" if case == "operations" else "wf.run"}],
+    }
+    monkeypatch.setattr(candidate, "build_snapshot", lambda *_: snapshot)
     dist = tmp_path / "distributions"
     if case in ("tag", "digest"):
         result = candidate.capture_image(image, dist, profile if case == "digest" else None)
@@ -141,6 +151,9 @@ def test_native_capture(tmp_path, monkeypatch, case):
         assert identity["native"] == native
         assert identity["sdk_inventory_sha256"] == candidate.sdk_inventory(science["sdk"])
         assert len(calls) == 3
+    elif case in ("parser", "operations"):
+        with pytest.raises(ValueError, match="host operation matrix"):
+            candidate.capture_image(image, dist)
     elif case == "standard":
         assert "native" not in candidate.capture_image(image, dist)["runtime_identity"]
         assert len(calls) == 1

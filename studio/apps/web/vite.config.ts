@@ -12,6 +12,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/v1": { target: proxy, changeOrigin: true },
+      "^/mcp(?:[?]|$)": { target: proxy, changeOrigin: false },
       "/healthz": { target: proxy, changeOrigin: true },
       "/readyz": { target: proxy, changeOrigin: true },
     },

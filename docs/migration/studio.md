@@ -24,6 +24,23 @@ Use `--host --output NEW.csv` to inspect a new matrix without replacing a file.
 
 ## Host comparison
 
+The reviewed 2.1.1 host matrix now has 39 roots and 59 operations, with
+43 unchanged, 12 changed and four added relative to B. The normalized digest
+is `0e1b6754ce5c88e16a5d363b66a63fd9e28e9d2b8b0e27967671ab199ffe2515`.
+The prior `f6451904` digest included the old 2.1.0 version. Running the
+introspector as a script also changed the default argparse program names
+and produced `99f979f8` on 2.1.1. The installed wheel and image capture
+now share the same Python entry point. CI checks the installed operation
+IDs and digest against the host matrix. Studio repeats this comparison
+with the parser captured inside the selected immutable CUDA image before
+generating or verifying its runtime lock. The parser digest excludes the
+interpreter and package paths. Review a mismatch before freezing any
+new contract. Use `make history-check HOST=1`
+with the scientific interpreter to compare the source capture. All four
+candidate results per operation still require deployment evidence.
+
+### Earlier comparisons
+
 On Linux x86-64 with Python 3.12.16, CLI ce32ca0981124f48cdaff64d4c01411054ab105e
 and core 3107852b06012b55603d8ffd274ead4bee573999, 39 root commands yielded
 59 operations. Compared with the 35 roots and 55 operations of B, 46 operations
@@ -41,7 +58,8 @@ libigl 2.6.3, imageio 2.38.2 and lazy-loader 0.6 to the CPU environment.
 The integrated candidate preserved the 39 roots and 59 operations. Its updated
 parser descriptions changed the reported differences for export-sheets, plan
 and run. The host digest is
-`bf144df1f003bbeb85a05aebbaea35872b06bfe7e7e8b7b6f60c079bbad73255`.
+`2c299e5a55a57e247f48e37807dddee335d7ba81cefdbde09c05fee9412aa5ac`
+including the opt-in native field and tile kernels.
 Studio requires an explicitly selected candidate CLI image to run jobs.
 
 The host digest is diagnostic. The probe applies Studio's existing normalization

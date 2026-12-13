@@ -124,6 +124,12 @@ Use an isolated Studio Python with the installed candidate adapters and contract
 
 Run `make test-candidate-api CLI_PYTHON=/absolute/path/to/cli/python` with the installed CPU candidate. The test captures its parser, checks Studio's 59 route mappings, and exercises typed recipes, MCP permissions, rejected requests and receipt discovery.
 
+For each operation the test compiles required arguments and checks the Docker command without starting a container. The console routes use the image's default entrypoint. Only `wf.patch_continue` and `wf.tifxyz_build` use dedicated modules. The worker checks each module against the assignment's operation ID and starts it with the image's isolated Python interpreter. The host test checks both installed modules with `--help`. This verifies command routing only. Actual job execution and image identity require the deployment checks.
+
+For `patch.continue`, supply `source_export`, `mesh_bundle` and `config` as project input revisions. Pass `source_identity_sha256` as a lowercase hexadecimal digest in parameters. For `admin.tifxyz_build`, select only the backend. Studio selects `c++` for CPU and `nvcc` with `g++` for CUDA from the image. Revalidate older plans and queued jobs if their input or compiler bindings differ.
+
+The installed CPU check also builds the TIFXYZ library in a temporary workspace. Studio verifies the v1 `accelerator.json` manifest, pinned source hashes and `predicates.so` size and digest without loading the library. Review the pins in `studio_adapters/module_receipts.py` when updating the three CLI predicate sources. Patch continuation requires the final root `PATCHES.json`, matching source identity, tile counts and the SHA-256 of the CT ledger. The receipt check does not re-render tiles or confer physical acceptance. A generic `RUN.json` cannot complete either module job.
+
 The classical demo creates a plan over MCP, queues the run through REST and claims the assignment as a test worker. An isolated host subprocess runs the installed CLI with the validated arguments in a temporary workspace. The test requires a nonempty gallery and a complete run, verifies the field and checkpoint digests and checks that REST and MCP report the same field artifact. Look for the `studio-host-cpu-demo` JSON record. A successful export does not establish convergence or physical acceptance. The worker registration and transport are local test fixtures. A deployed worker, Docker identity, OIDC, UI and GPU execution require separate qualification.
 
 ## Workers and runtime profiles
@@ -151,10 +157,14 @@ docker compose logs --tail=100 api worker scheduler preview web
 docker compose down        # preserves named database/data volumes
 ```
 
-Docker uses PostgreSQL (`studio_db`) and managed artifacts (`studio_data`), not
-the native SQLite database. The frontend listens on `127.0.0.1:8080` and API on
-`127.0.0.1:8000`. Do not use `down -v` unless intentionally deleting the entire
-installation's data. No scientific host environment or Docker socket is mounted.
+Compose uses a PostgreSQL named volume (`studio_db`) and a same-path host
+bind for managed data. Set `STUDIO_HOST_DATA_ROOT` to an absolute path
+(default `/srv/winding-field-studio/data`). The API, scheduler, preview and
+worker all see this path as `STUDIO_DATA_ROOT`. Preview reads it read-only.
+Only the worker mounts `/var/run/docker.sock` to start sibling CLI jobs.
+Treat its access as host administration and isolate the daemon and host.
+The frontend listens on `127.0.0.1:8080` and API on `127.0.0.1:8000`.
+Avoid `down -v` because it deletes the named database volume.
 If an old stack uses generated secrets, keep them; changing `POSTGRES_PASSWORD`
 in `.env` does not change an existing database's password.
 
@@ -222,9 +232,30 @@ Published Compose ports stay on loopback; use a reviewed proxy instead of weaken
 local authentication or binding insecure development services to a network.
 
 Production settings refuse to start unless `STUDIO_ENV=production`,
-`STUDIO_AUTH_MODE=oidc`, issuer/audience, `STUDIO_REQUIRE_HTTPS=1` and a worker
-token of at least 24 characters are set. The web container serves the built
-SPA through nginx and proxies `/v1` to the API.
+`STUDIO_AUTH_MODE=oidc`, issuer/audience, `STUDIO_REQUIRE_HTTPS=1` and
+separate worker and preview tokens of at least 24 characters are set.
+Before upgrading a deployment that reused one token, provision distinct values
+for the API and their matching services while writers are stopped. The API
+rejects a shared value at startup.
+
+Use a trusted HTTPS gateway for OIDC. Route `/v1/` and `/mcp` to the API on
+loopback and `/` to the web service. Preserve the original Host with port,
+forward the trusted HTTPS scheme and stream SSE without buffering. Enforce the
+MCP host and origin allowlists. For same-origin browser sessions, authenticate
+at the gateway, strip `X-Studio-User` and overwrite `Authorization` with a
+bearer access token for the Studio audience. Protect cookies with Secure,
+HttpOnly and SameSite and validate Origin and CSRF on state changes. Keep
+tokens out of browser storage. Use a short-lived credential injected through
+`STUDIO_SMOKE_BEARER_TOKEN` for `python tools/smoke.py --base-url https://studio.example.org`.
+Use the disposable deployment's origin and omit the development user header.
+The smoke test creates a project and runs a demo.
+
+For a read-only browser check, set `STUDIO_WEB_BASE_URL` to the HTTPS origin
+and `STUDIO_OIDC_STORAGE_STATE` to a private Playwright session file outside
+the checkout. Use an account with project access. In `apps/web`, run
+`npx --no-install playwright test --config=playwright.oidc.config.ts`.
+It verifies desktop and mobile access through REST and MCP, and rejection
+of an unauthenticated development identity. Qualify worker execution separately.
 
 The API runs `alembic upgrade head` before starting in Compose. A migration must
 not be used as a substitute for backup/restore testing. Current runtime blockers
@@ -245,25 +276,83 @@ these commands use the same data/database paths as your services. Keep the runti
 file private. These host tools require Studio's Python environment and are not a
 Docker-host prerequisite.
 
-For **Docker**, use PostgreSQL and volume backups while application writers are
-stopped. From the configured Compose checkout, choose a new private backup folder:
+### Compose snapshot and isolated rehearsal
+
+For the synthetic Linux check, run `python -I tools/check_docker_backup.py`
+from Studio on a disposable Docker runner. It generates a unique Compose
+project with a private PostgreSQL 16 instance and four stopped containers
+sharing a test bind. It checks for a known SQL row and receipt, removes
+the source project and restores the archive without published ports.
+For a schema upgrade and rollback rehearsal, run the following command from
+Studio with its locked Python environment on a disposable Linux Docker host.
+
+```bash
+.venv/bin/python -I tools/check_docker_backup.py --upgrade
+```
+
+This check runs Studio's Alembic migrations over a private PostgreSQL Unix
+socket. It backs up the initial schema with a project, completed run and
+managed receipt. After removing the source stack it verifies the dump and
+files, restores them in a fresh database, upgrades to head and checks the
+schema, run states and publication digest. It changes the upgraded copy,
+discards it and restores the original pair again. The final check requires
+the original revision and receipt. These checks cover disposable data.
+Rehearse application startup and production data recovery separately.
+
+Run from the configured Studio checkout on a trusted Linux Docker host with
+Python 3.12. Drain jobs and stop all writers, including any external workers.
+Keep the existing containers and the database service. Use a new private
+backup directory outside both the checkout and managed data. Allow space for
+the SQL dump, gzip archive, temporary extraction and a disposable database.
 
 ```bash
 umask 077
-backup="backups/docker-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$backup"
+backup="$HOME/studio-backups/docker-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$HOME/studio-backups"
 docker compose stop worker scheduler preview api
-docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup/database.sql"
-docker compose run --rm --no-deps -T --entrypoint tar api -czf - -C /data . > "$backup/data.tar.gz"
-# Verify the archive/dump and restore them in a separate test project before relying on them.
-tar -tzf "$backup/data.tar.gz" > /dev/null
-docker compose start api preview scheduler worker
+python3 tools/docker_backup.py create "$backup"
+python3 tools/docker_backup.py restore-test "$backup"
 ```
 
-Keep deployment credentials in a separate private secret backup. Restore the dump
-and artifacts into a disposable, matching-version Compose project and validate
-the application before replacing any live volumes. The native helper's hashed
-archive format below is distinct from this PostgreSQL/volume backup.
+The helper checks that the API points to the bundled Compose database
+and verifies that every backend process mounts the API's effective data
+root at the same absolute path. It reads
+the original API mounts read-only and captures a per-file SHA-256 inventory,
+`data.tar.gz` and a plain PostgreSQL `database.sql` dump. Empty inventories
+and dumps fail. Keep the reported manifest hash in an independent trusted
+record. Check it against `sha256sum "$backup/manifest.json"` before each
+later rehearsal. Keep credentials, CLI and service image digests, and
+`deploy/candidate` together in private recovery storage.
+
+Only rehearse trusted archives. The test verifies both hashes and extracts
+regular files and directories into temporary storage. It rejects links,
+missing files, unexpected files and altered content. It runs PostgreSQL from
+the recorded local image ID in a fresh container without network or host
+mounts. SQL errors fail the rehearsal. It requires an Alembic revision and
+compares the resulting dump to the source, ignoring only generated psql
+restriction keys. The comparison is strict about row order. Investigate any
+difference before proceeding. A failed snapshot or rehearsal leaves writers
+stopped. Preserve errors and use a fresh destination for any new attempt.
+
+For a full upgrade rehearsal, use a separate disposable host with the same
+absolute data path, matching service images and a fresh Compose project.
+Include a known managed artifact in the test fixture before the snapshot.
+Restore the verified archive and load the dump into the empty database
+with `psql -X -v ON_ERROR_STOP=1` as the Studio user. Check file ownership,
+row data, Alembic revision, receipts and the known artifact. Launch the
+original version, repeat those checks after migration, then restore the
+original pair again on a clean copy. The helper alone cannot confirm
+application-level recovery. Resume the original stack only after review
+with `docker compose start api preview scheduler worker`.
+
+### Native archive format and restore
+
+Run `.venv/bin/python -m pytest -q tests/integration/test_sqlite_recovery.py`
+from Studio to rehearse a SQLite upgrade and rollback. The test uses a temporary
+database at the initial Alembic revision, committed WAL data and a synthetic
+run receipt. It checks the migrated rows and the receipt through Studio,
+sets aside the upgraded copy, then restores the original schema, rows and
+managed file from the verified snapshot.
 
 A backup contains `manifest.json`, a consistent database snapshot
 (`database/studio.sqlite` or `studio.sql`), and hashed payload files. The live

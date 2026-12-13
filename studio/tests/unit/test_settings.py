@@ -11,13 +11,18 @@ PRODUCTION = dict(
     oidc_issuer="https://issuer.example",
     oidc_audience="studio",
     require_https=True,
-    worker_token=STRONG,
+    worker_token="w" * 32,
     preview_token=STRONG,
 )
 
 
 def test_production_accepts_strong_tokens():
     assert Settings(**PRODUCTION).preview_token == STRONG
+
+
+def test_production_refuses_the_same_strong_token_for_both_services():
+    with pytest.raises(ValidationError, match="distinct STUDIO_WORKER_TOKEN and STUDIO_PREVIEW_TOKEN"):
+        Settings(**{**PRODUCTION, "worker_token": STRONG})
 
 
 @pytest.mark.parametrize("name", ["worker_token", "preview_token"])

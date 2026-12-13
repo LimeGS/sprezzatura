@@ -18,7 +18,13 @@ from field_constraints import combine_constraints, pair_constraints
 from field_store import BlockStore
 from .surface_sources import FieldSource, chunk_cache_floor
 from .artifacts import Tiles
-from .config import fibre_long_pairs, field_geometry, validate_field_cpu
+from .config import (
+    fibre_long_pairs,
+    field_geometry,
+    native_field_identity,
+    validate_field_cpu,
+    validate_field_kernel,
+)
 from .util import atomic_json, digest, file_sha
 
 
@@ -463,16 +469,41 @@ def spline_pairs(points, low, high, step, *, max_pairs=None):
 
 
 def _constraint_rows(
-    db, meta, fibres, geometry, maps, lo, hi, weight, *, max_pairs=None, stop=None
+    db, meta, fibres, geometry, maps, lo, hi, weight, *, max_pairs=None, stop=None, native=False
 ):
     """Immutable ordinary-provider rows; no live field or exterior targets."""
     pairs = _pair_points(db, meta, fibres, geometry, maps, lo, hi, max_pairs=max_pairs, stop=stop)
     if pairs is None:
         return None
     block_origin = np.asarray(geometry["origin_xyz"]) + lo[::-1] * geometry["spacing_xyz"]
+    if native:
+        from constraint_templates import StencilConstraints
+        from sprezzatura.restrict import restrict
+
+        archive = StencilConstraints.pairs(
+            *pairs, block_origin, geometry["spacing_xyz"], tuple(hi - lo), weight=weight
+        )
+
+        def no_exterior(_):
+            raise ValueError("local fibre pairs requested an exterior node")
+
+        return restrict(archive, (0, 0, 0), archive.shape, no_exterior)
     return pair_constraints(
         *pairs, block_origin, geometry["spacing_xyz"], tuple(hi - lo), weight=weight
     )
+
+
+def _native_combined(primary, extra, lo, hi, read_nodes):
+    """Keep each provider's group labels separate and retain cut terms from both."""
+    from constraint_templates import StencilConstraints
+    from sprezzatura.restrict import combine, restrict
+
+    first = (
+        restrict(primary, lo, hi, read_nodes)
+        if isinstance(primary, StencilConstraints)
+        else primary.native(lo, hi, read_nodes)
+    )
+    return combine(first, restrict(extra, lo, hi, read_nodes))
 
 
 def global_pair_constraints(db, meta, fibres, geometry, maps, shape, weight, cache_bytes=0):
@@ -749,8 +780,13 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
     if preconditioner not in ("jacobi", "amg"):
         raise ValueError("block workflows require preconditioner='jacobi' or 'amg'")
     kernel = config.get("field_kernel", "eager")
-    if kernel not in ("eager", "fused"):
-        raise ValueError("field_kernel must be eager or fused")
+    validate_field_kernel(
+        kernel,
+        preconditioner,
+        budget,
+        devices=config.get("field_local_devices") or [config.get("device", "cpu")],
+    )
+    native_solver = native_field_identity(config)
     status_policy = config.get("field_status_policy", "all")
     if status_policy not in ("all", "checkpoints"):
         raise ValueError("field_status_policy must be all or checkpoints")
@@ -1271,6 +1307,9 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 return None
             return digest([token, self.extra.digest])
 
+        def native(self, lo, hi, read_nodes):
+            return _native_combined(self.primary, self.extra, lo, hi, read_nodes)
+
         def _primary_rows(self, lo, hi, read_nodes):
             from constraint_templates import StencilConstraints
 
@@ -1340,7 +1379,15 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
             prefetched
             if cpu_inputs is not None
             else _constraint_rows(
-                db, meta, fibres, geometry, maps, lo, hi, identity["fibre_weight"]
+                db,
+                meta,
+                fibres,
+                geometry,
+                maps,
+                lo,
+                hi,
+                identity["fibre_weight"],
+                native=kernel == "native",
             )
         )
         if result is None:
@@ -1377,6 +1424,15 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
             return rows
         return combine_constraints([rows, model_stencil.restrict(lo, hi, read_nodes)])
 
+    def native_constraints(lo, hi, read_nodes):
+        from sprezzatura.restrict import combine, restrict
+
+        rows = _fibre_block_rows(lo, hi, read_nodes)
+        if model_stencil is None:
+            return rows
+        return combine(rows, restrict(model_stencil, lo, hi, read_nodes))
+
+    constraints.native = native_constraints
     constraints.prepared_key = (
         (lambda lo, hi: digest([fibres["sha256"], model_stencil.digest]))
         if model_stencil is not None
@@ -1497,7 +1553,11 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                             np.minimum(high + options["halo"], shape),
                         )
                     )
-                rows.prefetch(boxes, pool_workers()[0])
+                rows.prefetch(
+                    boxes,
+                    pool_workers()[0],
+                    engine_sha256=None if native_solver is None else native_solver["engine_sha256"],
+                )
                 pair_catalog = rows
             else:
                 rows = None
@@ -1569,8 +1629,17 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 solve_blocks(initial, shape, chunk, identity, load, stop=lambda: True, **options)
                 initial.rename(root)
         saved = json.loads(checkpoint.read_bytes())
+        previous = saved["identity"]
+        if kernel == "native" or previous.get("kernel") == "native":
+            if previous.get("kernel") != kernel or previous.get("native_solver") != native_solver:
+                raise ValueError("native field solver differs from the checkpoint")
         if not saved["progress"].get("initialization_done") and not saved["progress"].get("solver"):
-            with BlockStore(
+            store_type = BlockStore
+            if kernel == "native":
+                from field_store import NativeBlockStore
+
+                store_type = NativeBlockStore
+            with store_type(
                 root,
                 shape,
                 chunk,
@@ -1629,6 +1698,7 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 ),
                 **(dict(orientation="tile-sync") if orientation == "tile-sync" else {}),
                 cache_bytes=constraint_budget + budget + observation_budget,
+                **(dict(engine_sha256=native_solver["engine_sha256"]) if native_solver else {}),
             )
             cpu_inputs = CPUFieldInputs(
                 spec,
@@ -1739,12 +1809,19 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 field_chunk=chunk,
                 halo=options["halo"],
             )
+            if native_solver is not None:
+                backend["native_solver"] = native_solver
             if device.type == "cuda":
                 backend.update(
                     peak_allocated_bytes=torch.cuda.max_memory_allocated(device),
                     peak_reserved_bytes=torch.cuda.max_memory_reserved(device),
                     gpu_name=torch.cuda.get_device_name(device),
                 )
+                if native_solver is not None:
+                    backend.update(
+                        peak_memory_scope="torch_allocator_primary_device_only",
+                        native_peak_allocated_bytes=None,
+                    )
             descriptor = dict(
                 kind="chunks",
                 path=str(checkpoint.resolve()),
@@ -1770,7 +1847,10 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                     geometry["spacing_xyz"],
                     read,
                     load,
-                    constraints=pair_provider,
+                    constraints=options["constraints"]
+                    if native_solver is not None
+                    else pair_provider,
+                    native=native_solver is not None,
                     rtol=options["rtol"],
                     stop=stop,
                     gauge_offset=gauge_offset,

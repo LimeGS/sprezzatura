@@ -47,6 +47,21 @@ def _plan_store(read_nodes):
     return getattr(read_nodes, "_plan_store", None)
 
 
+def _read_exterior(read_nodes, nodes, plan):
+    store = _plan_store(read_nodes)
+    if plan is not None and store is not None and (store.shape, store.chunk) == (plan.shape, plan.chunk):
+        if getattr(read_nodes, "__func__", None) is BlockStore.nodes:
+            values = store.read_nodes_plan(plan)
+        else:
+            values = read_nodes(nodes, plan=plan)
+    else:
+        values = read_nodes(nodes)
+    values = _real(values)
+    if values.shape != nodes.shape:
+        raise ValueError("exterior node reader returned a different shape")
+    return values
+
+
 class _Template:
     def __init__(
         self, matrix, weights, targets, groups, outside_nodes, outside_coeff, outside_slots, width, source_rows
@@ -86,18 +101,7 @@ class _Template:
     def restrict(self, read_nodes):
         terms = np.zeros((self.matrix.shape[0], self.width), np.float64)
         if self.nodes.size:
-            plan = self.gather_plan
-            store = _plan_store(read_nodes)
-            if plan is not None and store is not None and (store.shape, store.chunk) == (plan.shape, plan.chunk):
-                if getattr(read_nodes, "__func__", None) is BlockStore.nodes:
-                    values = store.read_nodes_plan(plan)
-                else:
-                    values = read_nodes(self.nodes, plan=plan)
-            else:
-                values = read_nodes(self.nodes)
-            values = _real(values)
-            if values.shape != self.nodes.shape:
-                raise ValueError("exterior node reader returned a different shape")
+            values = _read_exterior(read_nodes, self.nodes, self.gather_plan)
             terms.ravel()[self.slots] = values * self.coeff
         targets = self.compact.targets - terms.sum(1)
         live = None if self.live is None else self.live()
@@ -205,9 +209,7 @@ class StencilConstraints:
         # Guards the template cache only; templates are built outside it, so several threads
         # can build templates of different boxes at once.
         self._lock = threading.Lock()
-        self._entries: OrderedDict[tuple[tuple[int, ...], tuple[int, ...]], tuple[_Template | None, int]] = (
-            OrderedDict()
-        )
+        self._entries: OrderedDict[tuple[bool, tuple[int, ...], tuple[int, ...]], tuple[Any, int]] = OrderedDict()
 
     def constant_gauge(self, precision):
         """Check the original rows in bounded batches, including shared-node coalescing."""
@@ -471,6 +473,10 @@ class StencilConstraints:
         It owns its static arrays; every restrict call reads current exterior values.
         An optional BlockStore reader prepares a byte-accounted location-only gather plan.
         """
+        return self._prepare(lo, hi, read_nodes)
+
+    def _prepare(self, lo, hi, read_nodes, native_builder=None):
+        # Both backends share one byte budget but cache distinct immutable representations.
         low, high = checked_integers(lo), checked_integers(hi)
         if (
             low.shape != (3,)
@@ -480,7 +486,7 @@ class StencilConstraints:
             or (high <= low).any()
         ):
             raise ValueError("restriction bounds outside grid")
-        key = (tuple(map(int, low)), tuple(map(int, high)))
+        key = (native_builder is not None, tuple(map(int, low)), tuple(map(int, high)))
         with self._lock:
             if key in self._entries:
                 self.stats["hits"] += 1
@@ -488,7 +494,7 @@ class StencilConstraints:
                 self._entries.move_to_end(key)
                 return template
             self.stats["misses"] += 1
-        template = self._build(low, high)
+        template = self._build(low, high) if native_builder is None else native_builder(self, low, high)
         store = _plan_store(read_nodes)
         if template is not None and template.nodes.size and store is not None:
             template.gather_plan = store.prepare_nodes(template.nodes)

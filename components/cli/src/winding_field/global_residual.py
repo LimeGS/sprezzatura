@@ -23,6 +23,7 @@ def verify(
     stop=None,
     gauge_offset=None,
     regions=None,
+    native=False,
 ):
     """Verify the stored field, including full exterior constraint groups.
 
@@ -33,7 +34,7 @@ def verify(
     only its exact float32-delta encoding of zero is accepted as the gauge.
     """
     shape = tuple(shape)
-    spacing = np.asarray(spacing, float)
+    spacing = np.array(spacing, dtype=float, copy=True)
     if (
         len(shape) != 3
         or any(type(n) is not int or n < 2 for n in shape)
@@ -54,7 +55,8 @@ def verify(
             or abs(gauge_offset) > np.finfo("f4").max
         ):
             raise ValueError("invalid quantized default gauge offset")
-        encoded_gauge = float(np.float32(-gauge_offset)) + gauge_offset
+        if not native:
+            encoded_gauge = float(np.float32(-gauge_offset)) + gauge_offset
 
     def anchors(lo, hi):
         if fixed is not None:
@@ -66,6 +68,23 @@ def verify(
         if np.all(lo == 0):
             value[0, 0, 0] = 0
         return value
+
+    if native:
+        from sprezzatura.global_residual import verify as native_verify
+
+        return native_verify(
+            shape,
+            chunk,
+            spacing,
+            read,
+            observations,
+            anchors,
+            constraints,
+            rtol,
+            stop,
+            gauge_offset,
+            regions,
+        )
 
     def read_nodes(nodes, anchor=False):
         nodes = np.asarray(nodes)
@@ -99,13 +118,16 @@ def verify(
         lo = np.maximum(core - 1, 0)
         hi = np.minimum(end + 1, shape)
         inner = tuple(slice(a, b) for a, b in zip(core - lo, end - lo))
-        phi = np.asarray(read(lo, hi), dtype=np.float64)
+        # Exterior row reads may overwrite a provider's scratch field or pins.
+        phi = np.array(read(lo, hi), dtype=np.float64, copy=True, order="C")
         if phi.shape != tuple(hi - lo) or not np.isfinite(phi).all():
             raise ValueError("finite field required")
         target, weights, observed, _ = validate_observations(observations(lo, hi), tuple(hi - lo))
         op = FieldOperator(torch.tensor(weights, dtype=torch.float64), None, 0)
         rhs = op.rhs(torch.tensor(target, dtype=torch.float64), spacing).numpy()
         pinned = anchors(lo, hi)
+        if constraints is not None and fixed is not None:
+            pinned = pinned.copy()
         anchor = np.nan_to_num(pinned)
         vectors = []
         for value, is_anchor in ((phi, False), (anchor, True)):

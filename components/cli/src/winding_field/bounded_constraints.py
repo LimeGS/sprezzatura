@@ -135,6 +135,12 @@ class PairCatalog:
         return self.digest
 
     def __call__(self, lo, hi, read_nodes):
+        return self._read(lo, hi, read_nodes, native=False)
+
+    def native(self, lo, hi, read_nodes):
+        return self._read(lo, hi, read_nodes, native=True)
+
+    def _read(self, lo, hi, read_nodes, *, native):
         lo = np.asarray(lo)
         hi = np.asarray(hi)
         if (
@@ -147,13 +153,13 @@ class PairCatalog:
             or np.any(hi <= lo)
         ):
             raise ValueError("pair restriction outside global grid")
-        key = tuple(map(int, (*lo, *hi)))
+        key = (native, *map(int, (*lo, *hi)))
         if key in self._templates:
             self.stats["hits"] += 1
             template = self._templates[key]
         else:
             self.stats["misses"] += 1
-            template = self._prepare(lo, hi)
+            template = self._prepare(lo, hi, native=native)
             charge = 4096 + (0 if template is None else template.nbytes)
             if charge <= self.cache_bytes - self.stats["bytes"]:
                 self._templates[key] = template
@@ -165,7 +171,7 @@ class PairCatalog:
 
         The core's coarse correction uses them to keep cut pairs exact in its Galerkin operator.
         """
-        key = tuple(map(int, (*lo, *hi)))
+        key = (False, *map(int, (*lo, *hi)))
         template = (
             self._templates[key]
             if key in self._templates
@@ -173,7 +179,7 @@ class PairCatalog:
         )
         return None if template is None else template.exterior()
 
-    def _prepare(self, lo, hi):
+    def _prepare(self, lo, hi, *, native=False):
         query = """SELECT p.points FROM bounds b JOIN pairs p ON p.id=b.id
             WHERE b.x1>=? AND b.x0<? AND b.y1>=? AND b.y0<? AND b.z1>=? AND b.z0<? ORDER BY p.id"""
         values = []
@@ -205,4 +211,8 @@ class PairCatalog:
             self.grid["shape_zyx"],
             weight=self.weight,
         )
+        if native:
+            from sprezzatura.restrict import prepare
+
+            return prepare(rows, lo, hi)
         return rows.prepare(lo, hi)

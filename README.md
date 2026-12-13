@@ -5,6 +5,20 @@ prepared FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz. Studio requ
 generated from the integrated CLI image. The current distribution is a local
 checkpoint pending container, hardware and real-volume qualification.
 
+Choose `--field-kernel native` in the [scientific CLI](docs/field-pipeline.md)
+to run the [FP64 block engine](docs/field-dispatch.md) in C++20. It schedules
+overlapping blocks, restricts constraints, solves the local and coarse
+systems, checks energy, publishes checkpoints and verifies the stored field.
+Python supplies observations, geometry, callbacks and file formats. The
+existing Python kernels remain the defaults.
+
+Build `wf_solver` and set `WF_SOLVER_LIBRARY` for every native block run.
+Use [CPU](docs/field-cpu.md) Jacobi or AMG, or add `wf_cuda` and
+`WF_CUDA_LIBRARY` for [CUDA](docs/field-cuda.md) Jacobi. The
+[in-memory SDK](docs/field-sdk.md) also offers CPU Schwarz and nonlinear
+solves, absolute error bounds and a
+[spectral preconditioner](docs/field-preconditioners.md) for suitable grids.
+
 See [current status](docs/migration/STATUS.md), [current sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
 [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
 Use a full Git checkout containing the pinned P02 tree. Both the GitHub and
@@ -29,6 +43,10 @@ and [the installed SDK](docs/sdk.md) for the standalone and Python examples.
 
 For [scientific NPY recipes](docs/sdk.md#scientific-npy-recipes), select
 `winding-field prepared build --engine native` with a matching installed SDK.
+The [CPU mesh notebook](notebooks/prepared_mesh.ipynb) constructs a small
+field, resumes a paused solve and extracts a surface at a chosen level.
+See the [CT and TIFXYZ example](docs/sdk.md#from-a-verified-field-to-ct-and-tifxyz)
+for an indexed mesh bundle and its matching scan.
 Read [the campaign guide](docs/migration/qualification.md) before running
 `make verify` or `make qualify`.
 

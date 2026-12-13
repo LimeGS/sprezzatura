@@ -1,0 +1,45 @@
+name: Private GPU qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full reviewed commit SHA at the tip of main
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-qualification-gpu-1
+  cancel-in-progress: false
+
+jobs:
+  hardware:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      inputs.reviewed_sha == github.sha
+    runs-on: [self-hosted, linux, x64, gpu-1]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the installed candidate and run both hardware campaigns
+        shell: bash
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          OUT: ${{ runner.temp }}/gpu-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash tools/qualify_gpu.sh "$REVIEWED_SHA"
+      - name: Retain private receipts only
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpu-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gpu-${{ github.run_id }}-${{ github.run_attempt }}/receipts/
+          if-no-files-found: error

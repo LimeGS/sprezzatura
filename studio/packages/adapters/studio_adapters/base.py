@@ -163,6 +163,12 @@ class OperationAdapter:
         result.errors.extend(surface_rule_issues(self.operation_id, request))
         if self.operation_id.startswith("wf.tifxyz_build") and not capabilities.native_tools.get("c++"):
             result.errors.append(Issue("TOOL_UNAVAILABLE", "no C++ compiler registered", "compiler"))
+        if (
+            self.operation_id == "wf.tifxyz_build"
+            and request.get("backend") == "cuda"
+            and not capabilities.native_tools.get("nvcc")
+        ):
+            result.errors.append(Issue("TOOL_UNAVAILABLE", "no CUDA compiler registered", "compiler"))
         requirements = self.runtime_requirements(request)
         result.runtime_requirements = requirements
         if requirements.get("cuda") and not capabilities.cuda_available:

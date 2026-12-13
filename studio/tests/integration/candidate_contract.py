@@ -8,19 +8,82 @@ from pathlib import Path
 import numpy as np
 import pytest
 from studio_adapters.base import Capabilities
+from studio_adapters.generic import validate_parameters
 from studio_adapters.registry import registry
 from studio_api.db import SessionLocal
 from studio_api.models import Membership
 from studio_api.settings import settings
 from studio_contracts.digests import file_sha256
 from studio_contracts.snapshot import load_contract
-from studio_worker.launcher import validate_cli_argv
+from studio_worker.launcher import containerize, validate_cli_argv
 from test_cli_stages import _host
 from test_mcp import call
 from test_resources_flow import npy_bytes, process_imports, upload_bytes
 from test_run_lifecycle import claim
 
 CAPABILITIES = Capabilities("python", "winding-field", False)
+
+
+def _required_value(name, spec, work):
+    if spec["choices"]:
+        return spec["choices"][0]
+    if name.endswith("_sha256"):
+        return "a" * 64
+    if name == "output":
+        return str(work / "cli-output")
+    return {
+        "path": str(work / name),
+        "string": name,
+        "list": ["first", "second"],
+        "int": 1,
+        "float": 1.5,
+        "float_list": [1.0, 2.0],
+        "int_list": [1, 2],
+    }[spec["value_kind"]]
+
+
+@pytest.mark.parametrize("operation_id", sorted(load_contract().operations))
+def test_candidate_adapter_reaches_the_correct_image_entrypoint(operation_id, tmp_path):
+    """Exercise the adapter/worker boundary for every installed parser without starting Docker."""
+    adapter = registry().get(operation_id)
+    contract = load_contract().operation(operation_id)
+    values = {
+        name: _required_value(name, spec, tmp_path) for name, spec in contract["parameters"].items() if spec["required"]
+    }
+    assert validate_parameters(adapter, values).ok
+    command = adapter.compile(values, "candidate")
+    image = "wf-cli@sha256:" + "a" * 64
+    env = {"STUDIO_WORKER_CONTAINER_IMAGE": image, "STUDIO_ENV": "production", "STUDIO_OPERATION_ID": operation_id}
+    docker = containerize(command.argv, env, tmp_path, output_path=command.output_path)
+    assert docker[:4] == ["docker", "run", "--rm", "--init"]
+    assert f"studio.operation={operation_id}" in docker
+    assert f"{tmp_path}:{tmp_path}" in docker
+    tail = validate_cli_argv(command.argv)
+    if contract["execution"] == "module":
+        module = contract["module"]
+        assert command.argv == ["python", "-m", module, *tail]
+        assert docker[docker.index("--entrypoint") :] == [
+            "--entrypoint",
+            "/opt/winding-field/bin/python",
+            image,
+            "-I",
+            "-m",
+            module,
+            *tail,
+        ]
+        # Confirm that the wheel exposes this module as an executable parser.
+        result = subprocess.run(
+            [os.environ["WINDING_FIELD_CLI_PYTHON"], "-I", "-m", module, "--help"],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+        assert b"--output" in result.stdout
+    else:
+        assert command.argv == ["winding-field", *tail]
+        assert contract["invocation"] and tail[: len(contract["invocation"])] == contract["invocation"]
+        assert "--entrypoint" not in docker
+        assert docker[docker.index(image) + 1 :] == tail
 
 
 def test_all_routes_and_schema(client, headers):
@@ -210,6 +273,35 @@ def test_admin_experiment_cannot_be_launched_by_operator(client, headers, projec
     assert client.post(f"{item}/launch", headers=limited).status_code == 403
     assert client.get(item, headers=limited).json()["state"] == "FROZEN"
     assert client.post(url, headers=limited, json=body).status_code == 403
+
+
+def test_installed_tifxyz_cpu_build_publishes_verified_pair(client, headers, project_id, worker):
+    """Use the installed CLI for the build. Only the CLI loads its library for the ABI self-check."""
+    project = f"/v1/projects/{project_id}"
+    body = {
+        "recipe_id": "admin.tifxyz_build",
+        "parameters": {"backend": "cpu"},
+        "input_revisions": {},
+        "name": "CPU predicates",
+    }
+    run = client.post(project + "/runs", headers=headers, json=body)
+    assert run.status_code == 202, run.text
+    job = claim(client, worker)
+    assert job["operation_id"] == "wf.tifxyz_build" and job["run_id"] == run.json()["id"]
+    assert job["argv"][:3] == ["python", "-m", "winding_field.tifxyz_build"]
+    args = validate_cli_argv(job["argv"])
+    assert args == ["--backend", "cpu", "--output", job["output_path"], "--compiler", "c++"]
+    subprocess.run([os.environ["WINDING_FIELD_CLI_PYTHON"], "-I", *job["argv"][1:]], cwd=job["workspace"], check=True)
+    complete = client.post(
+        f"/v1/workers/attempts/{job['attempt_id']}/complete",
+        headers={"X-Worker-Token": worker["X-Worker-Token"]},
+        json={"exit_code": 0, "killed": False},
+    )
+    assert complete.status_code == 200 and complete.json()["run_state"] == "COMPLETED", complete.text
+    rows = client.get(project + "/artifacts", params={"run_id": job["run_id"]}, headers=headers).json()["artifacts"]
+    assert len(rows) == 2 and {row["relative_path"] for row in rows} == {"accelerator.json", "predicates.so"}
+    for row in rows:
+        assert row["verified"] and row["sha256"] == file_sha256(Path(job["output_path"]) / row["relative_path"])
 
 
 def test_mcp_cpu_demo_publishes_installed_cli_receipts(client, headers, project_id, worker, capsys):

@@ -9,6 +9,8 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from fastapi.security.utils import get_authorization_scheme_param
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from .db import SessionLocal
@@ -53,7 +55,14 @@ def _verify_oidc(token: str, config: Settings) -> Principal:
     except Exception as error:
         raise ApiError(401, "UNAUTHENTICATED", "invalid bearer token") from error
     groups = claims.get("groups") or claims.get("roles") or []
-    is_admin = bool(config.oidc_admin_group and config.oidc_admin_group in groups)
+    if isinstance(groups, str):
+        groups = [groups]
+    is_admin = bool(
+        config.oidc_admin_group
+        and isinstance(groups, list)
+        and all(isinstance(group, str) for group in groups)
+        and config.oidc_admin_group in groups
+    )
     return Principal(
         subject=str(claims["sub"]),
         email=claims.get("email"),
@@ -97,20 +106,23 @@ CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
 
 
 def upsert_user(session: Session, principal: Principal) -> User:
-    user = session.scalar(select(User).where(User.subject == principal.subject))
+    lookup = select(User).where(User.subject == principal.subject)
+    user = session.scalar(lookup)
     if user is None:
-        user = User(
+        # Concurrent first requests can both miss the same subject. Resolve
+        # only that conflict, without rolling back the request transaction.
+        insert = {"postgresql": postgres_insert, "sqlite": sqlite_insert}[session.get_bind().dialect.name]
+        statement = insert(User).values(
             subject=principal.subject,
             email=principal.email,
             display_name=principal.display_name,
             is_admin=principal.is_admin,
         )
-        session.add(user)
-        session.flush()
-    else:
-        user.email = principal.email or user.email
-        user.display_name = principal.display_name or user.display_name
-        user.is_admin = principal.is_admin or user.is_admin
+        session.execute(statement.on_conflict_do_nothing(index_elements=[User.subject]))
+        user = session.scalars(lookup).one()
+    user.email = principal.email or user.email
+    user.display_name = principal.display_name or user.display_name
+    user.is_admin = principal.is_admin or user.is_admin
     return user
 
 

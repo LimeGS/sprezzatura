@@ -10,10 +10,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 
@@ -203,12 +205,56 @@ std::string sha256(std::string_view bytes) {
     return hex_string(digest);
 }
 
+// A new workspace must not become visible until its first CURRENT is
+// durable. Keep the directory lock across the rename, including when two
+// writers race to start the same run. Never replace an empty foreign folder.
+struct Session::InitialDirectory {
+    std::filesystem::path target;
+    std::string staging;
+
+    explicit InitialDirectory(const char* path) : target(path) {
+        if (!target.has_filename()) target = target.parent_path();
+        if (target.empty() || std::filesystem::exists(std::filesystem::symlink_status(target)))
+            throw std::runtime_error("create new session: path already exists or is empty");
+        target = std::filesystem::absolute(target);
+        staging = (target.parent_path() / ".wf-init-XXXXXX").string();
+        if (!mkdtemp(staging.data()))
+            throw std::system_error(errno, std::generic_category(), "stage new session");
+    }
+
+    ~InitialDirectory() {
+        if (!staging.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(staging, ignored);
+        }
+    }
+
+    void install() {
+        if (staging.empty()) return;
+        const auto parent = target.parent_path();
+        File base(open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+#if defined(__APPLE__)
+        check(renamex_np(staging.c_str(), target.c_str(), RENAME_EXCL), "install session");
+#elif defined(__linux__)
+        check(renameat2(AT_FDCWD, staging.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE),
+              "install session");
+#endif
+        staging.clear();
+        check(fsync(base.fd), "sync session parent");
+    }
+};
+
 Session::Session(const char* path, bool create, bool read_only) : read_only_(read_only) {
     if (create) {
+#if defined(__APPLE__) || defined(__linux__)
+        initial_ = std::make_unique<InitialDirectory>(path);
+        path = initial_->staging.c_str();
+#else
         check(mkdir(path, 0700), "create new session");
         auto parent = std::filesystem::path(path).parent_path();
         File base(open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         check(fsync(base.fd), "sync session parent");
+#endif
     }
     File dir(open(path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
     check(flock(dir.fd, LOCK_NB | (read_only ? LOCK_SH : LOCK_EX)), "session lock");
@@ -232,33 +278,54 @@ template<class S> S Session::load_state(const Problem& p, std::string* generatio
         throw std::runtime_error("invalid checkpoint pointer");
     InputBuffer input(directory_, hash.c_str(), checkpoint_limit(p));
     if (input.checksum() != hash) throw std::runtime_error("checkpoint checksum mismatch");
-    std::istream in(&input);
-    in.imbue(std::locale::classic());
-    std::string tag, id;
-    using V = decltype(S::field);
-    S s{0, V(p.nodes()), V(p.nodes()), V(p.nodes())};
-    in >> std::setw(32) >> tag;
+    // The longest canonical token is the 64-byte problem digest. Bound
+    // integer extraction as well as decimals, even across input refills.
+    constexpr auto eof = std::char_traits<char>::eof();
+    std::array<char, 64> buffer;
+    auto token = [&](char separator) {
+        std::size_t size = 0;
+        for (auto ch = input.sbumpc(); ch != separator; ch = input.sbumpc()) {
+            if (ch == eof || size == buffer.size())
+                throw std::runtime_error("invalid checkpoint data");
+            buffer[size++] = static_cast<char>(ch);
+        }
+        return std::string_view(buffer.data(), size);
+    };
+    auto count = [&](char separator) {
+        const auto word = token(separator);
+        std::size_t value;
+        const auto end = word.data() + word.size();
+        const auto [ptr, ec] = std::from_chars(word.data(), end, value);
+        if (ec != std::errc{} || ptr != end) throw std::runtime_error("invalid checkpoint count");
+        return value;
+    };
+    const auto tag = token(' ');
     if (p.block_size()) {
-        std::size_t width;
-        std::size_t factor;
         if (tag != (p.coarse_factor() ? "WFSCHWARZ2" : "WFSCHWARZ1")
-            || !(in >> width) || width != p.block_size()
-            || (p.coarse_factor() && (!(in >> factor) || factor != p.coarse_factor())))
+            || count(' ') != p.block_size()
+            || (p.coarse_factor() && count(' ') != p.coarse_factor()))
             throw std::runtime_error("incompatible Schwarz partition");
     } else if (tag != (p.amg_levels() ? "WFAMG1" : "WFPCG1")) {
         throw std::runtime_error("incompatible solver");
     }
-    if (!(in >> std::setw(65) >> id >> s.iterations) || id != p.digest())
-        throw std::runtime_error("incompatible checkpoint");
+    // Reject the wrong solver, problem or cursor before allocating three
+    // resident vectors or opening any recurrence scratch files.
+    if (token(' ') != p.digest()) throw std::runtime_error("incompatible checkpoint");
+    const auto iterations = count('\n');
+    if (iterations > iteration_limit) throw std::runtime_error("invalid checkpoint cursor");
+    using V = decltype(S::field);
+    S s{iterations, V(p.nodes()), V(p.nodes()), V(p.nodes())};
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
         for (std::size_t i = 0; i < v->size(); ++i) {
             double x;
-            char token[26];
-            if (!(in >> token)) throw std::runtime_error("invalid checkpoint data");
-            if (!parse_decimal(token, x)) throw std::runtime_error("invalid checkpoint value");
+            const auto word = token(' ');
+            if (word.size() > 24 || !parse_decimal(word, x))
+                throw std::runtime_error("invalid checkpoint value");
             (*v)[i] = x;
         }
+        if (input.sbumpc() != '\n') throw std::runtime_error("invalid checkpoint data");
     }
+    if (input.sgetc() != eof) throw std::runtime_error("trailing checkpoint data");
     p.verify(s);
     if (checkpoint_digest(p, s) != hash) throw std::runtime_error("noncanonical checkpoint");
     if (generation) *generation = hash;
@@ -291,6 +358,7 @@ template<class S> std::string Session::publish_state(const Problem& p, const S& 
     File pointer = start_stage(directory_);
     write_all(pointer.fd, hash);
     commit(directory_, pointer, "CURRENT");
+    if (initial_) initial_->install();
     return hash;
 }
 }  // namespace wf

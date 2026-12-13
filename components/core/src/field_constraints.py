@@ -761,7 +761,22 @@ def solve_with_relations(
     An optional field_atol encloses the full nonlinear gradient and requires a uniform
     quadratic anchor (hard data, reference, fixed quadratic constraints or a
     genuine translation gauge). Frozen IRLS curvature alone gives no such bound.
+
+    With kernel="native" and dtype="float64" the optional Sprezzatura SDK
+    runs the complete relation solve on the CPU, including convergence checks.
     """
+    if kwargs.get("kernel") == "native":
+        if kwargs.get("dtype", "float32") != "float64":
+            raise ValueError("kernel='native' requires dtype='float64'")
+        try:
+            from sprezzatura.relations import solve_with_relations as native_relations
+        except ImportError as error:
+            raise RuntimeError("kernel='native' requires the Sprezzatura SDK with relation support") from error
+        kwargs.pop("kernel")
+        return native_relations(
+            target, weights, spacing, constraints, separation, robust_delta, outer_iterations, **kwargs
+        )
+
     from field_solver import solve_field
 
     if type(outer_iterations) is not int or outer_iterations < 1:

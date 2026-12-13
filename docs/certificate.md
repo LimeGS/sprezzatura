@@ -27,6 +27,15 @@ solve byte for byte. The `generations` array records both checkpoint hashes.
 The installed verifier receives the decoded final field from the restarted
 session for these three cases.
 
+Three additional sessions exercise a coupled difference across proof owners
+with AMG and both paged Schwarz variants. The preceding three-term row is
+outside AMG's accepted graph class, so this fixture uses two conflicting
+observations of the first difference and a second difference of −2. Starting
+from (1, 0, 0), the saved zero-step generation resumes to (1, 2, 0) at step
+one. The exact weighted energy drops from 18 to 2 and the squared free
+residual from 80 to zero. Changing the last value to 1 creates a residual
+in both owners. Omitting the cross-owner edge would hide the error.
+
 The installed verifier must reject a different objective under the original
 request and a truncated volume before publication. A unit perturbation on
 the last node must fail at the corresponding owner for each session.

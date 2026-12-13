@@ -580,7 +580,7 @@ cli,tools/ubuntu-packages.txt,ubuntu,system,zlib1g-dev,unversioned,unknown,unkno
 core,lean-verification/lean-toolchain,verification,toolchain,lean,leanprover/lean4:v4.19.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,1,src/field_sources.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,pyamg,"pyamg>=5.1,<6",unknown,unknown,1,src/field_amg.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,all,python-direct,pytest,"pytest>=8,<10",unknown,unknown,66,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,all,python-direct,pytest,"pytest>=8,<10",unknown,unknown,68,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,pytest-cov,"pytest-cov>=5,<8",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,zarr,"zarr>=3,<4",unknown,unknown,5,src/dataset_config.py,module|nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN
@@ -592,12 +592,12 @@ core,pyproject.toml,dev,python-direct,build,"build>=1.2,<2",unknown,unknown,0,,,
 core,pyproject.toml,dev,python-direct,mypy,mypy==2.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,dev,python-direct,ruff,ruff==0.17.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,fused,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,120,benchmarks/performance/cases.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,121,benchmarks/performance/cases.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,runtime,python-direct,scipy,"scipy>=1.11,<2",unknown,unknown,37,benchmarks/performance/pcg_bench.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,runtime,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,2,src/patch_check.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-core,pyproject.toml,runtime,python-direct,torch,"torch>=2.1,<3",unknown,unknown,37,benchmarks/performance/pcg_bench.py,module|nested,native solver only / decoded field parity,NOT_RUN
+core,pyproject.toml,runtime,python-direct,torch,"torch>=2.1,<3",unknown,unknown,38,benchmarks/performance/pcg_bench.py,module|nested,native solver only / decoded field parity,NOT_RUN
 core,pyproject.toml,test,python-direct,pyamg,"pyamg>=5.1,<6",unknown,unknown,1,src/field_amg.py,nested,retain / clean profile test and product parity,NOT_RUN
-core,pyproject.toml,test,python-direct,pytest,"pytest>=8,<10",unknown,unknown,66,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+core,pyproject.toml,test,python-direct,pytest,"pytest>=8,<10",unknown,unknown,68,benchmarks/winding/test_compare_schwarz_tiles.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,pytest-cov,"pytest-cov>=5,<8",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,triton,"triton>=3.1,<4; sys_platform == 'linux'",unknown,unknown,2,src/field_kernels.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,test,python-direct,zarr,"zarr>=3,<4",unknown,unknown,5,src/dataset_config.py,module|nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN
@@ -655,7 +655,7 @@ studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/resolve-uri,3.1.2,MIT
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/sourcemap-codec,1.6.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/trace-mapping,0.3.31,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@napi-rs/wasm-runtime,1.2.2,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,34,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,38,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rolldown/pluginutils,1.0.0-beta.27,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm-eabi,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm64,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -854,7 +854,7 @@ studio,apps/web/package.json,dependencies,npm-direct,radix-ui,^1.8.1,MIT,unknown
 studio,apps/web/package.json,dependencies,npm-direct,react,^19.0.0,MIT,unknown,31,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,react-dom,^19.0.0,MIT,unknown,1,apps/web/src/main.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,tailwind-merge,^3.7.0,MIT,unknown,1,apps/web/src/lib/utils.ts,web,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,34,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,38,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@tailwindcss/vite,^4.0.0,MIT,unknown,1,apps/web/vite.config.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/node,^26.6.6,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/react,^19.0.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -868,21 +868,21 @@ studio,pyproject.toml,build,python-direct,setuptools,setuptools>=77,unknown,unkn
 studio,pyproject.toml,build,python-direct,wheel,wheel,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,dev,python-direct,ruff,"ruff>=0.17,<0.18",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,Pillow,"Pillow>=10,<13",unknown,unknown,6,packages/contracts/studio_contracts/zarr2.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,PyJWT,"PyJWT[crypto]>=2.9,<3",unknown,unknown,1,services/api/studio_api/auth.py,nested,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,SQLAlchemy,"SQLAlchemy>=2.0.35,<2.1",unknown,unknown,41,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,PyJWT,"PyJWT[crypto]>=2.9,<3",unknown,unknown,3,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,SQLAlchemy,"SQLAlchemy>=2.0.35,<2.1",unknown,unknown,43,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,alembic,"alembic>=1.13,<2",unknown,unknown,3,migrations/env.py,module,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,22,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,23,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,httpx,"httpx>=0.27,<1",unknown,unknown,8,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,mcp,"mcp>=1.30,<2",unknown,unknown,1,services/api/studio_api/mcp_server.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,21,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,psycopg,"psycopg[binary]>=3.2,<4",unknown,unknown,0,,,PostgreSQL profile / migration and restore,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,pydantic,"pydantic>=2.9,<3",unknown,unknown,5,services/api/studio_api/routers/mesh.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,pydantic-settings,"pydantic-settings>=2.5,<3",unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,python-multipart,python-multipart>=0.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,uvicorn,"uvicorn[standard]>=0.30,<1",unknown,unknown,2,services/api/studio_api/main.py,nested,"base server / SSE, MCP and load tests",NOT_RUN
 studio,pyproject.toml,runtime,python-direct,zarr,"zarr>=3,<4",unknown,unknown,0,,,Studio v2 reader only / chunk and metadata parity,NOT_RUN
-studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,49,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,56,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,test,python-direct,pytest-cov,"pytest-cov>=5,<7",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,alembic,1.20.1,unknown,unknown,3,migrations/env.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,annotated-doc,0.0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -894,9 +894,9 @@ studio,uv.lock,all-markers,python-lock,cffi,2.1.1,unknown,unknown,0,,,retain / c
 studio,uv.lock,all-markers,python-lock,click,8.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,colorama,0.4.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,coverage,7.17.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,cryptography,50.0.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,cryptography,50.0.2,unknown,unknown,1,tests/integration/test_oidc_mcp.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,donfig,0.8.1.post1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,22,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,23,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,google-crc32c,1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,greenlet,3.5.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,h11,0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -914,8 +914,8 @@ studio,uv.lock,all-markers,python-lock,mcp,1.30.0,unknown,unknown,1,services/api
 studio,uv.lock,all-markers,python-lock,msgspec,0.22.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numcodecs,0.16.6,unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numcodecs,0.17.1,unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,numpy,2.4.6,unknown,unknown,21,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,numpy,2.5.4,unknown,unknown,21,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,numpy,2.4.6,unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,numpy,2.5.4,unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,opentelemetry-api,1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,packaging,26.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pillow,12.3.0,unknown,unknown,6,packages/contracts/studio_contracts/zarr2.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -927,8 +927,8 @@ studio,uv.lock,all-markers,python-lock,pydantic,2.14.3,unknown,unknown,5,service
 studio,uv.lock,all-markers,python-lock,pydantic-core,2.50.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pydantic-settings,2.16.3,unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pygments,2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,pyjwt,2.15.1,unknown,unknown,1,services/api/studio_api/auth.py,nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,pytest,8.4.2,unknown,unknown,49,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,pyjwt,2.15.1,unknown,unknown,3,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,pytest,8.4.2,unknown,unknown,56,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pytest-cov,6.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,python-dotenv,1.2.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,python-multipart,0.0.33,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -937,7 +937,7 @@ studio,uv.lock,all-markers,python-lock,pyyaml,6.0.3,unknown,unknown,2,tests/unit
 studio,uv.lock,all-markers,python-lock,referencing,0.37.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,rpds-py,2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,ruff,0.17.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,sqlalchemy,2.0.57,unknown,unknown,41,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,sqlalchemy,2.0.57,unknown,unknown,43,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sse-starlette,3.7.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,starlette,1.10.0,unknown,unknown,4,services/api/studio_api/main.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,typing-extensions,4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN

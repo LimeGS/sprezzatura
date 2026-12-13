@@ -20,7 +20,7 @@ from ..errors import ApiError
 from ..models import ActionRequest, Attempt, Run, Worker
 from ..settings import Settings
 from . import artifacts as artifacts_service
-from .paths import run_output_path
+from .paths import MODULE_OPERATIONS, mesh_output_path, run_output_path
 from .runs import child_log_offsets, resume_operation
 
 log = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         return None
 
     from ..errors import ApiError
-    from .plans import get_adapter_identity, resolve_inputs, resolve_reuse_source
+    from .plans import get_adapter_identity, resolve_inputs, resolve_reuse_source, verify_module_bindings
 
     identity = get_adapter_identity()
     if identity and (
@@ -136,6 +136,15 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
             (run.request or {}).get("input_revisions") or {},
         )
         resolved = resolve_inputs(session, run.project_id, effective_inputs)
+        module_output = mesh_output_path(run) if run.operation_id in MODULE_OPERATIONS else None
+        if module_output is not None:
+            verify_module_bindings(
+                run.operation_id,
+                run.request or {},
+                resolved,
+                {k: v for k, v in run.frozen_request.items() if k not in INTERNAL_KEYS},
+                str(module_output),
+            )
         if source := (run.frozen_request or {}).get("__mesh_source"):
             from .mesh_extraction import check_frozen
 
@@ -232,7 +241,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         )
         return None
 
-    output = run_output_path(run.id)
+    output = module_output or run_output_path(run.id)
     if adapter.workspace_policy == "new" and output.exists() and any(output.iterdir()):
         run.state = "BLOCKED"
         emit(
@@ -447,8 +456,6 @@ def complete(
     elif attempt.action == "stage" and (stage := (run.frozen_request or {}).get("__stage")):
         adapter_operation = stage["operation_id"]
     adapter = get_adapter(adapter_operation)
-    from .paths import mesh_output_path
-
     output = mesh_output_path(run, (attempt.compiled or {}).get("output_path"))
     frozen = run.frozen_request or {}
     if adapter_operation in {"wf.prepared_build", "wf.prepared_resume"} and frozen.get("engine") == "native":
@@ -456,6 +463,11 @@ def complete(
 
         observation = observe(
             output, Path(attempt.log_stdout), Path(frozen["config"]), frozen["__runtime_identity"], exit_code
+        )
+    elif adapter_operation in MODULE_OPERATIONS:
+        observation = adapter.observe(
+            output,
+            {"status": "EXITED", "exit_code": exit_code, "killed": payload.get("killed"), "parameters": frozen},
         )
     else:
         observation = adapter.observe(output, {"status": "EXITED"})

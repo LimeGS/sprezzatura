@@ -1,0 +1,61 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// One single-writer ZYX traversal. Keys and ordered hold blocks * 3 integers.
+// The visitor table has product(ceil(shape / chunk)) entries. Keep it alive
+// until destroy. Readers may inspect it during a sweep but must not edit it.
+// Outputs do not alias inputs. Error buffers, if provided, hold 256 bytes.
+typedef struct wf_plan_v1 wf_plan_v1;
+int wf_plan_create_v1(const int64_t shape[3], int64_t chunk, int64_t halo,
+                      const int64_t* keys, int64_t blocks, int partial, int colours,
+                      int64_t* ordered, int64_t* visit, size_t cells,
+                      wf_plan_v1** out, char error[256]);
+void wf_plan_destroy_v1(wf_plan_v1* plan);
+
+// Four ZYX triples: low, high (owned), lo, hi (crop). Upper bounds are exclusive.
+int wf_plan_bounds_v1(const wf_plan_v1* plan, const int64_t key[3],
+                      int64_t bounds[12], char error[256]);
+int wf_plan_cursor_v1(const wf_plan_v1* plan, int64_t budget, int64_t sweep,
+                      int64_t block, char error[256]);
+
+// A bit per nonempty colour, in order. Opaque providers couple every batch
+// with more than one block. Otherwise nodes and coefficients have rows * width
+// entries, weights and groups have rows. Group -1 is an independent row.
+int wf_plan_coupling_v1(const wf_plan_v1* plan, int opaque, size_t rows, size_t width,
+                        const int64_t* nodes, const double* coefficients,
+                        const double* weights, const int64_t* groups,
+                        unsigned* mask, char error[256]);
+
+// Detect exterior reads of in-flight cores with timestamps in [first, block).
+int wf_plan_hazard_v1(const wf_plan_v1* plan, int64_t first, int64_t block,
+                      const int64_t* nodes, size_t count, int* hazard, char error[256]);
+
+enum wf_plan_event_v1 {
+    WF_PLAN_STOP, WF_PLAN_POLICY, WF_PLAN_BEGIN, WF_PLAN_PREPARE, WF_PLAN_REFRESH,
+    WF_PLAN_SUBMIT, WF_PLAN_COLLECT, WF_PLAN_COMMIT
+};
+
+// Events run synchronously on the calling thread. BEGIN runs the coarse phase.
+// PREPARE loads an immutable job with a correction stamp. If first < block,
+// report any exterior read hazard. REFRESH rebuilds its rows after retirement.
+// SUBMIT starts a solve. COLLECT waits for it and releases crop buffers. Only
+// COMMIT may publish it. Callers must join outstanding jobs even on error.
+// Return 0 to proceed, 1 to stop, 2 for an active guard (BEGIN) or hazard
+// (PREPARE), and -1 for failure. A failure or stop terminates all callbacks.
+typedef int (*wf_plan_callback_v1)(void* context, int event, int64_t sweep,
+                                   int64_t block, int64_t stamp, int64_t first);
+
+// Return 0 for completion, 1 for failure or 2 for a requested stop.
+int wf_plan_run_v1(wf_plan_v1* plan, int64_t budget, int64_t sweep, int64_t block,
+                   int64_t workers, unsigned coupled, int has_policy,
+                   wf_plan_callback_v1 callback, void* context, char error[256]);
+
+#ifdef __cplusplus
+}
+#endif

@@ -94,7 +94,7 @@ The corresponding family tests must compare maximal file and flag requests.
 
 `field-converge` accepts JSON/YAML `--cli-config` (`--config` alias), with keys
 `source`, `output`, `resume`, `max_sweeps`, `global_rtol` and the field overrides
-`field_chunk`, `field_spacing_um`, `rtol`, `maxiter`, `fibre_weight`, `device`,
+`field_chunk`, `field_kernel`, `field_spacing_um`, `rtol`, `maxiter`, `fibre_weight`, `device`,
 `threads`, `reserve_bytes`, `bounded_bytes`, `prepared_cache_bytes`,
 `constraint_cache_bytes`. Explicit flags override file defaults. On resume every
 provided value must equal the saved setting; omission reuses it. See
@@ -144,7 +144,7 @@ never a hidden requirement for another handwritten JSON file.
 | `sheet_step`, `calibration` | `--sheet-step`, `--calibration` | raw field units/sheet, provenance string |
 | `observations.target/weights/observed` | `--target/--weights/--observed` and each `--NAME-sha256` | local array path and lowercase SHA256 |
 | `fixed`, `constraints`, `order` | `--fixed/--constraints/--order` and each `--NAME-sha256` | local NPY/NPZ data path and SHA256 |
-| `solver.*` | `--device`, `--dtype`, `--rtol`, `--maxiter`, `--preconditioner`, `--kernel` | existing solver types/defaults; `--preconditioner jacobi` (default) or `amg`; `--kernel eager` (default) or `fused` (Triton GPU kernels, CUDA only) |
+| `solver.*` | `--device`, `--dtype`, `--rtol`, `--maxiter`, `--preconditioner`, `--kernel` | Select Jacobi (default) or AMG. Kernels include `eager` (default), `fused` (Triton CUDA) and `native` (C++ FP64 with zero prepared cache and a host library. CPU accepts Jacobi or AMG. CUDA requires Jacobi and a device library). |
 | `execution.*` | `--chunk`, `--halo`, `--sweeps`, `--cache-bytes`, `--read-workers`, `--constraint-cache-bytes`, `--prepared-cache-bytes`, `--max-bytes`, `--reserve-bytes` | integer node counts, counts or bytes as named |
 | `gpu.*` | `--gpu-index`, `--gpu-uuid`, `--gpu-lock-path`, `--gpu-min-free-bytes`, `--gpu-deadline` | index, explicit UUID, local lock path, bytes, epoch seconds |
 | `source_identity` | repeated `--source-identity KEY JSON_VALUE` | strict JSON values; duplicate keys reject |

@@ -17,7 +17,13 @@ import time
 import numpy as np
 
 from . import __version__
-from .config import validate_config, validate_observations, field_geometry, tifxyz_settings
+from .config import (
+    field_geometry,
+    native_field_identity,
+    tifxyz_settings,
+    validate_config,
+    validate_observations,
+)
 from .io import Volume, bounds
 from .util import atomic_json, digest, file_sha
 
@@ -40,6 +46,8 @@ def stage_path(config):
 
 def stage_dependencies(stage, config):
     """Bind optional model and tracer code only to the stage that executes it."""
+    if stage == "field" and config.get("field_kernel") == "native":
+        return {"native_solver": native_field_identity(config)}
     if config.get("fibres"):
         return {}
     bounded = config.get("bounded_preparation")
@@ -736,6 +744,33 @@ def _tifxyz_ready(out, result, request_sha, coverage_policy="strict"):
     return marker_record["sha256"]
 
 
+def _check_native_resume(root, state, config, until, target, device):
+    """Check the pinned solver under the run lock before changing published state."""
+    if config.get("field_kernel") != "native":
+        return
+    from field_store import checkpoint_snapshot, effective_budget
+
+    field = root / "field"
+    if "field" in state["stages"]:
+        if target is None or target <= effective_budget(field, config.get("sweeps", 4)):
+            return  # Consuming a closed field does not require the native library.
+    elif until in ("prepare", "fibres") and target is None:
+        return
+    if device is not None:
+        config = dict(config, device=device)
+    dependencies = stage_dependencies("field", config)
+    recorded = state.get("stage_dependencies", {}).get("field")
+    if recorded is not None and dependencies != recorded:
+        raise ValueError("field dependencies changed. Restore the original environment.")
+    if (field / "CHECKPOINT.json").exists():
+        identity = checkpoint_snapshot(field).manifest["identity"]
+        if (
+            identity.get("kernel") != "native"
+            or identity.get("native_solver") != dependencies["native_solver"]
+        ):
+            raise ValueError("native field solver differs from the checkpoint")
+
+
 def _move_device(root, state, config, device):
     """Change the saved device of a run whose field has not started (CPU prepare, GPU field).
 
@@ -843,6 +878,7 @@ def run(
                 raise ValueError("run configuration changed; use a new output")
             if config.get("reuse_from") and not state.get("reuse"):
                 raise ValueError("reuse admission incomplete; use a new output")
+            _check_native_resume(root, state, config, until, field_sweeps, device)
             if execution:
                 from . import execution as settings
 

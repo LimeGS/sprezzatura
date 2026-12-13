@@ -87,6 +87,8 @@ export interface Recipe {
 
 export interface JsonSchema {
   type?: string;
+  readOnly?: boolean;
+  pattern?: string;
   title?: string;
   description?: string;
   properties?: Record<string, JsonSchema>;

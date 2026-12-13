@@ -1,4 +1,4 @@
-#include "wf/prepared.hpp"
+#include "amg.hpp"
 
 #include "arithmetic.hpp"
 
@@ -16,7 +16,7 @@ using namespace arithmetic;
 using Indices = std::vector<std::size_t>;
 // Ordered sparse rows give stable matching ties and summation order. Count
 // entries over the whole build, even when an intermediate matrix is freed.
-using Matrix = std::vector<std::map<std::size_t, double>>;
+using detail::Matrix;
 constexpr std::size_t coarse_limit = 64;
 
 struct Setup {
@@ -258,7 +258,7 @@ struct Bounds {
     double smoother;
 };
 
-Bounds spectral(const Matrix& a, const Vector& scale) {
+Bounds spectral(const Matrix& a, const Vector& scale, bool assembled) {
     std::mt19937 rng(0);
     Vector x(a.size());
     double row_bound = 0;
@@ -301,6 +301,9 @@ Bounds spectral(const Matrix& a, const Vector& scale) {
         if (!safe) {
             // Absolute row sums can be loose on signed Galerkin operators.
             // Verify the proposed interval directly with bounded dense work.
+            // Use the certified row bound for large signed Galerkin levels.
+            // The prepared graph path keeps its original acceptance criteria.
+            if (assembled && a.size() > 1024) return {divide(4.0 / 3.0, row_bound), row_bound};
             require(a.size() <= 1024, "unverified AMG spectral bound");
             Cholesky{}.factor(a, upper);
         }
@@ -363,23 +366,27 @@ struct Level {
         }
     }
 };
-}  // namespace
 
-struct Problem::Hierarchy {
-    Indices free;
+struct Multigrid {
     std::vector<Level> levels;
     Cholesky coarse;
+    Vector terminal;
 
-    Hierarchy(const std::vector<Row>& rows, const std::vector<bool>& fixed) {
-        Setup setup;
-        auto a = setup.assemble(rows, fixed, free);
+    void build(Matrix a, Setup& setup, bool assembled) {
         while (a.size() > coarse_limit) {
             arithmetic::require(levels.size() < 11, "AMG level limit");
             auto groups = aggregate(a, levels.size(), setup);
+            if (assembled && 10 * groups.size > 9 * a.size()) {
+                // A signed Galerkin level need not have negative neighbours.
+                // Keep a fixed SPD terminal map without dense factorization.
+                // PCG still checks the residual of the complete operator.
+                terminal = diagonal(a);
+                return;
+            }
             arithmetic::require(10 * groups.size <= 9 * a.size(), "AMG coarsening stalled");
             auto scale = diagonal(a);
             for (auto& x : scale) x = arithmetic::divide(1, x);
-            const auto bounds = spectral(a, scale);
+            const auto bounds = spectral(a, scale, assembled);
             auto p = prolongator(a, groups, scale, bounds.transfer, setup);
             auto next = setup.galerkin(a, p, groups.size);
             levels.push_back({std::move(a), std::move(p), std::move(scale), bounds.smoother, groups.size});
@@ -389,7 +396,12 @@ struct Problem::Hierarchy {
     }
 
     Vector cycle(std::size_t k, const Vector& b) const {
-        if (k == levels.size()) return coarse.solve(b);
+        if (k == levels.size()) {
+            if (terminal.empty()) return coarse.solve(b);
+            Vector x(b.size());
+            for (size_t i = 0; i < b.size(); ++i) x[i] = arithmetic::divide(b[i], terminal[i]);
+            return x;
+        }
         const auto& level = levels[k];
         Vector x(b.size());
         level.smooth(b, x);
@@ -405,6 +417,55 @@ struct Problem::Hierarchy {
         return x;
     }
 };
+
+}  // namespace
+
+struct Problem::Hierarchy : Multigrid {
+    Indices free;
+
+    Hierarchy(const std::vector<Row>& rows, const std::vector<bool>& fixed) {
+        Setup setup;
+        build(setup.assemble(rows, fixed, free), setup, false);
+    }
+};
+
+namespace {
+Setup scientific_setup(const Matrix& matrix) {
+    // The prepared pilot has fixed limits. Scientific solves scale the
+    // hierarchy allowance with the already admitted operator, never its square.
+    Setup setup;
+    for (const auto& row : matrix) {
+        arithmetic::require(row.size() <= (std::numeric_limits<std::size_t>::max() - setup.additions) / 64,
+                            "AMG budget overflow");
+        setup.entries += 8 * row.size();
+        setup.additions += 64 * row.size();
+    }
+    return setup;
+}
+}  // namespace
+
+std::vector<detail::Matrix> detail::aggregate_space(Matrix& matrix, std::size_t target) {
+    auto setup = scientific_setup(matrix);
+    std::vector<Matrix> transfers;
+    while (matrix.size() > target && transfers.size() < 31) {
+        const auto groups = aggregate(matrix, transfers.size(), setup);
+        if (10 * groups.size > 9 * matrix.size()) break;
+        auto scale = diagonal(matrix);
+        for (auto& x : scale) x = arithmetic::divide(1, x);
+        const auto bounds = spectral(matrix, scale, true);
+        auto p = prolongator(matrix, groups, scale, bounds.transfer, setup);
+        matrix = setup.galerkin(matrix, p, groups.size);
+        transfers.push_back(std::move(p));
+    }
+    return transfers;
+}
+
+detail::Cycle detail::make_cycle(Matrix matrix) {
+    auto setup = scientific_setup(matrix);
+    auto hierarchy = std::make_shared<Multigrid>();
+    hierarchy->build(std::move(matrix), setup, true);
+    return [hierarchy](const Vector& x) { return hierarchy->cycle(0, x); };
+}
 
 void Problem::use_amg() {
     arithmetic::require(!block_size_ && !file_, "AMG requires resident PCG");

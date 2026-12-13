@@ -25,6 +25,11 @@ MAX_ARGV = 512
 MAX_ARG_BYTES = 8192
 FORBIDDEN_ENV_PREFIXES = ("STUDIO_SECRET", "AWS_SECRET", "GITHUB_TOKEN", "OPENAI", "ANTHROPIC")
 CLI_NAMES = frozenset({"winding-field", "winding-field-cli"})
+# These two frozen operations have independent parsers, outside the console CLI.
+CLI_MODULES = {
+    "wf.patch_continue": "winding_field.flattening.patch_continue",
+    "wf.tifxyz_build": "winding_field.tifxyz_build",
+}
 SAFE_ENV = (
     "PATH",
     "HOME",
@@ -71,12 +76,16 @@ os.execv(sys.executable, [sys.executable, "-I", "-m", "winding_field", *sys.argv
 CUDA_SLIM_EXEC = """
 import os, sys
 from winding_field.flattening import slim_cuda
-from winding_field.flattening.flatboi import native_slim_recipe
 
-os.environ.pop("WINDING_SLIM_BACKEND", None)
-if native_slim_recipe() != slim_cuda.RECIPE or slim_cuda.identity()["source_sha256"] != sys.argv[1]:
+identity = slim_cuda.identity()
+if not (
+    os.environ.get("WINDING_SLIM_BACKEND") == "cuda"
+    and identity["recipe"] == slim_cuda.RECIPE == "cuda-resident-fp64-v1"
+    and identity["backend"] == "cuda-resident"
+    and identity["precision"] == "float64"
+    and identity["source_sha256"] == sys.argv[1]
+):
     raise SystemExit("Worker CUDA SLIM identity differs from the planned solver")
-os.environ["WINDING_SLIM_BACKEND"] = "cuda"
 os.execv(sys.executable, [sys.executable, "-I", "-m", "winding_field", *sys.argv[2:]])
 """
 
@@ -103,7 +112,9 @@ def default_policy() -> LauncherPolicy:
 def cli_tail(argv: list[str]) -> list[str] | None:
     """CLI arguments after the program, or None when argv is not a CLI call."""
     if len(argv) >= 3 and argv[1] == "-m":
-        return argv[3:] if argv[2] == "winding_field" else None
+        if argv[2] == "winding_field" or (argv[0] == "python" and argv[2] in CLI_MODULES.values()):
+            return argv[3:]
+        return None
     if argv and Path(argv[0]).name in CLI_NAMES:
         return argv[1:]
     return None
@@ -240,8 +251,18 @@ def container_mounts(
 
 
 def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_path: str | None = None) -> list[str]:
-    """The only launch shape: ``docker run ... <image> <cli tail>``."""
+    """Launch the console CLI or a fixed operation module inside the selected image."""
     tail = validate_cli_argv(argv)
+    module = CLI_MODULES.get(env.get("STUDIO_OPERATION_ID", ""))
+    if module:
+        if (
+            argv[:3] != ["python", "-m", module]
+            or env.get("STUDIO_NATIVE_INPUTS")
+            or env.get("STUDIO_CUDA_SLIM_SHA256")
+        ):
+            raise ValueError("expected the dedicated CLI module for this operation")
+    elif len(argv) >= 3 and argv[1] == "-m" and argv[2] != "winding_field":
+        raise ValueError("CLI module requires its matching operation ID")
     image = env.get("STUDIO_WORKER_CONTAINER_IMAGE") or ""
     if not image:
         raise RuntimeImageRequired("STUDIO_WORKER_CONTAINER_IMAGE is not set; CLI calls run only in the CLI image")
@@ -371,6 +392,8 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         if not re.fullmatch(r"[a-f0-9]{64}", expected) or not env.get("STUDIO_WORKER_CONTAINER_GPUS"):
             raise RuntimeImageRequired("CUDA SLIM requires its source hash and a configured worker GPU")
         args += ["--entrypoint", "/opt/winding-field/bin/python", image, "-I", "-c", CUDA_SLIM_EXEC, expected, *tail]
+    elif module:
+        args += ["--entrypoint", "/opt/winding-field/bin/python", image, "-I", "-m", module, *tail]
     else:
         args += [image, *tail]
     return args

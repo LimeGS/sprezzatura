@@ -74,7 +74,7 @@ export function coerceParameters(
 function initialValues(recipe: Recipe): Record<string, FormValue> {
   const values: Record<string, FormValue> = {};
   for (const [name, schema] of Object.entries(recipe.parameters.properties ?? {})) {
-    if (SERVER_OWNED.has(name)) continue;
+    if (SERVER_OWNED.has(name) || schema.readOnly) continue;
     const value = name in recipe.defaults ? recipe.defaults[name] : schema.default;
     if (value === undefined || value === null) continue;
     values[name] =
@@ -139,6 +139,9 @@ export function PlanScreen() {
     const result = new Set<string>();
     if (operation) {
       for (const [name, spec] of Object.entries(operation.parameters)) {
+        if (recipe?.parameters.properties?.[name]?.readOnly) continue;
+        // The historical CLI classified the input checksum as a file path.
+        if (operation.operation_id === "wf.patch_continue" && name === "source_identity_sha256") continue;
         if (spec.value_kind === "path" || RESOURCE_ONLY.has(name)) result.add(name);
       }
     }
@@ -187,7 +190,8 @@ export function PlanScreen() {
 
   const canOperate = role === "operator" || role === "admin";
   const schemaProperties = Object.entries(recipe?.parameters.properties ?? {}).filter(
-    ([name]) =>
+    ([name, schema]) =>
+      !schema.readOnly &&
       // The native JSON recipe owns device, precision and all scientific controls.
       (!preparedNpy || name === "engine" || name.startsWith("native_") === nativeNpy) &&
       !SERVER_OWNED.has(name) &&
@@ -647,6 +651,7 @@ export function ParameterField({
     <Field label={label} hint={hint}>
       <Input
         type={numeric ? "number" : "text"}
+        pattern={schema.pattern}
         step={schema.type === "integer" ? 1 : numeric ? "any" : undefined}
         min={schema.minimum}
         max={schema.maximum}

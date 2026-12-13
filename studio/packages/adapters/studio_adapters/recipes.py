@@ -903,6 +903,11 @@ def recipe_payload(recipe: Recipe) -> dict:
     adapter = get_adapter(recipe.operation_id)
     parameters = adapter.parameter_schema()
     properties = parameters.get("properties", {})
+    if recipe.operation_id == "wf.tifxyz_build":
+        for name in ("compiler", "host_compiler"):
+            properties[name]["readOnly"] = True
+    if recipe.operation_id == "wf.patch_continue":
+        properties["source_identity_sha256"]["pattern"] = "^[0-9a-f]{64}$"
     if recipe.operation_id in SPIRAL_OPERATIONS:
         # Cache and resumption are managed by the worker rather than new-run inputs.
         for name in ("cache", "resume"):

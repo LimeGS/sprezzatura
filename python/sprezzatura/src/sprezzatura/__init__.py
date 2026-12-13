@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as _field
 from pathlib import Path
 from typing import Literal
 
@@ -134,7 +135,7 @@ class AMGReport(VerificationReport, AMGPlan):
 class SchwarzPlan(SolvePlan):
     block_size: int
     blocks: int
-    coarse_factor: int | None = field(default=None, kw_only=True)
+    coarse_factor: int | None = _field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -244,7 +245,7 @@ def _call(
         raise ValueError("AMG requires resident PCG without a partition")
     if amg:
         options.append("--amg")
-    command = [binary, *options, action, problem, *args]
+    command: list[str | Path] = [binary, *options, action, problem, *args]
     if reader is None:
         proc = subprocess.run(
             command, check=False, text=True, capture_output=True, pass_fds=pass_fds
@@ -413,7 +414,9 @@ class Session:
             if not isinstance(data.get("field"), list):
                 raise TypeError("expected flat field")
             data["field"] = tuple(data["field"])
-            report = SchwarzReport if self._block_size else VerificationReport
+            report: type[VerificationReport] = (
+                SchwarzReport if self._block_size else VerificationReport
+            )
             if action == "snapshot":
                 report = SchwarzSnapshot if self._block_size else Snapshot
             if self._amg:

@@ -160,7 +160,13 @@ weaken its aggregation (41 iterations on a 128³ tile with weak fibres). Fixed
 `tile_memory.preconditioner` records the choice; the solver records it in each tile's
 block identity, so a tile keeps it when resumed.
 
-**Kernel (`--tile-kernel`, default `eager`).** `fused` adds `--field-kernel fused` to every
+**Kernel (`--tile-kernel`, default `eager`).** `native` passes `--field-kernel native`
+to each tile. Set `WF_SOLVER_LIBRARY` for the host. With `--device cpu`, choose
+Jacobi or AMG. CUDA requires Jacobi and `WF_CUDA_LIBRARY` in addition to the
+host library. The workers need the same SDK and libraries as the original run.
+An unavailable native backend stops the tile.
+
+`fused` adds `--field-kernel fused` to every
 tile: the core runs the PCG iterations as three Triton GPU kernels instead of ~40 PyTorch
 ops (core `solve_field(kernel="fused")`). The solve is bandwidth-bound, and fusing cuts the
 non-fibre traffic per node-iteration from ~490 to ~120 bytes in float64; Jacobi gains most,

@@ -3,6 +3,148 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native field integration · 2026-12-13
+
+The [scientific CLI](../field-pipeline.md) accepts `--field-kernel native`.
+The [host library](../field-dispatch.md) runs the C++20 sweep plan, block
+and stencil restrictions, coarse assembly, energy decisions, decoded residual
+checks and durable checkpoint transactions. The [SDK](../field-sdk.md) exposes
+CPU FP64 Jacobi, AMG and spectral field solves, Schwarz and nonlinear relations.
+A positive `field_atol` requests an additional absolute error bound on supported
+CPU solves. [CUDA](../field-cuda.md) handles FP64 Jacobi local PCG. CUDA runs
+also require the matching host library. A native request fails if unsupported.
+
+Python still supplies observations, user callbacks, worker dispatch and v1
+JSON, NPY and NPZ serialization. The existing eager and fused paths remain
+available as references. For a prepared problem without Python, use the
+[standalone executable](../native.md) in its own workspace. The scientific
+format and the standalone format have different restart contracts.
+
+The CPU regressions cover interrupted publication inside a colour, reuse of
+observation and index buffers, failure to preserve an anchor, worker-count
+changes on restart and cancellation in the physical residual. Binary and
+adapter digests bind scientific restarts to the implementation.
+
+The Linux x86-64 development check passed all 14 installed SDK suites
+(96 cases), the Core reference and restart checks, `make test-ct` and
+`make test-resume`. The standalone spill test used a 131,072-node synthetic
+system, 32 blocks and 262,143 rows. A pause after sweep one and a change
+of worker count reproduced the continuous generation after six sweeps.
+Release and ASan/UBSan CTests passed with leak detection disabled under
+the debugger. The local CLI comparison stopped at three memory checks
+on both sides because the host exposes no cgroup limits. The strict CPU
+profile also requires the recorded Python build. CUDA compiled for SM
+75, 80, 86, 89 and 90, with no usable driver in this environment.
+
+These development results cover synthetic inputs. Run the installed CPU,
+CUDA and multi-GPU campaigns on this revision before promotion. CUDA device
+memory outside the PyTorch allocator is unmeasured. Restore the matching
+wheels, libraries and a stopped workspace copy together for rollback.
+
+## First sign-in and GPU preflight · 2026-12-13
+
+Concurrent REST and MCP requests can race when creating the same user.
+The API now resolves conflicts on the unique subject and reads the winning
+row in the request transaction. The regression test interleaves two real
+SQLite sessions. Recheck deployment authentication on the candidate image.
+
+The [GPU launcher](gpu-runner.md) checks the paired cu128 locks or the CUDA
+12.9 extra according to the installed PyTorch runtime. A package check alone
+does not qualify hardware. Both device campaigns and real CT remain pending.
+
+## Portable CPU and recovery follow-up · 2026-12-13
+
+The [second PR 16 run](https://github.com/LimeGS/sprezzatura/actions/runs/49115743602/job/151085482405)
+on merge ref `6b2df67` matched all nine CPU hashes and failed five Web UI
+tests during unbound field inspection. This revision guards that path,
+checks signed OIDC tokens over REST and MCP with a loopback key server,
+and keeps key retrieval off the event loop. Deployment evidence is pending.
+
+The [portable check](golden-cpu.md#portable-numerical-comparison) covers
+native CPU dispatch and preserves the strict replay as a separate gate.
+The CLI now resolves nearly tied planar centroid projections consistently.
+The SDK admits the constraint archive before loading and publishes initial
+state atomically. The [private pilot](private-cpu.md) verifies a restored
+copy and retains a separate receipt. The disposable PostgreSQL rehearsal
+now includes an upgrade and rollback. Image capture checks all 59 operation
+IDs and the parser digest. No matrix cell is promoted by these changes alone.
+
+Use [manual GPU checks](gpu-runner.md) on an isolated, authorized host.
+The comparison requires physical devices, one- and two-device results and a
+restart across device counts. Real CT, GPU SLIM crops, live authentication,
+worker and operator review remain open. Review receipts for the current SHA
+before promotion. Retain the previous binaries and stopped copies for rollback.
+
+## Integration for release review · 2026-12-13
+
+This branch combines PRs 14 and 15 with the changes below. It starts from
+main `3060a36` and the stack at `681fdc7`. The source branches still match
+the active source lock. The new Studio tree is recorded in
+[`provenance/import.json`](../../provenance/import.json). Historical scopes
+and receipts below retain their original identities.
+
+* P01. The three CPU discrepancies on [main](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350)
+  reproduce by changing OpenBLAS dispatch with fixed inputs and wheels.
+  [Recorded replay](golden-cpu.md) preserves every pinned hash. A host without
+  the required flags can still fail. Review the installed job on this revision.
+* P03 and P11. Studio handles same-origin HTTPS sessions and MCP routing.
+  It validates exact OIDC group membership. Use the [runbook](../../studio/docs/RUNBOOK.md)
+  for the trusted gateway, Playwright session and stopped data backup.
+  The Docker rehearsal uses a disposable database. An isolated fixture
+  does not qualify a live deployment or the full operation matrix.
+* P05–P07. Publish a new session with a durable initial cursor and admit
+  prepared grids by node and row budgets before materializing inputs.
+  Retain the previous executable and SDK to resume old workspaces.
+  Complete NPZ preparation still requires RAM.
+* P08–P09. The [resident CUDA replay](slim.md) checks pinned crop inputs
+  and the [sheet comparison](../../tools/compare_sheet_exports.py) validates
+  stopped exports. Run on authorized hardware and real data before claiming
+  GPU or physical results.
+* P10. [Certificate checks](../certificate.md) now include a coupled edge
+  across proof owners for AMG and one- and two-level Schwarz.
+* P12. The [CPU pilot](private-cpu.md) is private and limited to prepared
+  inputs. Check the exact revision, build artifacts and all required checks.
+  The release matrix and the separate hardware campaign remain open.
+
+### Additional checks on PR 16
+
+The first [Linux pilot](https://github.com/LimeGS/sprezzatura/actions/runs/49112643407/job/151075753292)
+ran on merge ref `64c9737`. It unpacked the private archive, verified the
+checksums and compared a restarted session to the continuous result.
+The disposable Compose bind and PostgreSQL restore passed on that ref.
+Do not reuse its archive as the release of a later commit.
+The downloaded archive's SHA-256 matched the assembly log, and a restored
+copy of sweep 2 converged at sweep 66 with the same CURRENT and report
+as the original session. The relative residual was 7.11e-13.
+The [Lean job](https://github.com/LimeGS/sprezzatura/actions/runs/49112643430)
+passed 153 tests and both installed certificate checks on this ref.
+The [recorded CPU comparison](https://github.com/LimeGS/sprezzatura/actions/runs/49112643407/job/151075752947)
+failed. Preserve its receipt and compare dispatch before promoting a new build.
+
+The follow-up requires separate production service credentials and tests
+SQLite schema upgrade and restoration on a disposable copy. Studio now
+checks all 59 installed operation routes up to Docker argument generation.
+The two module entry points require matching operation IDs. The
+[host matrix](studio.md) uses the 2.1.1 parser and keeps image qualification
+open. Local testing covered the launch routes. The host demo requires the
+locked `vc_reader` build in the installed job. The release check rejects a
+stale runtime lock, and CUDA qualification rejects low precision or incomplete
+coordinates before restoring the chart origin. The worker and preview
+check the resident solver directly. Local LeakSanitizer could not start
+in the isolated environment. The Linux pilot runs all three native tests
+in a separate instrumented build.
+
+The dedicated module routes accept project inputs and use image-owned
+compilers. The browser treats patch identity as a checksum, and the API
+rechecks bindings before dispatch. A CPU TIFXYZ build from the installed
+wheel produced a verified manifest and library. The patch receipt tests
+use synthetic data. Run a real continuation before qualifying its outputs.
+
+Next, inspect [PR 16](https://github.com/LimeGS/sprezzatura/pull/16)'s
+latest migration and Lean jobs. Keep the original
+distributions, image digests and stopped data snapshots together. For a
+rollback restore the last accepted set in isolation following [rollback](rollback.md).
+
 ## Evidence on main
 
 [PR 9](https://github.com/LimeGS/sprezzatura/pull/9),
@@ -10,7 +152,9 @@ P01 is the first incomplete qualification gate. The full release remains open.
 [PR 11](https://github.com/LimeGS/sprezzatura/pull/11) were merged in order.
 The main merge `66244e87e444d4197c94a3e2efafe33e75753e96` and the reviewed
 PR 11 merge ref share tree `55f3f2f582b1bc85f4db6e6741223196602fa804`.
-All seven PR checks passed. The [Linux receipts](evidence/20261212-cpu.json)
+All seven PR checks passed. The [main CPU workflow](https://github.com/LimeGS/sprezzatura/actions/runs/49000981346)
+and [Lean rerun](https://github.com/LimeGS/sprezzatura/actions/runs/49000981420) also passed.
+The [Linux receipts](evidence/20261212-cpu.json)
 record the actual product hashes, wheel identities and installed demo.
 See [migration](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007)
 and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/48996171011).
@@ -22,7 +166,7 @@ acceptance remains false for the synthetic demonstration.
 
 ## Changes following PR 11
 
-These changes require their own CI receipts. The Ubuntu job now compares all
+The Ubuntu job now compares all
 three computations to the pinned hashes so a shared change cannot silently
 replace the reference. The isolated installs report wheel and installed
 sizes, metadata startup time, install time and peak RSS. Runtime dependencies
@@ -39,6 +183,22 @@ CSR contrasts. The native consensus comparison covers two restrictions.
 Zarr crops reuse one CT binding. The installed Lean checks include resumed
 Schwarz fields and idempotent target replay. These changes do not establish
 a speedup or full-volume equivalence.
+
+The [PR 12 Lean run](https://github.com/LimeGS/sprezzatura/actions/runs/49001899987)
+passed 153 tests. Both the installed wheel and sdist accepted the
+recovered PCG and Schwarz fixtures and rejected their altered fields.
+These proofs cover the encoded problems in that job.
+
+## SDK surface handoff
+
+The [prepared mesh example](../../notebooks/prepared_mesh.ipynb) generates
+its own small NPY problem. The SDK checks the native generation and
+recomputed global residual before extraction. The [handoff](../sdk.md#from-a-verified-field-to-ct-and-tifxyz)
+preserves the existing scientific recipe and keeps the source directory
+separate. Only a matching scan can supply the CT for native CUDA export.
+The hosted installed job now collects the CPU graph and prepared output
+hashes alongside the reference receipt. Check that job for the new SDK
+revision before assigning coverage.
 
 ## Standalone runtime and browser checks
 
@@ -59,7 +219,30 @@ On [PR 13](https://github.com/LimeGS/sprezzatura/pull/13) the first
 stopped at runtime assembly when the Ubuntu 26.04 loader printed an
 address without a filename. The parser now handles an address-only line,
 requires the core libraries and rejects unknown or unresolved dependencies.
-Require the corrected pilot to pass before accepting the container run.
+The [corrected run](https://github.com/LimeGS/sprezzatura/actions/runs/49002900203)
+passed the Linux pilot, Apple Silicon profile and five Chromium cases
+on merge ref `b537c7a`. The [scoped receipts](evidence/20261212-standalone.json)
+bind that tree to PR 13 head `c85c5f9`.
+
+* **P06 standalone CPU** passed for the coupled fixture. The process
+  paused at sweep 2 and converged at sweep 66. Its checkpoint bytes and
+  report matched the uninterrupted SDK. The independently recomputed
+  relative residual was 7.11e-13 with zero field tolerance violations.
+  Both platforms produced identical SDK wheel bytes and extracted sdist
+  contents. This scope leaves other operator and resource checks open.
+* **P03 browser** passed five request-level Chromium cases covering
+  idempotency in both modes, prepared inputs, native whole-sheet selection
+  and experimental LSCM. These fixtures cannot validate the deployed
+  worker, production authentication, CUDA execution or physical results.
+
+## Release evidence and install time
+
+The [release matrix](qualification.md#release-evidence) now requires a
+matching verdict inside each hashed gate receipt. Duplicate keys,
+contradictory results and ambiguous CSV rows block qualification. The
+[install cache](isolated-products.md#hosted-cpu-dependency-cache) uses the
+locked inputs and build toolchain independently of unrelated workflow
+edits. Review the first cold build and a compatible cache hit separately.
 
 ## Source cut and phase decisions
 

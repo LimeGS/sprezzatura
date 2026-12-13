@@ -43,7 +43,9 @@ JUnit reports and require candidate installation identity. Colab's real
 native export and resume is required in `cuda-cli` on a CUDA runner.
 Its input, AFV and spiral restart cases run on CPU.
 
-The migration workflow also runs the [CPU comparisons](golden-cpu.md) and
+Each CPU campaign now records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
+under `portable-cpu/`. The migration workflow separately requires both
+the exact reference replay and native comparison. It also checks
 [isolated installs](isolated-products.md) on the same PR. Qualification
 receipts include both source lock hashes. Keep historical A/B records
 separate from the active A1/B1 campaign.
@@ -53,6 +55,14 @@ resolution and tracked resources for the three installed distributions.
 The CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
 installed [prepared workflow](../sdk.md). Verification also compares a
 [tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+
+CPU campaigns build the C++ field library and run the native test,
+[SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
+The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
+Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
+Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../tests/cuda_multi_field.py)
+on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
 The standalone `make test-profiles OUT=/new/path` expects the native binary
 on PATH and tests the supported profiles separately.
@@ -80,17 +90,22 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
 
 ## Hardware and services
 
+See [the private GPU runner](gpu-runner.md) for the two-device procedure.
+
 - `test-cuda` exercises eager and fused Schwarz on CUDA device 0, checks
   the reported hardware, runs the installed FP64 SLIM planar solve, and
   tests CUDA selection, cancellation and fresh-process resume. It never requests
   the historical CPU launcher. Comparisons that need that executable
   remain a separate historical control. CLI verification reports missing
   historical evidence independently. No automatic provisioning occurs.
-- `test-multigpu` compares the Core coloured Schwarz fixture on one and
-  two CUDA GPUs. It requires local solve tensors on the named devices,
-  complete sweeps and exactly equal finite decoded fields. It reports
-  synchronized trial times and peak allocation per device. It is a
-  reproducibility test, not a claim about production scaling.
+- `test-multigpu` requires a clean checkout, a CUDA build of Torch with
+  device UUIDs, and `nvidia-smi` access to two distinct physical GPUs.
+  The Core coloured Schwarz fixture runs three sweeps on one GPU, then
+  on both GPUs. A third run stops at the first committed sweep on one GPU
+  and resumes on both from that checkpoint. All three final FP64 fields
+  must be finite and byte-identical. The fixture tests reproducibility and
+  recovery. It does not measure production scaling or run the separate
+  [SLIM real crop and CT export checks](slim.md).
 - For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
   matching the verified contract, with Docker available. Follow the
   [image instructions](image.md) and Studio runbook to generate the
@@ -110,6 +125,27 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   evidence including real volumes, macOS and OIDC. The current migration
   is open. Review external receipts, hardware profiles, benchmark gates,
   recovery and physical evidence separately before a release decision.
+
+### Reproduce the multi-GPU check
+
+Choose two authorized physical GPU UUIDs in `CUDA_VISIBLE_DEVICES` and a
+new private output directory. Use the CUDA-enabled Core test environment.
+
+```sh
+make test-multigpu CORE_PYTHON="$CORE_PYTHON" OUT="$RUN/multigpu"
+```
+
+Check `result.json` and `SHA256` after a successful exit. Keep
+`multigpu.json` and `multigpu.log` in the same directory. Include both
+relative paths and SHA-256 digests in the campaign's `multigpu` artifacts.
+The checker requires the `multi-gpu` backend, exit code 0 and the same
+measurement in the job JSON and its verified log. This measurement binds the
+revision, hashed physical device UUIDs, runtime versions and four execution
+segments. Each segment reports its committed boundaries, tensor counts,
+synchronized elapsed time, peak PyTorch allocations and decoded field hash.
+The release checker rejects a status-only receipt, missing GPU work, broken
+checkpoint handoff or differing final fields. Keep a trusted execution log
+as the receipt alone cannot authenticate hardware.
 
 ## Minimal SDK profile
 
@@ -158,7 +194,27 @@ The integrated candidate's `monorepo` and each required check's `revision`
 must equal HEAD. The component trees must match the lock and the Git trees.
 Each required artifact path is relative to the campaign directory and
 must name a nonempty regular file with the specified SHA-256. Both operation
-inventories must have unique IDs and identical coverage.
+inventories must have unique IDs and identical coverage. The CSV must
+contain unique column names, including `operation_id`, `C_contract`,
+`C_UI_API_MCP`, `C_execution` and `C_science`. Each row must have exactly
+the declared number of fields. The campaign state and deployed contract
+must use unique JSON keys.
+The deployed snapshot's runtime identity must equal the adjacent
+`runtime.lock.json` generated by Studio. The matrix checks its revision
+against HEAD, its CUDA variant, the contract digest and the CLI and Core
+source trees. The separate Studio contract check still rebuilds the
+capture from the actual image.
+
+The release matrix requires a hashed `.json` receipt for each of
+`real-scroll-qualification`, `macos-arm64`, `playwright-oidc-stack`,
+`gpu-slim-hardware` and `multigpu`. Each receipt must name the gate in
+`check`, the full HEAD SHA in `candidate` and `PASS` in `status`.
+The artifact list may include logs and additional JSON results. All
+declared JSON files must parse with unique keys and every receipt naming
+the gate must agree. Keep previous attempts in separate campaigns. This stricter
+requirement applies to release qualification only. It checks consistency
+with the submitted evidence. It cannot authenticate its producer or
+independently reproduce the underlying experiment.
 
 The CLI product check requires passing CPU and resident CUDA results.
 The optional historical comparison retains its own verdict in

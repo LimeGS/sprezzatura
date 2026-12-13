@@ -90,6 +90,22 @@ cmp "$tmp/verified" "$tmp/full"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 test -f "$tmp/run/$(cat "$tmp/pointer")"
 grep -q '"converged":true' "$tmp/full"
+# A plain PCG solve must retain a verified zero cursor. Replaying the same
+# target from this generation must reconstruct the uninterrupted result.
+"$exe" solve "$ramp" "$tmp/seed" 0 > /dev/null
+seed=$(cat "$tmp/seed/CURRENT")
+cmp "$tmp/continuous/$seed" "$tmp/seed/$seed"
+"$exe" resume-to "$ramp" "$tmp/seed" 8 > "$tmp/replayed"
+cmp "$tmp/replayed" "$tmp/full"
+cmp "$tmp/seed/CURRENT" "$tmp/continuous/CURRENT"
+mkdir "$tmp/occupied"
+reject solve "$ramp" "$tmp/occupied" 1
+test -d "$tmp/occupied"
+test ! -e "$tmp/occupied/CURRENT"
+ln -s "$tmp/absent" "$tmp/dangling"
+reject solve "$ramp" "$tmp/dangling" 1
+test -L "$tmp/dangling"
+test ! -e "$tmp/absent"
 # Truncating a generation must block both verify and resume.
 gen=$tmp/run/$(cat "$tmp/run/CURRENT")
 printf 'damaged' > "$gen"
@@ -97,6 +113,25 @@ reject verify "$ramp" "$tmp/run"
 reject resume "$ramp" "$tmp/run" 3
 grep -q 'checksum mismatch' "$tmp/error"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
+
+# Even a generation carrying its own correct digest must have bounded
+# tokens, a valid cursor and exactly three complete canonical vectors.
+mkdir "$tmp/invalid-session"
+for edit in '1s/ 0$/ 1000001/' '1s/ 0$/ 00000000000000000000000000000000000000000000000000000000000000000/' \
+            '2s/^2 /2.00000000000000000000000000 /' '3s/ $//' '4s/$/x/'; do
+    sed "$edit" "$tmp/seed/$seed" > "$tmp/bad-generation"
+    if command -v sha256sum >/dev/null; then
+        digest=$(sha256sum < "$tmp/bad-generation")
+    else
+        digest=$(shasum -a 256 < "$tmp/bad-generation")
+    fi
+    digest=${digest%% *}
+    mv "$tmp/bad-generation" "$tmp/invalid-session/$digest"
+    printf '%s' "$digest" > "$tmp/invalid-session/CURRENT"
+    reject --spill-rows resume "$ramp" "$tmp/invalid-session" 1
+    grep -Eq 'invalid checkpoint|trailing checkpoint' "$tmp/error"
+    test "$digest" = "$(cat "$tmp/invalid-session/CURRENT")"
+done
 
 # Decimal exponents must survive canonicalization and checkpoint replay.
 echo 'WFROWS1 1 1 1 1 0 0 -.125E+1' > "$tmp/decimal"
@@ -164,6 +199,19 @@ grep -Fq '"batch_ends":[1,2]' "$tmp/plan"
 "$exe" --workers 2 --block-size 1 --spill-rows solve "$tmp/shared" "$tmp/guarded" 1 > "$tmp/result"
 grep -Fq '"field":[2,0]' "$tmp/result"
 grep -Fq '"energy":0,' "$tmp/result"
+# Unsorted columns, multiple terms in one block, nonadjacent dependencies
+# and an anchor-only block. Shared anchors never force serialization.
+cat > "$tmp/writers" <<'ROWS'
+WFROWS1 1 1 12 2 3
+0 1
+1 4
+1 1 5 10 1 4 -1 2 2 5 3 0 -4
+1 2 5 8 1 7 -1 6 2 3 3 1 -1
+1 3 4 1 1 9 2 11 3 0 1
+ROWS
+"$exe" --workers 4 --block-size 2 schedule "$tmp/writers" > "$tmp/writer-plan"
+grep -Fq '"batch_ends":[2,4,5,6]' "$tmp/writer-plan"
+"$exe" --workers 4 --block-size 2 --spill-rows schedule "$tmp/writers" | cmp "$tmp/writer-plan" -
 reject --workers 2 solve "$ramp" "$tmp/x" 1
 reject --workers 0 --block-size 1 plan "$ramp"
 reject --workers 33 --block-size 1 plan "$ramp"
@@ -212,6 +260,12 @@ cmp "$tmp/large-result" "$tmp/continuous-result"
 grep -Fq '"energy":0,"converged":true' "$tmp/coarse-result"
 sed -n '2p' "$tmp/stream/$(cat "$tmp/stream/CURRENT")" > "$tmp/expected-field"
 sed -n '2p' "$tmp/coarse-large/$(cat "$tmp/coarse-large/CURRENT")" | cmp "$tmp/expected-field" -
+# Standalone PCG must load, advance and verify a field beyond the resident limit.
+"$exe" --spill-rows solve "$tmp/large" "$tmp/pcg-large" 0 > /dev/null
+"$exe" --spill-rows resume-to "$tmp/large" "$tmp/pcg-large" 1 > "$tmp/pcg-large-result"
+"$exe" --spill-rows verify "$tmp/large" "$tmp/pcg-large" | cmp "$tmp/pcg-large-result" -
+grep -Fq '"energy":0,"converged":true' "$tmp/pcg-large-result"
+sed -n '2p' "$tmp/pcg-large/$(cat "$tmp/pcg-large/CURRENT")" | cmp "$tmp/expected-field" -
 # A nonlocal row crosses all eight pages of the fine and coarse caches.
 # Switch storage in both directions through the same canonical checkpoint.
 awk 'BEGIN {
@@ -219,6 +273,9 @@ awk 'BEGIN {
     for (i=0; i<8193; i++) print 1, i%7, 1, i, 1
     print 3, 1, 2, 0, -1, 8192, 1
 }' > "$tmp/crossed"
+# More than eight pages of block starts and insertion positions.
+"$exe" --block-size 1 --workers 17 schedule "$tmp/crossed" > "$tmp/many-blocks"
+"$exe" --spill-rows --block-size 1 --workers 17 schedule "$tmp/crossed" | cmp "$tmp/many-blocks" -
 two=(--block-size 513 --coarse-factor 2)
 "$exe" "${two[@]}" solve "$tmp/crossed" "$tmp/resident" 2 > "$tmp/reference"
 "$exe" "${two[@]}" solve "$tmp/crossed" "$tmp/mixed" 1 > /dev/null
@@ -226,6 +283,42 @@ two=(--block-size 513 --coarse-factor 2)
 cmp "$tmp/resident/CURRENT" "$tmp/mixed/CURRENT"
 "$exe" "${two[@]}" snapshot "$tmp/crossed" "$tmp/mixed" > "$tmp/mixed-snapshot"
 grep -Fq '"iterations":2,' "$tmp/mixed-snapshot"
+# PCG recurrence vectors must survive both kinds of storage transitions.
+# Compare every durable generation and event, including a nonzero residual.
+"$exe" --events solve "$tmp/crossed" "$tmp/pcg-ref" 8 > "$tmp/pcg-report" 2> "$tmp/ref-log"
+"$exe" --spill-rows --events solve "$tmp/crossed" "$tmp/pcg" 1 > "$tmp/pcg-stop" 2> "$tmp/pcg-log"
+rc=0
+"$exe" --spill-rows verify "$tmp/crossed" "$tmp/pcg" > "$tmp/pcg-check" || rc=$?
+test "$rc" = 2
+cmp "$tmp/pcg-stop" "$tmp/pcg-check"
+"$exe" snapshot "$tmp/crossed" "$tmp/pcg" > "$tmp/pcg-view"
+"$exe" --spill-rows snapshot "$tmp/crossed" "$tmp/pcg" | cmp "$tmp/pcg-view" -
+# Deny recurrence scratch during replay of a valid paused PCG generation.
+# A resident fallback here would silently advance the pointer.
+cp "$tmp/pcg/CURRENT" "$tmp/pcg-pointer"
+scratch_status=0
+(
+    exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+    ulimit -n 10
+    exec "$exe" --spill-rows resume "$tmp/crossed" "$tmp/pcg" 1
+) > /dev/null 2> "$tmp/pcg-no-scratch" || scratch_status=$?
+test "$scratch_status" = 1
+grep -q 'field scratch unavailable' "$tmp/pcg-no-scratch"
+cmp "$tmp/pcg-pointer" "$tmp/pcg/CURRENT"
+"$exe" --events resume "$tmp/crossed" "$tmp/pcg" 1 > /dev/null 2>> "$tmp/pcg-log"
+"$exe" --spill-rows --events resume-to "$tmp/crossed" "$tmp/pcg" 8 > "$tmp/pcg-final" 2>> "$tmp/pcg-log"
+cmp "$tmp/pcg-log" "$tmp/ref-log"
+cmp "$tmp/pcg-final" "$tmp/pcg-report"
+"$exe" verify "$tmp/crossed" "$tmp/pcg" | cmp "$tmp/pcg-report" -
+diff -r "$tmp/pcg-ref" "$tmp/pcg"
+printf damaged > "$tmp/pcg/$(cat "$tmp/pcg/CURRENT")"
+reject --spill-rows resume "$tmp/crossed" "$tmp/pcg" 1
+grep -q 'checksum mismatch' "$tmp/error"
+cmp "$tmp/pcg/CURRENT" "$tmp/pcg-ref/CURRENT"
+# A single wide local correction also crosses the eviction boundary.
+"$exe" --block-size 8193 solve "$tmp/crossed" "$tmp/one" 1 > "$tmp/one-report"
+"$exe" --spill-rows --block-size 8193 solve "$tmp/crossed" "$tmp/one-paged" 1 | cmp "$tmp/one-report" -
+cmp "$tmp/one/CURRENT" "$tmp/one-paged/CURRENT"
 # AMG is opt-in, with its own checkpoint identity. The exact minimizer
 # follows from the telescoping differences and the nonzero hard anchor.
 reject --amg --amg inspect "$ramp"
@@ -376,10 +469,36 @@ grep -Fq '"iterations":'"$((steps))," "$tmp/pcg-result"
 "$exe" solve "$tmp/chain" "$tmp/uninterrupted" "$((steps+1))" > "$tmp/no-signal"
 cmp "$tmp/after-signal" "$tmp/no-signal"
 cmp "$tmp/interrupted/CURRENT" "$tmp/uninterrupted/CURRENT"
+# A hard kill loses all anonymous files. Rebuild them solely from the
+# durable cursor and match an uninterrupted resident run at the next step.
+mkfifo "$tmp/paged-events"
+"$exe" --spill-rows --events solve "$tmp/chain" "$tmp/killed" 8191 > /dev/null 2> "$tmp/paged-events" &
+pid=$!
+exec 8< "$tmp/paged-events"
+IFS= read -r first <&8
+kill -KILL "$pid"
+exec 8<&-
+stopped=0
+wait "$pid" 2>/dev/null || stopped=$?
+test "$stopped" = 137
+grep -Fq '"event":"IterationCommitted","iterations":1,' <<< "$first"
+steps=$(awk 'NR == 1 && $1 == "WFPCG1" {print $3}' "$tmp/killed/$(cat "$tmp/killed/CURRENT")")
+test "$steps" -gt 0
+test "$steps" -lt 8191
+"$exe" --spill-rows resume-to "$tmp/chain" "$tmp/killed" "$((steps+1))" > "$tmp/rebuilt"
+"$exe" solve "$tmp/chain" "$tmp/killed-ref" "$((steps+1))" | cmp "$tmp/rebuilt" -
+cmp "$tmp/killed/CURRENT" "$tmp/killed-ref/CURRENT"
 reject --events verify "$ramp" "$tmp/continuous"
 # Worker failure must not publish a partial sweep. The first local solve
 # detects an underflowing dot product despite a finite global energy.
 echo 'WFROWS1 1 1 2 0 3 1 1 1 0 1e-150 1 0 1 0 1e15 1 1 1 1 1' > "$tmp/overflow"
+# Ordinary PCG fails during its first product on the same data. The error
+# must still reach the caller and leave a durable, verifiable cursor zero.
+reject solve "$tmp/overflow" "$tmp/pcg-failed" 1
+grep -q underflow "$tmp/error"
+"$exe" solve "$tmp/overflow" "$tmp/pcg-zero" 0 > "$tmp/pcg-initial"
+cmp "$tmp/pcg-failed/CURRENT" "$tmp/pcg-zero/CURRENT"
+"$exe" resume-to "$tmp/overflow" "$tmp/pcg-failed" 0 | cmp "$tmp/pcg-initial" -
 reject --workers 2 --block-size 1 solve "$tmp/overflow" "$tmp/failed" 1
 grep -q underflow "$tmp/error"
 "$exe" --block-size 1 --spill-rows solve "$tmp/overflow" "$tmp/before" 0 > /dev/null

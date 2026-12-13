@@ -14,11 +14,12 @@ from studio_contracts import freeze
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli-python", type=Path, required=True)
+    parser.add_argument("--host-matrix", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    capture_script = root / "packages/contracts/studio_contracts/introspect.py"
+    program = freeze.introspection_program(str(root / "packages/contracts"))
     with tempfile.TemporaryDirectory() as directory:
-        raw = json.loads(subprocess.check_output([args.cli_python.absolute(), "-I", capture_script], cwd=directory))
+        raw = json.loads(subprocess.check_output([args.cli_python.absolute(), "-I", "-c", program], cwd=directory))
         if raw["errors"]:
             raise ValueError(raw["errors"])
         freeze.normalize_host_defaults(raw["captures"])
@@ -26,6 +27,8 @@ def main():
         operations = freeze.build_operations(capture)
         contract = Path(directory) / "test-only.json"
         digest = freeze.contract_digest(freeze.normalized_contract(operations, capture))
+        if args.host_matrix:
+            freeze.check_host_matrix(args.host_matrix, operations, digest)
         freeze.write_json(
             contract,
             {

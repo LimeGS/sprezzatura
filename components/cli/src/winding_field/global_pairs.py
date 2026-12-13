@@ -279,7 +279,7 @@ class GlobalPairs:
             parts.append(np.asarray(arrays["pairs"][rows])[np.argsort(local, kind="stable")])
         return np.concatenate(parts) if parts else np.empty((0, 2, 3))
 
-    def _build(self, lo, hi):
+    def _build(self, lo, hi, *, native=False):
         from constraint_templates import StencilConstraints
 
         pairs = self.candidates(lo, hi)
@@ -301,16 +301,21 @@ class GlobalPairs:
             tuple(map(int, self.shape)),
             weight=weight,
         )
+        if native:
+            from sprezzatura.restrict import prepare
+
+            return prepare(rows, lo, hi)
         return rows.prepare(lo, hi)
 
-    def prefetch(self, boxes, workers):
+    def prefetch(self, boxes, workers, *, engine_sha256=None):
         """Build the templates of ``boxes`` (the solve's block crops, in visiting order) ahead
         of the solve in ``workers`` processes. A sweep visits every block twice (coarse
         residual pass, then local solves), each time in this order, so the pool keeps the
         next ``2 * workers`` boxes in flight, wrapping around."""
         if workers < 2 or len(boxes) < 2:
             return
-        self._boxes = [tuple(map(int, (*lo, *hi))) for lo, hi in boxes]
+        self._engine_sha256 = engine_sha256
+        self._boxes = [(engine_sha256 is not None, *map(int, (*lo, *hi))) for lo, hi in boxes]
         self._index = {key: i for i, key in enumerate(self._boxes)}
         from .import_parallel import _spawn_environment
 
@@ -324,8 +329,8 @@ class GlobalPairs:
             + (() if self._long_spec is None else (self._long_spec,)),
         )
 
-    def prepare(self, lo, hi, read_nodes=None):
-        key = tuple(map(int, (*lo, *hi)))
+    def prepare(self, lo, hi, read_nodes=None, *, native=False):
+        key = (native, *map(int, (*lo, *hi)))
         if key in self._recent:
             self._recent.move_to_end(key)
             self.stats["hits"] += 1
@@ -341,11 +346,13 @@ class GlobalPairs:
                 ahead = self._boxes[(start + step) % len(self._boxes)]
                 if ahead not in self._futures:
                     with self._spawn():
-                        self._futures[ahead] = self._pool.submit(_build_worker, ahead)
+                        self._futures[ahead] = self._pool.submit(
+                            _build_worker, ahead[1:], self._engine_sha256
+                        )
             template = self._futures.pop(key).result()
             self.stats["prefetched"] = self.stats.get("prefetched", 0) + 1
         else:
-            template = self._build(np.asarray(lo), np.asarray(hi))
+            template = self._build(np.asarray(lo), np.asarray(hi), native=native)
         # The coarse pass asks for a block's rows and then its exterior terms.
         self._recent[key] = template
         while len(self._recent) > 2:
@@ -371,6 +378,10 @@ class GlobalPairs:
         template = self.prepare(np.asarray(lo), np.asarray(hi), read_nodes)
         return None if template is None else template.restrict(read_nodes)
 
+    def native(self, lo, hi, read_nodes):
+        template = self.prepare(lo, hi, read_nodes, native=True)
+        return None if template is None else template.restrict(read_nodes)
+
     def exterior(self, lo, hi):
         template = self.prepare(np.asarray(lo), np.asarray(hi))
         return None if template is None else template.exterior()
@@ -384,8 +395,13 @@ def _open_worker(root, geometry, shape, weight, long=None):
     _WORKER = GlobalPairs(root, geometry, shape, weight, long=long)
 
 
-def _build_worker(key):
+def _build_worker(key, engine_sha256=None):
     lo, hi = np.array(key[:3]), np.array(key[3:])
+    if engine_sha256 is not None:
+        from sprezzatura._engine import session
+
+        with session(engine_sha256):
+            return _WORKER._build(lo, hi, native=True)
     template = _WORKER._build(lo, hi)
     if template is not None:
         template.live = None  # a weak reference does not pickle

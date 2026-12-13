@@ -1,7 +1,17 @@
 # Prepared constraint storage
 
-The scientific adapter loads the original six-member NPZ with Core's
-`StencilConstraints`. Core checks the source arrays, coalesces repeated
+Before loading constraints, the native adapter checks the six numeric NPY
+members written by Core (header versions 1 and 2) on the same open file
+used for SHA-256 verification. It checks unique names, dimensions and
+payload lengths. Both the total uncompressed member size and the normalized
+input arrays must fit the prepared byte limit of 24 MiB in memory or
+272 MiB with row spill. For N rows of width K, the normalized charge is
+`8 * (2*N*K + 3*N + 3)` bytes. It includes both slot matrices, expanded
+weights and targets, group IDs and the grid shape. Compression, compact
+dtypes and scalar weights cannot bypass the budget. These are input limits.
+Plan additional RAM for Core copies, sparse indices and scratch space.
+
+Core's `StencilConstraints` checks the source arrays, coalesces repeated
 nodes and builds the full-grid restriction. The converter reuses its sparse
 group membership matrix instead of keeping a second Python index of every row.
 

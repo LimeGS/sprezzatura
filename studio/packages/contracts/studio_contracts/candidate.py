@@ -212,6 +212,9 @@ def capture_image(image: str, dist: Path, sdk_profile: Path | None = None) -> di
         Path.cwd().parent / "components/cli", Path.cwd().parent / "components/core", image_id
     )
     snapshot = build_snapshot(capture, science, image, image_id)
+    freeze.check_host_matrix(
+        repo / "docs/migration/compatibility.csv", snapshot["operations"], snapshot["contract_digest"]
+    )
     identity = snapshot["runtime_identity"]
     identity.update(extra)
     identity["platform"] = info["Os"] + "/" + info["Architecture"]
@@ -252,6 +255,21 @@ def check_compose(config: dict, identity: dict) -> None:
         or len({services[name]["image"] for name in names}) != 3
     ):
         raise ValueError("Studio service images must be separated by role")
+    root = services["api"].get("environment", {}).get("STUDIO_DATA_ROOT")
+    if not root or not Path(root).is_absolute() or not Path(root).name or ".." in Path(root).parts:
+        raise ValueError("Studio requires an absolute managed data root")
+    socket = "/var/run/docker.sock"
+    for name, service in services.items():
+        mounts = [v for v in service.get("volumes", []) if socket in (v.get("source"), v.get("target"))]
+        if name == "worker":
+            if (
+                len(mounts) != 1
+                or mounts[0].get("type") != "bind"
+                or not (mounts[0].get("source") == mounts[0].get("target") == socket)
+            ):
+                raise ValueError("Studio worker requires the Docker socket bind")
+        elif mounts:
+            raise ValueError(f"Studio {name} unexpected Docker socket policy")
     for name, role in names.items():
         service = services[name]
         if service["build"]["target"] != role or service["build"]["args"]["CLI_IMAGE"] != identity["image"]:
@@ -273,9 +291,15 @@ def check_compose(config: dict, identity: dict) -> None:
             and "STUDIO_CLI_IMAGE" not in env
         ):
             raise ValueError(f"Studio {name} CLI image is missing")
-        socket = any("/var/run/docker.sock" in (v.get("source"), v.get("target")) for v in service.get("volumes", []))
-        if socket != (role == "worker"):
-            raise ValueError(f"Studio {name} unexpected Docker socket policy")
+        data = [v for v in service.get("volumes", []) if v.get("target") == root]
+        if (
+            env.get("STUDIO_DATA_ROOT") != root
+            or len(data) != 1
+            or data[0].get("type") != "bind"
+            or data[0].get("source") != root
+            or bool(data[0].get("read_only")) != (role == "preview")
+        ):
+            raise ValueError(f"Studio {name} managed data bind or access mode differs")
 
 
 def main() -> None:

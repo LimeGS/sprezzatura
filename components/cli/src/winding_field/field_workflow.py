@@ -26,6 +26,8 @@ import numpy as np
 
 from dataset_config import frame, positive, xyz
 
+from .config import validate_field_kernel
+
 
 def _sha(path: str | Path) -> str:
     with Path(path).open("rb") as stream:
@@ -178,10 +180,8 @@ def validate_run_config(mapping: dict, *, base: Path) -> dict[str, Any]:
         if preconditioner == "amg":
             solver["preconditioner"] = "amg"
         kernel = solver.pop("kernel", "eager")
-        if kernel not in ("eager", "fused"):
-            raise ValueError("prepared block workflows require kernel='eager' or 'fused'")
-        if kernel == "fused":
-            solver["kernel"] = "fused"
+        if kernel != "eager":
+            solver["kernel"] = kernel
         if solver.get("nonconvergence_policy", "fail") not in ("fail", "continue"):
             raise ValueError("invalid nonconvergence_policy")
         if solver["dtype"] not in ("float32", "float64") or solver["device"] not in (
@@ -219,6 +219,13 @@ def validate_run_config(mapping: dict, *, base: Path) -> dict[str, Any]:
             ("reserve_bytes", 0, 0),
         ):
             execution[name] = _integer(execution.get(name, default), name, minimum)
+        validate_field_kernel(
+            kernel,
+            preconditioner,
+            execution["prepared_cache_bytes"],
+            solver["dtype"],
+            devices=[solver["device"]],
+        )
         if execution.get("max_bytes") is not None:
             _integer(execution["max_bytes"], "max_bytes")
         if type(execution.get("field_advice", False)) is not bool:
@@ -506,7 +513,27 @@ def verify_field(config_path, output):
 
         rows = options["constraints"]
         gauge_offset = None
-        if options["fixed"] is None:
+        native = options.get("kernel") == "native"
+        fixed = options["fixed"]
+        if native:
+            from sprezzatura.restrict import constant_gauge
+
+            # The original problem determines which equations are free. A
+            # checkpoint cannot suppress a physical or implicit origin pin.
+            if fixed is not None:
+                boundary = "caller-fixed"
+            elif rows is not None and constant_gauge(rows):
+                boundary = "natural-constraint-offset"
+
+                def fixed(lo, hi):
+                    return np.full(tuple(hi - lo), np.nan)
+
+            else:
+                boundary = "natural-zero-gauge"
+            if saved["identity"].get("boundary") != boundary:
+                raise ValueError("verification boundary differs from prepared problem")
+
+        if fixed is None:
             gauge_offset = source._load(
                 "0-0-0", tuple(min(options["chunk"], n) for n in options["shape"])
             )[1]
@@ -516,7 +543,8 @@ def verify_field(config_path, output):
             options["spacing_xyz"],
             read,
             options["load_observations"],
-            fixed=options["fixed"],
+            fixed=fixed,
+            native=native,
             constraints=None if rows is None else rows.restrict,
             rtol=options["rtol"],
             gauge_offset=gauge_offset,

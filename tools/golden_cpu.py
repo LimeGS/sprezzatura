@@ -10,15 +10,18 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 from importlib import metadata
 from pathlib import Path
 
 if __package__:
+    from . import portable_cpu
     from .sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
     from .verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 else:
     # The science interpreter uses -I, without the checkout on sys.path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import portable_cpu
     from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
     from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
@@ -27,6 +30,46 @@ RECORDED_SHA256 = "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105
 VERIFIER = ROOT / "components/cli/tools/verify.py"
 # Reviewed CPU-only golden probe from #10 (c800023). Only the reviewed CPU paths are allowed.
 VERIFIER_SHA256 = "6a902b7721ec4c85b761bb868bb63081fc1f8c4c282ddc846af1f052c3ebe83c"
+SKYLAKEX_FLAGS = frozenset(
+    ["avx", "avx2", "fma", "avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl"]
+)
+
+
+def replay_profile(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict:
+    """Select the recorded OpenBLAS kernels only on capable Linux x86-64 hosts."""
+    try:
+        records = cpuinfo.read_text().strip().split("\n\n")
+    except OSError:
+        records = []
+    models = set()
+    flags = set(SKYLAKEX_FLAGS) if records else set()
+    for record in records:
+        fields = {}
+        for line in record.splitlines():
+            name, _, value = line.partition(":")
+            fields[name.strip()] = value.strip()
+        models.add(fields.get("model name", "unknown"))
+        flags.intersection_update(fields.get("flags", "").split())
+    missing = sorted(SKYLAKEX_FLAGS - flags)
+    return {
+        "cpu_models": sorted(models),
+        "missing_skylakex_flags": missing,
+        "openblas_coretype": None if missing else "SkylakeX",
+    }
+
+
+def blas_wheels() -> dict:
+    """Fingerprint bundled OpenBLAS objects outside the timed probes."""
+    hashes = {}
+    for package in ("numpy", "scipy"):
+        dist = metadata.distribution(package)
+        for file in dist.files or ():
+            if file.match(f"{package}.libs/*openblas*.so*"):
+                with dist.locate_file(file).open("rb") as stream:
+                    hashes[str(file)] = hashlib.file_digest(
+                        stream, "sha256"
+                    ).hexdigest()
+    return hashes
 
 
 def identities() -> dict:
@@ -42,6 +85,8 @@ def identities() -> dict:
         "components/core",
         "provenance",
         "tools/golden_cpu.py",
+        "tools/portable_cpu.py",
+        "fixtures/oracle/uv-2.1.1.json",
         "tools/sources.py",
         "tools/verify_cli_import.py",
     ):
@@ -117,12 +162,24 @@ def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
     argv = [sys.executable, "-I", "-B", script, "--probe", "golden", "--work", work]
     # wait4 attributes RSS to this PID. RUSAGE_CHILDREN would carry past peaks
     # across the three runs. A file avoids a full stdout pipe blocking wait4.
-    with tempfile.TemporaryFile(dir=work) as output:
+    with (
+        tempfile.TemporaryFile(dir=work) as output,
+        tempfile.TemporaryFile(dir=work) as errors,
+    ):
         start = time.monotonic()
-        with subprocess.Popen(argv, cwd=work, env=env, stdout=output) as process:
+        with subprocess.Popen(
+            argv, cwd=work, env=env, stdout=output, stderr=errors
+        ) as process:
             _, status, usage = os.wait4(process.pid, 0)
             process.returncode = os.waitstatus_to_exitcode(status)
             elapsed = time.monotonic() - start
+            errors.seek(0)
+            cores = []
+            for line in errors:
+                message = line.decode(errors="replace")
+                sys.stderr.write(message)
+                if message.startswith("Core: "):
+                    cores.append(message.removeprefix("Core: ").strip())
             if process.returncode:
                 raise subprocess.CalledProcessError(process.returncode, argv)
         output.seek(0)
@@ -131,10 +188,83 @@ def measured_probe(script: Path, work: Path, env: dict) -> tuple[dict, dict]:
     return products, {
         "wall_s": elapsed,
         "peak_rss_bytes": rss if sys.platform == "darwin" else rss * 1024,
+        "openblas_cores": cores,
     }
 
 
-def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> tuple[dict, dict]:
+def _requirements(values: list[str]) -> list[str]:
+    # Already pinned in the CPU lock. Do not publish paths or credentials
+    # from direct references, including those in installed Requires-Dist.
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ValueError("expected an array of requirements")
+    result = []
+    for value in values:
+        try:
+            requirement = Requirement(value)
+        except InvalidRequirement:
+            raise ValueError("invalid dependency declaration") from None
+        if requirement.url:
+            requirement.url = (
+                "sha256:" + hashlib.sha256(requirement.url.encode()).hexdigest()
+            )
+        result.append(str(requirement))
+    return sorted(result)
+
+
+def declared_dependencies(root: Path) -> dict:
+    raw = (root / "pyproject.toml").read_bytes()
+    manifest = tomllib.loads(raw.decode())
+    project = manifest["project"]
+    return {
+        "pyproject_sha256": hashlib.sha256(raw).hexdigest(),
+        "name": project["name"],
+        "version": project["version"],
+        "build": _requirements(manifest["build-system"]["requires"]),
+        "base": _requirements(project["dependencies"]),
+        "optional": {
+            group: _requirements(values)
+            for group, values in project.get("optional-dependencies", {}).items()
+        },
+    }
+
+
+def dependency_graph(output: Path, declared: dict) -> dict:
+    installed = sorted(
+        (d.name, d.version, _requirements(d.requires or []))
+        for d in metadata.distributions()
+    )
+    graph = {
+        "declared": declared,
+        "installed": [
+            {"name": name, "version": version, "requires_dist": requires}
+            for name, version, requires in installed
+        ],
+    }
+    path = output / "dependencies.json"
+    data = (json.dumps(graph, indent=2, sort_keys=True) + "\n").encode()
+    with path.open("xb") as stream:
+        stream.write(data)
+    return {
+        "installed": [(name, version) for name, version, _ in installed],
+        "dependency_graph": {
+            "file": path.name,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "distributions": len(installed),
+            "requires_dist_entries": sum(len(reqs) for _, _, reqs in installed),
+        },
+    }
+
+
+def probe(
+    trees: dict,
+    verifier: bytes,
+    *,
+    reference: dict | None,
+    profile: dict | None = None,
+    portable: bool = False,
+) -> tuple[dict, dict, dict]:
     # Dispose of the entire reference export before the candidate process starts.
     with tempfile.TemporaryDirectory(prefix="golden-cpu-") as directory:
         root = Path(directory)
@@ -168,17 +298,35 @@ def probe(trees: dict, verifier: bytes, *, reference: dict | None) -> tuple[dict
         }
         if "LD_LIBRARY_PATH" in os.environ:
             env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
-        return measured_probe(script, work, env)
+        if profile is not None:
+            env["OPENBLAS_VERBOSE"] = "2"
+            if profile["openblas_coretype"]:
+                env["OPENBLAS_CORETYPE"] = profile["openblas_coretype"]
+        declarations = {
+            "cli": declared_dependencies(cli),
+            "core": declared_dependencies(src.parent),
+        }
+        products, metrics = measured_probe(script, work, env)
+        if portable and "_resource_failures" not in products:
+            uv_work = root / "uv"
+            uv_work.mkdir()
+            measurements, metrics["uv_probe"] = measured_probe(
+                Path(portable_cpu.__file__).resolve(),
+                uv_work,
+                {**env, "HOME": str(uv_work), "TMPDIR": str(uv_work)},
+            )
+            metrics["uv"] = measurements
+        return products, metrics, declarations
 
 
-def recorded_products(identity: dict) -> dict:
+def recorded_products(identity: dict, *, portable: bool = False) -> dict:
     """Load the reviewed Linux receipt before importing any candidate sources."""
     data = RECORDED.read_bytes()
     if hashlib.sha256(data).hexdigest() != RECORDED_SHA256:
         raise ValueError("CPU reference receipt digest changed")
     record = json.loads(data)
     prior = record["golden"]
-    if (
+    if not portable and (
         sys.platform != "linux"
         or platform.machine() != record["platform"]["architecture"]
     ):
@@ -193,6 +341,10 @@ def recorded_products(identity: dict) -> dict:
         "source_commits",
         "current_commits",
     ):
+        if portable and field == "python":
+            # Runtime patch versions are recorded with the portable measurement.
+            # Exact replay still requires the original interpreter.
+            continue
         if identity[field] != prior["source"][field]:
             raise ValueError(f"CPU reference changed: {field}")
     return prior["baseline"]
@@ -231,7 +383,9 @@ def compare(results: dict, failures: dict, expected: dict | None) -> dict:
     }
 
 
-def verify(output: Path, *, recorded: bool = False) -> int:
+def verify(output: Path, *, recorded: bool = False, portable: bool = False) -> int:
+    if portable and recorded:
+        raise ValueError("portable comparison cannot certify a recorded replay")
     output = output.resolve()
     if output.is_relative_to(ROOT):
         raise ValueError("output must be outside the checkout")
@@ -240,16 +394,59 @@ def verify(output: Path, *, recorded: bool = False) -> int:
     if hashlib.sha256(verifier).hexdigest() != VERIFIER_SHA256:
         raise ValueError("CLI verifier differs from the reviewed CPU probe")
     identity = identities()
+    if portable:
+        expected = recorded_products(identity, portable=True)
+        if expected.keys() != CPU_OUTPUTS:
+            raise ValueError("invalid CPU reference inventory")
+        products, metrics, declared = probe(
+            identity["candidate"],
+            verifier,
+            reference=None,
+            profile={"openblas_coretype": None},
+            portable=True,
+        )
+        failures = products.pop("_resource_failures", {})
+        verdict = (
+            {"status": "FAIL", "resource_failures": failures}
+            if failures
+            else portable_cpu.evaluate(products, expected, metrics.pop("uv"))
+        )
+        receipt = {
+            "scope": "portable-cpu",
+            **verdict,
+            "source": identity,
+            "candidate": products,
+            "reference_sha256": RECORDED_SHA256,
+            "measurements": metrics,
+            "shared_runtime": {
+                "platform": platform.platform(),
+                "machine": platform.machine(),
+                "openblas_wheel_sha256": blas_wheels(),
+                **dependency_graph(output, {"candidate": declared}),
+            },
+        }
+        return write_receipt(output, receipt)
     expected = recorded_products(identity) if recorded else None
+    profile = replay_profile() if recorded else None
+    if profile is not None and not profile["openblas_coretype"]:
+        print(
+            "Recorded SkylakeX dispatch unavailable. Checking all nine pinned "
+            "products with host dispatch. Missing CPU flags: "
+            + ", ".join(profile["missing_skylakex_flags"]),
+            file=sys.stderr,
+        )
     results = {}
     failures = {}
     measurements = {}
+    declared = {}
     for side, reference in (
         ("baseline", LOCK),
         ("current", ACTIVE),
         ("candidate", None),
     ):
-        data, measurements[side] = probe(identity[side], verifier, reference=reference)
+        data, measurements[side], declared[side] = probe(
+            identity[side], verifier, reference=reference, profile=profile
+        )
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
@@ -260,12 +457,18 @@ def verify(output: Path, *, recorded: bool = False) -> int:
         "shared_runtime": {
             "platform": platform.platform(),
             "machine": platform.machine(),
-            "installed": sorted((d.name, d.version) for d in metadata.distributions()),
+            "recorded_profile": profile,
+            "openblas_wheel_sha256": blas_wheels() if recorded else {},
+            **dependency_graph(output, declared),
         },
         "measurements": measurements,
         "resource_failures": failures,
         **results,
     }
+    return write_receipt(output, receipt)
+
+
+def write_receipt(output: Path, receipt: dict) -> int:
     (output / "receipt.json").write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     )
@@ -276,10 +479,18 @@ def verify(output: Path, *, recorded: bool = False) -> int:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--portable",
+        action="store_true",
+        help="compare the native CPU candidate with the pinned numerical UV references",
+    )
+    mode.add_argument(
         "--recorded",
         action="store_true",
         help="also require the pinned Linux CI product digests",
     )
     args = parser.parse_args()
-    raise SystemExit(verify(args.output, recorded=args.recorded))
+    raise SystemExit(
+        verify(args.output, recorded=args.recorded, portable=args.portable)
+    )

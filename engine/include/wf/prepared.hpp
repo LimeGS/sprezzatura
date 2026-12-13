@@ -88,7 +88,7 @@ public:
     std::size_t coarse_factor() const { return factor_; }
     const std::vector<std::size_t>& batch_ends() const { return batch_ends_; }
     std::size_t block_size() const { return block_size_; }
-    std::size_t blocks() const { return incidence_.size(); }
+    std::size_t blocks() const { return batch_ends_.empty() ? 0 : batch_ends_.back(); }
     State initial() const;
     PagedState initial_paged() const;
     Report verify(const PagedState& s) const;
@@ -115,7 +115,11 @@ private:
     std::string digest_;
     std::string canonical_digest() const;
     std::size_t block_size_ = 0;
+    // Resident problems keep per-block lists. A spilled problem stores
+    // its compressed block index with the immutable row file instead.
     std::vector<std::vector<std::uint32_t>> incidence_;
+    std::size_t incident_count(std::size_t block) const;
+    std::size_t incident_row(std::size_t block, std::size_t k) const;
     std::vector<std::size_t> batch_ends_;
     std::size_t factor_ = 0, coarse_nodes_ = 0;
     struct AxisWeight {

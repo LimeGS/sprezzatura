@@ -45,7 +45,11 @@ def verify(provenance):
         or sha(binary) != digest
     ):
         raise ValueError("unexpected native executable")
-    for name in ("libwf_solver", "libwf_ct"):
+    context = json.loads((provenance / "science.json").read_bytes())
+    libraries = ["libwf_solver", "libwf_ct"]
+    if context["variant"] == "cuda":
+        libraries.append("libwf_cuda")
+    for name in libraries:
         path = prefix / "lib" / f"{name}.so"
         expected = (provenance / f"{name}.sha256").read_text().split()[0]
         if (
@@ -55,7 +59,6 @@ def verify(provenance):
         ):
             raise ValueError(f"unexpected native library: {name}")
     library = prefix / "lib/libwf_solver.so"
-    context = json.loads((provenance / "science.json").read_bytes())
     record = context["sdk"]
     dist = importlib.metadata.distribution("sprezzatura")
     if (
@@ -75,7 +78,16 @@ def verify(provenance):
         != Path(dist.locate_file("sprezzatura/__init__.py")).resolve()
     ):
         raise ValueError("SDK import origin differs")
+    from sprezzatura.field import library_digest
     from sprezzatura.solver import solve_rows
+
+    # The CPU probe runs a two-node solve even on a builder without a GPU.
+    if library_digest("cpu") != sha(library):
+        raise ValueError("unexpected CPU field solver")
+    if context["variant"] == "cuda" and library_digest("cuda:0", probe=False) != sha(
+        prefix / "lib/libwf_cuda.so"
+    ):
+        raise ValueError("unexpected CUDA field solver")
 
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)

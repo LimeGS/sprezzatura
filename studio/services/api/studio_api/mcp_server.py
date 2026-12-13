@@ -295,7 +295,8 @@ class StudioMCP:
     async def __call__(self, scope, receive, send):
         request = Request(scope, receive)
         try:
-            current_principal(request, authorization=request.headers.get("authorization"))
+            # The OIDC verifier may fetch signing keys synchronously on a cold cache or key rotation.
+            await anyio.to_thread.run_sync(current_principal, request, request.headers.get("authorization"))
         except ApiError as error:
             await JSONResponse(
                 {"error": {"code": error.code, "message": error.message}}, status_code=error.status_code

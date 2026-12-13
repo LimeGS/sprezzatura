@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, apiUrl, downloadBlob, studioUser } from "../api/client";
+import { api, apiUrl, downloadBlob, sessionHeaders, studioFetch } from "../api/client";
 import type { Run } from "../api/types";
 import { MeshCanvas } from "../mesh/MeshCanvas";
 import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
@@ -227,7 +227,7 @@ function ModelView({
       setLoadError(new Error("Mesh worker failed. Original download remains available."));
       worker.terminate();
     };
-    worker.postMessage({ url: geometryUrl, headers: { "X-Studio-User": studioUser() }, model });
+    worker.postMessage({ url: geometryUrl, headers: sessionHeaders(), model });
     return () => {
       worker.onmessage = null;
       worker.terminate();
@@ -245,10 +245,7 @@ function ModelView({
     void (async () => {
       if (!model.texture) throw new Error("CT texture unavailable.");
       admitTexture(geometry, model.texture.width, model.texture.height);
-      const response = await fetch(textureUrl, {
-        headers: { "X-Studio-User": studioUser() },
-        signal: controller.signal,
-      });
+      const response = await studioFetch(textureUrl, { signal: controller.signal });
       if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
         throw new Error("CT texture changed or is unavailable.");
       const bytes = await readBounded(response, 80 << 20);
@@ -284,9 +281,7 @@ function ModelView({
   }, [ct, textureUrl, model, geometry]);
   const download = async () => {
     try {
-      const response = await fetch(apiUrl(componentOperation, { path: { ...path, part: "original" } }), {
-        headers: { "X-Studio-User": studioUser() },
-      });
+      const response = await studioFetch(apiUrl(componentOperation, { path: { ...path, part: "original" } }));
       if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
         throw new Error("Original mesh changed or is unavailable. Refresh models before downloading.");
       downloadBlob(await response.blob(), model.path.split("/").pop() ?? "mesh.obj");

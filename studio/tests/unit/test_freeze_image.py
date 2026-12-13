@@ -29,4 +29,17 @@ def test_capture_runs_introspection_offline_in_the_image(monkeypatch):
     argv = calls[0]
     assert argv[:6] == ["docker", "run", "--rm", "--network", "none", "--entrypoint"]
     assert argv[6] == freeze.IMAGE_PYTHON and IMAGE in argv
+    assert argv[-2:] == ["-c", freeze.introspection_program(freeze.IMAGE_CONTRACTS)]
     assert any(item.endswith(f":{freeze.IMAGE_CONTRACTS}:ro") for item in argv)
+
+
+def test_installed_contract_rejects_a_stale_or_duplicate_operation(tmp_path):
+    operations = [{"operation_id": "wf.run"}, {"operation_id": "wf.plan"}]
+    path = tmp_path / "operations.csv"
+    header = "operation_id,host_digest\nwf.plan,active\n"
+    path.write_text(header + "wf.run,active\n")
+    freeze.check_host_matrix(path, operations, "active")
+    for row in ("wf.run,stale", "wf.plan,active", "wf.other,active", ""):
+        path.write_text(header + row + "\n")
+        with pytest.raises(ValueError, match="host operation matrix"):
+            freeze.check_host_matrix(path, operations, "active")

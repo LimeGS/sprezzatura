@@ -481,7 +481,7 @@ def solve_field(
     prepared: PreparedField | None = None,
     return_tensor: Literal[False] = False,
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     field_atol: float | None = None,
 ) -> tuple[NDArray[np.float32], dict[str, Any]]: ...
 
@@ -506,7 +506,7 @@ def solve_field(
     prepared: PreparedField | None = None,
     return_tensor: Literal[False] = False,
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     field_atol: float | None = None,
 ) -> tuple[NDArray[np.float64], dict[str, Any]]: ...
 
@@ -531,7 +531,7 @@ def solve_field(
     prepared: PreparedField | None = None,
     return_tensor: Literal[True],
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     field_atol: float | None = None,
 ) -> tuple[torch.Tensor, dict[str, Any]]: ...
 
@@ -556,7 +556,7 @@ def solve_field(
     prepared: PreparedField | None = None,
     return_tensor: bool = False,
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     field_atol: float | None = None,
 ) -> tuple[NDArray[np.float32] | NDArray[np.float64] | torch.Tensor, dict[str, Any]]: ...
 
@@ -581,7 +581,7 @@ def solve_field(
     prepared: PreparedField | None = None,
     return_tensor: bool = False,
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
-    kernel: Literal["eager", "fused"] = "eager",
+    kernel: Literal["eager", "fused", "native"] = "eager",
     field_atol: float | None = None,
 ) -> tuple[NDArray[np.float32] | NDArray[np.float64] | torch.Tensor, dict[str, Any]]:
     """Return a ZYX field and a JSON-compatible solver receipt (float32 by default).
@@ -627,6 +627,8 @@ def solve_field(
     weight is the float64 nodal mean; it changes neither the system nor spacing.
     Prepared reuse requires the same policy and full effective spectral mask.
 
+    kernel='native' requires the optional Sprezzatura SDK, dtype='float64', an
+    array result and no Torch prepared state. Unsupported requests raise.
     kernel='fused' runs the PCG iterations with the Triton kernels of field_kernels
     (CUDA; Jacobi or AMG; no discrete pairs) and records kernel='fused-v1' in the receipt.
     It solves the same system with the same stopping rules; iterates differ from eager at
@@ -642,8 +644,34 @@ def solve_field(
         raise ValueError("spectral preconditioning requires CPU float64")
     if type(return_tensor) is not bool:
         raise ValueError("return_tensor must be boolean")
+    if kernel == "native":
+        if dtype != "float64" or prepared is not None or return_tensor:
+            raise ValueError("native requires float64, no prepared state and an array result")
+        try:
+            from sprezzatura.field import solve_field as native_solve
+        except ImportError as error:
+            raise RuntimeError("kernel='native' requires the Sprezzatura SDK") from error
+        values, receipt = native_solve(
+            target_xyz,
+            weights,
+            spacing_xyz,
+            pairs,
+            lam,
+            fixed,
+            reference,
+            reference_weight,
+            initial,
+            device,
+            rtol,
+            maxiter,
+            constraints,
+            dtype=dtype,
+            preconditioner=preconditioner,
+            field_atol=field_atol,
+        )
+        return values, dict(receipt)
     if kernel not in field_kernels.KERNELS:
-        raise ValueError("kernel must be eager or fused")
+        raise ValueError("kernel must be eager or fused, or select native with float64")
     scalar = torch.float64 if dtype == "float64" else torch.float32
     array = partial(_array, dtype=scalar)
     original_lam = lam

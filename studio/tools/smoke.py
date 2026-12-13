@@ -4,15 +4,20 @@ Requires a running Studio stack with a worker that can execute the numerical
 CLI (``make dev-up``).  This exercises HTTP, the scheduler, the restricted
 worker launcher, receipt observation and artifact registration; it does not
 simulate any of them.
+
+For a disposable HTTPS deployment, provide STUDIO_SMOKE_BEARER_TOKEN in
+the environment. The token must be an access token for this API audience.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -33,37 +38,94 @@ class SmokeError(RuntimeError):
     pass
 
 
-def request(base: str, user: str, method: str, path: str, body: dict | None = None) -> dict:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def auth_headers(base: str, user: str | None) -> dict[str, str]:
+    origin = urllib.parse.urlsplit(base)
+    if not origin.hostname or origin.username is not None or origin.path or origin.query or origin.fragment:
+        raise SmokeError("base URL must be an origin without credentials")
+    token = os.environ.get("STUDIO_SMOKE_BEARER_TOKEN")
+    if token is None:
+        if origin.scheme != "http" or os.environ.get("STUDIO_AUTH_MODE") == "oidc":
+            raise SmokeError("set STUDIO_SMOKE_BEARER_TOKEN for an authenticated HTTPS deployment")
+        return {"X-Studio-User": user or "dev"}
+    if origin.scheme != "https" or user is not None:
+        raise SmokeError("bearer authentication requires HTTPS without --user")
+    if not token or not token.isascii() or not token.isprintable() or " " in token:
+        raise SmokeError("invalid STUDIO_SMOKE_BEARER_TOKEN")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def request(base: str, user: str | None, method: str, path: str, body: dict | None = None) -> dict:
     data = None if body is None else json.dumps(body).encode()
-    headers = {"X-Studio-User": user, "Accept": "application/json"}
+    headers = {**auth_headers(base, user), "Accept": "application/json"}
+    if path == "/mcp":
+        headers["Accept"] = "application/json, text/event-stream"
+        headers["MCP-Protocol-Version"] = "2025-11-25"
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as response:
+        with OPENER.open(req, timeout=60) as response:
             return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")
-        raise SmokeError(f"{method} {path} -> {error.code}: {detail[:600]}") from error
+        with error:
+            detail = "" if "Authorization" in headers else ": " + error.read(600).decode(errors="replace")
+        raise SmokeError(f"{method} {path} -> {error.code}{detail}") from error
+    except json.JSONDecodeError as error:
+        raise SmokeError(f"{method} {path} did not return JSON") from error
 
 
-def wait_ready(base: str, timeout: float) -> None:
+def check_mcp(base: str, user: str | None, digest: str) -> None:
+    payload = request(
+        base,
+        user,
+        "POST",
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "capabilities", "arguments": {}}},
+    )
+    result = payload.get("result") or {}
+    content = result.get("structuredContent") or {}
+    if (
+        payload.get("jsonrpc") != "2.0"
+        or "error" in payload
+        or payload.get("id") != 1
+        or result.get("isError") is not False
+        or content.get("status") != 200
+        or (content.get("body") or {}).get("contract_digest") != digest
+    ):
+        raise SmokeError("MCP and REST do not report the same contract")
+
+
+def wait_ready(base: str, timeout: float, user: str | None = None) -> None:
     deadline = time.monotonic() + timeout
     last = ""
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(base + "/readyz", timeout=10) as response:
+            req = urllib.request.Request(base + "/readyz", headers=auth_headers(base, user))
+            with OPENER.open(req, timeout=10) as response:
                 payload = json.loads(response.read())
                 if response.status == 200 and payload.get("status") == "ready":
                     return
                 last = json.dumps(payload)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code < 500:
+                raise SmokeError(f"GET /readyz -> {error.code}") from error
+            last = str(error)
         except (urllib.error.URLError, ConnectionError) as error:
             last = str(error)
         time.sleep(1)
     raise SmokeError(f"API did not become ready within {timeout:.0f}s: {last}")
 
 
-def wait_run(base: str, user: str, project_id: str, run_id: str, timeout: float) -> dict:
+def wait_run(base: str, user: str | None, project_id: str, run_id: str, timeout: float) -> dict:
     deadline = time.monotonic() + timeout
     state = {}
     while time.monotonic() < deadline:
@@ -77,7 +139,7 @@ def wait_run(base: str, user: str, project_id: str, run_id: str, timeout: float)
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--user", default="dev")
+    parser.add_argument("--user", help="development identity (default dev)")
     parser.add_argument("--timeout", type=float, default=1200.0, help="run timeout in seconds")
     args = parser.parse_args(argv)
     base = args.base_url.rstrip("/")
@@ -88,14 +150,17 @@ def main(argv: list[str] | None = None) -> int:
         checks.append(message)
         print(f"  ok  {message}")
 
+    auth_headers(base, user)
     print(f"smoke: {base}")
-    wait_ready(base, timeout=120)
+    wait_ready(base, timeout=120, user=user)
     ok("readyz")
 
     capabilities = request(base, user, "GET", "/v1/capabilities")
     if not capabilities.get("contract_digest"):
         raise SmokeError("capabilities did not report a contract digest")
     ok(f"contract {capabilities['contract_digest'][:16]}… · {capabilities['cli']['operation_count']} operations")
+    check_mcp(base, user, capabilities["contract_digest"])
+    ok("MCP and REST contract match")
 
     operations = request(base, user, "GET", "/v1/operations")["operations"]
     if len(operations) != capabilities["cli"]["operation_count"]:

@@ -2,7 +2,13 @@
 
 The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. This pilot does not implement raw CT preparation, GPU solvers, tensor bindings or legacy checkpoint conversion.
 
-Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
+For the separate in-process field solver, use
+[`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
+a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
+that need multiple blocks use [Core dispatch](field-dispatch.md) or the
+[scientific CLI](field-pipeline.md) to manage windows and persistent state.
+
+Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no mandatory Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
 
 ```sh
 python -m venv /tmp/sprezzatura-sdk
@@ -97,6 +103,19 @@ Run the following example in a new workspace using an original local
 adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 `amg` only for the bounded graph case. The default is Jacobi.
 
+Admission counts both grid nodes and forward edges before opening the
+observation arrays. The resident limits are 65,536 nodes and 131,072 rows.
+With `spill_rows=True` they are 524,288 nodes and 2,097,152 rows. A
+32 × 32 × 64 grid has 65,536 nodes and 191,488 edges, so it needs spill
+even before constraints. AMG is limited to 8,192 resident nodes.
+Each positive-weight plain constraint reserves one additional row and each
+group of k positive-weight members reserves k(k−1)/2. A group of 2,049
+already exceeds the spill budget. The adapter checks the NPZ members
+and normalized array sizes against the same 24 MiB or 272 MiB limit
+as the prepared row file before loading constraints. The converter refuses the complete
+request when limits are exceeded. See [storage limits](prepared-spill.md)
+for term, byte and temporary space requirements.
+
 ```python
 from sprezzatura import PreparedRun
 
@@ -117,6 +136,55 @@ reuse a saved Python request, resource override or supervisor setting.
 The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
+
+### From a verified field to CT and TIFXYZ
+
+The [CPU mesh notebook](../notebooks/prepared_mesh.ipynb) builds its own
+synthetic observations and checks the reconstructed field against an
+analytic ramp. Its demonstration stops at the mesh.
+
+Continue the prepared example with an explicit raw field level. For winding
+number `W`, use `W * sheet_step`. The value 1.7 below is from the installed
+integration fixture. Choose a level that intersects your supported field.
+
+```python
+from sprezzatura.surfaces import extract
+
+surface = extract(run, "mesh-run", levels=[1.7], render=False)
+if surface["status"] != "MESH_READY" or not surface["levels"][0]["faces"]:
+    raise RuntimeError("No completed mesh at the requested level")
+```
+
+Extraction verifies the saved generation read-only and requires native and
+global convergence. It uses the published mask and geometry. Keep the
+mesh directory separate from the solver workspace. Geometry previews are
+optional. CT sampling requires the original scan in the same spatial frame.
+
+For the [native sheet route](../components/cli/docs/FLATTENING.md), use
+Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
+This example selects the UUID of GPU 0 and assumes an isotropic level-zero
+scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
+for your scan. Pass the entire indexed bundle, including `MESH.json` and
+`mesh.sqlite`. The bundle already identifies the mesh levels.
+
+```sh
+(
+  set -eu
+  [ "$(uname -sm)" = "Linux x86_64" ] || exit 1
+  gpu=$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)
+  CUDA_VISIBLE_DEVICES="${gpu:?missing GPU UUID}" WINDING_SLIM_BACKEND=cuda \
+    winding-field export-sheets --mesh-bundle mesh-run \
+      --source "${CT_ZARR:?set the original CT path}" --level 0 \
+      --voxel-um 8.64 --pitch-um 17.28 --output sheets-run
+)
+```
+
+Missing CUDA fails the export. There is no CPU solver fallback in this
+example. The sheet quality gate can retry individual pieces as charts.
+Check the exit code and `sheets-run/SHEETS.json` together. Exit 4 means
+a pause or insufficient coverage. Inspect each `level-*/LEVEL.json` and
+the component TIFXYZ files before use. Numerical convergence and a
+completed export leave physical acceptance open.
 
 ### Prepared storage and concurrent reads
 
@@ -144,6 +212,18 @@ a separate output directory.
 
 See [managed sweep recovery](recovery.md) for a durable policy consumer on
 standalone Schwarz sessions.
+
+Prepared builds stage the input identity and [initial native cursor](native.md)
+in a private sibling directory. A short parent lock protects a single rename
+before any solve steps. Keep the parent private and use a local filesystem
+with directory locks, atomic rename and fsync. If interrupted before the
+workspace appears, retry the build. A hard stop can leave an orphaned
+`.prepared-init-*` staging tree. Inspect it only after all writers stop.
+Once the workspace appears, check the source identity and `state/CURRENT`,
+then use `run.execute("resume", iterations=N)` with the original absolute
+target. A missing or damaged cursor in an existing workspace requires
+investigation. Preserve the directory and start a separate run.
+The initial checkpoint does not imply numerical convergence.
 
 ## In-process CPU solve
 

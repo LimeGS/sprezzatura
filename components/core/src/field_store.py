@@ -185,7 +185,7 @@ def _array(raw: bytes, shapes: tuple[tuple[int, ...], ...], dtype: Any) -> NDArr
     return np.frombuffer(data, dtype=actual_dtype).reshape(shape, order="F" if fortran else "C")
 
 
-def _decode(raw: bytes, shape: _Key) -> _Chunk:
+def _archive(raw: bytes, shape: _Key) -> _Chunk:
     count = math.prod(shape)
     specifications = {
         "delta.npy": ((shape,), (np.float32, np.float64), count * 8),
@@ -205,7 +205,12 @@ def _decode(raw: bytes, shape: _Key) -> _Chunk:
                 arrays[member.filename] = _array(archive.read(member), shapes, dtype)
     except (BadZipFile, EOFError, OSError, RuntimeError) as error:
         raise ValueError("invalid checkpoint NPZ") from error
-    delta, offset, observed = arrays["delta.npy"], float(arrays["offset.npy"]), arrays["observed.npy"]
+    return arrays["delta.npy"], float(arrays["offset.npy"]), arrays["observed.npy"]
+
+
+def _decode(raw: bytes, shape: _Key) -> _Chunk:
+    delta, offset, observed = _archive(raw, shape)
+    count = math.prod(shape)
     if delta.dtype == np.float64 and offset != 0:
         raise ValueError("lossless checkpoint values require a zero offset")
     with np.errstate(over="ignore", invalid="ignore"):
@@ -290,6 +295,22 @@ def effective_budget(root: str | os.PathLike[str], initial: int) -> int:
     return _budget(snapshot.manifest, initial)
 
 
+def _native_engine(identity: dict[str, Any]) -> str:
+    """Check the entire recorded implementation without probing CUDA."""
+    from block_solver import native_solver_identity
+
+    expected = identity.get("native_solver")
+    if identity.get("kernel") != "native" or not isinstance(expected, dict):
+        raise ValueError("incomplete native checkpoint identity")
+    # A CPU coordinator may have CUDA local workers. The recorded local
+    # implementation determines which backend library must still be present.
+    device = "cuda" if expected.get("kernel") == "native-cuda-v1" else "cpu"
+    actual = native_solver_identity(device, probe=False)
+    if expected != actual or "engine_sha256" not in actual:
+        raise ValueError("native checkpoint identity differs from the installed implementation")
+    return actual["engine_sha256"]
+
+
 class BlockStore:
     """Lifetime writer lease over ``root/CHECKPOINT.json`` and immutable chunks.
 
@@ -310,7 +331,13 @@ class BlockStore:
     always a state some sequence of commits reached, never a mix. ``close`` and
     ``save_progress`` flush and wait. Pending chunks are never evicted, so the
     caller sizes memory for them; ``prepare`` observers need ``write_back=False``.
+
+    An ordinary store can inspect native scientific checkpoints without the
+    SDK. Use ``NativeBlockStore`` for writes, including initialization and budget
+    extensions, with the same implementation that created the checkpoint.
     """
+
+    _native = False
 
     def __init__(
         self,
@@ -354,6 +381,42 @@ class BlockStore:
         self._pool: ThreadPoolExecutor | None = None
         self._lease: int | None = None
         self._closed = self._poisoned = False
+        scientific = isinstance(identity, dict) and identity.get("schema") == "winding-block-solve-v1"
+        pinned = scientific and (identity.get("kernel") == "native" or "native_solver" in identity)
+        self._read_only = pinned and not self._native
+        if self._read_only and not resume:
+            raise ValueError("native checkpoint creation requires NativeBlockStore")
+        self._writer: Any = None
+        try:
+            if self._native:
+                from sprezzatura.checkpoint import Writer
+
+                digest = _native_engine(identity) if scientific else None
+                self._writer = Writer(self.root, resume, StorageBudgetError, digest)
+            else:
+                self._open_lease(resume)
+            if resume:
+                self._manifest = self._snapshot().manifest
+                self._validate_manifest(identity)
+                self._stored_bytes = sum(v["bytes"] for v in self._manifest["chunks"].values())
+                for label, record in self._manifest["chunks"].items():
+                    key = self._label_key(label)
+                    self._decode_payload(record, key)
+            else:
+                self._manifest = dict(
+                    identity=identity,
+                    shape=list(self.shape),
+                    chunk=self.chunk,
+                    chunks={},
+                    progress={},
+                    initialization="numerical zero, not an observed value",
+                )
+                self._publish(self._manifest)
+        except BaseException:
+            self.close(flush=False)
+            raise
+
+    def _open_lease(self, resume: bool) -> None:
         if not resume:
             try:
                 self.root.mkdir(exist_ok=False)
@@ -369,36 +432,13 @@ class BlockStore:
         if not stat.S_ISDIR(metadata.st_mode):
             raise ValueError("store root must be a directory")
         self._root_identity = (metadata.st_dev, metadata.st_ino)
+        self._lease = os.open(self.root / ".writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        if not stat.S_ISREG(os.fstat(self._lease).st_mode):
+            raise ValueError("writer lease must be a regular file")
         try:
-            self._lease = os.open(
-                self.root / ".writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
-            )
-            if not stat.S_ISREG(os.fstat(self._lease).st_mode):
-                raise ValueError("writer lease must be a regular file")
-            try:
-                fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise RuntimeError("field store already has a writer") from error
-            if resume:
-                self._manifest = _json_load(_read_file(self.root / "CHECKPOINT.json"))
-                self._validate_manifest(identity)
-                self._stored_bytes = sum(v["bytes"] for v in self._manifest["chunks"].values())
-                for label, record in self._manifest["chunks"].items():
-                    key = self._label_key(label)
-                    _decode(self._payload(record), self._shape(key))
-            else:
-                self._manifest = dict(
-                    identity=identity,
-                    shape=list(self.shape),
-                    chunk=self.chunk,
-                    chunks={},
-                    progress={},
-                    initialization="numerical zero, not an observed value",
-                )
-                self._publish(self._manifest)
-        except BaseException:
-            self.close()
-            raise
+            fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("field store already has a writer") from error
 
     @property
     def manifest(self) -> dict[str, Any]:
@@ -418,6 +458,13 @@ class BlockStore:
     def _ensure_open(self) -> None:
         if self._closed or self._poisoned:
             raise RuntimeError("field store is closed or failed; close and resume from disk")
+        if self._writer is not None:
+            try:
+                self._writer.check()
+            except (OSError, RuntimeError):
+                self._poisoned = True
+                raise
+            return
         root = self.root.lstat()
         lease = (self.root / ".writer.lock").lstat()
         assert self._lease is not None
@@ -429,6 +476,15 @@ class BlockStore:
             self._poisoned = True
             raise RuntimeError("field store ownership changed")
 
+    def _require_writer(self) -> None:
+        if self._read_only:
+            raise RuntimeError("native checkpoint is read-only in BlockStore; use NativeBlockStore")
+
+    def _snapshot(self) -> CheckpointSnapshot:
+        if self._writer is not None:
+            return CheckpointSnapshot(self._writer.read("CHECKPOINT.json"))
+        return checkpoint_snapshot(self.root)
+
     def snapshot(self) -> CheckpointSnapshot:
         """Read the last durable manifest, joining an in-flight flush without writing dirty chunks."""
         with self._flush_lock:
@@ -436,7 +492,7 @@ class BlockStore:
                 self._flush_future.result()
             with self._operation:
                 self._ensure_open()
-                snapshot = checkpoint_snapshot(self.root)
+                snapshot = self._snapshot()
                 if _json_bytes(snapshot.manifest) != _json_bytes(self._manifest):
                     raise ValueError("checkpoint changed during writer lease")
                 return snapshot
@@ -453,7 +509,7 @@ class BlockStore:
             if _json_bytes(manifest) != _json_bytes(self._manifest):
                 raise ValueError("checkpoint changed during verification")
             for label, record in manifest["chunks"].items():
-                _decode(self._payload(record), self._shape(self._label_key(label)))
+                self._decode_payload(record, self._label_key(label))
         return snapshot
 
     def extend_budget(
@@ -469,16 +525,19 @@ class BlockStore:
         Use a write-through store opened on the validated scientific problem.
         Repeating an already committed target is a no-op.
         """
+        self._require_writer()
         if type(target) is not int or target < 1:
             raise ValueError("positive field sweep target required")
         if self.write_back:
             raise ValueError("budget extension requires a write-through store")
         with self._operation:
             self._ensure_open()
-            snapshot = checkpoint_snapshot(self.root)
+            snapshot = self._snapshot()
             old = snapshot.manifest
             if _json_bytes(old) != _json_bytes(self._manifest):
                 raise ValueError("checkpoint changed during sweep extension")
+            if self._writer is not None and old["identity"].get("schema") == "winding-block-solve-v1":
+                _native_engine(old["identity"])
             budget = _budget(old, initial)
             if target < budget:
                 raise ValueError("field sweep target cannot decrease")
@@ -571,7 +630,16 @@ class BlockStore:
             if type(error) not in (float, int) or not math.isfinite(error) or error < 0:
                 raise ValueError("invalid checkpoint quantization error")
 
+    def _decode_payload(self, record: dict[str, Any], key: _Key) -> _Chunk:
+        raw = self._payload(record)
+        shape = self._shape(key)
+        if self._writer is not None:
+            return self._writer.validate(_archive(raw, shape))
+        return _decode(raw, shape)
+
     def _payload(self, record: dict[str, Any]) -> bytes:
+        if self._writer is not None:
+            return self._writer.read(record["path"], record["sha256"], record["bytes"])
         raw = _read_file(self.root / record["path"], record["bytes"])
         if hashlib.sha256(raw).hexdigest() != record["sha256"]:
             raise ValueError("checkpoint chunk hash differs")
@@ -597,7 +665,7 @@ class BlockStore:
                 self._cache.move_to_end(name)
                 self.stats["hits"] += 1
                 return self._cache[name]
-        value = _decode(self._payload(record), self._shape(key))
+        value = self._decode_payload(record, key)
         with self._cache_lock:
             self.stats["loads"] += 1
         self._retain(name, value)
@@ -650,6 +718,9 @@ class BlockStore:
             for key, value in self._chunks(keys):
                 if value is None:
                     continue
+                if self._writer is not None:
+                    self._writer.box(value, tuple(k * self.chunk for k in key), low, result, observed)
+                    continue
                 origin = np.asarray(key) * self.chunk
                 a, b = np.maximum(low, origin), np.minimum(high, origin + np.asarray(self._shape(key)))
                 destination = tuple(slice(int(x), int(y)) for x, y in zip(a - low, b - low))
@@ -687,6 +758,10 @@ class BlockStore:
                 indices = indices.astype(np.int64)
             if indices.dtype.kind not in "iu" or (indices < 0).any() or (indices >= math.prod(self.shape)).any():
                 raise ValueError("node indices must be integers inside field")
+            if self._writer is not None:
+                from sprezzatura.restrict import prepare_nodes
+
+                return prepare_nodes(self.shape, self.chunk, indices)
             coords = np.array(np.unravel_index(indices.astype(np.intp).ravel(), self.shape)).T
             grid_shape = tuple((n + self.chunk - 1) // self.chunk for n in self.shape)
             labels = np.ravel_multi_index(tuple((coords // self.chunk).T), grid_shape)
@@ -710,11 +785,17 @@ class BlockStore:
             result = np.zeros(plan.result_shape, np.float64)
             for a, b, (_, value) in zip(plan.starts[:-1], plan.starts[1:], self._chunks(plan.keys)):
                 if value is not None:
+                    if self._writer is not None:
+                        self._writer.gather(value, plan.local[a:b], plan.order[a:b], result)
+                        continue
                     delta, offset, _ = value
                     result.ravel()[plan.order[a:b]] = delta.flat[plan.local[a:b]].astype(np.float64) + offset
             return result
 
     def _admit(self, additional: int) -> None:
+        if self._writer is not None:
+            self._writer.admit(additional, self.max_bytes, self.reserve_bytes)
+            return
         used = 0
         if self.max_bytes is not None:
             for directory, subdirs, files in os.walk(self.root):
@@ -738,12 +819,13 @@ class BlockStore:
         payload: tuple[str, bytes] | None = None,
         prepare: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any] | None:
+        self._require_writer()
         manifest_bytes = _json_bytes(manifest)
         diagnostics: dict[str, Any] | None = None
         try:
             self._admit(len(manifest_bytes) + (len(payload[1]) if payload else 0))
             if prepare is not None:
-                previous = _read_file(self.root / "CHECKPOINT.json")
+                previous = self._snapshot().raw
                 diagnostics = dict(checkpoint_sha256=None, prepare_error=None)
                 try:
                     descriptor = dict(
@@ -759,16 +841,19 @@ class BlockStore:
                 except Exception as error:
                     # This observer cannot read/write science; failure never poisons the store.
                     diagnostics["prepare_error"] = f"{type(error).__name__}: {error}"
-            if payload is not None:
-                name, raw = payload
-                destination = self.root / name
-                if destination.exists() or destination.is_symlink():
-                    raise FileExistsError("immutable checkpoint generation already exists")
-                temporary = self.root / (name + ".pending")
-                _write_file(temporary, raw)
-                os.replace(temporary, destination)
-                _sync_directory(self.root)
-            _atomic_json_bytes(self.root / "CHECKPOINT.json", manifest_bytes)
+            if self._writer is not None:
+                self._writer.publish(manifest_bytes, payload)
+            else:
+                if payload is not None:
+                    name, raw = payload
+                    destination = self.root / name
+                    if destination.exists() or destination.is_symlink():
+                        raise FileExistsError("immutable checkpoint generation already exists")
+                    temporary = self.root / (name + ".pending")
+                    _write_file(temporary, raw)
+                    os.replace(temporary, destination)
+                    _sync_directory(self.root)
+                _atomic_json_bytes(self.root / "CHECKPOINT.json", manifest_bytes)
         except BaseException:
             self._poisoned = True
             with self._cache_lock:
@@ -797,6 +882,7 @@ class BlockStore:
         codec tries centered float32 followed by float32 relative to an anchor,
         then uses unshifted float64 when the required values still differ.
         """
+        self._require_writer()
         if self.write_back and prepare is not None:
             raise ValueError("prepare observers need write_back=False")
         with self._operation:
@@ -827,7 +913,7 @@ class BlockStore:
                 support = np.asarray(observed)
                 if support.shape != shape or support.dtype != np.bool_:
                     raise ValueError("observed must be a matching boolean array")
-                mask = np.packbits(support)
+                mask = self._writer.pack(support) if self._writer is not None else np.packbits(support)
             if self.write_back:
                 return self._commit_pending("-".join(map(str, key)), array, mask, observed is not None, progress, exact)
             next_manifest = deepcopy(self._manifest)
@@ -838,11 +924,13 @@ class BlockStore:
             decoded = None
             error = 0.0
             if array.any() or observed is not None:
-                delta, offset, error = self._encode(array, exact)
+                delta, offset, error = self._encode_chunk(array, exact)
                 stream = io.BytesIO()
                 np.savez(stream, delta=delta, offset=offset, observed=mask)
                 raw = stream.getvalue()
-                decoded = _decode(raw, shape)
+                decoded = (
+                    self._writer.validate(_archive(raw, shape)) if self._writer is not None else _decode(raw, shape)
+                )
                 name = f"{label}.g{uuid.uuid4().hex}.npz"
                 next_manifest["chunks"][label] = dict(
                     path=name, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw), quantization_max=error
@@ -868,9 +956,12 @@ class BlockStore:
                     if retired is not None:
                         self._cache_nbytes -= self._charge(retired)
                 try:
-                    self._payload(old)
-                    (self.root / old["path"]).unlink()
-                    _sync_directory(self.root)
+                    if self._writer is not None:
+                        self._writer.retire(old["path"], old["sha256"], old["bytes"])
+                    else:
+                        self._payload(old)
+                        (self.root / old["path"]).unlink()
+                        _sync_directory(self.root)
                 except BaseException:
                     self._poisoned = True
                     raise
@@ -881,6 +972,13 @@ class BlockStore:
             if diagnostics is not None:
                 result.update(diagnostics)
             return result
+
+    def _encode_chunk(
+        self, array: NDArray[np.float64], exact: NDArray[np.bool_] | None
+    ) -> tuple[NDArray[np.float32] | NDArray[np.float64], float, float]:
+        if self._writer is not None:
+            return self._writer.encode(array, exact)
+        return self._encode(array, exact)
 
     @staticmethod
     def preview_core(values, exact_mask=None):
@@ -929,7 +1027,7 @@ class BlockStore:
         value: _Chunk | None = None
         error = 0.0
         if array.any() or observed:
-            delta, offset, error = self._encode(array, exact)
+            delta, offset, error = self._encode_chunk(array, exact)
             delta.setflags(write=False)
             mask.setflags(write=False)
             value = (delta, offset, mask)
@@ -987,6 +1085,7 @@ class BlockStore:
         manifest: dict[str, Any],
     ) -> None:
         started = time.perf_counter()
+        self._require_writer()
         written: list[tuple[str, _Chunk, str]] = []
         retired: list[dict[str, Any]] = []
         total = 0
@@ -1005,16 +1104,22 @@ class BlockStore:
                 np.savez(stream, delta=delta, offset=np.float64(offset), observed=mask)
                 raw = stream.getvalue()
                 name = f"{label}.g{uuid.uuid4().hex}.npz"
-                temporary = self.root / (name + ".pending")
-                _write_file(temporary, raw)
-                os.replace(temporary, self.root / name)
+                if self._writer is not None:
+                    self._writer.write(name, raw)
+                else:
+                    temporary = self.root / (name + ".pending")
+                    _write_file(temporary, raw)
+                    os.replace(temporary, self.root / name)
                 manifest["chunks"][label] = dict(
                     path=name, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw), quantization_max=error
                 )
                 written.append((label, value, name))
                 total += len(raw)
-            _sync_directory(self.root)
-            _atomic_json_bytes(self.root / "CHECKPOINT.json", _json_bytes(manifest))
+            if self._writer is not None:
+                self._writer.publish(_json_bytes(manifest), None)
+            else:
+                _sync_directory(self.root)
+                _atomic_json_bytes(self.root / "CHECKPOINT.json", _json_bytes(manifest))
             with self._operation:
                 self._manifest = manifest
                 self._stored_bytes = sum(v["bytes"] for v in manifest["chunks"].values())
@@ -1027,8 +1132,11 @@ class BlockStore:
             referenced = {v["path"] for v in manifest["chunks"].values()}
             for old in retired:
                 if old["path"] not in referenced:
-                    (self.root / old["path"]).unlink(missing_ok=True)
-            if retired:
+                    if self._writer is not None:
+                        self._writer.retire(old["path"], old["sha256"], old["bytes"])
+                    else:
+                        (self.root / old["path"]).unlink(missing_ok=True)
+            if retired and self._writer is None:
                 _sync_directory(self.root)
         except BaseException:
             self._poisoned = True
@@ -1046,6 +1154,7 @@ class BlockStore:
 
     def save_progress(self, progress: dict[str, Any]) -> None:
         """Replace all progress atomically; preserve cumulative sweep statistics."""
+        self._require_writer()
         if self.write_back:
             with self._operation:
                 self._ensure_open()
@@ -1083,6 +1192,10 @@ class BlockStore:
                 with self._cache_lock:
                     self._cache.clear()
                     self._cache_nbytes = 0
+                if self._writer is not None:
+                    self._dirty.clear()
+                    self._pending_progress = None
+                    self._writer.close()
                 if self._lease is not None:
                     os.close(self._lease)
                     self._lease = None
@@ -1101,6 +1214,71 @@ class BlockStore:
         except Exception:
             # Keep the original error; a failed final flush leaves the previous checkpoint.
             self.close(flush=False)
+
+
+class NativeBlockStore(BlockStore):
+    """Keep the v1 JSON and NPZ schema with a native writer and numerical codec.
+
+    The SDK is required only for the native solver. Standalone consumers can
+    still open a stopped native checkpoint through the original BlockStore.
+    """
+
+    _native = True
+
+    def __exit__(self, kind: object, *exc: object) -> None:
+        # A failed solve may have committed only a prefix of a frozen colour
+        # batch. Drain the previous flush but never publish that prefix.
+        if kind is not None:
+            self.close(flush=False)
+            return
+        try:
+            self.close()
+        except BaseException:
+            self.close(flush=False)
+            raise
+
+    def _failure_snapshot(self) -> CheckpointSnapshot | None:
+        """Abort an incomplete batch and inspect its last committed cursor.
+
+        A prior sweep may already be publishing on a worker. Join that
+        transaction without starting another one. Even if the store has
+        failed, the C++ lease and generation checks must still succeed.
+        """
+        with self._flush_lock:
+            if self._flush_future is not None:
+                wait([self._flush_future])
+            with self._operation:
+                if self._closed:
+                    return None
+                self._poisoned = True
+                with self._cache_lock:
+                    self._dirty.clear()
+                    self._pending_progress = None
+                try:
+                    return self._snapshot()
+                except (OSError, RuntimeError, ValueError):
+                    # Never attribute attempted progress to an unverified generation.
+                    return None
+
+    def _preview_core(
+        self, values: NDArray[np.float64], exact_mask: NDArray[np.bool_] | None = None
+    ) -> NDArray[np.float64]:
+        return self._writer.preview(values, exact_mask)
+
+    def _atomic_bytes(self, name: str, raw: bytes) -> None:
+        if name != "STATUS.json":
+            self._admit(len(raw))
+        self._writer.write(name, raw)
+
+    def _verified_file(self, name: str, digest: str) -> bytes:
+        return self._writer.read(name, digest)
+
+    def _save_correction(self, correction: NDArray[np.float64]) -> Path:
+        stream = io.BytesIO()
+        np.save(stream, correction, allow_pickle=False)
+        data = stream.getvalue()
+        self._admit(len(data))
+        return self.root / self._writer.correction(data)
 
 
 # Supported cross-package names retain the original callable identities.

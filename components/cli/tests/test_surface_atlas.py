@@ -53,6 +53,45 @@ def test_bisection_preserves_every_face_and_global_vertex_correspondence():
     assert conservation(vertices, faces, [pieces[0], pieces[0], pieces[1]])["status"] == "FAIL"
 
 
+def test_pca_split_keeps_the_two_single_face_domains_on_diagonal_ties():
+    from test_flattening_matrix import geometry
+    from winding_field.surface_atlas import face_components, split_faces
+
+    vertices, faces = geometry()
+    component, _ = face_components(faces, np.arange(len(faces)))
+    # Six centroids in each half project within one ulp of its median.
+    # An unfused dot product changes both cuts and loses the two singleton charts.
+    leaves = [
+        piece
+        for half in split_faces(vertices, faces, component)
+        for piece in split_faces(vertices, faces, half)
+    ]
+    assert [len(piece) for piece in leaves] == [29, 1, 30, 29, 1, 30]
+    assert [int(piece[0]) for piece in leaves if len(piece) == 1] == [14, 105]
+    np.testing.assert_array_equal(np.sort(np.concatenate(leaves)), component)
+
+
+def test_symmetric_grid_split_is_stable_when_the_first_two_pca_axes_are_close():
+    from winding_field.surface_atlas import split_faces
+
+    x, z = np.meshgrid(np.arange(8.0), np.arange(8.0))
+    vertices = np.column_stack([x.ravel(), np.full(x.size, 3.0), z.ravel()])
+    faces = []
+    for j in range(7):
+        for i in range(7):
+            h = j * 8 + i
+            faces.extend([[h, h + 1, h + 9], [h, h + 9, h + 8]])
+    faces = np.asarray(faces)
+    leaves = [
+        piece
+        for half in split_faces(vertices, faces, np.arange(len(faces)))
+        for piece in split_faces(vertices, faces, half)
+    ]
+    assert [len(piece) for piece in leaves] == [24, 24, 1, 24, 25]
+    assert leaves[2].tolist() == [85]
+    np.testing.assert_array_equal(np.sort(np.concatenate(leaves)), np.arange(len(faces)))
+
+
 def test_geometry_split_separates_disconnected_pieces_without_dropping_tiny_ones():
     from winding_field.surface_atlas import split_faces
 

@@ -19,11 +19,11 @@ int finish(int status = 0) {
     return status;
 }
 
-std::size_t count(std::string_view text) {
+std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit) {
     std::size_t value;
     const auto end = text.data() + text.size();
     auto [ptr, err] = std::from_chars(text.data(), end, value);
-    if (err != std::errc{} || ptr != end || value > wf::iteration_limit)
+    if (err != std::errc{} || ptr != end || value > limit)
         throw std::invalid_argument("invalid budget or block size");
     return value;
 }
@@ -45,7 +45,7 @@ int main(int argc, char** argv) try {
         if (flag != "--coarse-factor" && flag != "--workers" && flag != "--block-size") break;
         auto& option = flag == "--coarse-factor" ? factor : flag == "--workers" ? workers : width;
         if (option) throw std::invalid_argument("duplicate option");
-        option = count(argv[2]);
+        option = count(argv[2], flag == "--block-size" ? wf::spill_nodes : wf::iteration_limit);
         if (!option) throw std::invalid_argument("zero option value");
         argc -= 2;
         argv += 2;
@@ -57,7 +57,7 @@ int main(int argc, char** argv) try {
     constexpr auto usage =
         "Optional --amg selects resident smoothed-aggregation PCG on grounded graphs.\n"
         "Optional --coarse-factor N (2..65536) adds a trilinear Galerkin solve before each sweep.\n"
-        "Optional --spill-rows pages rows and vectors for Jacobi PCG or Schwarz (up to 524288 nodes).\n"
+        "Optional --spill-rows pages rows and vectors for Jacobi PCG or Schwarz (up to 16777216 nodes).\n"
         "Optional --workers N (1..32) enables guarded Schwarz batches. Use schedule INPUT to list exclusive batch ends.\n"
         "Optional --block-size N before the command selects multiplicative Schwarz (budget in sweeps).\n"
         "sprezzatura-native inspect|plan|canonical INPUT\n"
@@ -88,8 +88,8 @@ int main(int argc, char** argv) try {
     if (op == "schedule") {
         if (!width) throw std::invalid_argument("schedule requires --block-size");
         std::cout << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
-        std::size_t index = 0;
-        for (auto end : problem.batch_ends()) std::cout << (index++ ? "," : "") << end;
+        for (std::size_t i = 0; i < problem.batch_count(); ++i)
+            std::cout << (i ? "," : "") << problem.batch_end(i);
         std::cout << "]}\n";
         return finish();
     }

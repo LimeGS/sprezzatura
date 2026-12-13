@@ -15,6 +15,9 @@ from .base import Issue, Observation, Publication
 
 OPTIONS = ("native_iterations", "native_block_size", "native_workers", "native_coarse_factor", "native_spill_rows")
 SHA = re.compile("[a-f0-9]{64}")
+# The API runs outside the scientific runtime and cannot import its SDK.
+SPILL_NODES = 256**3
+SPILL_ROWS = 4 * SPILL_NODES
 
 
 def _parse_json(data: bytes):
@@ -97,9 +100,12 @@ def native_issue(adapter, request: dict) -> Issue | None:
         return Issue("NATIVE_OVERRIDE", "Native runs require the unmodified prepared recipe.", key)
     if adapter.operation_id == "wf.prepared_verify" and request.get("native_iterations") is not None:
         return Issue("NATIVE_VERIFY_BUDGET", "Verification takes no budget.", "native_iterations")
+    spill = request.get("native_spill_rows")
+    if spill is not None and type(spill) is not bool:
+        return Issue("NATIVE_PARAMETER", "native_spill_rows requires a boolean.", "native_spill_rows")
     for key, minimum, maximum in (
         ("native_iterations", 0, 1_000_000),
-        ("native_block_size", 1, 524288),
+        ("native_block_size", 1, SPILL_NODES if spill else 65536),
         ("native_workers", 1, 32),
         ("native_coarse_factor", 2, 65536),
     ):
@@ -131,6 +137,16 @@ def _valid_metrics(receipt: dict, config: Path) -> bool:
     passed = check["fixed_storage_max_error"] == 0 and check["residual_l2"] <= rtol * check["rhs_l2"]
     plan = receipt["plan"]
     modules = receipt["implementation_sha256"]
+    recipe = _parse_json(config.read_bytes())
+    axes = recipe["grid"]["shape_zyx"]
+    if (
+        not isinstance(axes, list)
+        or len(axes) != 3
+        or any(type(n) is not int or not 1 <= n <= SPILL_NODES for n in axes)
+    ):
+        return False
+    nodes = math.prod(axes)
+    edges = sum(nodes - nodes // n for n in axes)
     return (
         isinstance(plan, dict)
         and {"nodes", "rows", "rtol", "method", "backend", "precision", "problem_sha256"} <= set(plan)
@@ -138,15 +154,15 @@ def _valid_metrics(receipt: dict, config: Path) -> bool:
         and plan["rtol"] == 1e-12
         and plan["method"] in ("jacobi-pcg", "multiplicative-schwarz", "amg-pcg")
         and type(plan["nodes"]) is int
-        and 1 <= plan["nodes"] <= 524288
+        and nodes == plan["nodes"] <= SPILL_NODES
         and type(plan["rows"]) is int
-        and 0 <= plan["rows"] <= 2097152
+        and edges <= plan["rows"] <= SPILL_ROWS
         and SHA.fullmatch(plan["problem_sha256"]) is not None
         and isinstance(modules, dict)
         and "sprezzatura.prepared" in modules
         and all(SHA.fullmatch(v) for v in modules.values())
         and rtol > 0
-        and rtol == _parse_json(config.read_bytes()).get("solver", {}).get("rtol", 1e-5)
+        and rtol == recipe.get("solver", {}).get("rtol", 1e-5)
         and check["physical_acceptance"] is False
         and check["status"] == ("VERIFIED" if passed else "NONCONVERGED")
         and check["global_converged"] is passed

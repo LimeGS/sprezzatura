@@ -237,9 +237,14 @@ class SDK(unittest.TestCase):
                 anchors=[(0, 0)],
                 pairs=Samples(),
             )
-        self.assertEqual(_grid_budget(shape, True), (191488, 2097152 - 191488))
+        self.assertEqual(_grid_budget(shape, True), (191488, 67_108_864 - 191488))
         self.assertEqual(_grid_budget((1, 1, 65536), False), (65535, 65537))
-        self.assertEqual(_grid_budget((1, 1, 524288), True), (524287, 1572865))
+        self.assertEqual(
+            _grid_budget((1, 1, 524288), True), (524287, 67_108_864 - 524287)
+        )
+        self.assertEqual(_grid_budget((256, 256, 256), True), (50_135_040, 16_973_824))
+        with self.assertRaisesRegex(ValueError, "16777217 > 16777216"):
+            _grid_budget((1, 1, 16_777_217), True)
 
     def test_reject_underflow_before_publication(self):
         path = self.root / "invalid.rows"

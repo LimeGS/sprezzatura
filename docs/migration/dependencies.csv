@@ -1,13 +1,13 @@
 owner,source,profile,kind,package,requirement,license,bytes,consumer_count,example_consumer,import_sites,alternative_and_gate,decision
 cli,docker/build-constraints.txt,build-constraints,python-container,nanobind,nanobind==2.10.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,packaging,packaging==26.3,unknown,unknown,1,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/build-constraints.txt,build-constraints,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/build-constraints.txt,build-constraints,python-container,pathspec,pathspec==1.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/build-constraints.txt,build-constraints,python-container,pybind11,pybind11==3.0.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/build-constraints.txt,build-constraints,python-container,scikit-build-core,scikit-build-core==0.11.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/build-constraints.txt,build-constraints,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/build-constraints.txt,build-constraints,python-container,wheel,wheel==0.46.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,8,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,9,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,cycler,cycler==0.12.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -34,20 +34,20 @@ cli,docker/cli-cpu.txt,cli-cpu,python-container,mpmath,mpmath==1.3.0,unknown,unk
 cli,docker/cli-cpu.txt,cli-cpu,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,numba,numba==0.64.0,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,numcodecs,numcodecs==0.17.1,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,numpy,numpy==2.4.6,unknown,unknown,316,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,packaging,packaging==24.1,unknown,unknown,1,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,numpy,numpy==2.4.6,unknown,unknown,332,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,packaging,packaging==24.1,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,python-dateutil,python-dateutil==4.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,42,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/cli-cpu.txt,cli-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,torchvision,torchvision==0.25.0+cpu,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,tqdm,tqdm==4.66.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,truststore,truststore==0.10.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -55,7 +55,7 @@ cli,docker/cli-cpu.txt,cli-cpu,python-container,typing-extensions,typing-extensi
 cli,docker/cli-cpu.txt,cli-cpu,python-container,tzdata,tzdata==2026.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cpu.txt,cli-cpu,python-container,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,8,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,9,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,cuda-bindings,cuda-bindings==12.9.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -84,7 +84,7 @@ cli,docker/cli-cu128.txt,cli-cu128,python-container,mpmath,mpmath==1.3.0,unknown
 cli,docker/cli-cu128.txt,cli-cu128,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,numba,numba==0.64.0,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,numcodecs,numcodecs==0.17.1,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,numpy,numpy==2.4.6,unknown,unknown,316,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,numpy,numpy==2.4.6,unknown,unknown,332,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cublas-cu12,nvidia-cublas-cu12==12.8.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cuda-cupti-cu12,nvidia-cuda-cupti-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -100,19 +100,19 @@ cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nccl-cu12,nvidia-nccl
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvjitlink-cu12,nvidia-nvjitlink-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvshmem-cu12,nvidia-nvshmem-cu12==3.4.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvtx-cu12,nvidia-nvtx-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,packaging,packaging==26.3,unknown,unknown,1,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,python-dateutil,python-dateutil==4.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,42,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/cli-cu128.txt,cli-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,torchvision,torchvision==0.25.0+cu128,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,tqdm,tqdm==4.70.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,triton,triton==3.6.0,unknown,unknown,2,src/winding_field/_vendor/dinovol_2/ops/channel_norm.py,nested,retain / clean profile test and product parity,NOT_RUN
@@ -120,8 +120,8 @@ cli,docker/cli-cu128.txt,cli-cu128,python-container,truststore,truststore==0.10.
 cli,docker/cli-cu128.txt,cli-cu128,python-container,typing-extensions,typing-extensions==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,tzdata,tzdata==2026.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/cli-cu128.txt,cli-cu128,python-container,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli.in,cli,python-container,torch,torch==2.10.0,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/cli.in,cli,python-container,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,225,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/cli.in,cli,python-container,torch,torch==2.10.0,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/cli.in,cli,python-container,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,228,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,absl-py,absl-py==2.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,accelerate,accelerate==1.15.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,acvl-utils,acvl-utils==0.2.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -212,7 +212,7 @@ cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,nnunetv2,nnunetv2==2.8.1
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numba,numba==0.68.1,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numcodecs,numcodecs==0.16.6,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numexpr,numexpr==2.14.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numpy,numpy==2.5.4,unknown,unknown,316,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numpy,numpy==2.5.4,unknown,unknown,332,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opencv-python-headless,opencv-python-headless==5.0.0.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-api,opentelemetry-api==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-http-transport,opentelemetry-exporter-http-transport==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -222,7 +222,7 @@ cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-o
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-proto,opentelemetry-proto==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-sdk,opentelemetry-sdk==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-semantic-conventions,opentelemetry-semantic-conventions==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,packaging,packaging==26.3,unknown,unknown,1,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pandas,pandas==3.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,partd,partd==1.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -252,7 +252,7 @@ cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,s3transfer,s3transfer==0
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scikit-learn,scikit-learn==1.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,42,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,seaborn,seaborn==0.13.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,simpleitk,simpleitk==2.5.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -267,10 +267,10 @@ cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tensorboard-data-server,
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tensorstore,tensorstore==0.1.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,termcolor,termcolor==3.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,threadpoolctl,threadpoolctl==3.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,toolz,toolz==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torchmetrics,torchmetrics==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torchvision,torchvision==0.25.0+cpu,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tornado,tornado==6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -382,7 +382,7 @@ cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nnunetv2,nnunetv2==2
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numba,numba==0.68.1,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numcodecs,numcodecs==0.16.6,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numexpr,numexpr==2.14.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numpy,numpy==2.5.4,unknown,unknown,316,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numpy,numpy==2.5.4,unknown,unknown,332,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cublas-cu12,nvidia-cublas-cu12==12.8.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cuda-cupti-cu12,nvidia-cuda-cupti-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -407,7 +407,7 @@ cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-export
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-proto,opentelemetry-proto==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-sdk,opentelemetry-sdk==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-semantic-conventions,opentelemetry-semantic-conventions==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,packaging,packaging==26.3,unknown,unknown,1,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pandas,pandas==3.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,partd,partd==1.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -437,7 +437,7 @@ cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,s3transfer,s3transfe
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scikit-learn,scikit-learn==1.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,42,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,seaborn,seaborn==0.13.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,simpleitk,simpleitk==2.5.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -452,10 +452,10 @@ cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tensorboard-data-ser
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tensorstore,tensorstore==0.1.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,termcolor,termcolor==3.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,threadpoolctl,threadpoolctl==3.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,toolz,toolz==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torchmetrics,torchmetrics==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torchvision,torchvision==0.25.0+cu128,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tornado,tornado==6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -479,7 +479,7 @@ cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,zipp,zipp==4.1.2,unk
 cli,docker/lasagna-overrides.txt,lasagna-overrides,python-container,moviepy,"moviepy ; python_version < ""0""",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,cwevals,cwevals==0.0.1b3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,torch,torch==2.10.0,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,docker/lasagna.in,lasagna,python-container,torch,torch==2.10.0,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,torchvision,torchvision==0.25.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,vesuvius-lasagna,vesuvius-lasagna @ https://github.com/ScrollPrize/villa/archive/b29f310957c7b29e7d332f9876e0e487819cfaa3.tar.gz#subdirectory=lasagna,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,docker/lasagna.in,lasagna,python-container,wandb,wandb==0.31.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -509,24 +509,25 @@ cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvc
 cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.9.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-runtime-cu12,nvidia-cuda-runtime-cu12==12.9.79,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,cuda-slim,python-direct,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,generation,python-direct,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,9,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
+cli,pyproject.toml,models,python-direct,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,plot,python-direct,matplotlib,"matplotlib>=3.8,<4",unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,runtime,python-direct,Pillow,Pillow>=10,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,PyYAML,"PyYAML>=6,<7",unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,8,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,runtime,python-direct,libigl,libigl==2.6.3,unknown,unknown,18,benchmarks/flatboi_prep.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,runtime,python-direct,numcodecs,numcodecs>=0.12,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,316,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,332,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,runtime,python-direct,scikit-image,scikit-image>=0.22,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,scipy,scipy>=1.11,unknown,unknown,42,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,torch,torch>=2.6,unknown,unknown,50,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
+cli,pyproject.toml,runtime,python-direct,scipy,scipy>=1.11,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,runtime,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,pyproject.toml,runtime,python-direct,torch,torch>=2.6,unknown,unknown,51,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
 cli,pyproject.toml,runtime,python-direct,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,225,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,runtime,python-direct,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,228,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,test,python-direct,PyYAML,"PyYAML>=6,<7",unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
 cli,pyproject.toml,test,python-direct,build,build>=1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,pyproject.toml,test,python-direct,matplotlib,"matplotlib>=3.8,<4",unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,test,python-direct,pytest,pytest>=8,unknown,unknown,184,.github/tests/test_ci_workflows.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,tifxyz,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,32,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,pyproject.toml,test,python-direct,pytest,pytest>=8,unknown,unknown,186,.github/tests/test_ci_workflows.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+cli,pyproject.toml,tifxyz,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
+cli,pyproject.toml,yaml,python-direct,PyYAML,"PyYAML>=6,<7",unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
 cli,src/winding_field/_vendor/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,src/winding_field/_vendor/dinovol_2/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
 cli,src/winding_field/_vendor/dinovol_2/model/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN

@@ -378,3 +378,16 @@ def test_templates_built_on_several_threads_match_serial_ones_and_pickle():
     assert shared.stats["misses"] + shared.stats["hits"] == 2 * len(boxes)
     clone = pickle.loads(pickle.dumps(make()))  # The lock is not state: a fresh one per copy.
     assert clone.digest == shared.digest and dense(clone.restrict(*boxes[0], read)) is not None
+
+
+def test_canonical_snapshots_are_immutable_and_preserve_original_group_ids():
+    source = implementation()([[1, 1], [0, 5]], [[0.25, 0.75], [1, 1]], SHAPE, groups=[99, 99])
+    nodes, coeff, weights, targets, groups = source.canonical_rows()
+    np.testing.assert_array_equal(coeff, [[1, 0], [1, 1]])
+    np.testing.assert_array_equal(groups, [99, 99])
+    for array in nodes, coeff, weights, targets, groups:
+        with pytest.raises(ValueError):
+            array.setflags(write=True)
+    nodes.shape = (4,)
+    assert source.canonical_rows()[0].shape == (2, 2)
+    assert source.canonical_gauge(coeff, weights, groups, np.arange(2), np.float64)

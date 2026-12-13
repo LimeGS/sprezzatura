@@ -18,16 +18,18 @@ dependencies = [
   "scikit-image>=0.22",
   "numcodecs>=0.12",
   "Pillow>=10",
-  "PyYAML>=6,<7",
   "libigl==2.6.3",
-  "dynamic-network-architectures==0.4.4",
-  "avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz",
   "vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader",
   # TIFXYZ is the default flattened output, so its writer is no longer optional.
   "tifffile>=2023.7",
 ]
 
 [project.optional-dependencies]
+yaml = ["PyYAML>=6,<7"]
+models = ["dynamic-network-architectures==0.4.4"]
+generation = [
+  "avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz",
+]
 cuda-slim = [
   "cupy-cuda12x==13.6.0",
   "nvidia-cudss-cu12==1.0.0.35",
@@ -38,7 +40,7 @@ cuda-slim = [
 ]
 ct = []
 plot = ["matplotlib>=3.8,<4"]
-test = ["pytest>=8", "build>=1", "matplotlib>=3.8,<4"]
+test = ["PyYAML>=6,<7", "pytest>=8", "build>=1", "matplotlib>=3.8,<4"]
 tifxyz = ["tifffile>=2023.7"]
 
 [project.scripts]
@@ -52,7 +54,7 @@ Documentation = "https://github.com/LimeGS/winding-field-cli/blob/main/README.md
 where = ["src"]
 
 [tool.setuptools.package-data]
-winding_field = ["flattening/slim_cuda.cu", "native/predicates.h", "native/predicates.cpp", "native/predicates.cu", "native/afv_clip.cpp"]
+winding_field = ["flattening/slim_cuda.cu", "native/predicates.h", "native/predicates.cpp", "native/predicates.cu", "native/afv_clip.cpp", "native/qual_spline.cpp"]
 "winding_field._vendor" = ["qual_plans.json"]
 
 [tool.setuptools.data-files]

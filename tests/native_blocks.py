@@ -90,6 +90,67 @@ class IntegratedBlocks(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_cache_refreshes_observations_and_never_caches_exterior_values(self):
+        shape = (1, 1, 8)
+        state = [0]
+
+        def load(lo, hi):
+            dims = tuple(hi - lo)
+            xyz = np.zeros((*dims, 3), "f4")
+            xyz[..., 0] = 1 + (state[0] >= 2)
+            state[0] += 1
+            return xyz, np.ones(dims, "f4"), np.ones(dims, bool), {}
+
+        def solve(name, budget):
+            state[0] = 0
+            output = self.root / name
+            result = core.solve_blocks(
+                output,
+                shape,
+                4,
+                {"fixture": "refresh"},
+                load,
+                origin_xyz=(0, 0, 0),
+                spacing_xyz=(1, 1, 1),
+                order=[(0, 0, 0), (0, 0, 1)],
+                halo=1,
+                kernel="native",
+                prepared_cache_bytes=budget,
+                sweeps=3,
+                rtol=1e-7,
+            )
+            return result["prepared_cache_stats"], read(output)[1]
+
+        _, reference = solve("uncached", 0)
+        stats, result = solve("warm", 65536)
+        np.testing.assert_array_equal(reference, result)
+        self.assertEqual(stats["hits"], 2)
+        self.assertEqual(stats["builds"], 4)
+        self.assertLessEqual(stats["peak_bytes"], 65536)
+        stats, result = solve("tiny", 1)
+        np.testing.assert_array_equal(reference, result)
+        self.assertEqual(stats["peak_bytes"], 0)
+
+    def test_mixed_precision_resumes_with_changed_cache(self):
+        settings, _, support, fixed = problem()
+        settings.update(dtype="float32", rtol=2e-5)
+        first, second = self.root / "cold", self.root / "warm"
+        reference = core.solve_blocks(first, **settings)
+        core.solve_blocks(second, **settings, on_sweep=lambda event: event.sweep == 1)
+        result = core.solve_blocks(
+            second, **settings, prepared_cache_bytes=2**20, resume=True, local_workers=2
+        )
+        self.assertGreater(result["prepared_cache_stats"]["hits"], 0)
+        self.assertEqual(result["final_residual"], reference["final_residual"])
+        data, field, mask = read(second)
+        self.assertEqual(data["identity"]["dtype"], "float32")
+        np.testing.assert_array_equal(mask, support)
+        np.testing.assert_array_equal(field, read(first)[1])
+        pins = np.isfinite(fixed)
+        np.testing.assert_array_equal(field[pins], fixed[pins])
+        with self.assertRaises((ValueError, RuntimeError)):
+            core.solve_blocks(second, **dict(settings, dtype="float64"), resume=True)
+
     def test_native_restart_crosses_workers_and_never_runs_reference_arithmetic(self):
         options, truth, support, fixed = problem()
         with ExitStack() as stack:

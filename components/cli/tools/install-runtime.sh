@@ -56,7 +56,7 @@ if [[ "$phase" != application ]]; then
     if [[ "$backend" == auto ]]; then
         # Additive installs preserve user packages; image-only sync uses frozen locks.
         "$uv" pip install --python "$cli/bin/python" "${options[@]}" \
-            --constraint "$root/docker/cli.in" --requirements "$PWD/pyproject.toml" --extra plot --extra tifxyz
+            --constraint "$root/docker/cli.in" --requirements "$PWD/pyproject.toml" --extra plot --extra tifxyz --extra generation --extra models --extra yaml
         # Install the resident solver only for the CUDA 12.8 Torch profile.
         # Other Torch variants keep their own runtime libraries.
         torch_cuda=$("$cli/bin/python" -c 'import torch; print(torch.version.cuda or "")')

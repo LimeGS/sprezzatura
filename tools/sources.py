@@ -274,22 +274,28 @@ def current_trees():
             "--",
             *sorted(set(paths) - hash_only),
         )
-        # Reconstruct the upstream manifest from A's two release substitutions.
-        # The candidate manifest deliberately drops the archived executables.
-        manifest = "components/cli/pyproject.toml"
-        raw = git(ROOT, "show", snapshot + ":" + manifest)
-        for name, key in (("cli", "version"), ("cli_core", "commit")):
-            old = frozen[name][key].encode()
-            check(raw.count(old) == 1, "unexpected CLI manifest template")
-            raw = raw.replace(old, current[name][key].encode())
-        obj = (
-            subprocess.check_output(
-                ["git", "-C", ROOT, "hash-object", "-w", "--stdin"], input=raw
+        # Reconstruct the upstream release inputs from A. Never include the
+        # candidate's optional dependencies or build comments in the A1 export.
+        for manifest, substitutions in (
+            (
+                "components/cli/pyproject.toml",
+                (("cli", "version"), ("cli_core", "commit")),
+            ),
+            ("components/cli/docker/cli.in", (("cli_core", "commit"),)),
+        ):
+            raw = git(ROOT, "show", snapshot + ":" + manifest)
+            for name, key in substitutions:
+                old = frozen[name][key].encode()
+                check(raw.count(old) == 1, f"unexpected upstream template {manifest}")
+                raw = raw.replace(old, current[name][key].encode())
+            obj = (
+                subprocess.check_output(
+                    ["git", "-C", ROOT, "hash-object", "-w", "--stdin"], input=raw
+                )
+                .decode()
+                .strip()
             )
-            .decode()
-            .strip()
-        )
-        index("update-index", "--cacheinfo", "100644", obj, manifest)
+            index("update-index", "--cacheinfo", "100644", obj, manifest)
         index("update-index", "--force-remove", "--", *sorted(hash_only))
         probe = {}
         for name in ("cli", "core"):

@@ -3,6 +3,7 @@
 #include "arithmetic.hpp"
 #include "accuracy.hpp"
 #include "field_preconditioners.hpp"
+#include "field_fp32.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -67,10 +68,70 @@ double ratio(Product a, Product b) {
     return result;
 }
 
-Vector residual(const FieldSystem& system, const Vector& x) {
+Vector residual(const FieldSystem& system, std::span<const double> x) {
     auto r = system.matvec(x);
     for (std::size_t i = 0; i < r.size(); ++i) r[i] = checked(system.rhs[i] - r[i]);
     return r;
+}
+
+// Keep the binary32 Krylov space separate from the original operator.
+// In particular, comparing a rounded right-hand side to a rounded product
+// can report convergence for a solution outside the requested tolerance.
+wf_field_report_v1 solve_fp32(const wf_field_input_v1& input, double* output) {
+    namespace f32 = detail::fp32;
+    f32::check_environment();
+    FieldSystem system(input);
+    f32::Operator op(input, system);
+    const auto inverse = f32::convert(system.inverse);
+    Vector{}.swap(system.inverse);
+    auto x = f32::convert(system.initial);
+    Vector{}.swap(system.initial);
+    f32::Values r(input.nodes), z(input.nodes), p(input.nodes), ap(input.nodes);
+    const double rhs_norm = norm2(system.rhs);
+    const double scale = rhs_norm ? rhs_norm : 1;
+    const double threshold = multiply(input.rtol, scale);
+    std::size_t iterations = 0;
+    const auto refresh = [&]() {
+        std::copy(x.begin(), x.end(), output);
+        const auto exact = residual(system, {output, input.nodes});
+        const double length = norm2(exact);
+        if (iterations < input.maxiter && length > threshold)
+            std::transform(exact.begin(), exact.end(), r.begin(), f32::narrow);
+        return length;
+    };
+    double length = refresh();
+    bool restart = true;
+    double previous = 0;
+    while (iterations < input.maxiter && length > threshold) {
+        for (std::size_t i = 0; i < input.nodes; ++i)
+            z[i] = f32::product(inverse[i], r[i]);
+        const auto rz = f32::dot(r, z);
+        require(rz > 0, "nonpositive FP32 preconditioned product");
+        if (restart) {
+            p = z;
+        } else {
+            const auto beta = f32::narrow(rz / previous);
+            for (std::size_t i = 0; i < input.nodes; ++i)
+                p[i] = f32::checked(z[i] + f32::product(beta, p[i]));
+        }
+        previous = rz;
+        op.apply(p, ap, z);  // The direction has consumed z. Reuse its storage for the CSR adjoint.
+        const auto curvature = f32::dot(p, ap);
+        require(curvature > 0, "nonpositive FP32 field PCG curvature");
+        const auto alpha = f32::narrow(rz / curvature);
+        for (std::size_t i = 0; i < input.nodes; ++i) {
+            x[i] = f32::checked(x[i] + f32::product(alpha, p[i]));
+            r[i] = f32::checked(r[i] - f32::product(alpha, ap[i]));
+        }
+        ++iterations;
+        length = std::sqrt(f32::dot(r, r));
+        restart = length <= threshold || iterations == input.maxiter;
+        if (restart) length = refresh();
+    }
+    require(std::isfinite(length / scale), "nonfinite relative field residual");
+    for (std::size_t i = 0; i < input.nodes; ++i)
+        output[i] = system.fixed[i] ? system.fixed_values[i] : x[i];
+    return {iterations, length, scale, length <= threshold};
 }
 
 wf_field_report_v1 solve(const wf_field_input_v1& input, double* output, int policy,
@@ -165,6 +226,23 @@ extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
     wf_field_preconditioner_v1 metadata{};
     return wf_field_solve_preconditioned_v1(input, WF_FIELD_JACOBI, output, capacity,
                                              report, &metadata, error);
+}
+
+extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
+                                      size_t capacity, wf_field_report_v1* report, char error[256]) {
+    if (error) *error = 0;
+    try {
+        wf::arithmetic::require(input && report && output && capacity >= input->nodes,
+                                "invalid FP32 field solve buffers");
+        wf::arithmetic::require(input->device == -1, "CPU field solve requires device -1");
+        *report = wf::solve_fp32(*input, output);
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown FP32 field solve failure");
+    }
+    return 1;
 }
 
 extern "C" int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy, double field_atol,

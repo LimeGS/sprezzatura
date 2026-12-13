@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import os
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -107,7 +108,6 @@ def initialize(exe, root, data):
     import numpy as np
     from winding_field import scroll
     from winding_field.artifacts import Tiles
-    from winding_field.field import open_field
     from winding_field.util import atomic_json
 
     prior = root / "prior"
@@ -178,13 +178,20 @@ def initialize(exe, root, data):
         and sync["component_details"][0]["anchor"] == "coarse",
         "incorrect tile join",
     )
+    return read_seed(output), boundary, inputs
+
+
+def read_seed(output: Path):
+    import numpy as np
+    from winding_field.field import open_field
+
     with open_field(output) as source:
         seed, mask = source.read([0] * 3, SHAPE)
     paired.require(
         seed.shape == mask.shape == SHAPE and mask.all() and np.isfinite(seed).all(),
         "tile support changed",
     )
-    return seed, boundary, inputs
+    return seed
 
 
 def residual(field, data, trend):
@@ -204,6 +211,33 @@ def independent(data, trend):
         shape[i] = n
         eigen += np.sin(np.arange(n) * np.pi / (2 * n)).reshape(shape) ** 2
     return trend + idctn(dctn(data - trend, norm="ortho") / (1 + eigen), norm="ortho")
+
+
+def generations(directory: Path, digest: str, steps: int) -> list[str]:
+    """Bind each durable generation to the correction problem and its cursor."""
+    found = {}
+    for path in directory.iterdir():
+        if path.name == "CURRENT":
+            continue
+        paired.require(path.name == paired.digest(path), "checkpoint digest changed")
+        with path.open("rb") as stream:
+            header = stream.readline(128).decode("ascii").split()
+        paired.require(
+            len(header) == 4 and header[:3] == ["WFSCHWARZ1", str(WIDTH), digest],
+            "wrong checkpoint problem or partition",
+        )
+        cursor = int(header[3])
+        paired.require(cursor not in found, "duplicate checkpoint cursor")
+        found[cursor] = path.name
+    paired.require(
+        set(found) == set(range(steps + 1)), "incomplete checkpoint sequence"
+    )
+    chain = [found[i] for i in range(steps + 1)]
+    paired.require(
+        (directory / "CURRENT").read_bytes() == chain[-1].encode(),
+        "wrong committed generation",
+    )
+    return chain
 
 
 def trial(exe, folder, data, trend, expected, scale, warm):
@@ -262,6 +296,7 @@ def trial(exe, folder, data, trend, expected, scale, warm):
         "local_sha256": inputs,
         "seed_sha256": seed_sha,
         "correction_sha256": digest,
+        "generations": generations(work / "state", digest, sweep),
         "output_sha256": output_sha,
         "initial_relative_residual": initial,
         "relative_residual": relative,
@@ -272,12 +307,9 @@ def trial(exe, folder, data, trend, expected, scale, warm):
     }
 
 
-def run(exe, output):
-    modules = tiles.identity(None)
+def fixture():
     import numpy as np
-    import scipy
 
-    output.mkdir()
     z, y, x = np.indices(SHAPE)
     trend = 2.125 - x / 16
     data = trend + ((3 * x + 5 * y + 7 * z) % 13 - 6) / 256
@@ -287,6 +319,78 @@ def run(exe, output):
         np.linalg.norm(residual(expected, data, trend)) / scale < 1e-13,
         "invalid reference",
     )
+    return data, trend, expected, scale
+
+
+def identity(sample: dict) -> dict:
+    return {
+        k: sample[k]
+        for k in (
+            "local_sha256",
+            "seed_sha256",
+            "correction_sha256",
+            "generations",
+            "output_sha256",
+            "sweeps",
+        )
+    }
+
+
+def audit(exe: Path, folder: Path, role: str) -> None:
+    """Measure one fresh process per arm, then replay continuously outside timing."""
+    import numpy as np
+
+    tiles.identity(None)
+    folder.mkdir()
+    data, trend, expected, scale = fixture()
+    warm = role == "candidate"
+    trial_result = trial(exe, folder, data, trend, expected, scale, warm)
+    units = 1 if sys.platform == "darwin" else 1024
+    rss = {
+        label: resource.getrusage(who).ru_maxrss * units
+        for label, who in (
+            ("adapter", resource.RUSAGE_SELF),
+            ("largest_child", resource.RUSAGE_CHILDREN),
+        )
+    }
+    work = folder / "global"
+    digest = trial_result["correction_sha256"]
+    seed = read_seed(folder / "merged") if warm else np.zeros_like(data)
+    paired.require(
+        paired.fingerprint(seed.tolist()) == trial_result["seed_sha256"]
+        and paired.digest(work / "problem.rows") == digest,
+        "restart input drift",
+    )
+    sweep = trial_result["sweeps"]
+    cmd = [exe, "--block-size", str(WIDTH)]
+    for mode, state in (("solve", "continuous"), ("resume-to", "state")):
+        raw = subprocess.check_output(
+            [*cmd, mode, "problem.rows", state, str(sweep)], cwd=work, timeout=60
+        )
+        receipt = json.loads(raw)
+        validate(receipt, digest, SHAPE, sweep)
+        paired.require(
+            generations(work / state, digest, sweep) == trial_result["generations"],
+            "checkpoint drift after restart",
+        )
+        field = seed + np.asarray(receipt["field"], dtype=float).reshape(SHAPE)
+        paired.require(
+            np.array_equal(field, np.load(folder / "field.npy", allow_pickle=False)),
+            "reloaded seed and correction did not recover the field",
+        )
+    paired.publish(
+        folder / "restart.json",
+        {"role": role, "identity": identity(trial_result), "peak_rss_bytes": rss},
+    )
+
+
+def run(exe, output):
+    modules = tiles.identity(None)
+    import numpy as np
+    import scipy
+
+    output.mkdir()
+    data, trend, expected, scale = fixture()
     physical = prepare(output / "objective", data, np.zeros_like(data), -1 / 16)
     spec = {
         "case": "tiles-schwarz-e2",
@@ -314,7 +418,9 @@ def run(exe, output):
         "oracle_sha256": paired.digest(Path(tiles.__file__)),
         "host": paired.host()
         | {
-            "timing": "prepared observations through independent check and publication, ns"
+            "timing": "prepared observations through independent check and publication, ns",
+            "restart": "separate fresh process per arm, single-sweep resumes vs continuous",
+            "memory": "peak RSS bytes per fresh adapter and largest child before continuous replay",
         },
         "bootstrap_replicates": paired.REPLICATES,
     }
@@ -340,6 +446,31 @@ def run(exe, output):
             raise
         paired.publish(folder / "sample.json", sample)
         records.append(sample)
+    audits = {}
+    for role in ("reference", "candidate"):
+        folder = output / f"restart-{role}"
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                str(Path(__file__).resolve()),
+                exe,
+                folder,
+                "--audit",
+                role,
+            ],
+            check=True,
+        )
+        restart = paired.load(folder / "restart.json")
+        paired.require(
+            restart["role"] == role
+            and all(
+                identity(r) == restart["identity"] for r in records if r["role"] == role
+            ),
+            "irreproducible tile experiment",
+        )
+        audits[role] = restart
     paired.require(
         paired.digest(exe) == spec["binary_sha256"]
         and paired.digest(output / "objective/problem.rows") == physical,
@@ -347,6 +478,7 @@ def run(exe, output):
     )
     paired.publish(output / "samples.json", records)
     report = paired.summarize(spec, records)
+    report["restart"] = audits
     report["numerical_status"] = "PASS"
     paired.publish(output / "report.json", report)
     with (output / "samples.csv").open("x", newline="") as handle:
@@ -385,5 +517,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--audit",
+        choices=("reference", "candidate"),
+        help="run a single independent memory and restart check",
+    )
     args = parser.parse_args()
-    run(args.binary.resolve(strict=True), args.output.resolve())
+    binary = args.binary.resolve(strict=True)
+    if args.audit:
+        audit(binary, args.output.resolve(), args.audit)
+    else:
+        run(binary, args.output.resolve())

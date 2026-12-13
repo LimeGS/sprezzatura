@@ -1,7 +1,5 @@
 """Automatic observation orientation, bounded fibre constraints and core solves."""
 
-import io
-import itertools
 import json
 import math
 import sys
@@ -27,282 +25,45 @@ from .config import (
 )
 from .util import atomic_json, digest, file_sha
 
-
-def calibration(maps, meta):
-    matrix = np.zeros((3, 3))
-    centre = np.zeros(3)
-    count = 0
-    density_sum = 0.0
-    for key in maps.keys():
-        data = maps.load(key)
-        valid = data["support"]
-        normal = data["normals"][valid].astype(float)
-        matrix += normal.T @ normal
-        lo, _ = maps.box(key)
-        coords = np.argwhere(valid) + lo
-        centre += (coords[:, ::-1] * meta["spacing_xyz"] + meta["origin_xyz"]).sum(0)
-        count += len(coords)
-        density_sum += float(data["density"][valid].sum(dtype=np.float64))
-    return finish_calibration(matrix, centre, count, density_sum)
-
-
-def finish_calibration(matrix, centre, count, density_sum):
-    if count == 0 or density_sum <= 0:
-        raise ValueError("no supported sheets in the requested CT domain")
-    eigenvalues, vectors = np.linalg.eigh(matrix)
-    axis = vectors[:, -1]
-    axis *= 1 if axis[np.argmax(abs(axis))] >= 0 else -1
-    concentration = float(eigenvalues[-1] / max(eigenvalues.sum(), 1e-12))
-    return dict(
-        mode="planar" if concentration > 0.65 else "radial-z",
-        axis_xyz=axis.tolist(),
-        centre_xyz=(centre / count).tolist(),
-        mean_density_per_um=density_sum / count,
-        orientation_concentration=concentration,
-        supported_voxels=count,
-        physical_accuracy="UNVALIDATED",
-        topology="local chart; global sheet continuity unverified",
-    )
-
-
-def coordinates(lo, hi, meta):
-    z, y, x = np.meshgrid(*(np.arange(a, b) for a, b in zip(lo, hi)), indexing="ij")
-    return np.stack((x, y, z), axis=-1) * meta["spacing_xyz"] + meta["origin_xyz"]
-
-
-# Normals closer than this (|cos|) to perpendicular to the orientation direction get no sign.
-ORIENTATION_MIN_DOT = 0.15
-# --field-orientation prior-gradient: a prior gradient weaker than this fraction of the local
-# sheet density (the bottom of a valley, a flat prior) gives no sign.
-PRIOR_GRADIENT_MIN_DENSITY = 0.3
-FIELD_ORIENTATIONS = ("radial", "prior-gradient", "tile-sync")
-# The prior-gradient sheet check (see sheet_inconsistent): probe radii in nodes of the maps'
-# lattice, directions per radius in the node's tangent plane, and the check's defaults. The
-# check is off unless a share below 1 is given: on the 175A corner tiles it moved the seam
-# gate from 20.06% to 19.67%, so it is kept as an experiment, not as part of the rule.
-SHEET_CHECK_RADII = (3, 6)
-SHEET_CHECK_DIRECTIONS = 8
-SHEET_CHECK_MAX_DISAGREEMENT = 1.0
-SHEET_CHECK_MIN_PROBES = 0
-
-
-def _sheet_margin(spacing_xyz):
-    """Probe radii in µm and the ZYX lattice margin that holds every rounded probe."""
-    spacing = np.asarray(spacing_xyz, float)
-    radii = np.asarray(SHEET_CHECK_RADII, float) * spacing.mean()
-    # rint(r * d / s) <= ceil(r_max / s) for |d| <= 1, so no probe leaves the margin.
-    return radii, np.ceil(radii.max() / spacing - 1e-9).astype(int)[::-1]
-
-
-def sheet_inconsistent(normals, density, along, candidates, gradient, defined, spacing_xyz, sheet):
-    """Prior-signed nodes whose sign the prior contradicts along their own sheet.
-
-    The prior's floor can cross a sheet where the scroll was crushed: the gradient sign then
-    flips along the sheet and signs part of it inward. For each ``candidates`` node the prior
-    gradient is read at SHEET_CHECK_DIRECTIONS directions in the node's tangent plane (normal
-    ``normals``) at each of SHEET_CHECK_RADII, rounded to lattice nodes. ``gradient`` and
-    ``defined`` cover the node lattice grown by _sheet_margin. A probe counts where the gradient
-    is defined, at least PRIOR_GRADIENT_MIN_DENSITY x the node's density and farther than
-    ORIENTATION_MIN_DOT from perpendicular to the normal. A node with at least
-    ``sheet["min_probes"]`` counted probes is flagged when more than
-    ``sheet["max_disagreement"]`` of them give the sign opposite to its own (``along``).
-
-    The probes depend only on the node's normal and density and on the global prior, so tiles
-    that share a node flag it alike, wherever their faces cut its neighbourhood.
-    """
-    shape = candidates.shape
-    radii, margin = _sheet_margin(spacing_xyz)
-    spacing = np.asarray(spacing_xyz, float)
-    angles = np.arange(SHEET_CHECK_DIRECTIONS) * (2 * np.pi / SHEET_CHECK_DIRECTIONS)
-    grown = defined.shape
-    gradient = gradient.reshape(-1, 3)
-    defined = defined.reshape(-1)
-    normals = normals.reshape(-1, 3)
-    nodes = np.flatnonzero(candidates)
-    flagged = np.zeros(candidates.size, bool)
-    batch = 1 << 20  # bounds the per-probe temporaries
-    for start in range(0, len(nodes), batch):
-        part = nodes[start : start + batch]
-        at_node = np.stack(np.unravel_index(part, shape), axis=1) + margin
-        normal = normals[part].astype(float)
-        unit = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
-        u = np.cross(unit, np.eye(3)[np.argmin(abs(unit), axis=1)])
-        u /= np.linalg.norm(u, axis=1, keepdims=True)
-        v = np.cross(unit, u)
-        positive = along.reshape(-1)[part] > 0
-        floor = PRIOR_GRADIENT_MIN_DENSITY * density.reshape(-1)[part]
-        counted = np.zeros(len(part), np.int64)
-        against = np.zeros(len(part), np.int64)
-        for radius in radii:
-            for angle in angles:
-                step = np.rint(radius * (np.cos(angle) * u + np.sin(angle) * v) / spacing)
-                probe = np.ravel_multi_index((at_node + step[:, ::-1].astype(int)).T, grown)
-                g = gradient[probe]
-                magnitude = np.linalg.norm(g, axis=1)
-                sign = np.sum(normal * g, axis=1) / np.maximum(magnitude, 1e-300)
-                usable = defined[probe] & (magnitude >= floor) & (abs(sign) > ORIENTATION_MIN_DOT)
-                counted += usable
-                against += usable & ((sign > 0) != positive)
-        flagged[part] = (counted >= sheet["min_probes"]) & (
-            against > sheet["max_disagreement"] * counted
-        )
-    return flagged.reshape(shape)
-
-
-def oriented(data, xyz, cal, prior=None, stats=None, sheet=None, lattice=None, orientation=None):
-    """Sheet-normal targets signed outward, with weights and the nodes that keep them.
-
-    By default (radial) a normal is signed against the direction from the calibration
-    centre (or the planar axis). In a flattened scroll that fails near the plane the
-    sheets were pressed into: normals there are nearly perpendicular to the radial
-    direction, so a wedge of nodes is dropped and a tilted sheet takes its tilt's sign.
-
-    With ``prior`` (a FieldPrior; --field-orientation prior-gradient) a normal is signed
-    against the prior's own gradient (FieldPrior.gradient: stored values, observed or
-    not) wherever it is defined, and dropped where that gradient is nearly perpendicular
-    to the normal or weaker than PRIOR_GRADIENT_MIN_DENSITY x the sheet density. With
-    ``sheet`` (max_disagreement, min_probes) a node so signed is also dropped where
-    sheet_inconsistent flags it; ``lattice`` (lo_zyx, meta) then places ``xyz`` on the map
-    lattice. The radial rule remains where the gradient is undefined. ``stats``, a dict,
-    accumulates the supported nodes and their split into prior_signed, prior_dropped,
-    prior_inconsistent, radial_signed and radial_dropped.
-    """
-    if orientation == "tile-sync" and prior is None:
-        valid = np.asarray(data["support"], dtype=bool) & (
-            np.linalg.norm(data["normals"], axis=-1) > 0.5
-        )
-        target = (data["normals"] * data["density"][..., None]).astype(np.float32)
-        target[~valid] = 0
-        weights = np.where(valid, 1.0, 1e-3).astype(np.float32)
-        return target, weights, valid
-    direction = np.asarray(cal["axis_xyz"]) if cal["mode"] == "planar" else xyz - cal["centre_xyz"]
-    if cal["mode"] != "planar":
-        direction[..., 2] = 0
-        direction /= np.maximum(np.linalg.norm(direction, axis=-1, keepdims=True), 1e-12)
-    dot = np.sum(data["normals"] * direction, axis=-1)
-    valid = data["support"] & (abs(dot) > ORIENTATION_MIN_DOT)
-    if prior is not None:
-        if sheet is None:
-            gradient, defined = prior.gradient(xyz)
-        else:
-            # One gradient over the lattice grown by the probe margin: the nodes' own values
-            # are its interior, the same as prior.gradient(xyz) node by node.
-            lo, meta = lattice
-            shape = data["support"].shape
-            margin = _sheet_margin(meta["spacing_xyz"])[1]
-            low = np.asarray(lo) - margin
-            grown = prior.gradient(coordinates(low, low + shape + 2 * margin, meta))
-            inner = tuple(slice(m, m + n) for m, n in zip(margin, shape))
-            gradient, defined = grown[0][inner], grown[1][inner]
-        magnitude = np.linalg.norm(gradient, axis=-1)
-        along = np.sum(data["normals"] * gradient, axis=-1) / np.maximum(magnitude, 1e-300)
-        kept = (
-            data["support"]
-            & (abs(along) > ORIENTATION_MIN_DOT)
-            & (magnitude >= PRIOR_GRADIENT_MIN_DENSITY * data["density"])
-        )
-        inconsistent = np.zeros_like(kept)
-        if sheet is not None:
-            inconsistent = sheet_inconsistent(
-                data["normals"],
-                data["density"],
-                along,
-                kept & defined,
-                *grown,
-                meta["spacing_xyz"],
-                sheet,
-            )
-        dot = np.where(defined, along, dot)
-        valid = np.where(defined, kept & ~inconsistent, valid)
-        if stats is not None:
-            support = data["support"]
-            for name, count in (
-                ("supported", support),
-                ("prior_signed", support & defined & valid),
-                ("prior_dropped", support & defined & ~kept),
-                ("prior_inconsistent", defined & inconsistent),
-                ("radial_signed", support & ~defined & valid),
-                ("radial_dropped", support & ~defined & ~valid),
-            ):
-                stats[name] = stats.get(name, 0) + int(np.count_nonzero(count))
-    target = (
-        data["normals"] * np.where(dot >= 0, 1.0, -1.0)[..., None] * data["density"][..., None]
-    ).astype(np.float32)
-    target[~valid] = 0
-    weights = np.where(valid, 1.0, 1e-3).astype(np.float32)
-    return target, weights, valid
-
-
-# A prior-gradient run whose radial fallback exceeds this share is reported as a warning.
-RADIAL_FALLBACK_WARNING = 0.05
-ORIENTATION_CLASSES = (
-    "prior_signed",
-    "prior_dropped",
-    "prior_inconsistent",
-    "radial_signed",
-    "radial_dropped",
+from .field_orientation import (
+    calibration as calibration,
+    finish_calibration as finish_calibration,
+    coordinates as coordinates,
+    _sheet_margin as _sheet_margin,
+    sheet_inconsistent as sheet_inconsistent,
+    oriented as oriented,
+    _orientation_receipt as _orientation_receipt,
+    initial_field as initial_field,
+    map_axes as map_axes,
+    ORIENTATION_MIN_DOT as ORIENTATION_MIN_DOT,
+    PRIOR_GRADIENT_MIN_DENSITY as PRIOR_GRADIENT_MIN_DENSITY,
+    FIELD_ORIENTATIONS as FIELD_ORIENTATIONS,
+    SHEET_CHECK_RADII as SHEET_CHECK_RADII,
+    SHEET_CHECK_DIRECTIONS as SHEET_CHECK_DIRECTIONS,
+    SHEET_CHECK_MAX_DISAGREEMENT as SHEET_CHECK_MAX_DISAGREEMENT,
+    SHEET_CHECK_MIN_PROBES as SHEET_CHECK_MIN_PROBES,
+    RADIAL_FALLBACK_WARNING as RADIAL_FALLBACK_WARNING,
+    ORIENTATION_CLASSES as ORIENTATION_CLASSES,
 )
-
-
-def _orientation_receipt(rule, *counters):
-    """The orientation rule with its node counts and shares, also logged on stderr.
-
-    The ORIENTATION_CLASSES partition the supported nodes (prior_inconsistent: dropped by
-    the sheet check); radial_fallback is the sum of the two radial ones.
-    """
-    total = dict.fromkeys(("supported", *ORIENTATION_CLASSES), 0)
-    for counter in counters:
-        for name, count in counter.items():
-            total[name] += int(count)
-    total["radial_fallback"] = total["radial_signed"] + total["radial_dropped"]
-    supported = total["supported"]
-    shares = {
-        name + "_share": total[name] / supported if supported else None
-        for name in (*ORIENTATION_CLASSES, "radial_fallback")
-    }
-    receipt = dict(
-        rule, counted="each solved observation box once, halos included", **total, **shares
-    )
-    if supported:
-        share = {name: f"{value:.1%}" for name, value in shares.items()}
-        warning = "WARNING: " if shares["radial_fallback_share"] > RADIAL_FALLBACK_WARNING else ""
-        print(
-            f"[field] {warning}orientation prior-gradient over {supported} supported nodes: "
-            f"prior gradient signed {share['prior_signed_share']}, dropped "
-            f"{share['prior_dropped_share']}, dropped by the sheet check "
-            f"{share['prior_inconsistent_share']}; radial fallback {share['radial_fallback_share']} "
-            f"(signed {share['radial_signed_share']}, dropped {share['radial_dropped_share']})",
-            file=sys.stderr,
-            flush=True,
-        )
-    return receipt
-
-
-def initial_field(xyz, meta, cal):
-    if cal["mode"] == "planar":
-        return (
-            np.sum((xyz - meta["origin_xyz"]) * cal["axis_xyz"], axis=-1)
-            * cal["mean_density_per_um"]
-        )
-    radius = np.linalg.norm((xyz - cal["centre_xyz"])[..., :2], axis=-1)
-    first = np.linalg.norm((np.array(meta["origin_xyz"]) - cal["centre_xyz"])[:2])
-    return (radius - first) * cal["mean_density_per_um"]
-
-
-def map_axes(meta, geometry, lo, hi):
-    return [
-        np.clip(
-            (
-                geometry["origin_xyz"][2 - i]
-                - meta["origin_xyz"][2 - i]
-                + np.arange(a, b) * geometry["spacing_xyz"][2 - i]
-            )
-            / meta["spacing_xyz"][2 - i],
-            0,
-            meta["shape_zyx"][i] - 1,
-        )
-        for i, (a, b) in enumerate(zip(lo, hi))
-    ]
+from .field_pairs import (
+    spline_samples as spline_samples,
+    spline_pairs as spline_pairs,
+    global_pair_constraints as global_pair_constraints,
+    _global_pair_catalog as _global_pair_catalog,
+    pair_index_bytes as pair_index_bytes,
+    _report_long_pairs as _report_long_pairs,
+    _long_pairs_pinned as _long_pairs_pinned,
+    _pair_points as _pair_points,
+)
+from .field_provider import (
+    _native_combined as _native_combined,
+    _CombinedStencilProvider as _CombinedStencilProvider,
+)
+from .field_plan import (
+    memory_plan as memory_plan,
+    block_options as block_options,
+    MEMORY_TIERS as MEMORY_TIERS,
+)
 
 
 def _owned_chunks(
@@ -403,71 +164,6 @@ def open_field(run, support_policy="observed"):
     return FieldSource(descriptor, meta["geometry"], cache_bytes=max(64 << 20, floor))
 
 
-def spline_samples(points, low, high, step):
-    """Clip each supported edge, then sample inside the block, including free nodes."""
-    start = points[:-1]
-    delta = np.diff(points, axis=0)
-    near = np.divide(low - start, delta, out=np.full_like(start, -np.inf), where=delta != 0)
-    far = np.divide(high - start, delta, out=np.full_like(start, np.inf), where=delta != 0)
-    enter = np.maximum(0, np.minimum(near, far).max(1))
-    leave = np.minimum(1, np.maximum(near, far).min(1))
-    valid = (leave > enter) & np.all((delta != 0) | ((start >= low) & (start <= high)), axis=1)
-    for i in np.flatnonzero(valid):
-        a = np.clip(start[i] + enter[i] * delta[i], low, high)
-        b = np.clip(start[i] + leave[i] * delta[i], low, high)
-        length = np.linalg.norm(b - a)
-        if length:
-            yield np.linspace(a, b, max(1, int(np.ceil(length / step))) + 1)
-
-
-def spline_pairs(points, low, high, step, *, max_pairs=None):
-    """Batch short edges; preserve scalar norm/linspace for sensitive lengths."""
-    start = points[:-1]
-    delta = np.diff(points, axis=0)
-    near = np.divide(low - start, delta, out=np.full_like(start, -np.inf), where=delta != 0)
-    far = np.divide(high - start, delta, out=np.full_like(start, np.inf), where=delta != 0)
-    enter = np.maximum(0, np.minimum(near, far).max(1))
-    leave = np.minimum(1, np.maximum(near, far).min(1))
-    valid = (leave > enter) & np.all((delta != 0) | ((start >= low) & (start <= high)), axis=1)
-    indices = np.flatnonzero(valid)
-    a = np.clip(start[indices] + enter[indices, None] * delta[indices], low, high)
-    b = np.clip(start[indices] + leave[indices, None] * delta[indices], low, high)
-    difference = abs(b - a)
-    # A generous margin keeps near-step and underflow rounding on the old path.
-    short = (difference.sum(1) <= step / 2) & (
-        difference.max(1, initial=0) > np.sqrt(np.finfo(difference.dtype).tiny)
-    )
-    counts = short.astype(np.int64)
-    long = {}
-    total = int(short.sum())
-    if max_pairs is not None and total > max_pairs:
-        from field_runtime import ResourceUnavailable
-
-        raise ResourceUnavailable("CPU pair preparation exceeds its slot")
-    for i in np.flatnonzero(~short):
-        length = np.linalg.norm(b[i] - a[i])
-        if length:
-            count = max(1, int(np.ceil(length / step)))
-            total += count
-            if max_pairs is not None and total > max_pairs:
-                from field_runtime import ResourceUnavailable
-
-                raise ResourceUnavailable("CPU pair preparation exceeds its slot")
-            counts[i] = count
-            long[i] = count
-    pairs = np.linspace(a[short], b[short], 2, axis=1)
-    offsets = np.r_[0, np.cumsum(counts)]
-    left = np.empty((offsets[-1], 3), dtype=pairs.dtype)
-    right = np.empty_like(left)
-    left[offsets[:-1][short]] = pairs[:, 0]
-    right[offsets[:-1][short]] = pairs[:, 1]
-    for i, count in long.items():
-        samples = np.linspace(a[i], b[i], count + 1)
-        left[offsets[i] : offsets[i + 1]] = samples[:-1]
-        right[offsets[i] : offsets[i + 1]] = samples[1:]
-    return left, right
-
-
 def _constraint_rows(
     db, meta, fibres, geometry, maps, lo, hi, weight, *, max_pairs=None, stop=None, native=False
 ):
@@ -491,269 +187,6 @@ def _constraint_rows(
     return pair_constraints(
         *pairs, block_origin, geometry["spacing_xyz"], tuple(hi - lo), weight=weight
     )
-
-
-def _native_combined(primary, extra, lo, hi, read_nodes):
-    """Keep each provider's group labels separate and retain cut terms from both."""
-    from constraint_templates import StencilConstraints
-    from sprezzatura.restrict import combine, restrict
-
-    first = (
-        restrict(primary, lo, hi, read_nodes)
-        if isinstance(primary, StencilConstraints)
-        else primary.native(lo, hi, read_nodes)
-    )
-    return combine(first, restrict(extra, lo, hi, read_nodes))
-
-
-def global_pair_constraints(db, meta, fibres, geometry, maps, shape, weight, cache_bytes=0):
-    """One box-independent pair set over the whole grid, for multi-block solves.
-
-    The ordinary provider samples and clips fibre pairs to each block crop, so the
-    union of block problems is not the global problem and cut pairs never reach the
-    coarse level: a two-level sweep then stalls. These rows are restricted per crop by
-    the core, which moves exterior terms into targets and reports them to the coarse
-    space. On a single block they equal the ordinary rows.
-    """
-    from constraint_templates import StencilConstraints
-
-    lo, hi = np.zeros(3, np.int64), np.asarray(shape, np.int64)
-    pairs = _pair_points(db, meta, fibres, geometry, maps, lo, hi)
-    if pairs is None:
-        return None
-    return StencilConstraints.pairs(
-        *pairs,
-        geometry["origin_xyz"],
-        geometry["spacing_xyz"],
-        tuple(int(n) for n in shape),
-        weight=weight,
-        cache_bytes=cache_bytes,
-        spatial_index_bytes=pair_index_bytes(len(pairs[0])),
-    )
-
-
-def _global_pair_catalog(meta, fibres):
-    """Global pairs come from the on-disk catalog where curves are read in id order."""
-    return meta["prediction"] == "qual-v2" or bool(fibres.get("spatial_index"))
-
-
-def pair_index_bytes(count, available=None):
-    """Spatial index budget for ``count`` global pairs, or 0 when it would not fit.
-
-    Without the index every block restriction scans all pair rows of the grid, twice per
-    sweep, which dominated two-level sweeps. The core admits the index when the budget
-    covers its construction workspace (64 bytes per stencil slot, 16 slots per pair) and
-    retains 16 bytes per nonzero slot; it does not change the rows or the field.
-    """
-    from field_memory import available_memory
-
-    need = 4096 + int(count) * 16 * 64
-    if available is None:
-        available = available_memory()[0]
-    if available is not None and need > available // 4:
-        print(
-            f"[field] WARNING: the pair index needs {need >> 20} MiB; blocks scan all pairs",
-            file=sys.stderr,
-            flush=True,
-        )
-        return 0
-    return need
-
-
-def _report_long_pairs(summary, *, coarse, block_checkpoints, available=None):
-    """Log what the long same-fibre pairs are and refuse a run that has none.
-
-    A run whose chains are all shorter than the smallest lag would be the short-pair run
-    under an identity that claims long pairs, and an experiment on it would show nothing.
-    """
-    from field_memory import available_memory
-
-    from .long_pairs import COARSE_BYTES_PER_PAIR
-
-    def say(text):
-        print(f"[field] {text}", file=sys.stderr, flush=True)
-
-    lengths = summary["chain_length_um"]
-    if not summary["count"]:
-        raise ValueError(
-            "fibre_long_lags_um produced no pairs: longest chain is "
-            f"{lengths['max']:.6g} um ({summary['chains']} chains, "
-            f"{sum(summary['dropped_outside'])} pairs outside the grid, "
-            f"{sum(summary['dropped_short_chord'])} with a chord below the grid spacing)"
-        )
-    say(
-        f"long fibre pairs: {summary['count']} from {summary['chains']} chains "
-        f"(length max {lengths['max']:.6g} um, median {lengths['median']:.6g} um)"
-    )
-    for i, lag in enumerate(summary["lags_um"]):
-        say(
-            f"long fibre pairs, lag {lag:g} um: {summary['count_by_lag'][i]} pairs, "
-            f"{summary['chains_reaching_lag'][i]} chains reach it, "
-            f"{summary['dropped_outside'][i]} outside the grid, "
-            f"{summary['dropped_short_chord'][i]} short chords"
-        )
-        if not summary["count_by_lag"][i]:
-            say(f"WARNING: lag {lag:g} um produced no long fibre pairs")
-    if coarse:
-        need = summary["count"] * COARSE_BYTES_PER_PAIR
-        if available is None:
-            available = available_memory()[0]
-        say(f"long fibre pairs may add about {need >> 20} MiB to the coarse operator")
-        if available is not None and need > available // 4:
-            say(
-                "WARNING: the coarse operator with long fibre pairs may not fit in memory; "
-                "use fewer lags"
-            )
-    if block_checkpoints:
-        say(
-            "WARNING: long fibre pairs with block checkpoints read far chunks from disk at "
-            "every block; slow, not wrong"
-        )
-
-
-def _long_pairs_pinned(run, identity):
-    """Whether a field checkpoint pins the long pairs; refuse one made with other pairs.
-
-    Called before the catalog is built or opened, so a refused resume writes nothing into
-    the run and never meets the catalog's own "remove" advice, which would have a valid
-    run's catalog deleted.
-    """
-    path = run / "field/CHECKPOINT.json"
-    if not path.exists():
-        return False
-    saved = json.loads(path.read_bytes())["identity"].get("source_identity", {})
-    grid = ("origin_xyz", "spacing_xyz", "shape_zyx")
-    asked = json.loads(json.dumps(identity, allow_nan=False))
-    found = dict(saved.get("fibre_long_pairs") or {})
-    found.pop("catalog_sha256", None)
-    if (
-        found != asked["fibre_long_pairs"]
-        or saved.get("fibres") != asked["fibres"]
-        or any(saved.get("geometry", {}).get(k) != asked["geometry"][k] for k in grid)
-    ):
-        raise ValueError(
-            "checkpoint identity differs: this run's field was solved with "
-            + (f"long fibre pairs {found}" if found else "no long fibre pairs")
-            + f", not {asked['fibre_long_pairs']}, or with other fibres or another grid; "
-            "use the run's own settings or a new run directory"
-        )
-    return True
-
-
-def _pair_points(db, meta, fibres, geometry, maps, lo, hi, *, max_pairs=None, stop=None):
-    """Fibre pair endpoints (XYZ) sampled inside the box ``lo..hi``, or None."""
-    block_origin = np.asarray(geometry["origin_xyz"]) + lo[::-1] * geometry["spacing_xyz"]
-    block_shape = hi - lo
-    block_upper = block_origin + (block_shape[::-1] - 1) * geometry["spacing_xyz"]
-    a = []
-    b = []
-    count = 0
-    if meta["prediction"] == "qual-v2" or fibres.get("spatial_index"):
-        rows = db.execute(
-            "SELECT c.points FROM curve_bounds b JOIN curves c ON c.id=b.id "
-            "WHERE b.max_x>=? AND b.min_x<=? AND b.max_y>=? AND b.min_y<=? "
-            "AND b.max_z>=? AND b.min_z<=? ORDER BY c.id",
-            tuple(v for pair in zip(block_origin, block_upper) for v in pair),
-        )
-    else:
-        axes = map_axes(meta, geometry, lo, hi)
-        keys = itertools.product(
-            *(range(int(axis[0]) // maps.chunk, int(axis[-1]) // maps.chunk + 1) for axis in axes)
-        )
-        rows = (
-            row
-            for key in keys
-            for row in db.execute(
-                "SELECT points FROM curves WHERE tile=?", ("_".join(map(str, key)),)
-            )
-        )
-    for (raw,) in rows:
-        if stop and stop():
-            raise InterruptedError("CPU preparation stopped")
-        if max_pairs is not None and len(raw) > (max_pairs + 1) * 24 + 4096:
-            from field_runtime import ResourceUnavailable
-
-            raise ResourceUnavailable("CPU curve exceeds its preparation slot")
-        points = np.load(io.BytesIO(raw), allow_pickle=False)
-        if max_pairs is not None and (
-            not isinstance(points, np.ndarray)
-            or points.ndim != 2
-            or points.shape[1] != 3
-            or points.dtype not in (np.float32, np.float64)
-            or not np.isfinite(points).all()
-        ):
-            raise ValueError("CPU curve must contain finite float32/float64 XYZ points")
-        if meta["prediction"] == "qual-v2" or fibres.get("spatial_index"):
-            left, right = spline_pairs(
-                points,
-                block_origin,
-                block_upper,
-                min(geometry["spacing_xyz"]),
-                max_pairs=None if max_pairs is None else max_pairs - count,
-            )
-        else:
-            points = points[::3]
-            if len(points) < 2:
-                continue
-            inside = ((points >= block_origin) & (points <= block_upper)).all(1)
-            valid = inside[:-1] & inside[1:]
-            left, right = points[:-1][valid], points[1:][valid]
-        count += len(left)
-        if max_pairs is not None and count > max_pairs:
-            from field_runtime import ResourceUnavailable
-
-            raise ResourceUnavailable("CPU constraint rows exceed their preparation slot")
-        if len(left):
-            a.append(left)
-            b.append(right)
-    if not a:
-        return None
-    return np.concatenate(a), np.concatenate(b)
-
-
-def memory_plan(config, shape, chunk, halo, *, convergence=False, bounded=False, available=None):
-    """Host-memory tier for this solve (``field_memory``: auto, disk, field or all).
-
-    Configured cache budgets count as workspace and explicit cache sizes win. Sweep
-    checkpoints need the whole field cached, and are not used with field advice or
-    automatic convergence (preserve recovery at each block boundary) nor with a
-    bounded field (its disk cap admits one block at a time); the caches still apply.
-    """
-    from field_memory import plan_memory
-
-    tier = config.get("field_memory", "auto")
-    if tier not in MEMORY_TIERS:
-        raise ValueError("field_memory must be auto, disk, field or all")
-    workspace = sum(
-        config.get(name, 0) or 0
-        for name in ("prepared_cache_bytes", "constraint_cache_bytes", "field_cpu_buffer_bytes")
-    )
-    plan = plan_memory(
-        shape,
-        chunk,
-        halo,
-        tier=tier,
-        workspace_bytes=workspace,
-        **({} if available is None else {"available": available}),
-    )
-    explicit = config.get("field_cache_bytes")
-    reason = (
-        "automatic convergence preserves per-block recovery"
-        if convergence
-        else "field advice reads the checkpoint at every block boundary"
-        if config.get("field_advice")
-        else "the bounded disk cap admits one block at a time"
-        if bounded
-        else "field_cache_bytes is smaller than the field"
-        if explicit is not None and explicit < plan["field_bytes"]
-        else None
-    )
-    if plan["checkpoint"] == "sweep" and reason:
-        plan.update(checkpoint="block", note="block checkpoints: " + reason)
-    return plan
-
-
-MEMORY_TIERS = ("auto", "disk", "field", "all")
 
 
 def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
@@ -780,10 +213,13 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
     if preconditioner not in ("jacobi", "amg"):
         raise ValueError("block workflows require preconditioner='jacobi' or 'amg'")
     kernel = config.get("field_kernel", "eager")
+    if "field_dtype" in config and kernel != "native":
+        raise ValueError("--field-dtype requires --field-kernel native")
     validate_field_kernel(
         kernel,
         preconditioner,
         budget,
+        config.get("field_dtype", "float64"),
         devices=config.get("field_local_devices") or [config.get("device", "cpu")],
     )
     native_solver = native_field_identity(config)
@@ -962,71 +398,13 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
     sweeps = effective_budget(root, config.get("sweeps", 4))
     if sweep_target is not None and (type(sweep_target) is not int or sweep_target < sweeps):
         raise ValueError("invalid field sweep target")
-    options = dict(
-        origin_xyz=geometry["origin_xyz"],
-        spacing_xyz=geometry["spacing_xyz"],
-        order=list(itertools.product(*(range((n - 1) // chunk + 1) for n in shape))),
-        # The core records the overlap in the checkpoint's problem identity.
-        halo=config.get("field_halo", 2),
-        sweeps=sweeps,
-        rtol=config.get("rtol", 1e-6),
-        maxiter=config.get("maxiter", 2000),
-        dtype="float64",
-        device=config.get("device", "cpu"),
-        nonconvergence_policy=config.get("nonconvergence_policy", "fail"),
-        cache_bytes=field_cache_bytes,
-        reserve_bytes=config.get("reserve_bytes", 0),
-        prepared_cache_bytes=config.get("prepared_cache_bytes", 0),
+
+    options, observation_budget = block_options(
+        config, geometry, shape, chunk, sweeps, convergence=convergence, bounded=bounded
     )
-    if preconditioner != "jacobi":
-        # Only a non-default policy is passed: Jacobi run identities stay unchanged.
-        options["preconditioner"] = preconditioner
-    if kernel != "eager":
-        # The core adds the kernel to the problem identity only when it is not eager.
-        options["kernel"] = kernel
-    coarse_factor = config.get("field_coarse_factor", 0)
-    if type(coarse_factor) is not int or coarse_factor < 0 or coarse_factor == 1:
-        raise ValueError("field_coarse_factor must be 0 (off) or at least 2")
-    if coarse_factor:
-        # Only when enabled: the core adds the coarse space to the problem identity.
-        options["coarse_factor"] = coarse_factor
-    if config.get("field_colours", 0):
-        # Only when enabled: the core adds the colouring to the problem identity.
-        options["colours"] = config["field_colours"]
-        # Execution choices, not checkpoint identity: the field is the same for any count.
-        options["local_workers"] = config.get("field_local_workers", 1)
-        if config.get("field_local_devices"):
-            options["local_devices"] = config["field_local_devices"]
-    if status_policy != "all":
-        # Execution choice, not checkpoint identity: STATUS fsyncs only at checkpoints.
-        options["status_policy"] = status_policy
-    memory = memory_plan(
-        config,
-        shape,
-        chunk,
-        options["halo"],
-        convergence=convergence is not None,
-        bounded=bool(bounded),
-    )
-    if "field_cache_bytes" not in config:
-        field_cache_bytes = max(field_cache_bytes, memory["field_cache_bytes"])
-        options["cache_bytes"] = field_cache_bytes
-    if "observation_cache_bytes" not in config:
-        observation_budget = memory["observation_cache_bytes"]
-    memory.update(field_cache_bytes=field_cache_bytes, observation_cache_bytes=observation_budget)
-    if options.get("colours") and memory["checkpoint"] != "sweep":
-        raise ValueError(
-            "field_colours needs the whole field in RAM (sweep checkpoints); this run would use "
-            + (memory.get("note") or "block checkpoints")
-        )
-    if memory["checkpoint"] != "block":
-        # Execution choice, not checkpoint identity: may differ on another host or resume.
-        options["checkpoint"] = memory["checkpoint"]
-    options["memory_report"] = memory
-    if memory["warning"]:
-        print(f"[field] WARNING: {memory['warning']}", file=sys.stderr, flush=True)
-    if bounded:
-        options["max_bytes"] = config.get("bounded_bytes", 12 << 30) // 8
+    memory = options["memory_report"]
+    field_cache_bytes = options["cache_bytes"]
+    coarse_factor = options.get("coarse_factor", 0)
     prior = None
     orientation_prior = None
     scope = config.get("field_scope", "all")
@@ -1286,83 +664,6 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
             else:
                 observation_stats["denied_entries"] += 1
         return values
-
-    class _CombinedStencilProvider:
-        anchors_constant = False
-
-        def __init__(self, primary, extra):
-            self.primary = primary
-            self.extra = extra
-            self.digest = digest([getattr(primary, "digest", "callable"), extra.digest])
-            self._last_primary_rows = {}
-
-        def prepared_key(self, lo, hi):
-            token = None
-            key_fn = getattr(self.primary, "prepared_key", None)
-            if callable(key_fn):
-                token = key_fn(lo, hi)
-            elif hasattr(self.primary, "digest"):
-                token = getattr(self.primary, "digest")
-            if token is None:
-                return None
-            return digest([token, self.extra.digest])
-
-        def native(self, lo, hi, read_nodes):
-            return _native_combined(self.primary, self.extra, lo, hi, read_nodes)
-
-        def _primary_rows(self, lo, hi, read_nodes):
-            from constraint_templates import StencilConstraints
-
-            if isinstance(self.primary, StencilConstraints):
-                return self.primary.restrict(lo, hi, read_nodes)
-            return self.primary(lo, hi, read_nodes)
-
-        def __call__(self, lo, hi, read_nodes):
-            r1 = self._primary_rows(lo, hi, read_nodes)
-            self._last_primary_rows[tuple(map(int, (*lo, *hi)))] = (
-                0 if r1 is None else int(r1.matrix.shape[0])
-            )
-            r2 = self.extra.restrict(lo, hi, read_nodes)
-            return combine_constraints([r1, r2])
-
-        def exterior(self, lo, hi):
-            from constraint_templates import StencilConstraints
-
-            t1 = None
-            n1 = None
-            if isinstance(self.primary, StencilConstraints) or callable(
-                getattr(self.primary, "prepare", None)
-            ):
-                tmp1 = self.primary.prepare(lo, hi)
-                n1 = 0 if tmp1 is None else int(tmp1.matrix.shape[0])
-                t1 = None if tmp1 is None else tmp1.exterior()
-            elif callable(getattr(self.primary, "exterior", None)):
-                t1 = self.primary.exterior(lo, hi)
-                n1 = self._last_primary_rows.get(tuple(map(int, (*lo, *hi))), 0)
-            if n1 is None:
-                n1 = self._last_primary_rows.get(tuple(map(int, (*lo, *hi))), 0)
-            tmp2 = self.extra.prepare(lo, hi)
-            t2 = None if tmp2 is None else tmp2.exterior()
-            if t1 is None and t2 is None:
-                return None
-            if t1 is None:
-                r2, nod2, cof2 = t2
-                return np.asarray(r2, dtype=np.int64) + n1, nod2, cof2
-            if t2 is None:
-                return t1
-            r1, nod1, cof1 = t1
-            r2, nod2, cof2 = t2
-            return (
-                np.concatenate(
-                    [np.asarray(r1, dtype=np.int64), np.asarray(r2, dtype=np.int64) + n1]
-                ),
-                np.concatenate(
-                    [np.asarray(nod1, dtype=np.int64), np.asarray(nod2, dtype=np.int64)]
-                ),
-                np.concatenate(
-                    [np.asarray(cof1, dtype=np.float64), np.asarray(cof2, dtype=np.float64)]
-                ),
-            )
 
     def _fibre_block_rows(lo, hi, read_nodes):
         nonlocal row_count, static_bytes
@@ -1805,7 +1106,7 @@ def solve(run, config, stop=None, *, sweep_target=None, convergence=None):
                 name="canonical-block-solver",
                 device=str(torch.empty(0, device=device).device),
                 configured_device=str(device),
-                dtype="float64",
+                dtype=config.get("field_dtype", "float64"),
                 field_chunk=chunk,
                 halo=options["halo"],
             )

@@ -1,4 +1,51 @@
 {
+  "pre_gpu_review": {
+    "base": "b10bc2464ebd735863370d861927b5e0a409e07a",
+    "component_trees": {
+      "core": "2571c5ed6e3ecd7e75db5223a5b4211f187cf3f2",
+      "cli": "073b10300e829a5f175deab2b79653c88e215eca",
+      "studio": "ea0e768b0573c423581b2bd44f2a5a780b3037e5"
+    },
+    "contract": {
+      "scope": "host",
+      "roots": 39,
+      "operations": 59,
+      "digest": "45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8",
+      "image": "NOT_RUN"
+    },
+    "development_checks": {
+      "core": 1690,
+      "release_ctest": 9,
+      "asan_ubsan_ctest": 9,
+      "installed_suites": 16,
+      "installed_cases": 108,
+      "ct_checks": 5,
+      "restart_checks": 5,
+      "web_backend_including_retries": 989,
+      "installed_host_contract": 88,
+      "cuda_compile_sm": [
+        75,
+        80,
+        86,
+        89,
+        90
+      ]
+    },
+    "blocked": {
+      "memory_controller": [
+        "matrix.lscm.patches",
+        "matrix.lscm.sheet",
+        "native_sheet.mean_value_map",
+        "scientific-sdk --sheets"
+      ],
+      "shared_cli_failures": 23,
+      "base_lean_run": 49172886939,
+      "docker": "unavailable"
+    },
+    "next": "Run the installed CPU and sheet gates with readable memory limits. Run CUDA, multi-GPU and physical CT campaigns with matching installed builds.",
+    "qualified": false,
+    "rollback": "Restore the previous matching wheels, libraries and stopped workspace copy together. Keep reference execution defaults."
+  },
   "release_review": {
     "branch": "integration/release-readiness",
     "base": "3060a369f78810f43925cf62b42131348fb47fa1",
@@ -33,8 +80,8 @@
     "core_tree": "7f722752721f0b45507db0c0ad4171a17c47d3bf"
   },
   "native_field": {
-    "base": "de714f17c7a66bde09f2778aadaa114c7a5e4f16",
-    "scope": "C++20 host sweep plan, stencil and exterior restriction, Galerkin corrections, guarded commits, durable checkpoint transactions and decoded residual checks. FP64 CPU PCG, Schwarz, Huber and hinge solves, AMG, spectral and optional field accuracy bounds. CUDA Jacobi local PCG requires the same host engine. Python supplies data, callbacks, worker dispatch and v1 serialization. Standalone prepared CPU sessions require no interpreter.",
+    "base": "b10bc2464ebd735863370d861927b5e0a409e07a",
+    "scope": "C++20 host sweep plan, stencil and exterior restriction, Galerkin corrections, guarded commits, durable checkpoint transactions and decoded residual checks. FP64 CPU PCG, Schwarz, Huber and hinge solves, AMG, spectral and optional field accuracy bounds. CPU and CUDA support FP32 Jacobi with FP64 stopping checks. CUDA Jacobi local PCG requires the same host engine. Python supplies data, callbacks, worker dispatch and v1 serialization. Standalone prepared CPU sessions require no interpreter.",
     "abi": "wf_field_solve_v1",
     "checks": [
       "field-native",
@@ -53,17 +100,21 @@
       "field-blocks",
       "field-pipeline",
       "cuda-field",
-      "cuda-field-multi"
+      "cuda-field-multi",
+      "scientific-sdk",
+      "cudss-reference",
+      "cuda-cudss-direct"
     ],
     "qualified": false,
-    "next": "Collect installed comparisons on this tree, physical CUDA and multi-GPU results, interruption evidence and real CT receipts. Keep the reference defaults until qualification.",
+    "next": "Run the installed CPU and sheet gates with readable memory limits. Run CUDA, multi-GPU and physical CT campaigns with matching installed builds.",
     "rollback": "Restore the corresponding SDK, Core, CLI, native libraries and a stopped workspace together.",
     "host_apis": [
       "wf_field_solve_preconditioned_v1",
       "wf_field_solve_certified_v1",
       "wf_schwarz_solve_v1",
       "wf_relations_solve_v1"
-    ]
+    ],
+    "fp32_abi": "wf_field_solve_fp32_v1"
   },
   "surface_work": {
     "base": "38273ea7f7946fa5705c14d41dff0fbc2c752813",
@@ -202,9 +253,9 @@
   "phase": "P01",
   "next": "P01",
   "qualified": false,
-  "branch": "integration/verified-mesh",
+  "branch": "integration/native-pre-gpu",
   "last_verified_code_commit": "645f20a26bb970777a59d0979bbaf54a1c6a6e9d",
-  "scope": "The source cut and PR 11 import are verified. P01 remains open for full baseline qualification. Historical counts and receipts retain their original scope.",
+  "scope": "Pre-GPU integration on PR 16. The historical receipt counts retain their original scope. P01 remains incomplete.",
   "github_snapshot_commit": "83ebab5daced5f7d63dacfbe1218f7d8d579906c",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "snapshot_commit": "6413a51647ddc15fd644cb1b91fb347265f32d90",

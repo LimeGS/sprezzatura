@@ -228,11 +228,19 @@ cmp "$ramp" "$tmp/copied"
 printf '%16381s%0129d' '' 1 > "$tmp/oversized"
 reject --spill-rows inspect "$tmp/oversized"
 grep -q 'oversized token' "$tmp/error"
-for counts in '524289 0 0' '1 0 2097153' '65537 0 1 1 1 65537'; do
+for counts in '16777217 0 0' '256 0 67108865' '65537 0 1 1 1 65537'; do
     echo "WFROWS1 1 1 $counts" > "$tmp/over-limit"
     reject --spill-rows inspect "$tmp/over-limit"
     grep -q 'invalid count or index' "$tmp/error"
 done
+# Exact node, row and width ceilings admit the header and options. The
+# absent first anchor must stop parsing before constructing the row index.
+echo 'WFROWS1 256 256 256 1 67108864' > "$tmp/limit"
+reject --spill-rows --block-size 16777216 inspect "$tmp/limit"
+grep -q 'unexpected end of problem' "$tmp/error"
+reject --spill-rows --block-size 16777217 inspect "$tmp/limit"
+grep -q 'invalid budget or block size' "$tmp/error"
+# Drive the on-disk batch schedule past all eight cache pages.
 # The exact minimizer is x[0] = 3 and x[i] = 3 + i % 17. Every block
 # reads the hard anchor, including the one-node tail beyond the old limit.
 awk 'BEGIN {
@@ -241,6 +249,13 @@ awk 'BEGIN {
     for (i=1; i<=65536; i++) print 1, i%17, 2, 0, -1, i, 1
 }' > "$tmp/large"
 reject inspect "$tmp/large"
+"$exe" --spill-rows --block-size 1 schedule "$tmp/large" > "$tmp/all-batches"
+awk -F'[][]' '{
+    n = split($2, ends, ",")
+    if (n != 65537) exit 1
+    for (i=1; i<=n; i++) if (ends[i] != i) exit 1
+    seen=1
+} END {if (!seen) exit 1}' "$tmp/all-batches"
 stream=(--spill-rows --block-size 2048)
 "$exe" "${stream[@]}" solve "$tmp/large" "$tmp/stream" 0 > /dev/null
 "$exe" "${stream[@]}" resume "$tmp/large" "$tmp/stream" 1 > "$tmp/large-result"
@@ -418,8 +433,8 @@ grep -q 'field scratch unavailable' "$tmp/no-scratch"
 cmp "$tmp/stream/CURRENT" "$tmp/whole/CURRENT"
 "$exe" "${stream[@]}" verify "$tmp/large" "$tmp/stream" | cmp "$tmp/large-result" -
 # The canonical expansion of short decimals can exceed 192 MiB. Use
-# sparse files to check that the parser is reached at exactly 272 MiB.
-dd if=/dev/zero of="$tmp/oversized-file" bs=1 count=1 seek=$((272*1024*1024-1)) 2>/dev/null
+# sparse files to check that the parser is reached at exactly 8704 MiB.
+dd if=/dev/zero of="$tmp/oversized-file" bs=1 count=1 seek=$((8704*1024*1024-1)) 2>/dev/null
 reject --spill-rows inspect "$tmp/oversized-file"
 grep -q 'oversized token' "$tmp/error"
 printf x >> "$tmp/oversized-file"

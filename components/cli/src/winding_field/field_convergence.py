@@ -38,7 +38,7 @@ DEFAULTS = dict(
     prepared_cache_bytes=0,
     constraint_cache_bytes=0,
 )
-CONFIG_KEYS = set(DEFAULTS) | {"field_spacing_um", "field_advice", "field_kernel"}
+CONFIG_KEYS = set(DEFAULTS) | {"field_spacing_um", "field_advice", "field_kernel", "field_dtype"}
 
 
 def policy(max_sweeps, global_rtol=1e-6):
@@ -453,7 +453,7 @@ def _checkpoint(root, request):
         sweeps=budget,
         rtol=config["rtol"],
         maxiter=config["maxiter"],
-        dtype="float64",
+        dtype=config.get("field_dtype", "float64"),
         device=config["device"],
     )
     kernel = config.get("field_kernel", "eager")
@@ -617,6 +617,55 @@ def _generation(root):
     return request, result
 
 
+def _residual_passed(metrics: dict, rtol: float) -> bool:
+    """Repeat the stored-field decision. Dividing first can round past rtol."""
+    keys = ("residual_l2", "rhs_l2", "fixed_storage_max_error", "relative_residual", "rtol")
+    for key in keys:
+        value = metrics.get(key)
+        if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+            return False
+    residual, rhs = metrics["residual_l2"], metrics["rhs_l2"]
+    return (
+        metrics["rtol"] == rtol
+        and metrics["fixed_storage_max_error"] == 0
+        and residual <= rtol * rhs
+        and metrics["relative_residual"] == (residual / rhs if rhs else 0.0)
+    )
+
+
+def verify_convergence(directory: str | Path) -> dict:
+    """Recheck a published global solution without resuming or writing its generation.
+
+    The solver computed the global residual on the decoded snapshot at the committed
+    boundary. Revalidate the exact ingredients and the bound proof of convergence.
+    Checking a receipt is not a new numerical solve or a physical assessment.
+    """
+    root = _root(directory)
+    with _lock(root / ".run.lock"), _lock(root / "field/.writer.lock"):
+        if not (root / "FIELD.json").is_file():
+            raise ValueError("a published globally converged field is required")
+        request, result = _generation(root)
+        field = _read(root / "FIELD.json")
+        verification = field["verification"]
+        checkpoint = _read(root / "field/CHECKPOINT.json")
+        pairs = _read(root / "pairs/PAIRS.json")
+        if (
+            result is None
+            or result.get("result") != field
+            or field.get("status") != "FIELD_READY"
+            or field.get("global_converged") is not True
+            or verification.get("status") != "VERIFIED"
+            or verification.get("global_converged") is not True
+            or verification.get("physical_acceptance") is not False
+            or verification.get("operator_sha256")
+            != digest(checkpoint["identity"]["source_identity"])
+            or verification.get("pairs_sha256") != pairs["sha256"]
+            or not _residual_passed(verification, request["policy"]["global_rtol"])
+        ):
+            raise ValueError("global verification receipt differs")
+        return field
+
+
 def _copy(root, source, files, reserve):
     with _directory(root) as staging:
         for name, entry in files.items():
@@ -741,6 +790,8 @@ def _admit(source, max_sweeps, global_rtol, config):
         if effective.get("field_kernel") != "native":
             effective.pop("field_kernel", None)
         effective.update(config)
+        if effective.get("field_kernel") != "native" and "field_dtype" not in config:
+            effective.pop("field_dtype", None)
         effective["sweeps"] = settings["max_sweeps"]
         inputs = _inputs(source)
         copies = dict(inputs)
@@ -896,7 +947,7 @@ def converge(
 
 def main(argv=None):
     from .cli_settings import parse_options
-    from .cli import resolve_device
+    from .run_config import resolve_device
 
     parser = argparse.ArgumentParser(
         prog="winding-field field-converge",
@@ -927,7 +978,12 @@ def main(argv=None):
     group.add_argument(
         "--field-kernel",
         choices=("eager", "fused", "native"),
-        help="block solver for the new field (native FP64 uses CPU Jacobi or AMG, CUDA Jacobi)",
+        help="block solver for the new field (native CPU Jacobi or FP64 AMG, CUDA Jacobi)",
+    )
+    group.add_argument(
+        "--field-dtype",
+        choices=("float32", "float64"),
+        help="local native arithmetic. Jacobi supports both precisions",
     )
     group.add_argument(
         "--field-advice",

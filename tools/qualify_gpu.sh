@@ -34,7 +34,7 @@ for action in test-cuda test-multigpu; do
             cp "$output/multigpu.json" "$destination/"
         fi
         if [[ $failed == 0 ]]; then
-            for log in installed-identity cuda-slim cuda-eager cuda-fused multigpu; do
+            for log in installed-identity cuda-slim cuda-cudss-direct cuda-field cuda-field-multi cuda-eager cuda-fused multigpu; do
                 if [[ -f "$output/$log.log" ]]; then
                     cp "$output/$log.log" "$destination/"
                 fi

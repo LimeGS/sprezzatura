@@ -66,6 +66,9 @@ def identity(monkeypatch):
         {"native_iterations": True},
         {"native_iterations": -1},
         {"native_iterations": 1_000_001},
+        {"native_block_size": 65_537},
+        {"native_spill_rows": 1},
+        {"native_spill_rows": True, "native_block_size": 16_777_217},
         {"native_coarse_factor": 2},
         {"prefetch": True},
         {"engine": "python"},
@@ -79,6 +82,14 @@ def test_native_invalid(identity, change):
     assert not adapter.preflight(parameters, Capabilities("python", "winding-field", False)).ok
     with pytest.raises(ValueError):
         adapter.compile(parameters, "preview")
+
+
+def test_larger_partition_requires_explicit_spill(identity):
+    adapter = get_adapter("wf.prepared_build")
+    request = dict(
+        config="field.json", engine="native", native_iterations=1, native_block_size=1_048_576, native_spill_rows=True
+    )
+    assert native.native_issue(adapter, request) is None
 
 
 def test_default_spill_flag_keeps_python_available():
@@ -98,6 +109,7 @@ def test_registered_native_build_and_resume(client, headers, project_id, tmp_pat
         json.dumps(
             dict(
                 schema="winding-field-run-v1",
+                grid={"shape_zyx": [1, 1, 16]},
                 observations={k: dict(path="/untrusted", sha256=file_sha256(p)) for k, p in arrays.items()},
             )
         )
@@ -158,7 +170,7 @@ def test_registered_native_build_and_resume(client, headers, project_id, tmp_pat
         precision="float64",
         method="multiplicative-schwarz",
         nodes=16,
-        rows=12,
+        rows=15,
         blocks=2,
         block_size=8,
         coarse_factor=None,
@@ -193,6 +205,11 @@ def test_registered_native_build_and_resume(client, headers, project_id, tmp_pat
             physical_acceptance=False,
         ),
     )
+    # The receipt must agree with the actual recipe, even if its inner and
+    # outer plan copies are changed together.
+    for changes in ({"nodes": 15}, {"rows": 14}, {"rows": 67_108_865}):
+        changed = dict(receipt, plan=plan | changes, **changes)
+        assert not native._valid_metrics(changed, config)
     log = Path(assignment["logs_path"]) / "stdout.log"
     log.parent.mkdir(exist_ok=True)
     log.write_text(json.dumps(receipt))
@@ -229,6 +246,11 @@ def test_registered_native_build_and_resume(client, headers, project_id, tmp_pat
     assert argv[:3] == ["winding-field", "prepared", "resume"]
     assert argv[argv.index("--native-iterations") + 1] == "4" and "--native-spill-rows" in argv
     assert assignment["output_path"] == str(output)
+    # The receipt must agree with the actual recipe, even if its inner and
+    # outer plan copies are changed together.
+    for changes in ({"nodes": 15}, {"rows": 14}, {"rows": 67_108_865}):
+        changed = dict(receipt, plan=plan | changes, **changes)
+        assert not native._valid_metrics(changed, config)
     log = Path(assignment["logs_path"]) / "stdout.log"
     log.parent.mkdir(exist_ok=True)
     receipt.update(

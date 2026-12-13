@@ -522,7 +522,7 @@ def verify_field(config_path, output):
             # checkpoint cannot suppress a physical or implicit origin pin.
             if fixed is not None:
                 boundary = "caller-fixed"
-            elif rows is not None and constant_gauge(rows):
+            elif rows is not None and constant_gauge(rows, options["dtype"]):
                 boundary = "natural-constraint-offset"
 
                 def fixed(lo, hi):

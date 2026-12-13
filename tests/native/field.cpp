@@ -48,6 +48,14 @@ struct Block {
         check(status != 0 && error[0], "invalid field request accepted or missing error");
     }
 
+    wf_field_report_v1 solve_fp32() {
+        char error[256] = {};
+        wf_field_report_v1 report{};
+        const auto status = wf_field_solve_fp32_v1(&input, field.data(), field.size(), &report, error);
+        check(status == 0 && !error[0], error);
+        return report;
+    }
+
     wf_field_report_v1 solve() {
         char error[256] = {};
         wf_field_report_v1 report{};
@@ -116,6 +124,41 @@ void mixed_system() {
             close(v, 83.0 / 317, "coupled field v");
         }
     }
+    p.rtol = 1e-5;
+    p.maxiter = 10;
+    const auto info = b.solve_fp32();
+    const auto u = b.field[1], v = b.field[2];
+    check(info.converged && info.iterations == 2, "FP32 mixed solve");
+    check(std::abs(u - 223.0 / 317) < 1e-6 && std::abs(v - 83.0 / 317) < 1e-6, "FP32 coupled field");
+    close(info.residual_norm, std::hypot(8 - 11 * u - v, 4.5 - u - 14.5 * v), "FP32 true residual");
+}
+
+void fp32_contract() {
+    Block b(2);
+    b.fixed[0] = 1 + std::ldexp(1.0, -28);
+    b.target[0] = b.target[3] = 1;
+    b.input.maxiter = 3;
+    // A binary32 recurrence reaches zero, but the true residual is
+    // 2^-28 because the original anchor cannot be narrowed exactly.
+    auto info = b.solve_fp32();
+    check(!info.converged && info.iterations == 3 && info.residual_norm == std::ldexp(1.0, -28),
+          "FP32 recurrence cannot certify the unrounded system");
+    check(b.field[0] == b.fixed[0] && b.field[1] == 2, "FP32 exact anchor");
+    b.input.rtol = 1e-6;
+    info = b.solve_fp32();
+    check(info.converged && info.iterations == 1, "FP32 attainable tolerance");
+    const double initial[] = {27, 1.0 + std::ldexp(1.0, -29)};
+    b.input.initial = initial;
+    b.input.maxiter = 0;
+    info = b.solve_fp32();
+    check(!info.iterations && !info.converged && b.field[1] == 1, "FP32 zero budget");
+    check(info.residual_norm == b.fixed[0], "FP32 zero-budget true residual");
+    check(wf_field_solve_fp32_v1(&b.input, b.field.data(), 1, &info, nullptr), "FP32 capacity");
+    b.input.device = 0;
+    check(wf_field_solve_fp32_v1(&b.input, b.field.data(), 2, &info, nullptr), "FP32 CPU device");
+    b.input.device = -1;
+    b.weights[0] = b.weights[1] = 1e-46;
+    check(wf_field_solve_fp32_v1(&b.input, b.field.data(), 2, &info, nullptr), "lost FP32 weight");
 }
 
 void anisotropic_ramp() {
@@ -420,6 +463,7 @@ void invalid_arguments() {
 
 int main() {
     mixed_system();
+    fp32_contract();
     anisotropic_ramp();
     extreme_units();
     fixed_and_initial();

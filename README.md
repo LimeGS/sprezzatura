@@ -6,11 +6,18 @@ generated from the integrated CLI image. The current distribution is a local
 checkpoint pending container, hardware and real-volume qualification.
 
 Choose `--field-kernel native` in the [scientific CLI](docs/field-pipeline.md)
-to run the [FP64 block engine](docs/field-dispatch.md) in C++20. It schedules
+to run the [block engine](docs/field-dispatch.md) in C++20. It schedules
 overlapping blocks, restricts constraints, solves the local and coarse
 systems, checks energy, publishes checkpoints and verifies the stored field.
 Python supplies observations, geometry, callbacks and file formats. The
 existing Python kernels remain the defaults.
+
+Use `--field-dtype float32` with native Jacobi to opt into mixed precision.
+FP64 remains the default. Both modes check the true residual in FP64.
+The [scientific SDK](docs/sdk.md) accepts typed reconstruction requests,
+verifies published global fields and reuses extracted surfaces. The optional
+[bounded fibre generator](components/cli/docs/NATIVE_QUAL.md) uses `-DWF_QUAL=ON`
+and `WF_QUAL_LIBRARY` with the matching binary.
 
 Build `wf_solver` and set `WF_SOLVER_LIBRARY` for every native block run.
 Use [CPU](docs/field-cpu.md) Jacobi or AMG, or add `wf_cuda` and

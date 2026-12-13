@@ -77,3 +77,23 @@ def test_root_registry_covers_parser(monkeypatch):
         cli.main(["--help"])
     assert exit_info.value.code == 0
     assert commands == set(cli.COMMANDS) | set(cli.TOOLS) | {"prepared"}
+
+
+def test_prepared_distribution_keeps_generation_and_yaml_optional():
+    import tomllib
+    from packaging.requirements import Requirement
+
+    package = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    project = tomllib.loads(package.read_text())["project"]
+
+    def names(requirements):
+        return {Requirement(value).name.lower() for value in requirements}
+
+    base = names(project["dependencies"])
+    for extra, dependency in [
+        ("yaml", "pyyaml"),
+        ("models", "dynamic-network-architectures"),
+        ("generation", "avf-spline-generator"),
+    ]:
+        assert dependency not in base
+        assert dependency in names(project["optional-dependencies"][extra])

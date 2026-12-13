@@ -24,15 +24,21 @@ def verify(
     gauge_offset=None,
     regions=None,
     native=False,
+    constraint_normal=None,
 ):
     """Verify the stored field, including full exterior constraint groups.
 
     ``constraints(lo,hi,read_nodes)`` must restrict the SAME global rows used by
-    the solver, including exterior targets. Norms count each free node once.
+    the solver, including exterior targets. For file-backed verification,
+    constraint_normal(core,end,lo,hi,is_anchor) supplies the same normal
+    contribution on the owned cells using the full field or its pinned RHS.
+    Norms count each free node once.
     The denominator is ||b_free-A_free,fixed*x_fixed||, not local solver RHSs.
     gauge_offset is the hash-verified origin chunk's float64 codec offset;
     only its exact float32-delta encoding of zero is accepted as the gauge.
     """
+    if constraint_normal is not None and (constraints is not None or native):
+        raise ValueError("streamed residual requires a single independent constraint source")
     shape = tuple(shape)
     spacing = np.array(spacing, dtype=float, copy=True)
     if (
@@ -138,6 +144,11 @@ def verify(
                     residual += (rows.matrix.T @ (rows.weights * rows.residual(value))).reshape(
                         value.shape
                     )
+            if constraint_normal is not None:
+                normal = np.asarray(constraint_normal(core, end, lo, hi, is_anchor), dtype=float)
+                if normal.shape != tuple(end - core) or not np.isfinite(normal).all():
+                    raise ValueError("invalid streamed constraint residual")
+                residual[inner] += normal
             vectors.append(residual[inner])
         free = np.isnan(pinned[inner])
         count = int(free.sum())

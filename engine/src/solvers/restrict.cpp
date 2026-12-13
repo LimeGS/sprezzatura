@@ -15,6 +15,7 @@
 #include <numeric>
 #include <set>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -318,11 +319,11 @@ bool exact_same(std::span<const double> a, std::span<const double> b) {
     for (auto value : b) add(-value);
     return parts.empty();
 }
-}  // namespace
 
-extern "C" int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
-                                      const Index* indptr, const double* data, const double* weights,
-                                      const Index* groups, int* anchored, char* error) {
+template<class Precision>
+int constraint_gauge(size_t rows, size_t width, size_t count, const Index* indptr,
+                     const double* data, const double* weights, const Index* groups,
+                     int* anchored, char* error) {
     return guarded(error, [&] {
         require(anchored && (!rows || (weights && groups)) && (!count || data)
                     && count <= std::vector<double>().max_size() && rows <= std::vector<Index>().max_size(),
@@ -333,19 +334,28 @@ extern "C" int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
             require(indptr && indptr[0] == 0 && indptr[rows] == static_cast<Index>(count),
                     "invalid gauge CSR");
         }
+        const auto representable = [](double value) {
+            return !value || (std::abs(value) >= std::numeric_limits<float>::min() &&
+                              std::abs(value) <= std::numeric_limits<float>::max());
+        };
         for (size_t i = 0; i < rows; ++i) {
             require(width || indptr[i] <= indptr[i + 1], "invalid gauge CSR offset");
             require(groups[i] >= -1 && std::isfinite(weights[i]) && weights[i] >= 0,
                     "invalid gauge weight or group");
+            if constexpr (std::is_same_v<Precision, float>)
+                require(representable(weights[i]), "gauge weight outside normal FP32 range");
         }
-        for (size_t i = 0; i < count; ++i)
+        for (size_t i = 0; i < count; ++i) {
             require(std::isfinite(data[i]), "invalid gauge coefficient");
+            if constexpr (std::is_same_v<Precision, float>)
+                require(representable(data[i]), "gauge coefficient outside normal FP32 range");
+        }
         const auto row = [&](size_t i) {
             const size_t start = width ? i * width : static_cast<size_t>(indptr[i]);
             const size_t length = width ? width : static_cast<size_t>(indptr[i + 1]) - start;
             return std::span(data, count).subspan(start, length);
         };
-        if (wf::absolute_witness(rows, weights, groups, row, width != 0)) {
+        if (wf::absolute_witness<Precision>(rows, weights, groups, row, width != 0)) {
             *anchored = 1;
             return;
         }
@@ -363,6 +373,20 @@ extern "C" int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
         }
         *anchored = 0;
     });
+}
+
+}  // namespace
+
+extern "C" int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
+                                      const Index* indptr, const double* data, const double* weights,
+                                      const Index* groups, int* anchored, char* error) {
+    return constraint_gauge<double>(rows, width, count, indptr, data, weights, groups, anchored, error);
+}
+
+extern "C" int wf_constraint_gauge_fp32_v1(size_t rows, size_t width, size_t count,
+                                           const Index* indptr, const double* data, const double* weights,
+                                           const Index* groups, int* anchored, char* error) {
+    return constraint_gauge<float>(rows, width, count, indptr, data, weights, groups, anchored, error);
 }
 
 extern "C" int wf_stencil_stack_v1(const wf_row_layout_v1* left, const wf_row_layout_v1* right,

@@ -248,8 +248,35 @@ def _native_device(device: str) -> str:
     return "cuda:0" if device == "cuda" else device
 
 
+@dataclass(frozen=True)
+class _NativeCrop:
+    """Own the widened ABI buffers. No exterior values or row targets survive a visit."""
+
+    target: np.ndarray
+    weights: np.ndarray
+    digest: bytes
+
+    @property
+    def retained_bytes(self) -> int:
+        return self.target.nbytes + self.weights.nbytes
+
+    @staticmethod
+    def fingerprint(target: np.ndarray, weights: np.ndarray) -> bytes:
+        digest = hashlib.sha256(np.ascontiguousarray(target).data)
+        digest.update(np.ascontiguousarray(weights).data)
+        return digest.digest()
+
+    @classmethod
+    def capture(cls, target: np.ndarray, weights: np.ndarray, digest: bytes) -> "_NativeCrop":
+        xyz = np.array(target, dtype=np.float64, order="C", copy=True)
+        mass = np.array(weights, dtype=np.float64, order="C", copy=True)
+        xyz.setflags(write=False)
+        mass.setflags(write=False)
+        return cls(xyz, mass, digest)
+
+
 def _native_dispatch(
-    device: str, local_devices: Sequence[str] | None, *, probe: bool
+    device: str, local_devices: Sequence[str] | None, *, probe: bool, dtype: Literal["float32", "float64"] = "float64"
 ) -> tuple[dict[str, str], Callable[..., Any]]:
     primary = _native_device(device)
     if local_devices is not None and (isinstance(local_devices, str) or not local_devices):
@@ -269,7 +296,7 @@ def _native_dispatch(
     except ImportError as error:
         raise RuntimeError("kernel='native' requires the Sprezzatura SDK with field solver support") from error
     # One implementation even when several CUDA ordinals run the local solves.
-    digests = {library_digest(d, probe=probe) for d in devices}
+    digests = {library_digest(d, probe=probe, dtype=dtype) for d in devices}
     if len(digests) != 1:
         raise ValueError("native solver library differs across local devices")
     digest = digests.pop()
@@ -292,10 +319,16 @@ def _native_dispatch(
 
 
 def native_solver_identity(
-    device: str, local_devices: Sequence[str] | None = None, *, probe: bool = True
+    device: str,
+    local_devices: Sequence[str] | None = None,
+    *,
+    probe: bool = True,
+    dtype: Literal["float32", "float64"] = "float64",
 ) -> dict[str, str]:
     """Return the native workers' shared identity. Use probe=False to hash files before device admission."""
-    return _native_dispatch(device, local_devices, probe=probe)[0]
+    if dtype not in ("float32", "float64"):
+        raise ValueError("unknown native precision")
+    return _native_dispatch(device, local_devices, probe=probe, dtype=dtype)[0]
 
 
 # Local solves stop at ``rtol``, so the relative residual of a sweep levels off a few times above
@@ -421,8 +454,9 @@ def solve_blocks(
 
     ``kernel="native"`` runs the block scheduler, transfers, field solves,
     energy checks, persistence and verification through the C++20 engine.
-    It requires float64 and ``prepared_cache_bytes=0``. Use CPU Jacobi or AMG,
-    or CUDA Jacobi with the host library. The checkpoint binds both libraries,
+    The optional host cache reuses validated FP64 observation buffers only.
+    Use FP32 or FP64 Jacobi on either device, CPU FP64 AMG,
+    and the matching host library. The checkpoint binds both libraries,
     all native adapters and the kernel version. A missing library fails before opening
     the store. If ``admit`` controls a device lease the library is first loaded
     after admission. Native solves never fall back to PyTorch.
@@ -523,7 +557,7 @@ def solve_blocks(
     observer_requested = observer is not None
     observer_errors: list[str] = []
     advice_state = None
-    prepared_cache: dict[tuple, PreparedField] = {}
+    prepared_cache: dict[tuple, PreparedField | _NativeCrop] = {}
     denied_keys: set[tuple] = set()
     prepared = None
     kernel_counts: dict[str, int] = {}  # Solves per kernel actually used (counted this process).
@@ -561,11 +595,8 @@ def solve_blocks(
         if status_policy not in ("all", "checkpoints"):
             raise ValueError("status_policy must be all or checkpoints")
         prepared_cache_bytes = _integer(prepared_cache_bytes)
-        if kernel == "native":
-            if dtype != "float64":
-                raise ValueError("kernel='native' requires dtype='float64'")
-            if prepared_cache_bytes:
-                raise ValueError("kernel='native' requires prepared_cache_bytes=0")
+        if kernel == "native" and dtype == "float32" and preconditioner != "jacobi":
+            raise ValueError("native float32 blocks require the jacobi preconditioner")
         prepared_stats["budget"] = prepared_cache_bytes
         shape = tuple(_integer(n, 1) for n in shape)
         if len(shape) != 3 or math.prod(shape) > np.iinfo(np.intp).max:
@@ -656,7 +687,7 @@ def solve_blocks(
         if kernel == "native":
             if preconditioner == "amg" and any(d != "cpu" for d in local_devices or [device]):
                 raise ValueError("native CUDA blocks require the jacobi preconditioner")
-            native_solver, solve_native = _native_dispatch(device, local_devices, probe=not probe_pending)
+            native_solver, solve_native = _native_dispatch(device, local_devices, probe=not probe_pending, dtype=dtype)
             from sprezzatura.plan import Plan
 
             native_plan = Plan(ordered, shape, chunk, halo, partial_order, colours)
@@ -693,7 +724,7 @@ def solve_blocks(
             if native_solver is not None and type(constraints) is StencilConstraints:
                 from sprezzatura.restrict import constant_gauge
 
-                row_anchor = constant_gauge(constraints)
+                row_anchor = constant_gauge(constraints, np.dtype(dtype))
             elif isinstance(constraints, StencilConstraints):
                 row_anchor = constraints.constant_gauge(np.dtype(dtype))
             else:
@@ -712,7 +743,7 @@ def solve_blocks(
                     if native_solver is not None and type(rows) is QuadraticConstraints:
                         from sprezzatura.restrict import constant_gauge
 
-                        row_anchor = constant_gauge(rows)
+                        row_anchor = constant_gauge(rows, np.dtype(dtype))
                     else:
                         row_anchor = rows is not None and rows.constant_gauge(np.dtype(dtype))
                     if declaration and not row_anchor:
@@ -1035,7 +1066,7 @@ def solve_blocks(
                 if admit is not None:
                     admit()
                 if probe_pending:
-                    if native_solver_identity(device, local_devices) != native_solver:
+                    if native_solver_identity(device, local_devices, dtype=dtype) != native_solver:
                         raise RuntimeError("native solver identity changed during admission")
                     probe_pending = False
 
@@ -1861,7 +1892,27 @@ def solve_blocks(
                         raise ValueError("prepared_key must return a string of at most 256 characters or None")
                 prepared_key = (*map(int, (*lo, *hi)), token)
                 prepared = prepared_cache.get(prepared_key)
-                if prepared is not None:
+                if native_solver is not None and prepared_cache_bytes and token is not None:
+                    # A third-party provider can change an observation without
+                    # changing its token. Never substitute an unchecked snapshot.
+                    if isinstance(prepared, _NativeCrop):
+                        if prepared.digest == _NativeCrop.fingerprint(target, weights):
+                            prepared_stats["hits"] += 1
+                        else:
+                            prepared_stats["retained_bytes"] -= prepared.retained_bytes + 4096
+                            del prepared_cache[prepared_key]
+                            prepared_stats["entries"] = len(prepared_cache)
+                            prepared = None
+                    if prepared is None:
+                        need = 4096 + (target.size + weights.size) * 8
+                        if need <= prepared_cache_bytes - prepared_stats["retained_bytes"]:
+                            prepared = _NativeCrop.capture(target, weights, _NativeCrop.fingerprint(target, weights))
+                            prepared_stats["builds"] += 1
+                        else:
+                            prepared_stats["skipped_snapshots"] += 1
+                    if isinstance(prepared, _NativeCrop):
+                        target, weights = prepared.target, prepared.weights
+                elif prepared is not None:
                     prepared_stats["hits"] += 1
                 elif native_solver is None:
                     prepared_stats["builds"] += 1

@@ -87,11 +87,16 @@ single row has at most 65,536 terms. Counts are checked before allocation.
 | Storage | File size | Nodes | Rows | Total terms |
 |---|---:|---:|---:|---:|
 | Resident | 24 MiB | 65,536 | 131,072 | 262,144 |
-| `--spill-rows` | 272 MiB | 524,288 | 2,097,152 | 4,194,304 |
+| `--spill-rows` | 8,704 MiB | 16,777,216 | 67,108,864 | 134,217,728 |
 
-The spill limit accommodates expansion when short decimals become 17-digit
-tokens. The maximum canonical length is bounded by a 128-byte header, 32
-bytes per anchor, 56 bytes per row header and 32 bytes per term.
+The 64-bit spill profile admits a 256³ grid with space for three forward
+edge rows and one scalar observation per node. All constraints share the
+same aggregate budget of four rows and eight terms per node at this size.
+Individual inputs must meet every limit. The file ceiling allows short
+decimals to expand to 17 significant digits and includes room for eight-digit
+indices. The canonical stream uses at most 128 bytes for the header, 34 per
+anchor, 56 per row header and 34 per term. These are admission ceilings.
+Choose smaller inputs to fit available time, scratch and checkpoint storage.
 
 The canonical writer
 (`canonical INPUT`) sorts anchors by index and preserves row and term order.
@@ -316,9 +321,9 @@ casefile=fixtures/oracle/coupled.rows
 The CLI pages anchors, diagonal, field, recurrence residual, direction,
 matrix products, preconditioned vectors and correction candidates. Each
 FP64 vector above 4,096 values owns an anonymous file rounded up to a
-4 KiB page, at most 4 MiB per vector. The same cache pages 32-bit index
+4 KiB page, at most 128 MiB per vector. The same cache pages 32-bit index
 arrays above 8,192 entries. This includes row offsets, the coarse column
-lookup and the Schwarz block-to-row index. Each paged array needs one file
+lookup, the Schwarz block-to-row index and the ordered batch ends. Each paged array needs one file
 descriptor and holds eight pages, or 32 KiB of values. Smaller arrays stay
 in RAM. Copies of vectors have separate backing. Concurrent workers
 synchronize individual accesses so disjoint blocks can share a page.
@@ -327,9 +332,16 @@ Schwarz visits each row's distinct free blocks in ascending order to
 count entries and identify conflicts. A second pass fills each block's
 range in the original row order. Sorting block IDs for scheduling preserves
 the order of coefficients and floating-point additions within each row.
-The mask, batch ends, row windows and the currently assembled rows remain
-resident. Many workers increase memory, scratch and descriptor demand.
-Scattered access can trigger frequent eviction and readback.
+The native scheduler and `schedule` command stream the batch ends. C++
+clients can use `batch_count()` and `batch_end(i)`. Calling `batch_ends()`
+explicitly materializes the full list, up to 128 MiB on a 64-bit host.
+Each resident bit mask uses at most 2 MiB at the grid limit. The largest
+input row has 65,536 terms. A projected row has at most eight times as many.
+Each traversal needs both a read window and a decoded row. Their payloads
+can each reach 1 MiB for input rows or 8 MiB for projected rows, plus the
+header, allocation overhead and temporary rows during assembly. Parallel
+workers multiply local memory, scratch and descriptor demand. Scattered
+access can trigger frequent eviction and readback.
 
 The C++ `State`, `initial()` and `Session::load()` retain their resident
 vectors. The CLI uses `PagedState`, `initial_paged()` and
@@ -344,6 +356,42 @@ addition to the arrays and durable generations. Scratch is rebuilt on
 restart. A scratch error fails the command. Check the committed snapshot
 before retrying. Input limits alone cannot guarantee admission under a
 particular memory or file descriptor budget.
+
+For R input rows and T terms the temporary row payload uses 16(R + T)
+bytes on Linux x86-64, plus 4(R + 1) bytes for offsets before page rounding.
+Offsets count eight-byte slots, so a disk-backed coarse projection can
+exceed 4 GiB while retaining 32-bit indices. With trilinear transfers allow
+up to 16(R + 8T) bytes for that additional payload. At the limits these
+two payloads can occupy 3 GiB and 17 GiB. The block-to-row index has at
+most T entries of four bytes each plus starts, insertion positions and
+batch ends. Concurrent local restrictions consume additional space.
+Each durable checkpoint needs at most 256 + 75N bytes for N nodes.
+Keep room for generation zero and every committed sweep. A RAM-backed
+temporary filesystem charges scratch to host memory. Native files use
+`std::tmpfile` (normally `/tmp` on glibc). Check that mount separately
+from Python's temporary directory. Use isolated storage, resource quotas
+and a suitable worker count for untrusted workloads.
+
+### Spill and restart regression
+
+On Linux run the following from the repository root with a fresh path.
+
+```sh
+python -I benchmarks/spill_scale.py "$exe" /tmp/new-spill-check
+```
+
+The fixture has 1,048,576 nodes, 2,097,153 observations and 4,194,306 terms.
+It streams a one-node-per-block schedule, then starts, resumes and verifies
+a 1,024-block solve. It compares the field, receipt, generation digest and
+checkpoint against a continuous run. The Linux x86-64 development build
+recovered every value exactly with zero residual under a 24 MiB virtual
+address limit per solver process. The largest child peak RSS from `wait4`
+was 6,844 KiB, including any inherited pages at launch. This measurement
+excludes the Python harness, temporary file storage on tmpfs and kernel
+page cache. It covers a synthetic diagonal reduced system with a shared
+exterior anchor. It does not establish performance at the grid ceiling. A separate admission
+check parsed and hashed all 16,777,216 nodes of an all-anchored 256³ grid
+under the same address limit. It contained no free variables or rows.
 
 An earlier Linux Schwarz stress run used a 64×64×128 grid, one worker,
 width 1,024 and a 26,627,563-byte input. Node zero was fixed at 3.

@@ -1,7 +1,7 @@
 # Native CUDA field solver
 
 The optional `wf_cuda` target builds `libwf_cuda.so` for the
-[FP64 field ABI](../engine/include/wf/field.h). One call solves one
+[field ABI](../engine/include/wf/field.h). One call solves one
 resident grid on one explicit CUDA device. This target is independent
 of the sheet flattening library.
 
@@ -27,20 +27,27 @@ correction, checks energy and commits checkpoints on the host. The
 arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
 stencils or determines a gauge from constraints.
 
-With the matching Python SDK, NumPy and SciPy installed, run the
-[hardware check](../tests/cuda_field.py) from the repository root.
+With the matching Python SDK, Core, NumPy, SciPy and both native
+libraries installed, run the [hardware check](../tests/cuda_field.py)
+from the repository root.
 
 ```sh
 python -I tests/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
 ```
 
 The check requires a working GPU and driver. It verifies the SDK's
-backend name and binary digest, compares a multiblock solve and its
-reported residual with a dense independent system, checks zero and
+backend name, precision and binary digest, compares both FP64 and FP32
+solutions and residuals with a dense independent system, checks zero and
 one-step budgets, repeats the solve and exercises invalid device and
-arithmetic failures. Compilation alone provides no hardware evidence.
+arithmetic failures. FP32 cases cover loss of an absolute constraint after
+rounding and a false convergence decision on a rounded right hand side.
+Compilation alone provides no hardware evidence.
 
 In Python, call `sprezzatura.field.solve_field` with `device="cuda:0"`.
+Use `dtype="float32"` for FP32 Jacobi iterations or keep the FP64 default.
+Inspect `info["dtype"]` to identify the selected arithmetic. Each precision
+has its own device probe. An older library without the FP32 entry point
+fails an explicit FP32 request.
 The ordinal is relative to the visible devices in the current process.
 The SDK returns a host NumPy array and a report. Require
 `info["converged"]` before using the field. A completed iteration
@@ -72,8 +79,17 @@ A recurrence crossing that threshold triggers a fresh matrix product
 and a restart if necessary. A fresh residual also determines the report
 on budget exhaustion. Hard anchors are restored exactly.
 
+The separate `wf_field_solve_fp32_v1` entry point narrows the initial
+iterate, inverse diagonal, directions, recurrence and search products to
+FP32. The original coefficients stay resident in FP64 for the true
+residual. Dot products and norms use FP64 reductions in both modes.
+A restart rounds the recomputed residual only for the next step.
+An unrepresentable step fails. The original FP64 criterion can exhaust
+the budget if no FP32 iterate meets it. Both entry points return FP64
+arrays to keep hard anchors exact, even during FP32 iteration.
+
 The entire grid and sparse work arrays must fit on the selected device.
-This backend implements FP64 Jacobi PCG only. It refuses nonfinite,
+This backend implements Jacobi PCG only. It refuses nonfinite,
 subnormal or underflowed arithmetic, including unrepresentable dot
 products, and nonpositive curvature. Extreme inputs may require
 rescaling. The solver does not distribute one grid across devices or
@@ -97,7 +113,8 @@ Python if necessary.
 python -I tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 ```
 
-The test runs two sweeps over 16 blocks with `kernel="native"`. It
+For each precision, the test runs two sweeps over 16 blocks with
+`kernel="native"` in separate workspaces. It
 compares uninterrupted runs on one and two devices, then resumes after
 the first sweep in both directions. It checks the replayed checkpoint
 hash, decoded fields, support, chunk hashes, source receipts and sweep
@@ -106,7 +123,7 @@ history. Use matching devices for this exact comparison.
 A Python monitoring callback records the SDK's returned metadata without
 replacing the solver. Every selected device must complete local solves
 with positive iteration counts. The command exits nonzero if either
-device is unavailable or goes unused. On success it prints one JSON
+device is unavailable or goes unused. Each precision prints one JSON
 record with per-device solve counts and SHA-256 hashes of the field,
 library and SDK adapter. The local convergence checks cover the block
 equations before checkpoint encoding. Reaching the two-sweep budget

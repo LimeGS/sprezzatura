@@ -26,12 +26,17 @@ namespace {
 constexpr std::size_t max_nodes = 65536;
 constexpr std::size_t max_rows = 131072;
 constexpr std::size_t max_terms = 262144;
-constexpr std::size_t spill_nodes = 524288;
-constexpr std::size_t spill_rows = 2097152;
-constexpr std::size_t spill_terms = 4194304;
 // Canonical binary64 tokens use at most 24 bytes. Allow a separator,
-// six digits per index, five digits per row width and a short header.
-static_assert(128 + spill_nodes * 32 + spill_rows * 56 + spill_terms * 32 <= spill_byte_limit);
+// eight digits per index, five digits per row width and a short header.
+static_assert(sizeof(std::size_t) >= 8 && sizeof(off_t) >= 8);
+static_assert(spill_nodes <= 100000000 && max_nodes < 100000);
+static_assert(128 + spill_nodes * 34 + spill_rows * 56 + spill_terms * 34 <= spill_byte_limit);
+// Store scratch offsets in eight-byte slots. Even the worst trilinear
+// projection (eight coarse terms per input term) fits a 32-bit index.
+static_assert(sizeof(Term) % sizeof(double) == 0);
+constexpr std::size_t projection_width = 8 * max_nodes;
+static_assert(2 * spill_rows + 8 * spill_terms * (sizeof(Term) / sizeof(double))
+              <= std::numeric_limits<std::uint32_t>::max());
 static_assert(spill_rows <= std::numeric_limits<std::uint32_t>::max());
 static_assert(spill_terms <= std::numeric_limits<std::uint32_t>::max());
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
@@ -233,10 +238,11 @@ public:
         const double header[] = {row.weight, row.target};
         const auto size = row.terms.size() * sizeof(Term);
         const auto end = bytes_ + sizeof(header) + size;
-        require(end <= std::numeric_limits<std::uint32_t>::max(), "row scratch limit exceeded");
+        const auto slots = end / sizeof(double);
+        require(slots <= std::numeric_limits<std::uint32_t>::max(), "row scratch limit exceeded");
         append_bytes(header, sizeof(header));
         append_bytes(row.terms.data(), size);
-        offsets_.write(++count_, static_cast<std::uint32_t>(end));
+        offsets_.write(++count_, static_cast<std::uint32_t>(slots));
         bytes_ = end;
     }
     void seal() {
@@ -244,10 +250,10 @@ public:
     }
     std::size_t size() const { return count_; }
     void read(std::size_t j, RowCursor& cursor) const {
-        const std::size_t start = offsets_[j];
-        const std::size_t end = offsets_[j + 1];
+        const std::size_t start = offsets_[j] * sizeof(double);
+        const std::size_t end = offsets_[j + 1] * sizeof(double);
         require(end <= bytes_ && start < end && end - start >= 2 * sizeof(double) + sizeof(Term)
-                && end - start <= 2 * sizeof(double) + spill_nodes * sizeof(Term)
+                && end - start <= 2 * sizeof(double) + projection_width * sizeof(Term)
                 && (end - start - 2 * sizeof(double)) % sizeof(Term) == 0,
                 "invalid row scratch span");
         // Each cursor belongs to one traversal. Amortize sequential reads
@@ -270,10 +276,13 @@ public:
 };
 
 struct BlockIndex {
-    IndexArray offsets, entries;
+    IndexArray offsets, entries, ends;
+    std::size_t batches;
+    mutable std::once_flag listed;
+    mutable std::vector<std::size_t> exported;
 
-    BlockIndex(IndexArray starts, std::size_t count)
-        : offsets(std::move(starts)), entries(count) {}
+    BlockIndex(IndexArray starts, std::size_t count, IndexArray schedule, std::size_t size)
+        : offsets(std::move(starts)), entries(count), ends(std::move(schedule)), batches(size) {}
 };
 
 class RowFile {
@@ -549,15 +558,21 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
     // shares a row with that writer. Only the latest prior writer plus
     // one is needed per block, even when the row count is much larger.
     std::vector<std::size_t> ends;
-    ends.reserve((count + workers - 1) / workers);
+    if (!file_) ends.reserve((count + workers - 1) / workers);
+    IndexArray schedule(file_ ? count : 0);
+    std::size_t batches = 0;
+    auto finish_batch = [&](std::size_t end) {
+        if (file_) schedule.write(batches++, static_cast<std::uint32_t>(end));
+        else ends.push_back(end);
+    };
     std::size_t first = 0;
     for (std::size_t b = 0; b < count; ++b) {
         if (b - first == workers || previous[b] > first) {
-            ends.push_back(b);
+            finish_batch(b);
             first = b;
         }
     }
-    ends.push_back(count);
+    finish_batch(count);
     if (file_) {
         // A second sequential pass fills the disk-backed CSR in original
         // row order. Each incidence consumes at most one admitted term.
@@ -567,7 +582,8 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
             total += offsets[b + 1];
             offsets.write(b + 1, total);
         }
-        auto index = std::make_shared<BlockIndex>(std::move(offsets), total);
+        auto index = std::make_shared<BlockIndex>(std::move(offsets), total,
+                                                  std::move(schedule), batches);
         visit([&](auto b, auto row, auto) {
             const auto pos = previous[b];
             index->entries.write(pos, row);
@@ -605,6 +621,27 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
     batch_ends_ = std::move(ends);
     block_size_ = width;
     incidence_ = std::move(incidence);
+}
+
+std::size_t Problem::batch_count() const {
+    return file_ && file_->index ? file_->index->batches : batch_ends_.size();
+}
+
+std::size_t Problem::batch_end(std::size_t i) const {
+    require(i < batch_count(), "batch index out of bounds");
+    return file_ && file_->index ? file_->index->ends[i] : batch_ends_[i];
+}
+
+const std::vector<std::size_t>& Problem::batch_ends() const {
+    if (!file_ || !file_->index) return batch_ends_;
+    const auto& index = *file_->index;
+    std::call_once(index.listed, [&] {
+        std::vector<std::size_t> result;
+        result.reserve(index.batches);
+        for (std::size_t i = 0; i < index.batches; ++i) result.push_back(index.ends[i]);
+        index.exported = std::move(result);
+    });
+    return index.exported;
 }
 
 std::size_t Problem::incident_count(std::size_t block) const {
@@ -781,7 +818,8 @@ template<class V> void Problem::sweep(V& field) const {
     if (factor_) correct_coarse(field);
     std::size_t first = 0;
     std::vector<std::future<void>> jobs;
-    for (const auto end : batch_ends_) {
+    for (std::size_t i = 0; i < batch_count(); ++i) {
+        const auto end = batch_end(i);
         // The calling thread performs the last block. An exception joins
         // outstanding async tasks on unwind and aborts the entire sweep.
         for (auto b = first; b + 1 < end; ++b) {

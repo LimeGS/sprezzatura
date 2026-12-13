@@ -136,7 +136,14 @@ Model code and weights are published under Apache-2.0; see
 
 Spline generator: <https://github.com/Qualzz/AVF_SPLINE_GENERATOR>, pinned to
 `3c8b73628ca56cb28042b9b2e79439b2e1c693d2`, Apache-2.0. Its V2 model outputs
-use the AFV schema v1 container; V2 does not designate a different SQLite schema.
+use the AFV schema v1 container. V2 does not designate a different SQLite schema.
+
+The optional bounded CPU implementation in `native/qual_spline.cpp` adapts
+`core.py` from that revision to C++20. It uses callbacks for paged reads,
+commits one seed at a time and defers coverage to the journal replay.
+`qual_native.py` and `bounded_qual.py` adapt tensor axes and final segment
+validation from `prepare.py` and `tracing.py` for bounded windows and the
+native fitter. See `licenses/qual-Apache-2.0.txt`.
 
 ## Winding Surface Model (`AtlasWindingModel` + `dinovol_2`)
 

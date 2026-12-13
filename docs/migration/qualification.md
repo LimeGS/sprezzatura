@@ -75,7 +75,11 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
 
 - `test-cpu` covers the native, installed SDK and CLI route, rational
   oracles, Core tests and coverage, installed CLI tests, and decoded
-  Schwarz FP32/FP64 comparison. Tests run with CUDA hidden. Explicit
+  Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
+  `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
+  from the synthetic reconstruction. This requires a readable memory cgroup
+  on Linux. The shorter `tools/qualification.py field-sdk` check stops at
+  the atlas. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
 - `verify-lean` runs the pinned Lake build, axiom audit, bridges, precision

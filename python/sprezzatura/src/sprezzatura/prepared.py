@@ -20,9 +20,9 @@ from dataclasses import asdict, dataclass
 from io import StringIO
 from itertools import combinations, product
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
-from .problem import _grid_budget, _scalar, edge_rows
+from .problem import SPILL_MIB, _grid_budget, _scalar, edge_rows
 
 
 def _digest(path):
@@ -43,6 +43,7 @@ def _implementation():
         __name__,
         __package__,
         __package__ + ".problem",
+        __package__ + "._constraint_spill",
         __package__ + ".sweeps",
         "winding_field.field_workflow",
         "winding_field.global_residual",
@@ -75,7 +76,9 @@ def _stencils(rows, max_rows, *, spill=False):
         return
     import numpy as np
 
-    matrix = rows.matrix
+    from ._constraint_spill import SpillConstraints
+
+    matrix = None if isinstance(rows, SpillConstraints) else rows.matrix
     # Core already maps dense group IDs to weighted source rows in CSR order.
     # Count the pairs before allocating even a single group's index tuple.
     members = rows.members
@@ -98,12 +101,15 @@ def _stencils(rows, max_rows, *, spill=False):
             )
 
     def terms(i):
+        if matrix is None:
+            yield from rows.terms(i)
+            return
         start, end = matrix.indptr[i : i + 2]
         for k, c in zip(matrix.indices[start:end], matrix.data[start:end], strict=True):
             yield int(k), float(c)
 
     def contrast(i, j):
-        if not spill or not matrix.has_canonical_format:
+        if not spill or (matrix is not None and not matrix.has_canonical_format):
             coeff = dict(terms(i))
             for k, c in terms(j):
                 coeff[k] = coeff.get(k, 0.0) - c
@@ -244,18 +250,22 @@ def _observations(stream, loader, shape, spacing, spill):
 
 
 def _byte_cap(spill):
-    return (272 if spill else 24) << 20
+    return (SPILL_MIB if spill else 24) << 20
 
 
 def _admit_constraints(stream, spill):
     """Bound both the archive payload and Core's expanded 64-bit row inputs."""
     import numpy as np
 
+    from ._constraint_spill import BoundedArchive, map_payload
+
     expected = {"nodes", "coefficients", "shape_zyx", "weights", "targets", "groups"}
     cap = _byte_cap(spill)
     shapes = {}
+    headers = {}
+    arrays = {}
     try:
-        with ZipFile(stream) as archive:
+        with ZipFile(BoundedArchive(stream)) as archive:
             members = archive.infolist()
             if len(members) != len(expected) or set(archive.namelist()) != {
                 name + ".npy" for name in expected
@@ -264,14 +274,22 @@ def _admit_constraints(stream, spill):
             if sum(info.file_size for info in members) > cap:
                 raise ValueError("constraint NPZ exceeds uncompressed byte budget")
             for info in members:
+                if info.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                    raise ValueError("unsupported constraint NPZ compression")
                 with archive.open(info) as src:
                     version = np.lib.format.read_magic(src)
-                    if version == (1, 0):
-                        shape, _, dtype = np.lib.format.read_array_header_1_0(src)
-                    elif version == (2, 0):
-                        shape, _, dtype = np.lib.format.read_array_header_2_0(src)
-                    else:
+                    if version not in ((1, 0), (2, 0)):
                         raise ValueError("unsupported constraint NPZ header")
+                    # NumPy checks its header limit only after requesting the
+                    # declared byte count from the decompressor.
+                    offset = src.tell()
+                    if int.from_bytes(src.read(2 * version[0]), "little") > 10000:
+                        raise ValueError("oversized constraint NPZ header")
+                    src.seek(offset)
+                    if version == (1, 0):
+                        shape, fortran, dtype = np.lib.format.read_array_header_1_0(src)
+                    else:
+                        shape, fortran, dtype = np.lib.format.read_array_header_2_0(src)
                     if (
                         dtype.kind not in "iuf"
                         or any(type(n) is not int or n < 0 for n in shape)
@@ -279,26 +297,38 @@ def _admit_constraints(stream, spill):
                         != info.file_size
                     ):
                         raise ValueError("invalid constraint NPZ array")
-                    shapes[info.filename.removesuffix(".npy")] = shape
+                    name = info.filename.removesuffix(".npy")
+                    shapes[name] = shape
+                    headers[name] = (info, src.tell(), shape, fortran, dtype)
+            nodes = shapes["nodes"]
+            if (
+                len(nodes) != 2
+                or not nodes[1]
+                or shapes["coefficients"] != nodes
+                or shapes["shape_zyx"] != (3,)
+                or shapes["groups"] != (nodes[0],)
+                or any(
+                    shapes[key] not in ((), (1,), (nodes[0],))
+                    for key in ("weights", "targets")
+                )
+            ):
+                raise ValueError("invalid constraint NPZ dimensions")
+            # Admit up to two native rows of raw slots, allowing cancellation before
+            # the 65,536-term output limit without unbounded per-row validation.
+            if spill and nodes[1] > 131072:
+                raise ValueError("constraint NPZ exceeds raw slot limit")
+            # Core broadcasts weights and targets and normalizes all six inputs.
+            if 8 * (2 * math.prod(nodes) + 3 * nodes[0] + 3) > cap:
+                raise ValueError("constraint NPZ exceeds normalized byte budget")
+            if spill:
+                for name, (info, start, shape, fortran, dtype) in headers.items():
+                    with archive.open(info) as src:
+                        src.seek(start)
+                        arrays[name] = map_payload(src, shape, fortran, dtype)
     except BadZipFile as exc:
         raise ValueError("invalid constraint NPZ") from exc
-
-    nodes = shapes["nodes"]
-    if (
-        len(nodes) != 2
-        or not nodes[1]
-        or shapes["coefficients"] != nodes
-        or shapes["shape_zyx"] != (3,)
-        or shapes["groups"] != (nodes[0],)
-        or any(
-            shapes[key] not in ((), (1,), (nodes[0],)) for key in ("weights", "targets")
-        )
-    ):
-        raise ValueError("invalid constraint NPZ dimensions")
-    # Core broadcasts weights and targets and normalizes all six inputs.
-    if 8 * (2 * math.prod(nodes) + 3 * nodes[0] + 3) > cap:
-        raise ValueError("constraint NPZ exceeds normalized byte budget")
     stream.seek(0)
+    return arrays
 
 
 def _load(config, spill):
@@ -346,8 +376,15 @@ def _load(config, spill):
         with Path(entry["path"]).open("rb") as src:
             if hashlib.file_digest(src, "sha256").hexdigest() != entry["sha256"]:
                 raise ValueError("constraint source hash differs")
-            _admit_constraints(src, spill)
-            constraints = StencilConstraints.load(src)
+            arrays = _admit_constraints(src, spill)
+            if spill:
+                from ._constraint_spill import SpillConstraints
+
+                constraints = SpillConstraints(
+                    arrays, shape, _grid_budget(shape, spill)[1]
+                )
+            else:
+                constraints = StencilConstraints.load(src)
         if constraints.shape != shape:
             raise ValueError("constraint/grid shape differs")
     if (
@@ -374,7 +411,11 @@ def _write(stream, inputs, spacing, spill):
     def exterior(_):
         raise ValueError("unexpected exterior read on full grid")
 
-    rows = constraints.restrict(lo, shape, exterior) if constraints else None
+    from ._constraint_spill import SpillConstraints
+
+    rows = constraints
+    if rows is not None and not isinstance(rows, SpillConstraints):
+        rows = constraints.restrict(lo, shape, exterior)
     count = 0
     with tempfile.TemporaryFile() as extra:
         for width, line in _stencils(rows, available, spill=spill):
@@ -659,14 +700,21 @@ class PreparedRun:
             def read(lo, hi):
                 return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
 
+            from ._constraint_spill import SpillConstraints
+
+            chunk = config["execution"]["chunk"]
+            normal = None
+            if isinstance(rows, SpillConstraints):
+                normal = rows.verifier(values, _anchors(fixed, shape, True), chunk)
             check = verify(
                 shape,
-                config["execution"]["chunk"],
+                chunk,
                 spacing,
                 read,
                 loader,
                 fixed=fixed,
-                constraints=rows.restrict if rows else None,
+                constraints=rows.restrict if rows and normal is None else None,
+                constraint_normal=normal,
                 rtol=config["solver"]["rtol"],
             )
             if not math.isfinite(check["residual_l2"]) or not math.isfinite(

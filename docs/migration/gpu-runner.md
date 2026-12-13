@@ -1,7 +1,8 @@
 # Private GPU checks
 
 Use a trusted, disposable Linux x86-64 host with two visible CUDA devices,
-a readable memory controller, Bash, Git, GNU Make, coreutils and
+a readable memory controller, Bash, Git, GNU Make, coreutils, CMake, a C++20
+compiler, a compatible CUDA toolkit with nvcc and
 `nvidia-smi` access to both physical GPUs. Provide a
 dedicated Python 3.12 virtual environment outside the checkout. Install the
 Core, CLI and SDK wheels built from the reviewed commit, the CLI test stack,
@@ -17,6 +18,17 @@ version reported by PyTorch, independently of the host driver version.
 Other PyTorch runtimes fail preflight. Keep the historical launcher off the host. The launcher
 checks the installed payload and CUDA package versions. It does not install
 software, provision a runner or change device visibility.
+
+## Solver checks
+
+`test-cuda` includes the production CuPy SLIM checks and a separate
+`cuda-cudss-direct` comparison. The latter compiles a temporary C++20
+probe against the installed CUDA 12 headers and libraries. For a two-face
+mesh it compares a single direct cuDSS step with the locked CuPy path and
+an independent dense reference. Inspect matrix, RHS, UV and energy errors
+in the log. Passing this experiment does not switch the production backend
+or qualify full-sheet performance. The field checks also cover FP32 Jacobi
+and the FP64 residual. Use two visible devices for the multi-GPU comparison.
 
 ## Before merge
 

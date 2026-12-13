@@ -1,7 +1,7 @@
-# In-memory FP64 field solve
+# In-memory CPU field solve
 
 The [CPU field ABI](../engine/include/wf/field.h) solves one nonperiodic
-grid by preconditioned conjugate gradients. `wf_field_solve_v1` uses Jacobi.
+grid by preconditioned conjugate gradients. `wf_field_solve_v1` uses FP64 Jacobi.
 `wf_field_solve_preconditioned_v1` also accepts AMG and spectral
 [preconditioners](field-preconditioners.md). Each call owns its workspace
 and returns an in-memory field. For durable sweeps over many grids see the
@@ -40,6 +40,14 @@ distinguishable sums within a positive-mass group, with positive weights
 on both rows. The response to a constant must survive the normal equations.
 An unresolved gauge fails the call.
 
+For FP32 block solves, `wf_constraint_gauge_fp32_v1` checks the original
+coefficients against FP32 summation error and the curvature floor before
+restriction. For example, the row `[1, -1 + 2^-30]` fixes the global offset
+in FP64 and loses it in FP32. Artificial Dirichlet values on block borders
+can hide this loss. Check the complete archive first with
+`sprezzatura.restrict.constant_gauge(rows, np.float32)`. The same check
+covers groups whose distinct sums coincide after rounding.
+
 ## Stopping and output
 
 [FieldSystem](../engine/include/wf/field.hpp) eliminates hard columns from the
@@ -64,9 +72,30 @@ operator results. CPU reductions rescale extreme norms and scalar products.
 Reduction order can affect low bits and iteration counts relative to Core.
 The ordinary stopping rule measures the algebraic residual.
 
+## FP32 Jacobi
+
+Request `wf_field_solve_fp32_v1` for mixed-precision Jacobi. Supply the same
+double-precision input and output buffers. The CPU builds the reduced system
+and inverse diagonal in FP64. It converts the operator weights, sparse
+coefficients, Jacobi inverse and free initial values to FP32. The Krylov
+vectors, matrix-free operator applications, step coefficients and vector
+updates use FP32. Dot products and norms accumulate in FP64.
+
+Each convergence decision uses a fresh FP64 residual on the original system.
+This includes the initial check after rounding the free iterate and the
+last check on budget exhaustion. If only the FP32 recurrence meets the
+target, the solver restarts from the recomputed residual. Free output values
+are widened from FP32 and the original FP64 anchors are restored exactly.
+
+Use a tolerance attainable by the rounded field. A tighter target can consume
+the full budget. The solve rejects an unrepresentable coefficient, loss of
+the absolute constraint gauge, nonpositive curvature or subnormal arithmetic.
+Use round-to-nearest with gradual underflow. Include both the FP64 validation
+operator and the FP32 working set in memory estimates.
+
 ## Optional absolute field-error bound
 
-On CPU, call `wf_field_solve_certified_v1` with a finite, positive
+In FP64, call `wf_field_solve_certified_v1` with a finite, positive
 `field_atol` and a `wf_field_accuracy_v1` output. The solver uses the grid
 and an anchor witness to bound the maximum algebraic error in field units.
 It tightens the iteration threshold when needed, then encloses the physical

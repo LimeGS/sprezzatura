@@ -40,8 +40,11 @@ uv pip install --python "$SCIENCE_PYTHON" --offline --no-index --no-deps \
 ```
 
 These commands target Linux. Keep the shared libraries and all three
-wheels from the same checkout. Native block runs require FP64 and
-`prepared_cache_bytes=0`. On CPU choose `--preconditioner jacobi` (the
+wheels from the same checkout. Native Jacobi accepts `--field-dtype float32`
+or the default `float64`. Use `--dtype` on `prepared build`. Restart with the
+same arithmetic. A positive `--prepared-cache-bytes` lets the host reuse
+unchanged observations. It does not bound temporary solve memory. AMG requires
+FP64. On CPU choose `--preconditioner jacobi` (the
 default) or `--preconditioner amg`. Spectral preconditioning is available
 for [compatible in-memory grids](field-preconditioners.md) only.
 

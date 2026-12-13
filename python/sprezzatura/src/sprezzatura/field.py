@@ -1,4 +1,4 @@
-"""In-process FP64 field solves using the explicit CPU or CUDA library."""
+"""In-process field solves using the explicit CPU or CUDA library."""
 
 from __future__ import annotations
 
@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     Operand = ArrayLike | Tensor
 
 
+Precision = Literal["float64", "float32"]
+
+
 class FieldInfo(TypedDict):
     """JSON-compatible receipt for a native PCG solve."""
 
@@ -41,7 +44,7 @@ class FieldInfo(TypedDict):
     residual_scale: float
     gauge: dict[str, str | int | float]
     reason: Literal["converged", "maxiter", "field_accuracy"]
-    dtype: Literal["float64"]
+    dtype: Precision
     preconditioner: Literal["jacobi", "spectral", "amg"]
     preconditioner_metadata: dict[str, str | float | bool]
     backend: Literal["native"]
@@ -122,6 +125,8 @@ def _run(
     policy: Literal["jacobi", "spectral", "amg"] = "jacobi",
     field_atol: float | None = None,
     accuracy: _Accuracy | None = None,
+    *,
+    dtype: Precision = "float64",
 ) -> tuple[_Report, dict[str, str | float | bool]]:
     report = _Report()
     error = ct.create_string_buffer(256)
@@ -159,9 +164,15 @@ def _run(
             error,
         )
     elif policy == "jacobi":
-        failed = lib.wf_field_solve_v1(
-            ct.byref(request), output, request.nodes, ct.byref(report), error
-        )
+        try:
+            run = (
+                lib.wf_field_solve_fp32_v1
+                if dtype == "float32"
+                else lib.wf_field_solve_v1
+            )
+        except AttributeError as exc:
+            raise EngineError(f"native field library lacks {dtype} Jacobi") from exc
+        failed = run(ct.byref(request), output, request.nodes, ct.byref(report), error)
     else:
         try:
             run = lib.wf_field_solve_preconditioned_v1
@@ -239,7 +250,7 @@ def _run(
 
 
 @cache
-def _probe(lib: ct.CDLL, ordinal: int) -> None:
+def _probe(lib: ct.CDLL, ordinal: int, dtype: Precision) -> None:
     # The two libraries export the same symbol. Exercise one free equation
     # on the requested device after admission and before the first solve.
     request = _Input(
@@ -254,7 +265,7 @@ def _probe(lib: ct.CDLL, ordinal: int) -> None:
         device=ordinal,
     )
     output = (ct.c_double * 2)()
-    if not _run(lib, request, output)[0].converged or output[:] != [7, 8]:
+    if not _run(lib, request, output, dtype=dtype)[0].converged or output[:] != [7, 8]:
         raise EngineError("native field device probe failed")
 
 
@@ -279,6 +290,10 @@ def _load(path: Path) -> ct.CDLL:
         ct.POINTER(ct.c_char),
     ]
     lib.wf_field_solve_v1.restype = ct.c_int
+    fp32 = getattr(lib, "wf_field_solve_fp32_v1", None)
+    if fp32 is not None:
+        fp32.argtypes = lib.wf_field_solve_v1.argtypes
+        fp32.restype = ct.c_int
     return lib
 
 
@@ -292,7 +307,11 @@ def _ordinal(device: str | TorchDevice) -> int:
     return index
 
 
-def _library(ordinal: int, probe: bool) -> tuple[ct.CDLL | None, str]:
+def _library(
+    ordinal: int, probe: bool, dtype: Precision = "float64"
+) -> tuple[ct.CDLL | None, str]:
+    if dtype not in ("float32", "float64"):
+        raise ValueError("native field dtype must be float32 or float64")
     key = "WF_SOLVER_LIBRARY" if ordinal < 0 else "WF_CUDA_LIBRARY"
     configured = os.environ.get(key)
     if not configured:
@@ -313,19 +332,21 @@ def _library(ordinal: int, probe: bool) -> tuple[ct.CDLL | None, str]:
             f"cannot load native field v1 from {key}={configured}"
         ) from exc
     if lib is not None:
-        _probe(lib, ordinal)
+        _probe(lib, ordinal, dtype)
     return lib, digest
 
 
-def library_digest(device: str | TorchDevice, *, probe: bool = True) -> str:
+def library_digest(
+    device: str | TorchDevice, *, probe: bool = True, dtype: Precision = "float64"
+) -> str:
     """Return the library SHA-256. Use probe=False before device admission.
 
     With probing disabled this reads the file without loading any shared object.
-    Only the default device probe establishes that a matching backend can run.
+    A device probe exercises Jacobi at the requested precision.
     """
     if type(probe) is not bool:
         raise ValueError("probe must be boolean")
-    return _library(_ordinal(device), probe)[1]
+    return _library(_ordinal(device), probe, dtype)[1]
 
 
 def _host(value: Any) -> Any:
@@ -503,7 +524,7 @@ def solve_field(
     maxiter: int | np.integer[Any] = 4000,
     constraints: QuadraticConstraints | StencilConstraints | None = None,
     *,
-    dtype: Literal["float64"] = "float64",
+    dtype: Precision = "float64",
     prepared: None = None,
     return_tensor: Literal[False] = False,
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
@@ -512,15 +533,25 @@ def solve_field(
 ) -> tuple[NDArray[np.float64], FieldInfo]:
     """Solve a nonperiodic ZYX grid and report the true free residual.
 
-    FP64 Jacobi runs on CPU and CUDA. AMG and spectral require a CPU.
+    Jacobi runs on CPU and CUDA. dtype="float32" uses FP32 iterations,
+    FP64 setup and true residual checks. The field always uses float64
+    storage to preserve exact hard values. AMG and spectral require FP64 CPU.
     Spectral requires a point gauge, all six faces prescribed or all fixed.
     On CPU field_atol also requires an absolute error certificate.
     Read info["converged"] before using the result. Budget exhaustion returns
     the current iterate. Invalid requests and backend failures raise.
     """
     start = time.perf_counter()
-    if dtype != "float64" or preconditioner not in ("jacobi", "amg", "spectral"):
-        raise ValueError("native fields require float64 and jacobi, amg or spectral")
+    if dtype not in ("float32", "float64") or preconditioner not in (
+        "jacobi",
+        "amg",
+        "spectral",
+    ):
+        raise ValueError(
+            "native fields require float32 or float64 and jacobi, amg or spectral"
+        )
+    if dtype == "float32" and (preconditioner != "jacobi" or field_atol is not None):
+        raise ValueError("native float32 requires jacobi without field_atol")
     if prepared is not None or return_tensor is not False or kernel is not None:
         raise ValueError(
             "native solves do not support prepared, return_tensor or kernel"
@@ -533,7 +564,7 @@ def solve_field(
         if field_atol <= 0:
             raise ValueError("field_atol must be positive")
     if ordinal >= 0 and preconditioner != "jacobi":
-        raise ValueError("native CUDA field solves require float64 and jacobi")
+        raise ValueError("native CUDA field solves require jacobi")
     try:
         import numpy as np
     except ImportError as exc:
@@ -616,7 +647,7 @@ def solve_field(
         anchors.flat[0] = 0
         gauge = {"kind": "zero", "flat_index": 0, "value": 0.0}
     request.fixed = anchors.ctypes.data_as(_Doubles)
-    lib, digest = _library(ordinal, probe=True)
+    lib, digest = _library(ordinal, probe=True, dtype=dtype)
     assert lib is not None
     field = np.full(shape, np.nan)
     accuracy = _Accuracy() if field_atol is not None else None
@@ -627,6 +658,7 @@ def solve_field(
         preconditioner,
         field_atol,
         accuracy,
+        dtype=dtype,
     )
     del row_buffers
     if not np.isfinite(field).all() or not np.all(
@@ -643,7 +675,7 @@ def solve_field(
         "residual_scale": report.residual_scale,
         "gauge": gauge,
         "reason": "converged" if report.converged else "maxiter",
-        "dtype": "float64",
+        "dtype": dtype,
         "preconditioner": preconditioner,
         "preconditioner_metadata": metadata,
         "backend": "native",

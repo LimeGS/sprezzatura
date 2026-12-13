@@ -107,6 +107,163 @@ class PreparedStorage(unittest.TestCase):
                 with self.assertRaisesRegex(sp.EngineError, "generation advanced"):
                     prepared._spilled_receipt(session, "snapshot", values)
 
+    def test_spill_archive_windows_preserve_full_order_and_normals(self):
+        from sprezzatura import _constraint_spill as spill
+        from sprezzatura import prepared
+        from winding_field.global_residual import verify
+
+        rng = np.random.default_rng(823)
+        shape = (3, 4, 6)
+        n = 49
+        slots = rng.integers(0, np.prod(shape), size=(n, 6))
+        coeff = rng.integers(-4, 5, size=(n, 6)) / 4
+        slots[0, 1] = slots[0, 0]
+        coeff[0, :2] = [0.25, 0.75]
+        labels = rng.integers(-1, 5, n)
+        labels[labels == 4] = 2**62
+        weights = rng.uniform(0.2, 1.2, n)
+        weights[::7] = 0
+        coeff[8] = 0  # Positive-weight, exterior-only members must still be centered.
+        labels[7:9] = 2
+        arrays = {
+            "nodes": np.asfortranarray(slots, dtype=">u8"),
+            "coefficients": np.asfortranarray(coeff, dtype=">f8"),
+            "weights": weights,
+            "targets": rng.normal(size=n),
+            "groups": labels,
+            "shape_zyx": shape,
+        }
+        rows = StencilConstraints(**arrays)
+        source = io.BytesIO()
+        np.savez_compressed(source, **arrays)
+        loaded = prepared._admit_constraints(source, True)
+        self.assertTrue(
+            all(
+                isinstance(x, np.memmap) and not x.flags.writeable
+                for x in loaded.values()
+            )
+        )
+        # Only two source rows fit in a validation/projection window.
+        with patch.object(spill, "_SLOTS", 12):
+            paged = spill.SpillConstraints(loaded, shape, 1024)
+        self.assertEqual(paged.step, 2)
+        self.assertEqual(rows.constant_gauge(float), paged.constant_gauge(float))
+        self.assertEqual(
+            list(prepared._stencils(rows.restrict((0, 0, 0), shape, self.fail), 1024)),
+            list(prepared._stencils(paged, 1024, spill=True)),
+        )
+        field = rng.normal(size=shape)
+        pins = np.full(shape, np.nan)
+        pins.flat[::11] = field.flat[::11]
+
+        def crop(data):
+            def read(lo, hi):
+                return data[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
+
+            return read
+
+        def observe(lo, hi):
+            region = tuple(np.subtract(hi, lo))
+            return (
+                np.zeros((*region, 3), "f4"),
+                np.ones(region, "f4"),
+                np.ones(region, bool),
+                {},
+            )
+
+        fixed = crop(pins)
+        normal = paged.verifier(field, prepared._anchors(fixed, shape, True), 2)
+        args = (shape, 2, [1, 2, 3], crop(field), observe)
+        expected = []
+        actual = []
+        original = verify(
+            *args, fixed=fixed, constraints=rows.restrict, regions=expected
+        )
+        streamed = verify(*args, fixed=fixed, constraint_normal=normal, regions=actual)
+        self.assertEqual(streamed, original)
+        self.assertEqual(actual, expected)
+        with self.assertRaisesRegex(ValueError, "single independent"):
+            verify(*args, constraints=rows.restrict, constraint_normal=normal)
+        with self.assertRaisesRegex(ValueError, "streamed constraint residual"):
+            verify(*args, constraint_normal=lambda *_: np.nan)
+
+    def test_spill_gauge_and_malformed_inputs(self):
+        from field_constraints import UnreliableGauge
+        from sprezzatura import _constraint_spill as spill
+        from sprezzatura import prepared
+
+        shape = (2, 2, 2)
+
+        def load(coefficients, groups=(-1, -1), budget=8):
+            source = io.BytesIO()
+            np.savez_compressed(
+                source,
+                nodes=[[0, 1], [1, 2]],
+                coefficients=coefficients,
+                shape_zyx=shape,
+                groups=groups,
+                targets=0,
+                weights=[1],
+            )
+            with patch.object(spill, "_SLOTS", 2):
+                return spill.SpillConstraints(
+                    prepared._admit_constraints(source, True), shape, budget
+                )
+
+        uncertain = [1.0, -1 + 2**-52]
+        with self.assertRaises(UnreliableGauge):
+            load([uncertain, [1, -1]]).constant_gauge(float)
+        self.assertTrue(load([uncertain, [1, 0]]).constant_gauge(float))
+        self.assertFalse(load([[1, 0], [0, 1]], [4, 4]).constant_gauge(float))
+        self.assertTrue(load([[1, 0], [1, 1]], [4, 4]).constant_gauge(float))
+        with self.assertRaisesRegex(ValueError, "row budget"):
+            load([[1, 0], [1, 1]], [4, 4], budget=0)
+        with (
+            np.errstate(over="ignore"),
+            self.assertRaisesRegex(ValueError, "invalid quadratic diagonal"),
+        ):
+            load([[1e280, 1], [1, 1]])
+        with self.assertRaisesRegex(ValueError, "invalid stencil weights/groups"):
+            load([[1, 0], [1, 1]], [-1, -2])
+
+    def test_spill_zip_io_is_bounded(self):
+        from zipfile import ZipExtFile, ZipFile
+
+        from sprezzatura import prepared
+
+        original = ZipExtFile.read
+
+        def read(member, n=-1):
+            self.assertTrue(0 <= n <= 65536)
+            return original(member, n)
+
+        data = io.BytesIO()
+        width = 16384
+        np.savez_compressed(
+            data,
+            nodes=np.zeros((3, width), "i8"),
+            coefficients=np.zeros((3, width), "f8"),
+            shape_zyx=[2, 2, 2],
+            weights=1,
+            targets=0,
+            groups=[-1] * 3,
+        )
+        with patch.object(ZipExtFile, "read", read):
+            arrays = prepared._admit_constraints(data, True)
+        self.assertEqual(arrays["nodes"].shape, (3, width))
+        broken = io.BytesIO()
+        with ZipFile(data) as src, ZipFile(broken, "w") as dst:
+            for name in src.namelist():
+                raw = src.read(name)
+                dst.writestr(
+                    name,
+                    b"\x93NUMPY\x02\x00" + b"\xff" * 4
+                    if name == "weights.npy"
+                    else raw,
+                )
+        with self.assertRaisesRegex(ValueError, "oversized constraint NPZ header"):
+            prepared._admit_constraints(broken, True)
+
     def test_reject_large_group_before_expanding_pairs(self):
         from sprezzatura import prepared
 
@@ -251,10 +408,26 @@ class NativePrepared(unittest.TestCase):
         }
         self.path.write_text(json.dumps(self.cfg))
 
+    def test_spilled_run_never_materializes_archive_or_full_restriction(self):
+        resident = sp.PreparedRun(self.path, self.root / "resident").execute(
+            "build", 128
+        )
+        with (
+            patch.object(StencilConstraints, "load", side_effect=AssertionError),
+            patch.object(StencilConstraints, "restrict", side_effect=AssertionError),
+        ):
+            paged = sp.PreparedRun(self.path, self.run, spill_rows=True)
+            paged.execute("build", 1)
+            complete = paged.execute("resume", 128)
+            self.assertEqual(complete, paged.execute("verify"))
+        for key in ("plan", "verification", "generation_sha256"):
+            self.assertEqual(complete[key], resident[key])
+        self.assertEqual(complete["field"]["sha256"], resident["field"]["sha256"])
+
     def test_check_grid_budget_before_opening_observations(self):
         for shape, spill, reason in (
             ((32, 32, 64), False, "191488 > 131072"),
-            ((64, 64, 129), True, "528384 > 524288"),
+            ((256, 256, 257), True, "16842752 > 16777216"),
         ):
             self.cfg["grid"]["shape_zyx"] = shape
             self.path.write_text(json.dumps(self.cfg))

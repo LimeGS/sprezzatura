@@ -1,4 +1,4 @@
-"""Private prepared CPU pilot. Only the native executable writes the workspace."""
+"""Prepared CPU sessions and opt-in workflows for installed scientific profiles."""
 
 from __future__ import annotations
 
@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Literal
 
 from .prepared import PreparedRun as PreparedRun
+from .problem import SPILL_NODES, SPILL_ROWS
 from .problem import FieldProblem as FieldProblem
+from .science import GlobalField as GlobalField
+from .science import Reconstruction as Reconstruction
+from .science import RunOptions as RunOptions
 
 
 class EngineError(RuntimeError):
@@ -55,9 +59,9 @@ class SolvePlan:
             or self.rtol != 1e-12
             or not re.fullmatch("[0-9a-f]{64}", self.problem_sha256)
             or type(self.nodes) is not int
-            or not 1 <= self.nodes <= 524288
+            or not 1 <= self.nodes <= SPILL_NODES
             or type(self.rows) is not int
-            or not 0 <= self.rows <= 2097152
+            or not 0 <= self.rows <= SPILL_ROWS
         ):
             raise ValueError("unexpected native plan")
 
@@ -307,7 +311,7 @@ def inspect(
     try:
         if block_size is not None and (
             type(block_size) is not int
-            or not 1 <= block_size <= (524288 if spill_rows else 65536)
+            or not 1 <= block_size <= (SPILL_NODES if spill_rows else 65536)
         ):
             raise ValueError("invalid block size")
         data = _call(

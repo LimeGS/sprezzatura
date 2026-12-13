@@ -42,6 +42,11 @@ class PagedField:
             raise IndexError("global scalar index outside field")
         if self._compiled is not None:
             return self.dtype.type(self._compiled[tuple(int(v) for v in index)])
+        value = self.tile(index)
+        return value[tuple(int(v) % self.chunk for v in index)]
+
+    def tile(self, index):
+        """Borrow one read-only C-contiguous tile for a validated global index."""
         key = tuple(int(v) // self.chunk for v in index)
         value = self.cache.pop(key, None)
         if value is None:
@@ -64,7 +69,7 @@ class PagedField:
             value.flags.writeable = False
             self._resident_bytes += value.nbytes
         self.cache[key] = value
-        return value[tuple(int(v) % self.chunk for v in index)]
+        return value
 
 
 def python_kernels():
@@ -92,7 +97,16 @@ class QualFields:
     acquisition lattice, with acquisition validity already applied.
     """
 
-    def __init__(self, native_shape, read_native, *, chunk=None, cache_bytes=8 << 20, downsample=2):
+    def __init__(
+        self,
+        native_shape,
+        read_native,
+        *,
+        chunk=None,
+        cache_bytes=8 << 20,
+        downsample=2,
+        engine=None,
+    ):
         if type(downsample) is not int or downsample not in (2, 4):
             raise ValueError("Qual downsampling must be2 or4")
         if len(native_shape) != 3 or any(
@@ -106,6 +120,7 @@ class QualFields:
         if (chunk + 48) * downsample > 256:
             raise ValueError("Qual chunk plus stencils exceeds native read bound")
         self.downsample = downsample
+        self.engine = engine
         self.shape = tuple(n // downsample for n in native_shape)
         self.read_native = read_native
         self.chunk = chunk
@@ -139,7 +154,10 @@ class QualFields:
         return np.rint(pooled / factor**3 * 255).clip(0, 255).astype("u1")
 
     def axes(self, lo, hi):
-        from avf_spline_generator.prepare import tensor_axes
+        if self.engine is None:
+            from avf_spline_generator.prepare import tensor_axes
+        else:
+            from .qual_native import tensor_axes
 
         start = np.maximum(0, lo - 16)
         end = np.minimum(self.shape, hi + 16)
@@ -154,15 +172,17 @@ class QualFields:
         return presence
 
     def centrality(self, lo, hi, family):
-        from avf_spline_generator import core
-
         start = np.maximum(0, lo - 8)
         end = np.minimum(self.shape, hi + 8)
         if np.any(start % 2):
             raise ValueError("centrality region must retain global checkerboard phase")
-        values = core.stage1_centrality_and_ridge(
-            self.presence(start, end, family), *self.axes(start, end), 2
-        )
+        arguments = (self.presence(start, end, family), *self.axes(start, end))
+        if self.engine is None:
+            from avf_spline_generator import core
+
+            values = core.stage1_centrality_and_ridge(*arguments, 2)
+        else:
+            values = self.engine.ridges(*arguments)
         inner = tuple(slice(a, b) for a, b in zip(lo - start, hi - start))
         return tuple(v[inner].copy() for v in values)
 
@@ -193,18 +213,22 @@ class CoverageReplay:
     Recreate ``fields()`` after a commit adds curves to invalidate its cache.
     """
 
-    def __init__(self, shape, fields, curves, *, chunk=32, cache_bytes=8 << 20):
+    def __init__(self, shape, fields, curves, *, chunk=32, cache_bytes=8 << 20, engine=None):
         self.shape = shape
         self.geometry = fields
+        self.engine = engine
         self.curves = curves
         self.chunk = chunk
         self.cache_bytes = cache_bytes
 
     def replay(self, lo, hi):
-        from avf_spline_generator import core
-        from .bounded_numba import as_numba, CoverageWindow
+        if self.engine is None:
+            from avf_spline_generator import core
+            from .bounded_numba import as_numba, CoverageWindow
 
-        outputs = [CoverageWindow(self.shape, tuple(lo), tuple(hi)) for _ in range(3)]
+            outputs = [CoverageWindow(self.shape, tuple(lo), tuple(hi)) for _ in range(3)]
+        else:
+            window = np.zeros((3, *tuple(hi - lo)), np.uint8)
         for points, tangents in self.curves(np.maximum(0, lo - 4), np.minimum(self.shape, hi + 4)):
             if (
                 points.ndim != 2
@@ -219,6 +243,9 @@ class CoverageReplay:
             keep = np.all((rounded + 3 >= lo) & (rounded - 3 < hi), axis=1)
             p = points[keep]
             t = tangents[keep]
+            if self.engine is not None:
+                self.engine.mark(self.geometry, lo, window, p, t)
+                continue
             core.mark_curve_coverage(
                 *outputs,
                 *(as_numba(self.geometry[n]) for n in ("centrality", "presence", "nx", "ny")),
@@ -227,6 +254,8 @@ class CoverageReplay:
                 len(p),
                 2.05,
             )
+        if self.engine is not None:
+            return tuple(window)
         return tuple(v.array for v in outputs)
 
     def fields(self):
@@ -242,13 +271,15 @@ class CoverageReplay:
         )
 
 
-def trace_one(seed_zyx, priority, fields, coverage):
+def trace_one(seed_zyx, priority, fields, coverage, *, engine=None):
     """Trace one global seed and return raw curves for an atomic journal commit."""
     seed = np.asarray(seed_zyx)
     if seed.shape != (3,) or seed.dtype.kind not in "iu" or priority not in (1, 2):
         raise ValueError("integer global seed and ridge priority required")
     if np.any(seed < 0) or np.any(seed >= fields["presence"].shape):
         raise ValueError("seed outside global tracing lattice")
+    if engine is not None:
+        return engine.trace(seed, priority, fields, coverage)
     from .bounded_numba import as_numba, trace_kernel
 
     points = np.empty((131075, 3), "f4")
@@ -277,7 +308,9 @@ def trace_one(seed_zyx, priority, fields, coverage):
     ]
 
 
-def trace_seeds(seeds, family, fields, journal, *, chunk=32, cache_bytes=8 << 20, stop=None):
+def trace_seeds(
+    seeds, family, fields, journal, *, chunk=32, cache_bytes=8 << 20, stop=None, engine=None
+):
     """Commit whole global seeds; resume reconstructs coverage from raw history."""
     next_seed = journal.next_seed(family)
     replay = CoverageReplay(
@@ -286,6 +319,7 @@ def trace_seeds(seeds, family, fields, journal, *, chunk=32, cache_bytes=8 << 20
         lambda lo, hi: journal.curves(family, lo, hi),
         chunk=chunk,
         cache_bytes=cache_bytes,
+        engine=engine,
     )
     from .bounded_seeds import SeedPreparationPaused
 
@@ -305,7 +339,7 @@ def trace_seeds(seeds, family, fields, journal, *, chunk=32, cache_bytes=8 << 20
                 continue
             if sequence != next_seed:
                 raise ValueError("global seed sequence has a gap")
-            curves = trace_one(seed, priority, fields, coverage)
+            curves = trace_one(seed, priority, fields, coverage, engine=engine)
             journal.commit(family, sequence, curves)
             if curves:
                 coverage = replay.fields()
@@ -334,16 +368,14 @@ def sample_field(field, xyz):
     return result.astype("f4")
 
 
-def finish_curves(curves, tracing, presence, family, native, *, downsample=2):
+def finish_curves(curves, tracing, presence, family, native, *, downsample=2, engine=None):
     """Pinned fitting with family validation at original native voxel centres."""
-    from avf_spline_generator import tracing as upstream
-    from avf_spline_generator import core
-    from .bounded_numba import as_numba, fit_kernel
-
     if family not in (1, 2):
         raise ValueError("invalid Qual family")
     if type(downsample) is not int or downsample not in (2, 4):
         raise ValueError("Qual downsampling must be2 or4")
+
+    sample = engine.sample if engine is not None else sample_field
 
     def valid_segments(points, tracing, family, native):
         delta = np.diff(points, axis=0)
@@ -356,12 +388,33 @@ def finish_curves(curves, tracing, presence, family, native, *, downsample=2):
                 ids = all_ids[start : start + step]
                 t = np.linspace(0, 1, int(n) + 1, dtype="f4")
                 q = (points[ids, None] + delta[ids, None] * t[None, :, None]).reshape(-1, 3)
-                values = [sample_field(field, q) for field in tracing]
+                values = [sample(field, q) for field in tracing]
                 good = values[family - 1] + 1e-4 >= values[2 - family]
                 v = native.sample(q * downsample + (downsample - 1) / 2)
                 good &= v[:, family - 1] + 1e-4 >= v[:, 2 - family]
                 valid[ids] = good.reshape(len(ids), -1).all(axis=1)
         return valid
+
+    if engine is not None:
+        # Reject invalid source segments before fitting. A fitted spline that
+        # crosses the other family retains its exact, validated raw piece.
+        pieces = []
+        for curve in curves:
+            points = np.asarray(curve, dtype="f4")
+            valid = valid_segments(points, tracing, family, native)
+            edges = np.diff(np.r_[False, valid, False].astype("i1"))
+            for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+                piece = points[start : end + 1]
+                fitted = engine.fit(piece, presence)
+                if len(fitted) >= 2 and valid_segments(fitted, tracing, family, native).all():
+                    piece = fitted
+                pieces.append(piece)
+        offsets = np.r_[0, np.cumsum([len(p) for p in pieces])].astype("i8")
+        return (np.concatenate(pieces) if pieces else np.empty((0, 3), "f4")), offsets
+
+    from avf_spline_generator import tracing as upstream
+    from avf_spline_generator import core
+    from .bounded_numba import as_numba, fit_kernel
 
     kernels = SimpleNamespace(**dict(vars(core), fit_and_resample_splines=fit_kernel()))
     namespace = dict(vars(upstream), valid_segments=valid_segments, core=kernels)

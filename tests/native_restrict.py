@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+from block_solver import solve_blocks
 from constraint_templates import StencilConstraints
 from field_constraints import QuadraticConstraints, combine_constraints
 from field_store import BlockStore
@@ -255,6 +256,47 @@ class Restriction(unittest.TestCase):
         got.validate_local_pairs(shape, 3.0)
         with self.assertRaises(ValueError):
             got.validate_local_pairs(shape, 4.0)
+
+    def test_global_fp32_gauge_precedes_local_dirichlet_anchors(self):
+        shape = (1, 1, 8)
+        for coefficients, labels in (
+            ([[1.0, -1 + 2.0**-30]], [-1]),
+            ([[1.0, 0], [0, 1 + 2.0**-30]], [81, 81]),
+        ):
+            archive = StencilConstraints(
+                [[0, 7]] * len(labels), coefficients, shape, groups=labels
+            )
+            local = restrict(archive, (0, 0, 0), shape, np.zeros(8).__getitem__)
+            csr = archive.restrict((0, 0, 0), shape, np.zeros(8).__getitem__)
+            for rows in (archive, local, csr):
+                self.assertTrue(constant_gauge(rows))
+                with self.assertRaisesRegex(ValueError, "not representable"):
+                    constant_gauge(rows, np.float32)
+                with self.assertRaisesRegex(ValueError, "not representable"):
+                    rows.constant_gauge(np.float32)
+            for provider in (archive, lambda lo, hi, reader, rows=csr: rows):
+                with tempfile.TemporaryDirectory() as temp:
+                    path = Path(temp) / "unresolved"
+                    with self.assertRaisesRegex(ValueError, "not representable"):
+                        solve_blocks(
+                            path,
+                            shape,
+                            4,
+                            {"fixture": "fp32-gauge"},
+                            lambda lo, hi: self.fail(
+                                "observations loaded before gauge check"
+                            ),
+                            order=[(0, 0, 0), (0, 0, 1)],
+                            halo=1,
+                            origin_xyz=(0, 0, 0),
+                            spacing_xyz=(1, 1, 1),
+                            kernel="native",
+                            dtype="float32",
+                            constraints=provider,
+                        )
+                    self.assertFalse((path / "CHECKPOINT.json").exists())
+        with self.assertRaisesRegex(ValueError, "precision"):
+            constant_gauge(archive, np.float16)
 
     def test_gauge(self):
         for coeff, expected in (

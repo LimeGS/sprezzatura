@@ -86,9 +86,13 @@ public:
     std::size_t amg_levels() const;
     void partition(std::size_t width, std::size_t workers = 1, std::size_t factor = 0);
     std::size_t coarse_factor() const { return factor_; }
-    const std::vector<std::size_t>& batch_ends() const { return batch_ends_; }
+    // Streaming traversal keeps spilled schedules on disk. Explicitly
+    // requesting the full list materializes a resident copy for the caller.
+    std::size_t batch_count() const;
+    std::size_t batch_end(std::size_t i) const;
+    const std::vector<std::size_t>& batch_ends() const;
     std::size_t block_size() const { return block_size_; }
-    std::size_t blocks() const { return batch_ends_.empty() ? 0 : batch_ends_.back(); }
+    std::size_t blocks() const { return block_size_ ? 1 + (nodes() - 1) / block_size_ : 0; }
     State initial() const;
     PagedState initial_paged() const;
     Report verify(const PagedState& s) const;
@@ -143,7 +147,12 @@ private:
 };
 
 inline constexpr std::size_t problem_byte_limit = 24 * 1024 * 1024;
-inline constexpr std::size_t spill_byte_limit = 272 * 1024 * 1024;
+// One 256-cubed grid, up to three edge rows plus one observation per
+// node. Additional stencils share the same row, term and byte ceilings.
+inline constexpr std::size_t spill_nodes = 256 * 256 * 256;
+inline constexpr std::size_t spill_rows = 4 * spill_nodes;
+inline constexpr std::size_t spill_terms = 2 * spill_rows;
+inline constexpr std::size_t spill_byte_limit = std::size_t{8704} << 20;
 inline constexpr std::size_t iteration_limit = 1000000;
 inline constexpr double tolerance = 1e-12;
 }  // namespace wf

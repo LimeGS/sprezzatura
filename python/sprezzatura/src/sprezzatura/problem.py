@@ -12,6 +12,13 @@ from pathlib import Path
 
 XYZ = tuple[float, float, float]
 
+# Keep these admission ceilings in lockstep with wf/prepared.hpp. The native
+# reader checks each independently, including aggregate term and byte counts.
+SPILL_NODES = 256**3
+SPILL_ROWS = 4 * SPILL_NODES
+SPILL_TERMS = 2 * SPILL_ROWS
+SPILL_MIB = 8704
+
 
 def _scalar(x: float) -> float:
     if isinstance(x, bool) or not isinstance(x, (float, int)):
@@ -47,7 +54,7 @@ def _grid_budget(shape: tuple[int, ...], spill: bool) -> tuple[int, int]:
     if len(shape) != 3 or any(type(axis) is not int or axis < 1 for axis in shape):
         raise ValueError("expected positive ZYX dimensions")
     nodes = math.prod(shape)
-    node_cap, row_cap = (524288, 2097152) if spill else (65536, 131072)
+    node_cap, row_cap = (SPILL_NODES, SPILL_ROWS) if spill else (65536, 131072)
     if nodes > node_cap:
         raise ValueError(f"native node limit exceeded: {nodes} > {node_cap}")
     edges = sum(nodes - nodes // axis for axis in shape)

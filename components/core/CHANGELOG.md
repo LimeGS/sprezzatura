@@ -6,6 +6,9 @@ versions follow the GitHub releases.
 ## [Unreleased]
 
 ### Added
+- `StencilConstraints.canonical_rows()` exposes immutable validated arrays.
+  `canonical_gauge()` checks complete row groups in bounded windows.
+  See [file-backed preparation](../../docs/prepared-spill.md).
 - With the matching SDK, `solve_field`, `solve_with_relations` and `solve_schwarz`
   accept `kernel="native"` for FP64 CPU solves. These routes support absolute
   field-error checks. CUDA local PCG supports Jacobi and residual stopping.

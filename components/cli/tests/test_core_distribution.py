@@ -93,7 +93,7 @@ def test_spline_dependency_matches_provenance_and_frozen_archives():
     provenance = json.loads((ROOT / "provenance/qual.json").read_text())
     spline = next(
         Requirement(value)
-        for value in config["project"]["dependencies"]
+        for value in config["project"]["optional-dependencies"]["generation"]
         if Requirement(value).name == "avf-spline-generator"
     )
     assert SPLINE_REV == provenance["spline_revision"]

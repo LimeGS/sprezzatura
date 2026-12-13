@@ -145,8 +145,12 @@ def _remainder(parser, tokens):
     return tokens, []
 
 
-def _value(action, value):
-    if isinstance(
+def convert_setting(action, value):
+    if getattr(action, "action", None) in (
+        "store_true",
+        "store_false",
+        argparse.BooleanOptionalAction,
+    ) or isinstance(
         action,
         (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse.BooleanOptionalAction),
     ):
@@ -185,11 +189,15 @@ def _value(action, value):
             return [scalar(v, types[i]) if types else scalar(v) for i, v in enumerate(value)]
         return scalar(value)
 
-    if isinstance(action, argparse._AppendAction):
+    if isinstance(action, argparse._AppendAction) or getattr(action, "action", None) == "append":
         if not isinstance(value, list):
             raise ValueError(action.dest + " must be a list")
         return [item(v) for v in value]
     return item(value)
+
+
+# The historical template checker imports this private name.
+_value = convert_setting
 
 
 def parse_options(parser, argv=None, *, paths=(), lexical_paths=(), sources=None):
@@ -251,7 +259,7 @@ def parse_options(parser, argv=None, *, paths=(), lexical_paths=(), sources=None
             raise ValueError("unknown settings: " + ", ".join(sorted(set(settings) - set(actions))))
         for name, value in settings.items():
             action = actions[name]
-            value = _value(action, value)
+            value = convert_setting(action, value)
             positions = [p[1] for p in paths if isinstance(p, tuple) and p[0] == name]
             if value is not None and (
                 action.type is Path or name in paths or name in lexical_paths or positions

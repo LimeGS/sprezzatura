@@ -1,4 +1,4 @@
-"""Host-side C++ stencil restrictions for the scientific FP64 field engine."""
+"""Host-side C++ stencil restrictions for the scientific field engine."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from . import EngineError
 from ._engine import library
 
 if TYPE_CHECKING:
@@ -123,6 +124,10 @@ def _bind(lib: ct.CDLL) -> ct.CDLL:
         _Error,
     ]
     lib.wf_constraint_gauge_v1.restype = ct.c_int
+    fp32 = getattr(lib, "wf_constraint_gauge_fp32_v1", None)
+    if fp32 is not None:
+        fp32.argtypes = lib.wf_constraint_gauge_v1.argtypes
+        fp32.restype = ct.c_int
     lib.wf_stencil_stack_v1.argtypes = [
         ct.POINTER(_Layout),
         ct.POINTER(_Layout),
@@ -246,9 +251,7 @@ class Rows:
     _exterior_values: NDArray[np.float64]
 
     def constant_gauge(self, precision: Any) -> bool:
-        if np.dtype(precision) != np.float64:
-            raise ValueError("native restrictions require float64")
-        return constant_gauge(self)
+        return constant_gauge(self, precision)
 
     def _structural_arrays(self) -> tuple[NDArray[Any], ...]:
         return (
@@ -297,8 +300,16 @@ class Rows:
 
 def constant_gauge(
     constraints: StencilConstraints | QuadraticConstraints | Rows,
+    precision: Any = np.float64,
 ) -> bool:
-    """Distinguish a provable offset witness from an exactly shift-invariant archive."""
+    """Resolve the original offset using the requested iteration precision.
+
+    A nonzero response lost to rounding cannot be replaced by an origin pin.
+    Check before restricting rows to blocks with artificial boundary anchors.
+    """
+    dtype = np.dtype(precision)
+    if dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+        raise ValueError("native gauge precision must be float32 or float64")
     if hasattr(constraints, "matrix"):
         csr = cast("QuadraticConstraints | Rows", constraints)
         matrix = csr.matrix
@@ -316,7 +327,16 @@ def constant_gauge(
         offset_ptr = None
     anchored = ct.c_int()
     error = ct.create_string_buffer(256)
-    if _bind(library()).wf_constraint_gauge_v1(
+    lib = _bind(library())
+    try:
+        gauge = (
+            lib.wf_constraint_gauge_fp32_v1
+            if dtype == np.float32
+            else lib.wf_constraint_gauge_v1
+        )
+    except AttributeError as exc:
+        raise EngineError("host engine lacks the FP32 gauge check") from exc
+    if gauge(
         n,
         width,
         data.size,

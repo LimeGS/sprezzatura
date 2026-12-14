@@ -1,6 +1,7 @@
 #include "arrays_detail.hpp"
 #include "wf/json.hpp"
 
+#include <atomic>
 #include <dlfcn.h>
 #include <zlib.h>
 
@@ -216,12 +217,16 @@ static bool chunk_present(const Path& root, const Layout& layout, const Dims& in
         }
         name += std::to_string(number);
     }
+    // Only a missing entry means an omitted chunk. Any other failure is an error.
     std::error_code ec;
-    return std::filesystem::exists(std::filesystem::symlink_status(file / name, ec));
+    const auto status = std::filesystem::symlink_status(file / name, ec);
+    if (status.type() == std::filesystem::file_type::not_found) return false;
+    require(!ec, "cannot inspect Zarr chunk: " + (file / name).string());
+    return true;
 }
 
 static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
-                       unsigned char* output) {
+                       unsigned char* output, std::atomic<std::size_t>& absent) {
     require(layout.shape.size() == 3 && !layout.fortran && layout.type.kind == 'u' &&
             layout.type.width == 1, "expected a C-order rank-three uint8 Zarr array");
     const Box box(layout.shape, lo, hi);
@@ -240,6 +245,7 @@ static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
         }
         const auto width = high[2] - low[2];
         const bool present = !layout.zero_fill || chunk_present(path, layout, chunk);
+        if (!present) ++absent;
         const Bytes bytes = present ? read_chunk(path, layout, chunk) : Bytes{};
         for (auto z = low[0]; z < high[0]; ++z)
             for (auto y = low[1]; y < high[1]; ++y) {
@@ -270,6 +276,7 @@ struct ArrayReader::Impl {
     arrays::Dims extent, chunks;
     std::unique_ptr<arrays::Layout> zarr;
     arrays::Cache cache;
+    mutable std::atomic<std::size_t> absent{0};
     explicit Impl(const Path& input) : path(input) {
         if (std::filesystem::is_directory(path)) {
             zarr = std::make_unique<arrays::Layout>(arrays::metadata(path));
@@ -284,8 +291,10 @@ const arrays::Dims& ArrayReader::shape() const { return impl_->extent; }
 const arrays::Dims& ArrayReader::chunks() const { return impl_->chunks; }
 void ArrayReader::bytes(Shape lo, Shape hi, unsigned char* output) const {
     if (!impl_->zarr) arrays::npy_bytes(impl_->path, arrays::Span(lo), arrays::Span(hi), output);
-    else arrays::zarr_bytes(impl_->path, *impl_->zarr, arrays::Span(lo), arrays::Span(hi), output);
+    else arrays::zarr_bytes(impl_->path, *impl_->zarr, arrays::Span(lo), arrays::Span(hi), output,
+                            impl_->absent);
 }
+std::size_t ArrayReader::absent_chunk_reads() const { return impl_->absent.load(); }
 Array ArrayReader::crop(Shape lo, Shape hi) const {
     if (!impl_->zarr) return load_crop(impl_->path, lo, hi);
     return arrays::zarr_read(impl_->path, *impl_->zarr, lo, hi, impl_->cache);

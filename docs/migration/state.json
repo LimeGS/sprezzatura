@@ -2,8 +2,10 @@
   "fibre_stream": {
     "date": "2026-12-14",
     "contract": "C-SDK-019",
-    "requirements": ["SDK-064", "SDK-065", "SDK-066", "SDK-067", "SDK-068", "SDK-069", "SDK-070", "SDK-071", "SDK-072"],
+    "requirements": ["SDK-064", "SDK-065", "SDK-066", "SDK-067", "SDK-068", "SDK-069", "SDK-070", "SDK-071", "SDK-072", "SDK-073", "SDK-074", "SDK-075"],
     "command": "sprezzatura fibres",
+    "logic_review": "mirrored borders, last window moved back, family check on unpooled probabilities",
+    "synthetic_crops": "7, no sheet change, one block within 0.1 percent of the resident length",
     "ctest_cases": 82,
     "thread_sanitizer": "no report on the stream test",
     "provider_smoke": "two Qual cases passed on CPU",

@@ -9,12 +9,18 @@ P01 is the first incomplete qualification gate. The full release remains open.
 The coordinator decodes CT by window layers, skips air windows and sends batches to one PyTorch worker per device over a private socket. Windows and pooled maps do not reach the disk.
 Each window keeps a core of 96 samples from 128. The tiled route keeps 48. The worker runs the segmentation head only, with optional BF16 autocast, and returns pooled uint8 probabilities.
 Tracer threads trace blocks of the pooled lattice while the workers predict later layers. `qual_lattice_curves` traces one block. `ArrayReader::bytes` reads uint8 crops without the FP64 copy.
-[Contract C-SDK-019](../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds nine requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
+[Contract C-SDK-019](../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds twelve requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
 
 A Linux x86-64 Release build passed 82 CTest cases. A ThreadSanitizer build of the stream test reported no race. The two Qual cases of the provider smoke suite passed on CPU.
 The native command ran end to end on CPU with the PyTorch worker and a narrow synthetic network, in FP32 and under BF16 autocast.
 No GPU ran this command. No real scan, real checkpoint or whole scroll exercised it. The target of one hour per scroll has no measurement.
-A stopped run cannot resume. Blocks check the fibre family on the tracing lattice only. A fibre that crosses a block face becomes two fibres. The command writes no AFV database.
+A stopped run cannot resume. A fibre that crosses a block face becomes two fibres. The command writes no AFV database.
+
+A logic review before the first GPU run compared the stream with the villa and fibrs predictors and the reference Qual tracer. It changed three behaviours.
+Window borders now mirror the selection as the reference predictors do. The last window of an axis now ends at the last tracing cell. Blocks now check the fibre family on the unpooled probabilities also, through `source_check`.
+The review also fixed a default of zero tracer threads on hosts with few threads, silent zeros for unreadable Zarr chunks, a stop during the model load and a discarded result after a late worker failure. The digests are now taken before the run.
+On seven synthetic crops with known layers (outside this repository), one block gave the fibre length of the resident trace within 0.1 percent and no sheet change. Blocks of 64 cells kept 95 to 97 percent of that length with no sheet change.
+With the source check, ten live layers of a scan of 8,000 by 8,000 samples can hold about 140 GB. This figure is an estimate from buffer sizes.
 
 ## Sheet lock for Qual traces · 14 December 2026
 

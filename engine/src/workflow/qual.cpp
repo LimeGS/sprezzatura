@@ -344,6 +344,7 @@ struct Fields {
     std::size_t workers = 1; // resident lattices only
     std::vector<float> full;
     std::vector<U8> pooled, nx, ny;
+    std::array<const U8*,2> acquired{}; // borrowed uint8 acquisition maps of a streamed block
 
     Fields(Acquisition& source, int downsample,const Path& dir)
         : disk_input(&source), native(source.shape), factor(downsample) {
@@ -354,10 +355,14 @@ struct Fields {
         tensor_blocks(disk::qual::edge);
     }
 
-    // Streamed blocks arrive on the tracing lattice. No acquisition copy
-    // exists, so valid() checks the family on this lattice only.
-    Fields(const U8* vertical, const U8* horizontal, Shape lattice, int downsample, std::size_t lanes)
-        : factor(downsample), workers(lanes) {
+    // Streamed blocks arrive on the tracing lattice. The optional uint8
+    // acquisition maps (scaled to 255, as valid() scales `full`) stay with
+    // the caller. Without them valid() checks the family on this lattice only.
+    Fields(const U8* vertical, const U8* horizontal, Shape lattice, int downsample, std::size_t lanes,
+           const U8* source_vertical = nullptr, const U8* source_horizontal = nullptr)
+        : factor(downsample), workers(lanes), acquired{source_vertical, source_horizontal} {
+        if (bool(source_vertical) != bool(source_horizontal))
+            throw std::invalid_argument("supply both acquisition maps or none");
         Shape source;
         for (int i = 0; i < 3; ++i) source[i] = lattice[i]*std::size_t(factor);
         if (!vertical || !horizontal || !disk::qual_supported(source, factor))
@@ -553,7 +558,7 @@ struct Fields {
         }
         std::vector<float> v(n+1), h(n+1);
         for (int level = 0; level <= 1; ++level) {
-            if (level && full.empty() && !disk_input) break;
+            if (level && full.empty() && !disk_input && !acquired[0]) break;
             const Dims& dims = level ? native : shape;
             if (level)
                 for (auto& x : points) x = float(x)*factor + (factor-1)*.5f;
@@ -566,10 +571,12 @@ struct Fields {
                     disk_input->sample(f,points.data(),n+1,f ? h.data() : v.data());
                     continue;
                 }
-                const void* data = level ? static_cast<const void*>(full.data()+f*volume(native))
-                                         : static_cast<const void*>(pooled.data()+f*cells);
+                const bool bytes = !level || acquired[0];
+                const void* data = !level ? static_cast<const void*>(pooled.data()+f*cells)
+                                 : acquired[0] ? static_cast<const void*>(acquired[f])
+                                 : static_cast<const void*>(full.data()+f*volume(native));
                 const ::Source source{data, nullptr, 0};
-                check(wf_qual_sample(dims.data(), &source, level ? 4 : 1, points.data(), n+1,
+                check(wf_qual_sample(dims.data(), &source, bytes ? 1 : 4, points.data(), n+1,
                                      f ? h.data() : v.data()), "family validation");
             }
             for (int i = 0; i <= n; ++i)
@@ -1242,14 +1249,16 @@ void trace_fields(Fields& fields, Traced& out, const Geometry& map_grid, const S
 
 QualCurves qual_lattice_curves(const std::uint8_t* vertical, const std::uint8_t* horizontal,
                                Shape lattice, const Geometry& source, int downsample,
-                               const SheetLock& lock, std::size_t workers) {
+                               const SheetLock& lock, std::size_t workers,
+                               const std::uint8_t* source_vertical,
+                               const std::uint8_t* source_horizontal) {
     if (lock.enabled) check_lock(lock);
     if (!workers || workers > 64) throw std::invalid_argument("Qual workers must be 1 to 64");
     for (int i = 0; i < 3; ++i)
         if (!(source.spacing[i] > 0) || !std::isfinite(source.origin[i]))
             throw std::invalid_argument("invalid Qual lattice geometry");
     Traced out{{}, Pairs(source)};
-    Fields fields(vertical, horizontal, lattice, downsample, workers);
+    Fields fields(vertical, horizontal, lattice, downsample, workers, source_vertical, source_horizontal);
     trace_fields(fields, out, source, lock, workers);
     return std::move(out.curves);
 }

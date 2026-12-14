@@ -40,6 +40,8 @@ public:
     // This call keeps no state, so threads can read disjoint crops at once.
     // An absent Zarr chunk yields zeros if the fill value is zero or null.
     void bytes(Shape lo, Shape hi, unsigned char* output) const;
+    // Reads of absent Zarr chunks that bytes() answered with zeros so far.
+    std::size_t absent_chunk_reads() const;
 };
 
 } // namespace wf::flow

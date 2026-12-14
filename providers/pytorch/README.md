@@ -75,13 +75,15 @@ and file contracts. They do not measure trained model accuracy.
 
 For [fibres in one stream](../../docs/native-fibres.md) the coordinator
 starts the provider with `qual-v2`, one device, the checkpoint, a private
-directory and `--stream WINDOW BORDER BATCH PRECISION ENGINE`. The worker
+directory and `--stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT`. The worker
 sends one ASCII `R` after it has loaded and verified the weights. Each
 request is one ASCII `B`, a little-endian uint32 window count, then that
 many uint8 windows in ZYX order. The reply is one ASCII `Y`, then for each
 window the vertical and the horizontal fibre probability of its core,
-mean-pooled by two and scaled to uint8. The worker exits when the host
-closes the socket. It writes no file.
+mean-pooled by two and scaled to uint8. With the output `both` the unpooled
+uint8 probabilities of the core come first for each window. The output
+`pooled` omits them. The worker exits when the host closes the socket. It
+writes no file.
 
 The worker normalizes each window as the pinned adapter does and runs the
 segmentation head only. On a CUDA device it uses channels-last memory and

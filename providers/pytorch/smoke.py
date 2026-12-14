@@ -214,10 +214,12 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             for window in windows:
                 fibres = torch.from_numpy(
                     adapter.predict(window)[2][16:112, 16:112, 16:112]
+                ).permute(3, 0, 1, 2)
+                pooled = torch.nn.functional.avg_pool3d(fibres, 2)
+                expected.append(
+                    ((fibres * 255).round().numpy(), (pooled * 255).round().numpy())
                 )
-                pooled = torch.nn.functional.avg_pool3d(fibres.permute(3, 0, 1, 2), 2)
-                expected.append((pooled * 255).round().numpy())
-        self.assertGreater(float(np.ptp(np.stack(expected))), 4.0)
+        self.assertGreater(float(np.ptp(np.stack([e[1] for e in expected]))), 4.0)
         child_code = """
 import sys, runpy
 from winding_field import models
@@ -249,6 +251,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             "2",
             "fp32",
             "eager",
+            "both",
             digest,
         ]
 
@@ -275,15 +278,15 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                         host.sendall(b"B" + count.to_bytes(4, "little"))
                         host.sendall(windows[first : first + count].tobytes())
                         self.assertEqual(receive(host, 1), b"Y")
-                        raw = receive(host, count * 2 * 48**3)
-                        result = np.frombuffer(raw, np.uint8).reshape(
-                            count, 2, 48, 48, 48
-                        )
+                        size = 2 * 96**3 + 2 * 48**3
+                        raw = np.frombuffer(receive(host, count * size), np.uint8)
+                        raw = raw.reshape(count, size)
                         for k in range(count):
-                            error = np.abs(
-                                result[k].astype(np.float32) - expected[first + k]
-                            )
-                            self.assertLessEqual(float(error.max()), 1.0)
+                            full = raw[k, : 2 * 96**3].reshape(2, 96, 96, 96)
+                            pooled = raw[k, 2 * 96**3 :].reshape(2, 48, 48, 48)
+                            for got, want in zip((full, pooled), expected[first + k]):
+                                error = np.abs(got.astype(np.float32) - want)
+                                self.assertLessEqual(float(error.max()), 1.0)
                     host.close()
                     self.assertEqual(process.wait(timeout=60), 0)
                 finally:

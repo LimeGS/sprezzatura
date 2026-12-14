@@ -46,33 +46,57 @@ distances in the same unit.
 | `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
 | `sheet_lock` | `true` | Applies the sheet lock with its default options. |
+| `source_check` | `true` | Checks the fibre family of each segment on the unpooled probabilities also. |
 
 Each window keeps its core, `window - 2 * border` samples per axis. The
-cores partition the selection, starting at its first sample. A border
-beyond the selection repeats the edge samples of the selection. With the
-defaults a window is 128 samples wide and keeps 96. One tracing cell
-holds two samples per axis.
+cores start at the first selected sample and step by one core. The last
+window of an axis moves back and ends at the last tracing cell. It supplies
+only the cells that no earlier core holds. A border beyond the selection
+mirrors the selection about its edge sample and does not repeat that
+sample. The villa and fibrs predictors use the same window lattice and
+the same padding. With the defaults a window is 128 samples wide and
+keeps 96. One tracing cell holds two samples per axis.
+
+The sum of `trace_block` and twice `trace_halo` is at most 640 cells.
 
 ## How the stream runs
 
 1. Reader threads decode one layer of windows at a time and decode the
    next layer in advance. An absent Zarr chunk yields zeros if the fill
-   value is zero or null.
+   value is zero or null. Any other chunk error fails the run.
 2. The coordinator skips air windows and sends the other windows to the
    workers in batches over a private socket. No window reaches the disk.
 3. Each worker returns the vertical and the horizontal fibre probability
    of each core, pooled by two and scaled to uint8. The coordinator
-   assembles these cores into layers of the tracing lattice.
+   assembles these cores into layers of the tracing lattice. With
+   `source_check` the worker also returns the unpooled uint8 probabilities
+   and the coordinator keeps them with the layer.
 4. A row of trace blocks starts when its layers are complete. Tracer
    threads run while the workers predict later layers.
 5. Each block reads its own cells and a halo, and traces them with
-   `qual_lattice_curves`. Each fibre point goes to the block that owns its
-   tracing cell. A fibre that crosses a block face becomes two fibres.
+   `qual_lattice_curves`. With `source_check` the tracer rejects a segment
+   whose family is not the stronger one on the unpooled probabilities, as
+   the reference Qual tracer and the resident adapter do. Each fibre point
+   goes to the block that owns its tracing cell. A fibre that crosses a
+   block face becomes two fibres. No fibre is longer than one block.
 6. The coordinator releases a layer when no pending block reads it.
 
 The coordinator holds two CT slabs of `window` planes, the live layers of
-the tracing lattice and the lattices of the active blocks. On a synthetic
-block of 288 cells per axis one tracer thread held less than 0.7 GiB.
+the tracing lattice and the maps of the active blocks. The number of live
+layers is at most the layer span of one block row plus three. With the
+defaults that is 9 or 10 layers.
+
+| Memory | Without `source_check` | With `source_check` |
+| --- | --- | --- |
+| One predicted window in a live layer, defaults | 0.22 MB | 2.0 MB |
+| One active block of 288 cells per axis | less than 0.7 GiB | about 0.4 GiB more |
+
+A scan of 8,000 by 8,000 samples has about 7,000 windows per layer. Ten
+live layers of such a scan with no air hold about 140 GB with the source
+check and about 15 GB without it. A smaller `trace_block` holds fewer
+layers. The receipt reports the peak resident memory of the coordinator
+in `peak_resident_bytes`. These figures are estimates from the sizes of
+the buffers. No whole scan supports them.
 
 ## Read the result
 
@@ -83,8 +107,17 @@ Coordinates are sample indices of the source array. An integer value is
 the centre of a sample. The order of records can change between runs.
 
 `fibres.json` records the selection, options, device count, window counts,
-fibre totals, sheet lock counters, SHA-256 digests of the recipe and the
-checkpoint, and these times in seconds.
+fibre totals and SHA-256 digests of the recipe and the checkpoint. The
+coordinator takes both digests before the first window.
+
+| Field | Meaning |
+| --- | --- |
+| `block_counters` | Seeds and sheet lock cuts, summed over blocks. A halo cell counts in each block that reads it. |
+| `absent_chunk_reads` | Reads of Zarr chunks that are absent and yield the fill value. |
+| `worker_exit` | `clean`, or `failed after the last reply` if a worker failed while it closed. |
+| `peak_resident_bytes` | Peak resident memory of the coordinator without the workers. |
+
+The receipt records these times in seconds.
 
 | Field | Meaning |
 | --- | --- |
@@ -98,11 +131,16 @@ checkpoint, and these times in seconds.
 ## Limits
 
 * A stop request returns `STOPPED`. A stopped or failed run leaves no
-  receipt and cannot resume. Start again in a new directory.
-* The blocks trace the pooled lattice only. The resident Qual adapter also
-  checks each segment on the acquisition samples.
+  receipt and cannot resume. Start again in a new directory. A tracer
+  thread finishes its current block before it stops.
+* The coordinator sets no time limit for a worker that stays silent.
+* Where the last window of an axis overlaps the previous core, the villa
+  predictor averages both predictions. The stream keeps the earlier core.
 * Windows start at the first selected sample. The tiled route anchors its
   cores at index zero of the source. Results at core faces can differ.
+* On seven synthetic scenes, blocks of 64 and of 32 cells kept 95 to 97
+  and 90 to 93 percent of the fibre length of one block. No trace changed
+  sheet. No real scan supports this.
 * A window other than 128 changes the statistics that the model normalizes
   with. No measurement of the effect on fibres exists.
 * No measurement of BF16 against FP32 on sheet changes exists.

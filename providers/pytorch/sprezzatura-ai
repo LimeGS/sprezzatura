@@ -27,12 +27,13 @@ def predict(network, name, output, tiled):
             )
 
 
-def stream(network, device, window, border, batch, precision, engine):
+def stream(network, device, window, border, batch, precision, engine, output):
     """Predict whole batches of Qual V2 windows over the private socket.
 
     Request: b"B", a little-endian uint32 count, then count windows of uint8 CT.
     Reply: b"Y", then for each window the vertical and the horizontal fibre
-    probability of its core, pooled by two and scaled to uint8.
+    probability of its core, pooled by two and scaled to uint8. With output
+    "both" the unpooled uint8 probabilities of the core come first.
     """
     import socket
 
@@ -48,6 +49,8 @@ def stream(network, device, window, border, batch, precision, engine):
         raise ValueError("invalid stream geometry")
     if precision not in ("fp32", "bf16") or engine not in ("eager", "compile"):
         raise ValueError("invalid stream options")
+    if output not in ("pooled", "both"):
+        raise ValueError("invalid stream output")
     cuda = torch.device(device).type == "cuda"
     backbone = network.model.backbone
 
@@ -105,8 +108,17 @@ def stream(network, device, window, border, batch, precision, engine):
         pooled = torch.nn.functional.avg_pool3d(probabilities, 2)
         if not torch.isfinite(pooled).all():
             raise ValueError("Qual V2 returned nonfinite predictions")
-        return (pooled * 255).round_().clamp_(0, 255).to(torch.uint8).cpu().contiguous()
 
+        def scaled(x):
+            return (x * 255).round_().clamp_(0, 255).to(torch.uint8).flatten(1)
+
+        # Pool before scaling, as the reference tracer prefers.
+        parts = [scaled(pooled)]
+        if output == "both":
+            parts.insert(0, scaled(probabilities))
+        return torch.cat(parts, dim=1).cpu().contiguous()
+
+    reply = 2 * half**3 + (2 * (2 * half) ** 3 if output == "both" else 0)
     sock.sendall(b"R")
     head = bytearray(5)
     while True:
@@ -119,21 +131,21 @@ def stream(network, device, window, border, batch, precision, engine):
             raise ValueError("invalid stream request")
         receive(view[: count * size])
         result = predict(count)
-        if result.shape != (count, 2, half, half, half):
+        if result.shape != (count, reply):
             raise ValueError("invalid stream result")
         sock.sendall(b"Y")
         sock.sendall(memoryview(result.numpy()).cast("B"))
 
 
 def main(name, device, checkpoint, output, *options):
-    streaming = len(options) == 6 and options[0] == "--stream" and name == "qual-v2"
+    streaming = len(options) == 7 and options[0] == "--stream" and name == "qual-v2"
     if options not in ((), ("--tiles",)) and not streaming:
         raise ValueError("invalid provider options")
     classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
     if streaming:
         window, border, batch = (int(text) for text in options[1:4])
-        stream(network, device, window, border, batch, options[4], options[5])
+        stream(network, device, window, border, batch, *options[4:])
         return
     if not options:
         predict(network, name, Path(output), False)

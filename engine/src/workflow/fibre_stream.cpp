@@ -24,6 +24,7 @@
 #include <mutex>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
@@ -52,7 +53,9 @@ struct Settings {
     Index block = 256, halo = 16;
     std::string precision = "bf16", engine = "eager";
     int air = 0;
+    bool source_check = true;
     SheetLock lock;
+    std::string digest; // SHA-256 of the recipe as read
 };
 
 Dims triple(const Json& j) {
@@ -63,16 +66,18 @@ Dims triple(const Json& j) {
 
 Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<ArrayReader>& owner) {
     const auto j = read_json(file);
+    const auto digest = file_hash(file);
     for (const auto& [key, value] : j.object()) {
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock"};
+            "sheet_lock","source_check"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
     require(j.at("schema").str() == "sprezzatura-fibres-v1", "invalid fibre stream schema");
     Settings s;
+    s.digest = digest;
     const auto& ct = j.at("ct");
     const auto base = fs::absolute(file).parent_path();
     s.ct = ct.is_string() ? ct.str() : ct.at("path").str();
@@ -113,19 +118,22 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     // By default the decoders take a quarter of the threads and the tracers the rest.
     const Index threads = std::max<Index>(4, std::thread::hardware_concurrency());
     s.readers = count("readers", std::clamp<Index>(threads/4, 2, 8), 1, 64);
-    s.tracers = count("tracers", std::min<Index>(256, threads-s.readers), 1, 256);
+    s.tracers = count("tracers", std::clamp<Index>(threads > s.readers ? threads-s.readers : 1, 1, 256),
+                      1, 256);
     s.block = count("trace_block", s.block, 16, 512);
     s.halo = count("trace_halo", s.halo, 0, 128);
     s.air = int(count("air", 0, 0, 254));
     // The network has six halvings. Pooling by two needs an even border.
     require(s.window%64 == 0 && s.border%2 == 0 && 2*s.border < s.window,
             "window must be a multiple of 64 with an even border below half of it");
+    // No block is wider than the nominal width.
     require(s.block+2*s.halo <= 640, "trace block with halo exceeds 640 cells");
     if (j.has("precision")) s.precision = j.at("precision").str();
     require(s.precision == "bf16" || s.precision == "fp32", "precision must be bf16 or fp32");
     if (j.has("engine")) s.engine = j.at("engine").str();
     require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
     s.lock.enabled = !j.has("sheet_lock") || j.at("sheet_lock").boolean();
+    s.source_check = !j.has("source_check") || j.at("source_check").boolean();
     return s;
 }
 
@@ -216,8 +224,13 @@ class Worker {
         constexpr int flags = 0;
 #endif
         for (Index done = 0; done < count;) {
-            const auto n = send(fd, data+done, count-done, flags);
-            if (n < 0 && errno == EINTR) continue;
+            if (stop()) throw std::runtime_error("fibre stream interrupted");
+            pollfd p{fd, POLLOUT, 0};
+            const int rc = poll(&p, 1, 100);
+            if (!rc || (rc < 0 && errno == EINTR)) continue;
+            require(rc > 0, "presence worker socket failed");
+            const auto n = send(fd, data+done, count-done, flags|MSG_DONTWAIT);
+            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
             require(n > 0, "presence worker unavailable");
             done += Index(n);
         }
@@ -228,7 +241,8 @@ public:
         : stop(std::move(interrupted)) {
         std::string a[]{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
                         "--stream", std::to_string(s.window), std::to_string(s.border),
-                        std::to_string(s.batch), s.precision, s.engine};
+                        std::to_string(s.batch), s.precision, s.engine,
+                        s.source_check ? "both" : "pooled"};
         std::vector<char*> argv;
         for (auto& text : a) argv.push_back(text.data());
         argv.push_back(nullptr);
@@ -311,6 +325,8 @@ struct Block {
 };
 struct Layer {
     std::vector<U8> data; // two maps of depth*cells[1]*cells[2] bytes
+    // With the source check: one core of both families per predicted window.
+    std::vector<std::unique_ptr<U8[]>> cores;
     Index depth = 0, pending = 0, users = 0;
     bool complete = false;
 };
@@ -320,12 +336,22 @@ struct Row {
     std::vector<Block> blocks;
 };
 
-// Even cuts keep every block between half and one and a half nominal widths.
+// Even cuts. No block is wider than the nominal width or narrower than half of it.
 std::vector<Index> cuts(Index cells, Index nominal) {
-    const Index n = std::max<Index>(1, (cells+nominal/2)/nominal);
+    const Index n = std::max<Index>(1, (cells+nominal-1)/nominal);
     std::vector<Index> out(n+1);
     for (Index i = 0; i <= n; ++i) out[i] = i*cells/n;
     return out;
+}
+
+// numpy.pad(mode="reflect"): mirror about the first and the last sample
+// without repeating them, as often as the pad needs.
+Index reflect(std::int64_t i, Index length) {
+    if (length == 1) return 0;
+    const auto period = 2*(std::int64_t(length)-1);
+    auto m = i%period;
+    if (m < 0) m += period;
+    return Index(m >= std::int64_t(length) ? period-m : m);
 }
 
 struct Totals {
@@ -339,8 +365,13 @@ class Stream {
     const Settings& s;
     const ArrayReader& ct;
     const RunOptions& options;
-    const Index core, half;  // owned voxels and cells per window axis
+    const Index core, half;  // owned samples and cells per window axis
     Dims cells{}, windows{};
+    // First core sample of each window. Cores start every `core` samples.
+    // The last window moves back so that its core ends with the last cell,
+    // as the villa tile lattice does. Window i owns samples
+    // [core*i, core*(i+1)) below the end of the cells.
+    std::array<std::vector<Index>,3> origin;
     Index plane;             // samples in one CT plane
     std::vector<Layer> layers;
     std::vector<Row> rows;
@@ -371,15 +402,20 @@ class Stream {
         room.notify_all();
     }
 
-    Index window_base(Index layer) const { return core*layer; } // first owned plane
+    std::int64_t slab_base(Index layer) const {
+        return std::int64_t(origin[0][layer]) - std::int64_t(s.border);
+    }
+    // Planes that the slab of this layer shares with the slab before it.
+    Index carried(Index layer) const {
+        return layer ? s.window-(origin[0][layer]-origin[0][layer-1]) : 0;
+    }
 
-    // Planes k of a slab hold z = clamp(core*layer - border + k). Read the
-    // planes that the previous layer did not hold.
+    // Plane k of a slab holds z = base + k. Read the planes inside the
+    // selection that the previous slab did not hold.
     void read_planes(std::vector<U8>& slab, Index layer) {
         const auto start = Clock::now();
-        const auto base = std::int64_t(window_base(layer)) - std::int64_t(s.border);
-        const std::int64_t first = layer ? std::int64_t(2*s.border) : 0;
-        const std::int64_t za = std::max<std::int64_t>(0, base+first);
+        const auto base = slab_base(layer);
+        const std::int64_t za = std::max<std::int64_t>(0, base+std::int64_t(carried(layer)));
         const std::int64_t zb = std::min<std::int64_t>(std::int64_t(s.size[0])-1, base+std::int64_t(s.window)-1);
         if (za <= zb) {
             // One task per chunk column decodes every chunk once.
@@ -416,36 +452,40 @@ class Stream {
         read_ns += std::uint64_t(seconds(start)*1e9);
     }
 
-    // Carry the shared planes from the previous slab and repeat the end planes.
+    // Carry the shared planes from the previous slab, then reflect the planes
+    // that lie outside the selection.
     void close_slab(std::vector<U8>& slab, const std::vector<U8>* previous, Index layer) {
-        const auto base = std::int64_t(window_base(layer)) - std::int64_t(s.border);
-        if (previous)
-            std::memcpy(slab.data(), previous->data()+core*plane, 2*s.border*plane);
-        const std::int64_t last = std::int64_t(s.size[0])-1;
+        const auto base = slab_base(layer);
+        if (const Index shared = carried(layer))
+            std::memcpy(slab.data(), previous->data()+(s.window-shared)*plane, shared*plane);
         for (std::int64_t k = 0; k < std::int64_t(s.window); ++k) {
-            const std::int64_t z = base+k, source = std::clamp<std::int64_t>(z, 0, last)-base;
-            if (source != k) std::memcpy(slab.data()+Index(k)*plane, slab.data()+Index(source)*plane, plane);
+            const std::int64_t z = base+k;
+            if (z >= 0 && z < std::int64_t(s.size[0])) continue;
+            const auto source = std::int64_t(reflect(z, s.size[0]))-base;
+            require(source >= 0 && source < std::int64_t(s.window), "reflected plane outside its slab");
+            std::memcpy(slab.data()+Index(k)*plane, slab.data()+Index(source)*plane, plane);
         }
     }
 
     bool extract(const std::vector<U8>& slab, Index wy, Index wx, std::vector<U8>& out) const {
         const Index n = s.window;
         out.resize(n*n*n);
-        const auto y0 = std::int64_t(core*wy)-std::int64_t(s.border);
-        const auto x0 = std::int64_t(core*wx)-std::int64_t(s.border);
-        const auto ny = std::int64_t(s.size[1]), nx = std::int64_t(s.size[2]);
+        const auto y0 = std::int64_t(origin[1][wy])-std::int64_t(s.border);
+        const auto x0 = std::int64_t(origin[2][wx])-std::int64_t(s.border);
+        const auto nx = std::int64_t(s.size[2]);
+        // The samples inside the selection form one run. Reflect the others.
         const std::int64_t left = std::clamp<std::int64_t>(-x0, 0, std::int64_t(n));
         const std::int64_t stop = std::clamp<std::int64_t>(nx-x0, left, std::int64_t(n));
+        std::vector<Index> column(n);
+        for (Index x = 0; x < n; ++x) column[x] = reflect(x0+std::int64_t(x), s.size[2]);
         U8 peak = 0;
         for (Index z = 0; z < n; ++z)
             for (Index y = 0; y < n; ++y) {
-                const auto sy = std::clamp<std::int64_t>(y0+std::int64_t(y), 0, ny-1);
-                const U8* row = slab.data() + z*plane + Index(sy)*s.size[2];
+                const U8* row = slab.data() + z*plane + reflect(y0+std::int64_t(y), s.size[1])*s.size[2];
                 U8* target = out.data() + (z*n+y)*n;
                 if (stop > left) std::memcpy(target+left, row+(x0+left), Index(stop-left));
-                // The selection has at least four samples, so an edge sample exists.
-                if (left) std::memset(target, row[0], Index(left));
-                if (stop < std::int64_t(n)) std::memset(target+stop, row[nx-1], n-Index(stop));
+                for (Index x = 0; x < Index(left); ++x) target[x] = row[column[x]];
+                for (Index x = Index(stop); x < n; ++x) target[x] = row[column[x]];
                 if (peak <= s.air) peak = std::max(peak, *std::max_element(target, target+n));
             }
         return peak > s.air;
@@ -475,31 +515,76 @@ class Stream {
         if (queued_rows == rows.size()) blocks.close();
     }
 
+    Index core_bytes() const { return 2*core*core*core; }
+    Index pooled_bytes() const { return 2*half*half*half; }
+
     void feed(Worker& worker) {
-        const Index window_bytes = s.window*s.window*s.window, core_bytes = 2*half*half*half;
+        const Index window_bytes = s.window*s.window*s.window;
+        const Index reply = (s.source_check ? core_bytes() : 0) + pooled_bytes();
         std::vector<Job> batch;
-        std::vector<U8> input(s.batch*window_bytes), result(s.batch*core_bytes);
+        std::vector<U8> input(s.batch*window_bytes), result(s.batch*reply);
         for (;;) {
             batch.clear();
             if (!jobs.pop(batch, s.batch)) return;
             for (Index i = 0; i < batch.size(); ++i)
                 std::memcpy(input.data()+i*window_bytes, batch[i].data.data(), window_bytes);
             const auto start = Clock::now();
-            worker.predict(input.data(), batch.size(), window_bytes, result.data(), core_bytes);
+            worker.predict(input.data(), batch.size(), window_bytes, result.data(), reply);
             predict_ns += std::uint64_t(seconds(start)*1e9);
             for (Index i = 0; i < batch.size(); ++i) {
                 const auto& job = batch[i];
                 auto& layer = layers[job.layer];
-                const Index area = cells[1]*cells[2];
-                const Index y0 = half*job.y, x0 = half*job.x;
-                const Index width = std::min(half, cells[2]-x0);
+                const U8* answer = result.data() + i*reply;
+                if (s.source_check) {
+                    auto copy = std::make_unique<U8[]>(core_bytes());
+                    std::memcpy(copy.get(), answer, core_bytes());
+                    // Each window has its own slot. Blocks read it after the layer completes.
+                    layer.cores[job.y*windows[2]+job.x] = std::move(copy);
+                    answer += core_bytes();
+                }
+                // Copy the cells that this window owns.
+                const Index at[3]{job.layer, job.y, job.x};
+                Index first[3], last[3], skip[3];
+                for (int d = 0; d < 3; ++d) {
+                    first[d] = half*at[d];
+                    last[d] = std::min(half*(at[d]+1), cells[d]);
+                    skip[d] = first[d]-origin[d][at[d]]/2;
+                }
+                const Index area = cells[1]*cells[2], width = last[2]-first[2];
                 for (Index c = 0; c < 2; ++c)
-                    for (Index z = 0; z < layer.depth; ++z)
-                        for (Index y = 0; y < half && y0+y < cells[1]; ++y)
-                            std::memcpy(layer.data.data() + (c*layer.depth+z)*area + (y0+y)*cells[2] + x0,
-                                        result.data() + i*core_bytes + ((c*half+z)*half+y)*half, width);
+                    for (Index z = first[0]; z < last[0]; ++z)
+                        for (Index y = first[1]; y < last[1]; ++y)
+                            std::memcpy(layer.data.data() + (c*layer.depth+(z-first[0]))*area + y*cells[2] + first[2],
+                                        answer + ((c*half+skip[0]+(z-first[0]))*half + skip[1]+(y-first[1]))*half + skip[2],
+                                        width);
                 ++predicted;
                 window_done(job.layer);
+            }
+        }
+    }
+
+    // The uint8 probabilities at the source pitch for a box of cells.
+    void source_box(const Dims& lo, const Dims& size, std::vector<U8>& out) const {
+        const Dims n{2*size[0], 2*size[1], 2*size[2]};
+        const Index count = n[0]*n[1]*n[2], face = core*core;
+        out.assign(2*count, 0);
+        const auto window = [&](int d, Index sample) { return std::min(sample/core, windows[d]-1); };
+        for (Index z = 0; z < n[0]; ++z) {
+            const Index gz = 2*lo[0]+z, wz = window(0, gz), lz = gz-origin[0][wz];
+            const auto& layer = layers[wz];
+            for (Index y = 0; y < n[1]; ++y) {
+                const Index gy = 2*lo[1]+y, wy = window(1, gy), ly = gy-origin[1][wy];
+                for (Index x = 0; x < n[2];) {
+                    const Index gx = 2*lo[2]+x, wx = window(2, gx);
+                    // The run ends where the next window starts to own samples.
+                    const Index end = wx+1 < windows[2] ? core*(wx+1) : 2*cells[2];
+                    const Index run = std::min(n[2]-x, end-gx);
+                    if (const auto& data = layer.cores[wy*windows[2]+wx])
+                        for (Index c = 0; c < 2; ++c)
+                            std::memcpy(out.data() + c*count + (z*n[1]+y)*n[2] + x,
+                                        data.get() + c*core*face + lz*face + ly*core + (gx-origin[2][wx]), run);
+                    x += run;
+                }
             }
         }
     }
@@ -542,8 +627,13 @@ class Stream {
                 geometry.spacing[d] = s.spacing[d];
                 geometry.origin[d] = s.spacing[d]*double(s.lo[2-d] + 2*lo[2-d]);
             }
+            std::vector<U8> source;
+            if (s.source_check) source_box(lo, size, source);
+            const Index samples = 8*count;
             auto traced = qual_lattice_curves(maps.data(), maps.data()+count, {size[0], size[1], size[2]},
-                                              geometry, 2, s.lock, 1);
+                                              geometry, 2, s.lock, 1,
+                                              s.source_check ? source.data() : nullptr,
+                                              s.source_check ? source.data()+samples : nullptr);
             local.seeds = traced.seeds;
             local.no_normal = traced.no_normal;
             local.off_plane = traced.off_plane;
@@ -612,6 +702,7 @@ class Stream {
         for (Index l = row.first; l <= row.last; ++l)
             if (!--layers[l].users) {
                 std::vector<U8>().swap(layers[l].data);
+                std::vector<std::unique_ptr<U8[]>>().swap(layers[l].cores);
                 --live;
             }
         room.notify_all();
@@ -624,6 +715,8 @@ public:
         for (int d = 0; d < 3; ++d) {
             cells[d] = s.size[d]/2;
             windows[d] = (cells[d]+half-1)/half;
+            for (Index i = 0; i < windows[d]; ++i) origin[d].push_back(core*i);
+            if (2*cells[d] >= core) origin[d].back() = 2*cells[d]-core;
         }
         require(windows[0]*windows[1]*windows[2] <= (Index{1} << 40), "too many windows");
         layers.resize(windows[0]);
@@ -636,7 +729,7 @@ public:
             row.first = (z[r] > s.halo ? z[r]-s.halo : 0)/half;
             row.last = (std::min(cells[0], z[r+1]+s.halo)-1)/half;
             for (Index l = row.first; l <= row.last; ++l) ++layers[l].users;
-            cap = std::max(cap, row.last-row.first+5);
+            cap = std::max(cap, row.last-row.first+3);
             for (Index i = 0; i+1 < y.size(); ++i)
                 for (Index k = 0; k+1 < x.size(); ++k)
                     row.blocks.push_back({r, {z[r], y[i], x[k]}, {z[r+1], y[i+1], x[k+1]}});
@@ -644,8 +737,6 @@ public:
     }
 
     std::uint64_t window_count() const { return windows[0]*windows[1]*windows[2]; }
-    const Dims& lattice() const { return cells; }
-    Index core_width() const { return core; }
 
     // Returns false after a stop request.
     bool run(std::vector<std::unique_ptr<Worker>>& workers, const Path& file, Json::Object& report) {
@@ -681,6 +772,7 @@ public:
                     if (stopped()) { paused = !failed; break; }
                     auto& l = layers[layer];
                     l.data.assign(2*l.depth*cells[1]*cells[2], 0);
+                    if (s.source_check) l.cores.resize(windows[1]*windows[2]);
                     l.pending = windows[1]*windows[2];
                     ++live;
                 }
@@ -755,7 +847,7 @@ public:
         time["worker_seconds"] = real(double(predict_ns.load())/1e9);
         time["trace_thread_seconds"] = real(double(trace_ns.load())/1e9);
         report["fibre_totals"] = Json(fibres);
-        report["sheet_lock_cuts"] = Json(cut);
+        report["block_counters"] = Json(cut);
         report["windows"] = Json(win);
         report["timing"] = Json(time);
         report["trace_blocks"] = whole(totals.blocks);
@@ -781,17 +873,30 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     }
     const auto out = fs::absolute(options.output);
     require(!out.empty() && !fs::exists(fs::symlink_status(out)), "choose a new output directory");
+    // The digests describe the inputs as they were before the run.
+    const auto weights = file_hash(checkpoint);
     wf::sys::require_io(fs::create_directory(out), "cannot create the output directory", out);
     const auto stage = out/"stage";
     wf::sys::require_io(fs::create_directory(stage), "cannot create the worker directory", stage);
 
+    Json::Object result;
+    const auto halted = [&] {
+        result["status"] = Json(std::string("STOPPED"));
+        result["output"] = Json(out.string());
+        return Json(result).dump();
+    };
     Stream stream(s, *reader, options);
     const auto begin = Clock::now();
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
     for (const auto& name : names)
         workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
-    for (auto& worker : workers) worker->ready();
+    try {
+        for (auto& worker : workers) worker->ready();
+    } catch (...) {
+        if (stop()) return halted();
+        throw;
+    }
     const double load = seconds(begin);
 
     const auto whole = [](std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); };
@@ -801,14 +906,11 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         return Json(items);
     };
     Json::Object report;
-    const bool done = stream.run(workers, out/"fibres.partial", report);
-    Json::Object result;
-    if (!done) {
-        result["status"] = Json(std::string("STOPPED"));
-        result["output"] = Json(out.string());
-        return Json(result).dump();
-    }
-    for (auto& worker : workers) worker->finish();
+    if (!stream.run(workers, out/"fibres.partial", report)) return halted();
+    // Every reply has arrived. A worker that fails to exit cannot change the fibres.
+    bool clean = true;
+    for (auto& worker : workers)
+        try { worker->finish(); } catch (const std::exception&) { clean = false; }
     std::error_code ec;
     fs::remove_all(stage, ec);
     fs::rename(out/"fibres.partial", out/"fibres.bin");
@@ -817,8 +919,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     std::snprintf(text, sizeof text, "%.3f", load);
     report["schema"] = Json(std::string("sprezzatura-fibres-receipt-v1"));
     report["status"] = Json(std::string("TRACED"));
-    report["config_sha256"] = Json(file_hash(config));
-    report["checkpoint_sha256"] = Json(file_hash(checkpoint));
+    report["config_sha256"] = Json(s.digest);
+    report["checkpoint_sha256"] = Json(weights);
     report["binary_sha256"] = Json(options.binary_sha256);
     report["ct"] = Json(s.ct.string());
     report["lo_zyx"] = list({s.lo[0], s.lo[1], s.lo[2]});
@@ -844,6 +946,13 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["trace_block"] = whole(s.block);
     report["trace_halo"] = whole(s.halo);
     report["sheet_lock"] = Json(s.lock.enabled);
+    report["source_check"] = Json(s.source_check);
+    report["absent_chunk_reads"] = whole(reader->absent_chunk_reads());
+    report["worker_exit"] = Json(std::string(clean ? "clean" : "failed after the last reply"));
+    // Peak resident memory of the coordinator; the workers are not included.
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    report["peak_resident_bytes"] = whole(std::uint64_t(usage.ru_maxrss)*1024);
     report["model_load_seconds"] = Json(Json::Number{text});
     report["fibres_bytes"] = whole(fs::file_size(out/"fibres.bin"));
     {

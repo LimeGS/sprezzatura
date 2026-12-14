@@ -199,26 +199,54 @@ struct Rows {
         finish(weight,target,origin);
     }
 
-    void pairs(const Crop& crop,const Path& path,Index count,Index nodes,double weight,Index local_nodes) {
-        const auto before=weights.size();
-        for (Index start=0;start<count;) {
-            const auto end=start+std::min<Index>(count-start,4096);
-            const auto list=load_crop(path,Dims{start,0},Dims{end,2});
-            check(list.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
-            for (Index i=0;i<list.data.size();i+=2) {
-                const auto u=node(list.data[i],nodes),v=node(list.data[i+1],nodes);
-                const auto a=crop.local(u),b=crop.local(v);
-                if (a==b || !weight) continue;
-                check(weights.size()-before<std::max<Index>(65536,8*local_nodes),
-                      "too many pairs in window");
-                if (a!=SIZE_MAX && b!=SIZE_MAX) add(std::min(a,b),weight,0,0,std::max(a,b));
-                else {
-                    const auto [x,pin]=crop.outside(a==SIZE_MAX ? u : v);
-                    add(std::min(a,b),weight,x,pin);
+    void pairs(const Crop& crop,const Path& path,Index count,Index nodes,double weight) {
+        auto scan=[&](auto accept) {
+            for (Index start=0;start<count;) {
+                const auto end=start+std::min<Index>(count-start,4096);
+                const auto list=load_crop(path,Dims{start,0},Dims{end,2});
+                check(list.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
+                for (Index i=0;i<list.data.size();i+=2) {
+                    const auto u=node(list.data[i],nodes),v=node(list.data[i+1],nodes);
+                    const auto a=crop.local(u),b=crop.local(v);
+                    if (a==b || !weight) continue;
+                    accept(std::min(a,b),std::max(a,b),a==SIZE_MAX ? u : v);
                 }
+                start=end;
             }
-            start=end;
+        };
+        // Large tables can be sparse in this crop. Reserve only the touching
+        // rows and avoid doubling seven buffers as a dense crop grows.
+        if (count>65536 && weight) {
+            Index rows=0,slots=0;
+            scan([&](Index,Index b,Index) {
+                const Index width=b==SIZE_MAX ? 1 : 2;
+                check(rows<starts.max_size()-starts.size() &&
+                      width<=columns.max_size()-columns.size()-slots,"pair CSR size overflow");
+                ++rows;
+                slots+=width;
+            });
+            starts.reserve(starts.size()+rows);
+            columns.reserve(columns.size()+slots);
+            coefficients.reserve(coefficients.size()+slots);
+            weights.reserve(weights.size()+rows);
+            current.reserve(current.size()+rows);
+            rhs.reserve(rhs.size()+rows);
+            groups.reserve(groups.size()+rows);
         }
+        // The exterior is immutable during restriction of this one crop.
+        // Reuse its last point read, never fold or reorder duplicate terms.
+        Index previous=SIZE_MAX;
+        double x=0,pin=0;
+        scan([&](Index a,Index b,Index exterior) {
+            if (b!=SIZE_MAX) add(a,weight,0,0,b);
+            else {
+                if (previous!=exterior) {
+                    std::tie(x,pin)=crop.outside(exterior);
+                    previous=exterior;
+                }
+                add(a,weight,x,pin);
+            }
+        });
     }
 
     void stencils(const Crop& crop,const Archive& a,const wf::StencilLabels* labels=nullptr) {

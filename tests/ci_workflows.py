@@ -108,12 +108,28 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
 
+    def test_extended_gpu_wheels(self):
+        pins = subprocess.check_output(
+            ["bash", str(ROOT / "tools/ci_accelerators.sh"), "--pins"], text=True
+        )
+        names = set()
+        for line in pins.replace("\\\n", " ").splitlines():
+            requirement, *hashes = line.split()
+            self.assertRegex(requirement, r"^[a-z0-9-]+==[\w.+]+$")
+            name = requirement.split("==")[0]
+            self.assertNotIn(name, names)
+            names.add(name)
+            self.assertTrue(hashes)
+            for digest in hashes:
+                self.assertRegex(digest, r"^--hash=sha256:[0-9a-f]{64}$")
+        self.assertTrue({"torch", "triton", "nvidia-cudss-cu12"} <= names)
+
     def test_dispatch_defaults_and_guard(self):
         directory = ROOT / ".github/workflows"
         gpu = load(directory / "gpu-qualification.yml")
         profile = gpu["on"]["workflow_dispatch"]["inputs"]["profile"]
         self.assertEqual(profile["default"], "science")
-        self.assertEqual(profile["options"], ["science", "native"])
+        self.assertEqual(profile["options"], ["science", "native", "extended"])
         mode = gpu["on"]["workflow_dispatch"]["inputs"]["multi_gpu"]
         self.assertEqual((mode["type"], mode["default"]), ("boolean", "false"))
         migration = load(directory / "migration.yml")

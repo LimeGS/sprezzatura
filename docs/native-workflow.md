@@ -16,7 +16,7 @@ value of `NOT_RUN` gives no GPU test result.
 Use `sprezzatura COMMAND --config FILE --output DIR`. Select the command
 by the product you need. Each command has its own JSON input format.
 The functions in these headers take the same two paths and return JSON.
-These four commands run locally through the CLI or C++ SDK.
+For `recover_field`, also pass the SHA-256 digest of the calling binary.
 
 | Product | Command and instructions | C++ entry point |
 | --- | --- | --- |
@@ -24,6 +24,12 @@ These four commands run locally through the CLI or C++ SDK.
 | Measured correction from fibres | [correct-field](native-correction.md) | `wf/correction.hpp` · `wf::flow::correct_field` |
 | Ray crossings for a spiral fit | [export-spiral-crossings](native-crossings.md) | `wf/crossings.hpp` · `wf::flow::export_spiral_crossings` |
 | Aligned image stack | [export-uvw](native-uvw.md) | `wf/uvw.hpp` · `wf::flow::export_uvw` |
+| Spiral geometry | [spiral-quality](native-spiral-quality.md) | `wf/spiral_quality.hpp` · `wf::flow::spiral_quality` |
+| Surface, field and CT agreement | [audit-surface](native-surface-audit.md) | `wf/surface_audit.hpp` · `wf::flow::audit_surface` |
+| Historical solver checkpoint | [recover-field](native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
+| Radial mesh | [extract-range](native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
+| Combined mesh | [join-ranges](native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |
+| Mesh pieces | [cut-range](native-range.md) | `wf/range.hpp` · `wf::flow::cut_range` |
 
 Review the calibration and correction reports before you extract surfaces.
 The crossing store is input to a separate fitter. It contains no fitted mesh.

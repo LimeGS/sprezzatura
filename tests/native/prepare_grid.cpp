@@ -235,7 +235,9 @@ void fibres(const Path& root,RunOptions op) {
     }
     configure(R"("qual":"first.npy")",8,R"(,"constraints":"rows.npz")");
     reject(run,"choose explicit stencils or Qual fibres");
-    for (int z:{3,262145}) {
+    configure(R"("qual":"first.npy")",262145);
+    reject(run,"Qual probability shape mismatch");
+    for (int z:{3,16777217}) {
         configure(R"("qual":"first.npy")",z);
         reject(run,"outside Qual tracing limits");
     }

@@ -1,4 +1,19 @@
 {
+  "scientific_replay": {
+    "date": "2026-12-14",
+    "historical_recovery": "exact field and mask, fresh solve in 24 sweeps",
+    "qual_stationary_nodes": 16842752,
+    "qual_stationary_rows": 12166,
+    "address_limit_mib": 128,
+    "crop": "PHerc0139 w035",
+    "cpu_relative_residual": 9.222831275899681e-11,
+    "observed_vertices": 4800,
+    "triangle_centers": 9188,
+    "centers_without_full_support": 1,
+    "physical_acceptance": false,
+    "extended_gpu": "pending",
+    "complete_scroll": "deferred to larger hardware"
+  },
   "local_event_log": {
     "date": "2026-12-14",
     "guide": "docs/native-events.md",
@@ -22,7 +37,13 @@
     "date": "2026-12-14",
     "profile": "native",
     "scope": "two analytic field blocks, FP32 and FP64",
-    "hardware": "pending"
+    "hardware": "PASS",
+    "run": 49315164114,
+    "attempt": 2,
+    "revision": "a86397569fabadbe93ea47f5a9f788421e0a61d6",
+    "devices": ["GTX 1660", "GTX 1660"],
+    "precision": ["fp32", "fp64"],
+    "three_sweep_convergence": false
   },
   "linux_cpu_replay": {
     "date": "2026-12-14",

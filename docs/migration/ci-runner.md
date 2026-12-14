@@ -197,3 +197,25 @@ single-card result. The receipts include warm timings, hardware samples at 100 m
 and field hashes. Samples can miss short memory peaks. Compare timings
 only for these blocks. Use the default **science** profile for the installed
 campaign. A native pass cannot qualify Triton, cuDSS or a full scroll.
+
+The native profile also solves a manufactured 209,475-node field to
+convergence. The test compares the sweep trajectory, the final field
+and the residual with the CPU reference. It reports elapsed times
+separately from the small block measurements.
+
+## Extended GPU checks
+
+Select **extended** with the same revision and reservation. Use **multi_gpu**
+to include the two-card tests. This profile runs all native checks first.
+It also runs the demo, a [real CT crop](../native-real-crop.md), the CUDA
+field oracle, cuDSS flattening and Triton kernels. With both cards, it
+checks that a checkpoint rejects a change in device order and tests the
+multi-device SDK. The crop uses a fixed number of sweeps for the split
+case. Only the single-window case must reach convergence.
+
+Allow public HTTPS downloads for the pinned crop and test wheels. The job
+creates a Python 3.12 environment outside the checkout. The test harness
+selects the CUDA 12.8 wheels and their hashes from the imported CLI locks.
+The standalone C++ package does not include these dependencies.
+Check the job conclusion and the individual results in the private receipts.
+`NATIVE_FIELD_PASS` applies only to the first part of this profile.

@@ -464,6 +464,29 @@ int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
 }
 }  // namespace
 
+extern "C" int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result, char error[256]) {
+    if (error) error[0] = '\0';
+    try {
+        require(ordinal >= 0 && result, "invalid CUDA identity request");
+        cudaDeviceProp properties{};
+        check(cudaGetDeviceProperties(&properties, ordinal));
+        wf_cuda_identity_v1 info{};
+        static_assert(sizeof(info.uuid) == sizeof(properties.uuid.bytes));
+        std::copy_n(properties.uuid.bytes, sizeof(info.uuid), info.uuid);
+        info.major = properties.major;
+        info.minor = properties.minor;
+        check(cudaRuntimeGetVersion(&info.runtime_version));
+        check(cudaDriverGetVersion(&info.driver_version));
+        *result = info;
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown CUDA identity failure");
+    }
+    return 1;
+}
+
 extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
                                  size_t capacity, wf_field_report_v1* report, char error[256]) {
     return dispatch<double>(input, output, capacity, report, error);

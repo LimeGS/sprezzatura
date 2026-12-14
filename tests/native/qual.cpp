@@ -1,10 +1,12 @@
 #include "wf/qual.hpp"
+#include "../../engine/src/workflow/qual_pages.hpp"
 #include "wf/arrays.hpp"
 #include "wf/pipeline.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 
@@ -268,6 +270,98 @@ struct Scratch {
     ~Scratch() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
 };
 
+void capacity(const Path& dir) {
+    check(std::filesystem::create_directory(dir),"new capacity directory required");
+    constexpr std::size_t n=257*256*256;
+    save_array(dir/"g.npy",{{257,256,256,3},std::vector<double>(n*3)},"|u1");
+    save_array(dir/"mask.npy",{{257,256,256},std::vector<double>(n,1)},"|b1");
+    save_array(dir/"w.npy",{{257,256,256},std::vector<double>(n,1)},"|u1");
+    auto p=fixture(257,256,256);
+    for (std::size_t i=0;i<n;++i)
+        p.data[i]=std::exp(-(sq(i%256-14.5)+sq(i/256%256-14.5))/10.);
+    save_array(dir/"p.npy",p,"<f4");
+    std::ofstream out(dir/"grid.json");
+    out<<R"({"schema":"sprezzatura-native-v1","frame":"test/large-qual",
+      "calibration":"spacing","sheet_step":1,"grid":{"origin_xyz":[1,2,3],
+      "spacing_xyz":[1,1.5,48],"shape_zyx":[257,256,256]},
+      "observations":{"target":"g.npy","weights":"w.npy","observed":"mask.npy"},
+      "fibres":{"qual":"p.npy"},
+      "solver":{"method":"schwarz","chunk":32,"local_rtol":1e-12,"maxiter":3,"rtol":1e-8}})";
+    out.close();
+    check(bool(out),"capacity config write");
+}
+
+void count_pages(const Path& dir) {
+    std::size_t count=0;
+    disk::trace_qual(dir/"p.npy",false,dir/"mask.npy",{},{257,256,256},
+                     {{1,2,3},{1,1.5,4400}},3.,2,[&](QualResult&& page) {
+        const auto n=page.weights.data.size();
+        check(n && n<=4096 && count%4096==0,"invalid Qual page boundary");
+        count+=n;
+    });
+    check(count>1048576,"disk trace retained the resident row limit");
+}
+
+void paged() {
+    Scratch scratch;
+    const auto& dir=scratch.dir;
+    constexpr Shape shape{131,35,35};
+    constexpr std::size_t n=shape[0]*shape[1]*shape[2];
+    check(disk::qual_supported({257,256,256},2),"disk Qual retained resident limit");
+    check(!disk::qual_supported({8192,8192,8192},4),"pooled offset overflow");
+    check(!disk::qual_supported({16777217,4,4},2),"acquisition offset overflow");
+    check(!disk::qual_supported(shape,3),"unknown pooling factor");
+    const Geometry stretched{{1,2,3},{1,1.5,48}};
+    Array seen{{131,35,35},std::vector<double>(n,1)};
+    save_array(dir/"all.npy",seen,"|b1");
+    std::fill_n(seen.data.begin()+64*35*35,35*35,0.);
+    save_array(dir/"mask.npy",seen,"|b1");
+    auto p=fixture(131,35,35);
+    Array last{{131,35,35,2},std::vector<double>(2*n)};
+    for (std::size_t i=0;i<n;++i)
+        last.data[i*2]=p.data[i]=float(std::exp(-(sq(i%35-14.5)+sq(i/35%35-14.5))/10.));
+    save_array(dir/"first.npy",p,"<f4");
+    save_array(dir/"last.npy",last,"<f4");
+    for (int factor:{2,4}) {
+        const auto q=qual_constraints(p,stretched,2.5,factor);
+        check(q.weights.data.size()>4096,"fixture must generate multiple pages");
+        for (bool trailing:{false,true}) {
+            std::size_t row=0,pages=0;
+            auto skip=[&] {
+                while (row<q.weights.data.size()) {
+                    int j=0;
+                    while (j<16 && (!q.coefficients.data[16*row+j] || seen.data[q.nodes.data[16*row+j]])) ++j;
+                    if (j==16) break;
+                    ++row;
+                }
+            };
+            disk::trace_qual(dir/(trailing?"last.npy":"first.npy"),trailing,dir/"mask.npy",
+                             dir/"all.npy",shape,stretched,2.5,factor,[&](QualResult&& page) {
+                ++pages;
+                check(!page.weights.data.empty() && page.weights.data.size()<=4096,"bad page size");
+                for (std::size_t i=0;i<page.weights.data.size();++i) {
+                    skip();
+                    check(row<q.weights.data.size() && page.weights.data[i]==q.weights.data[row],"row mismatch");
+                    for (int j=0;j<16;++j) {
+                        check(page.nodes.data[16*i+j]==q.nodes.data[16*row+j],"node mismatch");
+                        check(page.coefficients.data[16*i+j]==q.coefficients.data[16*row+j],"coefficient mismatch");
+                    }
+                    ++row;
+                }
+            });
+            skip();
+            check(row==q.weights.data.size() && pages>1,"incomplete disk trace");
+        }
+    }
+    // Even a masked high fringe omitted by pooling must be validated.
+    p.data.back()=-1.;
+    seen.data.back()=0;
+    save_array(dir/"bad.npy",p,"<f4");
+    save_array(dir/"hole.npy",seen,"|b1");
+    rejects([&] { disk::trace_qual(dir/"bad.npy",false,dir/"hole.npy",{},shape,geo,3.,2,
+                                   [](QualResult&&){throw std::runtime_error("partial trace");}); });
+}
+
 void pipeline() {
     const Scratch scratch;
     const auto& base = scratch.dir;
@@ -360,7 +454,11 @@ void pipeline() {
 
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
+    if (argc==3 && std::string_view(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
+    if (argc==3 && std::string_view(argv[1])=="--count-pages") { count_pages(argv[2]); return 0; }
+    check(argc==1,"invalid Qual fixture command");
+    paged();
     validation();
     straight();
     crossing();

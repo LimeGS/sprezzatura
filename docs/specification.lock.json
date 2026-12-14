@@ -8,7 +8,7 @@
     "C-CLI-006": "a11a0ffde3bd2f496467174e24cfbc6d84221310680fedfa95ccc42fb69a170c",
     "C-CLI-007": "a06c7d8608e667fd863d4ed3220b6a270905249ad26e20af0931abdd5af2f564",
     "C-CLI-008": "68f8c64c6e01a91b0d22599d05e07311bb2ddd65ef9ee596dda564cc28cde584",
-    "C-CLI-009": "ec66c88465ba7892198facff3ca4f4e7735d229736c36d5cc0b466585e39f78c",
+    "C-CLI-009": "9ddd9540b6caa992454acc00ea0ffdc44ac5bfdaefc5c94e1841d2643415ace7",
     "C-GOV-001": "1a80f0495a10ea3459878f5c6d04c92c25e9bb3b5292089aba06a1936c7b635d",
     "C-GOV-002": "67db9ad2ba4ccaf7b146f9aaeec53da5faac2f3a7cb17bd0fb5660ff482bebfd",
     "C-GOV-003": "e3f333926088c7c4e88d0fdc1a5283b0549fae49c8d49ce288ce1e469b24fcf6",
@@ -41,6 +41,7 @@
     "C-OPS-015": "dc87797b36540b3737827dcb23a3a028f4f13cc8f4373b68f55b448409367f4c",
     "C-OPS-016": "aa8eb18142f903813040fd5dd99426f15cf386052e1df88a8af649bd083c0047",
     "C-OPS-017": "132af4de476617e277ca3e5c653dda5d13ebac814fd1b5ec4ca46db54b1a03ec",
+    "C-OPS-018": "5e5055667621f7dec0bffbf6a3d02651edeb0bfd1ad51feb4b11732fc3c589fc",
     "C-SDK-001": "7aff5e802e79cb2b41eec32f98ec10a617dc10b700dcab3e016c9434ff7dd623",
     "C-SDK-002": "ee8445b1fae09e0b1d1cc8aa4ae473aca253c22c8698c35851b4ed583db8fbfb",
     "C-SDK-003": "1373a5ed2b071d813cb1c5c9eab4bf196a470ffef90960a4bdf229ddaf4147f3",
@@ -269,11 +270,11 @@
     ],
     "CLI-047": [
       "MUST",
-      "57463b36af3e189b31489b9f74da2a91581e098126081be0232937d3d8b22db6"
+      "3edb8ee5f1c4b346733f9f2bebd4becabaa78f86601ddbc9a03dde4a11e18aa4"
     ],
     "CLI-048": [
       "MUST",
-      "f2b33173b5d335eae64741b7034f11fd6b3d101d0025b71abb42f738c60c081f"
+      "552bfa51255e40a4316f9d22673581ce1ec992c5f69c452b1dc20bac3e5aac7f"
     ],
     "CLI-049": [
       "MUST",
@@ -290,6 +291,10 @@
     "CLI-052": [
       "MUST",
       "5a698961038d24d17f02237f427f8dc6332602474fa59ad927a815ed578d3195"
+    ],
+    "CLI-053": [
+      "MUST",
+      "ee14811b770de227d013e7e5567060bdf36dd543c5bc2edcb0803f1bf4a68bc7"
     ],
     "GOV-001": [
       "MUST",
@@ -866,6 +871,30 @@
     "OPS-086": [
       "MUST",
       "a623c802cc0b62b1cf78e192a983e6491a5faa2ea4db7059b9eaf590e0e99c01"
+    ],
+    "OPS-087": [
+      "MUST",
+      "2d1054a4c91439bdd29cc4005453035d4cf762173afc76327380e51074b09bfb"
+    ],
+    "OPS-088": [
+      "MUST",
+      "79f181db971d7818e05b91a5ae8390e699322773c881cdc77771b62fe65107d1"
+    ],
+    "OPS-089": [
+      "MUST",
+      "cb28aff9ab711b8d6b1c3bcef177add7e5ff49c007793f9a77c94bbacee0692e"
+    ],
+    "OPS-090": [
+      "MUST",
+      "b5ab599c12688c1aad70377e445da4031e94ecaaef86797f6f2623e09b3c5fda"
+    ],
+    "OPS-091": [
+      "MUST",
+      "474a38d91ef891e000d82995f97bd90677a105e387629ef31232f1c5d7acd608"
+    ],
+    "OPS-092": [
+      "MUST",
+      "3692e5368fd1281bc5755f07e3f3e889c59dd8f6a1767ec3607c67955ff6d3ab"
     ],
     "SDK-001": [
       "MUST",

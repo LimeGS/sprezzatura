@@ -1,4 +1,14 @@
 {
+  "failure_handling": {
+    "date": "2026-12-14",
+    "contract": "C-OPS-018",
+    "requirements": ["OPS-087", "OPS-088", "OPS-089", "OPS-090", "OPS-091", "OPS-092", "CLI-053"],
+    "ctest_cases": 54,
+    "studio_tree_pin": "updated",
+    "real_scroll": "pending",
+    "full_disk": "untested",
+    "studio_redeploy": "untested"
+  },
   "scientific_replay": {
     "date": "2026-12-14",
     "historical_recovery": "exact field and mask, fresh solve in 24 sweeps",

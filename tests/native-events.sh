@@ -50,12 +50,14 @@ if "$exe" demo --output "$root/scan" > /dev/null 2> "$root/err"; then fail "repe
 [[ $(wc -l < "$log") == $((before + 3)) ]] || fail "failed attempt did not append three records"
 tail -n 3 "$log" > "$root/tail"
 [[ $(sed -n 1p "$root/tail") == *'"attempt":2,"event":"run.start"'* ]] || fail "attempt was not counted"
-[[ $(sed -n 2p "$root/tail") == *'"event":"error","message":"demo directory already exists"'* ]] ||
+[[ $(sed -n 2p "$root/tail") == *'"event":"error","message":"demo directory already exists","class":"input"'* ]] ||
     fail "missing error record"
+grep -Fq 'sprezzatura: input error: demo directory already exists' "$root/err" || fail "stderr lacks the error class"
 [[ $(sed -n 3p "$root/tail") == *'"event":"run.end","status":"error"'*'"exit_code":1'* ]] || fail "missing failed end"
 code=0
 "$exe" monitor --output "$root/scan" --once > "$root/view" || code=$?
 [[ $code == 6 ]] && grep -Fq '"error":"demo directory already exists"' "$root/view" || fail "failed attempt must exit 6"
+grep -Fq '"error_class":"input"' "$root/view" || fail "monitor lacks the error class"
 first=$(head -n 1 "$log" | sed 's/.*"run_id":"\([0-9a-f]*\)".*/\1/')
 [[ ${#first} == 32 && $(count "$log" "\"run_id\":\"$first\"") == $(wc -l < "$log") ]] || fail "run_id changed"
 

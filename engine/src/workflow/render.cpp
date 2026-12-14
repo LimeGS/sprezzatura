@@ -1,4 +1,5 @@
 #include "wf/render.hpp"
+#include "system_error.hpp"
 #include "render_detail.hpp"
 
 #include "wf/arrays.hpp"
@@ -68,11 +69,11 @@ File open_file(const Path& path, bool create) {
 }
 
 void write(File& f, const void* p, Index n) {
-    require(std::fwrite(p, 1, n, f.get()) == n, "short file write");
+    wf::sys::require_io(std::fwrite(p, 1, n, f.get()) == n, "short file write");
 }
 
 void finish(File& f) {
-    require(std::fflush(f.get()) == 0 && ::fsync(::fileno(f.get())) == 0, "sync failed");
+    wf::sys::require_io(std::fflush(f.get()) == 0 && ::fsync(::fileno(f.get())) == 0, "sync failed");
     require(std::fclose(f.release()) == 0, "close failed");
 }
 

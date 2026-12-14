@@ -269,7 +269,8 @@
             "residual_rising",
             "disk_low",
             "memory_high",
-            "gpu_idle"
+            "gpu_idle",
+            "stale_staging"
           ]
         },
         "message": {
@@ -320,6 +321,14 @@
         },
         "message": {
           "type": "string"
+        },
+        "class": {
+          "enum": [
+            "resource",
+            "io",
+            "input",
+            "failure"
+          ]
         }
       },
       "required": [

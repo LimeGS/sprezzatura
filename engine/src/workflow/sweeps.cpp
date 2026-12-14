@@ -1,4 +1,5 @@
 #include "wf/error.h"
+#include "system_error.hpp"
 #include "wf/sweeps.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
@@ -20,6 +21,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -269,10 +271,11 @@ struct Plan {
     }
 };
 
-// One private, sparse NPY per sweep. Every write replaces complete FP64
-// row fragments. No mapping or buffer scales with the full volume size.
+// One private NPY per sweep. Every write replaces complete FP64 row
+// fragments. No mapping or buffer scales with the full volume size.
 class Field {
     int fd;
+    Path path_;
     static constexpr Index header_size=128;
     const arrays::Type type{"<f8"};
 
@@ -280,15 +283,15 @@ class Field {
         while (bytes) {
             auto n=writing ? ::pwrite(fd,data,bytes,pos) : ::pread(fd,data,bytes,pos);
             if (n<0 && errno==EINTR) continue;
-            require(n>0,"field IO failure");
+            wf::sys::require_io(n>0,writing ? "cannot write sweep field" : "cannot read sweep field",path_);
             bytes-=n;
             data+=n;
             pos+=n;
         }
     }
 public:
-    explicit Field(const Path& path):fd(::open(path.c_str(),O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600)) {
-        require(fd>=0,"cannot stage field");
+    explicit Field(const Path& path):fd(::open(path.c_str(),O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600)),path_(path) {
+        wf::sys::require_io(fd>=0,"cannot stage field",path);
     }
     ~Field(){ ::close(fd); }
     Field(const Field&)=delete;
@@ -305,8 +308,19 @@ public:
         header.resize(header_size-1,' ');
         header+='\n';
         transfer(0,reinterpret_cast<unsigned char*>(header.data()),header.size(),true);
-        require(!::ftruncate(fd,header_size+p.count*8),"cannot size field");
+#ifdef __linux__
+        // Reserve every block now. A full disk then fails when the sweep
+        // starts, not hours later in the middle of it.
+        if (const int rc=::posix_fallocate(fd,0,static_cast<off_t>(header_size+p.count*8))) {
+            errno=rc;
+            wf::sys::require_io(false,"cannot reserve sweep field",path_);
+        }
+#else
+        wf::sys::require_io(!::ftruncate(fd,header_size+p.count*8),"cannot size field",path_);
+#endif
     }
+
+    static Index bytes(const Plan& p) { return header_size+p.count*8; }
 
     void write(Index index, std::span<const double> values) {
         arrays::Bytes bytes(8*values.size());
@@ -363,7 +377,7 @@ public:
             transfer(header_size+start*8,bytes.data(),8*n,true);
         }
     }
-    void sync() const { require(!::fsync(fd),"cannot sync staged field"); }
+    void sync() const { wf::sys::require_io(!::fsync(fd),"cannot sync staged field",path_); }
 };
 
 struct Window {
@@ -443,14 +457,23 @@ struct Window {
         Values result(in.nodes);
         wf_field_report_v1 report{};
         char error[256]{};
-        require(!p.solve(&in,result.data(),result.size(),&report,error),wf::error_text(error).c_str());
-        require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
-                std::isfinite(report.residual_scale) && report.residual_scale>0 &&
-                report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");
+        // Name the window and lane, so a failure in a long sweep can be found.
+        const auto where=[&] {
+            std::string text=" (window at z="+std::to_string(lo[0])+" y="+std::to_string(lo[1])+
+                " x="+std::to_string(lo[2])+" on ";
+            return text+(device_id<0 ? std::string("cpu") : "cuda:"+std::to_string(device_id))+")";
+        };
+        if (p.solve(&in,result.data(),result.size(),&report,error))
+            throw std::runtime_error(wf::error_text(error)+where());
+        if (!(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
+              std::isfinite(report.residual_scale) && report.residual_scale>0 &&
+              report.residual_norm<=in.rtol*report.residual_scale))
+            throw std::runtime_error("local PCG budget exhausted after "+std::to_string(report.iterations)+
+                                     " iterations"+where());
         if (device_id>=0)
             for (Index i=0;i<result.size();++i)
-                require(std::isfinite(result[i]) && (std::isnan(fixed[i]) || fixed[i]==result[i]),
-                        "invalid CUDA field or altered fixed value");
+                if (!(std::isfinite(result[i]) && (std::isnan(fixed[i]) || fixed[i]==result[i])))
+                    throw std::runtime_error("invalid CUDA field or altered fixed value"+where());
         return result;
     }
 
@@ -549,7 +572,7 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
 struct Lock {
     int fd;
     explicit Lock(const Path& root):fd(open(root.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)) {
-        require(fd>=0,"invalid workspace");
+        wf::sys::require_io(fd>=0,"invalid workspace");
         if (flock(fd,LOCK_EX|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("sweep workspace is busy");
@@ -562,16 +585,16 @@ struct Lock {
 
 void sync_path(const Path& path) {
     int fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    require(fd>=0,"cannot open for sync");
+    wf::sys::require_io(fd>=0,"cannot open for sync",path);
     auto result=fsync(fd);
-    require(!close(fd) && !result,"cannot sync checkpoint");
+    wf::sys::require_io(!close(fd) && !result,"cannot sync checkpoint",path);
 }
 
 struct Stage {
     Path dir;
     explicit Stage(const Path& root) {
         auto path=(root/".sweep-XXXXXX").string();
-        require(mkdtemp(path.data()),"cannot stage sweep");
+        wf::sys::require_io(mkdtemp(path.data()),"cannot stage sweep");
         dir=path;
     }
     ~Stage(){
@@ -590,10 +613,10 @@ struct Stage {
         sync_path(path);
         sync_path(dir);
 #ifdef __linux__
-        require(!renameat2(AT_FDCWD,dir.c_str(),AT_FDCWD,destination.c_str(),RENAME_NOREPLACE),
+        wf::sys::require_io(!renameat2(AT_FDCWD,dir.c_str(),AT_FDCWD,destination.c_str(),RENAME_NOREPLACE),
                 "cannot publish sweep");
 #elif defined(__APPLE__)
-        require(!renamex_np(dir.c_str(),destination.c_str(),RENAME_EXCL),"cannot publish sweep");
+        wf::sys::require_io(!renamex_np(dir.c_str(),destination.c_str(),RENAME_EXCL),"cannot publish sweep");
 #else
         throw std::runtime_error("atomic directory publication unavailable");
 #endif
@@ -646,6 +669,14 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         {"config",Json(path.string())},{"config_sha256",Json(p.inputs.at(path))}});
     if (!fs::exists(fs::symlink_status(root))) Stage(root.parent_path()).publish(root,identity);
     Lock lock(root);
+    // A sweep killed before publication leaves a full-size hidden copy.
+    for (const auto& entry:fs::directory_iterator(root)) {
+        const auto name=entry.path().filename().string();
+        if (name.starts_with(".sweep-") && fs::is_directory(fs::symlink_status(entry.path()))) {
+            fs::remove_all(entry.path());
+            events::warning("stale_staging","removed unpublished sweep copy "+name);
+        }
+    }
     std::string parent=file_hash(root/"receipt.json");
     require(read_json(root/"receipt.json").dump()==identity.dump(),"changed inputs or executable");
     Index stored=0;
@@ -657,8 +688,13 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
     for (Index n=0; n<stored; ++n) {
         const auto dir=generation(root,n);
         require(fs::is_directory(fs::symlink_status(dir)),"missing or invalid sweep generation");
-        const auto hash=file_hash(dir/"field.npy"), receipt=file_hash(dir/"receipt.json");
+        // --keep-sweeps removes old fields after writing PRUNED. The receipt
+        // chain still binds their hashes. The latest field always stays.
+        const bool pruned=n+1<stored && !fs::exists(fs::symlink_status(dir/"field.npy")) &&
+                          fs::is_regular_file(fs::symlink_status(dir/"PRUNED"));
+        const auto receipt=file_hash(dir/"receipt.json");
         result=read_json(dir/"receipt.json");
+        const auto hash=pruned ? result.at("field_sha256").str() : file_hash(dir/"field.npy");
         require(result.at("sweeps").size_value()==n && result.at("previous_sha256").str()==parent &&
                 result.at("problem_sha256").str()==p.digest && result.at("field_sha256").str()==hash &&
                 (n+1==stored || !result.at("global_converged").boolean()),"damaged sweep history");
@@ -680,6 +716,16 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
     p.confirm();
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;
+        {
+            // Fail before the sweep, not hours into it.
+            const auto need=Field::bytes(p);
+            const auto free=fs::space(root).available;
+            if (free<need)
+                throw std::system_error(ENOSPC,std::generic_category(),
+                    "sweep "+std::to_string(n)+" needs "+std::to_string(need)+" bytes, "+
+                    std::to_string(free)+" free in "+root.string()+
+                    (options.keep_sweeps ? "" : " (use --keep-sweeps to drop old sweep fields)"));
+        }
         Stage stage(root);
         const auto path=stage.dir/"field.npy";
         {
@@ -709,6 +755,18 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         auto dir=generation(root,n);
         stage.publish(dir,result);
         parent=file_hash(dir/"receipt.json");
+        if (options.keep_sweeps)
+            for (Index m=0; m+*options.keep_sweeps<=n; ++m) {
+                const auto old=generation(root,m);
+                if (!fs::exists(fs::symlink_status(old/"field.npy"))) continue;
+                std::ofstream marker(old/"PRUNED");
+                marker.exceptions(std::ios::failbit|std::ios::badbit);
+                marker << "field removed by --keep-sweeps; receipt.json keeps its sha256\n";
+                marker.close();
+                sync_path(old/"PRUNED");
+                fs::remove(old/"field.npy");
+                sync_path(old);
+            }
     }
     if (result.at("global_converged").boolean() && !sealed) Stage(root).publish(seal,result);
     return result.dump();

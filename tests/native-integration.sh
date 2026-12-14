@@ -119,3 +119,16 @@ invoke scroll solve --config "$t/grid.json" --output "$t/sweep" | grep -q '"glob
 invoke scroll solve --config "$t/grid.json" --output "$t/sweep" | grep -q COMPLETE
 printf 'changed' >>"$t/sweep/sweep-1/field.npy"
 reject scroll solve --config "$t/grid.json" --output "$t/sweep"
+# A sweep killed before publication leaves a hidden copy that the next solve
+# removes. --keep-sweeps drops old fields and keeps the receipt chain.
+invoke scroll solve --config "$t/grid.json" --output "$t/kept" --sweeps 0 | grep -q PAUSED
+mkdir "$t/kept/.sweep-Ab12Cd"
+printf 'partial' >"$t/kept/.sweep-Ab12Cd/field.npy"
+reject scroll solve --config "$t/grid.json" --output "$t/kept" --keep-sweeps 0
+invoke scroll solve --config "$t/grid.json" --output "$t/kept" --sweeps 1 --keep-sweeps 1 >/dev/null
+test ! -e "$t/kept/.sweep-Ab12Cd"
+test -f "$t/kept/sweep-0/PRUNED" && test ! -e "$t/kept/sweep-0/field.npy"
+test -f "$t/kept/sweep-1/field.npy"
+invoke scroll solve --config "$t/grid.json" --output "$t/kept" | grep -q '"global_converged":true'
+rm "$t/kept/sweep-0/PRUNED"
+reject scroll solve --config "$t/grid.json" --output "$t/kept"

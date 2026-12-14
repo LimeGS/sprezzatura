@@ -3,6 +3,19 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Failure handling · 14 December 2026
+
+Failures now carry a class (`resource`, `io`, `input` or `failure`) in the [event log](../native-events.md) and on standard error. System call errors carry errno text and, at file, sync and publication calls, the path.
+`scroll solve` checks free space and reserves each new field before a sweep, removes stale staging copies, and accepts `--keep-sweeps K`.
+A second interrupt ends a command at once. Commands without checkpoints keep the default signal action.
+An unusable queue entry moves to `rejected/` instead of stopping the consumer.
+The Studio worker no longer kills a job when the API is unreachable. It pauses after 900 s, and the API reattaches the original process by its fencing token. Failed attempts record the engine error from the event log or stderr.
+[Contract C-OPS-018](../specs/operations.md#c-ops-018-failure-handling-in-the-standalone-command) adds six requirements. The Studio tree pin in `provenance/import.json` records the reviewed changes.
+
+A Linux x86-64 Release build passed 54 CTest cases. `make check-fast` and `make verify-pilot` passed.
+Studio's new and lifecycle tests passed. The full Studio suite showed the same 113 environment failures on this branch and on main (no `winding_field` in the container).
+No real scan, GPU, full disk or Studio redeploy exercised these paths.
+
 ## Scientific workflows and device replay · 14 December 2026
 
 * P04. Use [spiral-quality](../native-spiral-quality.md) to check turn continuity.

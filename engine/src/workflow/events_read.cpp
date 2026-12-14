@@ -62,7 +62,7 @@ struct Attempt {
     std::string command, host, start_time, last_time, watchdog;
     double start = 0, last = 0, heartbeat_seconds = 30, stall_seconds = 0;
     bool ended = false, crashed = false;
-    std::string status, result, error;
+    std::string status, result, error, error_class;
     std::int64_t exit_code = -1, signal = 0;
     double seconds = -1;
     std::vector<StageRun> stages;
@@ -163,7 +163,10 @@ void feed(History& h, const Json& r) {
     } else if (event == "recovered") {
         a.active.erase(r.at("kind").str());
     } else if (event == "error") {
-        if (a.error.empty()) a.error = r.at("message").str();
+        if (a.error.empty()) {
+            a.error = r.at("message").str();
+            if (r.has("class") && r.at("class").is_string()) a.error_class = r.at("class").str();
+        }
     } else if (event == "run.end") {
         a.ended = true;
         a.status = r.at("status").str();
@@ -292,6 +295,7 @@ std::string snapshot(const Path& log) {
         o["resources"] = Json(std::move(r));
     }
     if (!a.error.empty()) o["error"] = text(a.error);
+    if (!a.error_class.empty()) o["error_class"] = text(a.error_class);
     if (a.crashed) o["signal"] = whole(static_cast<std::uint64_t>(a.signal));
     if (a.ended) {
         o["exit_code"] = whole(static_cast<std::uint64_t>(a.exit_code));
@@ -347,7 +351,8 @@ std::string describe(const std::string& snapshot_json) {
     }
     for (const auto& kind : s.at("active_warnings").array()) out << " WARNING " << kind.str();
     if (s.has("signal")) out << " SIGNAL " << s.at("signal").size_value();
-    if (s.has("error")) out << " ERROR " << s.at("error").str();
+    if (s.has("error_class")) out << " ERROR[" << s.at("error_class").str() << "]";
+    if (s.has("error")) out << (s.has("error_class") ? " " : " ERROR ") << s.at("error").str();
     return out.str();
 }
 
@@ -379,6 +384,7 @@ std::string report(const Path& log) {
         }
         if (!a.error.empty()) {
             o["error"] = text(a.error);
+            if (!a.error_class.empty()) o["error_class"] = text(a.error_class);
             if (first_error.is_null())
                 first_error = Json(Object{{"attempt", whole(a.number)}, {"message", text(a.error)}});
         }

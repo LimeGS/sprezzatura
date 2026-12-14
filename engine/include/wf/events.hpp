@@ -51,7 +51,8 @@ void stage_end(std::string_view stage, std::string_view status);
 void progress(std::string_view stage, std::uint64_t done, std::uint64_t total,
               std::optional<double> residual = std::nullopt);
 void warning(std::string_view kind, std::string_view message);
-void error(std::string_view message);
+// kind classifies the failure: resource, io, input or failure.
+void error(std::string_view message, std::string_view kind = {});
 
 // True after the watchdog requested a stop under Policy::stop.
 bool stop_requested();

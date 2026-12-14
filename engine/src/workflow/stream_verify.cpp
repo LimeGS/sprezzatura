@@ -1,4 +1,5 @@
 #include "wf/error.h"
+#include "system_error.hpp"
 #include "wf/stream_verify.hpp"
 #include "wf/arrays.hpp"
 #include "wf/global.h"
@@ -239,7 +240,7 @@ struct ScrollLease {
     int fd;
     explicit ScrollLease(const Path& root)
         : fd(open(root.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)) {
-        require(fd>=0, "cannot open scroll directory");
+        wf::sys::require_io(fd>=0, "cannot open scroll directory");
         if (flock(fd,LOCK_SH|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("scroll is busy");

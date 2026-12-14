@@ -107,6 +107,8 @@ struct RunOptions {
     std::string until;
     std::optional<std::size_t> iterations;
     std::function<bool()> stop;
+    // scroll solve: keep the field of only this many latest sweeps.
+    std::optional<std::size_t> keep_sweeps;
 };
 
 // Resolve relative paths from base. Keep the returned recipe unchanged.

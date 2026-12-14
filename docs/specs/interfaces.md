@@ -229,7 +229,7 @@ The tables identify approved obligations. The contract fields describe the opera
 
 **Invariants** The queue retains original claims. IDs remain permanent. Supervisors keep queue history together. OBSERVED sorting uses the attempt ID without the extension.
 
-**Failures** A claimed job failure yields `FAILED`. Integrity or publication errors stop the consumer. A missing terminal publication requires [reconciliation](../native-worker.md#recover-an-interrupted-queue) before a new attempt.
+**Failures** A claimed job failure yields `FAILED`. An unusable inbox entry yields `REJECTED` and moves to `rejected/`. Integrity or publication errors stop the consumer. A missing terminal publication requires [reconciliation](../native-worker.md#recover-an-interrupted-queue) before a new attempt.
 
 **Effects** Claiming moves the file before dispatch. Recovery can create a missing claim event or a reconciliation record. Queue-wide `STOP` requests a checkpoint stop and ends polling. A queued cancellation waits its turn.
 
@@ -238,8 +238,9 @@ The tables identify approved obligations. The contract fields describe the opera
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | CLI-046 | `docs/native-worker.md` | WHILE a consumer holds the queue lease, the queue MUST reject another consumer. | Hold the directory lock. Check that an overlapping single poll exits 1 with a busy diagnostic. | TEST | `tests/native-queue.sh` |
-| CLI-047 | `docs/native-worker.md` | IF an inbox file has mode 0644, THEN the consumer MUST reject the claim. | Publish an inbox file with mode 0644. Check exit 1 before dispatch. Restore mode 0600 and check normal consumption. | TEST | `tests/native-queue.sh` |
-| CLI-048 | `docs/native-worker.md` | IF an attempt ID repeats, THEN the queue MUST preserve the previous result. | Resubmit ID `a` with a different output. Check the duplicate diagnostic and retained pause record without a new product. | TEST | `tests/native-queue.sh` |
+| CLI-047 | `docs/native-worker.md` | IF an inbox file has mode 0644, THEN the consumer MUST move it to `rejected/` before dispatch. | Publish an inbox file with mode 0644. Check exit 6 and the reason in `rejected/a-1/event.json` before dispatch. Publish it again with mode 0600 and check normal consumption. | TEST | `tests/native-queue.sh` |
+| CLI-048 | `docs/native-worker.md` | IF an attempt ID repeats, THEN the queue MUST preserve the previous result. | Resubmit ID `a` with a different output. Check the duplicate reason in `rejected/a-2`, the retained pause record and no new product. | TEST | `tests/native-queue.sh` |
+| CLI-053 | `docs/native-worker.md` | IF an inbox entry has an invalid name, THEN the consumer MUST move it to `rejected/` and keep polling. | Publish `editor.json~`. Check exit 6 and the reason in `rejected/editor_json_/event.json`. | TEST | `tests/native-queue.sh` |
 | CLI-049 | `docs/native-worker.md` | WHEN an interrupted claim lacks a terminal record, the consumer MUST publish `RECONCILIATION_REQUIRED`. | Simulate interruption before and after workspace mutation. Check code 5 and the result digest for each claim. | TEST | `tests/native-queue.sh` |
 | CLI-050 | `docs/native-worker.md` | The queue MUST NOT replay an interrupted claim. | Move an unexecuted job into `claimed`. Recover with one poll and check that the requested output remains absent. | TEST | `tests/native-queue.sh` |
 | CLI-051 | `docs/native-worker.md` | IF a retained result digest differs, THEN the consumer MUST stop polling. | Append bytes to a terminal result. Check exit 1 and the changed result diagnostic at startup. | TEST | `tests/native-queue.sh` |

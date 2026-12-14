@@ -446,3 +446,30 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | --- | --- | --- | --- | --- | --- |
 | OPS-085 | `docs/native-events.md` | WHEN a `wf_*` entry point fails, the library MUST keep the complete error text for the calling thread. | Report a 5013-byte message. Compare `wf_last_error_v1` with the message and the buffer with its first 255 bytes. | TEST | `tests/native/error_text.cpp` |
 | OPS-086 | `docs/native-events.md` | The library MUST keep a separate error text for each thread. | Record a failure on one thread. Check an empty text on a new thread. | TEST | `tests/native/error_text.cpp` |
+
+## C-OPS-018 Failure handling in the standalone command
+
+**Scope** The standalone command reports, classifies and recovers from failures of its own process.
+
+**Inputs** A failing system call, an exception, an interrupt signal or a staging copy left by a killed attempt.
+
+**Preconditions** The workspace is a private local POSIX directory.
+
+**Postconditions** Standard error and the event log carry the failure class. Global sweeps fail before they start when the disk cannot hold one more generation.
+
+**Invariants** The exit code of a failed command stays 1. Committed checkpoints stay valid after any interrupt.
+
+**Failures** An unclassified exception reads as `failure`. A failure outside `std::exception` still writes `run.end`.
+
+**Effects** A resumed workspace loses its stale staging copies. `--keep-sweeps` removes old sweep fields after writing their markers.
+
+**Implementation** `apps/native/workflow.cpp`, `apps/native/main.cpp`, `engine/src/workflow/system_error.hpp`, `engine/src/workflow/sweeps.cpp`, `engine/src/workflow/transactions.hpp`, `engine/src/workflow/pipeline.cpp`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| OPS-087 | `docs/native-events.md` | WHEN a command fails, the command MUST record the failure class in the `error` record and on standard error. | Repeat a demo into an existing directory. Check class `input` in the log, on standard error and as `error_class` in `monitor`. | TEST | `tests/native-events.sh` |
+| OPS-088 | `docs/native-sweeps.md` | WHEN `scroll solve` takes the workspace lock, the solver MUST remove stale `.sweep-*` staging directories. | Plant a hidden sweep copy. Check that the next solve removes it. | TEST | `tests/native-integration.sh` |
+| OPS-089 | `docs/native-sweeps.md` | WHEN `--keep-sweeps K` is set, the solver MUST keep the field of the latest K sweeps and the receipt chain of all sweeps. | Solve with `--keep-sweeps 1`. Check the `PRUNED` marker of sweep 0, the retained latest field, a verified replay and a rejected replay after the marker is removed. | TEST | `tests/native-integration.sh` |
+| OPS-090 | `docs/native-sweeps.md` | IF the output filesystem cannot hold one more generation, THEN the solver MUST fail before the sweep starts. | Inspect the free space check and the `posix_fallocate` reservation in `scroll_solve`. | INSPECTION | `engine/src/workflow/sweeps.cpp` |
+| OPS-091 | `docs/native-events.md` | WHEN a second SIGINT or SIGTERM arrives, the command MUST end at once with the default action. | Inspect the signal handlers of the workflow and prepared commands. | INSPECTION | `apps/native/workflow.cpp` |
+| OPS-092 | `docs/native-events.md` | WHEN a system call fails, the error MUST carry the errno text. | Inspect `wf::sys::require_io` and its use at file, sync and publication calls. | INSPECTION | `engine/src/workflow/system_error.hpp` |

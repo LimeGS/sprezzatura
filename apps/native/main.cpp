@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <new>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -13,7 +14,13 @@
 namespace {
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
-void request_stop(int number) { stopped.store(number, std::memory_order_relaxed); }
+// A second signal ends the process at once. Committed generations stay valid.
+void request_stop(int number) {
+    if (stopped.exchange(number, std::memory_order_relaxed)) {
+        std::signal(number, SIG_DFL);
+        std::raise(number);
+    }
+}
 
 int finish(int status = 0) {
     if (!std::cout.flush()) throw std::runtime_error("result output failed");
@@ -205,8 +212,14 @@ static int run_prepared(int argc, char** argv) try {
     };
     if (spill) return execute.operator()<wf::PagedState>();
     return execute.operator()<wf::State>();
+} catch (const std::bad_alloc& error) {
+    std::cerr << "out of memory (" << error.what() << ")\n";
+    return 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "unknown failure\n";
     return 1;
 }
 

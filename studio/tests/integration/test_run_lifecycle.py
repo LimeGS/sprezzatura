@@ -344,3 +344,61 @@ def test_invalid_plan_cannot_start_a_run(client, headers, project_id):
 
 def test_settings_are_reachable_for_the_scheduler():
     assert settings().data_root.is_dir()
+
+
+def test_the_original_process_reattaches_after_an_api_outage(client, headers, project_id, worker):
+    from datetime import datetime, timedelta, timezone
+
+    from studio_api.db import session_scope
+    from studio_api.models import Attempt
+    from studio_api.services import worker_service
+    from studio_api.settings import settings
+
+    run, _ = make_run(client, headers, project_id, name="outage")
+    assignment = claim(client, worker)
+    token = {"X-Worker-Token": worker["X-Worker-Token"]}
+    url = f"/v1/workers/attempts/{assignment['attempt_id']}/heartbeat"
+    assert client.post(url, headers=token, json={"process_identity": {"pid": 1}}).status_code == 200
+    with session_scope() as session:
+        attempt = session.get(Attempt, assignment["attempt_id"])
+        attempt.heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=600)
+        fencing = attempt.fencing_token
+    with session_scope() as session:
+        assert worker_service.reconcile_stale(session, settings()) == [run["id"]]
+
+    # Without the fencing token the closed attempt stays closed.
+    assert client.post(url, headers=token, json={"process_identity": {"pid": 1}}).status_code == 409
+    beat = client.post(url, headers=token, json={"process_identity": {"pid": 1}, "fencing_token": fencing})
+    assert beat.status_code == 200, beat.text
+    state = client.get(f"/v1/projects/{project_id}/runs/{run['id']}/state", headers=headers).json()
+    assert state["state"] == "RUNNING"
+    events = client.get(f"/v1/projects/{project_id}/runs/{run['id']}/events", headers=headers).json()["events"]
+    assert "run.reattached" in {event["type"] for event in events}
+
+
+def test_a_failed_attempt_reports_the_engine_error(client, headers, project_id, worker):
+    from studio_api.db import session_scope
+    from studio_api.models import Attempt
+
+    run, _ = make_run(client, headers, project_id, name="failing")
+    assignment = claim(client, worker)
+    output = Path(assignment["output_path"])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    Path(f"{output}.events.jsonl").write_text(
+        '{"v":1,"run_id":"r","attempt":1,"seq":0,"event":"run.start"}\n'
+        '{"v":1,"run_id":"r","attempt":1,"seq":1,"event":"error",'
+        '"message":"sweep 3 needs 9 bytes, 1 free in /x: No space left on device","class":"resource"}\n'
+        '{"v":1,"run_id":"r","attempt":1,"seq":2,"event":"run.end","status":"error","exit_code":1}\n'
+        '{"v":1,"run_id":"r","attempt":1,"seq":3,"event":"run.e'
+    )
+    complete = client.post(
+        f"/v1/workers/attempts/{assignment['attempt_id']}/complete",
+        headers={"X-Worker-Token": worker["X-Worker-Token"]},
+        json={"exit_code": 1, "killed": False, "process_identity": {"pid": 1}},
+    )
+    assert complete.status_code == 200, complete.text
+    with session_scope() as session:
+        failure = session.get(Attempt, assignment["attempt_id"]).observation["failure"]
+    assert failure["class"] == "resource"
+    assert "No space left on device" in failure["message"]
+    assert failure["source"] == "events"

@@ -14,6 +14,7 @@ NVCC 12.0 compiled and linked the library for compute capability 7.5.
 No device executed these kernels. The hardware check, device memory and
 solve time remain unmeasured. The workflow keeps CSR rows unless
 `WF_CUDA_CELL_ROWS=1` selects cell rows.
+The native GPU profile now runs the hardware check after a merge to main.
 
 ## Public entry review and product exchange · 14 December 2026
 

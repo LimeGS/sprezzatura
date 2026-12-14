@@ -23,7 +23,7 @@ case "${GPU_PROFILE:-science}" in
         # Compile the same field translation unit as wf_cuda. Avoid the
         # host CMake's dependency on version-specific nvcc verbose output.
         cmake -S . -B "$OUT/build" -DWF_WORKFLOW=ON -DWF_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
-        targets=(wf_solver device_replay workflow_sweeps_test)
+        targets=(wf_solver device_replay field_cells_test workflow_sweeps_test)
         if [[ $GPU_PROFILE == extended ]]; then
             targets+=(sprezzatura workflow_slim_cpu_test)
         fi
@@ -60,12 +60,14 @@ if [[ ${GPU_PROFILE:-science} != science ]]; then
     nvidia-smi --id="$visible" --query-gpu=uuid,name,driver_version,memory.free \
         --format=csv | tee ../receipts/hardware.csv
     sweeps=engine/src/workflow/workflow_sweeps_test
-    sha256sum device_replay libwf_solver.so libwf_cuda.so "$sweeps" > ../receipts/tools.sha256
+    sha256sum device_replay field_cells_test libwf_solver.so libwf_cuda.so "$sweeps" > ../receipts/tools.sha256
     stdbuf -oL nvidia-smi --id="$visible" --query-gpu=timestamp,uuid,memory.used,utilization.gpu \
         --format=csv,noheader,nounits -lms 100 > ../receipts/samples.csv &
     monitor=$!
     trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" || true' EXIT
     ./device_replay ./libwf_solver.so ./libwf_cuda.so "${#indices[@]}" | tee ../receipts/fields.jsonl
+    # Cell rows against the host CSR residual on the first selected device.
+    ./field_cells_test "$(realpath -e libwf_cuda.so)" 0 | tee ../receipts/cell-rows.jsonl
     WF_CUDA_LIBRARY="$(realpath -e libwf_cuda.so)" "$sweeps" --devices "${#indices[@]}" \
         | tee ../receipts/sweeps.jsonl
     WF_CUDA_LIBRARY="$(realpath -e libwf_cuda.so)" "$sweeps" --benchmark-devices "${#indices[@]}" \

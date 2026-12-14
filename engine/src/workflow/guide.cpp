@@ -1,4 +1,5 @@
 #include "wf/guide.hpp"
+#include "wf/query_checks.hpp"
 #include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
 #include "wf/render.hpp"
@@ -594,8 +595,18 @@ std::string project_guide(const Path& config,const Path& output) {
     auto grid=sample_guide(mesh,j.at("pitch_um").number(),j.has("max_pixels") ?
                            j.at("max_pixels").size_value() : 16'777'216);
     Array error{grid.mask.shape,std::vector<double>(grid.mask.data.size())};
-    double radius=2*stride*length(g.spacing);
-    double tolerance=*std::min_element(g.spacing.begin(),g.spacing.end())/1000;
+    const auto precheck=precheck_projection(field,mask,g,grid,stride,level);
+    const auto width=grid.mask.shape[1];
+    auto pixel=[&](const ProjectionSample& s){return s.row*width+s.column;};
+    if (precheck.failure) {
+        const auto& witness=precheck.samples[*precheck.failure];
+        throw std::runtime_error("PROJECTION_"+witness.result.status+" "+witness.result.reason+
+                                 " pixel "+std::to_string(pixel(witness)));
+    }
+    // Reuse the selected roots, then check every remaining visible node.
+    std::map<Index,GuideRoot> checked;
+    for (const auto& s:precheck.samples) checked.emplace(pixel(s),s.result.roots.at(0));
+    const double radius=precheck.radius_um,tolerance=precheck.tolerance_um;
     Index valid=0;
     double maximum=0;
     for (Index i=0;i<grid.mask.data.size();++i) {
@@ -608,10 +619,14 @@ std::string project_guide(const Path& config,const Path& output) {
             p[k]=grid.xyz.data[3*i+k];
             n[k]=grid.normals.data[3*i+k];
         }
-        auto roots=guide_ray_roots(field,mask,g,p,n,-radius,radius,tolerance,level);
-        if (roots.status!="UNIQUE")
-            throw std::runtime_error("PROJECTION_"+roots.status+" "+roots.reason+" pixel "+std::to_string(i));
-        auto& r=roots.roots.front();
+        GuideRoot r{};
+        if (auto it=checked.find(i);it!=checked.end()) r=it->second;
+        else {
+            auto roots=guide_ray_roots(field,mask,g,p,n,-radius,radius,tolerance,level);
+            if (roots.status!="UNIQUE")
+                throw std::runtime_error("PROJECTION_"+roots.status+" "+roots.reason+" pixel "+std::to_string(i));
+            r=roots.roots.at(0);
+        }
         for (Index k=0;k<3;++k) {
             grid.xyz.data[3*i+k]=r.xyz_um[k];
             grid.normals.data[3*i+k]=n[k]/length(n);
@@ -656,6 +671,7 @@ std::string project_guide(const Path& config,const Path& output) {
            <<R"(,"shape_yx":[)"<<grid.mask.shape[0]<<','<<grid.mask.shape[1]<<']'
            <<R"(,"pitch_um":)"<<j.at("pitch_um").number()
            <<R"(,"level":)"<<level<<R"(,"faces":)"<<mesh.faces.size()<<R"(,"valid_pixels":)"<<valid
+           <<R"(,"precheck_samples":)"<<precheck.samples.size()
            <<R"(,"max_root_error_um":)"<<maximum<<R"(,"geometry_audit":"PENDING_FULL_AUDIT"})";
     transaction::save_json(dir/"GUIDE.json",receipt.str());
     stage.publish(target);

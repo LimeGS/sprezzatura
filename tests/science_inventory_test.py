@@ -107,3 +107,9 @@ class _Private:
             and r.form != "overload"
         ]
         self.assertEqual([r.review.symbol for r in solver], ["wf_field_solve_v1"])
+        unclassified = [
+            (row.source, row.line, row.definition)
+            for row in rows
+            if row.visibility == "public-name" and row.review.kind == "review"
+        ]
+        self.assertEqual(unclassified, [], "Review new public names in science-map.csv")

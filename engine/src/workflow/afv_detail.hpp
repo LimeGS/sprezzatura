@@ -35,6 +35,7 @@ int sqlite3_step(sqlite3_stmt*);
 int sqlite3_reset(sqlite3_stmt*);
 int sqlite3_bind_int64(sqlite3_stmt*,int,long long);
 int sqlite3_bind_double(sqlite3_stmt*,int,double);
+int sqlite3_bind_blob(sqlite3_stmt*,int,const void*,int,void(*)(void*));
 int sqlite3_bind_text(sqlite3_stmt*,int,const char*,int,void(*)(void*));
 int sqlite3_column_type(sqlite3_stmt*, int);
 long long sqlite3_column_int64(sqlite3_stmt*, int);
@@ -144,6 +145,7 @@ struct SQLite {
     WF_AFV_API(bind_int64);
     WF_AFV_API(bind_double);
     WF_AFV_API(bind_text);
+    WF_AFV_API(bind_blob);
     WF_AFV_API(column_type);
     WF_AFV_API(column_int64);
     WF_AFV_API(column_text);
@@ -187,6 +189,11 @@ public:
     }
     void bind_coordinate(int index, double x) {
         require(!api().bind_double(stmt(),index,checked(x)), "cannot bind AFV coordinate");
+    }
+    void bind_blob(int index,std::span<const unsigned char> bytes) {
+        auto copy=reinterpret_cast<void(*)(void*)>(-1);
+        require(bytes.size()<=max_json && !api().bind_blob(stmt(),index,bytes.data(),
+                static_cast<int>(bytes.size()),copy),"cannot bind AFV points");
     }
     void bind_text(int index, const std::string& value) {
         auto copy = reinterpret_cast<void(*)(void*)>(-1);

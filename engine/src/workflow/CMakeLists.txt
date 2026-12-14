@@ -17,7 +17,12 @@ add_library(wf_workflow STATIC
   volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp
   inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   calibration.cpp correction.cpp crossings.cpp uvw.cpp spiral_quality.cpp surface_audit.cpp recovery.cpp range.cpp
-  afv.cpp qual.cpp mesh.cpp splice.cpp evaluation.cpp split_afv.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp chart_checkpoint.cpp handles.cpp coherence.cpp surface_charts.cpp topology.cpp patches.cpp guide.cpp disk.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
+  afv.cpp qual.cpp mesh.cpp splice.cpp evaluation.cpp split_afv.cpp uvw_query.cpp
+  arrival.cpp pyramid.cpp atlas.cpp chart_checkpoint.cpp handles.cpp coherence.cpp
+  surface_charts.cpp topology.cpp patches.cpp guide.cpp lasagna_export.cpp
+  product_inputs.cpp sheet_checks.cpp query_checks.cpp traces.cpp field_inputs.cpp orientation.cpp
+  retained.cpp patch_keys.cpp chunk_ledger.cpp
+  disk.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
 target_link_libraries(wf_workflow PUBLIC wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 if(WF_CURL)
   target_compile_definitions(wf_workflow PRIVATE WF_CURL=1)
@@ -47,9 +52,15 @@ install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include COMPONENT cpp-sdk)
 
 if(BUILD_TESTING)
-  foreach(unit IN ITEMS disk guide patches predicates topology surface_charts coherence handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation splice spiral_quality surface_audit recovery range arrays events error_text fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
-                        prediction winding_import scroll sweeps stream_verify turn stitch
-                        prepare_grid slabs resample infer_tiles calibration correction crossings uvw)
+  foreach(unit IN ITEMS
+      retained patch_keys chunk_ledger
+      disk traces field_inputs orientation product_inputs sheet_checks query_checks
+      lasagna_export guide patches predicates topology surface_charts coherence
+      handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation
+      splice spiral_quality surface_audit recovery range arrays events error_text
+      fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
+      prediction winding_import scroll sweeps stream_verify turn stitch
+      prepare_grid slabs resample infer_tiles calibration correction crossings uvw)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
     target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
     wf_flags(workflow_${unit}_test)

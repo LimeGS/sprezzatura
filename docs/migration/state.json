@@ -10,6 +10,15 @@
     ],
     "limits": "No device executed the kernels. Device memory and solve time are unmeasured. The workflow default remains CSR rows."
   },
+  "product_exchange": {
+    "date": "2026-12-14",
+    "native_cpu_tests": 81,
+    "public_definition_sites": 1369,
+    "public_candidate": 286,
+    "public_alternative": 389,
+    "deployed_acceptance": false,
+    "qualified": false
+  },
   "public_entry_review": {
     "date": "2026-12-14",
     "inventory": "docs/migration/science-map.csv",

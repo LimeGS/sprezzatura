@@ -44,7 +44,8 @@ sprezzatura scroll solve --config global.json --output global-run --sweeps 32
 ```
 
 The last argument sets an **absolute** sweep target, overriding `maxiter`.
-Start with a new workspace. Zero initializes and checks the zero field.
+Start with a new workspace. Sweep zero initializes and checks the field
+using the supplied seed or zero, with hard values imposed.
 The solver stops early when the saved solution passes. A `PAUSED` receipt
 indicates further work is needed. Increase the target to continue. A local
 PCG failure aborts the current sweep without publishing it. A file named
@@ -61,18 +62,65 @@ components in physical units. The target already includes the sheet
 calibration. Weights are finite, strictly positive and have shape ZYX.
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
-This profile accepts CPU FP64 Jacobi and a one-node halo. Explicit anchors,
-references, other constraints, raw CT, prediction tiles, merges, external
-seeds and surfaces are outside its scope.
+This profile accepts CPU FP64 Jacobi and a one-node halo. It supports
+the following optional top-level entries alongside `observations`.
+
+| Entry | Contract |
+| --- | --- |
+| `fixed` | ZYX array of exact hard values, with NaN for every free node. |
+| `initial` | Finite ZYX warm start. Hard values override corresponding seed entries. |
+| `reference`, `reference_weight` | Finite ZYX preferred values and a nonnegative penalty stored in a scalar NPY or matching ZYX array. Supply both together. |
+| `pairs`, `pair_weight` | Integer array of shape [N,2] with flat C-order ZYX node IDs and a nonnegative scalar penalty in JSON. The default penalty is 3. |
+| `constraints` | The [native constraint NPZ](native-workflow.md) containing `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets` and `groups`. Includes relative observations with an eliminated common offset per group. |
+| `fibres` | A Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
+
+For example, add the following fields to the example recipe when
+`anchors.npy` and `fibre-pairs.npy` are available.
+
+```json
+{
+  "fixed": "anchors.npy",
+  "pairs": "fibre-pairs.npy",
+  "pair_weight": 3.0
+}
+```
+
+A point or penalty in the final window can anchor the entire field.
+For a stencil crossing the crop, the solver shifts its target using the
+latest exterior field samples. The residual check makes a separate
+restriction using only exterior hard values for the reduced RHS. Every
+member of a touching consensus group contributes to its mean, including
+rows with no columns inside the crop. The solver checks absolute
+responses on the full stencil archive before choosing a gauge.
+
+Qual accepts two channels of finite probabilities in [0, 1]. For example,
+`"fibres": {"qual":"qual.npy","layout":"ZYX2","support":"valid.npy"}`
+uses an explicit boolean ZYX mask for tracing. By default the trace uses
+`observations.observed`. In both cases every nonzero interpolation corner
+must lie on an observed node. The default layout is `2ZYX`. The optional
+positive `weight` defaults to 3 and `downsample` accepts 2 (default) or 4.
+Each axis must contain at least twice the downsample factor. The map
+can have up to 16,777,216 nodes. Tracing uses the same LAPACK implementation as the resident
+solver. It loads the full probability map and support masks in memory,
+then retains the sparse equal-value rows across all windows. A trace
+without supported fibres contributes no rows. Oversized maps are rejected.
+
+This route consumes prepared gradients directly. Raw CT, model inputs,
+nonquadratic objectives, lower bounds and surface generation require
+separate operations.
 
 A local solve freezes every halo value at the latest field value. Earlier
 cores in the same sweep have already been updated. Only owned core nodes
-are written. Each multi-block sweep subtracts the value at the global first
-node to choose a common zero gauge. This preserves all edge differences.
-A single block fixes the first node directly. The global verification
-counts each free node once, including nodes outside the observed mask.
-`COMPLETE` requires the exact anchor and a residual norm no larger than
-`rtol` times the zero-field RHS norm. A zero RHS requires zero residual.
+are written. For translation-invariant objectives, each multi-block sweep
+subtracts the value at the global first node to choose a common zero
+gauge. A single block fixes the first node directly. Hard anchors,
+positive priors and absolute stencil observations suppress this shift.
+The global verification counts each free node once, including nodes
+outside the observed mask. `COMPLETE` requires all hard values to match
+exactly and the residual norm to be no larger than `rtol` times the
+reduced RHS norm. A zero RHS requires zero residual. A nonzero seed
+with zero RHS is replaced on the next sweep by the exact homogeneous
+solution. The receipt includes `implicit_gauge` and `max_anchor_error`.
 This nominal FP64 check does not provide an interval error certificate
 or physical review.
 
@@ -86,7 +134,13 @@ the chain and recomputes the latest saved residual. A completed run also
 has a matching `complete/receipt.json`. Keep the history unchanged.
 
 The working set includes one expanded core, local PCG vectors, reader
-buffers and decoded source chunks. The target window is limited to
+buffers and decoded source chunks. Pair tables are scanned in batches
+of 4,096 rows per window. Each window permits up to the larger of
+65,536 pairs or eight times its expanded node count. A six-member NPZ
+is decoded as a resident sparse archive. Budget separately for its
+slots, complete affected groups and restricted CSR rows. Sparse archive
+size and repeated pair scans can dominate an otherwise bounded solve.
+The target window is limited to
 67,108,864 scalar values. The largest crop on each axis is at most the
 smaller of that axis and `chunk + 2`. The limit applies independently
 to any decoded Zarr chunk. Zarr directory integrity checks also track

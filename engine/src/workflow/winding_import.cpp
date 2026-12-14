@@ -134,7 +134,8 @@ Array read_winding_member(const Source& source) {
     return a;
 }
 
-void import_winding(Recipe& r, const Path& manifest) {
+namespace {
+void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     if (!r.predictions.empty()) throw Error("multiple winding prediction sources");
     const auto path=fs::canonical(manifest);
     auto inputs=r.inputs;
@@ -149,7 +150,7 @@ void import_winding(Recipe& r, const Path& manifest) {
     keys(j,{"schema","frame","voxel_um","spacing_xyz","tiles","model","checkpoint_sha256","ct_sha256"});
     if (j.at("schema").str()!="winding-tiles-v1" || j.at("frame").str()!=r.frame ||
         !(j.at("voxel_um").number()>0)) throw Error("invalid winding manifest schema, frame or voxel size");
-    spacing(j,r.geometry);
+    spacing(j,r.source_geometry());
     if (j.has("model")) (void)j.at("model").str();
     for (auto name : {"checkpoint_sha256","ct_sha256"}) {
         if (!j.has(name)) continue;
@@ -158,11 +159,12 @@ void import_winding(Recipe& r, const Path& manifest) {
             throw Error("invalid winding provenance hash");
     }
     std::size_t count=1;
-    for (auto n : r.shape) {
-        if (n<2 || n>arrays::max_values/3/count) throw Error("invalid winding grid");
+    for (auto n : r.source_shape()) {
+        if (n<2 || n>(resident ? arrays::max_values/3 : std::size_t(INT64_MAX)/64)/count)
+            throw Error("invalid winding grid");
         count*=n;
     }
-    std::vector<bool> covered(count);
+    std::vector<bool> covered(resident ? count : 0);
     std::set<std::string> ids;
     std::vector<Predictions> predictions;
     for (const auto& tile : j.at("tiles").array()) {
@@ -170,7 +172,7 @@ void import_winding(Recipe& r, const Path& manifest) {
         const auto& id=tile.at("id").str();
         if (id.find_first_not_of(" \t\r\n")==std::string::npos || !ids.insert(id).second)
             throw Error("empty or duplicate winding tile id");
-        if (tile.has("spacing_xyz")) spacing(tile,r.geometry);
+        if (tile.has("spacing_xyz")) spacing(tile,r.source_geometry());
         const auto& origin=triple(tile.at("origin_xyz"));
         const auto& dims=triple(tile.at("shape_zyx"));
         Shape shape{};
@@ -178,10 +180,10 @@ void import_winding(Recipe& r, const Path& manifest) {
         for (int d=0; d<3; ++d) {
             shape[d]=dims[d].size_value();
             const int a=2-d;
-            const double local=(origin[a].number()-r.geometry.origin[a])/r.geometry.spacing[a];
+            const double local=(origin[a].number()-r.source_geometry().origin[a])/r.source_geometry().spacing[a];
             const double offset=std::round(local);
-            if (shape[d]<2 || shape[d]>r.shape[d] || !std::isfinite(local) ||
-                std::abs(local-offset)>1e-8 || offset<0 || offset>r.shape[d]-shape[d])
+            if (shape[d]<2 || shape[d]>r.source_shape()[d] || !std::isfinite(local) ||
+                std::abs(local-offset)>1e-8 || offset<0 || offset>r.source_shape()[d]-shape[d])
                 throw Error("winding tile outside or misaligned with grid: " + id);
             p.offset[d]=static_cast<std::size_t>(offset);
         }
@@ -196,7 +198,7 @@ void import_winding(Recipe& r, const Path& manifest) {
             Source source{file,hash,key,{},{},shape};
             // A 192³ × 32 FP16 embedding can exceed the resident scalar limit.
             // Its bytes are pinned now, but only AFV winding cuts need to decode it.
-            if (!key.empty() && key!="embedding") (void)read_winding_member(source);
+            if (resident && !key.empty() && key!="embedding") (void)read_winding_member(source);
             return source;
         };
         p.probability=member(has("surface_prob") ? "surface_prob" : "band_p");
@@ -204,17 +206,20 @@ void import_winding(Recipe& r, const Path& manifest) {
         p.phase=member("phase");
         if (has("embedding")) p.embedding=member("embedding");
         p.feather=member(has("feather") ? "feather" : "");
-        for (std::size_t z=0; z<shape[0]; ++z)
+        if (resident) for (std::size_t z=0; z<shape[0]; ++z)
             for (std::size_t y=0; y<shape[1]; ++y) {
-                const auto start=((z+p.offset[0])*r.shape[1]+y+p.offset[1])*r.shape[2]+p.offset[2];
+                const auto start=((z+p.offset[0])*r.source_shape()[1]+y+p.offset[1])*r.source_shape()[2]+p.offset[2];
                 std::fill_n(covered.begin()+start,shape[2],true);
             }
         predictions.push_back(std::move(p));
     }
-    if (std::find(covered.begin(),covered.end(),false)!=covered.end())
+    if (predictions.empty() || std::find(covered.begin(),covered.end(),false)!=covered.end())
         throw Error("winding manifest does not cover the grid");
     r.predictions=std::move(predictions);
     r.inputs=std::move(inputs);
     r.ordered_sources=std::move(ordered);
 }
+} // namespace
+void import_winding(Recipe& recipe,const Path& path) { parse_winding(recipe,path,true); }
+void index_winding(Recipe& recipe,const Path& path) { parse_winding(recipe,path,false); }
 } // namespace wf::flow

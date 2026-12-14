@@ -1,0 +1,355 @@
+#include "wf/prepare_grid.hpp"
+#include "wf/arrays.hpp"
+#include "wf/observations.hpp"
+#include "wf/prediction.hpp"
+#include "wf/sweeps.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <zlib.h>
+
+namespace {
+using namespace wf::flow;
+namespace fs=std::filesystem;
+
+void check(bool ok,const char* why) {
+    if (!ok) throw std::runtime_error(why);
+}
+template<class F> void reject(F f,std::string_view expected={}) {
+    try { f(); }
+    catch (const std::exception& e) {
+        if (std::string_view(e.what()).find(expected)==std::string_view::npos) throw;
+        return;
+    }
+    throw std::runtime_error("accepted invalid preparation");
+}
+
+struct Scratch {
+    Path dir;
+    Scratch() {
+        auto name=(fs::temp_directory_path()/"grid-prepare-XXXXXX").string();
+        check(mkdtemp(name.data()),"cannot create test directory");
+        dir=name;
+    }
+    ~Scratch() {
+        std::error_code ec;
+        fs::remove_all(dir,ec);
+    }
+};
+const Geometry geo{{10,20,-5},{2,3,4}};
+constexpr std::size_t nx=65,count=3*5*nx;
+Array scalar(double val) {return Array{{3,5,nx},std::vector<double>(count,val)};}
+const std::string prefix=R"({"schema":"sprezzatura-native-v1","frame":"synthetic",
+ "sheet_step":2,"calibration":"anisotropic",
+ "grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},
+ "solver":{"chunk":128,"rtol":1e-8},)";
+
+Path recipe(const Path& dir,const std::string& key,const std::string& spec) {
+    const auto path=dir/(key+".json");
+    auto text=prefix;
+    std::ofstream(path)<<text<<spec<<"}";
+    return path;
+}
+
+void compare(const Path& output,const Observations& expected) {
+    const auto root=output/"complete";
+    const auto solve=read_json(root/"solve.json");
+    auto same=[&](const char* key,const Array& expected) {
+        const auto& spec=solve.at("observations").at(key);
+        const auto path=root/spec.at("path").str();
+        check(file_hash(path)==spec.at("sha256").str(),"product digest mismatch");
+        auto grid=load_array(path);
+        check(grid.shape==expected.shape && grid.data==expected.data,key);
+    };
+    same("target",expected.target);
+    same("weights",expected.weights);
+    same("observed",expected.mask);
+}
+
+// Small stored NPZ with two linked rows and an absolute observation.
+void grouped(const Path& root,double width,double target=1.5) {
+    auto le=[](std::size_t value,int bytes) {
+        std::string out;
+        for (int i=0;i<bytes;++i,value>>=8) out+=static_cast<char>(value&255);
+        return out;
+    };
+    std::string body,directory;
+    auto add=[&](std::string name,const Array& a,bool integer=false) {
+        name+=".npy";
+        const auto tmp=root/"part.npy";
+        save_array(tmp,a,integer ? "<i8" : "<f8");
+        std::ifstream in(tmp,std::ios::binary);
+        std::string data(std::istreambuf_iterator<char>(in),{});
+        in.close();
+        fs::remove(tmp);
+        const auto digest=crc32(0,reinterpret_cast<const Bytef*>(data.data()),static_cast<uInt>(data.size()));
+        const auto fields=le(20,2)+le(0,8)+le(digest,4)+le(data.size(),4)+le(data.size(),4)+
+                          le(name.size(),2)+le(0,2);
+        directory+=le(0x02014b50,4)+le(20,2)+fields+le(0,10)+le(body.size(),4)+name;
+        body+=le(0x04034b50,4)+fields+name+data;
+    };
+    add("nodes",{{3,1},{0,973,128}},true);
+    add("coefficients",{{3,1},{1,1,1}});
+    add("groups",{{3},{6,6,-1}},true);
+    add("shape_zyx",{{3},{3,5,width}},true);
+    add("weights",{{3},{1,2,3}});
+    add("targets",{{3},{0,-1,target}});
+    std::ofstream(root/"rows.npz",std::ios::binary)
+        <<body<<directory<<le(0x06054b50,4)<<le(0,4)<<le(6,2)<<le(6,2)
+        <<le(directory.size(),4)<<le(body.size(),4)<<le(0,2);
+}
+
+void external(const Path& root,RunOptions op) {
+    auto fixed=scalar(std::numeric_limits<double>::quiet_NaN());
+    fixed.data.back()=2.75;
+    save_array(root/"fixed.npy",fixed);
+    save_array(root/"initial.npy",scalar(1));
+    save_array(root/"prior.npy",scalar(2));
+    save_array(root/"penalty.npy",scalar(.5));
+    save_array(root/"penalty0.npy",{{},{.5}});
+    save_array(root/"negative.npy",{{},{-1}});
+    save_array(root/"pairs.npy",{{2,2},{0,974,65,127}},"<i8");
+    save_array(root/"float_pairs.npy",{{1,2},{0,1}});
+    grouped(root,nx);
+    const std::string spec=R"("ct":"ct.npy","fixed":"fixed.npy","initial":"initial.npy",
+        "pairs":"pairs.npy","pair_weight":1.75,"constraints":"rows.npz","reference":"prior.npy",
+        "reference_weight":{"path":"penalty.npy","sha256":)"+quote_json(file_hash(root/"penalty.npy"))+"}";
+    const auto config=recipe(root,"external",spec);
+    op.output=root/"external-grid";
+    auto run=[&]{return parse_json(scroll_prepare(config,op));};
+    op.stop=[&]{return fs::exists(op.output/"block-0");};
+    check(run().at("status").str()=="PAUSED","missing interruption");
+    op.stop={};
+    // Same configuration and file bytes, different canonical identity.
+    fs::rename(root/"initial.npy",root/"other.npy");
+    fs::create_symlink("other.npy",root/"initial.npy");
+    reject(run);
+    fs::remove(root/"initial.npy");
+    fs::rename(root/"other.npy",root/"initial.npy");
+    fs::rename(root/"prior.npy",root/"backup.npy");
+    save_array(root/"prior.npy",scalar(9));
+    reject(run);
+    fs::rename(root/"backup.npy",root/"prior.npy");
+    check(run().at("status").str()=="COMPLETE","could not resume with original terms");
+    const auto input=read_json(op.output/"PREPARE.json").at("inputs");
+    const auto solution=op.output/"complete/solve.json";
+    const auto output=read_json(solution);
+    const auto request=read_json(config);
+    for (auto key:{"fixed","initial","pairs","constraints","reference","reference_weight"}) {
+        const auto& src=request.at(key);
+        const auto path=fs::canonical(root/(src.is_string()?src:src.at("path")).str());
+        const auto& descriptor=output.at(key);
+        check(input.at(key).dump()==descriptor.dump() && descriptor.at("path").str()==path.string() &&
+              descriptor.at("sha256").str()==file_hash(path),"external term not pinned");
+    }
+    check(output.at("pair_weight").number()==1.75,"pair weight changed");
+    auto solve=op;
+    solve.output=root/"external-solve";
+    const auto result=parse_json(scroll_solve(solution,solve));
+    check(result.at("global_converged").boolean() && result.at("max_anchor_error").number()==0 &&
+          result.at("free_nodes").size_value()==count-1 && !result.at("implicit_gauge").boolean(),
+          "constraint forwarding changed solve");
+    const auto field=load_array(solve.output/result.at("field").str());
+    check(field.data.back()==2.75,"anchor lost");
+    grouped(root,nx-1);
+    reject(run);
+    op.output=root/"invalid-grid";
+    reject(run);
+    check(!fs::exists(op.output),"published mismatched constraint lattice");
+    grouped(root,nx);
+    op.output=root/"external-grid";
+    check(run().at("status").str()=="COMPLETE","failed to replay original archive");
+    grouped(root,nx,2.5);
+    reject(run);
+    reject([&]{scroll_solve(solution,solve);});
+    const auto with_scalar=recipe(root,"scalar",R"("ct":"ct.npy","reference":"prior.npy",
+                                                     "reference_weight":"penalty0.npy")");
+    op.output=root/"scalar-grid";
+    scroll_prepare(with_scalar,op);
+    solve.output=root/"scalar-solve";
+    check(parse_json(scroll_solve(op.output/"complete/solve.json",solve)).at("global_converged").boolean(),
+          "scalar reference weight changed");
+    for (const auto& extra:{R"("pairs":"float_pairs.npy")",R"("pairs":"fixed.npy")",
+                           R"("reference":"prior.npy","reference_weight":"negative.npy")",
+                           R"("reference":"prior.npy","reference_weight":"pairs.npy")",
+                           R"("fixed":"penalty0.npy")",R"("initial":"pairs.npy")",
+                           R"("reference":"pairs.npy","reference_weight":"penalty0.npy")",
+                           R"("initial":{"path":"initial.npy","sha256":"bad"})"}) {
+        op.output=root/"invalid-grid";
+        const auto path=recipe(root,"invalid",std::string(R"("ct":"ct.npy",)")+extra);
+        reject([&]{scroll_prepare(path,op);});
+        check(!fs::exists(op.output),"published invalid external term");
+    }
+}
+
+void fibres(const Path& root,RunOptions op) {
+    Array ct{{8,8,8},std::vector<double>(512,0)};
+    for (std::size_t i=0;i<ct.data.size();++i) ct.data[i]=i%4<2 ? 255 : 0;
+    save_array(root/"scan.npy",ct,"|u1");
+    save_array(root/"support.npy",{{8,8,8},std::vector<double>(512,1)},"|b1");
+    save_array(root/"first.npy",{{2,8,8,8},std::vector<double>(1024)});
+    save_array(root/"last.npy",{{8,8,8,2},std::vector<double>(1024)});
+    const auto file=root/"fibres.json";
+    auto configure=[&](const std::string& options,int z=8,const std::string& extra="") {
+        std::ofstream(file)<<R"({"schema":"sprezzatura-native-v1","frame":"test","sheet_step":1,
+            "calibration":"unit","grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[)"
+            <<z<<R"(,8,8]},"ct":"scan.npy","fibres":{)"<<options<<"}"<<extra<<"}";
+    };
+    auto run=[&]{return parse_json(scroll_prepare(file,op));};
+    configure(R"("qual":{"path":"last.npy","sha256":)"+quote_json(file_hash(root/"last.npy"))+
+              R"(},"support":"support.npy","weight":2.5,"downsample":4,"layout":"ZYX2")");
+    op.output=root/"qual";
+    const auto done=run();
+    check(done.at("status").str()=="COMPLETE" && run().dump()==done.dump(),"Qual replay");
+    const auto terms=read_json(op.output/"complete/solve.json").at("fibres");
+    const auto pins=read_json(op.output/"PREPARE.json").at("inputs");
+    check(terms.at("weight").number()==2.5 && terms.at("downsample").integer()==4 &&
+          terms.at("layout").str()=="ZYX2","Qual controls changed");
+    for (auto key:{"qual","support"}) {
+        const auto path=fs::canonical(root/(std::string_view(key)=="qual"?"last.npy":"support.npy"));
+        check(terms.at(key).dump()==pins.at(key).dump() && terms.at(key).at("path").str()==path.string() &&
+              terms.at(key).at("sha256").str()==file_hash(path),"Qual input not pinned");
+    }
+    auto solver=op;
+    solver.output=root/"qual-solve";
+    const auto solution=scroll_solve(op.output/"complete/solve.json",solver);
+    check(parse_json(solution).at("global_converged").boolean(),"Qual solve rejected prepared terms");
+    fs::remove(root/"support.npy");
+    save_array(root/"support.npy",{{8,8,8},std::vector<double>(512,0)},"|b1");
+    reject(run);
+    op.output=root/"qual-first";
+    configure(R"("qual":"first.npy")");
+    run();
+    check(read_json(op.output/"complete/solve.json").at("fibres").object().size()==1,"Qual defaults");
+    op.output=root/"qual-rejected";
+    for (const auto& options:{R"("qual":"last.npy")",R"("qual":"first.npy","downsample":3)",
+                              R"("qual":"first.npy","support":"scan.npy")",R"("qual":"first.npy","weight":0)",
+                              R"("qual":"first.npy","layout":"auto")",R"("qual":"first.npy","unknown":1)"}) {
+        configure(options);
+        reject(run);
+    }
+    configure(R"("qual":"first.npy")",8,R"(,"constraints":"rows.npz")");
+    reject(run,"choose explicit stencils or Qual fibres");
+    for (int z:{3,262145}) {
+        configure(R"("qual":"first.npy")",z);
+        reject(run,"outside Qual tracing limits");
+    }
+    check(!fs::exists(op.output),"invalid Qual preparation left output");
+}
+
+void exercise(const Path& root) {
+    auto ct=scalar(0);
+    ct.dtype="|u1";
+    for (std::size_t i=0;i<count;++i) ct.data[i]=(i%nx)%4<2 ? 255 : 0;
+    save_array(root/"ct.npy",ct,"|u1");
+    RunOptions op;
+    op.output=root/"classic";
+    op.binary_sha256=std::string(64,'a');
+    external(root,op);
+    fibres(root,op);
+    const auto file=recipe(root,"ct",R"("ct":"ct.npy")");
+    auto run=[&](){return parse_json(scroll_prepare(file,op));};
+    op.stop=[&] { return fs::exists(op.output/"block-0"); };
+    const auto halfway=run();
+    check(halfway.at("prepared_blocks").integer()==1 && halfway.at("status").str()=="PAUSED" &&
+          !fs::exists(op.output/"complete"),"partial output on interruption");
+    op.stop={};
+    std::ofstream(op.output/"STOP")<<"stop";
+    check(run().at("status").str()=="PAUSED","ignored stop marker");
+    fs::remove(op.output/"STOP");
+    const auto complete=run();
+    check(complete.at("status").str()=="COMPLETE" && run().dump()==complete.dump(),"seal replay");
+    check(read_json(op.output/"PREPARE.json").at("threshold").number()==classical_threshold(ct),
+          "wrong global CT threshold");
+    compare(op.output,classical(ct,geo,2));
+    const auto receipt=op.output/"complete/receipt.json";
+    auto changed=complete.object();
+    changed["observed_nodes"]=parse_json("1");
+    std::ofstream(receipt)<<Json(std::move(changed)).dump()<<'\n';
+    reject(run);
+    std::ofstream(receipt)<<complete.dump()<<'\n';
+    op.binary_sha256[0]='b';
+    reject(run);
+    op.binary_sha256[0]='a';
+    std::ofstream(op.output/"complete/weights.npy",std::ios::app)<<"broken";
+    reject(run);
+
+    auto p=scalar(0),valid=scalar(1);
+    valid.dtype="|b1";
+    valid.data[62]=0;
+    for (std::size_t i=0;i<count;++i) p.data[i]=ct.data[i]/510.;
+    save_array(root/"p.npy",p);
+    save_array(root/"valid.npy",valid,"|b1");
+    const auto presence=recipe(root,"presence",
+        R"("presence":{"probability":"p.npy","validity":"valid.npy"})");
+    op.output=root/"presence";
+    scroll_prepare(presence,op);
+    compare(op.output,from_presence(p,geo,2,valid));
+
+    auto phase=scalar(0),prob=scalar(.85);
+    Array normal{{3,5,nx,3},std::vector<double>(3*count)};
+    for (std::size_t i=0;i<count;++i) {
+        auto x=i%nx;
+        phase.data[i]=.125*x-.3*(i/nx%5)+.0001*std::cos(i*2.);
+        normal.data[3*i]=i%2 ? -1 : 1;
+        normal.data[3*i+1]=.01*i;
+        if (i%11==3) prob.data[i]=.05;
+        if (x==64) normal.data[3*i]=normal.data[3*i+1]=0;
+    }
+    save_array(root/"normal.npy",normal);
+    save_array(root/"prob.npy",prob);
+    save_array(root/"phase.npy",phase);
+    const std::string spec=R"("winding":{"probability":"prob.npy","normal":"normal.npy",
+                                       "phase":"phase.npy","sign":-1})";
+    const auto wf=recipe(root,"winding",spec);
+    op.output=root/"winding";
+    auto run_w=[&]{return parse_json(scroll_prepare(wf,op));};
+    check(run_w().at("status").str()=="COMPLETE","empty winding");
+    compare(op.output,winding(prob,normal,phase,geo,2,-1));
+    auto solver=op;
+    solver.output=root/"solved";
+    const auto solve=scroll_solve(op.output/"complete/solve.json",solver);
+    check(parse_json(solve).at("global_converged").boolean(),"generated recipe did not converge");
+
+    std::fstream bad(op.output/"records.bin",std::ios::in|std::ios::out|std::ios::binary);
+    bad.put('x');
+    bad.close();
+    reject(run_w);
+
+    op.output=root/"terms";
+    auto terms=recipe(root,"terms",spec+R"(,"initial":"phase.npy")");
+    scroll_prepare(terms,op);
+    auto pinned=read_json(op.output/"complete/solve.json").at("initial");
+    check(pinned.at("path").str()==fs::canonical(root/"phase.npy").string() &&
+          pinned.at("sha256").str()==file_hash(root/"phase.npy"),"external term changed");
+    for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
+                           R"(,"pair_weight":3)",R"(,"reference":"phase.npy")"}) {
+        op.output=root/"rejected";
+        auto path=recipe(root,"bad",spec+extra);
+        reject([&]{scroll_prepare(path,op);});
+        check(!fs::exists(op.output),"invalid recipe left output");
+    }
+    save_array(root/"zero.npy",scalar(0));
+    const auto empty=recipe(root,"zeros",R"("winding":{"probability":"zero.npy",
+                                                "normal":"normal.npy","phase":"phase.npy"})");
+    reject([&]{scroll_prepare(empty,op);});
+    check(!fs::exists(op.output/"complete"),"accepted empty support");
+    std::ofstream(root/"phase.npy",std::ios::app)<<"broken";
+    op.output=root/"terms";
+    reject([&]{scroll_prepare(terms,op);});
+}
+} // namespace
+
+int main() try {
+    Scratch tmp;
+    exercise(tmp.dir);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr<<e.what()<<'\n';
+    return 1;
+}

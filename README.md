@@ -12,7 +12,12 @@ Load [Winding Surface archives](docs/native-winding-import.md), plan
 [scrolls](docs/native-scroll.md), extract [spiral turns](docs/native-turn.md)
 and [verify the global residual](docs/native-stream-verify.md).
 Fresh predictions can use an isolated [PyTorch provider](providers/pytorch/README.md)
-through the explicit [infer command](docs/native-infer.md).
+through [single-window inference](docs/native-infer.md) or
+[resumable tiled inference](docs/native-infer-tiles.md).
+
+Use [scroll run](docs/native-volume.md) for a disk-backed CT-to-sheet
+workflow. The same CLI handles [calibrated maps](docs/native-resample.md)
+and [local worker jobs](docs/native-worker.md) from a private queue.
 
 ```sh
 cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON

@@ -1,0 +1,333 @@
+#include "worker.hpp"
+#include "wf/pipeline.hpp"
+#include "wf/prepare_grid.hpp"
+#include "wf/scroll.hpp"
+#include "wf/session.hpp"
+#include "wf/sheets.hpp"
+#include "wf/stream_verify.hpp"
+#include "wf/sweeps.hpp"
+#include "wf/volume.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <set>
+#include <stdexcept>
+#include <unistd.h>
+
+namespace wf::flow {
+namespace {
+namespace fs = std::filesystem;
+using Names = std::set<std::string,std::less<>>;
+using Object = Json::Object;
+
+void require(bool valid, const char* message) {
+    if (!valid) throw std::invalid_argument(std::string("worker: ") + message);
+}
+
+bool present(const Path& path) {
+    return fs::exists(fs::symlink_status(path));
+}
+
+void regular(const Path& path) {
+    require(fs::is_regular_file(fs::symlink_status(path)) && fs::hard_link_count(path)==1,
+            "expected a local file without links");
+}
+
+// As in the stdio server the supervisor exclusively owns the root and its
+// ancestors. No concurrent rename or mutation is allowed except STOP.
+Path clean(const Path& path) {
+    require(!path.empty() && path.native().find('\0')==std::string::npos &&
+            std::find(path.begin(),path.end(),"..")==path.end(),"invalid local path");
+    auto result = fs::absolute(path).lexically_normal();
+    if (!result.has_filename()) result=result.parent_path();
+    Path current;
+    for (const auto& part : result) {
+        current /= part;
+        require(!fs::is_symlink(fs::symlink_status(current)),"link in local path");
+    }
+    return result;
+}
+
+struct Scope {
+    Path root;
+
+    explicit Scope(const Path& path) : root(clean(path)) {
+        require(root!=root.root_path() && fs::is_directory(root) && fs::canonical(root)==root,
+                "choose a dedicated worker root");
+    }
+
+    Path inside(const Path& path) const {
+        auto result=clean(path);
+        const auto rel=result.lexically_relative(root);
+        require(!rel.empty() && *rel.begin()!="..","path outside worker root");
+        return result;
+    }
+
+    // Validate every named source before the workflow reads, hashes or
+    // resolves it. Nested NPZ paths in winding manifests have their own
+    // strict manifest-relative parser. Only CPU operations are authorized.
+    void sources(const Json& value,const Path& base) const {
+        static const Names keys{
+            "ct","mesh","tifxyz","field","mask","target","weights","observed",
+            "probability","normal","phase","embedding","feather","validity","grad_mag","nx","ny","cos",
+            "winding_manifest","prediction_receipt","prior","phase_weights","fixed","constraints",
+            "lower","afv","geometry","qual","support","pairs","reference","reference_weight","initial"
+        };
+        if (value.is_array()) {
+            for (const auto& part : value.array()) sources(part,base);
+        } else if (value.is_object()) {
+            for (const auto& [key,item] : value.object()) {
+                if ((key=="phase" || key=="cos" || key=="grad_mag") && item.is_number()) continue;
+                if (key=="device") require(item.str()=="cpu","only CPU requests are supported");
+                if (key=="cudss" || (key=="flattening" && item.str()=="cuda-slim"))
+                    throw std::invalid_argument("worker: external backends are disabled");
+                if (keys.contains(key) || (key=="presence" && (item.is_string() ||
+                    (item.is_object() && item.has("path"))))) {
+                    const auto& name=(item.is_string() ? item : item.at("path")).str();
+                    require(!name.empty(),"empty input path");
+                    const auto path=inside(base/name);
+                    tree(path,false);
+                    if (key=="winding_manifest") {
+                        regular(path);
+                        const auto manifest=read_json(path);
+                        for (const auto& member:manifest.at("tiles").array())
+                            regular(inside(path.parent_path()/member.at("path").str()));
+                    }
+                } else sources(item,base);
+            }
+        }
+    }
+
+    Json config(const Path& file) const {
+        regular(file);
+        const auto request=read_json(file);
+        sources(request,file.parent_path());
+        return request;
+    }
+
+    void tree(const Path& path,bool saved) const {
+        if (!fs::is_directory(fs::symlink_status(path))) {
+            regular(path);
+            return;
+        }
+        for (const auto& member : fs::recursive_directory_iterator(path)) {
+            if (fs::is_directory(member.symlink_status())) continue;
+            const auto& file=member.path();
+            regular(file);
+            if (saved && file.filename()=="RUN.json") {
+                const auto run=read_json(file);
+                const Path base=run.at("base").str();
+                require(base.is_absolute() && inside(base)==base && fs::is_directory(base),
+                        "invalid saved run base");
+                sources(run.at("recipe"),base);
+            }
+        }
+    }
+};
+
+struct Command {
+    std::string name,digest;
+    std::map<std::string,std::string> args;
+    explicit Command(const Json& vector) {
+        const auto& raw=vector.array();
+        require(raw.size()>=4 && raw.size()<=64,"invalid argv length");
+        std::string packed;
+        for (const auto& item : raw) {
+            const auto& text=item.str();
+            require(!text.empty() && text.size()<=8192 &&
+                    text.find_first_of("\r\n\0",0,3)==std::string::npos,"invalid argument");
+            if (!packed.empty()) packed+='\0';
+            packed+=text;
+        }
+        digest=wf::sha256(packed);
+        name=raw[1].str();
+        require(name.find(' ')==std::string::npos,"expected one command token");
+        const bool prepared=name=="prepared";
+        require(raw[0].str()=="sprezzatura" || (prepared && raw[0].str()=="winding-field"),
+                "unexpected executable");
+        std::size_t at=2;
+        if (name=="scroll" || prepared) name+=" "+raw[at++].str();
+        static const Names allowed{"run","resume","verify","cancel","sheets","scroll prepare",
+                                   "scroll solve","scroll run","scroll tiles","scroll verify","scroll merge",
+                                   "prepared build","prepared resume","prepared verify"};
+        require(allowed.contains(name),"unsupported command");
+        require((raw.size()-at)%2==0,"dangling argument");
+        for (;at<raw.size();at+=2) {
+            std::string flag=raw[at].str();
+            if (prepared && flag=="--native-iterations") flag="--iterations";
+            require(flag.starts_with("--") && !raw[at+1].str().starts_with("--") &&
+                    args.emplace(flag,raw[at+1].str()).second,"invalid or duplicate flag");
+        }
+        if (prepared) require(take("--engine")=="native","native engine required");
+    }
+    std::string take(const std::string& key) {
+        auto node=args.extract(key);
+        require(!node.empty(),"missing required argument");
+        return node.mapped();
+    }
+    bool has(const std::string& key) const { return args.contains(key); }
+};
+
+std::string manifest(const Path& output) {
+    std::string name;
+    for (const char* file : {"RUN.json","SCROLL.json","SHEETS.json","PREPARE.json","VOLUME.json","receipt.json"}) {
+        if (!present(output/file)) continue;
+        require(name.empty(),"ambiguous workspace");
+        name=file;
+    }
+    require(!name.empty(),"unknown workspace");
+    regular(output/name);
+    return name;
+}
+
+std::string request_stop(const Path& output) {
+    const auto file=output/"STOP";
+    const int fd=::open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if (fd>=0) require(!::close(fd),"cannot close STOP");
+    else {
+        require(errno==EEXIST,"cannot request stop");
+        regular(file);
+    }
+    return R"({"status":"STOP_REQUESTED"})";
+}
+
+} // namespace
+
+std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignment,
+                                         const std::string& binary,const std::function<bool()>& stop) {
+    const Scope scope(root);
+    const auto file=scope.inside(scope.root/assignment);
+    regular(file);
+    require(fs::file_size(file)<=1048576,"assignment exceeds one MiB");
+    const auto digest=file_hash(file);
+    const auto job=read_json(file);
+    static const Names keys{"schema","attempt_id","workspace","output_path","argv",
+                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env"};
+    for (const auto& [key,value] : job.object()) require(keys.contains(key),"unexpected assignment field");
+    require(job.at("schema").str()=="sprezzatura-attempt-v1" && job.at("binary_sha256").str()==binary,
+            "wrong assignment schema or executable");
+    require(!job.has("env") || job.at("env").object().empty(),"environment overrides are disabled");
+    const auto& id=job.at("attempt_id").str();
+    require(!id.empty() && id.size()<=128 && id.find_first_not_of(
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-")==std::string::npos,
+            "invalid attempt id");
+    Command cmd(job.at("argv"));
+    const auto& op=cmd.name;
+    const auto work=scope.inside(scope.root/job.at("workspace").str());
+    require(!job.at("workspace").str().empty() && fs::is_directory(work),"missing workspace");
+    RunOptions o;
+    o.binary_sha256=binary;
+    o.output=scope.inside(work/job.at("output_path").str());
+    require(o.output.parent_path()==work && o.output==scope.inside(work/cmd.take("--output")),
+            "output must match one child of workspace");
+    o.stop=[&]{return (stop && stop()) || present(work/"STOP");};
+    const bool build=op=="run" || op=="prepared build" || op=="scroll merge";
+    const bool verify_job=op=="verify" || op=="scroll verify" || op=="prepared verify";
+    const bool sweeps=op=="scroll solve" || op=="scroll run";
+    const bool batch=sweeps || op=="sheets" || op=="scroll tiles" || op=="scroll prepare";
+    const bool exists=present(o.output);
+    require(build ? !exists : (batch || exists),"incompatible workspace state");
+    const bool config_required=build || batch || (op.starts_with("prepared ") && cmd.has("--config"));
+    Path config,source;
+    Json request;
+    if (config_required) {
+        config=scope.inside(work/cmd.take("--config"));
+        regular(config);
+        require(file_hash(config)==job.at("config_sha256").str(),"config digest mismatch");
+        request=scope.config(config);
+    } else require(!job.has("config_sha256"),"unexpected config digest");
+    if (op=="scroll run") {
+        source=scope.inside(config.parent_path()/request.at("source").str());
+        regular(source);
+        require(file_hash(source)==job.at("source_sha256").str(),"volume source digest mismatch");
+        (void)scope.config(source);
+    } else require(!job.has("source_sha256"),"unexpected volume source digest");
+    if (op=="run" || op=="resume") {
+        if (cmd.has("--until")) o.until=cmd.take("--until");
+    }
+    if (!verify_job && op!="cancel" && op!="scroll merge" && op!="scroll prepare") {
+        const std::string key=sweeps ? "--sweeps" : "--iterations";
+        if (cmd.has(key)) o.iterations=parse_json(cmd.take(key)).size_value();
+    }
+    std::size_t chunk=0;
+    if (verify_job && cmd.has("--chunk")) {
+        chunk=parse_json(cmd.take("--chunk")).size_value();
+        require(chunk>=1 && chunk<=65536,"invalid verification chunk");
+    }
+    require(cmd.args.empty(),"unexpected argument");
+    if (exists) {
+        require(fs::is_directory(o.output),"invalid workspace");
+        const auto key=manifest(o.output);
+        require(file_hash(o.output/key)==job.at("manifest_sha256").str(),"workspace digest mismatch");
+        const auto saved=read_json(o.output/key);
+        require(saved.at(key=="receipt.json" ? "binary_sha256" : "executable_sha256").str()==binary,
+                "workspace belongs to a different executable");
+        const auto& schema=saved.at("schema").str();
+        require((key=="RUN.json" && schema=="sprezzatura-workspace-v1") ||
+                (key=="SCROLL.json" && schema=="sprezzatura-scroll-run-v1") ||
+                (key=="SHEETS.json" && schema=="sprezzatura-sheets-v1") ||
+                (key=="PREPARE.json" && schema=="sprezzatura-prepare-grid-v1") ||
+                (key=="VOLUME.json" && schema=="sprezzatura-volume-run-v1") ||
+                (key=="receipt.json" && schema=="sprezzatura-sweep-run-v1"),
+                "invalid workspace manifest");
+        if (op!="cancel") {
+            const auto expected=op=="sheets" ? "SHEETS.json" : op=="scroll prepare" ? "PREPARE.json" :
+                op=="scroll solve" ? "receipt.json" : op=="scroll run" ? "VOLUME.json" :
+                op.starts_with("scroll ") ? "SCROLL.json" : "RUN.json";
+            require(key==expected,"wrong workspace type");
+            scope.tree(o.output,true);
+            if (op=="scroll verify") {
+                const auto original=scope.inside(saved.at("config_path").str());
+                (void)scope.config(original);
+            }
+            if (!batch && config_required)
+                require(config.parent_path()==saved.at("base").str() &&
+                        saved.at("recipe").dump()==request.dump(),"prepared config changed");
+            if (op.starts_with("prepared "))
+                require(saved.at("recipe").has("observations"),"expected prepared observations");
+        }
+    } else require(!job.has("manifest_sha256"),"unexpected workspace digest");
+    auto check=[&] {
+        require(file_hash(file)==digest,"assignment changed");
+        if (config_required) require(file_hash(config)==job.at("config_sha256").str(),"configuration changed");
+        if (!source.empty()) require(file_hash(source)==job.at("source_sha256").str(),"volume source changed");
+    };
+    check();
+    std::string response;
+    if (op=="cancel") response=request_stop(o.output);
+    else if (build) {
+        auto r=read_recipe(request,config.parent_path());
+        if (op=="prepared build") {
+            require(bool(r.target),"expected prepared observations");
+            o.until="field";
+        }
+        if (op=="scroll merge") {
+            require(!r.tiles.empty(),"expected explicit merge tiles");
+            o.until="field";
+        }
+        response=run(r,o);
+    } else if (op=="sheets") response=run_sheets(config,o);
+    else if (op=="scroll tiles") response=scroll_tiles(config,o);
+    else if (op=="scroll run") response=scroll_run(config,o);
+    else if (op=="scroll prepare") response=scroll_prepare(config,o);
+    else if (op=="scroll solve") response=scroll_solve(config,o);
+    else if (op=="scroll verify") response=verify_scroll(o.output,chunk ? chunk : 32,binary);
+    else if (verify_job) response=verify(o,chunk);
+    else response=resume(o);
+    check();
+    const auto result=parse_json(response);
+    const bool paused=result.has("status") && result.at("status").str()=="PAUSED";
+    const auto code=paused ? 3 : op=="scroll verify" && !result.at("global_converged").boolean() ? 4 : 0;
+    const auto key=manifest(o.output);
+    Object completion{{"schema",Json(std::string("sprezzatura-completion-v1"))},
+                      {"attempt_id",Json(id)},{"assignment_sha256",Json(digest)},
+                      {"manifest_sha256",Json(file_hash(o.output/key))},
+                      {"process_identity",Json(Object{{"binary_sha256",Json(binary)},
+                                                      {"argv_sha256",Json(cmd.digest)}})},
+                      {"exit_code",Json(Json::Number{std::to_string(code)})},
+                      {"killed",Json(false)},{"stop_requested",Json(op=="cancel" || o.stop() || present(o.output/"STOP"))},
+                      {"result",result}};
+    return {Json(std::move(completion)).dump(),code};
+}
+} // namespace wf::flow

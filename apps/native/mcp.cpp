@@ -63,12 +63,12 @@ class Local {
             "ct","mesh","tifxyz","field","mask","target","weights","observed","probability",
             "validity","grad_mag","nx","ny","cos","winding_manifest","prediction_receipt",
             "normal","phase","embedding","feather","prior","phase_weights","fixed","constraints","lower","afv",
-            "geometry","qual","pairs","reference","reference_weight","initial"
+            "geometry","qual","support","pairs","reference","reference_weight","initial"
         };
         if (node.is_object()) {
             for (const auto& [key, value] : node.object()) {
-                if (key == "phase" && value.is_number()) continue;
-                if (sources.contains(key)) {
+                if ((key=="phase" || key=="grad_mag" || key=="cos") && value.is_number()) continue;
+                if (sources.contains(key) || (key=="presence" && node.has("grad_mag") && !value.is_number())) {
                     const auto& name = (value.is_string() ? value : value.at("path")).str();
                     require(!name.empty(), "missing local input");
                     input(base / name);

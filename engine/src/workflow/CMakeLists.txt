@@ -1,5 +1,5 @@
-# Self-contained scientific product. Neither the CLI nor CTest invokes an
-# interpreter. Keep the small WFROWS1 target available without zlib or a GPU.
+# Self-contained scientific product. The optional provider is invoked only
+# through explicit inference commands. Keep the small WFROWS1 target available without zlib or a GPU.
 find_package(ZLIB REQUIRED)
 option(WF_CURL "Allow explicit HTTPS staging of pinned public Zarr chunks" OFF)
 if(WF_CURL)
@@ -13,6 +13,7 @@ add_library(wf_workflow STATIC
   ../sampling/ct.cpp
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
   json.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
+  volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp
   inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   afv.cpp qual.cpp mesh.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
 target_link_libraries(wf_workflow PUBLIC wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
@@ -25,7 +26,10 @@ wf_flags(wf_workflow)
 add_executable(sprezzatura
   ${PROJECT_SOURCE_DIR}/apps/native/workflow.cpp
   ${PROJECT_SOURCE_DIR}/apps/native/mcp.cpp
+  ${PROJECT_SOURCE_DIR}/apps/native/worker.cpp
+  ${PROJECT_SOURCE_DIR}/apps/native/worker_queue.cpp
   ${PROJECT_SOURCE_DIR}/apps/native/main.cpp)
+target_include_directories(sprezzatura PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(sprezzatura PRIVATE WF_EMBED_PREPARED=1)
 target_link_libraries(sprezzatura PRIVATE wf_workflow)
 wf_flags(sprezzatura)
@@ -37,7 +41,8 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include CO
 
 if(BUILD_TESTING)
   foreach(unit IN ITEMS arrays fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
-                        prediction winding_import scroll sweeps stream_verify turn stitch)
+                        prediction winding_import scroll sweeps stream_verify turn stitch
+                        prepare_grid slabs resample infer_tiles)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
     target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
     wf_flags(workflow_${unit}_test)
@@ -52,6 +57,14 @@ if(BUILD_TESTING)
            $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_winding_import_test>
            $<TARGET_FILE:workflow_turn_test> $<TARGET_FILE:workflow_provider_fixture>
            ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME workflow-worker COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-worker.sh
+           $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:workflow_winding_import_test>)
+  add_test(NAME workflow-queue COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-queue.sh
+           $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME workflow-volume COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-volume.sh
+           $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_turn_test>
+           $<TARGET_FILE:workflow_resample_test> $<TARGET_FILE:workflow_winding_import_test>
+           ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:workflow_infer_tiles_test>)
   add_test(NAME workflow-rolled COMMAND workflow_slim_cpu_test --rolled)
   add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-mcp.sh
            $<TARGET_FILE:sprezzatura>)

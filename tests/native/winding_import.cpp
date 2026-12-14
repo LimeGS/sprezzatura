@@ -1,3 +1,4 @@
+#include "wf/prepare_grid.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/arrays.hpp"
 #include <zlib.h>
@@ -130,9 +131,40 @@ void validate(const Path& dir, bool legacy) {
     }
 }
 
+void streamed(const Path& dir) {
+    auto doc=read_json(dir/"recipe.json").object();
+    doc.erase("surface");
+    doc.erase("solver");
+    doc.erase("ct");
+    const auto config=dir/"prepare.json";
+    write(config,Json(doc).dump());
+    RunOptions request;
+    request.output=dir/"observations";
+    request.binary_sha256=std::string(64,'b');
+    request.stop=[&] {return fs::exists(request.output/"aligned-0");};
+    auto launch=[&]{return parse_json(scroll_prepare(config,request));};
+    check(launch().at("status").str()=="PAUSED" && !fs::exists(request.output/"complete"),
+          "unexpected tile preparation progress");
+    request.stop={};
+    const auto result=launch();
+    check(result.at("status").str()=="COMPLETE" && launch().dump()==result.dump(),"sealed preparation");
+    const auto saved=request.output/"complete";
+    const auto measured=observe(read_recipe(read_json(saved/"solve.json"),saved));
+    const auto expected=observe(read_recipe(Json(doc),dir));
+    check(measured.target.data==expected.target.data && measured.weights.data==expected.weights.data &&
+          measured.mask.data==expected.mask.data,"streaming changed winding products");
+    check(read_json(request.output/"alignment/receipt.json").at("signs").dump()=="[1,-1]",
+          "sign solution changed");
+    std::ofstream(request.output/"aligned-1/tile.npy",std::ios::app)<<"broken";
+    try { launch(); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error("accepted damaged tile cache");
+}
+
 void tests(const Path& dir) {
     auto manifest=fixture(dir);
     validate(dir,false);
+    streamed(dir);
     RunOptions options;
     options.output=dir/"run";
     options.binary_sha256=std::string(64,'a');
@@ -145,6 +177,7 @@ void tests(const Path& dir) {
         check(std::abs(field.data[i]-(i%24)/4.)<1e-7,"planar field mismatch");
     fixture(dir/"legacy",true);
     validate(dir/"legacy",true);
+    streamed(dir/"legacy");
     auto reject=[&](const std::string& before, const std::string& after) {
         auto bad=manifest;
         bad.replace(bad.find(before),before.size(),after);

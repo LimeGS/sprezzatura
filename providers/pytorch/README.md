@@ -38,3 +38,10 @@ expected hashes for its generated weights. Separate rejection cases use
 the original pins. No public weights or network downloads are needed.
 These checks exercise loading, CPU forward passes, cropping, channel order
 and file contracts. They do not measure trained model accuracy.
+
+For a batch, use [infer-tiles](../../docs/native-infer-tiles.md). The
+PyTorch worker loads the pinned model once and processes host-selected
+CT windows over a private local socket. Winding Surface includes the
+FP16 embedding in this mode. The CPU smoke suite verifies session reuse
+by removing a synthetic SD2 checkpoint after the first request and
+submitting a second request over the same socket.

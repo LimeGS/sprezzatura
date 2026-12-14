@@ -1,5 +1,6 @@
 #include "wf/observations.hpp"
 #include "wf/prediction.hpp"
+#include "prepare_detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -271,7 +272,7 @@ std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
 }
 
 void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double threshold,
-                    Shape start, Shape extent, Observations& out) {
+                    Shape start, Shape extent, Observations& out, bool compact=false) {
     constexpr std::size_t halo = 40;
     Shape s = extent;
     for (auto& n : s) n += 2 * halo;
@@ -312,7 +313,8 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
                 const double rate = density[idx] * norm;
                 require(std::isfinite(norm) && std::isfinite(rate), "invalid CT sampling scale");
                 if (!(norm > 1.e-6 && rate > 1.e-7)) continue;
-                const auto dst = offset(shape, start[0]+z, start[1]+y, start[2]+x);
+                const auto dst = compact ? offset(extent,z,y,x) :
+                                 offset(shape, start[0]+z, start[1]+y, start[2]+x);
                 out.mask.data[dst] = 1;
                 // Reuse weights and target as staging for density and signed normals.
                 out.weights.data[dst] = as_float(rate);
@@ -322,46 +324,22 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
 }
 
 void orient_classical(Observations& result, Shape s, const Geometry& geo, double step) {
-    std::array<double, 6> matrix{};
-    Vec centre{};
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < result.mask.data.size(); ++i) {
-        if (!result.mask.data[i]) continue;
-        ++count;
-        std::size_t k = 0;
-        for (int a = 0; a < 3; ++a) {
-            centre[a] += (i / stride(s, a)) % s[2-a];
-            for (int b = a; b < 3; ++b)
-                matrix[k++] += result.target.data[3*i+a] * result.target.data[3*i+b];
-        }
-    }
-    require(count != 0, "no supported sheets in observation grid");
-    for (double& c : centre) c /= count;
-    auto [axis, anisotropy, concentration] = principal(matrix);
-    auto peak = std::max_element(axis.begin(), axis.end(), [](double x, double y) {
-        return std::abs(x) < std::abs(y);
-    });
-    if (*peak < 0) for (double& component : axis) component = -component;
+    prep::Summary summary;
+    auto raw=[&](std::size_t i) {
+        return prep::Record{result.target.data[3*i],result.target.data[3*i+1],
+                            result.target.data[3*i+2],result.weights.data[i]};
+    };
+    for (std::size_t i=0; i<result.mask.data.size(); ++i)
+        if (result.mask.data[i]) summary.accumulate(raw(i),s,i,false);
+    summary.finish(false);
     bool observed = false;
-    for (std::size_t i = 0; i < result.mask.data.size(); ++i) {
+    for (std::size_t i=0; i<result.mask.data.size(); ++i) {
         if (!result.mask.data[i]) continue;
-        Vec direction = axis;
-        if (concentration <= 0.65) {
-            direction[0] = (double(i%s[2]) - centre[0]) * geo.spacing[0];
-            direction[1] = (double((i/s[2])%s[1]) - centre[1]) * geo.spacing[1];
-            direction[2] = 0;
-            const double mag = std::max(length(direction), 1.e-12);
-            for (double& component : direction) component /= mag;
-        }
-        double score = 0;
-        for (int d = 0; d < 3; ++d) score += result.target.data[3*i+d]*direction[d];
-        const bool valid = std::abs(score) > 0.15;
-        const double scale = valid ? std::copysign(step * result.weights.data[i], score) : 0;
-        for (int d = 0; d < 3; ++d)
-            result.target.data[3*i+d] = as_float(scale * result.target.data[3*i+d]);
-        result.weights.data[i] = valid ? 1 : 1.e-3f;
-        result.mask.data[i] = valid;
-        observed |= valid;
+        auto value=raw(i);
+        result.mask.data[i]=summary.project(value,s,i,geo,step,0);
+        result.weights.data[i]=value[3];
+        std::copy_n(value.begin(),3,result.target.data.begin()+3*i);
+        observed |= result.mask.data[i]!=0;
     }
     require(observed, "no oriented sheets in observation grid");
 }
@@ -382,7 +360,7 @@ Observations material_grid(const Array& ct, Shape shape, const Geometry& geo, do
 
 // A node can only retain support if every source in its 40-voxel halo
 // is valid. Clipping the window has the same minimum as nearest padding.
-void erode_support(Observations& out, Shape shape, const Array& validity) {
+std::vector<std::uint8_t> eroded(Shape shape, const Array& validity) {
     constexpr std::size_t radius = 40;
     std::vector<std::uint8_t> current(validity.data.begin(), validity.data.end()), next(current.size());
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -400,6 +378,11 @@ void erode_support(Observations& out, Shape shape, const Array& validity) {
             }
         current.swap(next);
     }
+    return current;
+}
+
+void erode_support(Observations& out, Shape shape, const Array& validity) {
+    const auto current=eroded(shape,validity);
     for (std::size_t i = 0; i < current.size(); ++i)
         if (!current[i]) {
             out.mask.data[i] = 0;
@@ -410,6 +393,17 @@ void erode_support(Observations& out, Shape shape, const Array& validity) {
 
 // Aligned winding tiles. Keep the unfiltered derivative for field targets.
 // Only the local orientation decision uses the Gaussian-smoothed derivative.
+float feather_at(Shape at, Shape shape, Shape lo={}) {
+    double w = 1;
+    for (int d = 0; d < 3; ++d) {
+        const auto local = at[d] - lo[d];
+        const double span = std::clamp(shape[d] / 4., 1., 16.);
+        const double edge = 0.5 + std::min(local, shape[d] - 1 - local);
+        w *= std::clamp(edge / span, 1.e-3, 1.);
+    }
+    return static_cast<float>(w);
+}
+
 struct Tile {
     Shape lo, shape;
     const Array& phase;
@@ -421,19 +415,10 @@ struct Tile {
         return offset(shape, at[0]-lo[0], at[1]-lo[1], at[2]-lo[2]);
     }
 
-    float feather(Shape at) const {
-        double w = 1;
-        for (int d = 0; d < 3; ++d) {
-            const auto local = at[d] - lo[d];
-            const double span = std::clamp(shape[d] / 4., 1., 16.);
-            const double edge = 0.5 + std::min(local, shape[d] - 1 - local);
-            w *= std::clamp(edge / span, 1.e-3, 1.);
-        }
-        return static_cast<float>(w);
-    }
+    float feather(Shape at) const { return feather_at(at,shape,lo); }
 };
 
-Tile align(const WindingTile& tile, Shape output, const Geometry& geo) {
+Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* scores=nullptr) {
     const auto& phase = tile.phase;
     const auto& normal = tile.normal;
     const auto& probability = tile.probability;
@@ -490,6 +475,10 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo) {
         require(std::isfinite(score[i]), "winding orientation overflow");
         fallback += std::max<double>(out.probability[i], 1.e-3) * score[i];
     }
+    if (scores) {
+        *scores=std::move(score);
+        return out;
+    }
     require(std::isfinite(fallback), "winding sign overflow");
     for (std::size_t i = 0; i < count; ++i) {
         const double direction = std::abs(score[i]) > 1.e-6 ? score[i] : fallback;
@@ -523,49 +512,80 @@ double coupling(const Tile& a, const Tile& b) {
             if (w > 0) accumulate(i, j, w);
         });
     };
-    double mass = 0, alignment = 0, avg_a = 0, avg_b = 0;
-    overlap([&](std::size_t i, std::size_t j, double w) {
-        const auto& u = a.normals[i];
-        const auto& v = b.normals[j];
-        const double magnitude = std::sqrt(dot(u,u) * dot(v,v));
-        if (magnitude > 0) alignment += w * dot(u,v) / magnitude;
-        avg_a += w * a.phase.data[i];
-        avg_b += w * b.phase.data[j];
-        mass += w;
+    prep::Moments moments;
+    overlap([&](std::size_t i,std::size_t j,double w) {
+        const auto& u=a.normals[i];
+        const auto& v=b.normals[j];
+        moments.add({u[0],u[1],u[2],0,0,0,0,a.phase.data[i]},
+                    {v[0],v[1],v[2],0,0,0,0,b.phase.data[j]},w);
     });
-    if (mass <= 1.e-6) return 0;
-    avg_a /= mass;
-    avg_b /= mass;
-    double va = 0, vb = 0, cov = 0;
-    overlap([&](std::size_t i, std::size_t j, double w) {
-        const double da = a.phase.data[i] - avg_a, db = b.phase.data[j] - avg_b;
-        va += w * da * da;
-        vb += w * db * db;
-        cov += w * da * db;
+    if (!moments.centre()) return 0;
+    overlap([&](std::size_t i,std::size_t j,double w) {
+        moments.covariance(a.phase.data[i],b.phase.data[j],w);
     });
-    require(std::isfinite(va) && std::isfinite(vb) && std::isfinite(cov),
-            "winding phase covariance overflow");
-    if (va > 1.e-4*mass && vb > 1.e-4*mass)
-        alignment = (alignment + mass * (cov/std::sqrt(va))/std::sqrt(vb)) * 0.5;
-    require(std::isfinite(alignment), "winding tile agreement overflow");
-    return alignment;
+    return moments.score();
 }
 
-struct Edge {
-    std::size_t i, j;
-    double weight;
-};
-
-// Maximal spanning forest assigns deterministic starting signs. Components
-// with inconsistent cycles also try normalized spectral rounding, followed
-// by deterministic single-tile energy improvements.
 std::vector<int> synchronize(const std::vector<Tile>& tiles) {
     const auto n = tiles.size();
-    std::vector<Edge> edges;
+    std::vector<prep::Edge> edges;
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = i+1; j < n; ++j)
             if (const double w = coupling(tiles[i], tiles[j]); w != 0)
                 edges.push_back({i,j,w});
+    return prep::sync_tiles(n,std::move(edges));
+}
+
+} // namespace
+
+namespace prep {
+void Moments::add(const Record& a,const Record& b,double w) {
+    const double magnitude=std::sqrt(dot(a,a)*dot(b,b));
+    if (magnitude>0) alignment+=w*dot(a,b)/magnitude;
+    avg_a+=w*a[7];
+    avg_b+=w*b[7];
+    mass+=w;
+}
+
+bool Moments::centre() {
+    if (mass<=1.e-6) return false;
+    avg_a/=mass;
+    avg_b/=mass;
+    return true;
+}
+
+void Moments::covariance(double a,double b,double w) {
+    const double da=a-avg_a,db=b-avg_b;
+    va+=w*da*da;
+    vb+=w*db*db;
+    cov+=w*da*db;
+}
+
+double Moments::score() const {
+    require(std::isfinite(va) && std::isfinite(vb) && std::isfinite(cov),
+            "winding phase covariance overflow");
+    double result=alignment;
+    if (va>1.e-4*mass && vb>1.e-4*mass)
+        result=(result+mass*(cov/std::sqrt(va))/std::sqrt(vb))*0.5;
+    require(std::isfinite(result),"winding tile agreement overflow");
+    return result;
+}
+
+double feather(Shape at,Shape shape,Shape lo) { return feather_at(at,shape,lo); }
+
+void cache_tile(const WindingTile& input,const Geometry& geo,const WriteRecord& write) {
+    const auto shape=scalar_shape(input.phase);
+    const auto tile=align(input,shape,geo);
+    for (std::size_t i=0;i<input.phase.data.size();++i) {
+        const auto& n=tile.normals[i];
+        const auto& g=tile.gradients[i];
+        write({n[0],n[1],n[2],tile.probability[i],g[0],g[1],g[2],tile.phase.data[i]});
+    }
+}
+
+// Maximal spanning forest and spectral rounding use the original manifest
+// order, regardless of the order in which tile archives were decoded.
+std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges) {
     std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
         return std::abs(a.weight) > std::abs(b.weight);
     });
@@ -654,6 +674,9 @@ std::vector<int> synchronize(const std::vector<Tile>& tiles) {
     return signs;
 }
 
+} // namespace prep
+
+namespace {
 Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& signs,
                       Shape shape, double step) {
     const auto count = size(shape);
@@ -700,6 +723,138 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
 
 } // namespace
 
+namespace prep {
+double threshold(std::vector<double> samples, const std::string& dtype) {
+    require(!samples.empty() && std::all_of(samples.begin(),samples.end(),
+                [](double x){return std::isfinite(x);}),"invalid threshold sample");
+    return otsu(std::move(samples),dtype);
+}
+
+Records material(const Array& source,const Array& validity,Shape start,Shape extent,
+                 const Geometry& geo,double cut,bool presence) {
+    const auto shape=scalar_shape(source);
+    if (presence) {
+        for (auto x:source.data) require(x>=0 && x<=1,"invalid presence sample");
+    }
+    std::vector<std::uint8_t> keep;
+    if (!validity.shape.empty()) {
+        require(validity.dtype.ends_with("b1") && scalar_shape(validity)==shape,
+                "expected matching boolean validity");
+        for (auto x:validity.data) require(x==0 || x==1,"invalid validity sample");
+        keep=eroded(shape,validity);
+    }
+    const auto count=extent[0]*extent[1]*extent[2];
+    Observations out;
+    out.mask.data.resize(count);
+    out.target.data.resize(3*count);
+    out.weights.data.resize(count);
+    classical_tile(source,shape,geo,cut,start,extent,out,true);
+    Records values(count);
+    for (std::size_t i=0;i<count;++i) {
+        if (!out.mask.data[i]) continue;
+        if (!keep.empty() && !keep[offset(shape,start[0]+i/(extent[1]*extent[2]),
+                start[1]+i/extent[2]%extent[1],start[2]+i%extent[2])]) continue;
+        values[i]={out.target.data[3*i],out.target.data[3*i+1],
+                   out.target.data[3*i+2],out.weights.data[i]};
+    }
+    return values;
+}
+
+Records winding_core(const Array& probability,const Array& normal,const Array& phase,
+                     Shape start,Shape extent,const Geometry& geo) {
+    const auto shape=scalar_shape(phase);
+    Doubles scores;
+    const auto tile=align({probability,normal,phase,{}},shape,geo,&scores);
+    Records raw;
+    raw.reserve(extent[0]*extent[1]*extent[2]);
+    Shape end;
+    for (int d=0;d<3;++d) end[d]=start[d]+extent[d];
+    visit(start,end,[&](Shape at) {
+        const auto i=tile.index(at);
+        const auto& n=tile.normals[i];
+        const auto& g=tile.gradients[i];
+        raw.push_back({n[0],n[1],n[2],tile.probability[i],g[0],g[1],g[2],scores[i]});
+    });
+    return raw;
+}
+
+// Reduce in global C order for identical floating-point decisions at
+// orientation thresholds, including winding's low-confidence fallback.
+void Summary::accumulate(const Record& r,Shape s,std::size_t i,bool winding) {
+    if (winding) {
+        fallback+=std::max(r[3],1.e-3)*r[7];
+    } else if (r[3]>0) {
+        ++count;
+        std::size_t k=0;
+        for (int a=0;a<3;++a) {
+            centre[a]+=(i/stride(s,a))%s[2-a];
+            for (int b=a;b<3;++b) matrix[k++]+=r[a]*r[b];
+        }
+    }
+}
+
+void Summary::finish(bool winding) {
+    if (winding) {
+        require(std::isfinite(fallback),"winding sign overflow");
+        return;
+    }
+    require(count!=0,"no supported sheets in observation grid");
+    for (double& c:centre) c/=count;
+    auto director=principal(matrix);
+    axis=director.axis;
+    concentration=director.concentration;
+    auto peak=std::max_element(axis.begin(),axis.end(),[](double x,double y){
+        return std::abs(x)<std::abs(y);
+    });
+    if (*peak<0) for (double& component:axis) component=-component;
+}
+
+bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double step,int sign) const {
+    bool valid=false;
+    if (sign) {
+        Vec g{};
+        double probability=0;
+        if (sign==mosaic) {
+            require(r[4]>1.e-12,"uncovered winding node");
+            probability=as_float(r[3]/r[4]);
+            for (int d=0;d<3;++d) g[d]=as_float(r[d]/r[4]);
+        } else {
+            const double direction=std::abs(r[7])>1.e-6 ? r[7] : fallback;
+            if (direction<0) for(int d=0;d<3;++d) r[d]=-r[d];
+            const Shape at{i/(s[1]*s[2]),i/s[2]%s[1],i%s[2]};
+            const double p=r[3], w=feather_at(at,s);
+            const double projected=std::max(0.,r[4]*r[0]+r[5]*r[1]+r[6]*r[2]);
+            for (int d=0;d<3;++d)
+                g[d]=as_float(sign*w*((1-p)*r[4+d]+p*projected*r[d])/w);
+            probability=as_float(w*p/w);
+        }
+        const double mag=length(g);
+        valid=probability>=0.2f && mag>1.e-7;
+        for (int d=0;d<3;++d) {
+            const float value=valid ? as_float(g[d]/mag)*as_float(mag) : 0;
+            r[d]=as_float(step*value);
+        }
+    } else {
+        Vec direction=axis;
+        if (concentration<=0.65) {
+            direction[0]=(double(i%s[2])-centre[0])*geo.spacing[0];
+            direction[1]=(double((i/s[2])%s[1])-centre[1])*geo.spacing[1];
+            direction[2]=0;
+            const double mag=std::max(length(direction),1.e-12);
+            for (double& component:direction) component/=mag;
+        }
+        double score=0;
+        for (int d=0;d<3;++d) score+=r[d]*direction[d];
+        valid=r[3]>0 && std::abs(score)>0.15;
+        const double scale=valid ? std::copysign(step*r[3],score) : 0;
+        for (int d=0;d<3;++d) r[d]=as_float(scale*r[d]);
+    }
+    r[3]=valid ? 1 : 1.e-3f;
+    return valid;
+}
+
+} // namespace prep
+
 double classical_threshold(const Array& ct) {
     return threshold_from_patches(ct, scalar_shape(ct));
 }
@@ -741,6 +896,28 @@ Observations from_presence(const Array& probability, const Geometry& geo,
     if (masked) erode_support(out, shape, validity);
     orient_classical(out, shape, geo, step);
     return out;
+}
+
+Observations orient_maps(Observations raw, const Geometry& geo, double step) {
+    validate(geo, step);
+    const auto shape = scalar_shape(raw.mask);
+    require(scalar_shape(raw.weights) == shape, "density shape mismatch");
+    auto dims = raw.mask.shape;
+    dims.push_back(3);
+    require(raw.target.shape == dims && raw.target.data.size() == 3 * raw.mask.data.size(),
+            "normal shape mismatch");
+    finite(raw.target);
+    for (std::size_t i = 0; i < raw.mask.data.size(); ++i) {
+        require(raw.mask.data[i] == 0 || raw.mask.data[i] == 1, "expected binary support");
+        if (raw.mask.data[i]) {
+            require(raw.weights.data[i] > 0, "positive supported density required");
+        } else {
+            std::fill_n(raw.target.data.begin() + 3*i, 3, 0.);
+            raw.weights.data[i] = 1.e-3f;
+        }
+    }
+    orient_classical(raw, shape, geo, step);
+    return raw;
 }
 
 Observations lasagna(const Array& grad_mag, const Array& nx, const Array& ny, const Array& cos,

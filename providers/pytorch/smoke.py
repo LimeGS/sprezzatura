@@ -1,7 +1,10 @@
 """Optional offline CPU checks for the PyTorch provider with synthetic weights."""
 
+import contextlib
 import json
 import runpy
+import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -77,6 +80,50 @@ class ProviderTest(unittest.TestCase):
         torch.save({"config": config, "model": net.state_dict()}, self.weights)
         maps = self.predict("sd2", "MODEL_SHA", (9, 12, 15), {"presence": ()})
         np.testing.assert_allclose(maps["presence"], torch.sigmoid(torch.tensor(2.)).item())
+
+    def test_sd2_session(self):
+        config = {"model_3d": {"features_per_stage": [4, 8, 16]}, "patch_shape_zyx": [32] * 3}
+        net = build_fiber_trace_3d_model(config)
+        with torch.no_grad():
+            head = net.net.decoder.final_seg_layer
+            head.weight.zero_()
+            head.bias.fill_(1.)
+        torch.save({"config": config, "model": net.state_dict()}, self.weights)
+        # Trust only this test fixture in the isolated child process.
+        child_code = """
+import sys, runpy
+from winding_field import models
+sys.argv.pop(0)
+models.MODEL_SHA = sys.argv.pop()
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        args = [sys.executable, "-I", "-c", child_code, str(PROVIDER), "sd2", "cpu",
+                str(self.weights), str(self.stage), "--tiles", models.file_sha(self.weights)]
+        with contextlib.ExitStack() as stack:
+            host, provider = socket.socketpair()
+            stack.enter_context(host)
+            stack.enter_context(provider)
+            host.settimeout(60)
+            with subprocess.Popen(args, stdin=provider) as process:
+                provider.close()
+                try:
+                    for value in (2, 27):
+                        ct = np.full((13, 14, 15), value, np.uint8)
+                        np.save(self.stage / "ct.npy", ct, allow_pickle=False)
+                        host.sendall(b"P")
+                        self.assertEqual(host.recv(1), b"Y")
+                        path = self.stage / "presence.npy"
+                        result = np.load(path, allow_pickle=False)
+                        self.assertEqual(result.shape, ct.shape)
+                        np.testing.assert_allclose(result, torch.sigmoid(torch.tensor(1.)).item())
+                        path.unlink()
+                        # A second load would fail after the checkpoint is removed.
+                        self.weights.unlink(missing_ok=True)
+                    host.close()
+                    self.assertEqual(process.wait(timeout=60), 0)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
 
     def test_qual(self):
         # Keep the 128-cubed CT and all seven stages, narrowing only the test model.

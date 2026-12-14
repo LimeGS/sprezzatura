@@ -1,0 +1,75 @@
+# Bounded extraction along Z
+
+Add `"slab_cells": 16` to the `surface` object in a
+[native workflow](native-workflow.md) with at least 17 Z planes.
+Use a positive cell count up to Z minus one. The optional
+[turn](native-turn.md) settings use the same depth as ordinary level
+extraction. A count of one is useful when a slice has many XY samples.
+
+The C++20 entry point in [wf/slabs.hpp](../engine/include/wf/slabs.hpp)
+also accepts scalar NPY or Zarr v2 volumes directly. A caller can read
+a [saved sweep](native-sweeps.md) with the original observed mask.
+The example assumes the matching field, mask and calibration are available.
+
+```cpp
+#include "wf/slabs.hpp"
+#include "wf/mesh.hpp"
+
+void export_plane(const wf::flow::Path& field, const wf::flow::Path& observed,
+                  const wf::flow::Geometry& calibration, double level) {
+    auto mesh = wf::flow::extract_slabs(field, observed, calibration, level, 16);
+    wf::flow::write_obj("sheet.obj", mesh);
+}
+```
+
+Use an empty mask path only for full support. A supplied mask has the
+same ZYX shape as the field and contains binary values. For turns, pass
+the sheet step in field units and `TurnOptions` after the slab depth. The level
+argument then specifies the signed integer turn. Direct callers own source
+immutability, receipt validation and publication.
+
+## Welding and support
+
+A slab owns every cell whose lower Z plane falls in its half-open
+interval. It reads one extra plane for the top of the last cell. Each
+crossing carries a pair of global lattice node IDs. An exact hit on
+a node uses that ID twice. The next slab reuses all keys on its first
+plane. No distance threshold can merge nearby sheets. A cell is eligible
+only when all eight corners have support. Slabs with no crossings are
+valid when some other slab contributes faces.
+
+Global Z indices determine interpolation coordinates, umbilicus
+positions, signed angles and branch cuts. The resident and file-backed
+paths visit the same tetrahedra in the same order. They apply the same
+orientation and topology checks to the completed indexed mesh.
+The optional signed cut recovery and [turn stitching](native-stitch.md)
+read one original Z plane per requested projection row and check the
+support of that plane. Adjacent signed charts must meet the same
+monotonicity and normal tests as the resident path.
+
+## Resource limits and verification
+
+The field working set per scalar input is at most
+`(slab_cells + 1) × Y × X` decoded values, subject to the
+[per-array crop limit](native-arrays.md) of 67,108,864. Each value
+uses eight bytes. Budget also for mask, Zarr chunk decoding, per-slab
+intersection keys and mesh construction. The mesh, topology checks,
+projection grids and final rendered product still have resident limits.
+The extractor supports up to 1,000,000 vertices and 2,000,000 triangles.
+The native algorithm uses conforming tetrahedra. Equality to the
+resident implementation does not imply a Lewiner triangulation.
+
+The [native tests](../tests/native/slabs.cpp) compare vertices, face
+indices, masks, seam recovery and orientation for oblique planes,
+integer levels and tilted spirals in both winding directions. They also
+check unsupported regions, malformed late inputs and truncated Zarr
+chunks. A separate Release probe streams 16,385 × 64 × 64 Zarr nodes
+under a 128 MiB address-space limit on Linux. It reuses a zero chunk
+by hard link and checks a single planar surface on the last interval.
+
+```sh
+(ulimit -Sv 131072 && build/engine/src/workflow/workflow_slabs_test --capacity)
+```
+
+The probe measures the working-set boundary with synthetic data. It
+does not establish full-scroll topology or throughput.

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "wf/qual.hpp"
 #include "wf/grid.hpp"
+#include "arrays_detail.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <dlfcn.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -12,6 +15,17 @@
 #include "../../../components/cli/src/winding_field/native/qual_spline.cpp"
 
 namespace wf::flow {
+
+bool qual_grid_supported(Shape shape, int downsample) noexcept {
+    if (downsample != 2 && downsample != 4) return false;
+    std::size_t remaining = 256u * 256 * 256;
+    for (const auto n : shape) {
+        if (n < std::size_t(2*downsample) || n > remaining) return false;
+        remaining /= n;
+    }
+    return true;
+}
+
 namespace {
 
 using Dims = std::array<int,3>;
@@ -20,6 +34,32 @@ constexpr std::size_t max_pairs = 1u << 20;
 
 int volume(const Dims& shape) {
     return shape[0] * shape[1] * shape[2];
+}
+
+// All offsets fit in int under the source-node cap, including both channels.
+int index(const Dims& shape, int z, int y, int x) {
+    return (z*shape[1]+y)*shape[2]+x;
+}
+
+template<class Visit>
+void blocks(const Dims& shape, int edge, Visit visit) {
+    for (int z = 0; z < shape[0]; z += edge)
+        for (int y = 0; y < shape[1]; y += edge)
+            for (int x = 0; x < shape[2]; x += edge) {
+                const Dims lo{z,y,x};
+                Dims size;
+                for (int i = 0; i < 3; ++i) size[i] = std::min(edge, shape[i]-lo[i]);
+                visit(lo, size);
+            }
+}
+
+template<class T>
+void copy_box(const T* src, const Dims& from, const Dims& begin,
+              T* dst, const Dims& to, const Dims& start, const Dims& size) {
+    for (int z = 0; z < size[0]; ++z)
+        for (int y = 0; y < size[1]; ++y)
+            std::copy_n(src + index(from, begin[0]+z, begin[1]+y, begin[2]), size[2],
+                        dst + index(to, start[0]+z, start[1]+y, start[2]));
 }
 
 void check(int status, const char* stage) {
@@ -81,13 +121,12 @@ struct Fields {
     std::vector<U8> pooled, nx, ny;
 
     Fields(const Array& input, int downsample) : factor(downsample) {
-        if (input.shape.size() != 4 || input.shape[0] != 2 || (factor != 2 && factor != 4))
-            throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities and factor 2 or 4");
+        if (input.shape.size() != 4 || input.shape[0] != 2 ||
+            !qual_grid_supported({input.shape[1],input.shape[2],input.shape[3]}, factor))
+            throw std::invalid_argument("invalid or oversized Qual probability grid or pooling factor");
         Dims cropped;
         for (int i = 0; i < 3; ++i) {
             const auto n = input.shape[1+i];
-            if (n > 256 || n < std::size_t(2*factor))
-                throw std::invalid_argument("Qual requires 2 pooled cells to 256 native samples per axis");
             native[i] = int(n);
             shape[i] = native[i]/factor;
             cropped[i] = shape[i]*factor;
@@ -101,7 +140,9 @@ struct Fields {
         }
         cells = volume(shape);
         pooled.resize(2*cells);
-        if (cropped == native) {
+        if (*std::max_element(cropped.begin(), cropped.end()) > 256) {
+            pool_blocks();
+        } else if (cropped == native) {
             check(wf_qual_pool(native.data(), full.data(), factor, pooled.data()), "pooling");
         } else {
             // Only complete pooling cells contribute. Keep the upper fringe
@@ -120,6 +161,10 @@ struct Fields {
         for (float& x : full) x *= 255.f;
         nx.assign(cells, 128);
         ny.assign(cells, 128);
+        if (*std::max_element(shape.begin(), shape.end()) > 128) {
+            tensor_blocks();
+            return;
+        }
         for (int family = 0; family < 2; ++family) {
             std::vector<int> ids;
             for (int i = 0; i < cells; ++i) {
@@ -134,6 +179,64 @@ struct Fields {
             for (std::size_t k = 0; k < ids.size(); ++k)
                 axes.direction(tensors.data()+9*k, nx[ids[k]], ny[ids[k]]);
         }
+    }
+
+    void pool_blocks() {
+        // Partition in pooled coordinates so every source cell is complete.
+        // The native high fringe is still available to validation below.
+        blocks(shape, 128/factor, [&](const Dims& lo, const Dims& size) {
+            Dims start, extent;
+            for (int i = 0; i < 3; ++i) {
+                start[i] = lo[i]*factor;
+                extent[i] = size[i]*factor;
+            }
+            std::vector<float> raw(2*volume(extent));
+            std::vector<U8> output(2*volume(size));
+            for (int c = 0; c < 2; ++c)
+                copy_box(full.data()+c*volume(native), native, start,
+                         raw.data()+c*volume(extent), extent, {}, extent);
+            check(wf_qual_pool(extent.data(), raw.data(), factor, output.data()), "pooling");
+            for (int c = 0; c < 2; ++c)
+                copy_box(output.data()+c*volume(size), size, {},
+                         pooled.data()+c*cells, shape, lo, size);
+        });
+    }
+
+    void tensor_blocks() {
+        // The reference uses 16 pooled halo cells. The exact support is
+        // 4 (preblur) + 1 (derivative) + 6 (tensor blur). Only actual grid
+        // faces can contribute reflected values to an owned tensor.
+        constexpr int halo = 16;
+        static_assert(halo >= int(pre_blur.size()-1) + 1 + int(tensor_blur.size()-1));
+        std::optional<Axes> axes;
+        blocks(shape, 128-2*halo, [&](const Dims& lo, const Dims& size) {
+            Dims start, extent;
+            for (int i = 0; i < 3; ++i) {
+                start[i] = std::max(0,lo[i]-halo);
+                extent[i] = std::min(shape[i],lo[i]+size[i]+halo)-start[i];
+            }
+            for (int family = 0; family < 2; ++family) {
+                std::vector<int> ids, global;
+                for (int z = lo[0]; z < lo[0]+size[0]; ++z)
+                    for (int y = lo[1]; y < lo[1]+size[1]; ++y)
+                        for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
+                            const int i = index(shape,z,y,x);
+                            const int v = pooled[i], h = pooled[i+cells];
+                            if (v+h < 40 || (h > v) != family) continue;
+                            ids.push_back(index(extent,z-start[0],y-start[1],x-start[2]));
+                            global.push_back(i);
+                        }
+                if (ids.empty()) continue;
+                if (!axes) axes.emplace();
+                std::vector<U8> block(volume(extent));
+                copy_box(pooled.data()+family*cells, shape, start, block.data(), extent, {}, extent);
+                std::vector<float> tensors(9*ids.size());
+                check(wf_qual_tensors(extent.data(), block.data(), ids.data(), int(ids.size()),
+                                      tensors.data()), "structure tensor");
+                for (std::size_t k = 0; k < ids.size(); ++k)
+                    axes->direction(tensors.data()+9*k, nx[global[k]], ny[global[k]]);
+            }
+        });
     }
 
     // Sample each raw or fitted segment at intervals <= .25 tracing voxels
@@ -168,25 +271,40 @@ struct Fields {
 };
 
 struct Pairs {
+    Geometry map_grid;
     PhysicalGrid grid;
     Vec upper;
     double weight, step;
     QualResult result;
 
-    Pairs(const Geometry& geo, double w, const Array& input)
-        : grid{{}, geo.origin, geo.spacing}, weight(w),
-          step(*std::min_element(geo.spacing.begin(), geo.spacing.end())) {
+    Pairs(const Geometry& source, Shape shape, const Geometry& field, double w, const Array& input)
+        : map_grid(source), grid{shape, field.origin, field.spacing}, weight(w),
+          step(*std::min_element(field.spacing.begin(), field.spacing.end())) {
         if (!std::isfinite(w) || w < 0)
             throw std::invalid_argument("Qual weight must be finite and nonnegative");
         if (input.shape.size() != 4)
             throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities");
+        std::size_t nodes = 1;
         for (int i = 0; i < 3; ++i) {
-            grid.shape[i] = input.shape[1+i];
-            const double lo = grid.origin[i], h = grid.spacing[i];
-            upper[i] = lo + (double(input.shape[3-i])-1)*h;
-            if (!(h > 0) || !std::isfinite(lo) || !std::isfinite(upper[i]) ||
-                lo+h == lo || upper[i]-h == upper[i])
-                throw std::invalid_argument("invalid or unresolved Qual physical grid");
+            const auto n = shape[2-i];
+            if (n < 2 || n > arrays::max_values / 3 / nodes)
+                throw std::invalid_argument("invalid or oversized Qual field grid");
+            nodes *= n;
+            const auto endpoint = [i](const Geometry& geo, std::size_t extent) {
+                const double lo = geo.origin[i], h = geo.spacing[i];
+                const double hi = lo + (double(extent)-1)*h;
+                if (!(h > 0) || !std::isfinite(lo) || !std::isfinite(hi) ||
+                    lo+h == lo || hi-h == hi)
+                    throw std::invalid_argument("invalid or unresolved Qual physical grid");
+                return hi;
+            };
+            endpoint(source, input.shape[3-i]);
+            upper[i] = endpoint(field, n);
+            const double offset = field.origin[i] - source.origin[i];
+            const double first = offset / source.spacing[i];
+            const double last = (offset + (n-1)*field.spacing[i]) / source.spacing[i];
+            if (!(first >= -1e-8 && last <= double(input.shape[3-i])-1+1e-8))
+                throw std::invalid_argument("Qual field outside prediction coverage");
         }
     }
 
@@ -194,7 +312,7 @@ struct Pairs {
         Vec q;
         for (int i = 0; i < 3; ++i) {
             const double native = double(p[i])*factor + (factor-1)*.5;
-            q[i] = grid.origin[i] + grid.spacing[i]*native;
+            q[i] = map_grid.origin[i] + map_grid.spacing[i]*native;
         }
         return q;
     }
@@ -357,7 +475,15 @@ public:
 
 QualResult qual_constraints(const Array& probability, const Geometry& geometry, double weight,
                             int downsample) {
-    Pairs out(geometry, weight, probability);
+    if (probability.shape.size() != 4)
+        throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities");
+    const Shape shape{probability.shape[1], probability.shape[2], probability.shape[3]};
+    return qual_constraints(probability, geometry, shape, geometry, weight, downsample);
+}
+
+QualResult qual_constraints(const Array& probability, const Geometry& map_grid, Shape field_shape,
+                            const Geometry& field_grid, double weight, int downsample) {
+    Pairs out(map_grid, field_shape, field_grid, weight, probability);
     const Fields fields(probability, downsample);
     Tracer(fields, out, 0).run();
     Tracer(fields, out, 1).run();

@@ -14,6 +14,24 @@ constraints.coefficients = std::move(q.coefficients);
 constraints.weights = std::move(q.weights);
 ```
 
+For a solver at a different resolution or origin, supply both lattices.
+Here a `[2,64,32,32]` prediction covers a smaller field at four times
+the acquisition spacing.
+
+```cpp
+const wf::flow::Geometry map_grid{{1.,2.,3.}, {1.,1.5,2.}};
+const wf::flow::Geometry field_grid{{5.,8.,15.}, {4.,6.,8.}};
+auto q = wf::flow::qual_constraints(probability, map_grid, {13,6,6}, field_grid, 2.5, 2);
+```
+
+The field must lie within the prediction grid. The two arrays of Qual
+probabilities stay at their acquisition pitch through tracing and family
+validation. Each accepted curve is converted to physical XYZ, clipped
+segment by segment to the closed field box and sampled at intervals up to
+the minimum **field** pitch. The resulting stencils index field nodes in
+ZYX order. A curve outside the field still contributes to input coverage
+and the curve count, while producing zero constraint rows.
+
 Use a fresh constraint set for this example. Each row compares two nearby
 points on a fibre. Its 16 slots hold the eight coefficients of one sample
 and the negative coefficients of the next. A constant field cancels exactly.
@@ -34,7 +52,10 @@ vary between implementations. A missing runtime library is an error for
 inputs requiring axes.
 
 Downsampling accepts factors 2 and 4. Each axis has at least two complete
-pooled cells and at most 256 original samples. Incomplete high-end cells
+pooled cells. The source grid has up to 16,777,216 nodes, including
+for elongated volumes. Pooling and structure tensor kernels process
+bounded blocks. Ridge priority, coverage and tracing use the global
+lattice so a block boundary does not end a fibre. Incomplete high-end cells
 remain available for full-resolution family validation. Within each
 family, seeds run in decreasing ridge priority and centrality with ties
 in ascending ZYX order. Raw paths update coverage before fitting. Every
@@ -43,8 +64,7 @@ at most one quarter of a pooled voxel. A fitted path that crosses another
 family falls back to its validated raw piece.
 
 The pooled index maps to the native voxel index by
-`index * factor + (factor - 1) / 2`. The facade samples physical segments
-at intervals bounded by the smallest grid spacing. It uses the Core
+`index * factor + (factor - 1) / 2`. The facade uses the Core
 `PhysicalGrid` interpolation and exact binary64 constraint normalization.
 A request exceeding 1,048,576 pairs fails without returning a partial set.
 This local workflow keeps input, fields and results resident. Crops define
@@ -62,3 +82,12 @@ the same native kernels, NumPy eigensolver, Core stencils and CLI pair
 sampling. Counts and node indices matched in every case. The largest
 absolute coefficient difference was 2.23e-16 or less. This comparison
 uses shared kernels and leaves real acquisition validation open.
+
+The field transfer checks compare four synthetic inputs (straight,
+crossing, interrupted crossing and factor-four tracing) on five fields
+each. The 2.1.1 CPU reference used the same native tracing kernels with
+NumPy tensor axes, `finish_curves`, `spline_pairs` and Core
+`constraint_stencils`. All 20 cases matched in seed and curve counts,
+row counts, indices and weights. Coefficients matched exactly across the
+16 transfers to a different grid. The largest difference over all 20
+cases was 2.23e-16 or less.

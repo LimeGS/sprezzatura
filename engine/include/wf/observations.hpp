@@ -12,6 +12,10 @@ Observations classical(const Array& ct, const Geometry& geometry, double sheet_s
                        double threshold);
 double classical_threshold(const Array& ct);
 
+// Orient calibrated XYZ unit normals on a ZYX grid using the global axis.
+// The raw weights and mask carry physical density and support, respectively.
+Observations orient_maps(Observations raw, const Geometry& geometry, double sheet_step);
+
 // Aligned, frozen winding-surface predictions. Probability and phase in turns
 // are ZYX, and normals are ZYX by 3, XYZ last. The supplied global sign must
 // be +1 or -1. No inference, resampling or embedding constraints are implicit.

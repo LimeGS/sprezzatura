@@ -1,9 +1,10 @@
-#include "wf/stitch.hpp"
+#include "wf/slabs.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace wf::flow {
 namespace {
@@ -180,11 +181,10 @@ Mesh surface(const Grid& grid,const SpiralOptions& p,const std::vector<Vec>& axi
     }
     return mesh;
 }
-} // namespace
-
-StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& levels,
-                           const Array& field,const Array& mask,const Geometry& g,
-                           double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
+template<class Volume>
+StitchedSheet stitch(std::vector<Grid> grids,const std::vector<double>& levels,
+                     const Volume& field,const Volume& mask,const Geometry& g,
+                     double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
     check(grids.size()>=2 && grids.size()==levels.size(),"need matching turns and levels");
     validate_spiral(p);
     check(grids.size()<=65536/p.columns && grids.size()<=16'777'216/(p.columns*p.rows),
@@ -205,5 +205,18 @@ StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& le
     out.grid=combine(grids,p,axis);
     out.mesh=surface(out.grid,p,axis,out.seam_faces);
     return out;
+}
+} // namespace
+
+StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& levels,
+                           const Array& field,const Array& mask,const Geometry& g,
+                           double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
+    return stitch(std::move(grids),levels,field,mask,g,step,o,p,tolerance_um);
+}
+
+StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& levels,
+                           const Path& field,const Path& mask,const Geometry& g,
+                           double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
+    return stitch(std::move(grids),levels,field,mask,g,step,o,p,tolerance_um);
 }
 } // namespace wf::flow

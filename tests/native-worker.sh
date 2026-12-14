@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exe=$(realpath "$1")
+root=$(mktemp -d "$2/worker-XXXXXXXX")
+trap 'rm -rf -- "$root"' EXIT
+work=$root/job
+mkdir "$root/empty"
+
+invoke() {
+    env -i PATH="$root/empty" HOME="$root" LC_ALL=C \
+        ASAN_OPTIONS="${ASAN_OPTIONS-}" UBSAN_OPTIONS="${UBSAN_OPTIONS-}" "$exe" "$@"
+}
+hash() { sha256sum "$1" | cut -d' ' -f1; }
+invoke demo --output "$work" > /dev/null
+binary=$(hash "$exe")
+config=$(hash "$work/recipe.json")
+make_job() {
+    local output=$1 args=$2 extra=${3-}
+    cat > "$root/input.json" <<EOF
+{"schema":"sprezzatura-attempt-v1","attempt_id":"worker-test-1","workspace":"job",
+ "binary_sha256":"$binary","output_path":"$output",
+ "argv":[$args,"--output","$output"]$extra}
+EOF
+}
+attempt() {
+    local code=0
+    invoke worker --root "$root" --assignment input.json > "$root/out" 2> "$root/err" || code=$?
+    if [[ $code != "$1" ]]; then
+        cat "$root/input.json" "$root/out" "$root/err" >&2
+        echo "attempt got exit $code, expected $1" >&2
+        exit 1
+    fi
+    if [[ $1 != 1 ]]; then
+        grep -Fq '"attempt_id":"worker-test-1"' "$root/out"
+        grep -Fq '"assignment_sha256":"'"$(hash "$root/input.json")"'"' "$root/out"
+        grep -Fq '"exit_code":'"$1" "$root/out"
+        grep -Fq "$2" "$root/out"
+    fi
+}
+
+# A trusted manifest must not bring an external hard-linked archive into the worker.
+"$3" --fixture "$work/frozen"
+ln "$work/frozen/tiles/left.npz" "$root/linked.npz"
+make_job frozen-result '"sprezzatura","run","--config","frozen/recipe.json","--until","prepare"' \
+    ',"config_sha256":"'"$(hash "$work/frozen/recipe.json")"'"'
+attempt 1
+test ! -e "$work/frozen-result"
+rm "$root/linked.npz"
+attempt 3 PAUSED
+
+run='"sprezzatura","run","--config","recipe.json"'
+cfg=',"config_sha256":"'"$config"'"'
+for cmd in '"sprezzatura","prepared build"' '"sh","run"' '"sprezzatura","infer"' '"sprezzatura","mcp"' \
+           "$run,"'"--provider","/bin/sh"' "$run,"'"--output","bad"'; do
+    make_job bad "$cmd" "$cfg"
+    attempt 1
+done
+make_job bad "$run" "$cfg,"'"env":{"PYTHONPATH":"/tmp"}'
+attempt 1
+make_job bad "$run" ',"config_sha256":"invalid"'
+attempt 1
+make_job bad "$run" "$cfg"
+sed -i "s/$binary/wrong-binary/" "$root/input.json"
+attempt 1
+make_job ../bad "$run" "$cfg"
+attempt 1
+ln -s "$work/ct.npy" "$work/linked.npy"
+for source in linked.npy /etc/passwd ../other.npy; do
+    sed "s|ct.npy|$source|" "$work/recipe.json" > "$work/untrusted.json"
+    make_job bad '"sprezzatura","run","--config","untrusted.json"' \
+        ',"config_sha256":"'"$(hash "$work/untrusted.json")"'"'
+    attempt 1
+done
+test ! -e "$work/bad"
+make_job bad "$run" "$cfg"
+mv "$root/input.json" "$root/trusted.json"
+ln -s "$root/trusted.json" "$root/input.json"
+attempt 1
+rm "$root/input.json"
+make_job product "$run,"'"--iterations","0"' "$cfg"
+attempt 3 '"status":"PAUSED"'
+locked=',"manifest_sha256":"'"$(hash "$work/product/RUN.json")"'"'
+make_job product '"sprezzatura","cancel"' ',"manifest_sha256":"stale"'
+attempt 1
+test ! -e "$work/product/STOP"
+make_job product '"sprezzatura","cancel"' "$locked"
+ln -s "$work/ct.npy" "$work/product/STOP"
+attempt 1
+rm "$work/product/STOP"
+attempt 0 STOP_REQUESTED
+attempt 0 STOP_REQUESTED
+make_job product '"sprezzatura","resume"' "$locked"
+attempt 3 '"stop_requested":true'
+rm "$work/product/STOP"
+attempt 0 '"status":"COMPLETE"'
+cmp "$work/run/field/data/field.npy" "$work/product/field/data/field.npy"
+make_job product '"sprezzatura","verify","--chunk","4"' "$locked"
+attempt 0 '"global_converged":true'
+ln -s "$work/recipe.json" "$work/product/unexpected"
+attempt 1
+rm "$work/product/unexpected"
+
+# Reuse the saved native observations through the prepared command shape.
+cat > "$work/prepared.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"mode":"session","maxiter":1000}}
+JSON
+prepared=',"config_sha256":"'"$(hash "$work/prepared.json")"'"'
+flags='"--config","prepared.json","--engine","native"'
+make_job prepared '"winding-field","prepared","build",'"$flags,"'"--native-iterations","0"' "$prepared"
+attempt 3 PAUSED
+manifest=',"manifest_sha256":"'"$(hash "$work/prepared/RUN.json")"'"'
+make_job prepared '"winding-field","prepared","resume",'"$flags" "$prepared$manifest"
+attempt 0 COMPLETE
+make_job prepared '"winding-field","prepared","verify",'"$flags" "$prepared$manifest"
+attempt 0 COMPLETE
+cmp "$work/run/field/data/field.npy" "$work/prepared/field/data/field.npy"
+
+sed -e 's/"spacing_xyz"/"origin_xyz":[0,0,0],"spacing_xyz"/' -e 's/"level":2.15/"levels":[2.15,3.15]/' "$work/recipe.json" > "$work/sheets.json"
+batch=',"config_sha256":"'"$(hash "$work/sheets.json")"'"'
+make_job batch '"sprezzatura","sheets","--config","sheets.json"' "$batch"
+attempt 0 COMPLETE
+batch_pin=',"manifest_sha256":"'"$(hash "$work/batch/SHEETS.json")"'"'
+make_job batch '"sprezzatura","sheets","--config","sheets.json"' "$batch$batch_pin"
+attempt 0 COMPLETE
+cat > "$work/scroll.json" <<'JSON'
+{"schema":"sprezzatura-scroll-v1","shape_zyx":[6,8,32],"origin_xyz":[0,0,0],
+ "level_spacing_um":1,"field_spacing_um":1,"tile_nodes":64,"overlap_nodes":16,
+ "frame":"synthetic/planar","calibration":"four voxels per period","sheet_step":1,
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"rtol":1e-6}}
+JSON
+scroll=',"config_sha256":"'"$(hash "$work/scroll.json")"'"'
+make_job tiles '"sprezzatura","scroll","tiles","--config","scroll.json"' "$scroll"
+attempt 0 COMPLETE
+pin=',"manifest_sha256":"'"$(hash "$work/tiles/SCROLL.json")"'"'
+make_job tiles '"sprezzatura","scroll","verify","--chunk","3"' "$pin"
+attempt 0 '"global_converged":true'
+sed 's/"mode":"session"/"method":"schwarz"/' "$work/prepared.json" > "$work/grid.json"
+sweep=',"config_sha256":"'"$(hash "$work/grid.json")"'"'
+make_job disk '"sprezzatura","scroll","solve","--config","grid.json"' "$sweep"
+attempt 0 COMPLETE
+printf x >>"$work/product/field/data/field.npy"
+make_job product '"sprezzatura","verify"' "$locked"
+attempt 1
+
+cat > "$work/ct.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "ct":"ct.npy","solver":{"method":"schwarz","chunk":32,"rtol":1e-8}}
+JSON
+ct=',"config_sha256":"'"$(hash "$work/ct.json")"'"'
+make_job prep '"sprezzatura","scroll","prepare","--config","ct.json"' "$ct"
+attempt 0 COMPLETE
+pin=',"manifest_sha256":"'"$(hash "$work/prep/PREPARE.json")"'"'
+make_job prep '"sprezzatura","scroll","prepare","--config","ct.json"' "$ct$pin"
+attempt 0 COMPLETE
+cat > "$work/volume.json" <<'JSON'
+{"schema":"sprezzatura-volume-v1","source":"ct.json",
+ "surface":{"level":2.15,"slab_cells":2,"pitch_um":1.0,"offsets_um":[0]}}
+JSON
+volume=',"config_sha256":"'"$(hash "$work/volume.json")"'"'
+volume_args='"sprezzatura","scroll","run","--config","volume.json","--sweeps","0"'
+make_job volume "$volume_args" "$volume"
+attempt 1
+test ! -e "$work/volume"
+volume+=',"source_sha256":"'"$(hash "$work/ct.json")"'"'
+make_job volume "$volume_args" "$volume"
+attempt 3 PAUSED
+pin=',"manifest_sha256":"'"$(hash "$work/volume/VOLUME.json")"'"'
+make_job volume '"sprezzatura","cancel"' "$pin"
+attempt 0 STOP_REQUESTED

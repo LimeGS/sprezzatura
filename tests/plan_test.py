@@ -17,8 +17,9 @@ class PilotChecks(unittest.TestCase):
         self.assertEqual(suites(["engine/src/a.cpp", "docs/x.md"]), [])
         self.assertEqual(
             suites(["components/cli/src/a.py", "components/core/src/b.py"]),
-            ["cli", "core"],
+            ["cli", "core", "lean"],
         )
+        self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
         self.assertNotIn("native", plan(["docs/native-events.md"]))
 
     def test_build_rejects_drifted_requirement(self):

@@ -35,6 +35,15 @@ SKYLAKEX_FLAGS = frozenset(
 )
 
 
+# The Linux run 49021877350 and the independent dispatch experiment in
+# docs/migration/golden-cpu.md agree on these three UV digests.
+HASWELL_UV = {
+    "legacy.parameterize": "4186388e32f3e0a61c5af996fe117ec5cc61b855e8f84c0091e2d0718861892f",
+    "matrix.lscm.patches": "e4091a8a45ed2334f82fa370c95be374d4d73d201701975e097ceea2852ad598",
+    "native_sheet.mean_value_map": "056305f5f6de05dca180ba4d7de025fb79d4d9dd5bd9f2df7d57025f604799d8",
+}
+
+
 def replay_profile(cpuinfo: Path = Path("/proc/cpuinfo")) -> dict:
     """Select the recorded OpenBLAS kernels only on capable Linux x86-64 hosts."""
     try:
@@ -383,7 +392,39 @@ def compare(results: dict, failures: dict, expected: dict | None) -> dict:
     }
 
 
-def verify(output: Path, *, recorded: bool = False, portable: bool = False) -> int:
+def ci_comparison(
+    results: dict, failures: dict, expected: dict, profile: dict, measurements: dict
+) -> dict:
+    """Select one complete reference by dispatch, never by product values."""
+    # Only the reference host requests SkylakeX. Let other CPUs select their
+    # own kernels and require the measured dispatch to match the Haswell pin.
+    skx = profile["openblas_coretype"] == "SkylakeX"
+    core = "SkylakeX" if skx else "Haswell"
+    reference = expected if skx else expected | HASWELL_UV
+    verdict = compare(results, failures, reference)
+    dispatch_ok = all(
+        set(measurements[side]["openblas_cores"]) == {core}
+        for side in ("baseline", "current", "candidate")
+    )
+    if not dispatch_ok:
+        verdict["status"] = "FAIL"
+    if not skx:
+        verdict["recorded_receipt_sha256"] = None
+    return {
+        **verdict,
+        "scope": "golden-cpu" if skx else "ci-haswell-cpu",
+        "expected_dispatch": core,
+        "dispatch_verified": dispatch_ok,
+        "reference_products": reference,
+        "source_receipt_sha256": RECORDED_SHA256,
+    }
+
+
+def verify(
+    output: Path, *, recorded: bool = False, portable: bool = False, ci: bool = False
+) -> int:
+    if ci and (recorded or portable):
+        raise ValueError("CI comparison requires its own output")
     if portable and recorded:
         raise ValueError("portable comparison cannot certify a recorded replay")
     output = output.resolve()
@@ -426,9 +467,15 @@ def verify(output: Path, *, recorded: bool = False, portable: bool = False) -> i
             },
         }
         return write_receipt(output, receipt)
-    expected = recorded_products(identity) if recorded else None
-    profile = replay_profile() if recorded else None
-    if profile is not None and not profile["openblas_coretype"]:
+    expected = recorded_products(identity) if recorded or ci else None
+    profile = replay_profile() if recorded or ci else None
+    if ci and not profile["openblas_coretype"]:
+        print(
+            "CI requires Haswell dispatch and nine exact Haswell hashes. "
+            "Historical SkylakeX replay remains separate.",
+            file=sys.stderr,
+        )
+    elif profile is not None and not profile["openblas_coretype"]:
         print(
             "Recorded SkylakeX dispatch unavailable. Checking all nine pinned "
             "products with host dispatch. Missing CPU flags: "
@@ -450,15 +497,19 @@ def verify(output: Path, *, recorded: bool = False, portable: bool = False) -> i
         if "_resource_failures" in data:
             failures[side] = data.pop("_resource_failures")
         results[side] = data
+    verdict = (
+        ci_comparison(results, failures, expected, profile, measurements)
+        if ci
+        else {"scope": "golden-cpu", **compare(results, failures, expected)}
+    )
     receipt = {
-        "scope": "golden-cpu",
-        **compare(results, failures, expected),
+        **verdict,
         "source": identity,
         "shared_runtime": {
             "platform": platform.platform(),
             "machine": platform.machine(),
             "recorded_profile": profile,
-            "openblas_wheel_sha256": blas_wheels() if recorded else {},
+            "openblas_wheel_sha256": blas_wheels() if recorded or ci else {},
             **dependency_graph(output, declared),
         },
         "measurements": measurements,
@@ -490,7 +541,12 @@ if __name__ == "__main__":
         action="store_true",
         help="also require the pinned Linux CI product digests",
     )
+    mode.add_argument(
+        "--ci",
+        action="store_true",
+        help="require all nine exact hashes for the Linux CI dispatch profile",
+    )
     args = parser.parse_args()
     raise SystemExit(
-        verify(args.output, recorded=args.recorded, portable=args.portable)
+        verify(args.output, recorded=args.recorded, portable=args.portable, ci=args.ci)
     )

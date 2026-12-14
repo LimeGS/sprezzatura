@@ -100,6 +100,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
         if name == "hardware":
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
+        if name == "installed-science":
+            commands = "\n".join(s.get("run", "") for s in job["steps"])
+            for mode in ("--ci", "--portable"):
+                self.assertIn(f"tools/golden_cpu.py {mode} --output", commands)
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])

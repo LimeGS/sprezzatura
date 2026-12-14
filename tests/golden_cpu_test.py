@@ -112,6 +112,56 @@ print(json.dumps([os.getenv("OPENBLAS_CORETYPE"), os.getenv("OPENBLAS_VERBOSE")]
                 golden.measured_probe(script, work, os.environ.copy())
             self.assertEqual(error.exception.returncode, 7)
 
+    def test_linux_ci_requires_one_exact_reference_and_matching_dispatch(self):
+        self.assertEqual(
+            set(golden.HASWELL_UV),
+            {
+                "legacy.parameterize",
+                "matrix.lscm.patches",
+                "native_sheet.mean_value_map",
+            },
+        )
+        haswell = {
+            side: values | golden.HASWELL_UV for side, values in self.products.items()
+        }
+        measurements = {
+            side: {"openblas_cores": ["Haswell", "Haswell"]} for side in haswell
+        }
+
+        def check(results, forced=None, failures=None):
+            return golden.ci_comparison(
+                results,
+                failures or {},
+                self.expected,
+                {"openblas_coretype": forced},
+                measurements,
+            )
+
+        verdict = check(haswell)
+        self.assertEqual(verdict["status"], "PASS")
+        self.assertEqual(verdict["scope"], "ci-haswell-cpu")
+        self.assertIsNone(verdict["recorded_receipt_sha256"])
+        self.assertEqual(len(verdict["reference_products"]), 9)
+        self.assertEqual(check(self.products, "SkylakeX")["status"], "FAIL")
+        skx = {side: {"openblas_cores": ["SkylakeX"]} for side in measurements}
+        with patch.dict(measurements, skx):
+            self.assertEqual(check(self.products, "SkylakeX")["status"], "PASS")
+            self.assertEqual(check(haswell, "SkylakeX")["status"], "FAIL")
+            for measurement in measurements.values():
+                with patch.dict(measurement, openblas_cores=[]):
+                    self.assertEqual(check(self.products, "SkylakeX")["status"], "FAIL")
+        self.assertEqual(check(self.products)["status"], "FAIL")
+        self.assertEqual(
+            check(haswell, failures={"current": ["denied"]})["status"], "FAIL"
+        )
+        for key in golden.CPU_OUTPUTS:
+            drift = {side: values | {key: "0" * 64} for side, values in haswell.items()}
+            self.assertEqual(check(drift)["status"], "FAIL")
+        for measurement in measurements.values():
+            for cores in ([], ["SkylakeX"], ["Haswell", "SkylakeX"]):
+                with patch.dict(measurement, openblas_cores=cores):
+                    self.assertEqual(check(haswell)["status"], "FAIL")
+
     def test_common_drift_is_detected_even_when_all_three_match(self):
         self.assertEqual(
             golden.compare(self.products, {}, self.expected)["status"], "PASS"

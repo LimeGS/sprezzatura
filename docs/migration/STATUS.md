@@ -3,6 +3,14 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Linux CPU replay · 14 December 2026
+
+The [preflight](https://github.com/LimeGS/sprezzatura/actions/runs/49292033234) passed on `gpu-1`.
+The [first Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49292737330/job/151664123838)
+matched all nine products across the three trees. Three Haswell UV hashes differed from the SkylakeX recording.
+The independent portable check passed. The [CI profile check](golden-cpu.md#private-linux-ci) keeps nine exact comparisons.
+The separate historical replay still requires all original hashes. Release qualification remains open.
+
 ## Private CI runner · 14 December 2026
 
 The [setup guide](ci-runner.md) describes the Debian service, preflight and activation.

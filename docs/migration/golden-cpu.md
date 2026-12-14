@@ -12,7 +12,9 @@ Use a new output directory for each invocation.
 | `--recorded` | [Linux reference replay](#replaying-the-211-reference) | All three must also match the reviewed recording. |
 | `--portable` | [Target CPU](#portable-numerical-comparison) | Compare the candidate with the pinned products and UV fixtures under the stated bounds. |
 
-Select one mode per invocation. The tool rejects simultaneous `--recorded` and `--portable`.
+Select one mode per invocation. The tool rejects combinations.
+The [private Linux runner](#private-linux-ci) uses `--ci` for the three-way comparison
+with an additional set of exact checks for the CPU profile. Keep its evidence separate from release qualification.
 
 ## Three-way source comparison
 
@@ -110,10 +112,22 @@ keeps automatic dispatch and reports the missing capabilities. Forcing
 unsupported kernels can terminate the process with an illegal instruction.
 The same nine pinned hashes remain mandatory on every recorded run.
 
-The installed job uses the [private Linux runner](ci-runner.md).
-Check the detected profile in the job log. A different host can select
-different kernels even with the same lock. Keep the recorded acceptance test
-and investigate each difference. A portable pass cannot replace that result.
+#### Private Linux CI
+
+The [private runner](ci-runner.md) runs `--ci` and a separate `--portable` check.
+The tool verifies the historical receipt, Python version and source identities before either exact comparison.
+
+* On a CPU with the required SKX flags, CI requests SkylakeX.
+  Require each probe to confirm that dispatch and match the nine historical hashes.
+* Otherwise, leave OpenBLAS on automatic dispatch. Require every probe to report only Haswell kernels.
+  Reject missing or mixed dispatch reports. Compare all nine products from each tree with the Haswell reference.
+  The [three UV hashes](../../tools/golden_cpu.py) come from
+  [the earlier Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350/job/150785193554)
+  and the independent experiment below. The six remaining hashes come from the historical receipt.
+
+The Haswell receipt uses scope `ci-haswell-cpu` and records the complete expected set.
+It cannot certify the historical replay. Run `--recorded` on the reference CPU for release qualification.
+A mismatch fails its selected comparison. Do not retry with a different reference.
 
 If a recorded product differs, inspect these fields before rerunning.
 

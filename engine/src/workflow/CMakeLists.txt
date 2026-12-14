@@ -13,6 +13,7 @@ add_library(wf_workflow STATIC
   ../sampling/ct.cpp
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
   json.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
+  inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   afv.cpp qual.cpp mesh.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
 target_link_libraries(wf_workflow PUBLIC wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 if(WF_CURL)
@@ -35,12 +36,22 @@ install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include COMPONENT cpp-sdk)
 
 if(BUILD_TESTING)
-  foreach(unit IN ITEMS arrays fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow)
+  foreach(unit IN ITEMS arrays fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
+                        prediction winding_import scroll sweeps stream_verify turn stitch)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
     target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
     wf_flags(workflow_${unit}_test)
     add_test(NAME workflow-${unit} COMMAND workflow_${unit}_test)
   endforeach()
+  add_executable(workflow_provider_fixture ${PROJECT_SOURCE_DIR}/tests/native/provider.cpp)
+  target_link_libraries(workflow_provider_fixture PRIVATE wf_workflow)
+  wf_flags(workflow_provider_fixture)
+  add_test(NAME workflow-isolation COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-isolation.sh
+           $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME workflow-integration COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-integration.sh
+           $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_winding_import_test>
+           $<TARGET_FILE:workflow_turn_test> $<TARGET_FILE:workflow_provider_fixture>
+           ${CMAKE_CURRENT_BINARY_DIR})
   add_test(NAME workflow-rolled COMMAND workflow_slim_cpu_test --rolled)
   add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-mcp.sh
            $<TARGET_FILE:sprezzatura>)

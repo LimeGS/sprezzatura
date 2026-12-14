@@ -1,4 +1,5 @@
 #include "wf/observations.hpp"
+#include "wf/prediction.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -334,7 +335,7 @@ void orient_classical(Observations& result, Shape s, const Geometry& geo, double
                 matrix[k++] += result.target.data[3*i+a] * result.target.data[3*i+b];
         }
     }
-    require(count != 0, "no supported sheets in CT");
+    require(count != 0, "no supported sheets in observation grid");
     for (double& c : centre) c /= count;
     auto [axis, anisotropy, concentration] = principal(matrix);
     auto peak = std::max_element(axis.begin(), axis.end(), [](double x, double y) {
@@ -362,7 +363,49 @@ void orient_classical(Observations& result, Shape s, const Geometry& geo, double
         result.mask.data[i] = valid;
         observed |= valid;
     }
-    require(observed, "no oriented sheets in CT");
+    require(observed, "no oriented sheets in observation grid");
+}
+
+Observations material_grid(const Array& ct, Shape shape, const Geometry& geo, double threshold) {
+    auto out = allocate(shape);
+    // Only intermediates are bounded here. The input and returned arrays are resident.
+    constexpr std::size_t edge = 64;
+    for (std::size_t z = 0; z < shape[0]; z += edge)
+        for (std::size_t y = 0; y < shape[1]; y += edge)
+            for (std::size_t x = 0; x < shape[2]; x += edge) {
+                const Shape extent{std::min(edge, shape[0]-z), std::min(edge, shape[1]-y),
+                                   std::min(edge, shape[2]-x)};
+                classical_tile(ct, shape, geo, threshold, {z,y,x}, extent, out);
+            }
+    return out;
+}
+
+// A node can only retain support if every source in its 40-voxel halo
+// is valid. Clipping the window has the same minimum as nearest padding.
+void erode_support(Observations& out, Shape shape, const Array& validity) {
+    constexpr std::size_t radius = 40;
+    std::vector<std::uint8_t> current(validity.data.begin(), validity.data.end()), next(current.size());
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const auto count = shape[axis], step = stride(shape, 2-axis);
+        for (std::size_t base = 0; base < current.size(); base += count*step)
+            for (std::size_t k = base; k < base+step; ++k) {
+                std::size_t missing = 0;
+                for (std::size_t j = 0; j < std::min(radius, count); ++j)
+                    missing += !current[k+j*step];
+                for (std::size_t j = 0; j < count; ++j) {
+                    if (j+radius < count) missing += !current[k+(j+radius)*step];
+                    if (j > radius) missing -= !current[k+(j-radius-1)*step];
+                    next[k+j*step] = !missing;
+                }
+            }
+        current.swap(next);
+    }
+    for (std::size_t i = 0; i < current.size(); ++i)
+        if (!current[i]) {
+            out.mask.data[i] = 0;
+            out.weights.data[i] = 1.e-3f;
+            std::fill_n(out.target.data.begin()+3*i, 3, 0.);
+        }
 }
 
 // Aligned winding tiles. Keep the unfiltered derivative for field targets.
@@ -667,22 +710,50 @@ Observations classical(const Array& ct, const Geometry& geo, double step, double
     require(std::isfinite(threshold), "finite CT threshold required");
     const auto [min, max] = std::minmax_element(ct.data.begin(), ct.data.end());
     require(*min <= threshold && *max > threshold, "no supported sheets in CT");
-    auto out = allocate(shape);
-    // Only intermediates are bounded here. The input and returned arrays are resident.
-    constexpr std::size_t edge = 64;
-    for (std::size_t z = 0; z < shape[0]; z += edge)
-        for (std::size_t y = 0; y < shape[1]; y += edge)
-            for (std::size_t x = 0; x < shape[2]; x += edge) {
-                const Shape extent{std::min(edge, shape[0]-z), std::min(edge, shape[1]-y),
-                                   std::min(edge, shape[2]-x)};
-                classical_tile(ct, shape, geo, threshold, {z,y,x}, extent, out);
-            }
+    auto out = material_grid(ct, shape, geo, threshold);
     orient_classical(out, shape, geo, step);
     return out;
 }
 
 Observations classical(const Array& ct, const Geometry& geo, double step) {
     return classical(ct, geo, step, classical_threshold(ct));
+}
+
+Observations from_presence(const Array& probability, const Geometry& geo,
+                           double step, const Array& validity) {
+    validate(geo, step);
+    const auto shape = scalar_shape(probability);
+    const auto [min, max] = std::minmax_element(probability.data.begin(), probability.data.end());
+    require(*min >= 0 && *max <= 1, "invalid surface presence");
+    require(*min < 0.5 && *max >= 0.5, "no material boundary in surface presence");
+    const bool masked = !validity.shape.empty() || !validity.data.empty();
+    if (masked) {
+        require(validity.dtype.ends_with("b1") && scalar_shape(validity) == shape,
+                "expected matching boolean validity");
+        for (double v : validity.data) require(v == 0 || v == 1, "invalid presence mask");
+        require(std::any_of(validity.data.begin(), validity.data.end(), [](double v) { return v == 1; }),
+                "no valid presence samples");
+    }
+    // Historical density_normals thresholds rint(p*255) > 127. At the
+    // halfway tie rint(127.5) is 128. Reuse the strict comparison kernel.
+    // Masked sources cannot affect a retained node after the halo erosion.
+    auto out = material_grid(probability, shape, geo, std::nextafter(0.5, 0.0));
+    if (masked) erode_support(out, shape, validity);
+    orient_classical(out, shape, geo, step);
+    return out;
+}
+
+Observations lasagna(const Array& grad_mag, const Array& nx, const Array& ny, const Array& cos,
+                     const Array& validity, const Geometry& geo, double step, double encode_scale,
+                     double grad_mag_factor) {
+    validate(geo, step);
+    const auto shape = scalar_shape(grad_mag);
+    auto maps = decode_lasagna(grad_mag, nx, ny, cos, validity, geo, encode_scale, grad_mag_factor);
+    Observations out{std::move(maps.normals), std::move(maps.density), std::move(maps.support)};
+    for (std::size_t i = 0; i < out.mask.data.size(); ++i)
+        if (!out.mask.data[i]) out.weights.data[i] = 1.e-3f;
+    orient_classical(out, shape, geo, step);
+    return out;
 }
 
 Observations winding(const Array& probability, const Array& normal, const Array& phase,

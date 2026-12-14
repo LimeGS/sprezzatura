@@ -512,7 +512,7 @@ Array load_array(const Path& path) {
     return load_crop(path, arrays::Span{}, arrays::Span{});
 }
 
-Array load_npz(const Path& path, const std::string& key) {
+static arrays::Bytes npz_data(const Path& path, const std::string& key) {
     using namespace arrays;
     const File file(path);
     const auto entries = directory(file);
@@ -523,8 +523,51 @@ Array load_npz(const Path& path, const std::string& key) {
     if (member.method == 8) data = inflate_exact(data, member.size, -MAX_WBITS);
     require(crc32(0, data.data(), static_cast<uInt>(data.size())) == member.checksum,
             "NPZ checksum mismatch");
+    return data;
+}
+
+Array load_npz(const Path& path, const std::string& key) {
+    using namespace arrays;
+    auto data = npz_data(path,key);
     return decode_npy(npy(data, data.size()), {}, {},
         [&](std::size_t start, std::size_t count) { return View(data).subspan(start, count); });
+}
+
+// Keep the bounded NPZ member at its original element width. A single decoded
+// vector is the working set, including for channel-first and Fortran arrays.
+std::function<std::vector<double>(std::size_t)> arrays::npz_vectors(
+    const Path& path, const std::string& key, Shape shape) {
+    const auto data = std::make_shared<const Bytes>(npz_data(path,key));
+    const auto h = npy(*data, data->size());
+    require(h.shape.size() == 4, "expected rank-four NPZ vector field");
+    const bool last = std::equal(shape.begin(),shape.end(),h.shape.begin());
+    require(last || std::equal(shape.begin(),shape.end(),h.shape.begin()+1),
+            "NPZ vector field differs from tile");
+    const auto channels = last ? h.shape.back() : h.shape.front();
+    const auto count = product(shape,max_values);
+    require(count && channels && channels <= max_values, "invalid NPZ vector field size");
+    // Check the complete field even if a later AFV curve samples only a
+    // handful of vectors. No expanded volume is allocated during validation.
+    for (auto pos=h.offset; pos<data->size(); pos+=h.type.width) {
+        const auto v=h.type.decode(data->data()+pos);
+        if (!(std::abs(v)<=std::numeric_limits<float>::max()))
+            throw std::runtime_error("invalid FP32 vector field value");
+    }
+    const auto stride = strides(h.shape,h.fortran);
+    return [=](std::size_t index) {
+        require(index < count, "NPZ vector index outside tile");
+        std::size_t start = 0;
+        for (int d=2; d>=0; --d) {
+            start += index % shape[d] * stride[last ? d : d+1];
+            index /= shape[d];
+        }
+        std::vector<double> values(channels);
+        for (std::size_t c=0; c<channels; ++c) {
+            const auto pos = start + c * (last ? stride.back() : stride.front());
+            values[c] = h.type.decode(data->data()+h.offset+pos*h.type.width);
+        }
+        return values;
+    };
 }
 
 std::vector<std::string> npz_keys(const Path& path) {

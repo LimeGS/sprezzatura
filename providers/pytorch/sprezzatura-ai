@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Offline model inference for the explicitly selected C++ provider protocol."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from winding_field.models import SD2, QualV2, WindingSurfaceEncoder
+
+
+def predict(name, device, checkpoint, output):
+    classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
+    network = classes[name](path=checkpoint, device=device, offline=True)
+    result = network.predict(np.load(output / "ct.npy", allow_pickle=False))
+    if name == "winding-surface":
+        maps = {key: result[key] for key in ("surface_prob", "normal_xyz", "phase")}
+    else:
+        maps = {"presence": result[0]}
+        if name == "qual-v2":
+            maps["qual"] = result[2]
+    for key, data in maps.items():
+        with (output / (key + ".npy")).open("xb") as handle:
+            np.save(handle, np.asarray(data, dtype=np.float32), allow_pickle=False)
+
+
+if __name__ == "__main__":
+    _, model, device, path, directory = sys.argv
+    predict(model, device, Path(path), Path(directory))

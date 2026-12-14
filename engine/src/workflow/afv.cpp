@@ -463,6 +463,7 @@ struct TileView {
             for (auto v : f->data) require(checked(v) >= 0, "negative AFV feather");
         }
         if (auto e = tile.embedding) {
+            require(!tile.embedding_at, "duplicate AFV embedding sources");
             require(e->shape.size() == 4 && std::equal(dims.begin(), dims.end(), e->shape.begin())
                     && e->shape[3] && e->data.size() / n == e->shape[3] && e->data.size() % n == 0,
                     "invalid AFV embedding shape");
@@ -475,6 +476,24 @@ double sample(const Array& array, const Stencil& stencil, Index channel = 0, Ind
     double result = 0;
     for (auto [id,w] : stencil) result += w * array.data[id*width + channel];
     return checked(result);
+}
+
+std::vector<double> sample_embedding(const AfvTile& tile, const Stencil& stencil) {
+    std::vector<double> values;
+    if (auto e = tile.embedding) {
+        values.resize(e->shape.back());
+        for (Index k=0; k<values.size(); ++k)
+            values[k]=sample(*e,stencil,k,values.size());
+    } else {
+        for (auto [id,w] : stencil) {
+            if (!w) continue;
+            const auto vector=tile.embedding_at(id);
+            if (values.empty()) values.resize(vector.size());
+            require(!values.empty() && vector.size()==values.size(),"invalid sampled embedding");
+            for (Index k=0; k<values.size(); ++k) values[k]+=w*checked(vector[k]);
+        }
+    }
+    return values;
 }
 
 // Choose a single prediction tile for both endpoints. Differences within a
@@ -498,12 +517,12 @@ bool jump(Vec a, Vec b, const std::vector<TileView>& tiles, const AfvOptions& op
         return false;
     auto delta = std::abs(checked(sample(best->phase,left) - sample(best->phase,right)));
     if (delta >= options.cut_phase_turns) return true;
-    auto e = best->embedding;
-    if (!e || delta < 0.25) return false;
-    auto width = e->shape.back();
+    if ((!best->embedding && !best->embedding_at) || delta < 0.25) return false;
+    const auto l = sample_embedding(*best,left), r = sample_embedding(*best,right);
+    require(l.size()==r.size(),"inconsistent sampled embeddings");
     double aa = 0, bb = 0, ab = 0;
-    for (Index k = 0; k < width; ++k) {
-        double x = sample(*e,left,k,width), y = sample(*e,right,k,width);
+    for (Index k = 0; k < l.size(); ++k) {
+        double x = l[k], y = r[k];
         aa += x*x;
         bb += y*y;
         ab += x*y;

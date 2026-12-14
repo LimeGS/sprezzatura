@@ -1,5 +1,9 @@
 #include "wf/sheets.hpp"
 #include "wf/prepared.hpp"
+#include "wf/arrays.hpp"
+#include "wf/mesh.hpp"
+#include "wf/render.hpp"
+#include "wf/stitch.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -52,11 +56,17 @@ void sync(const Path& path) {
 
 // Commit the batch identity before the first run and the terminal receipt
 // only after every child succeeds. An interruption never publishes half a file.
-void publish(const Path& dir, const char* filename, const Json& data) {
+using Producer = std::function<void(const Path&,Json::Object&)>;
+Json publish(const Path& dir, const char* filename, Json data, const Producer& prepare={}) {
     auto tmp = (dir.parent_path() / ".sheets-XXXXXX").string();
     require(mkdtemp(tmp.data()), "cannot stage manifest");
     const Path stage(tmp);
     try {
+        if (prepare) {
+            auto doc=data.object();
+            prepare(stage, doc);
+            data=Json(std::move(doc));
+        }
         const auto path = stage / filename;
         std::ofstream out(path, std::ios::binary);
         out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -80,6 +90,7 @@ void publish(const Path& dir, const char* filename, const Json& data) {
         throw;
     }
     sync(dir.parent_path());
+    return data;
 }
 
 Json record(const Path& root, const char* filename) {
@@ -172,10 +183,30 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     projection.erase("levels");
     projection["level"] = levels.front();
     auto request = input.object();
+    request.erase("stitch");
     request["surface"] = Json(projection);
     auto checked = read_recipe(Json(request), base);
+    if (checked.surface.turn)
+        for (const auto& level:levels) (void)turn_level(level.number(),*checked.surface.turn);
+    double tolerance=0;
+    if (input.has("stitch")) {
+        const auto& spec=input.at("stitch");
+        tolerance=spec.at("tolerance_um").number();
+        const auto& s=checked.surface;
+        require(spec.object().size()==1 && std::isfinite(tolerance) && tolerance>0 &&
+                s.turn && s.spiral && !s.cut_tolerance && levels.size()>1,
+                "stitch needs multiple open turns, spiral and positive tolerance_um");
+        for (std::size_t i=1;i<levels.size();++i)
+            require(std::abs(levels[i].number()-levels[i-1].number())==1,"nonconsecutive turns");
+        const auto& p=*s.spiral;
+        validate_cut_geometry(checked.shape,checked.geometry,*s.turn,p);
+        require(p.columns>=20 && p.rows>=2 && p.columns<=65536/levels.size() &&
+                p.rows<=16777216/(levels.size()*p.columns),"unsupported joined raster size");
+        require(s.offsets_um.size()<=64000000/(levels.size()*p.columns*p.rows),
+                "joined depth stack too large");
+    }
     request.erase("surface");
-    if (!checked.needs_solve() || checked.target || !checked.predictions.empty()) {
+    if (!checked.needs_solve() || checked.target || checked.presence || checked.grad_mag || !checked.predictions.empty()) {
         request.erase("ct");
         request.erase("ct_grid");
     }
@@ -245,8 +276,58 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
         {"source_receipt_sha256", source.at("receipt_sha256")},
         {"sheets", Json(std::move(results))}
     });
-    if (!sealed) publish(terminal, "receipt.json", report);
-    else require(expected.dump() == report.dump(), "finished batch receipt mismatch");
-    return report.dump();
+    if (sealed) {
+        auto observed=report.object();
+        if (tolerance) {
+            const auto product=terminal/"stitched";
+            require(expected.at("stitched_sha256").str()==artifact_hash(product),
+                    "stitched artifacts changed");
+            verify_tifxyz(product/"tifxyz");
+            const auto stats=record(product,"stitch.json");
+            observed.emplace("stitched_sha256",expected.at("stitched_sha256"));
+            observed.emplace("stitch",stats);
+        }
+        require(expected.dump()==Json(std::move(observed)).dump(),"finished batch receipt mismatch");
+        return expected.dump();
+    }
+    if (!tolerance) return publish(terminal,"receipt.json",report).dump();
+    return publish(terminal,"receipt.json",report,[&](const Path& stage,Object& doc) {
+        std::vector<Grid> grids;
+        std::vector<double> turns;
+        for (std::size_t i=0;i<levels.size();++i) {
+            require(!child.stop(),"interrupted while joining turns");
+            const auto dir=root/name(i)/"flatten/data";
+            grids.push_back({load_array(dir/"xyz.npy"),load_array(dir/"normals.npy"),
+                             load_array(dir/"mask.npy")});
+            turns.push_back(levels[i].number());
+        }
+        const auto& s=checked.surface;
+        const auto joined=stitch_turns(std::move(grids),turns,load_array(field/"field.npy"),
+            load_array(field/"observed.npy"),checked.geometry,checked.sheet_step,
+            *s.turn,*s.spiral,tolerance);
+        const auto product=stage/"stitched";
+        require(fs::create_directory(product),"could not stage joined sheet");
+        write_obj(product/"mesh.obj",joined.mesh);
+        const auto target=product/"tifxyz";
+        if (checked.ct.key.empty() && checked.ct.lo.empty())
+            export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.path,s.offsets_um);
+        else export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.read(),s.offsets_um);
+        verify_tifxyz(target);
+        auto integer=[](std::size_t i){ return Json(Json::Number{std::to_string(i)}); };
+        Json stats(Object{{"recovered_nodes",integer(joined.recovered_nodes)},
+                          {"seam_faces",integer(joined.seam_faces)},
+                          {"vertices",integer(joined.mesh.vertices.size())},
+                          {"faces",integer(joined.mesh.faces.size())}});
+        std::ofstream out(product/"stitch.json");
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out << stats.dump() << '\n';
+        out.close();
+        for (const auto& item:fs::recursive_directory_iterator(product)) sync(item.path());
+        sync(product);
+        doc.emplace("stitch",std::move(stats));
+        doc.emplace("stitched_sha256",Json(artifact_hash(product)));
+        confirm_sources(checked);
+        require(!child.stop() && file_hash(file)==input_hash,"interrupted or configuration changed");
+    }).dump();
 }
 } // namespace wf::flow

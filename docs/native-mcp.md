@@ -27,6 +27,10 @@ cancellation are unsupported.
 | `verify` | `output` | Check workflow integrity and numerical results |
 | `status` | `output` | Inspect stage history without a numerical recheck |
 
+For `verify` an optional integer `chunk` from 1 to 65536 requests
+[windowed residual evaluation](native-stream-verify.md). The server accepts
+frozen predictions. It exposes no provider invocation or command selection.
+
 Both `run` and `resume` accept an optional `until` stage. For CPU solver
 sessions, `iterations` sets an absolute iteration budget. The first text
 block of a successful call contains the native JSON result. A paused run

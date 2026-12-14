@@ -61,11 +61,13 @@ class Local {
     void preflight(const Json& node, const Path& base) const {
         static const Names sources{
             "ct","mesh","tifxyz","field","mask","target","weights","observed","probability",
+            "validity","grad_mag","nx","ny","cos","winding_manifest","prediction_receipt",
             "normal","phase","embedding","feather","prior","phase_weights","fixed","constraints","lower","afv",
             "geometry","qual","pairs","reference","reference_weight","initial"
         };
         if (node.is_object()) {
             for (const auto& [key, value] : node.object()) {
+                if (key == "phase" && value.is_number()) continue;
                 if (sources.contains(key)) {
                     const auto& name = (value.is_string() ? value : value.at("path")).str();
                     require(!name.empty(), "missing local input");
@@ -130,6 +132,7 @@ struct Tool {
         };
         if (config) add("config", true);
         if (output) add("output", true);
+        if (name == "verify") add("chunk", false, R"({"type":"integer","minimum":1,"maximum":65536})");
         if (limits) {
             add("until", false, R"({"type":"string","enum":["prepare","field","mesh","flatten","render"]})");
             add("iterations", false, R"({"type":"integer","minimum":0})");
@@ -142,8 +145,12 @@ struct Tool {
     std::string call(const Json& args, const Local& local, const std::string& binary) const {
         RunOptions options;
         options.binary_sha256 = binary;
+        std::size_t chunk=0;
         for (const auto& [key, value] : args.object()) {
-            if (limits && key == "iterations") options.iterations = value.size_value();
+            if (name == "verify" && key == "chunk") {
+                chunk=value.size_value();
+                require(chunk>=1 && chunk<=65536,"invalid verification chunk");
+            } else if (limits && key == "iterations") options.iterations = value.size_value();
             else if (limits && key == "until" && !value.str().empty()) options.until = value.str();
             else require(((config && key == "config") || (output && key == "output")) &&
                          !value.str().empty(), "invalid tool argument");
@@ -154,7 +161,7 @@ struct Tool {
             return name == "plan" ? plan(r) : run(r, options);
         }
         if (name == "status") return wf::flow::status(options.output);
-        if (name == "verify") return verify(options);
+        if (name == "verify") return verify(options,chunk);
         if (name == "resume") return resume(options);
         return R"({"engine":"C++20","python_required":false,"device":"cpu","binary_sha256":)"
              + quote_json(binary) + "}";

@@ -73,6 +73,11 @@ If a selected level has no usable surface, earlier completed levels
 remain available. Use a
 new output directory for revised inputs or levels.
 
+For consecutive turns use the optional [continuous sheet](native-stitch.md)
+mode. The `stitch` setting requests one additional mesh and TIFXYZ product
+published with the terminal receipt. The original per-turn outputs remain
+available. Use individual turn recovery or batch stitching separately.
+
 [CLI tests](../tests/native-sheets.sh) exercise solver reuse, imported
 support, ascending and descending levels, partial restarts, changed
 inputs, swapped workspaces and damaged products.

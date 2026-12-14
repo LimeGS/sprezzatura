@@ -3,6 +3,10 @@
 #include "wf/fetch.hpp"
 #include "wf/render.hpp"
 #include "wf/sheets.hpp"
+#include "wf/scroll.hpp"
+#include "wf/sweeps.hpp"
+#include "wf/stream_verify.hpp"
+#include "wf/inference.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -39,8 +43,14 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura prepare|field|mesh|flatten|render --config RECIPE.json --output NEW_DIR
   sprezzatura prepared build --config RECIPE.json --output NEW_DIR [--native-iterations N]
   sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
-  sprezzatura [prepared] verify --output DIR
+  sprezzatura [prepared] verify --output DIR [--chunk N]
   sprezzatura status --output DIR
+  sprezzatura infer --config RECIPE.json --provider ABS_PATH --checkpoint FILE
+                     --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
+  sprezzatura scroll plan --config FILE
+  sprezzatura scroll solve --config FILE --output DIR [--sweeps N]
+  sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
+  sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
   sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
   sprezzatura verify-tifxyz --source TIFXYZ_DIR
@@ -51,7 +61,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
 
 All inputs are local unless explicit fetch is enabled. A run never falls back
 to another numerical backend. Prepared session budgets are absolute. Exit 3
-from verify means paused. Physical review always requires separate evidence.
+from verify means paused. Exit 4 from scroll verify means the field failed the global tolerance. Physical review always requires separate evidence.
 )";
 
 std::string binary_hash() {
@@ -203,7 +213,8 @@ int main(int argc,char** argv) try {
     if (prepared || scroll) {
         if (argc<3) throw Error("missing subcommand");
         command=argv[2];
-        if (scroll && command!="merge") throw Error("expected scroll merge");
+        if (scroll && command!="merge" && command!="plan" && command!="tiles" && command!="verify" && command!="solve")
+            throw Error("expected scroll plan, tiles, solve, verify or merge");
         if (prepared && command!="build" && command!="verify" && command!="resume" &&
             command!="mesh" && command!="render" && command!="surfaces")
             throw Error("unsupported prepared command");
@@ -221,6 +232,11 @@ int main(int argc,char** argv) try {
         if (command=="inspect") return emit(inspect(path));
         verify_tifxyz(path);
         return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+    }
+    if (scroll && command=="plan") {
+        auto config=args.take("--config");
+        args.check();
+        return emit(scroll_plan(config));
     }
     if (command=="plan") {
         auto r=recipe(args);
@@ -244,15 +260,37 @@ int main(int argc,char** argv) try {
     }
     o.binary_sha256=binary_hash();
     o.stop=[] { return stopped.load()!=0; };
-    if (command=="sheets") {
+    if (scroll && command=="solve") {
+        auto config=args.take("--config");
+        if (args.has("--sweeps")) o.iterations=parse_json(args.take("--sweeps")).size_value();
+        args.check();
+        return emit(scroll_solve(config,o));
+    }
+    if (command=="infer") {
+        const auto provider=args.take("--provider"), config=args.take("--config");
+        const auto weights=args.take("--checkpoint"), model=args.take("--model");
+        const auto device=args.has("--device")?args.take("--device"):"cpu";
+        args.check();
+        return emit(infer(config,provider,weights,model,device,o));
+    }
+    if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");
         if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();
         args.check();
-        return emit(run_sheets(config,o));
+        return emit(scroll ? scroll_tiles(config,o) : run_sheets(config,o));
     }
     if (command=="verify") {
+        std::size_t chunk=0;
+        if (args.has("--chunk")) {
+            chunk=parse_json(args.take("--chunk")).size_value();
+            if (!chunk || chunk>65536) throw Error("expected verification chunk in 1..65536");
+        }
         args.check();
-        auto result=verify(o);
+        if (scroll) {
+            auto report=verify_scroll(o.output,chunk?chunk:32,o.binary_sha256);
+            return emit(report,parse_json(report).at("global_converged").boolean()?0:4);
+        }
+        auto result=verify(o,chunk);
         return emit(result,parse_json(result).at("status").str()=="COMPLETE"?0:3);
     }
     if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();

@@ -3,8 +3,10 @@
 This private C++20 product processes a bounded CT or a set of numerical
 inputs on a local POSIX filesystem. It includes its own readers, numerical
 operators, stage coordinator, command-line interface and local MCP server.
-It never starts a Python interpreter. The historical application, training
-and inference stack, Web UI services and release tooling are separate.
+Reconstruction, verification and export run without an interpreter.
+Only the optional [infer command](native-infer.md) starts an explicitly
+selected external model provider. The historical application, Web UI
+services and release tooling are separate.
 
 ## Build and try a complete run
 
@@ -102,6 +104,9 @@ physical coordinate system.
 | `ct` alone | [Classical observations](native-observations.md) with an optional numerical `threshold`, otherwise Otsu. |
 | `observations` | `target` shaped ZYX×3 in XYZ order, positive `weights` and binary `observed`. |
 | `winding` | Aligned `probability`, `normal` and `phase` arrays with optional `sign` equal to 1 or −1. Provide frozen predictions. |
+| `winding_manifest` | [Historical winding_tiles.json](native-winding-import.md) with aligned NPZ files, optional AFV embeddings and explicit calibration. |
+| `presence` | [Aligned probability maps](native-prediction.md) with `probability` and optional boolean `validity`. |
+| `lasagna` | [Encoded maps](native-prediction.md) with `grad_mag`, `nx`, `ny`, `cos`, `validity`, `encode_scale` and `grad_mag_factor`. |
 | `winding_tiles` | List of aligned predictions with a ZYX `lo` per tile. Synchronizes signs over overlaps. |
 | `field` | Import a field with optional binary `mask`. An imported field has no solver convergence certificate. |
 | `merge` | [Merge tiles](native-tile-merge.md) with `tiles` containing `lo`, `field` and optional `mask`, plus `overlap`. Choose `join` from `overlap`, `coarse` with a `prior`, or `none`. |
@@ -112,6 +117,19 @@ Merged field values and proposed levels use the raw field unit. Affine
 corrections, seam errors and phase offsets in the receipt use turns.
 Use `phase_weights` in the merge object for circular phase calibration.
 The command `scroll merge` requires an explicit tile list.
+Use [scroll plan and scroll tiles](native-scroll.md) for automatic
+partitioning and restartable processing. For prepared gradients larger than
+available memory, use [scroll solve](native-sweeps.md) to perform global
+Schwarz sweeps on disk. For cross-tile pairs and hard anchors, use
+`scroll tiles` with `refine: true` on grids within the preparation limits. A completed join may still fail
+the [global check](native-stream-verify.md). Run `scroll verify --output
+batch --chunk 32` on a compatible batch. Exit 4 reports a field outside
+the specified tolerance. For a single solve use `verify --output run
+--chunk 32` to bound the residual calculation by windows.
+
+[Turn extraction](native-turn.md) unwraps a calibrated field before
+meshing. [Sheet batches](native-sheets.md) can reuse the same field over
+several consecutive turns.
 
 For a solve, add `fixed` with NaNs at free nodes, integer `pairs` with
 `pair_weight`, or both `reference` and `reference_weight`. A `constraints`

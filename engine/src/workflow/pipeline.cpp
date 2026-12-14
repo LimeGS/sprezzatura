@@ -1,5 +1,7 @@
 #include "wf/pipeline.hpp"
 #include "wf/arrays.hpp"
+#include "wf/stream_verify.hpp"
+#include "wf/inference.hpp"
 #include "wf/mesh.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
@@ -174,7 +176,8 @@ std::string prepare(const Recipe& r,const Path& dir) {
     save_array(dir/"target.npy",obs.target);
     save_array(dir/"weights.npy",obs.weights);
     save_array(dir/"observed.npy",obs.mask,"|b1");
-    std::string kind=r.target ? "prepared" : r.predictions.empty() ? "classical" : "winding-surface";
+    std::string kind=r.target ? "prepared" : r.grad_mag ? "lasagna" : r.presence ? "presence" :
+                       r.predictions.empty() ? "classical" : "winding-surface";
     return R"({"source":)" + quote_json(kind) + R"(,"observed":)"
         + std::to_string(std::count(obs.mask.data.begin(),obs.mask.data.end(),1.0))
         + R"(,"stencil_rows":)" + std::to_string(c.nodes.shape.empty()?0:c.nodes.shape[0]) + "}";
@@ -321,33 +324,55 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
     return result.str();
 }
 
-void verify_solve(const Recipe& r,const RunOptions& o,const Path& dir) {
-    auto obs=saved_observations(o.output/"prepare/data");
-    auto c=constraints_for(r,obs.mask);
-    auto field=load_array(dir/"data/field.npy");
-    require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
-    const auto check=verify_field(obs,r.geometry,field,r.solver,c);
-    require(check.converged && (!r.legacy || check.rhs_norm>0 || check.residual==0),
-            "decoded field failed verification");
+std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std::size_t chunk) {
+    const auto stored_field=dir/"data/field.npy";
+    std::string report;
+    if (chunk) {
+        report=verify_streamed(r,o.output,chunk);
+    } else {
+        auto obs=saved_observations(o.output/"prepare/data");
+        auto c=constraints_for(r,obs.mask);
+        auto field=load_array(stored_field);
+        require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
+        const auto check=verify_field(obs,r.geometry,field,r.solver,c);
+        require(check.converged && (!r.legacy || check.rhs_norm>0 || check.residual==0),
+                "decoded field failed verification");
+    }
     if (r.persistent) {
         auto p=problem(r,o);
         wf::Session stored((o.output/"state").c_str(),false,true);
         std::string hash;
         auto compare=[&](const auto& state) {
             require(p.verify(state).converged,"unconverged checkpoint");
-            for (std::size_t n=0;n<p.nodes();++n) require(state.field[n]==field.data[n],"checkpoint mismatch");
+            ArrayReader reader(stored_field);
+            std::size_t n=0;
+            const auto width=chunk ? chunk : r.shape[2];
+            for (std::size_t z=0;z<r.shape[0];++z)
+                for (std::size_t y=0;y<r.shape[1];++y)
+                    for (std::size_t x=0;x<r.shape[2];x+=width) {
+                        const auto line=reader.crop(Shape{z,y,x},Shape{z+1,y+1,std::min(x+width,r.shape[2])});
+                        for (double value:line.data)
+                            require(n<p.nodes() && state.field[n++]==value,"checkpoint mismatch");
+                    }
+            require(n==p.nodes(),"wrong field size");
         };
         if (r.resources.spill_rows) compare(stored.load_paged(p,&hash));
         else compare(stored.load(p,&hash));
         require(hash==read_json(dir/"receipt.json").at("result").at("generation_sha256").str(),
                 "checkpoint generation changed");
     }
+    return report;
 }
 
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
-    auto mesh = r.mesh ? read_obj(r.mesh.path) :
-        extract_mesh(load_array(o.output/"field/data/field.npy"),load_array(o.output/"field/data/observed.npy"),
-                     r.geometry,*r.surface.level);
+    Mesh mesh;
+    if (r.mesh) mesh=read_obj(r.mesh.path);
+    else {
+        const auto field=load_array(o.output/"field/data/field.npy");
+        const auto mask=load_array(o.output/"field/data/observed.npy");
+        mesh=r.surface.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*r.surface.level,*r.surface.turn)
+                            : extract_mesh(field,mask,r.geometry,*r.surface.level);
+    }
     write_obj(dir/"mesh.obj",mesh);
     return R"({"vertices":)" + std::to_string(mesh.vertices.size())
         + R"(,"faces":)" + std::to_string(mesh.faces.size()) + "}";
@@ -360,6 +385,14 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     report << std::setprecision(17) << std::boolalpha << R"({"projection":)" << quote_json(s.flattening);
     if (s.spiral) {
         grid=spiral_grid(mesh,*s.spiral);
+        if (s.cut_tolerance>0) {
+            mesh={};
+            const auto field=load_array(o.output/"field/data/field.npy");
+            const auto mask=load_array(o.output/"field/data/observed.npy");
+            auto added=recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
+                *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail);
+            report << R"(,"recovered_nodes":)" << added;
+        }
     } else {
         if (s.flattening=="slim" || s.flattening=="cuda-slim") {
             seed_lscm(mesh);
@@ -396,7 +429,10 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     return R"({"offsets_um":)" + numbers(r.surface.offsets_um) + R"(,"shape":)" + numbers(grid.mask.shape)+"}";
 }
 
-std::string process(const Recipe& r,const RunOptions& o,bool read_only) {
+std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size_t chunk=0) {
+    std::string streamed;
+    if (chunk) require(read_only && r.needs_solve() && chunk<=65536,
+                       "streamed verification needs a solved grid and chunk in 1..65536");
     auto list=stages(r);
     auto parent=file_hash(o.output/"RUN.json");
     std::string latest,summary="null",status="COMPLETE",reason="finished";
@@ -456,7 +492,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only) {
         }
         parent=identity(dir,name,parent);
         if (present) {
-            if (name=="field" && r.needs_solve()) verify_solve(r,o,dir);
+            if (name=="field" && r.needs_solve()) streamed=verify_solve(r,o,dir,chunk);
             if (name=="render") verify_tifxyz(dir/"data/tifxyz");
             summary=read_json(dir/"receipt.json").at("result").dump();
         }
@@ -464,6 +500,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only) {
     }
     return R"({"status":)" + quote_json(status) + R"(,"last_stage":)" + quote_json(latest)
         + R"(,"reason":)" + quote_json(reason) + R"(,"result":)" + summary
+        + (streamed.empty()?std::string{}:R"(,"streamed":)"+parse_json(streamed).dump())
         + R"(,"physical_review":"unassessed","receipt_sha256":)" + quote_json(parent) + "}";
 }
 
@@ -518,16 +555,38 @@ std::string run(const Recipe& r,const RunOptions& o) {
     Lease lease(output,false);
     return process(r,o,false);
 }
+// The provider writes only into the new private staging directory. The
+// generated recipe must be consumable offline before it becomes visible.
+Json prepare_predictions(const Path&,const Path&,const Path&,const std::string&,
+                         const std::string&,const RunOptions&,const Path&);
+std::string infer(const Path& config,const Path& provider,const Path& checkpoint,
+                  const std::string& model,const std::string& device,const RunOptions& o) {
+    require(o.output.has_filename() && o.output.filename()!="." && o.output.filename()!=".." &&
+            !fs::exists(fs::symlink_status(o.output)),"choose a new prediction directory");
+    const auto out=fs::canonical(fs::absolute(o.output).parent_path())/o.output.filename();
+    Staging txn(out.parent_path());
+    auto request=prepare_predictions(config,provider,checkpoint,model,device,o,txn.path());
+    const auto r=read_recipe(request,txn.path());
+    auto obs=observe(r);
+    (void)constraints_for(r,obs.mask);
+    confirm_sources(r);
+    save_json(txn.path()/"recipe.json",request.dump());
+    require(!o.stop || !o.stop(),"inference interrupted");
+    txn.publish(out);
+    return R"({"status":"PREDICTED","recipe":)"+quote_json((out/"recipe.json").string())+
+           R"(,"model":)"+quote_json(model)+"}";
+}
+
 std::string resume(const RunOptions& o) {
     Lease lease(o.output,false);
     auto r=recover(o);
     validate_request(r,o);
     return process(r,o,false);
 }
-std::string verify(const RunOptions& o) {
+std::string verify(const RunOptions& o,std::size_t chunk) {
     Lease lease(o.output,true);
     auto r=recover(o);
-    return process(r,o,true);
+    return process(r,o,true,chunk);
 }
 std::string status(const Path& output) {
     Lease lease(output,true);

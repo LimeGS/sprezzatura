@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
+#include "wf/turn.hpp"
 
 #include <functional>
 #include <optional>
@@ -14,6 +15,7 @@ struct Source {
     Path path;
     std::string digest, key;
     std::vector<std::size_t> lo, hi;
+    Shape winding_shape{};
     explicit operator bool() const { return !path.empty(); }
     Array read() const;
 };
@@ -41,6 +43,9 @@ struct SurfaceRecipe {
     double rtol = 1e-6;
     Path cudss;
     std::optional<SpiralOptions> spiral;
+    std::optional<TurnOptions> turn;
+    double cut_tolerance=0;
+    bool recover_head=false, recover_tail=false;
 };
 struct Recipe {
     Shape shape{};
@@ -55,6 +60,9 @@ struct Recipe {
     std::vector<TileInput> tiles;
     Source prior, phase_weights;
     Source afv, afv_geometry, qual;
+    Source winding_manifest, presence, validity, grad_mag, nx, ny, cosine;
+    double encode_scale = 0, grad_mag_factor = 0;
+    std::string qual_layout = "2ZYX";
     std::string afv_source;
     double fibre_weight = 3;
     int downsample = 2;
@@ -95,6 +103,6 @@ Observations observe(const Recipe&);
 Constraints constraints_for(const Recipe&, const Array& support);
 std::string run(const Recipe&, const RunOptions&);
 std::string resume(const RunOptions&);
-std::string verify(const RunOptions&);
+std::string verify(const RunOptions&, std::size_t chunk = 0);
 std::string status(const Path& output);
 } // namespace wf::flow

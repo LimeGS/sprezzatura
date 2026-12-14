@@ -1,4 +1,70 @@
 {
+  "native_workflows": {
+    "branch": "integration/native-workflows",
+    "pr": 19,
+    "base": "a530ce8f94fb884aafc1470b4492f8fc79d07541",
+    "code_revision": "5266bd89eb85b07353873875a8ec6dcf194a26df",
+    "code_tree": "e4e6149a628c65cef628b3fa3bc6e96d7b5561f9",
+    "distribution": {
+      "branch": "distribution/cpp-5266bd8",
+      "commit": "2d543e16dad0be62333044ce6800929af7c2623f",
+      "tree": "388b87a07df4793e9a6ebc9a8a0f00f068ce3b78",
+      "files": 152,
+      "python_files": 0,
+      "notebooks": 0,
+      "source_archive_sha256": "2e4859cee628e1c70640dc8d737c8fced24f8777ca355d3038aa559cdb038a67",
+      "linux_cli_sdk_archive_sha256": "8b72315b25bae3c7ae9bf21826f79db332df933ecd8250703efbaf45fd914121"
+    },
+    "checks": {
+      "linux_x86_64_isolated_no_python": {
+        "passed": 25,
+        "total": 25,
+        "curl": false
+      },
+      "release_with_curl": {
+        "passed": 24,
+        "total": 24,
+        "prepared_cpu": "PASS via make verify-pilot"
+      },
+      "workflow_sanitizers": {
+        "passed": 16,
+        "total": 16,
+        "cli_targeted_retry": "PASS with ASAN_OPTIONS propagated",
+        "leaks": "NOT_RUN"
+      },
+      "seeded_solver_cases": 300,
+      "root_unit": 152,
+      "check_fast": "PASS",
+      "verify_pilot": "PASS",
+      "test_packages": "PASS",
+      "isolated_products": "PASS",
+      "test_profiles": "PASS",
+      "bare_runtime": "BLOCKED missing Docker",
+      "image_contexts": [
+        "cpu",
+        "cuda"
+      ],
+      "qualify": "PLAN_ONLY",
+      "github_on_code_revision": {
+        "runs": [
+          49192276581,
+          49192276577
+        ],
+        "status": "FAIL",
+        "runner_assigned": false,
+        "steps_started": 0
+      }
+    },
+    "full_repository_python_files": 907,
+    "full_repository_notebooks": 3,
+    "qualified": false,
+    "limitations": [
+      "Legacy application, inference, services, notebooks, reference and qualification code still use Python",
+      "Resident observation and stencil materialization",
+      "Different mesh interpolant from Lewiner",
+      "No hardware, live remote download or real-scroll qualification"
+    ]
+  },
   "cpu_integration": {
     "branch": "integration/finish-cpu",
     "pr": 18,

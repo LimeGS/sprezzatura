@@ -152,6 +152,7 @@ Solver success gives no physical assessment.
 | `solve`, `resume` | Additional iterations or sweeps | Exit 0 after durable publication and successful reload, even if unconverged |
 | `resume-to` | Absolute target | Exit 0 after successful reload, even if unconverged |
 | `snapshot` | None | Exit 0 with the verified generation digest and field, even if unconverged |
+| `restart` | None | Exit 0 after it reloads a new session at cursor zero |
 | `verify` | None | Exit 0 for convergence or 2 for an unconverged state |
 
 Errors return 1 with a diagnostic. See [publication and recovery](#publication-and-recovery)
@@ -173,28 +174,64 @@ leave a private `.wf-init-*` directory. Preserve it for inspection and never
 resume from it. If the requested session path is absent and all writers
 have stopped, start a fresh solve. After publication, resume from the last
 committed pointer with the original solver and problem.
-Without a valid `CURRENT`, preserve the directory and start fresh elsewhere.
+Keep the same build, architecture and floating-point environment across resumes.
+For a managed session, follow the SDK recovery procedure in the integration
+checkout at `docs/recovery.md`.
 
-For deliberate rollback of an unmanaged prepared session, use a copy.
-Never edit the original. For managed sessions, follow the integration
-SDK recovery procedure in `docs/recovery.md`.
+### Start a new session from a saved generation
 
-1. Wait for all writers to stop. Copy the session.
-2. Write the known earlier 64-character generation name into the copy's
-   `CURRENT`. Omit the newline.
-3. Verify the copy against the original problem before resuming.
+Use `restart INPUT SOURCE GENERATION NEW_DIRECTORY` for a dedicated
+prepared-row session. You can use an earlier generation even if `CURRENT`
+is missing or damaged. This operation reads only the selected generation.
+It does not search the directory or repair `CURRENT`.
 
-Hashes detect accidental corruption. They do not authenticate a writer.
-Use a trusted private directory and trustworthy inputs. Keep the same
-build, architecture and floating-point environment across resumes.
+1. Stop the old writers.
+2. Keep the original problem, session and executable.
+3. Get the 64 lowercase SHA-256 digits from a trusted snapshot or commit event.
+4. Set `PIN` to that digest. Choose a new directory outside the source.
+5. Repeat the original method, block width and coarse factor on each command.
+6. Inspect the restart report before you advance the new session.
 
-The integration Python SDK invokes the prepared executable. The
-prepared session examples cover explicit rows, restart and rejection.
-Direct bindings for the C++ session API remain separate work. The pilot
-does not convert legacy checkpoints or infer mask and group semantics.
-Broader crash and resource fault injection, full-volume tests and
-cross-platform qualification remain open. Use an independent oracle for
-numerical comparisons.
+For Jacobi PCG, use these commands.
+
+```sh
+sprezzatura-native restart problem.rows old-run "$PIN" new-run > restart.json
+sprezzatura-native snapshot problem.rows new-run
+sprezzatura-native resume-to problem.rows new-run 128
+sprezzatura-native verify problem.rows new-run
+```
+
+The new process holds a shared lock on the source. It checks the SHA-256,
+canonical encoding, problem, solver, anchors and vectors. Only the field
+transfers. The solver recomputes the residual and direction at cursor zero.
+The report records `source_generation_sha256`, `source_iterations` and
+the new `generation_sha256`. Keep it with your run records. If output fails,
+inspect the destination with `snapshot` before you retry.
+
+The restart test in `tests/native.sh` uses one-step generations from
+`2c2ffb93de5cb84082484c918c9b223471b0877d`. It covers `WFPCG1`,
+`WFAMG1`, `WFSCHWARZ1` and `WFSCHWARZ2`. The test also transfers
+resident PCG and Schwarz fields into paged sessions. A new PCG trajectory
+can require a different iteration count. Use the original build to
+continue the original trajectory.
+
+A generation hash detects corruption. It cannot authenticate the writer
+or show that a generation was committed. Without a trusted pin, preserve
+a damaged session and start a fresh solve elsewhere. For a scientific
+`CHECKPOINT.json`, see `docs/checkpoint-migration.md` in the integration checkout.
+This command cannot restore managed decisions, CT workspaces, observation
+masks or group metadata. The Python SDK invokes the prepared executable.
+Direct Python bindings for `wf::Session` remain separate work.
+
+### Use a writer handle
+
+Keep a prepared session or field store writer in the process that opened
+it. A child process cannot use an inherited handle. The prepared writer
+serializes calls on one handle. Use one coordinator to order solver steps.
+Load the committed generation before you publish to an existing session.
+The writer checks the directory, pointer and solver identity. It rejects
+a lower cursor or different bytes at the same cursor. Close a stale handle
+and inspect the session before you retry.
 
 ## Resident smoothed-aggregation PCG
 

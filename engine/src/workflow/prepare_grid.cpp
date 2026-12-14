@@ -297,7 +297,7 @@ struct Plan {
         }
         if (j.has("solver")) {
             const auto& solver=j.at("solver");
-            keys(solver,{"method","device","dtype","preconditioner","chunk","halo","rtol",
+            keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
                          "maxiter","local_rtol","local_maxiter"});
             check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
             solve["solver"]=solver;
@@ -335,7 +335,8 @@ struct Plan {
             std::sort(names.begin(),names.end());
             check(names==std::vector<std::string>{"coefficients","groups","nodes","shape_zyx","targets","weights"},
                   "expected six constraint NPZ members");
-            const auto dims=load_npz(path,"shape_zyx");
+            // A grid descriptor contains exactly three integer values.
+            const auto dims=arrays::bounded_npz(path,"shape_zyx",arrays::max_header+12+3*8);
             check(dims.dtype.find_first_of("iu")!=std::string::npos && dims.shape==arrays::Dims{3} &&
                   std::equal(dims.data.begin(),dims.data.end(),shape.begin()),"constraint grid differs");
         }

@@ -2,6 +2,7 @@
 
 #include "arithmetic.hpp"
 #include "gauge.hpp"
+#include "restrict_page.hpp"
 
 #include <algorithm>
 #include <array>
@@ -127,7 +128,7 @@ struct Crop {
         return index;
     }
 
-    std::vector<Index> touched(const wf_stencils_v1& s) const {
+    std::vector<Index> touched(const wf_stencils_v1& s, const wf::StencilLabels* labels) const {
         std::vector<Index> selected;
         // Only search a posted line per (z,y) when cheaper than a slot scan.
         // A sparse archive may describe a domain much larger than RAM.
@@ -148,6 +149,10 @@ struct Crop {
             selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
         } else {
             for (size_t r = 0; r < s.rows; ++r) {
+                if (labels && s.groups[r] >= 0) {
+                    if (labels->contains(s.groups[r])) selected.push_back(static_cast<Index>(r));
+                    continue;
+                }
                 for (size_t j = r * s.width; j < (r + 1) * s.width; ++j) {
                     if (s.original[j] != 0 && local(s.nodes[j]) >= 0) {
                         selected.push_back(static_cast<Index>(r));
@@ -156,6 +161,7 @@ struct Crop {
                 }
             }
         }
+        if (labels) return selected;
         std::set<Index> groups;
         for (auto r : selected)
             if (s.groups[r] >= 0) groups.insert(s.groups[r]);
@@ -179,14 +185,15 @@ struct wf_stencil_plan_v1 {
     std::vector<Index> outside_rows, outside_slots, nodes;
     std::vector<double> data, weights, targets, coefficients;
 
-    wf_stencil_plan_v1(const wf_stencils_v1& s, const Crop& crop) : rows(crop.touched(s)) {
+    wf_stencil_plan_v1(const wf_stencils_v1& s, const Crop& crop, const wf::StencilLabels* shared)
+        : rows(crop.touched(s, shared)) {
         std::map<Index, Index> labels;
         std::vector<std::pair<Index, double>> local;
         for (size_t i = 0; i < rows.size(); ++i) {
             const auto r = rows[i];
             require(s.groups[r] >= -1 && std::isfinite(s.weights[r]) && s.weights[r] >= 0
                         && std::isfinite(s.targets[r]), "invalid constraint row");
-            if (s.groups[r] >= 0) labels.emplace(s.groups[r], 0);
+            if (!shared && s.groups[r] >= 0) labels.emplace(s.groups[r], 0);
             groups.push_back(s.groups[r]);
             weights.push_back(s.weights[r]);
             targets.push_back(s.targets[r]);
@@ -219,7 +226,7 @@ struct wf_stencil_plan_v1 {
         Index next = 0;
         for (auto& [label, normalized] : labels) normalized = next++;
         for (auto& label : groups)
-            if (label >= 0) label = labels.at(label);
+            if (label >= 0) label = (shared ? *shared : labels).at(label);
     }
 
     wf_stencil_view_v1 view() const {
@@ -232,16 +239,22 @@ struct wf_stencil_plan_v1 {
 extern "C" int wf_stencil_plan_create_v1(const wf_stencils_v1* source, const Index* low,
                                          const Index* high, wf_stencil_plan_v1** plan,
                                          wf_stencil_view_v1* view, char* error) {
+    return wf::restrict_page(source, low, high, nullptr, plan, view, error);
+}
+
+int wf::restrict_page(const wf_stencils_v1* source, const Index* low,
+                      const Index* high, const StencilLabels* labels,
+                      wf_stencil_plan_v1** plan, wf_stencil_view_v1* view, char* error) {
     return guarded(error, [&] {
         require(plan && source && view, "invalid restriction arguments");
         *plan = nullptr;
         wf::require_constraint_arithmetic();
         const auto& s = *source;
-        require(s.postings <= slots(s.rows, s.width) &&
+        require(s.postings <= slots(s.rows, s.width) && (!labels || !s.postings) &&
                     (!s.postings || (s.posted_nodes && s.posted_rows)) &&
                     (!s.rows || (s.nodes && s.original && s.coefficients && s.weights && s.targets && s.groups)),
                 "invalid stencil archive");
-        auto result = std::make_unique<wf_stencil_plan_v1>(s, Crop(s.shape, low, high));
+        auto result = std::make_unique<wf_stencil_plan_v1>(s, Crop(s.shape, low, high), labels);
         *view = result->view();
         *plan = result.release();
     });
@@ -298,28 +311,6 @@ extern "C" int wf_stencil_targets_v1(size_t rows, size_t width, const double* ta
 }
 
 namespace {
-// FastTwoSum retains all nonzero remainders. Compare the lists directly:
-// rounding each row first can erase a small, unresolved absolute response.
-bool exact_same(std::span<const double> a, std::span<const double> b) {
-    std::vector<double> parts;
-    const auto add = [&](double x) {
-        size_t keep = 0;
-        for (double y : parts) {
-            if (std::abs(x) < std::abs(y)) std::swap(x, y);
-            const double sum = x + y;
-            require(std::isfinite(sum), "constraint gauge exceeds binary64 range");
-            const double low = y - (sum - x);
-            if (low) parts[keep++] = low;
-            x = sum;
-        }
-        parts.resize(keep);
-        if (x) parts.push_back(x);
-    };
-    for (auto value : a) add(value);
-    for (auto value : b) add(-value);
-    return parts.empty();
-}
-
 template<class Precision>
 int constraint_gauge(size_t rows, size_t width, size_t count, const Index* indptr,
                      const double* data, const double* weights, const Index* groups,
@@ -334,21 +325,17 @@ int constraint_gauge(size_t rows, size_t width, size_t count, const Index* indpt
             require(indptr && indptr[0] == 0 && indptr[rows] == static_cast<Index>(count),
                     "invalid gauge CSR");
         }
-        const auto representable = [](double value) {
-            return !value || (std::abs(value) >= std::numeric_limits<float>::min() &&
-                              std::abs(value) <= std::numeric_limits<float>::max());
-        };
         for (size_t i = 0; i < rows; ++i) {
             require(width || indptr[i] <= indptr[i + 1], "invalid gauge CSR offset");
             require(groups[i] >= -1 && std::isfinite(weights[i]) && weights[i] >= 0,
                     "invalid gauge weight or group");
             if constexpr (std::is_same_v<Precision, float>)
-                require(representable(weights[i]), "gauge weight outside normal FP32 range");
+                require(wf::gauge_fp32_range(weights[i]), "gauge weight outside normal FP32 range");
         }
         for (size_t i = 0; i < count; ++i) {
             require(std::isfinite(data[i]), "invalid gauge coefficient");
             if constexpr (std::is_same_v<Precision, float>)
-                require(representable(data[i]), "gauge coefficient outside normal FP32 range");
+                require(wf::gauge_fp32_range(data[i]), "gauge coefficient outside normal FP32 range");
         }
         const auto row = [&](size_t i) {
             const size_t start = width ? i * width : static_cast<size_t>(indptr[i]);
@@ -368,7 +355,7 @@ int constraint_gauge(size_t rows, size_t width, size_t count, const Index* indpt
                 if (inserted) continue;
                 reference = row(it->second);
             }
-            require(exact_same(row(i), reference),
+            require(wf::exact_same(row(i), reference),
                     "the absolute constraint gauge is not representable reliably in the selected dtype");
         }
         *anchored = 0;

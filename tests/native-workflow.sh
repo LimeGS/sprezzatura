@@ -21,6 +21,31 @@ invoke wfrows --help >"$temp/help"
 invoke demo --output "$temp/demo" | grep -q '"status":"COMPLETE"'
 d=$temp/demo
 original=$d/run
+
+# Exercise the public field interfaces with an empty PATH. The explicit
+# axis tests the configuration and turn handoff on a small planar volume.
+cat >"$d/calibration.json" <<'JSON'
+{"field":"run/field/data/field.npy","spacing_xyz_um":[1.5,2.75,3.75],
+ "umbilicus":[[0,0,0],[0,0,18.75]],"sheet_step":1,"h":1}
+JSON
+invoke calibrate-spiral --config "$d/calibration.json" --output "$d/calibrated" >"$temp/calibration"
+test -s "$d/calibrated/turn.json"
+grep -q 'winding-native-spiral-calibration-v1' "$temp/calibration"
+cat >"$d/crossings.json" <<'JSON'
+{"schema":"sprezzatura-native-crossings-v1","field":"run/field/data/field.npy",
+ "grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "sheet_step":1,"fit_voxel_um":1,"seed_spacing":4,"max_ray_um":80,"edge_trim":0}
+JSON
+invoke export-spiral-crossings --config "$d/crossings.json" --output "$d/crossings" >"$temp/rays"
+grep -q '"rays":64' "$temp/rays"
+grep -q '"crossings":384' "$temp/rays"
+invoke --help >"$temp/help"
+for tool in export-uvw correct-field calibrate-spiral export-spiral-crossings; do
+    grep -q "$tool" "$temp/help"
+    reject "$tool" --config "$d/calibration.json" --output "$d/bad" --unknown 3
+    reject scroll "$tool" --config "$d/calibration.json" --output "$d/bad"
+    test ! -e "$d/bad"
+done
 config=$d/recipe.json
 invoke inspect --source "$d/ct.npy" | grep -Fq '[6,8,32]'
 invoke plan --config "$config" | grep -Fq '["prepare","field","mesh","flatten","render"]'

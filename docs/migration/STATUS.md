@@ -3,6 +3,23 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Field workflows and recovery · 14 December 2026
+
+The [native CLI and SDK](../native-workflow.md#work-with-an-existing-field)
+provide calibration, field correction, spiral crossings and UVW export.
+The [prepared interface](../native.md) can restart a pinned generation
+with a new solve. The [global solver](../native-sweeps.md) pages NPZ
+stencils and schedules independent windows across CPU or CUDA lanes.
+The [renderer](../native-render.md) samples one layer at a time in batches.
+
+CPU fixtures covered historical prepared formats, concurrent writers,
+two complete synthetic grids under 128 MiB and a 245-layer stack under
+64 MiB. The [first device job](https://github.com/LimeGS/sprezzatura/actions/runs/49313120804)
+failed during toolkit discovery. The native job now invokes the resolved
+compiler directly. Verify it on hardware before accepting any GPU result.
+Real scans, historical application imports and full release qualification
+remain open.
+
 ## Native device replay · 14 December 2026
 
 The optional [native profile](ci-runner.md#native-field-replay) checks the field solver

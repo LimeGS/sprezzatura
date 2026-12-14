@@ -3,8 +3,18 @@
 #include "wf/solve.hpp"
 
 #include <functional>
+#include <cstdint>
 
 namespace wf::flow {
+
+// Chain coordinates use physical XYZ micrometres. An empty family is unlabelled.
+struct FibreChain {
+    std::int64_t id;
+    std::string family;
+    std::vector<Vec> points;
+};
+std::vector<FibreChain> read_fibre_chains(const Path& afv, const Path& geometry,
+    const std::string& family, std::size_t max_fibres, std::uint64_t seed);
 
 // Aligned prediction tile for detecting sheet changes. Scalars are ZYX,
 // embedding channels are last. Feather defaults to 1 everywhere.

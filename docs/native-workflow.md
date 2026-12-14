@@ -11,6 +11,23 @@ application, Web UI services and release tooling run separately.
 The native `doctor` reports the executable digest. Its `cuda_runtime`
 value of `NOT_RUN` gives no GPU test result.
 
+## Work with an existing field
+
+Use `sprezzatura COMMAND --config FILE --output DIR`. Select the command
+by the product you need. Each command has its own JSON input format.
+The functions in these headers take the same two paths and return JSON.
+These four commands run locally through the CLI or C++ SDK.
+
+| Product | Command and instructions | C++ entry point |
+| --- | --- | --- |
+| Scroll axis and turn parameters | [calibrate-spiral](native-calibration.md) | `wf/calibration.hpp` · `wf::flow::calibrate_spiral` |
+| Measured correction from fibres | [correct-field](native-correction.md) | `wf/correction.hpp` · `wf::flow::correct_field` |
+| Ray crossings for a spiral fit | [export-spiral-crossings](native-crossings.md) | `wf/crossings.hpp` · `wf::flow::export_spiral_crossings` |
+| Aligned image stack | [export-uvw](native-uvw.md) | `wf/uvw.hpp` · `wf::flow::export_uvw` |
+
+Review the calibration and correction reports before you extract surfaces.
+The crossing store is input to a separate fitter. It contains no fitted mesh.
+
 ## Build and try a complete run
 
 On Linux use a C++20 compiler, CMake 3.20+, OpenSSL 3 and zlib development

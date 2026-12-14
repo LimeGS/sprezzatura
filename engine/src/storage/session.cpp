@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <locale>
+#include <mutex>
 #include <stdexcept>
 #include <system_error>
 
@@ -244,25 +245,81 @@ std::string sha256(std::string_view bytes) {
 // A new workspace must not become visible until its first CURRENT is
 // durable. Keep the directory lock across the rename, including when two
 // writers race to start the same run. Never replace an empty foreign folder.
-struct Session::InitialDirectory {
+struct Session::Lease {
+    const pid_t owner = getpid();
+    int directory = -1;
+    const bool read_only;
+    bool fresh;
     std::filesystem::path target;
     std::string staging;
+    std::mutex access;
+    std::string current, problem;
+    std::size_t cursor = 0, width = 0, factor = 0, levels = 0;
 
-    explicit InitialDirectory(const char* path) : target(path) {
+    Lease(const char* path, bool create, bool reader)
+        : read_only(reader), fresh(create), target(std::filesystem::absolute(path)) {
         if (!target.has_filename()) target = target.parent_path();
-        if (target.empty() || std::filesystem::exists(std::filesystem::symlink_status(target)))
-            throw std::runtime_error("create new session: path already exists or is empty");
-        target = std::filesystem::absolute(target);
+        if (!create) return;
+        if (reader || std::filesystem::exists(std::filesystem::symlink_status(target)))
+            throw std::runtime_error("create new session: path already exists or read-only");
+#if defined(__APPLE__) || defined(__linux__)
         staging = (target.parent_path() / ".wf-init-XXXXXX").string();
         if (!mkdtemp(staging.data()))
             throw std::system_error(errno, std::generic_category(), "stage new session");
+#else
+        check(mkdir(target.c_str(), 0700), "create new session");
+        File base(open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        check(fsync(base.fd), "sync session parent");
+#endif
     }
 
-    ~InitialDirectory() {
-        if (!staging.empty()) {
+    const char* path() const { return staging.empty() ? target.c_str() : staging.c_str(); }
+
+    bool owns_directory() const {
+        struct stat held{}, named{};
+        return !fstat(directory, &held) && !lstat(path(), &named)
+            && held.st_dev == named.st_dev && held.st_ino == named.st_ino;
+    }
+
+    ~Lease() {
+        if (owner == getpid() && !staging.empty() && owns_directory()) {
             std::error_code ignored;
             std::filesystem::remove_all(staging, ignored);
         }
+        if (directory >= 0) close(directory);
+    }
+
+    // A fork inherits the same flock. Reject it before taking a mutex that
+    // another thread in the parent could have held at the time of the fork.
+    void check_process() const {
+        if (owner != getpid()) throw std::runtime_error("inherited session handle");
+    }
+
+    void check_owner() const {
+        if (!owns_directory()) throw std::runtime_error("session ownership changed");
+    }
+
+    void check_base(const Problem& p) const {
+        check_owner();
+        if (fresh) {
+            struct stat st{};
+            if (!fstatat(directory, "CURRENT", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+                throw std::runtime_error("unexpected checkpoint pointer");
+        } else if (current.empty() || current != InputBuffer(directory, "CURRENT", 64).read_all()
+                   || problem != p.digest() || width != p.block_size()
+                   || factor != p.coarse_factor() || levels != p.amg_levels()) {
+            throw std::runtime_error("load the same session, problem and solver before publishing");
+        }
+    }
+
+    void remember(const Problem& p, const std::string& hash, std::size_t iterations) {
+        problem = p.digest();
+        width = p.block_size();
+        factor = p.coarse_factor();
+        levels = p.amg_levels();
+        cursor = iterations;
+        current = hash;
+        fresh = false;
     }
 
     void install() {
@@ -280,25 +337,14 @@ struct Session::InitialDirectory {
     }
 };
 
-Session::Session(const char* path, bool create, bool read_only) : read_only_(read_only) {
-    if (create) {
-#if defined(__APPLE__) || defined(__linux__)
-        initial_ = std::make_unique<InitialDirectory>(path);
-        path = initial_->staging.c_str();
-#else
-        check(mkdir(path, 0700), "create new session");
-        auto parent = std::filesystem::path(path).parent_path();
-        File base(open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-        check(fsync(base.fd), "sync session parent");
-#endif
-    }
-    File dir(open(path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-    check(flock(dir.fd, LOCK_NB | (read_only ? LOCK_SH : LOCK_EX)), "session lock");
-    directory_ = dir.fd;
-    dir.fd = -1;
+Session::Session(const char* path, bool create, bool read_only)
+    : lease_(std::make_unique<Lease>(path, create, read_only)) {
+    lease_->directory = check(open(lease_->path(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC),
+                              "open session");
+    check(flock(lease_->directory, LOCK_NB | (read_only ? LOCK_SH : LOCK_EX)), "session lock");
 }
 
-Session::~Session() { close(directory_); }
+Session::~Session() = default;
 
 State Session::load(const Problem& p, std::string* generation) const {
     return load_state<State>(p, generation);
@@ -309,10 +355,53 @@ PagedState Session::load_paged(const Problem& p, std::string* generation) const 
 }
 
 template<class S> S Session::load_state(const Problem& p, std::string* generation) const {
-    const auto hash = InputBuffer(directory_, "CURRENT", 64).read_all();
+    lease_->check_process();
+    std::lock_guard lock(lease_->access);
+    lease_->check_owner();
+    if (lease_->fresh) throw std::runtime_error("no published checkpoint");
+    const auto hash = lease_->current.empty()
+        ? InputBuffer(lease_->directory, "CURRENT", 64).read_all() : lease_->current;
+    auto state = decode<S>(p, hash);
+    lease_->check_owner();
+    if (hash != InputBuffer(lease_->directory, "CURRENT", 64).read_all())
+        throw std::runtime_error("checkpoint changed during session");
+    lease_->remember(p, hash, state.iterations);
+    if (generation) *generation = hash;
+    return state;
+}
+
+State Session::restart(const Problem& p, const std::string& hash, std::size_t& previous) const {
+    return restart_state<State>(p, hash, previous);
+}
+
+PagedState Session::restart_paged(const Problem& p, const std::string& hash, std::size_t& previous) const {
+    return restart_state<PagedState>(p, hash, previous);
+}
+
+template<class S> S Session::restart_state(const Problem& p, const std::string& hash,
+                                           std::size_t& previous) const {
+    lease_->check_process();
+    std::lock_guard lock(lease_->access);
+    lease_->check_owner();
+    if (!lease_->read_only) throw std::logic_error("restart requires a read-only source");
+    std::size_t cursor;
+    auto field = [&] {
+        auto old = decode<S>(p, hash);
+        cursor = old.iterations;
+        return std::move(old.field);
+    }();
+    // Drop both old recurrence vectors before allocating their replacements.
+    auto state = p.from_field(std::move(field));
+    p.verify(state);
+    lease_->check_owner();
+    previous = cursor;
+    return state;
+}
+
+template<class S> S Session::decode(const Problem& p, const std::string& hash) const {
     if (hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
         throw std::runtime_error("invalid checkpoint pointer");
-    InputBuffer input(directory_, hash.c_str(), checkpoint_limit(p));
+    InputBuffer input(lease_->directory, hash.c_str(), checkpoint_limit(p));
     if (input.checksum() != hash) throw std::runtime_error("checkpoint checksum mismatch");
     // The longest canonical token is the 64-byte problem digest. Bound
     // integer extraction as well as decimals, even across input refills.
@@ -364,7 +453,6 @@ template<class S> S Session::load_state(const Problem& p, std::string* generatio
     if (input.sgetc() != eof) throw std::runtime_error("trailing checkpoint data");
     p.verify(s);
     if (checkpoint_digest(p, s) != hash) throw std::runtime_error("noncanonical checkpoint");
-    if (generation) *generation = hash;
     return s;
 }
 
@@ -377,24 +465,40 @@ std::string Session::publish(const Problem& p, const PagedState& s) const {
 }
 
 template<class S> std::string Session::publish_state(const Problem& p, const S& s) const {
-    if (read_only_) throw std::logic_error("read-only session");
+    lease_->check_process();
+    if (lease_->read_only) throw std::logic_error("read-only session");
+    std::lock_guard lock(lease_->access);
+    lease_->check_base(p);
+    if ((lease_->fresh && s.iterations != 0) || s.iterations < lease_->cursor)
+        throw std::runtime_error("invalid publication cursor");
+    const int directory = lease_->directory;
     p.verify(s);
+    if (!lease_->fresh && s.iterations == lease_->cursor) {
+        if (checkpoint_digest(p, s) != lease_->current)
+            throw std::runtime_error("conflicting checkpoint at same cursor");
+        if (InputBuffer(directory, lease_->current.c_str(), checkpoint_limit(p)).checksum() != lease_->current)
+            throw std::runtime_error("existing generation damaged");
+        lease_->check_base(p);
+        return lease_->current;
+    }
     // Hash bytes as they reach the staging file. The old CURRENT remains
     // visible until the generation is durable, including on a short write.
-    File generation = start_stage(directory_);
+    File generation = start_stage(directory);
     const auto hash = checkpoint_digest(p, s, generation.fd);
     struct stat st{};
-    if (fstatat(directory_, hash.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
-        if (InputBuffer(directory_, hash.c_str(), checkpoint_limit(p)).checksum() != hash)
+    if (fstatat(directory, hash.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (InputBuffer(directory, hash.c_str(), checkpoint_limit(p)).checksum() != hash)
             throw std::runtime_error("existing generation damaged");
     } else {
         if (errno != ENOENT) check(-1, "stat generation");
-        commit(directory_, generation, hash.c_str());
+        commit(directory, generation, hash.c_str());
     }
-    File pointer = start_stage(directory_);
+    File pointer = start_stage(directory);
     write_all(pointer.fd, hash);
-    commit(directory_, pointer, "CURRENT");
-    if (initial_) initial_->install();
+    lease_->check_base(p);
+    commit(directory, pointer, "CURRENT");
+    lease_->install();
+    lease_->remember(p, hash, s.iterations);
     return hash;
 }
 }  // namespace wf

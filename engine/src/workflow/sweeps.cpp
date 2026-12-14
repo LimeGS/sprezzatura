@@ -5,7 +5,9 @@
 #include "wf/global.h"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
-#include "sweep_constraints.hpp"
+#include "sweep_archive.hpp"
+#include "cuda_field.hpp"
+#include <future>
 
 #include <algorithm>
 #include <cerrno>
@@ -59,7 +61,10 @@ struct Plan {
     bool gauge=true;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
-    disk::Archive archive;
+    std::vector<int> devices{-1};
+    std::unique_ptr<void,device::CloseLibrary> cuda;
+    device::Solver solve=wf_field_solve_v1;
+    disk::StencilStore archive;
     std::map<Path,std::string> inputs;
     std::string digest;
 
@@ -92,13 +97,31 @@ struct Plan {
         }
         if (j.has("solver")) {
             const auto& s=j.at("solver");
-            keys(s,{"method","device","dtype","preconditioner","chunk","halo",
+            keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
                     "rtol","maxiter","local_rtol","local_maxiter"});
             auto expect=[&](const char* key,const char* value) {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
             expect("method","schwarz");
-            expect("device","cpu");
+            if (s.has("device") && (!s.at("device").is_string() || s.at("device").str()!="cpu")) {
+                const auto& choice=s.at("device");
+                devices.clear();
+                auto add=[&](const Json& entry) {
+                    require(entry.str().starts_with("cuda:"),"expected explicit cuda:N");
+                    int id=device::device_ordinal(entry.str());
+                    require(devices.size()<8 && std::find(devices.begin(),devices.end(),id)==devices.end(),
+                            "expected at most eight distinct CUDA devices");
+                    devices.push_back(id);
+                };
+                if (choice.is_string()) add(choice);
+                else for (const auto& item:choice.array()) add(item);
+                require(!devices.empty(),"empty device list");
+            }
+            if (s.has("workers")) {
+                const auto n=s.at("workers").size_value();
+                require(n && n<=8 && devices.front()<0,"workers selects one through eight CPU lanes");
+                devices.assign(n,-1);
+            }
             expect("dtype","float64");
             expect("preconditioner","jacobi");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
@@ -198,7 +221,7 @@ struct Plan {
                 support=load_array(mask);
                 for (auto v:support.data) require(v==0 || v==1,"nonbinary observed mask");
             }
-            archive.read(r,support,count);
+            archive.read(r,support,count,root.parent_path());
         }
 
         // A single remote prior or hard point fixes the constant mode
@@ -220,6 +243,14 @@ struct Plan {
             }
         });
         gauge=gauge && !hard_count && !archive.absolute();
+        if (devices.front()>=0) {
+            const char* lib=std::getenv("WF_CUDA_LIBRARY");
+            require(lib && Path(lib).is_absolute() && fs::canonical(lib)==Path(lib) &&
+                    fs::is_regular_file(lib) && !inside(lib,root),"expected canonical WF_CUDA_LIBRARY");
+            inputs[lib]=file_hash(lib);
+            for (int ordinal:devices) solve=device::cuda_solver(false,ordinal,cuda);
+            require(inputs.at(lib)==file_hash(lib),"CUDA library changed during probe");
+        }
         for (const auto& [path,hash] : inputs) identity+=quote_json(path.string())+hash;
         digest=wf::sha256(identity);
     }
@@ -375,10 +406,10 @@ struct Window {
                 if (lambda[i]) rows.add(i,lambda[i],prior.data[i],prior.data[i]);
             }
         }
-        if (p.pair_count || !p.archive.groups.empty()) {
+        if (p.pair_count || p.archive.size()) {
             const disk::Crop crop(p.shape,lo,hi,field,p.fixed ? &*p.fixed : nullptr);
             rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight,x.size());
-            rows.stencils(crop,p.archive);
+            p.archive.restrict_to(crop,rows);
         }
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
@@ -408,13 +439,20 @@ struct Window {
         return in;
     }
 
-    void update(const Plan& p,Field& file) const {
-        const auto in=input(p);
+    Values compute(const Plan& p,int device_id) const {
+        auto in=input(p);
+        in.device=device_id;
         Values result(in.nodes);
         wf_field_report_v1 report{};
         char error[256]{};
-        require(!wf_field_solve_v1(&in,result.data(),result.size(),&report,error),error);
-        require(report.converged,"local PCG budget exhausted");
+        require(!p.solve(&in,result.data(),result.size(),&report,error),error);
+        require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
+                std::isfinite(report.residual_scale) && report.residual_scale>0 &&
+                report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");
+        return result;
+    }
+
+    void commit(const Plan& p,Field& file,const Values& result) const {
         for (Index z=core_lo[0]; z<core_hi[0]; ++z)
             for (Index y=core_lo[1]; y<core_hi[1]; ++y) {
                 const auto src=((z-lo[0])*extent[1]+y-lo[1])*extent[2]+core_lo[2]-lo[2];
@@ -423,6 +461,57 @@ struct Window {
             }
     }
 };
+
+// The one-node halo reads at most the 26 adjacent cores. For any earlier
+// neighbour in ZYX order, 4*dz+2*dy+dx is strictly negative. Equal ranks
+// are independent. Keep reads and writes on the coordinator and bound
+// outstanding solves by the number of lanes. Cross-core sparse constraints
+// may reach beyond the halo, so they retain the original serial order.
+template<class Stop>
+bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
+    const auto lanes=p.devices.size();
+    if (lanes==1 || p.pair_count || p.archive.size()) {
+        Index slot=0;
+        for (Index z=0; z<p.shape[0]; z+=p.chunk)
+            for (Index y=0; y<p.shape[1]; y+=p.chunk)
+                for (Index x=0; x<p.shape[2]; x+=p.chunk) {
+                    if (stop()) return false;
+                    Window window(p,path,{z/p.chunk,y/p.chunk,x/p.chunk},true);
+                    window.commit(p,file,window.compute(p,p.devices[slot++%lanes]));
+                }
+        return true;
+    }
+    const Index zmax=(p.shape[0]-1)/p.chunk, ymax=(p.shape[1]-1)/p.chunk,
+                xmax=(p.shape[2]-1)/p.chunk;
+    std::vector<Window> windows;
+    windows.reserve(lanes);
+    std::vector<std::future<Values>> results;
+    auto flush=[&] {
+        for (Index i=0;i<results.size();++i) windows[i].commit(p,file,results[i].get());
+        results.clear();
+        windows.clear();
+    };
+    Index slot=0;
+    for (Index rank=0;rank<=4*zmax+2*ymax+xmax;++rank) {
+        const Index tail=2*ymax+xmax;
+        const Index first_z=rank>tail ? (rank-tail+3)/4 : 0;
+        for (Index z=first_z;z<=std::min(rank/4,zmax);++z) {
+            const Index r=rank-4*z;
+            const Index first_y=r>xmax ? (r-xmax+1)/2 : 0;
+            for (Index y=first_y;y<=std::min(r/2,ymax);++y) {
+                if (stop()) return false;
+                auto& w=windows.emplace_back(p,path,Shape{z,y,r-2*y},true);
+                const int ordinal=p.devices[slot++%lanes];
+                results.push_back(std::async(std::launch::async,[&w,&p,ordinal] {
+                    return w.compute(p,ordinal);
+                }));
+                if (windows.size()==lanes) flush();
+            }
+        }
+        flush();
+    }
+    return true;
+}
 
 // Check the reopened, gauge-normalized field. A node counted as a halo
 // never contributes twice to the global residual.
@@ -512,7 +601,7 @@ Path generation(const Path& root,Index sweep) {
 
 Json report(const Plan& p,const wf_global_v1& state,Index n,
             const std::string& hash,const std::string& parent) {
-    return Json(Object{{"schema",Json(std::string("sprezzatura-sweeps-v1"))},
+    Object receipt{{"schema",Json(std::string("sprezzatura-sweeps-v1"))},
         {"problem_sha256",Json(p.digest)},{"previous_sha256",Json(parent)},
         {"sweeps",number(n)},{"chunk",number(p.chunk)},{"windows",number(state.completed)},
         {"field_sha256",Json(hash)},{"field",Json((generation({},n)/"field.npy").string())},
@@ -520,10 +609,18 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"implicit_gauge",Json(p.gauge)},{"max_anchor_error",number(state.fixed_error)},
         {"relative",state.relative<0 || !std::isfinite(state.relative) ? Json{} : number(state.relative)},
         {"free_nodes",number(state.total.free_nodes)},
-        {"pair_rows",number(p.pair_count)},{"stencil_rows",number(p.archive.weights.size())},
+        {"pair_rows",number(p.pair_count)},{"stencil_rows",number(p.archive.size())},
         {"observed_nodes",number(state.total.observed_nodes)},{"rtol",number(p.rtol)},
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
-        {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}});
+        {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
+    if (p.devices.front()>=0 || p.devices.size()>1) {
+        Json::List lanes;
+        for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));
+        receipt["lanes"]=Json(std::move(lanes));
+        receipt["schedule"]=Json(std::string(p.devices.size()>1 && !p.pair_count && !p.archive.size()
+            ? "wavefront":"zyx"));
+    }
+    return Json(std::move(receipt));
 }
 
 } // namespace
@@ -588,13 +685,7 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
             } else {
                 file.restore(generation(root,n-1)/"field.npy",p.count);
                 require(file_hash(path)==result.at("field_sha256").str(),"sweep seed changed");
-                for (Index z=0; z<p.shape[0]; z+=p.chunk)
-                    for (Index y=0; y<p.shape[1]; y+=p.chunk)
-                        for (Index x=0; x<p.shape[2]; x+=p.chunk) {
-                            if (stop()) return result.dump();
-                            const Shape key{z/p.chunk,y/p.chunk,x/p.chunk};
-                            Window(p,path,key,true).update(p,file);
-                        }
+                if (!update_windows(p,path,file,stop)) return result.dump();
                 // Preserve all absolute terms. A shift is valid only for
                 // a translation-invariant objective.
                 if (p.gauge) file.normalize(p.count);

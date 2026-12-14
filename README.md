@@ -133,6 +133,7 @@ Check the geometry against the original CT data before you interpret a flat imag
 | --- | --- | --- |
 | [C++ command and SDK](docs/native-workflow.md) | Reconstruct, verify or export a sheet. [Build a standalone package](docs/native-package.md) for another machine. | C++20. The CPU workflow can use existing predictions without Python. |
 | [Prepared solver](docs/native.md) | Solve an assembled `WFROWS1` problem. Use `sprezzatura-native` or `sprezzatura wfrows`. | CPU. Use a matching executable for recovery. |
+| Native field analysis | [Calibrate a spiral](docs/native-calibration.md), [correct a field](docs/native-correction.md), [export crossings](docs/native-crossings.md) or [export UVW images](docs/native-uvw.md). | C++20 CPU. Use the CLI or SDK. |
 | [Python SDK](docs/sdk.md) | Call the solver from Python or use a notebook. | Install the [pilot package](python/sprezzatura/README.md) and its matching native runtime. |
 | [Integrated CLI](docs/field-pipeline.md) | Run an existing `winding-field` workflow. | Python. Select `--field-kernel native` to use the C++ block solver. |
 | [Local worker](docs/native-worker.md) or [Model Context Protocol server](docs/native-mcp.md) | Process queued jobs or call local tools from an agent. | The standalone C++ executable. |

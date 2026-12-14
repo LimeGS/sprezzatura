@@ -26,8 +26,7 @@ detects changes to individual files. Authenticate the enclosing run separately.
   the mean of supported adjacent lengths separately in the column and
   row directions.
 * `normal-{x,y,z}.tif` stores unit-normal components in float32. Sampling
-  uses the delivered coordinates and normalized directions read back from
-  disk. The current [writer](../engine/src/workflow/render.cpp) allows
+  uses the verified float32 coordinates and normalized directions. The current [writer](../engine/src/workflow/render.cpp) allows
   absolute normal-length errors up to `1e-7` on input and `2e-7` after
   encoding. `read_tifxyz` checks the product and returns that physical grid
   so a later export can use a different CT or new layer offsets.
@@ -44,8 +43,10 @@ detects changes to individual files. Authenticate the enclosing run separately.
 
 The grid needs covered neighbours in both directions. Each dimension is
 between 2 and 65,536. A raster admits up to 16,777,216 pixels and a depth
-stack up to 1,024 layers and 64,000,000 total samples. Budget for the
-input grid, one decoded grid, one CT plane and codec buffers. The file
+stack admits up to 1,024 layers. The writer processes each layer in batches
+of up to 65,536 pixels. Budget for the input grid, one intensity plane and
+mask, one batch of geometry and codec buffers. Disk use grows with the
+number of layers. The reader returns one complete geometry grid. The file
 overload avoids holding the entire CT volume. The writer needs neither
 Python nor libtiff. It uses zlib and the existing OpenSSL
 dependency. See [the native test](../tests/native/render.cpp) for resident,

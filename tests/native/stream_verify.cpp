@@ -159,7 +159,7 @@ void test() {
     std::fill(changed.data.begin(),changed.data.end(),1);
     write(saved/"field.npy",changed);
     reject("fixed anchor");
-    r.constraints.path = "unused";
+    r.lower.path = "unused";
     reject("quadratic grid");
     r.field.path = "imported";
     reject("no solve");

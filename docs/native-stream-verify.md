@@ -15,9 +15,12 @@ Each window reads the prepared gradient, weights, observed mask, saved
 field and saved mask, with a one-node halo for incident grid edges.
 Only core nodes contribute to counts and norms. Every free node contributes
 to the residual, including unobserved nodes. The checker requires identical
-binary masks and exact fixed values. In the absence of hard values
-and positive reference penalties, a single zero gauge applies at flat
-node zero across the entire domain.
+binary masks and exact fixed values. Hard values, positive reference
+penalties and absolute stencil observations anchor the field.
+Otherwise a single zero gauge applies at flat node zero across the
+entire domain. For explicit stencils, the gauge test uses the precision
+of the original solve and the same column order as the resident solver.
+The residual calculation uses FP64.
 
 The checker invokes `wf_global_add_v1` for both the decoded field and a
 field with the same fixed anchors and zero free values. The second
@@ -47,9 +50,13 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   this array in batches of up to 4096 pairs for each window. The local
   sparse buffer allows at most `max(65536, 8 * window_nodes)` active
   pair rows per window. Large pair lists can increase I/O considerably.
+- Explicit six-member NPZ constraints use the [paged stencil reader](native-sweeps.md).
+  Set `TMPDIR` to a directory with space for all six uncompressed members.
+  Each window includes every member of a touching consensus group, even
+  if a row has only exterior nodes. Allow RAM for the local sparse matrix.
 - This path supports quadratic PCG and Schwarz solves. Use the resident
-  check for arbitrary stencils, AFV or Qual constraints, NPZ constraints,
-  nonlinear relations, lower bounds or a requested field-error certificate.
+  check for AFV or Qual constraints, nonlinear relations, lower bounds
+  or a requested field-error certificate.
   Imported fields and merged tiles lack a solve to check.
 
 The [CPU regression test](../tests/native/stream_verify.cpp) compares
@@ -57,7 +64,9 @@ four chunk sizes against the independent resident calculation on an
 anisotropic grid with partial support. It covers remote hard values,
 cross-window pairs, references and the implicit gauge. It also checks
 rejection of changed masks, invalid anchors, boundary perturbations and
-nonzero residuals with a zero RHS.
+nonzero residuals with a zero RHS. The [sweep tests](../tests/native/sweeps.cpp)
+compare the streamed and resident results for relative and absolute
+observations in a group that spans three pages.
 
 ## Auditing a scroll against the global observations
 

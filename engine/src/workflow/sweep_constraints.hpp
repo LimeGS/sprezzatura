@@ -3,7 +3,7 @@
 #include "wf/arrays.hpp"
 #include "wf/field.h"
 #include "wf/pipeline.hpp"
-#include "wf/restrict.h"
+#include "../solvers/restrict_page.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,38 +57,36 @@ inline double exact_sum(std::span<const double> terms) {
     return sum;
 }
 
-// The archive is sparse and resident. No structure is indexed by all
-// volume nodes. Keep both original support and reduced coefficients for
+// One page, or one restriction. Keep original support and reduced coefficients for
 // the Core restriction API, including rows that cancel to zero.
 struct Archive {
     std::vector<Label> nodes,groups;
     Values original,coefficients,weights,targets;
     Index width=0;
 
-    void read(const Recipe& r,const Array& support,Index count) {
-        auto c=constraints_for(r,support);
+    void decode(Constraints c,bool qual,Index count) {
         // A valid probability map may yield no supported fibre. For a
         // nonempty trace, make the resident defaults explicit for the
         // restriction API, which requires one target and group per row.
-        if (r.qual && c.nodes.data.empty()) return;
+        if (qual && c.nodes.data.empty()) return;
         check(c.nodes.shape.size()==2 && c.nodes.shape[1] && c.coefficients.shape==c.nodes.shape,
               "expected [rows,slots] node and coefficient arrays");
         const auto rows=c.nodes.shape.front();
         width=c.nodes.shape.back();
-        check(r.qual || c.groups.shape==Dims{rows},"invalid group shape");
+        check(qual || c.groups.shape==Dims{rows},"invalid group shape");
         auto expand=[rows](Array a) {
             if (a.shape.empty() || a.shape==Dims{1}) return Values(rows,a.data.at(0));
             check(a.shape==Dims{rows},"expected scalar or one value per row");
             return std::move(a.data);
         };
         weights=expand(std::move(c.weights));
-        targets=r.qual ? Values(rows,0) : expand(std::move(c.targets));
+        targets=qual ? Values(rows,0) : expand(std::move(c.targets));
         original=std::move(c.coefficients.data);
         coefficients.resize(original.size());
         nodes.reserve(original.size());
         for (auto i:c.nodes.data) nodes.push_back(static_cast<Label>(node(i,count)));
         for (Index i=0;i<rows;++i) {
-            const auto label=r.qual ? -1. : c.groups.data[i];
+            const auto label=qual ? -1. : c.groups.data[i];
             check(label>=-1 && label<=0x1p53 && label==std::trunc(label),"invalid group");
             check(std::isfinite(weights[i]) && weights[i]>=0 && std::isfinite(targets[i]),
                   "invalid stencil weight or target");
@@ -108,12 +106,29 @@ struct Archive {
         }
     }
 
-    bool absolute() const {
+    // The resident CSR sums in ascending column order. Preserve original
+    // slot order for target shifts, but match the CSR gauge envelope here.
+    Values gauge_values() const {
+        Values ordered(coefficients.size());
+        std::vector<std::pair<Label,double>> slots;
+        for (Index start=0;start<ordered.size();start+=width) {
+            slots.clear();
+            for (Index j=start;j<start+width;++j)
+                if (coefficients[j]) slots.emplace_back(nodes[j],coefficients[j]);
+            std::sort(slots.begin(),slots.end());
+            for (Index j=0;j<slots.size();++j) ordered[start+j]=slots[j].second;
+        }
+        return ordered;
+    }
+
+    bool absolute(bool fp32) const {
         if (groups.empty()) return false;
         int anchored=0;
         char error[256]{};
-        check(!wf_constraint_gauge_v1(groups.size(),width,coefficients.size(),nullptr,
-                                       coefficients.data(),weights.data(),groups.data(),&anchored,error),error);
+        const auto ordered=gauge_values();
+        const auto gauge=fp32 ? wf_constraint_gauge_fp32_v1 : wf_constraint_gauge_v1;
+        check(!gauge(groups.size(),width,ordered.size(),nullptr,ordered.data(),
+                     weights.data(),groups.data(),&anchored,error),error);
         return anchored!=0;
     }
 };
@@ -122,6 +137,7 @@ struct Crop {
     Shape shape,lo,hi;
     ArrayReader field;
     const ArrayReader* fixed;
+    Shape fixed_origin{};
 
     Crop(Shape dims,Shape lower,Shape upper,const Path& file,const ArrayReader* pins)
       :shape(dims),lo(lower),hi(upper),field(file),fixed(pins){}
@@ -144,7 +160,15 @@ struct Crop {
         const auto q=point(flat);
         Shape end{q[0]+1,q[1]+1,q[2]+1};
         const auto x=field.crop(q,end).data.at(0);
-        auto pin=fixed ? fixed->crop(q,end).data.at(0) : 0;
+        double pin=0;
+        if (fixed) {
+            Shape start=q;
+            for (Index d=0;d<3;++d) {
+                start[d]+=fixed_origin[d];
+                end[d]+=fixed_origin[d];
+            }
+            pin=fixed->crop(start,end).data.at(0);
+        }
         check(std::isfinite(x) && !std::isinf(pin),"invalid exterior value");
         return {x,std::isnan(pin) ? 0 : pin};
     }
@@ -197,7 +221,7 @@ struct Rows {
         }
     }
 
-    void stencils(const Crop& crop,const Archive& a) {
+    void stencils(const Crop& crop,const Archive& a,const wf::StencilLabels* labels=nullptr) {
         if (a.groups.empty()) return;
         wf_stencils_v1 archive{};
         Label low[3],high[3];
@@ -217,7 +241,7 @@ struct Rows {
         wf_stencil_plan_v1* plan=nullptr;
         wf_stencil_view_v1 view{};
         char error[256]{};
-        check(!wf_stencil_plan_create_v1(&archive,low,high,&plan,&view,error),error);
+        check(!wf::restrict_page(&archive,low,high,labels,&plan,&view,error),error);
         std::unique_ptr<wf_stencil_plan_v1,decltype(&wf_stencil_plan_free_v1)>
             hold(plan,wf_stencil_plan_free_v1);
         if (!view.rows) return;

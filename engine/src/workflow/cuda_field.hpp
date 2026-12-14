@@ -1,0 +1,71 @@
+#pragma once
+
+#include "wf/field.h"
+#include "../solvers/arithmetic.hpp"
+#include <algorithm>
+#include <charconv>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+
+namespace wf::flow::device {
+using arithmetic::require;
+
+inline int device_ordinal(std::string_view device) {
+    if (device == "cpu") return -1;
+    if (device == "cuda") return 0;
+    require(device.starts_with("cuda:"), "expected cpu or cuda:N");
+    device.remove_prefix(5);
+    int ordinal = -1;
+    const auto end = device.data() + device.size();
+    const auto result = std::from_chars(device.data(), end, ordinal);
+    require(!device.empty() && device.front() != '-' && (device.size() == 1 || device.front() != '0') &&
+            result.ec == std::errc{} &&
+            result.ptr == end && ordinal >= 0, "invalid CUDA device ordinal");
+    return ordinal;
+}
+
+using Solver = decltype(&wf_field_solve_v1);
+
+struct CloseLibrary {
+    void operator()(void* handle) const { dlclose(handle); }
+};
+
+inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibrary>& library) {
+    const char* path = std::getenv("WF_CUDA_LIBRARY");
+    require(path && std::filesystem::is_regular_file(path),
+            "CUDA requires a WF_CUDA_LIBRARY path to a regular file");
+    const auto resolved = std::filesystem::canonical(path);
+    library.reset(dlopen(resolved.c_str(), RTLD_NOW | RTLD_LOCAL));
+    if (!library) throw std::runtime_error(dlerror());
+    const auto symbol = dlsym(library.get(), fp32 ? "wf_field_solve_fp32_v1" : "wf_field_solve_v1");
+    if (!symbol) throw std::runtime_error("missing CUDA field solver entry point");
+    const auto run = reinterpret_cast<Solver>(symbol);
+    // CPU and CUDA expose the same ABI. Exercise one free equation on
+    // the requested ordinal and precision before accepting the library.
+    const double gradients[]{1,0,0, 1,0,0}, weights[]{1,1};
+    const double fixed[]{7, std::numeric_limits<double>::quiet_NaN()};
+    wf_field_input_v1 probe{};
+    probe.shape_zyx[0] = probe.shape_zyx[1] = 1;
+    probe.shape_zyx[2] = probe.nodes = 2;
+    std::fill_n(probe.spacing_xyz, 3, 1);
+    probe.target_xyz = gradients;
+    probe.weights = weights;
+    probe.fixed = fixed;
+    probe.device = device;
+    probe.rtol = 1e-12;
+    probe.maxiter = 1;
+    wf_field_report_v1 report{};
+    char error[256]{};
+    double output[2]{};
+    if (run(&probe, output, 2, &report, error))
+        throw std::runtime_error(std::string("CUDA field probe failed: ") + error);
+    require(report.converged && output[0] == 7 && output[1] == 8, "CUDA field probe failed");
+    return run;
+}
+
+} // namespace wf::flow::device

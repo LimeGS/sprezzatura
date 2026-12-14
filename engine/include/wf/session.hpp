@@ -19,17 +19,25 @@ public:
     // to generation. Check the returned state with Problem::verify.
     State load(const Problem& problem, std::string* generation = nullptr) const;
     PagedState load_paged(const Problem& problem, std::string* generation = nullptr) const;
+    // On a read-only source, validate a specific generation without consulting
+    // CURRENT. Transfer only its field. The result has a fresh cursor of zero.
+    State restart(const Problem& problem, const std::string& generation, std::size_t& previous) const;
+    PagedState restart_paged(const Problem& problem, const std::string& generation,
+                             std::size_t& previous) const;
+    // An existing writer must load CURRENT before publishing. A cursor may
+    // advance or repeat the same generation. Handles cannot cross fork().
     // Return the generation digest after publication. If publication throws,
     // check CURRENT before retrying. A failed sync can follow a rename.
     std::string publish(const Problem& problem, const PagedState& state) const;
     std::string publish(const Problem& problem, const State& state) const;
 
 private:
-    struct InitialDirectory;
-    std::unique_ptr<InitialDirectory> initial_;
+    struct Lease;
+    std::unique_ptr<Lease> lease_;
+    template<class S> S decode(const Problem& problem, const std::string& digest) const;
+    template<class S> S restart_state(const Problem& problem, const std::string& generation,
+                                      std::size_t& previous) const;
     template<class S> S load_state(const Problem& problem, std::string* generation) const;
     template<class S> std::string publish_state(const Problem& problem, const S& state) const;
-    int directory_;
-    bool read_only_;
 };
 }  // namespace wf

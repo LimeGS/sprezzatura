@@ -112,6 +112,7 @@ public:
                         const std::function<bool(const State&)>& stop) const;
 
 private:
+    friend class Session;  // Rebuild a recurrence only after checking a pinned generation.
     Problem() = default;
     State from_field(Vector x) const;
     PagedState from_field(PagedVector x) const;

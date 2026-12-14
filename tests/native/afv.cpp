@@ -106,6 +106,46 @@ void expect_row(const Constraints& c, Index row, Index start) {
     }
 }
 
+void chain_selection(const Fixture& f) {
+    f.make(true);
+    auto read = [&](const std::string& family, Index limit=1) {
+        return read_fibre_chains(f.path,{},family,limit,42);
+    };
+    auto chains=read("H");
+    check(chains.size()==1 && chains.front().id==7 && chains.front().family.empty() &&
+          chains.front().points==std::vector<Vec>{{109,218,327},{127,218,327},{145,218,327}},
+          "wrong AFV physical coordinates or duplicate block endpoint");
+    check(read("HV").empty(), "unclassified chain in HV sample");
+    f.exec(R"(UPDATE fibers SET annotation='{"hv_classification":{"manual_tag":"V"}}')");
+    check(read("H").empty() && read("HV").at(0).family=="V", "manual family lost");
+    f.exec("ALTER TABLE fibers ADD COLUMN family TEXT; UPDATE fibers SET family='H'");
+    check(read("V").empty() && read("H").at(0).family=="H", "column precedence");
+    f.exec("UPDATE fibers SET family=''");
+    check(read("H").empty() && read("V").empty() && read("all").size()==1, "empty family");
+    f.exec("UPDATE blocks SET first_segment=4 WHERE id=2");
+    reject([&] { read("V"); });
+    reject([&] { read("invalid"); });
+    reject([&] { read("all",0); });
+
+    // Golden sorted ranks from default_rng(42).choice(..., replace=False).
+    for (Index n : {11,10001}) {
+        f.make(true);
+        f.exec("DELETE FROM fibers; DELETE FROM blocks; WITH RECURSIVE seq(i) AS "
+               "(SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i+1<"+std::to_string(n)+") "
+               "INSERT INTO fibers SELECT i+10,2,'{}' FROM seq;"
+               "INSERT INTO blocks SELECT id,id,0,"+Fixture::blob({{1,2,3},{3,2,3}})+" FROM fibers;"
+               "UPDATE metadata SET value='"+std::to_string(n)+"' WHERE key IN ('fiber_count','block_count');"
+               "UPDATE metadata SET value='"+std::to_string(n*2)+"' WHERE key='point_count';");
+        auto sample=read("all",n==11?4:800);
+        std::vector<Index> ranks;
+        Index sum=0;
+        for (const auto& c:sample) { ranks.push_back(c.id-10); sum+=ranks.back(); }
+        if (n==11) check(ranks==std::vector<Index>{0,4,6,9}, "sparse chain sample");
+        else check(ranks.size()==800 && sum==4035083 && ranks.front()==45 && ranks.back()==9994,
+                   "dense chain sample");
+    }
+}
+
 void basic(const Fixture& f) {
     f.make();
     AfvOptions options{f.frame, "https://scan.s3.amazonaws.com/data%20set/"};
@@ -305,6 +345,7 @@ void bad_inputs(const Fixture& f) {
 
 int main() {
     Fixture f;
+    chain_selection(f);
     basic(f);
     fractional(f);
     clipping(f);

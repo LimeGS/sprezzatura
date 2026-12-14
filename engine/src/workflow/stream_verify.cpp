@@ -2,6 +2,7 @@
 #include "wf/arrays.hpp"
 #include "wf/global.h"
 #include "wf/scroll.hpp"
+#include "sweep_archive.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,14 +28,6 @@ void require(bool ok, const char* message) {
 
 struct Window {
     Shape lo{}, hi{};
-    std::size_t index(Shape point) const {
-        std::size_t i = 0;
-        for (std::size_t d = 0; d < 3; ++d) {
-            if (point[d] < lo[d] || point[d] >= hi[d]) return SIZE_MAX;
-            i = i * (hi[d] - lo[d]) + (point[d] - lo[d]);
-        }
-        return i;
-    }
 };
 
 bool next(const wf_global_v1& state, Window& box) {
@@ -109,78 +102,6 @@ bool needs_gauge(wf_global_v1 scan, const std::optional<GridSource>& fixed,
     return true;
 }
 
-struct Rows {
-    Dims starts{0}, nodes;
-    Values coefficients, weights, current, reference;
-    std::vector<std::int64_t> groups;
-
-    void add(std::size_t a, double w, double target, double anchored, std::size_t b = SIZE_MAX) {
-        nodes.push_back(a);
-        coefficients.push_back(1);
-        if (b != SIZE_MAX) {
-            nodes.push_back(b);
-            coefficients.push_back(-1);
-        }
-        weights.push_back(w);
-        current.push_back(target);
-        reference.push_back(anchored);
-        starts.push_back(nodes.size());
-        groups.push_back(-1);
-    }
-
-    void bind(wf_field_input_v1& p, const Values& targets) const {
-        p.rows = weights.size();
-        p.nnz = nodes.size();
-        p.indptr = starts.data();
-        p.indices = nodes.data();
-        p.data = coefficients.data();
-        p.targets = targets.data();
-        p.row_weights = weights.data();
-        p.groups = groups.data();
-    }
-};
-
-Shape point(double value, Shape shape) {
-    require(value >= 0 && value < static_cast<double>(shape[0]*shape[1]*shape[2]) &&
-            std::trunc(value) == value, "invalid pair endpoint");
-    const auto i = static_cast<std::size_t>(value);
-    return {i/shape[2]/shape[1], i/shape[2]%shape[1], i%shape[2]};
-}
-
-// A pair wholly inside the crop has two columns. If exactly one endpoint
-// is outside, shift the target separately for x and for the fixed-only
-// RHS. Never cut an exterior coupling or read the current field for b.
-void restrict_pairs(Rows& rows, const Recipe& r, const Window& box, const GridSource& field,
-                    const std::optional<GridSource>& fixed, std::size_t nodes) {
-    const auto& source = r.pairs;
-    require(source.key.empty() && source.lo.empty() && source.hi.empty(),
-            "streamed pairs require a whole NPY or Zarr array");
-    const auto shape = array_shape(source.path);
-    require(shape.size() == 2 && shape[1] == 2, "expected [pairs,2]");
-    require(std::isfinite(r.pair_weight) && r.pair_weight >= 0, "invalid pair weight");
-    const auto prior = rows.weights.size();
-    for (std::size_t start = 0; start < shape[0];) {
-        const std::size_t end = start + std::min<std::size_t>(4096,shape[0]-start);
-        const auto pairs = load_crop(source.path, Dims{start,0}, Dims{end,2});
-        require(pairs.dtype.find_first_of("iu") != std::string::npos, "pair indices must be integers");
-        for (std::size_t k = 0; k < pairs.data.size(); k += 2) {
-            const Shape u = point(pairs.data[k],r.shape), v = point(pairs.data[k+1],r.shape);
-            auto a = box.index(u), b = box.index(v);
-            if (a == b || !r.pair_weight) continue;
-            require(rows.weights.size()-prior < std::max<std::size_t>(65536,8*nodes),
-                    "too many pair rows in a verification window");
-            if (a != SIZE_MAX && b != SIZE_MAX) {
-                rows.add(std::min(a,b),r.pair_weight,0,0,std::max(a,b));
-            } else {
-                const Shape outside = a == SIZE_MAX ? u : v;
-                const double anchor = fixed ? fixed->sample(outside) : free_value;
-                rows.add(std::min(a,b),r.pair_weight,field.sample(outside),std::isnan(anchor)?0:anchor);
-            }
-        }
-        start = end;
-    }
-}
-
 struct ObservedFiles {
     Path target, weights, mask, solved;
     enum class Mode { solve, merge, refined } mode = Mode::solve;
@@ -188,9 +109,9 @@ struct ObservedFiles {
 
 std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chunk) {
     require(r.needs_solve(), "imported fields and tile merges have no solve to verify");
-    require(!r.constraints && !r.lower && !r.afv && !r.qual && !r.solver.robust_delta &&
+    require(!r.lower && !r.afv && !r.qual && !r.solver.robust_delta &&
             !r.solver.field_atol && (r.solver.method == "pcg" || r.solver.method == "schwarz"),
-            "streamed verification requires a quadratic grid without general stencils or certificates");
+            "streamed verification requires a quadratic grid without generated stencils or certificates");
     require(bool(r.reference) == bool(r.reference_weight), "incomplete streamed reference");
     require(r.fixed.key.empty() && r.reference.key.empty() && r.reference_weight.key.empty(),
             "streaming cannot decompress an NPZ member");
@@ -211,9 +132,21 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         reference.emplace(r.reference,r.shape);
         penalty.emplace(r.reference_weight,r.shape,true);
     }
-    const bool gauge = needs_gauge(state,fixed,penalty);
+    const auto count = r.shape[0]*r.shape[1]*r.shape[2];
+    disk::StencilStore archive;
+    if (r.constraints) archive.read(r,{},count,std::filesystem::temp_directory_path());
+    std::size_t pairs = 0;
+    if (r.pairs) {
+        require(r.pairs.key.empty() && r.pairs.lo.empty() && r.pairs.hi.empty(),
+                "streamed pairs require a whole NPY or Zarr array");
+        const auto shape = array_shape(r.pairs.path);
+        require(shape.size() == 2 && shape[1] == 2, "expected [pairs,2]");
+        require(std::isfinite(r.pair_weight) && r.pair_weight >= 0, "invalid pair weight");
+        pairs = shape[0];
+    }
+    const bool gauge = needs_gauge(state,fixed,penalty) && !archive.absolute(r.solver.dtype=="float32");
     const bool joined = files.mode == ObservedFiles::Mode::merge;
-    require(!joined || (gauge && !fixed && !reference && !r.pairs),
+    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints),
             "merged audit requires an unconstrained gradient objective");
     // A join centers the tile offsets. Its global additive constant is free,
     // whereas a saved solve has to preserve its exact stored gauge.
@@ -240,7 +173,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         const auto w = weights.read(box);
         const auto target = load_crop(files.target,
             Dims{box.lo[0],box.lo[1],box.lo[2],0}, Dims{box.hi[0],box.hi[1],box.hi[2],3});
-        Rows rows;
+        disk::Rows rows;
         if (reference) {
             const auto prior = reference->read(box), lambda = penalty->read(box);
             for (std::size_t i = 0; i < x.size(); ++i) {
@@ -249,7 +182,12 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
                 if (lambda[i]) rows.add(i,lambda[i],prior[i],prior[i]);
             }
         }
-        if (r.pairs) restrict_pairs(rows,r,box,field,fixed,x.size());
+        if (pairs || archive.size()) {
+            disk::Crop crop(r.shape,box.lo,box.hi,files.solved/"field.npy",fixed ? &fixed->reader : nullptr);
+            if (fixed) crop.fixed_origin = fixed->origin;
+            rows.pairs(crop,r.pairs.path,pairs,count,r.pair_weight,x.size());
+            archive.restrict_to(crop,rows);
+        }
         max_nodes = std::max(max_nodes,x.size());
         wf_field_input_v1 input{};
         for (std::size_t d = 0; d < 3; ++d) {
@@ -263,9 +201,9 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         input.initial = x.data();
         input.device = -1;
         input.rtol = r.solver.rtol;
-        rows.bind(input,rows.current);
+        rows.bind(input,false);
         auto rhs = input;
-        rows.bind(rhs,rows.reference);
+        rows.bind(rhs,true);
         wf_global_norm_v1 region{};
         char error[256]{};
         require(!wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error),error);

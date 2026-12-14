@@ -51,7 +51,8 @@ int wf_checkpoint_gather_v1(const wf_checkpoint_chunk_v1* chunk, const int64_t* 
 // The writer holds an exclusive POSIX lease. If resume is 1, read the
 // manifest before publication. Publication checks the recorded generation.
 // Supply a single component for each member name. Finish all reads and
-// publication before closing the handle.
+// publication before closing the handle. Only the process that opened the
+// writer can use it. A child process must open its own writer after fork().
 int wf_checkpoint_open_v1(const char* root, int resume, wf_checkpoint_writer_v1** writer,
                           char error[256]);
 void wf_checkpoint_close_v1(wf_checkpoint_writer_v1* writer);

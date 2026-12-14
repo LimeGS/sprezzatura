@@ -163,7 +163,8 @@ Review changes before merge. Run local checks on an isolated development machine
 The persistent runner must never execute untrusted pull request code.
 Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
 
-The Linux workflows share one queue. The single service runs one job at a time.
+The automatic Linux workflows share one queue. Manual GPU jobs have a separate
+queue. The single service runs one job at a time across both queues.
 Builds use up to four workers. CPU jobs hide CUDA devices.
 The [manual GPU procedure](gpu-runner.md) selects idle GPU 0 by default.
 Reserve a maintenance window before requesting both GPUs. The CI checks do not stop RAG.
@@ -190,7 +191,9 @@ reviewed commit. Each precision uses two independent 32 × 24 × 16 blocks.
 The test checks the six faces, a fresh residual, the analytic field and CPU
 agreement. It compares three repeats byte for byte. With two cards it
 also compares device hashes and solves the blocks concurrently.
-The receipts include warm timings, hardware samples at 100 ms intervals
+The same job runs three Schwarz sweeps, checks CPU agreement and reopens
+the checkpoint. With two GPUs it compares the parallel result to the
+single-card result. The receipts include warm timings, hardware samples at 100 ms intervals
 and field hashes. Samples can miss short memory peaks. Compare timings
 only for these blocks. Use the default **science** profile for the installed
 campaign. A native pass cannot qualify Triton, cuDSS or a full scroll.

@@ -487,7 +487,63 @@ std::map<std::string, Member> directory(const File& file) {
     return entries;
 }
 
+// Read stored and raw DEFLATE members with the same bounded decoder.
+template<class Sink>
+void read_member(const File& file, const Member& member, Sink&& sink) {
+    constexpr std::size_t block = 65536;
+    Bytes buffer(member.method ? block : 0);
+    std::size_t consumed = 0, written = 0;
+    uLong checksum = 0;
+    const auto append = [&](const Bytef* data, std::size_t count) {
+        require(count <= member.size - written, "oversized NPZ member");
+        sink(data, count);
+        checksum = crc32(checksum, data, static_cast<uInt>(count));
+        written += count;
+    };
+    z_stream stream{};
+    if (member.method) require(inflateInit2(&stream, -MAX_WBITS) == Z_OK, "cannot initialize inflater");
+    struct End { z_stream* stream; ~End() { if (stream) inflateEnd(stream); } } end{
+        member.method ? &stream : nullptr};
+    while (consumed < member.compressed) {
+        auto data = file.read(member.start + consumed, std::min(block, member.compressed - consumed));
+        consumed += data.size();
+        if (!member.method) {
+            append(data.data(), data.size());
+            continue;
+        }
+        stream.next_in = data.data();
+        stream.avail_in = static_cast<uInt>(data.size());
+        for (;;) {
+            stream.next_out = buffer.data();
+            stream.avail_out = static_cast<uInt>(block);
+            const auto rc = inflate(&stream, Z_NO_FLUSH);
+            append(buffer.data(), block - stream.avail_out);
+            if (rc == Z_STREAM_END) {
+                require(!stream.avail_in && consumed == member.compressed, "trailing NPZ data");
+                break;
+            }
+            require(rc == Z_OK, "invalid compressed NPZ member");
+            if (!stream.avail_in && consumed < member.compressed) break;
+        }
+    }
+    require(written == member.size && checksum == member.checksum, "NPZ checksum or size mismatch");
+}
+
 } // namespace
+
+void unpack_npz(const Path& path, const Path& root, std::initializer_list<std::string> names) {
+    const File file(path);
+    const auto entries = directory(file);
+    require(entries.size() == names.size(), "unexpected NPZ members");
+    for (const auto& name : names) {
+        const auto it = entries.find(name);
+        require(it != entries.end(), "missing NPZ key: " + name);
+        const auto dest = root / (name + ".npy");
+        Output output(dest);
+        read_member(file, it->second, [&](const Bytef* data, std::size_t size) { output.append(data, size); });
+        output.publish(dest);
+    }
+}
 } // namespace wf::flow::arrays
 
 namespace wf::flow {
@@ -512,23 +568,29 @@ Array load_array(const Path& path) {
     return load_crop(path, arrays::Span{}, arrays::Span{});
 }
 
-static arrays::Bytes npz_data(const Path& path, const std::string& key) {
+static arrays::Bytes npz_data(const Path& path, const std::string& key,
+                              std::size_t limit = arrays::max_payload) {
     using namespace arrays;
     const File file(path);
     const auto entries = directory(file);
     const auto it = entries.find(key);
     require(it != entries.end(), "missing NPZ key: " + key);
     const Member& member = it->second;
-    auto data = file.read(member.start, member.compressed);
-    if (member.method == 8) data = inflate_exact(data, member.size, -MAX_WBITS);
-    require(crc32(0, data.data(), static_cast<uInt>(data.size())) == member.checksum,
-            "NPZ checksum mismatch");
+    require(member.size <= limit, "NPZ member too large: " + key);
+    Bytes data;
+    data.reserve(member.size);
+    read_member(file, member, [&](const Bytef* bytes, std::size_t n) {
+        data.insert(data.end(), bytes, bytes + n);
+    });
     return data;
 }
 
 Array load_npz(const Path& path, const std::string& key) {
-    using namespace arrays;
-    auto data = npz_data(path,key);
+    return arrays::bounded_npz(path, key, arrays::max_payload);
+}
+
+Array arrays::bounded_npz(const Path& path, const std::string& key, std::size_t limit) {
+    auto data = npz_data(path,key,limit);
     return decode_npy(npy(data, data.size()), {}, {},
         [&](std::size_t start, std::size_t count) { return View(data).subspan(start, count); });
 }

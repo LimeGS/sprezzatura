@@ -88,6 +88,40 @@ void summaries() {
     reject([&]{summarize_mesh(mesh);});
 }
 
+void splines() {
+    const Vec lo{},hi{4,2,2};
+    const std::vector<Vec> points{{-2,1,1},{1,1,1},{1,1,1},{5,1,1},{6,1,1},{3,1,1}};
+    const auto arc=curve_arclength(points,.5);
+    check(arc==std::vector<double>{0,1.5,1.5,3.5,4,5.5},"scaled arclength");
+    check(curve_arclength({})==std::vector<double>{0},"empty arclength");
+    auto segments=spline_samples(points,lo,hi,1,5);
+    check(segments.size()==3 && segments[1].size()==4 && segments[2].front()==Vec{4,1,1},
+          "clipped segment boundaries");
+    auto pairs=spline_pairs(points,lo,hi,1,5);
+    check(pairs.size()==5 && pairs.front()[0]==Vec{0,1,1} && pairs.back()[1]==Vec{3,1,1},
+          "ordered spline endpoints");
+    // On the reference CPU a scalar dot product rounds the length to one.
+    // The vectorized arclength reduction gives the next larger number.
+    const Vec unit{0x1.6988267f70463p-3,0x1.bff48e53bd09bp-1,0x1.cdc88bab1674bp-2};
+    const Vec sensitive[]{lo,unit};
+    check(spline_pairs(sensitive,lo,hi,1,1).size()==1,"scalar norm at pitch");
+    check(curve_arclength(sensitive).back()==std::nextafter(1.,2.),"axis reduction at pitch");
+    check(spline_pairs({},lo,hi,1,0).empty(),"empty spline");
+    reject([&]{ spline_pairs(points,lo,hi,1,4); });
+    reject([&]{ spline_samples(points,lo,hi,0); });
+    reject([&]{ spline_pairs(points,hi,lo,1); });
+    reject([&]{ curve_arclength(points,INFINITY); });
+    reject([&]{ spline_samples(std::array{lo,Vec{NAN,0,0}},lo,hi,1); });
+    std::array<bool,45> mask;
+    mask.fill(true);
+    mask[22]=false;
+    const Vec p[]={{0,1,1},{1,1,1},{3,1,1},{4,1,1}};
+    check(supported_pieces(p,{3,3,5},mask)==std::vector<wf::NodePair>{{0,2},{2,4}},"support gap");
+    check(supported_pieces(p,{3,3,5},mask,19).size()==2,"exact probe budget");
+    reject([&]{ supported_pieces(p,{3,3,5},mask,18); });
+    reject([&]{ supported_pieces(p,{3,3,4},mask); });
+}
+
 void catalog(const Path& root) {
     const std::vector<Vec> chain{{0,0,0},{2,0,0},{2,2,0}};
     auto p=chain_pairs(chain,2);
@@ -171,6 +205,7 @@ int main() {
         geometry();
         levels();
         summaries();
+        splines();
         catalog(dir.root);
         traces(dir.root);
     } catch (const std::exception& e) {

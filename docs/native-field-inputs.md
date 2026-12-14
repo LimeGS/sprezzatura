@@ -26,6 +26,51 @@ directory. They never overwrite a previous result.
   Pass an array of ones for uniform weights. Use consistent physical
   units for source and destination grids.
 
+## Direct fibre observations
+
+Use physical XYZ points and the same [grid](grid-operators.md) as the
+field solver. Supply at least two nodes per axis. An optional flat ZYX mask
+requires support at each corner with a positive interpolation weight.
+
+| C++ call | Owned output |
+| --- | --- |
+| `sample_matrix` | A sparse trilinear sample matrix with unit row weights and zero targets. |
+| `pair_stencils` | Sixteen slots per row for the difference between two supplied endpoints. |
+| `consensus_stencils` | Eight slots per observation. Each row weight equals its length times its multiplier. |
+| `canonical_rows` | The original slot layout with repeated coefficients folded into the first occupied slot of each node. |
+| `concat_stencil_constraints` | Original slots padded with zeros to the widest input. Each block has separate group labels. |
+| `quadratic_rows` | Sorted compressed sparse row (CSR) arrays with zero entries removed. Labels are compacted in ascending order. |
+| `combine_constraints` | Stacked CSR blocks with independent group namespaces. An empty block list returns no value. |
+| `with_targets` | A CSR block with one broadcast target or a finite target for each row. |
+
+Use one weight and target per row, or pass one value for all rows.
+An empty weight span selects one. For pair construction, an empty
+target span selects zero. Supply each group label explicitly for
+consensus. Use −1 for an absolute observation. Other labels range
+from zero to 2⁵³. Lengths can be a single value or one per row. Each
+length and multiplier must be nonnegative, even when their product
+is positive.
+
+Use `check_pair_resolution(a, b, empty)` to check a supplied mask of
+empty difference rows. Supply one boolean per pair of finite endpoints.
+Use `StencilBlock{shape, &rows}` to concatenate fixed-width inputs
+on the same grid. A null pointer skips that block. If every block is
+absent, the result is empty. A single block keeps its original numbers.
+For multiple blocks, each block's nonnegative labels are compacted
+in ascending order before assigning numbers to the next block.
+
+Inputs stay with the caller except when explicitly moved. Pass
+`std::move(block)` to `with_targets` to transfer CSR storage. Passing
+an lvalue copies the structure. Core shares read-only arrays instead.
+
+Use round-to-nearest arithmetic with gradual underflow. Distinct
+endpoints that quantize to the same weights fail. Identical endpoints
+retain an empty difference row.
+Folding rejects sums that lose bits in binary64. Preserve the original
+stencils for archive identity and crop membership. Pass the CSR result's
+`rows` member to the resident field solver. The native limits below
+apply to intermediate arrays as well as outputs.
+
 ## Constraint archives
 
 Use `declared_float64` on each scalar before conversion to double.
@@ -61,3 +106,27 @@ of any parent metadata files. The function rejects incompatible parents.
 Missing evidence does not authorize evaluation on held-out fibres.
 
 See the [field input tests](../tests/native/field_inputs.cpp).
+
+
+## Compare against installed Core
+
+Run the [fibre comparison](../tests/native_fibres.py) in the isolated
+scientific environment with the matching Core and CLI wheels. Use the
+workflow build directory for the native test binary.
+
+```sh
+cmake --build build --target workflow_field_inputs_test wf_solver
+WF_SOLVER_LIBRARY="$PWD/build/libwf_solver.so" "$SCIENCE_PYTHON" -I tests/native_fibres.py
+```
+
+Use `libwf_solver.dylib` on macOS. The comparison reads and writes both
+archive formats, checks the original and folded slots, and compares the
+stacked CSR digest. It compares padded original slots and replacement
+targets before the solve. It uses a translated anisotropic grid, an AFV chain
+across two blocks, two lags, two independently numbered consensus blocks
+and two fixed field values. It checks residuals exactly at the same field.
+It uses the [CPU comparison](../tests/native_field.py) tolerances of
+1e−10 absolute and relative for the solved field at 1e−12 relative residual.
+This fixture covers supported synthetic chains. It does not assess
+historical database clipping, unrestricted archive sizes or physical
+layer separation.

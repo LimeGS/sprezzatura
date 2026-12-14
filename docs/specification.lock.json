@@ -81,7 +81,8 @@
     "C-VOL-013": "3e218220988981f130cb56b54435ae0cf111ac789e706d3dcb02c9aec696d901",
     "C-VOL-014": "a43def5a5050d6d6dcb29aa2d929983868b76029fe70ee7ff7690c8e110b2d7e",
     "C-VOL-015": "fa1c18bb22cdfb46031af88598250097d4d87456134569a5390a4bbecbaacac6",
-    "C-VOL-016": "9ffdb7722a5a6691875fe960aca4705b7405b67bbee99582b8b29f6911cd9098"
+    "C-VOL-016": "9ffdb7722a5a6691875fe960aca4705b7405b67bbee99582b8b29f6911cd9098",
+    "C-VOL-017": "5afd0b49ba7c92b7834512d99ee1380971195feb15f04a71be508d18874d8d0d"
   },
   "requirements": {
     "CLI-001": [
@@ -1515,6 +1516,22 @@
     "VOL-062": [
       "MUST",
       "f34fff6c612259e1dd356b040fc019dea84d8ac3a708b07c1aa3d7b51921f715"
+    ],
+    "VOL-063": [
+      "MUST",
+      "c958ce563b3b21e3e73a40ea485060cacf0708b30095cc5de3df13c880c1bba3"
+    ],
+    "VOL-064": [
+      "MUST",
+      "72ea498f0875d3267f9e33b070b957640c9b13b78e1ae73176d335defc6f64c2"
+    ],
+    "VOL-065": [
+      "MUST",
+      "a8c8c05eee97b7aee2eddc4bcb84a9cc611b9cf1ef15fd4c73cdebb9143d049d"
+    ],
+    "VOL-066": [
+      "MUST",
+      "3b9648ab14db6fbc39adec78e3448900d55dbf4a5c56a57c824a64efb61103c9"
     ]
   },
   "schema": "sprezzatura-spec-1"

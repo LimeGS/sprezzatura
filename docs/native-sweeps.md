@@ -93,8 +93,15 @@ target has shape ZYX × 3 and XYZ components in physical units. The target
 already includes the sheet calibration. Weights are finite, strictly positive and have shape ZYX.
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
-This profile accepts CPU FP64 Jacobi and a one-node halo. It supports
-the following optional top-level entries alongside `observations`.
+The solver uses FP64 and a one-node halo. The default local
+`solver.preconditioner` is `jacobi`. CPU windows also accept `amg`
+and `spectral` with the [field preconditioner limits](field-preconditioners.md).
+Each spectral window needs one fixed node, exactly six fixed faces or
+all nodes fixed. Interior and boundary windows can have different masks.
+An unsupported mask stops that sweep and leaves the last checkpoint intact.
+CUDA requires Jacobi. The receipt names a nondefault preconditioner.
+
+The recipe supports the following optional entries alongside `observations`.
 
 | Entry | Contract |
 | --- | --- |
@@ -210,19 +217,41 @@ substantial RAM. Keep the [NPZ limits](native-arrays.md) in mind.
 The solver removes its temporary directory on normal exit or errors.
 An interrupted process can leave a private `.constraints-*` directory.
 
-For a dense CPU window, set `"spill_rows": true` in `solver` for
-`scroll solve`. This experimental option works with independent rows.
-It accepts priors, pairs, Qual, AFV and NPZ stencils with group −1.
-It rejects CUDA and consensus groups. The default is false.
+### Page the local rows
+
+For dense windows set `"spill_rows": true` in `solver` before the first
+run. The default is false. This experimental option accepts priors, pairs,
+Qual, AFV and independent or grouped NPZ stencils. It applies to local PCG
+and the global residual. A restart regenerates these pages from the
+verified inputs and the last committed field.
 
 Each window writes its local rows and both target vectors to a private
-file beside the workspace. On a 64-bit system, allow 32 bytes per row,
+file beside the workspace. On a 64-bit system, allow 40 bytes per row,
 16 bytes per term and 24 bytes per page. The solver ends a page after
 4,096 rows or when its term count reaches 65,536. A row stays intact.
-The PCG operator and global check read back the pages in source order.
-The sums continue across page boundaries. Allow RAM for the largest
-page and the crop vectors. Each matrix product reads the rows again.
-The receipt records `spill_rows` when active.
+Each matrix product reads the rows in source order. For consensus rows,
+a first pass calculates weighted means. A second pass accumulates the
+centered product. Both passes include exterior-only group members.
+The diagonal correction processes consecutive groups in batches of at
+most 4,096 labels and at most the larger of 65,536 or the crop node count
+in distinct group-column entries.
+
+Allow RAM for the largest page, the page index, crop vectors and metadata
+proportional to the number of touching groups. This includes the label map,
+group masses, means and local gauge bounds. AMG streams the local rows
+during setup but retains the sparse matrix, group projections and hierarchy
+in RAM. Fill and group count can still dominate memory. The option gives
+no fixed process memory limit.
+
+A CUDA request with `spill_rows` selects the hybrid
+[CUDA replay entry point](field-cuda.md#paged-schwarz-rows).
+The GPU runs the grid product, PCG updates and reductions. The host
+streams the sparse rows and transfers one input and one output crop per
+product. The receipt records `spill_rows` and, for CUDA,
+`"row_operator":"host-paged-fp64"`. A missing plugin entry point fails
+before checkpoint creation.
+
+### Reserve storage
 
 Each target window can contain at most 67,108,864 scalar values.
 The largest crop on each axis is at most the
@@ -271,7 +300,8 @@ or physical accuracy.
 On Linux run `bash tests/native-capacity.sh build` from the source root
 with a Release build and at least 520 MiB of free temporary space.
 The script first solves one dense window with 524,288 pair rows under a
-128 MiB virtual memory limit. The CLI probes use the same limit. The
+128 MiB virtual memory limit. It then checks a 524,288-row consensus
+group with half its rows outside the crop. The CLI probes use the same limit. The
 192³ FP64 target alone is 162 MiB. The compressed constraint archive
 adds 524,288 rows of 16 slots each. The two decoded slot tables alone
 would occupy 128 MiB. Each row links two neighbors of equal value.

@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 from base64 import b64encode
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -249,7 +249,7 @@ def browser_check(root, pem, pin, origin, session):
         raise RuntimeError("Both desktop and mobile sessions are required")
 
 
-def run(root, contract, cli):
+def run(root, contract, cli, postgres=None, worker_image=None):
     os.umask(0o077)
     os.chdir(root)
     for var in list(os.environ):
@@ -264,7 +264,7 @@ def run(root, contract, cli):
         snapshot = root / "contract.json"
     expected = json.loads(snapshot.read_bytes())
     pem, private, pin = certificate(root)
-    with socket.socket() as listener, issuer() as bearer:
+    with socket.socket() as listener, issuer() as bearer, ExitStack() as stack:
         listener.bind((HOST, 0))
         origin = f"https://{HOST}:{listener.getsockname()[1]}"
         os.environ.update(
@@ -285,6 +285,10 @@ def run(root, contract, cli):
             no_proxy=HOST,
             NO_PROXY=HOST,
         )
+        if postgres:
+            from tools.studio_postgres import check_demo, services
+
+            stack.enter_context(services(root, cli, postgres))
         from studio_api.main import app
 
         session = secrets.token_hex(32)
@@ -304,6 +308,8 @@ def run(root, contract, cli):
         with serve(gateway, listener, pem, private):
             worker_check(origin, pem, bearer, expected)
             browser_check(root, pem, pin, origin, session)
+            if postgres:
+                check_demo(root, origin, pem, bearer, cli, worker_image)
 
 
 if __name__ == "__main__":
@@ -319,10 +325,25 @@ if __name__ == "__main__":
         type=Path,
         help="Candidate snapshot with an adjacent runtime.lock.json",
     )
+    parser.add_argument(
+        "--postgres",
+        choices=["local", "docker"],
+        help="Use disposable PostgreSQL and run the installed CPU demo",
+    )
+    parser.add_argument(
+        "--worker-image",
+        help="Run the actual worker with this local CLI image ID on rootless Docker",
+    )
     args = parser.parse_args()
+    if args.postgres and not args.cli_python:
+        parser.error("--postgres requires --cli-python")
+    if args.worker_image is not None and (not args.worker_image or not args.postgres):
+        parser.error("Supply a nonempty --worker-image with --postgres")
     with tempfile.TemporaryDirectory(prefix="studio-ci-") as scratch:
         run(
             Path(scratch),
             args.contract.resolve(strict=True) if args.contract else None,
             args.cli_python.absolute() if args.cli_python else None,
+            args.postgres,
+            args.worker_image,
         )

@@ -1,6 +1,8 @@
 #include "wf/product_inputs.hpp"
+#include "edge_samples.hpp"
 #include "wf/arrays.hpp"
 #include "wf/pipeline.hpp"
+#include "../solvers/gauge.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -231,18 +233,131 @@ MeshSummary summarize_mesh(const Mesh& mesh) {
     return result;
 }
 
+Vector curve_arclength(std::span<const Vec> points,double scale) {
+    require_constraint_arithmetic();
+    positive(scale);
+    for (const auto& p:points) for (auto x:p)
+        require(std::isfinite(x),"invalid chain point");
+    Vector s(std::max<Id>(1,points.size()));
+    for (Id i=1;i<points.size();++i) {
+        s[i]=s[i-1]+distance(points[i],points[i-1])*scale;
+        require(std::isfinite(s[i]),"chain length overflow");
+    }
+    return s;
+}
+
+namespace {
+// Preserve the CLI's closed-box clipping order, including evaluation of
+// a + 1 * delta at an uncut endpoint. Adjacent input edges stay separate.
+template<class Emit>
+void sample_edges(std::span<const Vec> points,Vec low,Vec high,double pitch,Id budget,Emit emit) {
+    require_constraint_arithmetic();
+    positive(pitch);
+    require(budget<=(Id{1}<<53) && budget<=std::numeric_limits<std::ptrdiff_t>::max()/sizeof(EndpointPair),
+            "invalid pair budget");
+    for (Id k=0;k<3;++k)
+        require(std::isfinite(low[k]) && std::isfinite(high[k]) && low[k]<=high[k],"invalid spline bounds");
+    for (const auto& p:points) for (auto x:p)
+        require(std::isfinite(x),"invalid spline point");
+    for (Id i=1;i<points.size();++i) {
+        const auto start=points[i-1];
+        Vec delta;
+        double enter=0,leave=1;
+        for (Id k=0;k<3;++k) {
+            delta[k]=points[i][k]-start[k];
+            require(std::isfinite(delta[k]),"spline displacement overflow");
+            if (!delta[k]) {
+                if (start[k]<low[k] || start[k]>high[k]) leave=0;
+            } else {
+                const auto a=(low[k]-start[k])/delta[k],b=(high[k]-start[k])/delta[k];
+                enter=std::max(enter,std::min(a,b));
+                leave=std::min(leave,std::max(a,b));
+            }
+        }
+        if (leave<=enter) continue;
+        Vec a,b;
+        for (Id k=0;k<3;++k) {
+            a[k]=std::clamp(start[k]+enter*delta[k],low[k],high[k]);
+            b[k]=std::clamp(start[k]+leave*delta[k],low[k],high[k]);
+        }
+        const auto length=std::sqrt(spline_detail::squared_norm(a,b));
+        if (!length) continue;
+        const auto n=std::max(1.,std::ceil(length/pitch));
+        require(n<=double(budget),"spline pair budget exceeded");
+        budget-=Id(n);
+        const spline_detail::EdgeSamples samples(a,b,Id(n));
+        auto previous=a;
+        for (Id j=1;j<=Id(n);++j) {
+            const auto next=samples(j);
+            emit(previous,next,j==1);
+            previous=next;
+        }
+    }
+}
+} // namespace
+
+std::vector<std::vector<Vec>> spline_samples(std::span<const Vec> points,Vec low,Vec high,
+                                             double pitch,Id max_pairs) {
+    std::vector<std::vector<Vec>> result;
+    sample_edges(points,low,high,pitch,max_pairs,[&](Vec a,Vec b,bool first) {
+        if (first) result.push_back({a});
+        result.back().push_back(b);
+    });
+    return result;
+}
+
+std::vector<EndpointPair> spline_pairs(std::span<const Vec> points,Vec low,Vec high,
+                                       double pitch,Id max_pairs) {
+    std::vector<EndpointPair> result;
+    sample_edges(points,low,high,pitch,max_pairs,[&](Vec a,Vec b,bool) { result.push_back({a,b}); });
+    return result;
+}
+
+std::vector<NodePair> supported_pieces(std::span<const Vec> points,Shape shape,
+                                       std::span<const bool> support,Id max_probes) {
+    require_constraint_arithmetic();
+    require(count(shape)==support.size(),"invalid spline support grid");
+    require(max_probes<0x1p53,"invalid support probe budget");
+    for (const auto& p:points) for (auto x:p)
+        require(std::isfinite(x),"invalid spline point");
+    auto supported=[&](Vec p) {
+        Shape lo,hi;
+        for (Id d=0;d<3;++d) {
+            const double q=p[2-d];
+            if (!(q>=0 && q<=shape[d]-1)) return false;
+            lo[d]=Id(q);
+            hi[d]=Id(std::ceil(q));
+        }
+        for (auto z=lo[0];z<=hi[0];++z) for (auto y=lo[1];y<=hi[1];++y)
+            for (auto x=lo[2];x<=hi[2];++x)
+                if (!support[(z*shape[1]+y)*shape[2]+x]) return false;
+        return true;
+    };
+    std::vector<NodePair> out;
+    for (Id i=1;i<points.size();++i) {
+        const auto a=points[i-1],b=points[i];
+        const auto n=std::max(1.,std::ceil(std::sqrt(spline_detail::squared_norm(a,b))/.25));
+        require(n<max_probes,"spline support probe budget exceeded");
+        max_probes-=Id(n)+1;
+        bool valid=true;
+        for (Id j=0;j<=Id(n);++j) {
+            Vec p;
+            for (Id k=0;k<3;++k) p[k]=a[k]+(j/n)*(b[k]-a[k]);
+            if (!supported(p)) { valid=false; break; }
+        }
+        if (!valid) continue;
+        if (!out.empty() && out.back()[1]==i) out.back()[1]=i+1;
+        else out.push_back({i-1,i+1});
+    }
+    return out;
+}
+
 std::vector<EndpointPair> chain_pairs(std::span<const Vec> p,double lag,double fraction) {
     positive(lag);
     positive(fraction);
     const double step=lag*fraction;
     positive(step);
-    for (const auto& v : p) for (double x : v) require(std::isfinite(x),"invalid chain point");
-    if (p.size()<2) return {};
-    Vector s(p.size());
-    for (Id i=1;i<p.size();++i) {
-        s[i]=s[i-1]+distance(p[i],p[i-1]);
-        require(std::isfinite(s[i]),"chain length overflow");
-    }
+    const auto s=curve_arclength(p);
     if (s.back()<lag) return {};
     const auto last=std::floor((s.back()-lag)/step);
     require(last<(Id{1}<<24),"lag pair sequence exceeds resident limit");

@@ -82,6 +82,34 @@ struct Quadratic {
     std::size_t columns;
     Constraints rows;
 };
+// Direct physical observations without trace resampling. Optional weights
+// and targets accept one value or one per row. Defaults are 1 and 0.
+// Keep original corner slots for archive identity and crop membership.
+Quadratic sample_matrix(const PhysicalGrid& grid,std::span<const Vec> points,
+                        std::span<const bool> support={});
+// Reject empty difference rows for distinct physical endpoints.
+void check_pair_resolution(std::span<const Vec> a,std::span<const Vec> b,std::span<const bool> empty);
+Constraints pair_stencils(const PhysicalGrid& grid,std::span<const Vec> a,std::span<const Vec> b,
+                          std::span<const double> weights={},std::span<const double> targets={},
+                          std::span<const bool> support={});
+Constraints consensus_stencils(const PhysicalGrid& grid,std::span<const Vec> points,
+                               std::span<const std::int64_t> groups,std::span<const double> lengths,
+                               std::span<const double> weights={},std::span<const bool> support={});
+// Fold repeated columns into the first nonzero slot. Keep the source intact.
+Constraints canonical_rows(Shape shape,const Constraints& stencils);
+// Borrow fixed-width inputs for one call. Omit a block with a null pointer.
+struct StencilBlock {
+    Shape shape{};
+    const Constraints* rows=nullptr;
+};
+// Preserve original slots, pad on the right and separate each block's labels.
+std::optional<Constraints> concat_stencil_constraints(std::span<const StencilBlock> blocks);
+// Convert fixed slots to canonical CSR. Compact group labels in ascending
+// order independently per block before stacking. Group -1 is absolute.
+Quadratic quadratic_rows(Shape shape,const Constraints& stencils);
+std::optional<Quadratic> combine_constraints(std::span<const Quadratic> blocks);
+// Pass an rvalue to reuse the existing CSR storage. A single target broadcasts.
+Quadratic with_targets(Quadratic source,std::span<const double> targets);
 std::string quadratic_digest(const Quadratic& data);
 void save_quadratic(const Path& path,const Quadratic& data);
 Quadratic load_quadratic(const Path& path);

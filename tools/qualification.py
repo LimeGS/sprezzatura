@@ -32,11 +32,13 @@ FIELD_NATIVE = {
     "coarse_test": "field-coarse",
     "energy_test": "field-energy",
     "field_cells_test": "field-cell-rows",
+    "workflow_field_inputs_test": "workflow-field_inputs",
 }
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.
 FIELD_SUITES = {
     "field-reference": "tests/native_field.py",
+    "field-fibres": "tests/native_fibres.py",
     "field-preconditioners": "tests/native_preconditioners.py",
     "field-schwarz": "tests/native_schwarz.py",
     "field-plan": "tests/native_plan.py",

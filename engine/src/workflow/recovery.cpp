@@ -425,15 +425,16 @@ public:
         }
     }
 
-    Json restart(const Path& stage,const Path& output,const std::string& binary) {
+    Json restart(const Path& stage,const Path& output,const std::string& binary,Object solver) {
         check(expected.size()==receipts.object().size(),"incomplete observation receipts");
         check(anchors==(boundary=="caller-fixed"),"historical anchors differ");
         target.finish();
         weights.finish();
+        solver["chunk"]=source.at("execution").at("chunk");
         Object recipe{{"schema",Json(std::string("sprezzatura-native-v1"))},
                       {"frame",source.at("frame")},{"calibration",source.at("calibration")},
                       {"sheet_step",source.at("sheet_step")},{"grid",source.at("grid")},
-                      {"solver",Json(Object{{"chunk",source.at("execution").at("chunk")}})}};
+                      {"solver",Json(solver)}};
         for (auto key:{"fixed","constraints"}) if (paths.contains(key)) {
             const auto& path=paths.at(key);
             recipe[key]=pin(path,source.at(key).at("sha256").str());
@@ -496,7 +497,15 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     check(digest(binary),"missing binary identity");
     const auto request_hash=file_hash(config);
     const auto request=read_json(config);
-    keys(request,{"schema","source","checkpoint_sha256","run_sha256","detached_tile","inputs","committed_seed"});
+    keys(request,{"schema","source","checkpoint_sha256","run_sha256","detached_tile","inputs","committed_seed",
+                  "restart_solver"});
+    Object solver;
+    if (request.has("restart_solver")) {
+        check(request.has("inputs"),"restart_solver requires managed inputs");
+        const auto& controls=request.at("restart_solver");
+        keys(controls,{"device","workers","preconditioner","spill_rows"});
+        solver=controls.object();
+    }
     check(request.at("schema").str()=="sprezzatura-recover-field-v1","wrong recovery schema");
     const auto base=fs::canonical(config).parent_path();
     const auto root=local(base,request.at("source"));
@@ -554,7 +563,7 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     });
     field.finish();
     observed.finish();
-    if (inputs) report["restart"]=inputs->restart(work,output,binary);
+    if (inputs) report["restart"]=inputs->restart(work,output,binary,std::move(solver));
     report["field_sha256"]=Json(file_hash(work/"field.npy"));
     report["observed_sha256"]=Json(file_hash(work/"observed.npy"));
     const auto result=Json(report).dump();

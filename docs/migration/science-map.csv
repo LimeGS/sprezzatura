@@ -103,8 +103,8 @@ cli.field_orientation,oriented,candidate,observations.hpp,orient_maps,native/obs
 cli.field_orientation,sheet_inconsistent,candidate,traces.hpp,sheet_inconsistent,native/traces.cpp,Compare the rounded tangent probes and the strict disagreement threshold.
 cli.field_pairs,global_pair_constraints,alternative,afv.hpp,afv_pages,native/afv.cpp,Native pages use AFV blocks in place of the historical curves database.
 cli.field_pairs,pair_index_bytes,control,,,,Budget memory for an optional spatial index.
-cli.field_pairs,spline_pairs,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sample spacing and pair weights.
-cli.field_pairs,spline_samples,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sampling in physical units.
+cli.field_pairs,spline_pairs,candidate,product_inputs.hpp,spline_pairs,native_fibres.py,Compare ordered short edges and closed-box clipping at three pitches.
+cli.field_pairs,spline_samples,candidate,product_inputs.hpp,spline_samples,native_fibres.py,Compare each sampled edge and its endpoint offsets after clipping.
 cli.field_plan,*,control,,,,Historical memory and block options.
 cli.field_prior,FieldPrior.anchor,candidate,traces.hpp,prepare_prior,native/traces.cpp,Check the first supported node in owned chunk order.
 cli.field_prior,FieldPrior.close,control,,,,Close prior field readers.
@@ -259,9 +259,9 @@ cli.lasagna_worker,bounded_main,ai,,,,Execute the optional Lasagna model through
 cli.lasagna_worker,output_size,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Check odd-size output dimensions for power-of-two scales. Native sampling validates the supplied pyramid.
 cli.lasagna_worker,run_tile_inference,ai,,,,Optional model execution.
 cli.long_pairs,LongPairs.candidates LongPairs.read,candidate,product_inputs.hpp,candidates,native/product_inputs.cpp,Compare sorted candidate IDs and endpoint reads from a pinned historical pair catalog.
-cli.long_pairs,arclength,alternative,product_inputs.hpp,chain_pairs,native/product_inputs.cpp,Compute cumulative arclength internally when placing lagged endpoints.
+cli.long_pairs,arclength,candidate,product_inputs.hpp,curve_arclength,native_fibres.py,Compare cumulative physical distances including a duplicate point.
 cli.long_pairs,build,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare arclength sampling on AFV v1. Historical SQLite curves and PAIRS.json are separate formats.
-cli.long_pairs,chain_pairs,candidate,product_inputs.hpp,chain_pairs,native/product_inputs.cpp,Compare lagged endpoints before filtering.
+cli.long_pairs,chain_pairs,candidate,product_inputs.hpp,chain_pairs,native_fibres.py,Compare lagged endpoints before the minimum chord filter on a curve spanning two blocks.
 cli.long_pairs,chains,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Read native AFV chains. Compare duplicate removal and units against fitted SQLite curves.
 cli.long_pairs,field_identity LongPairs.summary,control,,,,Describe the long-pair catalog and report counts.
 cli.mesh_chain,flatten_command check_chain chain_flatten,control,,,,Validate paths and launch a second CLI command after mesh publication.
@@ -359,10 +359,10 @@ cli.spiral_patches,load_patches patches_identity,alternative,correction.hpp,corr
 cli.spiral_patches,patch_samples_for_correction,candidate,correction.hpp,correct_field,native/correction.cpp,Check support and holonomy exclusions on correction samples from verified patches.
 cli.spiral_patches,splice_turns,candidate,splice.hpp,splice_turns,native/splice.cpp,Check fitted patch support and handoff.
 cli.spiral_quality,turn_qc,candidate,spiral_quality.hpp,spiral_quality,native/spiral_quality.cpp,Compare turn continuity and crossing diagnostics.
-cli.spiral_raster,rasterise,alternative,mesh.hpp,rasterize,native/mesh.cpp,Check raster gaps and overlap.
+cli.spiral_raster,rasterise,alternative,spiral.hpp,spiral_grid,native/spiral.cpp,Compare folded radial hits and padded rows against the spiral raster.
 cli.spiral_recipe,spiral_recipe,alternative,pipeline.hpp,read_recipe,native/workflow.cpp,Compare native turn and spiral settings against the normalized historical request.
 cli.spiral_sheets,fill_small_holes fill_tifxyz_holes,alternative,splice.hpp,splice_turns,native/splice.cpp,Compare bounded hole repair on spliced turn grids.
-cli.spiral_sheets,grid_mesh,alternative,spiral.hpp,spiral_grid,native/spiral.cpp,Compare meshed open projections.
+cli.spiral_sheets,grid_mesh,alternative,splice.hpp,splice_turns,native/splice.cpp,Compare open projections meshed from adjacent spiral grid nodes.
 cli.spiral_sheets,pitch_um,alternative,pipeline.hpp,run,native/workflow.cpp,The native default uses CT spacing. Compare with historical pitch based on field spacing.
 cli.spiral_sheets,prepare_spiral_piece publish_spiral_pieces,alternative,sheets.hpp,run_sheets,native-sheets.sh,Compare per-level publication and restart. Historical piece receipts use a different schema.
 cli.spiral_sheets,read_turn,alternative,render.hpp,read_tifxyz,native/render.cpp,Read physical coordinates from a verified native product. Legacy turn directories use a different layout.
@@ -383,7 +383,7 @@ cli.splines,bind,control,,,,Compare stored identity before reuse of historical s
 cli.splines,import_curves,alternative,afv.hpp,afv_constraints,native/afv.cpp,Generate supported AFV constraints directly. The historical importer persists a separate curve database.
 cli.splines,materialize_predictions,alternative,orientation.hpp,materialize_predictions,native/orientation.cpp,Compare masked float32 channels in V/H order. Native tiles publish atomically without per-tile resume.
 cli.splines,run_child upstream_hashes,control,,,,Supervise the spline child process and record the upstream implementation hashes.
-cli.splines,supported_pieces,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare unsupported curve breaks before generating constraints. Verify the historical quarter-voxel sampling rule separately.
+cli.splines,supported_pieces,candidate,product_inputs.hpp,supported_pieces,native_fibres.py,Check quarter-voxel support probes and original point ranges across a mask hole.
 cli.splines,trace_qual,candidate,qual.hpp,qual_constraints,native/qual.cpp,Verify the validated trace family and resulting stencils.
 cli.stream_policy,*,control,,,,Network and chunk validation.
 cli.surface_atlas,build_atlas,alternative,surface_charts.hpp,split_charts,native/surface_charts.cpp,Compare face conservation and partitioning before native atlas layout.
@@ -507,16 +507,18 @@ core.coherence_pipeline,match_trace,candidate,coherence.hpp,match_trace,native/c
 core.coherence_pipeline,nodal_pair_constraints,candidate,coherence.hpp,nodal_pair_constraints,native/coherence.cpp,Compare relation construction and trace normalization on a masked grid.
 core.coherence_pipeline,observed_edges,candidate,coherence.hpp,observed_edges,native/coherence.cpp,Check support boundaries and deterministic sample IDs.
 core.coherence_pipeline,observed_points,candidate,coherence.hpp,observed_points,native/coherence.cpp,Check support boundaries and deterministic sample IDs.
-core.common,arclength load_fibers,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Check fibre coordinate convention and chain lengths.
+core.common,arclength,candidate,product_inputs.hpp,curve_arclength,native_fibres.py,Compare cumulative lengths scaled per segment to millimetres.
+core.common,load_fibers,alternative,afv.hpp,read_fibre_chains,native_fibres.py,Compare full-volume AFV coordinates. Historical voxel crop selection differs.
 core.common,decode_lasagna_normals,candidate,prediction.hpp,decode_lasagna,native/prediction.cpp,Encoded normal reconstruction with valid support.
-core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Verify chain IDs and physical units.
+core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,native_fibres.py,Compare sorted 64-bit IDs and calibrated AFV v1 chains. The native result contains family and physical coordinates only.
 core.common,report,reference,,,,Historical evaluation table of sheet differences by fibre span.
 core.common,trilinear,candidate,grid.hpp,interpolate,native/grid.cpp,Compare physical interpolation boundaries.
 core.constraint_templates,StencilConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Check binary64 anchoring on repeated nodes and consensus groups.
-core.constraint_templates,StencilConstraints.canonical_rows,alternative,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,The restricted CSR view folds repeated columns and does not preserve slot locations.
+core.constraint_templates,StencilConstraints.canonical_rows,candidate,field_inputs.hpp,canonical_rows,native_fibres.py,Compare repeated-node folding at the first nonzero slot and original group IDs.
 core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Compare the canonicalized gauge.
 core.constraint_templates,StencilConstraints.load,alternative,field_inputs.hpp,load_stencils,native/field_inputs.cpp,Read the six numeric row members from an immutable local file. Template caches and binary streams are outside this API.
-core.constraint_templates,StencilConstraints.pairs StencilConstraints.consensus,alternative,coherence.hpp,compile_fibres,native/coherence.cpp,The compiler selects pairs and groups from fibre traces. Compare arbitrary endpoint and group inputs separately.
+core.constraint_templates,StencilConstraints.pairs,candidate,field_inputs.hpp,pair_stencils,native_fibres.py,Compare all sixteen original corner slots and per-row targets on a physical grid.
+core.constraint_templates,StencilConstraints.consensus,candidate,field_inputs.hpp,consensus_stencils,native_fibres.py,Compare eight slots and weighted lengths. Supply nonnegative factors and group IDs representable by the native array format.
 core.constraint_templates,StencilConstraints.prepare,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare source rows and exterior slots in a prepared crop.
 core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare stencil restriction on exterior nodes.
 core.constraint_templates,StencilConstraints.save,alternative,field_inputs.hpp,save_stencils,native/field_inputs.cpp,"Store the six original fixed-width row members. The native API requires explicit per-row weights, targets and groups."
@@ -560,17 +562,17 @@ core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,
 core.field_constraints,QuadraticConstraints.digest,candidate,field_inputs.hpp,quadratic_digest,native/field_inputs.cpp,Compare the historical digest for canonical little-endian CSR arrays and compact groups.
 core.field_constraints,QuadraticConstraints.load,alternative,field_inputs.hpp,load_quadratic,native/field_inputs.cpp,"Read canonical producer archives. Reject duplicates, explicit zeros and unnormalized groups."
 core.field_constraints,QuadraticConstraints.operator,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Construct the CPU operator from CSR terms. Torch layout and device controls do not transfer.
-core.field_constraints,QuadraticConstraints.residual,alternative,consensus.hpp,residual,native_grid.py,Check weighted grouped residuals. The native operator owns its centering weights.
+core.field_constraints,QuadraticConstraints.residual,candidate,consensus.hpp,residual,native_fibres.py,Compare default and explicit center weights including zero group mass on CPU.
 core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare restricted row membership and terms.
 core.field_constraints,QuadraticConstraints.robust_weights,candidate,relations.h,wf_robust_weights_v1,native/robust_weights.cpp,Check profiled centers and explicit centering weights separately.
 core.field_constraints,QuadraticConstraints.save,alternative,field_inputs.hpp,save_quadratic,native/field_inputs.cpp,Emit a new compressed CSR archive. Require sorted unique terms and a compact group namespace.
 core.field_constraints,QuadraticConstraints.trace,candidate,coherence.hpp,trace,native/coherence.cpp,Compare sums of the reduced constraint diagonal including grouped rows.
-core.field_constraints,QuadraticConstraints.with_targets,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Construct an independent operator with new targets. Static CSR storage is copied.
+core.field_constraints,QuadraticConstraints.with_targets,candidate,field_inputs.hpp,with_targets,native_fibres.py,Compare CSR identity after scalar and per-row target changes. Native storage is copied or moved.
 core.field_constraints,checked_integers,alternative,pipeline.hpp,constraints_for,native_field_pipeline.py,Check integer source dtypes for recipe constraint archives. Arbitrary Python integer sequences are outside this path.
-core.field_constraints,combine_constraints,alternative,restrict.h,wf_stencil_stack_v1,native_restrict.py,Compare stacked row identities.
-core.field_constraints,consensus_constraints,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Compare the grouped objective with identical samples.
-core.field_constraints,pair_constraints,alternative,coherence.hpp,compile_fibres,native/coherence.cpp,Generate trilinear pair rows from sampled traces. Compare explicit pair choices and weighting separately.
-core.field_constraints,sample_matrix,alternative,grid.h,wf_grid_stencil_v1,native_grid.py,Native stencils use local terms.
+core.field_constraints,combine_constraints,candidate,field_inputs.hpp,combine_constraints,native_fibres.py,Stack canonical CSR blocks with disjoint group IDs. Omit absent blocks.
+core.field_constraints,consensus_constraints,candidate,field_inputs.hpp,consensus_stencils,native_fibres.py,Pass the fixed slots to quadratic_rows to compare sorted CSR and compact groups.
+core.field_constraints,pair_constraints,candidate,field_inputs.hpp,pair_stencils,native_fibres.py,Pass the selected endpoints to pair_stencils and compare the quadratic_rows digest with Core.
+core.field_constraints,sample_matrix,candidate,field_inputs.hpp,sample_matrix,native_fibres.py,Compare sparse interpolation columns and binary64 values in canonical order.
 core.field_constraints,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,native_relations.py,Verify relation feasibility and residuals.
 core.field_kernels,pcg FusedOperator.apply,alternative,field.h,wf_field_solve_v1,cuda_field.py,CUDA comparison covers native Jacobi separately from Triton.
 core.field_kernels,unavailable_reason,control,,,,Availability diagnostics for the historical fused backend.
@@ -620,7 +622,7 @@ core.paris_data,*,reference,,,,Paris benchmark utilities.
 core.paris_pair_check,*,reference,,,,Historical Paris pair scoring.
 core.paris_solve,*,reference,,,,Historical Paris solver.
 core.patch_check,*,reference,,,,Historical patch evaluation.
-core.physical_grid,check_pair_resolution,alternative,afv.hpp,afv_constraints,native/afv.cpp,Reject indistinguishable interpolation weights in the AFV segment sampler.
+core.physical_grid,check_pair_resolution,candidate,field_inputs.hpp,check_pair_resolution,native_fibres.py,Check supplied empty-row masks on coincident and distinct finite endpoints.
 core.physical_grid,grid_shape,candidate,field_inputs.hpp,grid_shape,native/field_inputs.cpp,Check four-ULP admission for declared and inferred shapes under half-open XYZ bounds.
 core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,native_grid.py,Compare physical coordinates and stencil support.
 core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,native_grid.py,Compare interpolation and boundary admission.
@@ -630,7 +632,7 @@ core.winding_surface_observations,WindingTile.high_xyz,candidate,field_inputs.hp
 core.winding_surface_observations,assemble_winding_observations orient_tile_normals_to_phase,candidate,observations.hpp,winding_tiles,native/observations.cpp,Compare overlap weights and assembled gradients.
 core.winding_surface_observations,compile_winding_model_constraints annotate_fibre_breaks,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check feature-aware AFV clipping and fibre breaks.
 core.winding_surface_observations,compute_overlap_coupling synchronize_tile_signs,candidate,observations.hpp,winding_tiles,native/observations.cpp,Verify sign synchronization and disconnected tiles.
-core.winding_surface_observations,concat_stencil_constraints,alternative,restrict.h,wf_stencil_stack_v1,native_restrict.py,Combine two CSR inventories with separate group namespaces. Check exact original slot preservation separately.
+core.winding_surface_observations,concat_stencil_constraints,candidate,field_inputs.hpp,concat_stencil_constraints,native_fibres.py,Compare the original slot digest after zero padding and independent group remapping.
 core.winding_surface_observations,ensure_grid_shape,candidate,field_inputs.hpp,grid_shape,native/field_inputs.cpp,Use the same checked physical grid shape rule for winding tiles.
 core.winding_surface_observations,load_centerline_points,candidate,field_inputs.hpp,load_centerline_points,native/field_inputs.cpp,Check optional frame-bound centerline JSON points and file digest.
 core.winding_surface_observations,load_synchronized_tiles,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Check tile alignment and source identity.

@@ -43,6 +43,13 @@ define the [quadratic consensus contract](specs/science.md#c-num-002-quadratic-c
 
 The diagonal includes the contribution of shared nodes after grouping.
 
+The C++ overload `residual(x, center_weights)` replaces the weights
+in the mean for one evaluation. Pass one finite nonnegative value
+per row. A zero sum leaves the group residuals uncentered. The call
+leaves the stored weights and subsequent energy evaluations unchanged.
+The [installed fibre comparison](../tests/native_fibres.py) checks both
+residual forms against Core at the same field.
+
 Restriction uses the supplied local node order. Exterior contributions from
 the previous global field shift targets by `−A_exterior x_previous`. An entirely exterior row still
 participates in the mean. This makes a block update depend on all observations

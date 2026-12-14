@@ -58,6 +58,9 @@ The pitch overload samples grid nodes at UV minimum plus column and row
 times physical pitch. Dimensions are the ceiling of each span divided by
 pitch, plus one. The canvas overload uses one pitch to fit both requested
 dimensions. Uncovered pixels remain masked with NaN XYZ and normals.
+The rasterizer accepts barycentric weights down to `-1e-9` at a triangle edge.
+It sets negative weights to zero and renormalizes the interpolation.
+This keeps the point inside the mesh bounds without changing CT admission.
 Barycentric interpolation normalizes area-weighted vertex normals.
 Two triangles sharing a sampled point must agree in XYZ and normal within
 1e-8 per coordinate. Sampling does not fill holes.

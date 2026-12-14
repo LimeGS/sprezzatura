@@ -211,10 +211,12 @@ wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& 
 }
 
 wf_field_report_v1 detail::replay_solve(const wf_field_input_v1& input,double* output,
-                                         const FieldReplay& extra) {
-    require(input.device==-1 && output,"row replay requires CPU");
-    auto system=extra.prepare(input);
-    return iterate(input,system,{},output,std::numeric_limits<double>::infinity(),&extra);
+                                         const FieldReplay& extra, int policy, const ScanRows& rows) {
+    require(input.device == -1 && output && rows, "row replay requires CPU and a row source");
+    auto system = extra.prepare(input);
+    wf_field_preconditioner_v1 metadata{};
+    auto precondition = field_preconditioner(input, system, policy, metadata, rows);
+    return iterate(input, system, precondition, output, std::numeric_limits<double>::infinity(), &extra);
 }
 }  // namespace wf
 

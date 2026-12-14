@@ -111,6 +111,26 @@ Check `info["converged"]` before using the field. A completed iteration
 budget can return an unconverged iterate. Failure to load, select,
 allocate or run on CUDA raises an error. There is no CPU fallback.
 
+## Paged Schwarz rows
+
+For [disk sweeps](native-sweeps.md#page-the-local-rows) with a CUDA
+device and `solver.spill_rows` enabled, use a matching library with
+`wf_field_solve_replay_v1`. This private FP64 entry point accepts a
+synchronous host callback for the row operator. The host computes the
+weighted row means, diagonal, right-hand side and sparse products from
+disk pages. The GPU computes the grid stencil, sums the row contribution,
+applies the fixed mask and updates the Krylov vectors. The grid and
+vectors must fit on the selected device. Each product adds one binary64
+vector on the device and transfers two crop vectors across the host link.
+The sparse matrix stays on disk. Throughput depends on scratch I/O and
+transfer bandwidth. A callback failure aborts the local solve.
+
+Run `workflow_sweeps_test --devices 1` with the selected plugin to compare
+a restarted grouped run with a continuous run, CPU and resident CUDA.
+Use `--devices 2` on two matching devices to check both schedules.
+These checks require actual GPUs. The CPU-only tests exercise the callback
+and its failure propagation.
+
 ## Arithmetic and scope
 
 The common C++ field system validates the inputs, eliminates fixed
@@ -121,7 +141,7 @@ of sparse rows the device subtracts the weighted mean contribution
 before the transpose. Empty rows still affect a group's fitted offset.
 Absolute rows use group `-1`. Dense nodal reference weights are supported.
 
-The device holds the iterative vectors and operator inputs throughout
+For resident rows the device holds the iterative vectors and operator inputs throughout
 PCG. A matrix-free six-neighbor stencil, pair lists and a sparse transpose
 gather contributions in fixed order. A thread processes each group
 in row order. Two-stage reductions use fixed 256-thread trees without

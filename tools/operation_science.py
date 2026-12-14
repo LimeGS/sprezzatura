@@ -1,0 +1,1324 @@
+"""Exercise installed CPU operation entry points on generated scientific inputs.
+
+Use the science Python with -I -B. The checkout supplies fixture generators
+only. No application implementation is imported from the test directory.
+"""
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import traceback
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MATRIX = ROOT / "docs/migration/compatibility.csv"
+CLI = ROOT / "components/cli"
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def write(path, data):
+    path.write_text(json.dumps(data, allow_nan=False))
+    return path
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def directory(path):
+    path.mkdir()
+    return path
+
+
+EXTERNAL = {
+    "models",
+    "constant-sheet flatten",
+    "constant-sheet import-native",
+    "surface-geometry-check",
+}
+
+
+def matrix():
+    with MATRIX.open() as f:
+        rows = list(csv.DictReader(f))
+    routes = {row["host_path"]: row["operation_id"] for row in rows}
+    if (
+        len(routes) != 59
+        or len(rows) != 59
+        or len(set(routes.values())) != 59
+        or not all(routes)
+        or not all(routes.values())
+    ):
+        raise ValueError("Unexpected operation matrix")
+    return routes
+
+
+class Replay:
+    def __init__(self):
+        self.routes = matrix()
+        self.rows = {
+            name: {"operation_id": op, "host_path": name, "status": "NOT_RUN"}
+            for name, op in self.routes.items()
+        }
+        self.errors = []
+        self.identity = {}
+
+    @contextmanager
+    def run(self, name, *args):
+        from winding_field.cli import main
+
+        row = self.rows[name]
+        if row["status"] != "NOT_RUN":
+            raise ValueError("duplicate operation")
+        row.update(status="FAIL", reason="dispatch or product assertion failed")
+        out, err = io.StringIO(), io.StringIO()
+        argv = list(map(str, args))
+        if name in {"surface-probe", "surface-atlas"}:
+            row["backend"] = "C++ SLIM test adapter"
+            row["backend_sha256"] = sha(Path(os.environ["SPREZZATURA_SURFACE_APP"]))
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                if name == "winding_field.tifxyz_build":
+                    from winding_field.tifxyz_build import main as build
+
+                    code = build(argv)
+                elif name in {
+                    "winding_field.flattening.patch_continue",
+                    "tifxyz",
+                    "verify-tifxyz",
+                }:
+                    # TIFXYZ admits memory using the controller's RSS. Give
+                    # each command a fresh controller without loaded models.
+                    entry = (
+                        [name]
+                        if name.startswith("winding_field.")
+                        else ["winding_field", name]
+                    )
+                    p = subprocess.run(
+                        [sys.executable, "-I", "-B", "-m", *entry, *argv],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    out.write(p.stdout)
+                    err.write(p.stderr)
+                    code = p.returncode
+                else:
+                    code = main([*name.split(), *argv])
+        except (SystemExit, Exception) as exc:
+            if isinstance(exc, SystemExit):
+                row["exit_code"] = exc.code if type(exc.code) is int else 1
+            row.update(
+                reason=f"entry point raised {type(exc).__name__}",
+                stderr_sha256=hashlib.sha256(err.getvalue().encode()).hexdigest(),
+            )
+            print(err.getvalue(), file=sys.stderr)
+            raise
+        content = out.getvalue()
+        row.update(
+            exit_code=code, stdout_sha256=hashlib.sha256(content.encode()).hexdigest()
+        )
+        if type(code) is not int or code != 0:
+            row["reason"] = f"entry point returned {code}"
+            row["stderr_sha256"] = hashlib.sha256(err.getvalue().encode()).hexdigest()
+            print(err.getvalue(), content[-500:], file=sys.stderr)
+            raise RuntimeError(f"{name}: {code}")
+        try:
+            result = json.loads(content)
+        except ValueError:
+            result = content.strip()
+        try:
+            yield result
+        except (SystemExit, Exception) as exc:
+            row["reason"] = f"product check raised {type(exc).__name__}"
+            raise
+        if isinstance(result, dict):
+            for key in (
+                "status",
+                "global_converged",
+                "observed_nodes",
+                "relative_residual",
+                "rays",
+                "pieces_with_geometry",
+                "admissible_chunks",
+                "supported_tiles",
+                "DONE",
+                "saved",
+                "calculated",
+                "energy",
+            ):
+                if key in result and isinstance(result[key], (str, int, float)):
+                    row.setdefault("observed", {})[key] = result[key]
+        row.pop("reason")
+        row.update(status="PASS")
+        print("PASS", name, flush=True)
+
+    def exercise(self, group, root):
+        try:
+            group(self.run, directory(root / group.__name__))
+        except (SystemExit, Exception) as exc:  # noqa: BLE001 - record failures and continue independent groups
+            traceback.print_exc()
+            self.errors.append({"group": group.__name__, "error": type(exc).__name__})
+
+    def report(self, profile, blocked):
+        rows = []
+        for name, item in self.rows.items():
+            row = item.copy()
+            if row["status"] == "NOT_RUN":
+                if name in blocked:
+                    row.update(status="BLOCKED", reason=blocked[name])
+                else:
+                    row.update(
+                        reason="No dispatch. Inspect the preceding group or setup failure."
+                    )
+            rows.append(row)
+        counts = {
+            k: sum(r["status"] == k for r in rows)
+            for k in ("PASS", "FAIL", "BLOCKED", "NOT_RUN")
+        }
+        ok = not self.errors and counts["PASS"] == len(rows)
+        if (
+            profile == "cpu"
+            and not self.errors
+            and not counts["FAIL"]
+            and not counts["NOT_RUN"]
+        ):
+            ok = all(
+                row["status"] == "PASS" or row["host_path"] in EXTERNAL for row in rows
+            )
+        return {
+            "schema": "sprezzatura-host-operation-products-1",
+            "qualified": False,
+            "matrix_sha256": sha(MATRIX),
+            "runner_sha256": sha(Path(__file__)),
+            "profile": profile,
+            "profile_checks_passed": ok,
+            "counts": counts,
+            "errors": self.errors,
+            "operations": rows,
+            "identity": self.identity,
+        }
+
+
+def installed():
+    from importlib.metadata import version
+
+    import field_store
+    import winding_field
+
+    if not __debug__ or not sys.flags.isolated:
+        raise RuntimeError("Use -I without disabling assertions")
+    identity = {
+        "python": sys.version.split()[0],
+        "versions": {
+            name: version(name)
+            for name in (
+                "winding-field",
+                "winding-field-cli",
+                "numpy",
+                "scipy",
+                "torch",
+                "matplotlib",
+                "libigl",
+                "Pillow",
+                "tifffile",
+            )
+        },
+    }
+    for name, module, source in (
+        ("cli", winding_field, CLI / "src/winding_field"),
+        ("core", field_store, ROOT / "components/core/src"),
+    ):
+        package = Path(module.__file__).resolve().parent
+        if package.is_relative_to(ROOT):
+            raise RuntimeError("Use installed Core and CLI wheels")
+        hashes = {}
+        for f in sorted(source.rglob("*.py")):
+            key = f.relative_to(source)
+            hashes[str(key)] = sha(f)
+            if hashes[str(key)] != sha(package / key):
+                raise RuntimeError(f"Installed {name} differs at {key}")
+        identity[name + "_python_sha256"] = hashlib.sha256(
+            json.dumps(hashes, sort_keys=True).encode()
+        ).hexdigest()
+    fixture_hashes = {p.name: sha(p) for p in (CLI / "tests").glob("*.py")}
+    identity["fixtures_sha256"] = hashlib.sha256(
+        json.dumps(fixture_hashes, sort_keys=True).encode()
+    ).hexdigest()
+    identity["research_sha256"] = sha(Path(__file__).with_name("operation_research.py"))
+    sys.path.append(str(CLI / "tests"))
+    return identity
+
+
+def diagnostics(run, d):
+    with run("doctor", "--prediction", "classical") as r:
+        assert r["preflight"]["ready"] and r["reader"].startswith("vc_reader-")
+    with run(
+        "run-watch",
+        "--output",
+        d / "watch",
+        "--reserve-gib",
+        0,
+        "--",
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        "winding_field",
+        "doctor",
+        "--prediction",
+        "classical",
+    ) as r:
+        assert (
+            r["state"] == "completed"
+            and read(d / "watch/stdout.log")["preflight"]["ready"]
+        )
+
+
+def workflow(run, d):
+    out = d / "run"
+    ct = d / "demo-ct.zarr"
+    with run("demo", "--output", d / "demo", "--device", "cpu") as r:
+        assert r["status"] == "COMPLETE" and read(d / "demo/FLAT.json")["charts"] > 0
+        assert any((d / "demo/flat").glob("*.png"))
+    with run("inspect", ct) as r:
+        assert r["shape"] == [24, 32, 56] and r["spacing_xyz"] == [4] * 3
+    args = [
+        "--source",
+        ct,
+        "--output",
+        out,
+        "--device",
+        "cpu",
+        "--prediction",
+        "classical",
+        "--threads",
+        1,
+        "--offline",
+        "--cache",
+        d / "cache",
+        "--reserve-gib",
+        0,
+        "--flattening-method",
+        "default",
+        "--chunk",
+        64,
+        "--field-chunk",
+        64,
+        "--sweeps",
+        1,
+        "--seed-stride",
+        4,
+    ]
+    with run("plan", *args) as r:
+        assert (
+            r["estimated_products_bytes"] > 0
+            and r["shape_zyx"] == [24, 32, 56]
+            and not out.exists()
+        )
+    with run("run", *args, "--until", "prepare") as r:
+        assert r["status"] == "PAUSED" and set(r["stages"]) == {"prepare"}
+    # Use a synthetic empty run state for the prepare continuation. The
+    # original run above remains intact and supplies independent resume input.
+    partial = out
+    out = directory(d / "continuation")
+    header = {
+        key: r[key]
+        for key in (
+            "schema",
+            "version",
+            "implementation_sha256",
+            "compat",
+            "source",
+            "created",
+        )
+    }
+    header.update(
+        config=dict(r["config"], output=str(out)),
+        stages={},
+        status="PAUSED",
+        preparation_only=False,
+        physical_acceptance=False,
+    )
+    write(out / "RUN.json", header)
+    for stage in ("prepare", "fibres", "field"):
+        with run(stage, out) as r:
+            receipt = r["stages"][stage]
+            assert (
+                r["status"] == "PAUSED"
+                and sha(out / receipt["receipt"]) == receipt["sha256"]
+            )
+    levels = out / "surfaces"
+    for stage in ("mesh", "flatten", "assemble"):
+        with run(stage, out) as r:
+            native = r["native_result"]
+            assert native["reason"] == "STAGE_LIMIT" and native["until"] == stage
+            folders = list(levels.glob("level-*"))
+            assert folders
+            if stage == "mesh":
+                assert any(
+                    p.stat().st_size for p in levels.glob("level-*/meshes/*.obj")
+                )
+            elif stage == "flatten":
+                import numpy as np
+
+                charts = list(levels.glob("level-*/charts/*.npz"))
+                assert charts
+                for path in charts:
+                    with np.load(path) as chart:
+                        assert (
+                            len(chart["uv"]) == len(chart["vertices"]) > 0
+                            and np.isfinite(chart["uv"]).all()
+                        )
+            else:
+                mapped = 0
+                for folder in folders:
+                    with closing(
+                        sqlite3.connect(
+                            (folder / "work.sqlite").as_uri() + "?mode=ro", uri=True
+                        )
+                    ) as db:
+                        mapped += db.execute(
+                            "SELECT count(*) FROM charts WHERE status='MAPPED'"
+                        ).fetchone()[0]
+                assert mapped > 0
+    with run("render", out) as r:
+        assert r["status"] == "COMPLETE"
+        assert (
+            sum(
+                c["counts"]["observed_ct"]
+                for level in r["native_result"]["levels"]
+                for c in level["components"]
+            )
+            > 0
+        )
+    checkpoint = sha(out / "field/CHECKPOINT.json")
+    # Resume a distinct interrupted product. Do not count a completed no-op.
+    frozen = sha(partial / "PREPARED.json")
+    assert not (partial / "FIELD.json").exists()
+    with run("resume", partial) as r:
+        assert r["status"] == "COMPLETE" and sha(partial / "PREPARED.json") == frozen
+        assert (
+            len(r["native_result"]["levels"]) > 0
+            and sha(out / "field/CHECKPOINT.json") == checkpoint
+        )
+    with run("status", out) as r:
+        assert (
+            r["status"] == "COMPLETE"
+            and r["stages"] == read(out / "RUN.json")["stages"]
+        )
+
+
+def convergence(run, d):
+    from test_field_convergence import workflow_source
+
+    source = workflow_source(d / "src", constant=True)
+    with run(
+        "field-converge",
+        source,
+        "--output",
+        d / "auto",
+        "--field-advice",
+        "--max-sweeps",
+        3,
+        "--global-rtol",
+        0.001,
+    ) as r:
+        assert r["reason"] == "VERIFIED_CONVERGED"
+    with run("field-advice", d / "auto") as r:
+        latest = r["global_measurements"][-1]
+        assert latest["observed_nodes"] == 81 and latest["global_converged"]
+
+
+def prepared(run, d):
+    import numpy as np
+    import test_field_workflow as f
+
+    path, cfg = f.prepared(d, constraints=True)
+    out = d / "field"
+    with run("prepared build", "--output", out, "--config", path) as r:
+        _, values, valid = f.stored(out)
+        assert r["status"] == "SWEEP_BUDGET_REACHED" and valid.all()
+        np.testing.assert_allclose(
+            values,
+            np.broadcast_to(np.arange(6) * 0.25, values.shape),
+            atol=2e-7,
+            rtol=0,
+        )
+    split = d / "split"
+    cp = split / "CHECKPOINT.json"
+
+    def interrupted():
+        return cp.exists() and read(cp)["progress"].get("next_block") == 1
+
+    initial = f.workflow().run_field(path, split, stop=interrupted)
+    assert initial["status"] == "CHECKPOINTED_STOP"
+    with run("prepared resume", "--output", split, "--config", path) as r:
+        _, resumed, support = f.stored(split)
+        assert r["status"] == "SWEEP_BUDGET_REACHED" and support.all()
+        np.testing.assert_array_equal(values, resumed)
+    before = sha(cp)
+    with run("prepared verify", "--output", split, "--config", path) as r:
+        assert r["status"] == "VERIFIED" and r["global_converged"]
+        assert r["relative_residual"] < cfg["solver"]["rtol"]
+        assert r["checkpoint_sha256"] == before == sha(cp)
+
+
+def surfaces(run, d):
+    import test_surface_ranges as ranges
+    import test_surface_workflow as surf
+    from PIL import Image
+
+    values, observed = ranges.scroll_like()
+    field = ranges.chunk_field(d, values, observed)
+    path = ranges.config(d, field, [1.37, 2.5, 4.81], tile=3)
+    with run(
+        "prepared ranges",
+        "--config",
+        path,
+        "--output",
+        d / "ranges.json",
+        "--ranges-workers",
+        1,
+    ) as r:
+        assert r["admissible_chunks"] > 0
+    with run(
+        "prepared mesh",
+        "--config",
+        path,
+        "--output",
+        d / "mesh",
+        "--tile-ranges",
+        d / "ranges.json",
+    ) as r:
+        assert (
+            r["status"] == "MESH_READY" and (d / "mesh/level-0000.obj").stat().st_size
+        )
+    with (
+        run(
+            "prepared render",
+            "--mesh",
+            d / "mesh",
+            "--output",
+            d / "render",
+            "--render-width",
+            64,
+            "--render-height",
+            48,
+            "--render-reserve-bytes",
+            0,
+        ),
+        Image.open(d / "render/front.png") as image,
+    ):
+        assert image.size == (64, 48) and image.getbbox()
+    path, _ = surf.prepared(directory(d / "planar"))
+    with run("prepared surfaces", "--config", path, "--output", d / "full") as r:
+        assert r["status"] == "SURFACES_READY" and (d / "full/level-0001.obj").is_file()
+        with Image.open(d / "full/renders/front.png") as image:
+            assert image.size == (64, 48) and image.getbbox()
+
+
+def build(run, d):
+    with run("winding_field.tifxyz_build", "--backend", "cpu", "--output", d / "cpu"):
+        manifest = read(d / "cpu/accelerator.json")
+        assert manifest["backend"] == "cpu" and manifest["library_sha256"] == sha(
+            d / "cpu/predicates.so"
+        )
+
+
+def tifxyz(run, d):
+    from test_tifxyz import physical_source
+
+    field = physical_source(d / "source")
+    with run(
+        "tifxyz",
+        field,
+        "--output",
+        d / "direct",
+        "--levels",
+        0,
+        "--tolerance-um",
+        3,
+        "--reserve-disk-gib",
+        0,
+    ) as r:
+        assert r["status"] == "READY"
+        import numpy as np
+        import tifffile
+
+        z = tifffile.imread(d / "direct/level-0000/z.tif")
+        valid = z != -1
+        assert valid.any()
+        np.testing.assert_allclose(z[valid], 0.5, rtol=0, atol=1e-6)
+    before = sha(d / "direct/READY.json")
+    with run("verify-tifxyz", d / "direct") as r:
+        assert (
+            r["status"] == "TIFXYZ_VERIFIED" and sha(d / "direct/READY.json") == before
+        )
+
+
+def progress(run, d):
+    # A partial batch has seven iterations beyond the last durable checkpoint.
+    batch = directory(d / "batch-000010-test")
+    write(d / "STATUS.json", {"status": "RUNNING", "target": 200, "started": 1})
+    write(d / "LATEST.json", {"iterations": 10, "energy": 8})
+    write(batch / "COMMAND.json", {"prior_iterations": 10})
+    (batch / "stdout.log").write_text("PROGRESS 7/10\n[it 7] E = 7.5\n")
+    with run("constant-sheet status", "--native", d, "--json") as r:
+        assert (r["saved"], r["calculated"], r["energy"]) == (10, 17, 7.5)
+        assert r["status"] == "RUNNING" and not r["converged"]
+
+
+def constant_sheet(run, d):
+    import numpy as np
+    from test_constant_sheet import extracted, native_fixture
+
+    mesh = extracted(d)
+    prepared = d / "prepared"
+    axis = write(d / "axis.json", [[0, 0, 0], [0, 0, 6]])
+    with run(
+        "constant-sheet prepare",
+        "--mesh",
+        mesh,
+        "--w",
+        3.5,
+        "--centerline",
+        axis,
+        "--output",
+        prepared,
+    ):
+        receipt = read(prepared / "PREPARED.json")
+        assert (
+            receipt["source_faces"]
+            == receipt["principal_faces"] + receipt["disconnected_faces"]
+        )
+        assert receipt["principal_faces"] > receipt["disconnected_faces"] > 0
+    # A planar map checkpoint is an input to validation. It gives no evidence
+    # for executing an external flattening binary.
+    native = native_fixture(prepared, d)
+    valid = d / "validated"
+    with run(
+        "constant-sheet validate",
+        "--prepared",
+        prepared,
+        "--native",
+        native,
+        "--reference-z",
+        3,
+        "--output",
+        valid,
+    ) as r:
+        assert r["status"] == "MAP_VALIDATED_DIAGNOSTIC" and r["overlap"]["complete"]
+        assert r["reference"]["xyz"][2] == 3
+    ct = directory(d / "ct")
+    write(
+        ct / ".zarray",
+        {
+            "zarr_format": 2,
+            "shape": [8] * 3,
+            "chunks": [8] * 3,
+            "dtype": "|u1",
+            "compressor": None,
+            "fill_value": 0,
+            "filters": None,
+            "order": "C",
+        },
+    )
+    z, y, x = np.indices((8, 8, 8))
+    (ct / "0.0.0").write_bytes((x + 2 * y + 3 * z).astype("u1").tobytes())
+    cfg = write(
+        d / "render.json",
+        {
+            "ct": {"source": str(ct), "voxel_um": 8.64, "level": 0},
+            "settings": {
+                "output_frame": {
+                    "id": "synthetic/world",
+                    "voxel_um": 8.64,
+                    "origin_xyz_um": [0, 0, 0],
+                },
+                "app_run": "/unused",
+                "cache_dir": str(d / "cache"),
+                "cache_mib": 0,
+                "memory_gib": 2.0,
+                "tile_size": 8,
+            },
+        },
+    )
+    sheet = d / "sheet"
+    with run(
+        "constant-sheet render",
+        "--validated",
+        valid,
+        "--config",
+        cfg,
+        "--output",
+        sheet,
+    ):
+        check = read(sheet / "VERIFIED.json")
+        assert check["max_pixel_error"] == 0 and check["scalar_and_xyz_spotchecks"] > 0
+
+
+def atlas(run, d):
+    from test_sheet_atlas import sheet
+
+    source = sheet(d / "source", -60)
+    atlas = d / "atlas"
+    with run(
+        "sheet-atlas build",
+        "--sheets",
+        source,
+        "--output",
+        atlas,
+        "--disk-reserve-gib",
+        0,
+    ) as r:
+        assert r["sheets"] == 1 and r["status"] == "VISUAL_ATLAS_READY"
+    with run("sheet-atlas query", atlas, 1, 1) as r:
+        assert r["w"] == -60 and r["xyz"] == [98.0, 222.0, 1006.0]
+    with run("sheet-atlas verify", "--atlas", atlas) as r:
+        assert r["status"] == "FULL_ATLAS_DELIVERY_VERIFIED" and r["tiles"] > 0
+
+
+def ranges(run, d):
+    from test_range_pieces import owned, range_faces, request
+
+    cfg = write(d / "request.json", request(d, 6))
+    first, other = d / "first", d / "other"
+    with run(
+        "extract-range", "--config", cfg, "--w-range", -66, -62, "--output", first
+    ) as r:
+        assert (
+            r["status"] == "RANGE_READY" and len(range_faces(first)) == r["faces"] > 0
+        )
+    # An independent fixture supplies the other half of the interval.
+    from winding_field.range_surface import extract_range
+
+    extract_range(read(cfg), [-62, -59], other)
+    joined = d / "joined"
+    with run("join-ranges", other, first, "--output", joined):
+        faces = range_faces(joined)
+        assert faces == range_faces(first) | range_faces(other)
+    cut = d / "cut"
+    with run("cut-range", joined, "--output", cut, "--max-turns", 2) as r:
+        assert (
+            r["pieces_with_geometry"] >= 2
+            and owned(cut, read(cut / "PIECES.json")) == faces
+        )
+
+
+def calibration(run, d):
+    from test_spiral_calibration import request
+
+    cfg = write(d / "cfg.json", request(d))
+    with run(
+        "calibrate-spiral",
+        "--config",
+        cfg,
+        "--slab-um",
+        16,
+        "--smooth-um",
+        32,
+        "--output",
+        d / "c",
+    ):
+        report = read(d / "c/SPIRAL-CALIBRATION.json")
+        assert (
+            report["sheet_step"]["source"] == "geometry"
+            and report["h"]["value"] is None
+        )
+        assert len(read(d / "c/recipe.json")["umbilicus"]) >= 2
+
+
+def correction(run, d):
+    import numpy as np
+    from test_correction_workflow import DRIFT, chains, recipe
+    from test_spiral_calibration import write_afv
+
+    cfg = write(d / "input.json", recipe(d))
+    write_afv(d / "fibres.afv", [(i, p[::10]) for i, p in chains()], spacing_um=2.0)
+    with run(
+        "correct-field",
+        "--config",
+        cfg,
+        "--fibres-afv",
+        d / "fibres.afv",
+        "--fibre-family",
+        "H",
+        "--model",
+        "affine",
+        "--fibre-step-um",
+        2,
+        "--fibre-r-min-um",
+        8,
+        "--lags-um",
+        8,
+        20,
+        40,
+        "--decision-lag-um",
+        20,
+        "--delta",
+        0.3,
+        "--gradient-cap",
+        0.2,
+        "--seed",
+        0,
+        "--max-fibres",
+        60000,
+        "--bootstrap",
+        200,
+        "--output",
+        d / "corrected",
+    ):
+        correction = read(d / "corrected/CORRECTION.json")
+        np.testing.assert_allclose(
+            correction["model"]["gradient"], [0, 0, -DRIFT], atol=1e-3
+        )
+    with run(
+        "extract-spiral",
+        "--config",
+        cfg,
+        "--turns",
+        2,
+        2,
+        "--nth",
+        128,
+        "--slab",
+        12,
+        "--min-area-mm2",
+        0,
+        "--correction",
+        d / "corrected",
+        "--output",
+        d / "spiral",
+    ):
+        result = read(d / "spiral/SPIRAL.json")
+        assert result["correction"] == {
+            "sha256": correction["sha256"],
+            "status": "GAIN",
+        }
+        assert any((d / "spiral").rglob("x.tif"))
+
+
+def crossings(run, d):
+    import numpy as np
+    import test_spiral_crossings as c
+
+    cfg = write(
+        d / "field.json",
+        {"field": c.descriptor(d, c.cylinders()), "geometry": c.geometry()},
+    )
+    with run(
+        "export-spiral-crossings",
+        "--field-config",
+        cfg,
+        "--fit-voxel-um",
+        5,
+        "--seed-spacing",
+        8,
+        "--max-ray-um",
+        400,
+        "--block-nodes",
+        16,
+        "--edge-trim",
+        1,
+        "--workers",
+        1,
+        "--output",
+        d / "output",
+    ) as r:
+        store = c.sc.load(d / "output")
+        points, _ = c.crossing_points(store)
+        um = points[:, ::-1] * 5
+        cx, cy = c.centre_um()
+        assert (
+            r["rays"] > 20
+            and np.max(
+                np.abs(
+                    np.hypot(um[:, 0] - cx, um[:, 1] - cy)
+                    - (store["crossing_level"] - 0.3) * c.SHEET
+                )
+            )
+            < 1
+        )
+
+
+def uvw(run, d):
+    import numpy as np
+    import tifffile
+    from test_uvw_pipeline import inputs
+
+    a = inputs(d)
+    with run(
+        "export-uvw",
+        "--field-config",
+        a.field_config,
+        "--reference-sheet",
+        a.reference_sheet,
+        "--levels",
+        34,
+        35,
+        36,
+        "--source",
+        a.source,
+        "--output",
+        a.output,
+        "--canvas-samples",
+        7,
+    ) as r:
+        assert r["status"] == "UVW_READY_DIAGNOSTIC"
+        path = d / "output/level-0000/tifxyz"
+        np.testing.assert_allclose(
+            tifffile.imread(path / "x.tif")[3], np.linspace(1, 4, 7)
+        )
+        np.testing.assert_allclose(
+            tifffile.imread(path / "y.tif")[:, 3], np.linspace(4, 1, 7)
+        )
+        np.testing.assert_allclose(tifffile.imread(path / "z.tif"), 2.0)
+
+
+def surface(run, d):
+    import numpy as np
+    from test_surface_export import metadata
+
+    field = np.indices((5, 6, 7))[0].astype(float)
+    meta = write(d / "metadata.json", metadata(field.shape, (0, 0, 0), (1, 1, 1)))
+    np.save(d / "field.npy", field)
+    np.save(d / "ct.npy", field * 10)
+    with run(
+        "surface-export",
+        "--field",
+        d / "field.npy",
+        "--metadata",
+        meta,
+        "--level",
+        2.5,
+        "--output",
+        d / "surface",
+        "--pitch",
+        0.5,
+        "--ct",
+        d / "ct.npy",
+        "--ct-metadata",
+        meta,
+        "--depth-offsets",
+        -0.5,
+        0,
+        0.5,
+    ):
+        assert read(d / "surface/receipt.json")["status"] == "EXPORTED_UNCERTIFIED"
+        with np.load(d / "surface/ct_stack.npz") as stack:
+            assert set(np.unique(stack["values"][stack["valid"]])) == {20, 25, 30}
+
+
+def visuals(run, d):
+    import numpy as np
+    import test_ct_visuals as v
+
+    case = v.visual_case.__wrapped__(d)
+    name, *args = v.arguments(case)
+    with run(name, *args):
+        field = np.load(case["field"])
+        with np.load(d / "run/ct-winding-samples.npz") as samples:
+            for plane, axis in [("XY", 0), ("XZ", 1), ("YZ", 2)]:
+                expected = np.take(field, field.shape[axis] // 2, axis=axis) / 2
+                np.testing.assert_allclose(samples[plane + "_candidate"], expected)
+                with np.load(case["archive"] / (plane + "-samples.npz")) as ref:
+                    np.testing.assert_array_equal(samples[plane + "_ct"], ref["ct"])
+
+
+def patches(run, d):
+    import numpy as np
+    import tifffile
+
+    np.save(d / "field.npy", np.broadcast_to(np.arange(40.0), (3, 3, 40)))
+    meta = write(
+        d / "field.json",
+        {
+            "frame": "test/world",
+            "origin_xyz": [0] * 3,
+            "spacing_xyz": [1] * 3,
+            "shape_zyx": [3, 3, 40],
+            "step": 2,
+        },
+    )
+    patch = directory(d / "patch")
+    write(patch / "meta.json", {"format": "tifxyz", "uuid": "synthetic"})
+    for axis in "xyz":
+        tifffile.imwrite(
+            patch / f"{axis}.tif",
+            np.arange(40.0)[None, :] if axis == "x" else np.ones((1, 40)),
+        )
+    with run(
+        "patch-visuals",
+        "--field",
+        d / "field.npy",
+        "--metadata",
+        meta,
+        "--patch",
+        patch,
+        "--patch-frame",
+        "test/world",
+        "--margin",
+        0,
+        "--output",
+        d / "scores.json",
+    ):
+        report = read(d / "scores.json")["patches"][0]
+        assert report["covered_points"] == 40 and report["within_1_sheet_pct"] == 10
+        assert (d / "scores_synthetic.png").stat().st_size > 0
+
+
+def density(run, d):
+    from test_counted_density import write_manifest
+
+    path = write_manifest(d, (64, 64, 128))
+    with run(
+        "scroll counted-density",
+        "--lasagna-input",
+        path,
+        "--output",
+        d / "counted",
+        "--tile",
+        64,
+        "--device",
+        "cpu",
+    ) as r:
+        assert r["status"] == "COUNTED_READY" and r["computed"] == 2
+        assert abs(r["mean_sheet_spacing_um"] / (16 * 17.28) - 1) < 0.2
+
+
+def merge(run, d):
+    import numpy as np
+    from test_scroll import GRID, plan_two_biased_tiles, truth
+    from winding_field.field import open_field
+
+    plan, _ = plan_two_biased_tiles(d, bias=(-0.2, 0.3, 0.1))
+    with run("scroll merge", plan, "--output", d / "merged", "--workers", 1) as r:
+        with open_field(d / "merged") as source:
+            values, valid = source.read([0] * 3, GRID["shape_zyx"])
+        assert valid.all() and r["worst_seam_p95_abs_dW"] <= 0.002
+        assert np.ptp(values - truth(np.arange(320))) <= 1e-5
+
+
+def tiles(run, d):
+    import numpy as np
+    from avf_spline_generator.afv import export_afv
+    from ct_fixture import write_ct
+    from test_winding_surface_cli import (
+        _synthetic_tile_fields,
+        _write_npz_manifest_tile,
+    )
+    from winding_field.io import Volume
+    from winding_field.util import digest
+
+    shape = (16, 16, 20)
+    spacing = [9.6] * 3
+    source = write_ct(
+        d / "ct.zarr", np.full(shape, 120, np.uint8), spacing=spacing, chunk=16
+    )
+    volume = Volume(source)
+    try:
+        frame = digest(volume.identity)
+    finally:
+        volume.close()
+    samples = _synthetic_tile_fields(shape, x_offset=0, spacing=9.6)
+    tile = _write_npz_manifest_tile(d / "tile.npz", "tile", [0] * 3, spacing, samples)
+    manifest = write(
+        d / "tiles.json",
+        {
+            "schema": "winding-tiles-v1",
+            "frame": frame,
+            "voxel_um": 9.6,
+            "spacing_xyz": spacing,
+            "tiles": [tile],
+        },
+    )
+    fibres = [
+        (1, (np.array([[x, y, 8.0] for y in range(2, 15, 2)]) - 0.5) / 2)
+        for x in (2, 6, 10, 14)
+    ]
+    afv = d / "fibres.afv"
+    export_afv(fibres, afv, voxel_um=9.6, origin_xyz=[0.0] * 3, volume_shape=shape)
+    geom = write(
+        d / "geometry.json",
+        {"source": str(source), "origin_xyz_um": [0.0] * 3, "spacing_xyz_um": spacing},
+    )
+    plan = d / "plan"
+    with run(
+        "scroll plan",
+        "--surface-model",
+        "winding-surface",
+        "--source",
+        source,
+        "--voxel-um",
+        9.6,
+        "--field-spacing-um",
+        9.6,
+        "--tile-nodes",
+        64,
+        "--overlap-nodes",
+        16,
+        "--fibres",
+        afv,
+        "--fibres-geometry",
+        geom,
+        "--winding-tiles",
+        manifest,
+        "--device",
+        "cpu",
+        "--threads",
+        1,
+        "--import-workers",
+        1,
+        "--sweeps",
+        1,
+        "--run-arg=--reserve-gib",
+        "--run-arg=0",
+        "--run-arg=--maxiter",
+        "--run-arg=300",
+        "--output",
+        plan,
+    ) as r:
+        assert r["status"] == "PLANNED" and r["supported_tiles"] == 1
+    with run("scroll tiles", plan, "--jobs", 1) as r:
+        assert r["status"] == "TILES_DONE" and r["DONE"] == 1
+        assert (
+            read(next((plan / "tiles").glob("*/FIELD.json")))["status"] == "FIELD_READY"
+        )
+
+
+def renders(run, d):
+    import numpy as np
+    from ct_fixture import write_ct
+    from test_native_geometry import plane_bundle
+
+    mesh = plane_bundle(d, nx=9, ny=7)
+    z, y, x = np.indices((12, 13, 15))
+    ct = write_ct(d / "ct.zarr", (x + 2 * y + 3 * z).astype("u1"))
+    out = directory(d / "renders")
+    with run(
+        "scroll render-ct",
+        "--mesh",
+        mesh,
+        "--source",
+        ct,
+        "--render-pitch-um",
+        0.5,
+        "--thickness-um",
+        0,
+        "--decimate",
+        2,
+        "--decimate-min-faces",
+        100,
+        "--flattening-method",
+        "default",
+        "--cache",
+        d / "cache",
+        "--offline",
+        "--output",
+        out / "level-0000",
+    ) as r:
+        assert (
+            r["status"] == "COMPLETE"
+            and sum(c["counts"]["observed_ct"] for c in r["components"]) > 0
+        )
+        np.testing.assert_allclose(
+            r["components"][0]["ct_value_range"], [20.0, 40.0], atol=1e-6
+        )
+    # The site consumes a set of levels. The single-level renderer produces
+    # LEVEL.json and SCROLL-RENDER.json. Supply its index as a separate input.
+    write(out / "SHEETS.json", {"levels": {"level-0000": {"level_value": 4.0}}})
+    with run("scroll site", out, "--output", d / "site") as r:
+        assert (
+            r["status"] == "SITE_READY"
+            and r["levels"] > 0
+            and any((d / "site/dzi").rglob("*.png"))
+        )
+
+
+def export(run, d):
+    import numpy as np
+    from test_native_geometry import plane_bundle
+
+    mesh = plane_bundle(d, nx=9, ny=7)
+    with run(
+        "export-sheets",
+        "--mesh-bundle",
+        mesh,
+        "--flattening-solver",
+        "lscm",
+        "--scope",
+        "sheet",
+        "--stages",
+        "uv",
+        "--disk-reserve-gib",
+        1,
+        "--process-tree-gib",
+        3,
+        "--memory-gib",
+        2,
+        "--output-frame-id",
+        "test",
+        "--output-voxel-um",
+        1,
+        "--output-origin-xyz-um",
+        0,
+        0,
+        0,
+        "--output",
+        d / "uv",
+    ) as r:
+        assert r["status"] == "UV_READY_DIAGNOSTIC"
+        with np.load(next((d / "uv").rglob("map.npz"))) as z:
+            assert np.isfinite(z["uv"]).all() and len(z["faces"]) == 96
+
+
+def checkpoint(run, d):
+    from winding_field.models import QUAL_MODEL_SHA
+
+    model = Path(os.environ["SPREZZATURA_QUAL_MODEL"]).resolve(strict=True)
+    if not model.is_file():
+        raise ValueError("Local model file required")
+    with run("models", "--prediction", "qual-v2", "--path", model) as r:
+        assert r["prediction"] == "qual-v2"
+        assert r["sha256"] == sha(model) == QUAL_MODEL_SHA
+
+
+def historical(run, d):
+    from winding_field.flattening import flatboi_checkpoint
+
+    app = Path(os.environ["SPREZZATURA_CHECKPOINT_APP"]).resolve(strict=True)
+    prepared = d.parent / "constant_sheet/prepared"
+    root = d / "native"
+    with run(
+        "constant-sheet flatten",
+        "--app-run",
+        app,
+        "--prepared",
+        prepared,
+        "--iterations",
+        10,
+        "--batch-iterations",
+        10,
+        "--output",
+        root,
+    ):
+        status = read(root / "STATUS.json")
+        assert status["status"] == "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION"
+        latest = read(root / "LATEST.json")
+        assert latest["iterations"] > 0 and latest["obj_sha256"] == sha(
+            root / latest["obj"]
+        )
+    with run(
+        "constant-sheet import-native",
+        "--prepared",
+        prepared,
+        "--app-run",
+        app,
+        "--native",
+        root,
+        "--runner-sha256",
+        sha(Path(flatboi_checkpoint.__file__)),
+        "--output",
+        d / "import",
+    ):
+        copied = read(d / "import/LATEST.json")
+        assert read(d / "import/STATUS.json")["status"] == "IMPORTED_CHECKPOINT"
+        assert (
+            sha(d / "import" / copied["obj"])
+            == latest["obj_sha256"]
+            == copied["obj_sha256"]
+        )
+
+
+BASE = (
+    diagnostics,
+    prepared,
+    surfaces,
+    convergence,
+    workflow,
+    ranges,
+    calibration,
+    correction,
+    crossings,
+    uvw,
+    surface,
+    visuals,
+    patches,
+    density,
+    tiles,
+    merge,
+    renders,
+    build,
+    export,
+    atlas,
+    progress,
+    constant_sheet,
+    tifxyz,
+)
+
+
+def execute(profile):
+    suite = Replay()
+    blocked = {}
+    try:
+        suite.identity = installed()
+        if __package__:
+            from .operation_research import BLOCKERS, GROUPS
+        else:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from operation_research import BLOCKERS, GROUPS
+        blocked.update(BLOCKERS)
+        groups = [*BASE, *GROUPS]
+        if os.environ.get("SPREZZATURA_QUAL_MODEL"):
+            groups.append(checkpoint)
+        else:
+            blocked["models"] = (
+                "Requires a pinned Qual V2 checkpoint in SPREZZATURA_QUAL_MODEL."
+            )
+        if os.environ.get("SPREZZATURA_CHECKPOINT_APP"):
+            groups.append(historical)
+        else:
+            for operation in ("constant-sheet flatten", "constant-sheet import-native"):
+                blocked[operation] = (
+                    "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit."
+                )
+        with tempfile.TemporaryDirectory(prefix="host-operation-") as tmp:
+            for group in groups:
+                suite.exercise(group, Path(tmp))
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - preserve setup failures in the mandatory report
+        traceback.print_exc()
+        suite.errors.append({"group": "setup", "error": type(exc).__name__})
+    return suite.report(profile, blocked)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("all", "cpu"), default="all")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    with args.output.open("x") as out:
+        result = execute(args.profile)
+        json.dump(result, out, allow_nan=False, indent=2, sort_keys=True)
+        out.write("\n")
+    for row in result["operations"]:
+        if row["status"] != "PASS":
+            print(row["status"], row["host_path"], row["reason"], file=sys.stderr)
+    print(json.dumps(result["counts"]))
+    return 0 if result["profile_checks_passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

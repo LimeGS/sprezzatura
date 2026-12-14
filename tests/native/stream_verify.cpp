@@ -77,6 +77,14 @@ void test() {
         for (std::size_t chunk : {1,2,4,16}) {
             const auto report = parse_json(verify_streamed(r,dir.root,chunk));
             const auto side = chunk+2;
+            auto paged = r;
+            paged.resources.spill_rows = true;
+            const auto replay = parse_json(verify_streamed(paged,dir.root,chunk));
+            check(!report.at("paged_windows").size_value() &&
+                  replay.at("paged_windows").size_value()==report.at("windows").size_value() &&
+                  replay.at("residual").number()==report.at("residual").number() &&
+                  replay.at("rhs_norm").number()==report.at("rhs_norm").number(),
+                  "paged audit differs from in-memory windows");
             check(report.at("global_converged").boolean(),"residual did not converge");
             check(report.at("implicit_gauge").boolean() == gauge,"wrong gauge");
             check(report.at("windows").size_value() == (1+4/chunk)*(1+5/chunk)*(1+7/chunk),
@@ -102,6 +110,19 @@ void test() {
         throw std::runtime_error(std::string("expected rejection: ")+expected);
     };
     const auto field = compare(false,n-1);
+    // A missing scratch directory must never relax explicit paging.
+    const char* previous=std::getenv("TMPDIR");
+    const std::string original=previous ? previous : "";
+    const bool had_tmpdir=previous!=nullptr;
+    check(!setenv("TMPDIR",(dir.root/"missing").c_str(),1),"failed to set test TMPDIR");
+    r.resources.spill_rows=true;
+    bool failed=false;
+    try { (void)verify_streamed(r,dir.root,4); }
+    catch (const fs::filesystem_error&) { failed=true; }
+    check(!(had_tmpdir ? setenv("TMPDIR",original.c_str(),1) : unsetenv("TMPDIR")),
+          "failed to restore test TMPDIR");
+    check(failed,"missing scratch silently disabled row replay");
+    r.resources.spill_rows=false;
     reject("invalid global residual settings",0);
     auto changed = field;
     changed.data.back() += .1;

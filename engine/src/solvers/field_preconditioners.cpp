@@ -231,7 +231,7 @@ void outer(Matrix& a, const SparseRow& terms, double weight) {
 }  // namespace
 
 Matrix field_matrix(const wf_field_input_v1& input, const FieldSystem& system,
-                    Indices& free, wf_field_preconditioner_v1& metadata) {
+                    Indices& free, wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
     Indices position(input.nodes);
     for (std::size_t i = 0; i < input.nodes; ++i) {
         if (!system.fixed[i]) {
@@ -267,23 +267,34 @@ Matrix field_matrix(const wf_field_input_v1& input, const FieldSystem& system,
     constexpr std::size_t dense_limit = 50'000'000;
     std::size_t budget = dense_limit;
     std::map<std::int64_t, Group> groups;
-    for (std::size_t row = 0; row < input.rows; ++row) {
-        const double w = input.row_weights[row];
-        if (!w) continue;
-        Group* group = input.groups[row] < 0 ? nullptr : &groups[input.groups[row]];
+    const auto add_row = [&](double w, std::int64_t label, std::span<const std::size_t> columns,
+                             std::span<const double> values) {
+        if (!w) return;
+        Group* group = label < 0 ? nullptr : &groups[label];
         if (group) accumulate(group->mass, w);  // also counts exterior-only rows
         SparseRow terms;
-        for (auto k = input.indptr[row]; k < input.indptr[row + 1]; ++k) {
-            const auto node = input.indices[k];
-            if (system.fixed[node] || !input.data[k]) continue;
+        for (std::size_t k = 0; k < columns.size(); ++k) {
+            const auto node = columns[k];
+            if (system.fixed[node] || !values[k]) continue;
             const auto i = position[node];
-            terms[i] = input.data[k];
-            if (group) accumulate(group->mean[i], multiply(w, input.data[k]));
+            terms[i] = values[k];
+            if (group) accumulate(group->mean[i], multiply(w, values[k]));
         }
         const auto n = terms.size();
         require(!n || n <= budget / n, "AMG constraint setup work limit");
         budget -= n * n;
         outer(a, terms, w);
+    };
+    if (replay) {
+        require(!input.rows && !input.nnz, "conflicting AMG row sources");
+        replay(add_row);
+    } else {
+        for (std::size_t row = 0; row < input.rows; ++row) {
+            const auto start = input.indptr[row], count = input.indptr[row + 1] - start;
+            add_row(input.row_weights[row], input.groups[row],
+                    std::span(input.indices, input.nnz).subspan(start, count),
+                    std::span(input.data, input.nnz).subspan(start, count));
+        }
     }
     // Match the reference's limit on dense group projections. This affects
     // only the preconditioner. PCG always applies the original centered rows.
@@ -307,9 +318,9 @@ Matrix field_matrix(const wf_field_input_v1& input, const FieldSystem& system,
 
 namespace {
 Cycle multigrid(const wf_field_input_v1& input, const FieldSystem& system,
-                wf_field_preconditioner_v1& metadata) {
+                wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
     Indices free;
-    auto a = field_matrix(input, system, free, metadata);
+    auto a = field_matrix(input, system, free, metadata, replay);
     if (free.empty()) return [](const Vector& r) { return Vector(r.size()); };
     auto cycle = make_cycle(std::move(a));
     return [free = std::move(free), cycle = std::move(cycle)](const Vector& r) {
@@ -325,9 +336,9 @@ Cycle multigrid(const wf_field_input_v1& input, const FieldSystem& system,
 }  // namespace
 
 Cycle field_preconditioner(const wf_field_input_v1& input, const FieldSystem& system,
-                           int policy, wf_field_preconditioner_v1& metadata) {
+                           int policy, wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
     if (policy == WF_FIELD_JACOBI) return {};
-    if (policy == WF_FIELD_AMG) return multigrid(input, system, metadata);
+    if (policy == WF_FIELD_AMG) return multigrid(input, system, metadata, replay);
     require(policy == WF_FIELD_SPECTRAL, "unknown CPU field preconditioner");
     auto spectral = std::make_shared<Spectral>(input, system, metadata);
     return [spectral](const Vector& r) { return spectral->apply(r); };

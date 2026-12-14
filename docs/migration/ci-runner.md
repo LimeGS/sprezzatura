@@ -158,9 +158,11 @@ The manual preflight can run before you set the variable.
 
 ## Operation
 
-Only trusted pushes to private `LimeGS/sprezzatura` on `main` start the Linux and Lean suites.
-Review changes before merge. Run local checks on an isolated development machine for pull requests.
+The [fast checks](../../.github/workflows/ci-fast.yml) run on each pull request and push to `main`.
+They start only for branches of this repository. A pull request from a fork never reaches the runner.
 The persistent runner must never execute untrusted pull request code.
+The nightly schedule starts the Linux suites on `main` at 06:00 UTC.
+A push to `main` starts the Lean suite only for the paths in its workflow. It also runs nightly.
 Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
 
 The automatic Linux workflows share one queue. Manual GPU jobs have a separate

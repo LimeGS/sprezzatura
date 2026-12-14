@@ -13,6 +13,12 @@ build/sprezzatura demo --output scan
 build/sprezzatura verify --output scan/run
 ```
 
+The [workflow guide](docs/native-workflow.md) covers
+[Winding Surface NPZ inputs](docs/native-winding-import.md),
+[calibrated tiles](docs/native-scroll.md), [turns](docs/native-turn.md)
+and [global residuals](docs/native-stream-verify.md). No provider is
+needed for classical CT or frozen model outputs.
+
 The binary archive includes the executable under `bin/`. In a binary
 installation, start with `bin/sprezzatura doctor` and then
 `bin/sprezzatura demo --output scan`.

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 
 namespace wf::flow::arrays {
@@ -52,6 +53,9 @@ struct Box {
 std::size_t product(Span shape, std::size_t maximum);
 Dims strides(Span shape, bool fortran);
 Bytes inflate_exact(View input, std::size_t expected, int window);
+// Channel-first or channel-last NPZ field with finite FP32-range components.
+std::function<std::vector<double>(std::size_t)> npz_vectors(
+    const Path& path, const std::string& key, Shape shape);
 Dims zarr_shape(const Path& path);
 Array zarr_crop(const Path& path, Span lo, Span hi);
 

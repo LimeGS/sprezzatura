@@ -3,6 +3,8 @@
 #include "arrays_detail.hpp"
 #include "wf/afv.hpp"
 #include "wf/qual.hpp"
+#include "wf/prediction.hpp"
+#include "wf/winding_import.hpp"
 #include "wf/observations.hpp"
 #include "wf/session.hpp"
 
@@ -239,9 +241,23 @@ void parse_solve(Recipe& r, const Json& input) {
     }
 }
 void parse_surface(Recipe& r, const Json& j) {
-    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","iterations","rtol","cudss","spiral"});
+    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","iterations","rtol","cudss","spiral","turn","recover_cut"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
+    if (j.has("turn")) {
+        if (r.tifxyz || r.mesh || !s.level) throw Error("turn extraction requires a field and integer level");
+        s.turn=parse_turn(j.at("turn"));
+        (void)turn_level(*s.level,*s.turn);
+    }
+    if (j.has("recover_cut")) {
+        const auto& cut=j.at("recover_cut");
+        keys(cut,{"head","tail","tolerance_um"});
+        s.recover_head=cut.has("head") && cut.at("head").boolean();
+        s.recover_tail=cut.has("tail") && cut.at("tail").boolean();
+        if (!s.turn || !j.has("spiral") || !(s.recover_head || s.recover_tail))
+            throw Error("cut recovery requires turn extraction, spiral projection and a flank");
+        s.cut_tolerance=positive(cut.at("tolerance_um").number());
+    }
     s.flattening=string(j,"flattening",j.has("spiral")?"spiral":"lscm");
     if (s.flattening!="lscm" && s.flattening!="slim" && s.flattening!="cuda-slim" &&
         s.flattening!="spiral" && s.flattening!="existing")
@@ -283,6 +299,7 @@ void parse_surface(Recipe& r, const Json& j) {
         u.min_area_mm2=real(spec,"min_area_mm2",0);
         u.smoothing_um=real(spec,"smoothing_um",u.smoothing_um);
         validate_spiral(u);
+        if (s.cut_tolerance) validate_cut_geometry(r.shape,r.geometry,*s.turn,u);
         if (u.rows > arrays::max_values/3/u.columns) throw Error("oversized spiral raster");
     }
     if (j.has("pitch_um")) s.pitch_um = positive(j.at("pitch_um").number());
@@ -383,6 +400,7 @@ void confirm_sources(const Recipe& r) {
 
 Array Source::read() const {
     if (!*this) return {};
+    if (winding_shape[0]) return read_winding_member(*this);
     if (!key.empty()) return load_npz(path,key);
     if (!lo.empty()) return load_crop(path,lo,hi);
     return load_array(path);
@@ -402,9 +420,9 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
-                    "mesh","tifxyz","lower","fibres"});
+                    "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
     r.requested = input.dump();
     r.frame = input.at("frame").str();
@@ -421,7 +439,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     if (r.mask && !r.field) throw Error("top-level mask requires field");
     if (r.tifxyz && !r.ct) throw Error("TIFXYZ resampling requires CT");
     int routes=0;
-    for (const char* name : {"observations","winding","winding_tiles","field","merge","mesh","tifxyz"})
+    for (const char* name : {"observations","winding","winding_tiles","winding_manifest","presence","lasagna","field","merge","mesh","tifxyz"})
         routes += input.has(name);
     if (routes>1 || (routes==0 && !r.ct) || (routes && input.has("threshold")))
         throw Error("select exactly one reconstruction input and optional sampling CT");
@@ -429,7 +447,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     keys(g,{"origin_xyz","spacing_xyz","shape_zyx"});
     r.geometry = geometry(g);
     r.shape = dimensions(g.at("shape_zyx"));
-    validate_shape(r.shape, routes==0 || input.has("observations") || input.has("winding") || input.has("winding_tiles"));
+    validate_shape(r.shape, !input.has("merge") && !r.mesh && !r.tifxyz && !r.field);
     if (r.legacy && (!g.has("origin_xyz") || !g.has("spacing_xyz"))) throw Error("missing prepared geometry");
     if (input.has("ct_grid")) {
         if (!r.ct || !routes) throw Error("ct_grid requires CT sampling separate from observation preparation");
@@ -446,10 +464,73 @@ Recipe read_recipe(const Json& input, const Path& base) {
         r.mask=source(r,j,"observed");
         if (!r.target || !r.weights || !r.mask) throw Error("missing prepared observation");
     }
+    if (input.has("winding_manifest")) {
+        r.winding_manifest=source(r,input,"winding_manifest",false);
+        import_winding(r,r.winding_manifest.path);
+        if (r.predictions.empty()) throw Error("empty winding manifest");
+    }
+    if (input.has("presence")) {
+        const auto& p=input.at("presence");
+        keys(p,{"probability","validity"});
+        r.presence=source(r,p,"probability");
+        r.validity=source(r,p,"validity");
+        if (!r.presence) throw Error("missing presence probability");
+    }
+    if (input.has("lasagna")) {
+        const auto& p=input.at("lasagna");
+        keys(p,{"grad_mag","nx","ny","cos","validity","encode_scale","grad_mag_factor"});
+        r.grad_mag=source(r,p,"grad_mag");
+        r.nx=source(r,p,"nx");
+        r.ny=source(r,p,"ny");
+        r.cosine=source(r,p,"cos");
+        r.validity=source(r,p,"validity");
+        r.encode_scale=positive(p.at("encode_scale").number());
+        r.grad_mag_factor=positive(p.at("grad_mag_factor").number());
+        if (!r.grad_mag || !r.nx || !r.ny || !r.cosine || !r.validity)
+            throw Error("incomplete aligned Lasagna products");
+    }
     if (input.has("winding")) prediction(r,input.at("winding"),false);
     if (input.has("winding_tiles")) {
         for (const auto& it : input.at("winding_tiles").array()) prediction(r,it,true);
         if (r.predictions.empty()) throw Error("empty winding tile list");
+    }
+    if (input.has("prediction_receipt")) {
+        if (!r.presence && !r.grad_mag && r.predictions.empty())
+            throw Error("prediction receipt without predictions");
+        if (!input.at("prediction_receipt").has("sha256")) throw Error("pin the prediction receipt");
+        const auto receipt=read_json(source(r,input,"prediction_receipt",false).path);
+        if (receipt.at("schema").str()!="sprezzatura-predictions-v1" ||
+            receipt.at("frame").str()!=r.frame || receipt.at("calibration").str()!=r.calibration ||
+            receipt.at("sheet_step").number()!=r.sheet_step || receipt.at("grid").dump()!=g.dump())
+            throw Error("prediction receipt geometry mismatch");
+        for (auto key:{"provider_sha256","checkpoint_sha256","source_recipe_sha256","ct_sha256"}) {
+            const auto& digest=receipt.at(key).str();
+            if (digest.size()!=64 || digest.find_first_not_of("0123456789abcdef")!=std::string::npos)
+                throw Error("invalid prediction digest");
+        }
+        if (r.ct && (r.ct.digest!=receipt.at("ct_sha256").str() || !r.ct.lo.empty() ||
+                     !r.ct.key.empty() || input.has("ct_grid"))) throw Error("prediction CT mismatch");
+        const auto& model=receipt.at("model").str();
+        Json::Object expected;
+        auto check=[&](const char* name,const Json& data) {
+            keys(data,{"sha256","path"});
+            expected.emplace(name,data.at("sha256"));
+        };
+        if (model=="winding-surface") {
+            const auto& p=input.at("winding");
+            check("surface_prob.npy",p.at("probability"));
+            check("normal_xyz.npy",p.at("normal"));
+            check("phase.npy",p.at("phase"));
+        } else if (model=="sd2" || model=="qual-v2") {
+            check("presence.npy",input.at("presence").at("probability"));
+            if (model=="qual-v2") {
+                const auto& fibres=input.at("fibres");
+                if (fibres.at("layout").str()!="ZYX2") throw Error("prediction layout mismatch");
+                check("qual.npy",fibres.at("qual"));
+            }
+        } else throw Error("unknown model in receipt");
+        if (receipt.at("predictions").dump()!=Json(std::move(expected)).dump())
+            throw Error("prediction sources disagree with receipt");
     }
     if (!r.needs_solve()) {
         for (const auto& k : {"solver","fixed","constraints","lower","fibres","pairs","reference","reference_weight","initial","pair_weight"})
@@ -479,7 +560,9 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 r.afv_source=string(f,"source","");
                 r.max_pairs=count(f,"max_pairs",1U<<20);
             } else {
-                keys(f,{"qual","weight","downsample"});
+                keys(f,{"qual","weight","downsample","layout"});
+                r.qual_layout=string(f,"layout","2ZYX");
+                if (r.qual_layout!="2ZYX" && r.qual_layout!="ZYX2") throw Error("invalid Qual layout");
                 r.qual=source(r,f,"qual");
                 auto factor=count(f,"downsample",2);
                 if (!r.qual || (factor!=2 && factor!=4)) throw Error("expected Qual and downsample 2 or 4");
@@ -487,7 +570,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
             }
             r.fibre_weight=positive(real(f,"weight",3));
         }
-        if (!r.winding_cuts)
+        if (!r.winding_cuts && !r.winding_manifest)
             for (const auto& tile:r.predictions)
                 if (tile.embedding || tile.feather) throw Error("AFV winding cuts required for embedding and feather");
         r.pairs = source(r,input,"pairs");
@@ -528,6 +611,11 @@ Observations observe(const Recipe& r) {
             }
             if (!obs.mask.dtype.ends_with("b1")) throw Error("expected boolean observation mask");
         }
+    } else if (r.presence) {
+        obs=from_presence(r.presence.read(),r.geometry,r.sheet_step,r.validity.read());
+    } else if (r.grad_mag) {
+        obs=lasagna(r.grad_mag.read(),r.nx.read(),r.ny.read(),r.cosine.read(),r.validity.read(),
+                    r.geometry,r.sheet_step,r.encode_scale,r.grad_mag_factor);
     } else if (!r.predictions.empty()) {
         std::vector<std::array<Array,3>> held;
         std::vector<WindingTile> views;
@@ -569,9 +657,13 @@ Constraints constraints_for(const Recipe& r, const Array& support) {
         if (r.winding_cuts) {
             held.reserve(r.predictions.size());
             for (const auto& tile:r.predictions) {
-                held.push_back({tile.probability.read(),tile.phase.read(),tile.embedding.read(),tile.feather.read()});
+                const bool archived=tile.embedding.winding_shape[0]!=0;
+                held.push_back({tile.probability.read(),tile.phase.read(),
+                                archived ? Array{} : tile.embedding.read(),tile.feather.read()});
                 const auto& a=held.back();
-                tiles.push_back({a[0],a[1],tile.offset,tile.embedding?&a[2]:nullptr,tile.feather?&a[3]:nullptr});
+                tiles.push_back({a[0],a[1],tile.offset,tile.embedding && !archived ? &a[2] : nullptr,
+                                 tile.feather?&a[3]:nullptr});
+                if (archived) tiles.back().embedding_at=winding_embedding(tile.embedding);
             }
             options.winding=tiles;
             options.cut_phase_turns=r.cut_phase_turns;
@@ -580,7 +672,7 @@ Constraints constraints_for(const Recipe& r, const Array& support) {
         c=afv_constraints(r.afv.path,r.shape,r.geometry,r.fibre_weight,options);
     }
     if (r.qual) {
-        auto probabilities=r.qual.read();
+        auto probabilities=qual_channels(r.qual.read(),r.qual_layout);
         require_shape(support,r.shape);
         if (probabilities.shape != std::vector<std::size_t>{2,r.shape[0],r.shape[1],r.shape[2]})
             throw Error("Qual prediction grid mismatch");

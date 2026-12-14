@@ -1,4 +1,95 @@
 {
+  "scientific_native": {
+    "branch": "integration/scientific-native",
+    "pr": 20,
+    "base": "efd97816d234893855219a286a4ec45d9b8b72e2",
+    "code_revision": "7c7a6ef39726eaf60d1d902d515d14537444c644",
+    "code_tree": "1048acbfc10bd83ad2cd1a1563f6ae8462203789",
+    "distribution": {
+      "branch": "distribution/cpp-7c7a6ef",
+      "commit": "09ab5044d95c1f3fe3c20642b3a97d0aaccc6ffc",
+      "tree": "0c94141542ace4bc732003bdc183c09f7413e9eb",
+      "files": 188,
+      "python_files": 0,
+      "notebooks": 0,
+      "source_archive_sha256": "e93764d09ff21019bbf6709a1aa6f2c4fd34f96291dff544e03ad9eb4157b78d",
+      "linux_cli_sdk_archive_sha256": "05447e1d058f36ca4c35947c51ab1ed7ce97b7ae62427e6730cbb31f4b7ef2b2"
+    },
+    "checks": {
+      "isolated_native": {
+        "passed": 34,
+        "total": 34,
+        "python": false,
+        "curl": false,
+        "network_namespace": "host",
+        "installed_cli_sha256": "8b5144180f40f3c93a1659987b4d3d71344af3eb24d745015c6cde0944d2bdd8"
+      },
+      "release": {
+        "ctests": 33,
+        "prepared_pilot": "PASS",
+        "curl": true,
+        "werror": true,
+        "cli_sha256": "bef47fcfa2d35ca3a8f8bda80aea6cb3daa81e39a003eeac4afab04aaf470c69"
+      },
+      "asan_ubsan": {
+        "initial_pass": 24,
+        "retry_pass": [
+          "workflow-scroll"
+        ],
+        "total": 25,
+        "leak_detection": false
+      },
+      "capacity": {
+        "nodes": 7077888,
+        "windows": 216,
+        "cli_address_limit_mib": 128,
+        "relative_residual": 8.830282493343373e-13,
+        "max_abs_error": 5.07991e-13,
+        "case": "localized analytic unit cube"
+      },
+      "historical_cpu": {
+        "version": "2.1.1",
+        "synthetic_cases": 3,
+        "mask_matches": 9,
+        "exact_samples": 3609,
+        "samples": 3610,
+        "max_abs_sample_error": 0.00000762939453125,
+        "max_abs_field_error": 4.799830426449603e-7
+      },
+      "torch_cpu_synthetic_checkpoints": 4,
+      "units": 152,
+      "packages": "PASS",
+      "installed_products": "PASS",
+      "sdk_cpu_tests": 37,
+      "images": "CPU and CUDA contexts staged only",
+      "cuda_field": {
+        "nvcc": "13.0.88",
+        "compiled_sm": [
+          75,
+          80,
+          89,
+          90
+        ],
+        "ran": false
+      },
+      "qualification": "PLAN_ONLY",
+      "actions": {
+        "runs": [
+          49203915578,
+          49203915562
+        ],
+        "jobs": 9,
+        "started_steps": 0,
+        "conclusion": "failure"
+      }
+    },
+    "open": [
+      "Out-of-core solver limited to a prepared, unconstrained grid",
+      "Legacy Python application paths and model-specific preprocessing parity",
+      "Full-volume and geometric acceptance with real data",
+      "Hardware qualification, cuDSS, Docker, Lean and hosted CI"
+    ]
+  },
   "native_workflows": {
     "branch": "integration/native-workflows",
     "pr": 19,

@@ -2,6 +2,8 @@
 
 #include "wf/solve.hpp"
 
+#include <functional>
+
 namespace wf::flow {
 
 // Aligned prediction tile for detecting sheet changes. Scalars are ZYX,
@@ -12,6 +14,8 @@ struct AfvTile {
     Shape offset_zyx{};
     const Array* embedding = nullptr;
     const Array* feather = nullptr;
+    // Alternative to embedding, addressed by tile-local ZYX linear index.
+    std::function<std::vector<double>(std::size_t)> embedding_at{};
 };
 
 struct AfvOptions {

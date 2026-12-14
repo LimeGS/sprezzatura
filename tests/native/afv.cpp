@@ -211,6 +211,13 @@ void winding_cuts(const Fixture& f) {
     embedding.data[0] = 2;
     embedding.data[4] = -8;
     check(rows() == 2 && cuts == 1, "embedding jump ignored");
+    tiles[1].embedding = nullptr;
+    tiles[1].embedding_at = [&](Index i) {
+        return std::vector<double>{embedding.data.at(2*i),embedding.data.at(2*i+1)};
+    };
+    check(rows() == 2 && cuts == 1, "sampled embedding jump ignored");
+    tiles[1].embedding_at = {};
+    tiles[1].embedding = &embedding;
     p.data[0] = 0.29;
     check(rows() == 4 && !cuts, "low-probability endpoint triggered a cut");
     options.cut_phase_turns = 0;

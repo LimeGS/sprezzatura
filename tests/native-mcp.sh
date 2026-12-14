@@ -29,7 +29,7 @@ $initialized
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run","arguments":{"config":"recipe.json","output":"second","until":"prepare"}}}
 {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"status","arguments":{"output":"second"}}}
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"resume","arguments":{"output":"second","iterations":1000}}}
-{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"verify","arguments":{"output":"second"}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"verify","arguments":{"output":"second","chunk":3}}}
 EOF
 check() {
     if [[ "$1" != *"$2"* ]]; then
@@ -55,6 +55,7 @@ check "${answers[6]}" PAUSED
 check "${answers[7]}" PAUSED
 check "${answers[8]}" COMPLETE
 check "${answers[9]}" COMPLETE
+check "${answers[9]}" global_converged
 [[ -d "$root/second/render/data/tifxyz" ]]
 
 mkdir "$root/bad"

@@ -1,0 +1,195 @@
+#include "wf/winding_import.hpp"
+#include "wf/arrays.hpp"
+#include <zlib.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace wf::flow;
+namespace fs=std::filesystem;
+void check(bool ok, const char* why) {
+    if (!ok) throw std::runtime_error(why);
+}
+
+void write(const Path& p, const std::string& contents) {
+    std::ofstream out(p,std::ios::binary);
+    out.exceptions(std::ios::failbit|std::ios::badbit);
+    out << contents;
+    out.close();
+}
+
+std::string little(std::uint64_t n, int size) {
+    std::string result;
+    for (int i=0; i<size; ++i) {
+        result+=static_cast<char>(n&255);
+        n>>=8;
+    }
+    return result;
+}
+
+// NumPy's savez uses ZIP64 local records even for tiny arrays.
+void archive(const Path& file, const std::map<std::string,Array>& members) {
+    std::string local,central;
+    for (const auto& [key,array] : members) {
+        const auto name=key+".npy";
+        const auto tmp=file.parent_path()/name;
+        save_array(tmp,array,"<f4");
+        std::ifstream in(tmp,std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(in),{});
+        in.close();
+        fs::remove(tmp);
+        if (key=="embedding") {
+            // The producer stores FP16. Our NPY writer normally emits FP32.
+            bytes.resize(bytes.size()-4*array.data.size());
+            bytes.replace(bytes.find("<f4"),3,"<f2");
+            for (auto value : array.data) bytes+=little(value==3 ? 0x4200 : 0x4400,2);
+        }
+        auto crc=crc32(0,reinterpret_cast<const Bytef*>(bytes.data()),static_cast<uInt>(bytes.size()));
+        auto base=little(45,2)+little(0,8)+little(crc,4);
+        central+=little(0x02014b50,4)+little(45,2)+base+little(bytes.size(),4)+little(bytes.size(),4)
+            +little(name.size(),2)+little(0,12)+little(local.size(),4)+name;
+        local+=little(0x04034b50,4)+base+little(0xffffffff,4)+little(0xffffffff,4)
+            +little(name.size(),2)+little(20,2)+name+little(1,2)+little(16,2)
+            +little(bytes.size(),8)+little(bytes.size(),8)+bytes;
+    }
+    write(file,local+central+little(0x06054b50,4)+little(0,4)+little(members.size(),2)
+        +little(members.size(),2)+little(central.size(),4)+little(local.size(),4)+little(0,2));
+}
+
+void tile(const Path& file, bool right, bool legacy) {
+    constexpr std::size_t n=6*8*16;
+    Array probability{{6,8,16},std::vector<double>(n,.875)};
+    Array phase=probability;
+    Array normal{{6,8,16,3},std::vector<double>(3*n)};
+    Array embedding{{6,8,16,2},std::vector<double>(2*n)};
+    for (std::size_t i=0; i<n; ++i) {
+        const double x=(right ? 8 : 0)+i%16;
+        phase.data[i]=right ? 12-x/4 : x/4;
+        normal.data[legacy ? i : 3*i]=right ? -1 : 1;
+        embedding.data[2*i]=3;
+        embedding.data[2*i+1]=4;
+    }
+    if (legacy) {
+        normal.shape={3,6,8,16};
+        probability.shape=phase.shape={1,6,8,16};
+        probability.data[0]=0;
+        archive(file,{{"normal",normal},{"phase",phase},{"band_p",probability}});
+    } else {
+        Source generated;
+        generated.winding_shape={6,8,16};
+        archive(file,{{"normal_xyz",normal},{"phase",phase},{"surface_prob",probability},
+                      {"embedding",embedding},{"feather",read_winding_member(generated)}});
+    }
+}
+
+std::string fixture(const Path& dir, bool legacy=false) {
+    check(fs::create_directories(dir),"fixture requires a new directory");
+    fs::create_directory(dir/"tiles");
+    Array ct{{6,8,24},std::vector<double>(6*8*24)};
+    for (std::size_t i=0; i<ct.data.size(); ++i) ct.data[i]=10*(i%24);
+    save_array(dir/"ct.npy",ct,"|u1");
+    auto left=dir/"tiles/left.npz", right=dir/"tiles/right.npz";
+    tile(left,false,legacy);
+    tile(right,true,false);
+    auto manifest=R"({"schema":"winding-tiles-v1","frame":"synthetic/planar","voxel_um":3,
+        "spacing_xyz":[2,3,4],"tiles":[{"id":"left","path":"tiles/left.npz","sha256":)"
+        +quote_json(file_hash(left))+R"(,"origin_xyz":[10,20,30],"shape_zyx":[6,8,16]},
+        {"id":"right","path":"tiles/right.npz","sha256":)"+quote_json(file_hash(right))
+        +R"(,"origin_xyz":[26,20,30],"shape_zyx":[6,8,16],"spacing_xyz":[2,3,4]}]})";
+    write(dir/"winding_tiles.json",manifest);
+    write(dir/"recipe.json",R"({"schema":"sprezzatura-native-v1","frame":"synthetic/planar",
+        "calibration":"four voxels per turn","sheet_step":1,"ct":"ct.npy",
+        "grid":{"shape_zyx":[6,8,24],"origin_xyz":[10,20,30],"spacing_xyz":[2,3,4]},
+        "winding_manifest":"winding_tiles.json","solver":{"mode":"session","maxiter":1000},
+        "surface":{"level":2.125,"pitch_um":1,"offsets_um":[-1,0,1]}})");
+    return manifest;
+}
+
+void validate(const Path& dir, bool legacy) {
+    const auto r=read_recipe(read_json(dir/"recipe.json"),dir);
+    check(r.inputs.size()==4 && r.ordered_sources.size()==4,"incomplete input identity");
+    check(r.predictions.size()==2 && r.predictions[1].offset==Shape{0,0,8},"tile layout");
+    check(bool(r.predictions[0].embedding)!=legacy,"optional embedding");
+    auto embedding=r.predictions[1].embedding.read();
+    check(std::abs(embedding.data.at(0)-.6)<1e-6 && std::abs(embedding.data.at(1)-.8)<1e-6,"embedding");
+    auto vector=winding_embedding(r.predictions[1].embedding);
+    check(vector(6*8*16-1)==std::vector<double>({embedding.data[0],embedding.data[1]}),
+          "FP16 vector access");
+    check(std::abs(r.predictions[0].feather.read().data.at(0)-1./96)<1e-6,"feather");
+    const auto obs=observe(r);
+    check(obs.mask.data.size()==6*8*24,"wrong grid");
+    for (std::size_t i=0; i<obs.mask.data.size(); ++i) {
+        const bool active=!legacy || i!=0;
+        check(obs.mask.data[i]==active,"probability mask");
+        check(obs.target.data[3*i]==(active ? .125 : 0) && !obs.target.data[3*i+1] &&
+              !obs.target.data[3*i+2],"wrong physical gradient or orientation");
+    }
+}
+
+void tests(const Path& dir) {
+    auto manifest=fixture(dir);
+    validate(dir,false);
+    RunOptions options;
+    options.output=dir/"run";
+    options.binary_sha256=std::string(64,'a');
+    const auto recipe=read_recipe(read_json(dir/"recipe.json"),dir);
+    check(parse_json(run(recipe,options)).at("status").str()=="COMPLETE","run did not complete");
+    check(parse_json(verify(options)).at("last_stage").str()=="render","render verification");
+    const auto field=load_array(options.output/"field/data/field.npy");
+    check(field.data.size()==6*8*24,"field shape");
+    for (std::size_t i=0; i<field.data.size(); ++i)
+        check(std::abs(field.data[i]-(i%24)/4.)<1e-7,"planar field mismatch");
+    fixture(dir/"legacy",true);
+    validate(dir/"legacy",true);
+    auto reject=[&](const std::string& before, const std::string& after) {
+        auto bad=manifest;
+        bad.replace(bad.find(before),before.size(),after);
+        write(dir/"winding_tiles.json",bad);
+        try { (void)read_recipe(read_json(dir/"recipe.json"),dir); }
+        catch (const std::exception&) { return; }
+        throw std::runtime_error("accepted invalid tile manifest change to "+after);
+    };
+    reject("synthetic/planar","different");
+    reject("[2,3,4]","[2,3,5]");
+    reject("[26,20,30]","[27,20,30]");
+    reject("[26,20,30]","[24,20,30]");
+    reject("[26,20,30]","[28,20,30]");
+    reject("[6,8,16]","[6,8,15]");
+    reject("\"right\"","\"left\"");
+    reject(file_hash(dir/"tiles/left.npz"),std::string(64,'0'));
+    reject("tiles/left.npz",(dir/"tiles/left.npz").string());
+    reject("tiles/left.npz","tiles/../tiles/left.npz");
+    fs::create_directory_symlink(dir/"tiles",dir/"link");
+    reject("tiles/left.npz","link/left.npz");
+    fs::create_symlink(dir/"tiles/left.npz",dir/"tiles/link.npz");
+    reject("tiles/left.npz","tiles/link.npz");
+    write(dir/"winding_tiles.json",manifest);
+    const auto r=read_recipe(read_json(dir/"recipe.json"),dir);
+    write(dir/"tiles/left.npz","tampered");
+    try { confirm_sources(r); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error("accepted mutated archive");
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    if (argc==3 && std::string(argv[1])=="--fixture") {
+        fixture(argv[2]);
+        validate(argv[2],false);
+        return 0;
+    }
+    check(argc==1,"usage: workflow_winding_import_test [--fixture NEW_DIR]");
+    auto tmp=(fs::temp_directory_path()/"winding-test-XXXXXX").string();
+    check(mkdtemp(tmp.data()),"mkdtemp");
+    try { tests(Path(tmp)/"case"); }
+    catch (...) { fs::remove_all(tmp); throw; }
+    fs::remove_all(tmp);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

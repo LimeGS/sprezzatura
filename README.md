@@ -8,6 +8,11 @@ run without a Python interpreter. The workflow accepts local CT volumes,
 observations, frozen predictions, AFV, fields, meshes and TIFXYZ. It can
 [render several isovalues](docs/native-sheets.md) from one field and serve
 [local MCP tools](docs/native-mcp.md) over standard input and output.
+Load [Winding Surface archives](docs/native-winding-import.md), plan
+[scrolls](docs/native-scroll.md), extract [spiral turns](docs/native-turn.md)
+and [verify the global residual](docs/native-stream-verify.md).
+Fresh predictions can use an isolated [PyTorch provider](providers/pytorch/README.md)
+through the explicit [infer command](docs/native-infer.md).
 
 ```sh
 cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON

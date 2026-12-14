@@ -3,6 +3,71 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Scientific workflow and optional inference · PR 20
+
+[PR 20](https://github.com/LimeGS/sprezzatura/pull/20) extends the
+[standalone C++20 workflow](../native-workflow.md). Local tests used
+the exact tree of [7c7a6ef](https://github.com/LimeGS/sprezzatura/commit/7c7a6ef39726eaf60d1d902d515d14537444c644).
+The [private source export](https://github.com/LimeGS/sprezzatura/tree/09ab5044d95c1f3fe3c20642b3a97d0aaccc6ffc)
+matches the source archive at all 188 paths including file modes.
+It has no Python or notebooks. Keep distribution branches separate from main.
+
+```sh
+git clone --depth 1 --single-branch --branch distribution/cpp-7c7a6ef \
+  https://github.com/LimeGS/sprezzatura.git sprezzatura-cpp
+cd sprezzatura-cpp
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure --no-tests=error
+bash tests/native-capacity.sh build
+```
+
+### Implementation checklist
+
+| Path | Delivered | Remaining scope |
+| --- | --- | --- |
+| [Winding Surface](../native-winding-import.md) | Aligned NPZ, signs, coverage, hashes and sampled FP16 embeddings for AFV | Arbitrary input registration and full production archives |
+| [Frozen maps](../native-prediction.md) and [inference](../native-infer.md) | Native Lasagna, presence and Qual adapters. Explicit one-window PyTorch provider for SD2, Qual V2 and Winding Surface | Trained checkpoints and parity for all inference and resampling modes |
+| [Scroll execution](../native-scroll.md) | Planning, strided CT, overlapping tiles and restart. Shared-grid refinement handles cross-tile pairs, anchors and references | Refinement requires resident preparation and merge |
+| [Global residuals](../native-stream-verify.md) and [sweeps](../native-sweeps.md) | Reopen sealed fields, audit the global objective and resume disk-backed CPU Schwarz | Disk sweeps accept prepared observations without external constraints. No complete out-of-core CT-to-sheet claim |
+| [Turns](../native-turn.md) and [stitching](../native-stitch.md) | Signed cut recovery and continuous supported raster mesh and TIFXYZ | Real topology, physical continuity and original slab mesh equivalence |
+| [Isolation](../native-package.md) | Standalone CLI, SDK and local MCP. Only explicit infer launches a provider | Legacy application, service paths, notebooks and historical qualification tooling still use Python |
+
+### Evidence and limits
+
+* 34/34 CTests and the installed CLI and MCP passed in a filesystem
+  without Python or libpython. The HTTP backend was off. The host
+  network namespace remained available. A separate Release build
+  with libcurl and warnings as errors passed 33 tests plus the prepared
+  pilot. All 25 workflow tests passed under ASan and UBSan across the
+  suite and a targeted scroll retry with reduced ASan quarantine.
+  LeakSanitizer was off. Concurrent builds exhausted memory during
+  the first isolated compile, one provider run and the scroll test.
+  Each affected check passed separately.
+* The capacity probe reopened a 192³ field in 216 windows under a 128 MiB
+  CLI address-space limit. Maximum absolute error was 5.08e-13. The
+  prescribed gradient has local support. A separate nonconservative
+  example failed the merged residual and passed after constrained
+  refinement. The two-turn fixture recovered 40 nodes and eight seam
+  triangles. A damaged joined mesh failed verification.
+* Three synthetic volumes were compared to the historical CPU code
+  at 2.1.1. Maximum absolute field error was 4.80e-7. All nine masks
+  and 3,609 of 3,610 valid intensity samples matched when resampling
+  the native XYZ coordinates. One differed by one FP32 ULP. The mesh
+  triangulations differ. Four [provider checks](../../providers/pytorch/README.md)
+  used synthetic weights. No trained-model accuracy or UV parity claim.
+* `make check-fast` passed 152 tests. `make verify-pilot`,
+  `make test-packages`, isolated installation and `make test-profiles`
+  passed, including 37 SDK checks. CPU and CUDA image contexts were
+  staged. NVCC 13.0.88 compiled the CUDA field backend for SM 75, 80,
+  89 and 90. Docker, cuDSS, device execution, Lean, real volumes and
+  physical review remain open. `make qualify PLAN=1` only listed the campaign.
+* On the code revision [Migration checks](https://github.com/LimeGS/sprezzatura/actions/runs/49203915578)
+  and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49203915562)
+  reported failure. All nine jobs had runner ID zero and zero steps.
+  Local results cannot establish a hosted CI pass. Digests and scope
+  are recorded in [state.json](state.json) under `scientific_native`.
+
 ## Standalone C++20 workflow · 2026-12-13
 
 [PR 19](https://github.com/LimeGS/sprezzatura/pull/19) adds a

@@ -30,7 +30,46 @@
       "spill_pairs": 524288,
       "real_crop": "PHerc0139-w035-rectified",
       "crop_max_error_sheets": 0.002646745530829886,
-      "crop_acceptance": "numerical only"
+      "crop_acceptance": "numerical only",
+      "standalone_archive_tests": 81,
+      "isolated_cli_mcp": true,
+      "core_pytest": {
+        "passed": 1720,
+        "groups": 11,
+        "coverage": "unmeasured",
+        "gpu": "unmeasured"
+      },
+      "resume": {
+        "steps": 5,
+        "core_passed": 171,
+        "cli_passed": 103
+      },
+      "selected_cli": {
+        "passed": 437,
+        "failed_after_flatboi_provisioning": 2
+      },
+      "historical_slim": {
+        "passed": 10,
+        "failed": 6
+      },
+      "fault_recovery": [
+        "ENOSPC",
+        "SIGKILL"
+      ],
+      "capacity": {
+        "iterative": {
+          "nodes": 7077888,
+          "windows": 216,
+          "stencil_rows": 524288,
+          "max_absolute_error": 5.07991e-13
+        },
+        "stationary_qual": {
+          "nodes": 16842752,
+          "windows": 576,
+          "stencil_rows": 12166,
+          "relative_residual": 0
+        }
+      }
     },
     "toolkit": {
       "sm": 75,
@@ -42,10 +81,10 @@
       "routes_checked": 59,
       "scientific_profile": "all",
       "counts": {
-        "BLOCKED": 4,
-        "FAIL": 5,
+        "BLOCKED": 3,
+        "FAIL": 4,
         "NOT_RUN": 5,
-        "PASS": 45
+        "PASS": 47
       },
       "profile_checks_passed": false,
       "matrix_sha256": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
@@ -72,7 +111,6 @@
         "FAIL": [
           "constant-sheet prepare",
           "export-sheets",
-          "sheet-atlas verify",
           "surface-probe",
           "tifxyz"
         ],
@@ -86,9 +124,22 @@
         "BLOCKED": [
           "constant-sheet flatten",
           "constant-sheet import-native",
-          "models",
           "surface-geometry-check"
         ]
+      },
+      "initial_counts": {
+        "BLOCKED": 4,
+        "FAIL": 5,
+        "NOT_RUN": 5,
+        "PASS": 45
+      },
+      "qual_model_sha256": "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967",
+      "report_sha256": "c3249f87254b39e5ba5ec995e8bc38f49c2a6d1cf98992eed2c5f96475a28bb5",
+      "resource_refusals": {
+        "constant-sheet prepare": "native process-tree observation",
+        "export-sheets": "mesh numeric read",
+        "surface-probe": "native OBJ binding arrays",
+        "tifxyz": "RAM_HEADROOM"
       }
     },
     "loopback": {
@@ -109,7 +160,9 @@
       "Physical review, CUDA device tests, representative scale and macOS ARM64"
     ],
     "qualified": false,
-    "only_hardware_remaining": false
+    "only_hardware_remaining": false,
+    "tested_tree": "bf204251dd900d4a643ec35cf037a77ce5481630",
+    "merge_commit": "85b207ee2513221c52b06b10430efe148c47e6e3"
   },
   "cuda_cell_rows": {
     "date": "2026-12-14",

@@ -23,6 +23,13 @@ WORKFLOWS = {
     },
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
+    "ci-fast": {"fast", "core", "cli"},
+}
+EVENTS = {
+    "migration": {"schedule", "workflow_dispatch"},
+    "lean-pilot": {"push", "schedule", "workflow_dispatch"},
+    "gpu-qualification": {"workflow_dispatch"},
+    "ci-fast": {"pull_request", "push", "workflow_dispatch"},
 }
 
 
@@ -46,16 +53,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertCountEqual([path.stem for path in paths], WORKFLOWS)
         for path in paths:
             workflow = load(path)
-            events = {"workflow_dispatch"}
-            if path.stem != "gpu-qualification":
-                events.add("push")
-                self.assertEqual(workflow["on"]["push"], {"branches": ["main"]})
-            self.assertEqual(set(workflow["on"]), events)
+            self.assertEqual(set(workflow["on"]), EVENTS[path.stem])
+            if "push" in workflow["on"]:
+                self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
+            if path.stem == "lean-pilot":
+                # Lean runs on main only for the proofs, bridged core and certified solvers.
+                paths = workflow["on"]["push"]["paths"]
+                self.assertTrue(
+                    {"components/core/**", "engine/src/solvers/**"} <= set(paths)
+                )
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             concurrency = workflow["concurrency"]
             self.assertIn("sprezzatura-gpu-1", concurrency["group"])
-            self.assertEqual(concurrency["queue"], "max")
-            self.assertEqual(concurrency["cancel-in-progress"], "false")
+            if path.stem == "ci-fast":
+                # Only a newer commit of the same change replaces a queued fast run.
+                self.assertIn("pull_request.number || github.ref", concurrency["group"])
+                self.assertEqual(concurrency["cancel-in-progress"], "true")
+            else:
+                self.assertEqual(concurrency["queue"], "max")
+                self.assertEqual(concurrency["cancel-in-progress"], "false")
             env = workflow["env"]
             self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "")
             for key in ("CMAKE_BUILD_PARALLEL_LEVEL", "MAX_JOBS"):
@@ -70,12 +86,23 @@ class WorkflowTests(unittest.TestCase):
     def check_job(self, name: str, job: dict) -> None:
         self.assertGreater(int(job["timeout-minutes"]), 0)
         predicate = job["if"]
-        for clause in (
+        clauses = [
             "github.repository == 'LimeGS/sprezzatura'",
             "github.event.repository.private",
-            "github.ref == 'refs/heads/main'",
-        ):
+        ]
+        if name not in WORKFLOWS["ci-fast"]:
+            clauses.append("github.ref == 'refs/heads/main'")
+        for clause in clauses:
             self.assertIn(clause, predicate)
+        if name == "fast":
+            # Pull requests from forks never reach the private runner.
+            self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
+            self.assertIn(
+                "github.event.pull_request.head.repo.full_name == github.repository",
+                predicate,
+            )
+        if name in {"core", "cli"}:
+            self.assertEqual(job["needs"], "fast")
         checkout, setup, *_ = job["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
@@ -96,6 +123,8 @@ class WorkflowTests(unittest.TestCase):
         if name == "preflight":
             self.assertIn("github.event_name == 'workflow_dispatch'", predicate)
             self.assertIn("inputs.target == 'preflight'", predicate)
+        elif name in {"core", "cli"}:
+            pass
         else:
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
         if name == "hardware":

@@ -16,6 +16,13 @@ A Linux x86-64 Release build passed 54 CTest cases. `make check-fast` and `make 
 Studio's new and lifecycle tests passed. The full Studio suite showed the same 113 environment failures on this branch and on main (no `winding_field` in the container).
 No real scan, GPU, full disk or Studio redeploy exercised these paths.
 
+## Tiered CI · 14 December 2026
+
+Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `gpu-1`.
+Core and CLI suites run only when their sources change. The heavy Linux suites run nightly.
+Lean runs on its own paths. See [incremental CI](qualification.md#incremental-ci).
+Hosted runners are unavailable for this account. The fast checks have not run on `gpu-1` yet.
+
 ## Extended two-card replay · 14 December 2026
 
 [Run 49326484215](https://github.com/LimeGS/sprezzatura/actions/runs/49326484215)

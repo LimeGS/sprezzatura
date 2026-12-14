@@ -323,9 +323,19 @@ does not certify successful GPU rendering.
 
 ## Incremental CI
 
-The Linux and Lean suites run on trusted pushes to private `main` after activation.
-They share a queue with manual GPU checks on `gpu-1`.
-Review pull requests separately. No pull request event starts these jobs.
+Each change passes through four tiers on `gpu-1` after activation:
+
+| Tier | Trigger | Checks | Target |
+|---|---|---|---|
+| Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
+| Fast | Pull request, push to `main` | `check-fast`, engine build, CTest, `verify-pilot`; Core and CLI suites for changed components | 5 minutes without Core |
+| Lean | Push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
+| Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
+
+`tools/check.py affected` selects the fast checks from the changed paths.
+A documentation-only change skips the engine build.
+The nightly run tests the tip of `main`. A failure there blocks the next release.
+GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.
 The installed science job caches uv downloads and native builds
 for the locked CPU dependencies. The [cache fingerprint](isolated-products.md#hosted-cpu-dependency-cache)

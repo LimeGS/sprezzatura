@@ -1,8 +1,9 @@
 name: Migration checks
 
 on:
-  push:
-    branches: [main]
+  # Heavy installed suites run nightly at 03:00 UTC-3 on main; ci-fast.yml gates each change.
+  schedule:
+    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
       target:
@@ -59,7 +60,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 60
     steps:
@@ -94,7 +95,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 90
     steps:
@@ -161,7 +162,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 45
     defaults:
@@ -192,7 +193,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 90
     strategy:
@@ -226,7 +227,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 30
     defaults:
@@ -285,7 +286,7 @@ jobs:
       github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       vars.SPREZZATURA_CI_READY == 'true' &&
-      (github.event_name == 'push' || inputs.target == 'linux')
+      (github.event_name == 'schedule' || inputs.target == 'linux')
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     timeout-minutes: 180
     env:

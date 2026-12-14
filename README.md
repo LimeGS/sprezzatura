@@ -311,7 +311,7 @@ The wheel requires external contract and migration files. Keep this test separat
   Never overwrite an earlier campaign. See the [measurement protocol](docs/migration/benchmarks.md) and [ramp fixture](benchmarks/ramp.md).
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
   Follow the [private runner guide](docs/migration/ci-runner.md) to enable CI.
-  Review pull requests before merge. Check the Linux and Lean results on the merged revision.
+  Merge a pull request after its fast checks pass. Check the nightly Linux and Lean results before a release.
   Run GPU and Apple Silicon checks separately. Skipped jobs supply no evidence.
   Require independent review for fixtures, thresholds, manifests, workflows and verifiers.
   The Studio web job alone cannot qualify the service image.

@@ -1,8 +1,20 @@
 name: Lean numerical contracts
 
 on:
+  # Run on main only when the proofs, the bridged numerical core or the certified
+  # native solvers change, and nightly for everything else.
   push:
     branches: [main]
+    paths:
+      - components/core/**
+      - engine/include/**
+      - engine/src/solvers/**
+      - apps/native/**
+      - tools/native_certificate.py
+      - .github/workflows/lean-pilot.yml
+      - .github/actions/**
+  schedule:
+    - cron: '30 6 * * *'
   workflow_dispatch:
 
 permissions:

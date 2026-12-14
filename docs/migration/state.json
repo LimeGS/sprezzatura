@@ -1,4 +1,15 @@
 {
+  "cuda_cell_rows": {
+    "date": "2026-12-14",
+    "scope": "Optional cell row entry points of the CUDA field library for resident solves. Host packing, CSR comparison and kernel arithmetic on a CPU. NVCC 12.0 compile and link for compute capability 7.5.",
+    "abi": "wf_field_solve_cells_v1",
+    "cpu": "PASS",
+    "hardware": "NOT RUN",
+    "checks": [
+      "field-cell-rows"
+    ],
+    "limits": "No device executed the kernels. Device memory and solve time are unmeasured. The workflow default remains CSR rows."
+  },
   "public_entry_review": {
     "date": "2026-12-14",
     "inventory": "docs/migration/science-map.csv",

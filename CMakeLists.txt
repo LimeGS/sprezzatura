@@ -94,7 +94,7 @@ add_library(wf_solver SHARED
 target_link_libraries(wf_solver PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads)
 wf_flags(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)
-install(FILES engine/include/wf/solver.h engine/include/wf/grid.h engine/include/wf/consensus.h engine/include/wf/field.h engine/include/wf/blocks.h
+install(FILES engine/include/wf/solver.h engine/include/wf/grid.h engine/include/wf/consensus.h engine/include/wf/field.h engine/include/wf/field_cells.h engine/include/wf/blocks.h
         engine/include/wf/schwarz.h
         engine/include/wf/relations.h
         engine/include/wf/global.h
@@ -130,6 +130,8 @@ if(BUILD_TESTING)
   wf_solver_test(coarse field-coarse)
   wf_solver_test(energy field-energy)
   wf_solver_test(robust_weights field-robust-weights)
+  wf_solver_test(field_cells field-cell-rows)
+  target_link_libraries(field_cells_test PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 option(WF_CUDA "Build the optional CUDA field solver" OFF)

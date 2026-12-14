@@ -15,7 +15,7 @@
     "C-NUM-001": "14c34e70f3a03e529c3950d6e4fcdc55b26097303c11469bbc7ca167251599ab",
     "C-NUM-002": "ca7f9ea9e6bae776fedfff98b0eaae304f74901c5b82f87eed02e8f7446d42bc",
     "C-NUM-003": "517d77bf00d3ab59e1497a3a8a252b32485efb8ec822921bc298b52c68e38fc5",
-    "C-NUM-004": "1d9e3dda77638413157c51af702ef2d85599fb184b73e13af19342d4b455ca57",
+    "C-NUM-004": "bbb19cfddb82d5fd9e1fbf04073228becab3cb32e4c93b75a028946e4e4c544f",
     "C-NUM-005": "7a3d97c606d3b3c0a744f324d8fa989ddb451ccf4629697986880596578ff729",
     "C-NUM-006": "a9091357366b1772aafb46ae30572122ff145291ee45b92ae662889c554fc89e",
     "C-NUM-007": "936476d1419aca89feaaae8e7338b3acee22755a3924a46e5535c326411860b9",
@@ -527,6 +527,18 @@
     "NUM-036": [
       "MUST NOT",
       "fab05545e2e21d2aebc2fa13119dd682e6b21bc4a690422f526e1d4966a5eed9"
+    ],
+    "NUM-037": [
+      "MUST",
+      "7343a50968f5d598c6aaa07cbe2d81b12aff5636345a31723b8ffd5cf501bcdc"
+    ],
+    "NUM-038": [
+      "MUST",
+      "ba1be51b228883b3d17872419085db773ab8850ce87879c6b4290971b414b938"
+    ],
+    "NUM-039": [
+      "MUST",
+      "b3abb6b16d553bf2c042b4bbcd0fa45ed71507d593142f4bbeada24dfc01818e"
     ],
     "OPS-001": [
       "MUST",

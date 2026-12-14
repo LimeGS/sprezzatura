@@ -3,6 +3,18 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## CUDA cell rows · 14 December 2026
+
+The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for
+resident solves. A fibre row is described as the difference of two cell
+stencils. Array sizes give 44 bytes per point and 16 bytes per row in FP32.
+The CSR form needs 24 bytes per row and 32 bytes per nonzero entry.
+The host packing, its checks and the kernel arithmetic passed on a CPU.
+NVCC 12.0 compiled and linked the library for compute capability 7.5.
+No device executed these kernels. The hardware check, device memory and
+solve time remain unmeasured. The workflow keeps CSR rows unless
+`WF_CUDA_CELL_ROWS=1` selects cell rows.
+
 ## Native coverage and limits · 14 December 2026
 
 The [inventory](science-inventory.md) now classifies every public name in the

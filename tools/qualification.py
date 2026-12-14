@@ -31,6 +31,7 @@ FIELD_NATIVE = {
     "restrict_test": "stencil-restrictions",
     "coarse_test": "field-coarse",
     "energy_test": "field-energy",
+    "field_cells_test": "field-cell-rows",
 }
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.

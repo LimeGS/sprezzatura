@@ -1,5 +1,5 @@
 #include "wf/spiral_quality.hpp"
-#include "wf/arrays.hpp"
+#include "turn_input.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/render.hpp"
 #include "transactions.hpp"
@@ -16,25 +16,17 @@
 #include <zlib.h>
 
 namespace wf::flow {
-namespace {
+namespace turn_input {
 namespace fs=std::filesystem;
-using Count=std::size_t;
-using Object=Json::Object;
-using List=Json::List;
-using Values=std::vector<double>;
-using Byte=unsigned char;
-using Flags=std::vector<Byte>;
-using Axis=std::vector<Vec>;
-constexpr auto hole=std::numeric_limits<double>::quiet_NaN();
 
 void check(bool valid,const char* message) {
     if (!valid) throw std::invalid_argument(message);
 }
 void keys(const Json& input,std::initializer_list<std::string_view> names) {
     for (auto& [key,value]:input.object())
-        check(std::find(names.begin(),names.end(),key)!=names.end(),"unknown spiral quality option");
+        check(std::find(names.begin(),names.end(),key)!=names.end(),"unknown spiral grid option");
 }
-Json number(double x, int places=0) {
+Json number(double x, int places) {
     check(std::isfinite(x),"nonfinite statistic");
     char buf[384];
     auto [end,ec]=std::to_chars(buf,buf+sizeof buf,x,std::chars_format::fixed,places);
@@ -68,25 +60,6 @@ Json percentiles(Values& v,std::initializer_list<double> fractions,int digits) {
         list.push_back(number(std::nearbyint(quantile(v,fraction)*scale)/scale,digits));
     return Json(std::move(list));
 }
-
-struct GridData {
-    Count rows=0,cols=0,first=0;
-    Values points;
-    Flags valid,recovered;
-
-    void dimensions(Count y,Count x,Count row) {
-        check(x>=3 && y>0 && x<=65536 && y<=65536 && x*y<=16777216 &&
-              row<=2147483647,"invalid turn dimensions");
-        rows=y;cols=x;first=row;
-    }
-    void mask(const Array& a,Flags& out) const {
-        check(a.shape==std::vector<Count>{rows,cols},"inconsistent support size");
-        for (double v:a.data) {
-            check(v==0 || v==1,"nonbinary support");
-            out.push_back(v!=0);
-        }
-    }
-};
 
 // The pinned legacy writer emits little-endian classic TIFF, one channel,
 // 256x256 deflate tiles. Reject other formats and encodings before decoding.
@@ -213,48 +186,44 @@ GridData legacy(const Path& path,const Json& meta,int k,double pitch) {
     return out;
 }
 
-struct Inputs {
-    Path base,output;
-    std::map<Path,std::string> hashes;
-    Path resolve(const Json& source) {
-        if (!source.is_string()) keys(source,{"path","sha256"});
-        const auto& name=(source.is_string()?source:source.at("path")).str();
-        check(!name.empty() && name.find('\0')==std::string::npos,"invalid spiral source");
-        auto path=fs::canonical(base/name);
-        auto rel=output.lexically_relative(path);
-        check(!rel.empty() && *rel.begin()=="..","output inside input");
-        if (!hashes.contains(path)) hashes.emplace(path,artifact_hash(path));
-        if (!source.is_string()) check(source.at("sha256").str()==hashes.at(path),"turn hash mismatch");
-        return path;
-    }
-    GridData read(const Json& src,int k,double pitch) {
-        GridData g;
-        auto row=src.has("first_row")?src.at("first_row").size_value():0;
-        if (src.has("tifxyz")) {
-            keys(src,{"turn","tifxyz","first_row","recovered"});
-            auto path=resolve(src.at("tifxyz"));
-            auto meta=read_json(path/"meta.json");
-            if (!meta.has("schema")) {
-                check(!src.has("first_row") && !src.has("recovered"),"cannot override legacy row or mask");
-                return legacy(path,meta,k,pitch);
-            }
-            auto decoded=read_tifxyz(path);
-            g.dimensions(decoded.mask.shape[0],decoded.mask.shape[1],row);
-            g.points=std::move(decoded.xyz.data);
-            g.mask(decoded.mask,g.valid);
-        } else {
-            keys(src,{"turn","xyz","mask","first_row","recovered"});
-            auto path=resolve(src.at("xyz"));
-            auto shape=array_shape(path);
-            check(shape.size()==3 && shape[2]==3,"invalid XYZ shape");
-            g.dimensions(shape[0],shape[1],row);
-            g.points=load_array(path).data;
-            g.mask(load_array(resolve(src.at("mask"))),g.valid);
+Path Inputs::resolve(const Json& source) {
+    if (!source.is_string()) keys(source,{"path","sha256"});
+    const auto& name=(source.is_string()?source:source.at("path")).str();
+    check(!name.empty() && name.find('\0')==std::string::npos,"invalid spiral source");
+    auto path=fs::canonical(base/name);
+    auto rel=output.lexically_relative(path);
+    check(!rel.empty() && *rel.begin()=="..","output inside input");
+    if (!hashes.contains(path)) hashes.emplace(path,artifact_hash(path));
+    if (!source.is_string()) check(source.at("sha256").str()==hashes.at(path),"turn hash mismatch");
+    return path;
+}
+GridData Inputs::read(const Json& src,int k,double pitch,bool patch) {
+    GridData g;
+    auto row=src.has("first_row")?src.at("first_row").size_value():0;
+    if (src.has("tifxyz")) {
+        keys(src,{"turn","tifxyz","first_row","recovered"});
+        auto path=resolve(src.at("tifxyz"));
+        auto meta=read_json(path/"meta.json");
+        if (!meta.has("schema")) {
+            check(!patch && !src.has("first_row") && !src.has("recovered"),"cannot override legacy row or mask");
+            return legacy(path,meta,k,pitch);
         }
-        if (src.has("recovered")) g.mask(load_array(resolve(src.at("recovered"))),g.recovered);
-        return g;
+        auto decoded=read_tifxyz(path);
+        g.dimensions(decoded.mask.shape[0],decoded.mask.shape[1],row,patch);
+        g.points=std::move(decoded.xyz.data);
+        g.mask(decoded.mask,g.valid);
+    } else {
+        keys(src,{"turn","xyz","mask","first_row","recovered"});
+        auto path=resolve(src.at("xyz"));
+        auto shape=array_shape(path);
+        check(shape.size()==3 && shape[2]==3,"invalid XYZ shape");
+        g.dimensions(shape[0],shape[1],row,patch);
+        g.points=load_array(path).data;
+        g.mask(load_array(resolve(src.at("mask"))),g.valid);
     }
-};
+    if (src.has("recovered")) g.mask(load_array(resolve(src.at("recovered"))),g.recovered);
+    return g;
+}
 
 Vec radial(const Axis& axis,const double* point) {
     double z=point[2];
@@ -268,6 +237,9 @@ Vec radial(const Axis& axis,const double* point) {
     return {point[0]-centre[0],point[1]-centre[1],0};
 }
 
+} // namespace turn_input
+namespace {
+using namespace turn_input;
 struct Radii {
     Count first,cols;
     Values data;
@@ -392,6 +364,7 @@ void compare(List& pairs,const Radii& a,const Radii& b,int k) {
 } // namespace
 
 std::string spiral_quality(const Path& config,const Path& output) {
+    using namespace turn_input;
     auto file=fs::canonical(config);
     auto out=fs::canonical(fs::absolute(output).parent_path())/output.filename();
     check(out.has_filename() && !fs::exists(fs::symlink_status(out)),"expected a new output directory");

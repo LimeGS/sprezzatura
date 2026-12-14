@@ -242,7 +242,7 @@ void parse_solve(Recipe& r, const Json& input) {
     }
 }
 void parse_surface(Recipe& r, const Json& j) {
-    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells"});
+    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -274,6 +274,10 @@ void parse_surface(Recipe& r, const Json& j) {
         s.flattening!="spiral" && s.flattening!="existing")
         throw Error("invalid flattening mode");
     const bool slim=s.flattening=="slim" || s.flattening=="cuda-slim";
+    s.seed=string(j,"seed","lscm");
+    if ((!slim && j.has("seed")) || (s.seed=="existing" && !r.mesh) ||
+        (s.seed!="lscm" && s.seed!="existing" && s.seed!="mvc" && s.seed!="tutte" && s.seed!="pca" && s.seed!="arap"))
+        throw Error("invalid SLIM seed");
     if ((!slim && (j.has("iterations") || j.has("rtol"))) ||
         ((s.flattening=="cuda-slim") != j.has("cudss")) ||
         ((s.flattening=="spiral") != j.has("spiral")) || (s.flattening=="existing" && !r.mesh) ||

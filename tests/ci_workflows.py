@@ -132,6 +132,15 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
+            for probe in ("operation_replay", "studio_loopback"):
+                self.assertIn(
+                    f"studio/.venv/bin/python -I -B tools/{probe}.py", commands
+                )
+            self.assertIn(
+                '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
+                commands,
+            )
+            self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):
                 self.assertIn(f"tools/golden_cpu.py {mode} --output", commands)
         if name == "core-cpu":

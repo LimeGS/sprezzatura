@@ -174,7 +174,7 @@ public:
                 save_array(shard(rows,"-coefficients.npy"),q.coefficients);
                 record(Page{rows,rows+n},r.shape);
                 rows+=n;
-            });
+            },root);
             return;
         }
         arrays::unpack_npz(r.constraints.path,root,

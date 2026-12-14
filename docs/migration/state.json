@@ -1,4 +1,12 @@
 {
+  "science_and_routes": {
+    "date": "2026-12-14",
+    "inventory": "docs/migration/science-map.csv",
+    "operation_replay": "docs/migration/operation-replay.md",
+    "local_https": "docs/migration/studio-loopback.md",
+    "deployed_acceptance": false,
+    "qualified": false
+  },
   "failure_handling": {
     "date": "2026-12-14",
     "contract": "C-OPS-018",

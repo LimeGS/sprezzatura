@@ -41,6 +41,7 @@ struct SurfaceRecipe {
     std::size_t width = 0, height = 0;
     std::vector<double> offsets_um{0.0};
     std::string flattening = "lscm";
+    std::string seed = "lscm";
     std::size_t iterations = 200;
     double rtol = 1e-6;
     Path cudss;

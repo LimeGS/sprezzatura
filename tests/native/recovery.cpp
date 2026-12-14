@@ -276,6 +276,107 @@ void exercise() {
     check(!report.has("restart") && !fs::exists(f.base/"field-only/solve.json"),"inferred restart");
 }
 
+// For a stopped sweep the prior field is only a seed. Each unvisited
+// first-sweep core starts at zero with the pinned observation support.
+void committed_seed() {
+    Fixture f;
+    f.identity["order_sha256"]=word(wf::sha256(std::string(40,'\0')+little(1,8)));
+    f.progress["sweep_max_update"]=num(2);
+    f.progress["completed_sweeps"]=Json(Json::List{});
+    f.progress["next_block"]=num(1);
+    auto prefix=[&](bool reverse=false) {
+        f.save();
+        auto entries=f.manifest.at("chunks").object();
+        entries.erase(reverse?"0-0-0":"0-0-1");
+        f.manifest["chunks"]=Json(entries);
+        write(f.source/"CHECKPOINT.json",Json(f.manifest).dump());
+        f.request["checkpoint_sha256"]=word(file_hash(f.source/"CHECKPOINT.json"));
+    };
+    prefix();
+    f.reject(); // No implicit repair.
+    f.request["committed_seed"]=Json(true);
+    f.request.erase("inputs");
+    f.reject();
+    f.request["inputs"]=Json(f.inputs);
+    prefix(true);
+    f.reject();
+    f.identity["order_sha256"]=word(f.sha);
+    prefix();
+    f.reject();
+    f.identity["order_sha256"]=word(wf::sha256(std::string(40,'\0')+little(1,8)));
+    prefix();
+    auto out=f.base/"partial";
+    auto receipt=f.call(out);
+    check(receipt.at("status").str()=="SEED_RECOVERED" &&
+          receipt.at("source_sweeps").size_value()==0 && receipt.at("source_next_block").size_value()==1 &&
+          receipt.at("initialized_cores").size_value()==1 && !receipt.at("source_coarse").boolean(),
+          "wrong partial receipt");
+    auto seed=load_array(out/"field.npy"),support=load_array(out/"observed.npy");
+    for (Index i=0;i<12;++i)
+        check(seed.data[i]==double(i%3==1) && support.data[i]==double(i!=1),"invalid cold-start core");
+    RunOptions options;
+    options.output=f.base/"new-solve";
+    options.binary_sha256=f.sha;
+    auto replay=parse_json(scroll_solve(out/"solve.json",options));
+    check(replay.at("global_converged").boolean(),"restart from partial sweep did not converge");
+
+    // A pending trilinear step is not applied twice. Names and digests
+    // are checked even though the new recurrence never loads the operator.
+    write(f.source/"COARSE_OPERATOR.npz","unused operator");
+    auto hash=wf::sha256("unused correction");
+    auto name="COARSE_CORRECTION."+hash+".npy";
+    write(f.source/name,"unused correction");
+    f.identity["coarse"]=parse_json(R"({"kind":"trilinear","revision":2,"factor":2,"floor":0.001,"step":"energy"})");
+    f.progress["coarse_operator"]=Json(Object{{"sha256",word(wf::sha256("unused operator"))}});
+    Object state{{"sweep",num(1)},{"stage",word("apply")},{"correction_sha256",word(hash)},
+                 {"correction_file",word("../"+name)}};
+    f.progress["coarse"]=Json(state);
+    prefix();
+    f.reject();
+    state["correction_file"]=word(name);
+    f.progress["coarse"]=Json(state);
+    prefix();
+    auto coarse=f.call(f.base/"coarse");
+    check(coarse.at("discarded_pending_correction").boolean() &&
+          coarse.at("field_sha256").str()==receipt.at("field_sha256").str(),"changed committed seed");
+    write(f.source/name,"changed");
+    f.reject();
+    write(f.source/name,"unused correction");
+    write(f.source/"COARSE_OPERATOR.npz","changed");
+    f.reject();
+    write(f.source/"COARSE_OPERATOR.npz","unused operator");
+    f.progress["completed_sweeps"]=parse_json(R"([{"sweep":1,"cores":2,"max_core_update":2}])");
+    f.progress["next_block"]=num(2);
+    f.save();
+    auto complete=f.call(f.base/"coarse-complete");
+    check(!complete.at("discarded_pending_correction").boolean() &&
+          complete.at("source_sweeps").size_value()==1,"wrong completed coarse state");
+
+    // Later sweeps cannot synthesize missing cores.
+    f.historical["execution"]=parse_json(R"({"chunk":2,"halo":2,"sweeps":2})");
+    f.run["identity"]=f.identity["source_identity"]=Json(f.historical);
+    f.identity["sweeps"]=state["sweep"]=num(2);
+    f.progress["coarse"]=Json(state);
+    f.save();
+    auto upcoming=f.call(f.base/"upcoming");
+    check(upcoming.at("discarded_pending_correction").boolean() &&
+          upcoming.at("field_sha256").str()==complete.at("field_sha256").str(),
+          "lost cores before first write of next coarse sweep");
+    f.progress["next_block"]=num(1);
+    f.progress["completed_sweeps"]=Json(Json::List{});
+    prefix();
+    f.reject();
+    f.progress["completed_sweeps"]=parse_json(R"([{"sweep":1,"cores":2,"max_core_update":2}])");
+    f.progress["sweep"]=num(2);
+    f.progress["next_block"]=num(1);
+    prefix();
+    f.reject();
+    f.save();
+    auto later=f.call(f.base/"later");
+    check(later.at("field_sha256").str()==complete.at("field_sha256").str() &&
+          later.at("initialized_cores").size_value()==0,"overwrote earlier committed cores");
+}
+
 void tile() {
     Fixture f;
     auto geometry=f.historical.at("grid").object();
@@ -296,5 +397,5 @@ void tile() {
 }
 } // namespace
 
-int main() try { exercise(); tile(); }
+int main() try { exercise(); committed_seed(); tile(); }
 catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

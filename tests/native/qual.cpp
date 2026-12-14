@@ -1,6 +1,7 @@
 #include "wf/qual.hpp"
 #include "../../engine/src/workflow/qual_pages.hpp"
 #include "wf/arrays.hpp"
+#include "../../engine/src/workflow/qual_storage.hpp"
 #include "wf/pipeline.hpp"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 using namespace wf::flow;
@@ -270,6 +272,60 @@ struct Scratch {
     ~Scratch() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
 };
 
+// Force two complete seed spills plus a final partial run. The records
+// share priorities and centralities across runs, with reverse input order.
+void seed_merge() {
+    Scratch scratch;
+    disk::qual::Seeds order(scratch.dir);
+    constexpr int count=600003;
+    auto priority=[](int i){return 1+i%2;};
+    auto level=[](int i){return static_cast<std::uint16_t>(i%13*5000);};
+    for (int i=count-1;i>=0;--i) order.add(i,priority(i),level(i));
+    check(order.size()==count,"seed count");
+    std::array<int,2> visits{};
+    int previous=-1;
+    order.each([&](int i,int rank){
+        check(i>=0 && i<count && rank==priority(i),"bad seed value");
+        if (previous>=0) {
+            const auto before=std::tuple(priority(previous),level(previous),-previous);
+            check(before>std::tuple(rank,level(i),-i),"seed order");
+        }
+        previous=i;
+        ++visits[rank-1];
+    });
+    check(visits[0]+visits[1]==count && std::filesystem::is_empty(scratch.dir),"lost or leaked seeds");
+}
+
+// A 192 x 256 x 256 pooled lattice previously required 132 MiB before
+// the seed vector. A fibre follows a four-tile corner through six Z tiles.
+void lattice_capacity() {
+    Scratch scratch;
+    const auto p=scratch.dir/"fibres.npy",mask=scratch.dir/"mask.npy";
+    for (const auto& file:{p,mask}) {
+        std::ofstream out(file,std::ios::binary);
+        std::string header=file==p
+             ? "{'descr':'|u1','fortran_order':False,'shape':(2,384,512,512),}"
+             : "{'descr':'|b1','fortran_order':False,'shape':(384,512,512),}";
+        header.resize(117,' ');
+        out.write("\x93NUMPY\1\0\x76\0",10);
+        out<<header<<'\n';
+        out.seekp(128+(file==p?2:1)*384*512*512-1);
+        out.put(0);
+        const std::string row(8,1);
+        for (int z=0;z<384;++z) for (int y=252;y<260;++y) {
+            out.seekp(128+(z*512+y)*512+252);
+            out.write(row.data(),row.size());
+        }
+        out.close();
+        check(bool(out),"sparse Qual fixture");
+    }
+    std::size_t rows=0;
+    disk::trace_qual(p,false,mask,{},{384,512,512},geo,3.,2,[&](QualResult&& page){
+        rows+=page.weights.data.size();
+    });
+    check(rows>0,"missing seam-crossing Qual fibre");
+}
+
 void capacity(const Path& dir) {
     check(std::filesystem::create_directory(dir),"new capacity directory required");
     constexpr std::size_t n=257*256*256;
@@ -300,6 +356,32 @@ void count_pages(const Path& dir) {
         count+=n;
     });
     check(count>1048576,"disk trace retained the resident row limit");
+}
+
+// The second page boundary evicts the first cache slot on every axis.
+// Cross both families through clipped pages and compare every committed row.
+void evictions() {
+    Scratch scratch;
+    constexpr Shape dims{133,131,129};
+    constexpr auto n=dims[0]*dims[1]*dims[2];
+    auto p=fixture(dims[0],dims[1],dims[2]);
+    for (std::size_t i=0;i<n;++i) {
+        const double z=i/129/131,y=i/129%131,x=i%129;
+        p.data[i]=float(std::exp(-(sq(y-63.5+2*std::sin(.1*z))+sq(x-68+z*.07))/10.));
+        p.data[n+i]=float(std::exp(-(sq(z-61-.1*x)+sq(y-64.5))/10.));
+    }
+    const auto q=qual_constraints(p,geo,2.5,2);
+    check(q.curves>=2 && !q.weights.data.empty(),"crossing fixture");
+    save_array(scratch.dir/"p.npy",p,"<f4");
+    save_array(scratch.dir/"mask.npy",{{133,131,129},std::vector<double>(n,1)},"|b1");
+    std::size_t pages=0;
+    disk::trace_qual(scratch.dir/"p.npy",false,scratch.dir/"mask.npy",{},dims,geo,2.5,2,
+        [&](QualResult&& page) {
+            ++pages;
+            check(page.nodes.data==q.nodes.data && page.coefficients.data==q.coefficients.data &&
+                  page.weights.data==q.weights.data,"eviction changed Qual constraints");
+        },scratch.dir);
+    check(pages==1,"missing crossing constraints");
 }
 
 void paged() {
@@ -455,9 +537,12 @@ void pipeline() {
 } // namespace
 
 int main(int argc,char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="--lattice") { lattice_capacity(); return 0; }
     if (argc==3 && std::string_view(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string_view(argv[1])=="--count-pages") { count_pages(argv[2]); return 0; }
     check(argc==1,"invalid Qual fixture command");
+    seed_merge();
+    evictions();
     paged();
     validation();
     straight();

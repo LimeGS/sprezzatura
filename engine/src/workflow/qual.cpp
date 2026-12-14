@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "qual_pages.hpp"
+#include "qual_storage.hpp"
 #include "wf/grid.hpp"
 #include "arrays_detail.hpp"
 
@@ -213,7 +214,7 @@ public:
         for (int d=0;d<3;++d) shape[d]=static_cast<int>(dims[d]);
     }
 
-    void pool(int factor,Dims pooled_shape,std::vector<U8>& pooled) {
+    template<class Store> void pool(int factor,Store store) {
         blocks(shape,edge,[&](Dims start,Dims size){
             auto& t=tile(start);  // Check the incomplete upper fringe too.
             Dims dest,extent,complete;
@@ -229,9 +230,7 @@ public:
                 copy_box(t.values.data()+c*volume(size),size,{},
                          raw.data()+c*volume(complete),complete,{},complete);
             check(wf_qual_pool(complete.data(),raw.data(),factor,output.data()),"pooling");
-            for (int c=0;c<2;++c)
-                copy_box(output.data()+c*volume(extent),extent,{},
-                         pooled.data()+c*volume(pooled_shape),pooled_shape,dest,extent);
+            store(dest,extent,output.data());
         });
         // Family validation samples float32 values scaled by 255. Transform
         // only on subsequent loads so pooling always sees probabilities.
@@ -262,22 +261,92 @@ public:
     }
 };
 
+// Give each sampler its own backing channel. The imported ABI keeps a
+// pointer only until the next callback for that channel. Coverage views
+// are distinct, so retain each returned coverage page separately.
+struct Lattice {
+    using Bytes=disk::qual::Pages<U8>;
+    const Path& dir;
+    Dims shape;
+    Bytes v,h,nx,ny,presence;
+    disk::qual::Pages<U16> central;
+    disk::qual::Pages<U8,3> covered;
+    std::array<std::vector<U8>,3> views;
+    std::exception_ptr error;
+    inline static thread_local Lattice* active=nullptr;
+
+    Lattice(const Path& folder,Dims dims)
+        :dir(folder),shape(dims),v(dir,dims),h(dir,dims),nx(dir,dims),ny(dir,dims),
+         presence(dir,dims),central(dir,dims),covered(dir,dims) {}
+
+    struct Bind {
+        Lattice* previous=active;
+        explicit Bind(Lattice& grid) { active=&grid; }
+        ~Bind() { active=previous; }
+    };
+    template<int k> static const void* load(int z,int y,int x) noexcept {
+        auto& g=*active;
+        const Dims lo{z,y,x};
+        try {
+            if constexpr (k==0) return g.central.tile(lo);
+            else if constexpr (k==1) return g.presence.tile(lo);
+            else if constexpr (k==2) return g.nx.tile(lo);
+            else if constexpr (k==3) return g.ny.tile(lo);
+            else if constexpr (k==7) return g.v.tile(lo);
+            else if constexpr (k==8) return g.h.tile(lo);
+            else {
+                const auto cells=volume(disk::qual::extent(g.shape,lo));
+                const auto* data=g.covered.tile(lo)+(k-4)*cells;
+                g.views[k-4].assign(data,data+cells);
+                return g.views[k-4].data();
+            }
+        } catch (...) {
+            g.error=std::current_exception();
+            return nullptr;
+        }
+    }
+    template<int k> static constexpr ::Source source() {
+        return {nullptr,load<k>,disk::qual::edge};
+    }
+    void verify() const {
+        if (error) std::rethrow_exception(error);
+    }
+    void acquire(Acquisition& input,int factor) {
+        input.pool(factor,[&](Dims pos,Dims n,const U8* output){
+            Dims lo{},offset{};
+            for (int d=0;d<3;++d) {
+                lo[d]=pos[d]/disk::qual::edge*disk::qual::edge;
+                offset[d]=pos[d]-lo[d];
+            }
+            // Acquisition edge 32 divided by 2 or 4 divides the page edge.
+            const auto size=disk::qual::extent(shape,lo);
+            copy_box(output,n,{},v.tile(lo,true),size,offset,n);
+            copy_box(output+volume(n),n,{},h.tile(lo,true),size,offset,n);
+        });
+    }
+    void sample(int channel,const double* points,int n,float* out) {
+        const auto src=channel ? source<8>() : source<7>();
+        auto status=wf_qual_sample(shape.data(),&src,1,points,n,out);
+        verify();
+        check(status,"pooled sampling");
+    }
+};
+
 struct Fields {
+    std::optional<Lattice> pages;
     Acquisition* disk_input=nullptr;
     Dims native{}, shape{};
     int factor, cells;
     std::vector<float> full;
     std::vector<U8> pooled, nx, ny;
 
-    Fields(Acquisition& source, int downsample)
+    Fields(Acquisition& source, int downsample,const Path& dir)
         : disk_input(&source), native(source.shape), factor(downsample) {
         for (int i=0;i<3;++i) shape[i]=native[i]/factor;
         cells=volume(shape);
-        pooled.resize(2*cells);
-        source.pool(factor,shape,pooled);
-        nx.assign(cells,128);
-        ny.assign(cells,128);
-        tensor_blocks(32);
+        pages.emplace(dir,shape);
+        pages->acquire(source,factor);
+        tensor_blocks(disk::qual::edge);
     }
 
     Fields(const Array& input, int downsample) : factor(downsample) {
@@ -375,13 +444,21 @@ struct Fields {
                 start[i] = std::max(0,lo[i]-halo);
                 extent[i] = std::min(shape[i],lo[i]+size[i]+halo)-start[i];
             }
+            U8* axis_x=pages ? pages->nx.tile(lo,true) : nx.data();
+            U8* axis_y=pages ? pages->ny.tile(lo,true) : ny.data();
+            if (pages) {
+                std::fill_n(axis_x,volume(size),128);
+                std::fill_n(axis_y,volume(size),128);
+            }
+            const auto* vertical=pages ? pages->v.tile(lo) : pooled.data();
+            const auto* horizontal=pages ? pages->h.tile(lo) : pooled.data()+cells;
             for (int family = 0; family < 2; ++family) {
                 std::vector<int> ids, global;
                 for (int z = lo[0]; z < lo[0]+size[0]; ++z)
                     for (int y = lo[1]; y < lo[1]+size[1]; ++y)
                         for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
-                            const int i = index(shape,z,y,x);
-                            const int v = pooled[i], h = pooled[i+cells];
+                            const int i=pages ? index(size,z-lo[0],y-lo[1],x-lo[2]) : index(shape,z,y,x);
+                            const int v=vertical[i], h=horizontal[i];
                             if (v+h < 40 || (h > v) != family) continue;
                             ids.push_back(index(extent,z-start[0],y-start[1],x-start[2]));
                             global.push_back(i);
@@ -389,19 +466,24 @@ struct Fields {
                 if (ids.empty()) continue;
                 if (!axes) axes.emplace();
                 std::vector<U8> block(volume(extent));
-                copy_box(pooled.data()+family*cells, shape, start, block.data(), extent, {}, extent);
+                if (pages) {
+                    (family ? pages->h : pages->v).visit(start,extent,[&](const U8* data,
+                            Dims n,Dims from,Dims to,Dims span){
+                        copy_box(data,n,from,block.data(),extent,to,span);
+                    });
+                } else copy_box(pooled.data()+family*cells, shape, start, block.data(), extent, {}, extent);
                 std::vector<float> tensors(9*ids.size());
                 check(wf_qual_tensors(extent.data(), block.data(), ids.data(), int(ids.size()),
                                       tensors.data()), "structure tensor");
                 for (std::size_t k = 0; k < ids.size(); ++k)
-                    axes->direction(tensors.data()+9*k, nx[global[k]], ny[global[k]]);
+                    axes->direction(tensors.data()+9*k, axis_x[global[k]], axis_y[global[k]]);
             }
         });
     }
 
     // Sample each raw or fitted segment at intervals <= .25 tracing voxels
     // including both endpoints, on the pooled and original lattices.
-    bool valid(const float* p, int family) const {
+    bool valid(const float* p, int family) {
         const F a = point(p), delta = point(p+3)-a;
         const int n = std::max(1, int(std::ceil(delta.length()/.25f)));
         std::vector<double> points(3*(n+1));
@@ -417,6 +499,10 @@ struct Fields {
             if (level)
                 for (auto& x : points) x = float(x)*factor + (factor-1)*.5f;
             for (int f = 0; f < 2; ++f) {
+                if (!level && pages) {
+                    pages->sample(f,points.data(),n+1,f ? h.data() : v.data());
+                    continue;
+                }
                 if (level && disk_input) {
                     disk_input->sample(f,points.data(),n+1,f ? h.data() : v.data());
                     continue;
@@ -561,16 +647,93 @@ struct Pairs {
     }
 };
 
+// Adapted from the pinned Qual spline kernel's ridges() (Apache-2.0).
+// Evaluate both passes in global coordinates. Moving interpolation points
+// into halo-local coordinates can change rounded centrality and tie order.
+void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::Seeds& seeds) {
+    constexpr float c[] = {1, .70710678f, 0, -.70710678f, -1, -.70710678f, 0, .70710678f};
+    constexpr float s[] = {0, .70710678f, 1, .70710678f, 0, -.70710678f, -1, -.70710678f};
+    constexpr double radii[] = {1, 1.8, 2.7, 3.6}, weights[] = {.5, .28, .14, .06};
+    const I n = g.shape;
+
+    for (int z = lo[0]; z < lo[0]+size[0]; ++z)
+        for (int y = lo[1]; y < lo[1]+size[1]; ++y)
+            for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
+                const I ij{x, y, z};
+                if (pass && (x==0 || y==0 || z==0 || x==n.x-1 || y==n.y-1 || z==n.z-1)) continue;
+                const auto id=index(size,z-lo[0],y-lo[1],x-lo[2]);
+                const int value = g.presence(ij);
+                if (value < 64 || (pass && (value < 79 || ((x + y + z) & 1)))) continue;
+                const D p = ij.as<double>(), t = g.axis(ij);
+                const auto [e, f] = plane_basis(t);
+                if (!pass) {
+                    const double along = .5 * value + .25 * g.probability(p + t)
+                                         + .25 * g.probability(p - t);
+                    double sum = 0;
+                    for (int k = 0; k < 8; ++k) {
+                        const D direction = e * c[k] + f * s[k];
+                        for (int j = 0; j < 4; ++j) {
+                            D q = p + direction * radii[j];
+                            q = {std::clamp(q.x, 0., n.x - 1.001),
+                                 std::clamp(q.y, 0., n.y - 1.001),
+                                 std::clamp(q.z, 0., n.z - 1.001)};
+                            const double alignment = std::abs(t.dot(g.axis(nearest(q))));
+                            if (alignment > .85)
+                                sum += weights[j] / 8 * g.probability(q) * ((alignment - .85) / .15);
+                        }
+                    }
+                    cent[id] = U16(std::clamp((along + sum) * 100 + .5, 0., 65535.));
+                } else {
+                    const float level = cent[id] * .01f;
+                    int maxima = 0;
+                    for (int k = 0; k < 4; ++k) {
+                        const D v = e * c[k] + f * s[k];
+                        if (level >= g.strength(p + v * 1.15) && level >= g.strength(p - v * 1.15)
+                            && level >= .5 * (g.strength(p + v * 2) + g.strength(p - v * 2)) + 2)
+                            ++maxima;
+                    }
+                    const int priority=maxima==4 ? 2 : (maxima==3 && level>=185 ? 1 : 0);
+                    if (priority) seeds.add(int(flat(ij,n)),priority,cent[id]);
+                }
+            }
+}
+
+// Only the three-voxel neighbourhood around the nearest lattice point
+// can change. Each touched page receives the points in their original order.
+void mark_pages(Lattice& grid,const ::Source* src,const float* p,const float* t,int count) {
+    constexpr int edge=disk::qual::edge;
+    for (int i=0;i<count;++i) {
+        const I center=nearest(point(p+3*i).as<double>());
+        const Dims c{center.z,center.y,center.x};
+        Dims first,last;
+        for (int d=0;d<3;++d) {
+            first[d]=std::max(0,c[d]-3)/edge*edge;
+            last[d]=std::min(grid.shape[d]-1,c[d]+3);
+        }
+        for (int z=first[0];z<=last[0];z+=edge)
+            for (int y=first[1];y<=last[1];y+=edge)
+                for (int x=first[2];x<=last[2];x+=edge) {
+                    const Dims lo{z,y,x};
+                    const Dims n=disk::qual::extent(grid.shape,lo);
+                    const auto rc=wf_qual_mark(grid.shape.data(),src,lo.data(),n.data(),
+                                               grid.covered.tile(lo,true),p+3*i,t+3*i,1);
+                    grid.verify();
+                    check(rc,"coverage");
+                }
+    }
+}
+
 class Tracer {
-    const Fields& fields;
+    Fields& fields;
     Pairs& pairs;
     int family;
     std::vector<float> fitted;
 
     void piece(const float* p, int n, const ::Source* presence) {
         int samples = 0;
-        check(wf_qual_fit(fields.shape.data(), presence, p, n, fitted.data(), 4*max_path,
-                          &samples), "spline fit");
+        const auto status=wf_qual_fit(fields.shape.data(),presence,p,n,fitted.data(),4*max_path,&samples);
+        if (fields.pages) fields.pages->verify();
+        check(status,"spline fit");
         bool valid = samples >= 2;
         for (int i = 1; valid && i < samples; ++i)
             valid = fields.valid(fitted.data()+3*(i-1), family);
@@ -599,9 +762,69 @@ class Tracer {
     }
 
 public:
-    Tracer(const Fields& f, Pairs& out, int channel) : fields(f), pairs(out), family(channel) {}
+    Tracer(Fields& f, Pairs& out, int channel) : fields(f), pairs(out), family(channel) {}
+
+    template<class Visit>
+    void trace(const ::Source* src,U8* coverage,Visit visit) {
+        const auto& shape=fields.shape;
+        const Dims zero{};
+        std::vector<float> points(6*max_path), tangents(6*max_path);
+        std::vector<I64> offsets(max_path);
+        fitted.resize(12*max_path);
+        visit([&](int i,int priority) {
+            const Dims seed{i/shape[2]/shape[1], i/shape[2]%shape[1], i%shape[2]};
+            int count = 0;
+            const auto status=wf_qual_trace(shape.data(),src,seed.data(),priority,points.data(),
+                                             tangents.data(),offsets.data(),&count);
+            if (fields.pages) fields.pages->verify();
+            check(status,"trace");
+            for (int j = 0; j < count; ++j) {
+                const float* p = points.data()+3*offsets[j];
+                const float* t = tangents.data()+3*offsets[j];
+                const int size = int(offsets[j+1]-offsets[j]);
+                // Raw traces determine later coverage, independent of fitting.
+                if (fields.pages) mark_pages(*fields.pages,src,p,t,size);
+                else check(wf_qual_mark(shape.data(),src,zero.data(),shape.data(),
+                                        coverage,p,t,size),"coverage");
+                curve(p, size, src+1);
+            }
+        });
+    }
+
+    void paged(Lattice& g) {
+        Lattice::Bind binding(g);
+        constexpr int edge=disk::qual::edge;
+        if (family) {
+            g.central.reset();
+            g.covered.reset();
+        }
+        blocks(g.shape,edge,[&](Dims lo,Dims size) {
+            auto* own=(family ? g.h : g.v).tile(lo);
+            auto* other=(family ? g.v : g.h).tile(lo);
+            auto* presence=g.presence.tile(lo,true);
+            for (int i=0;i<volume(size);++i)
+                presence[i]=own[i]>=other[i] ? U8(std::min(255,own[i]+other[i])) : 0;
+        });
+        const ::Source src[]={g.source<0>(),g.source<1>(),g.source<2>(),g.source<3>(),
+                              g.source<4>(),g.source<5>(),g.source<6>()};
+        disk::qual::Seeds seeds(g.dir);
+        try {
+            for (int pass=0;pass<2;++pass)
+                blocks(g.shape,edge,[&](Dims lo,Dims n){
+                    ::Geometry view(dimensions(g.shape.data()),src);
+                    ridge_page(view,pass,lo,n,g.central.tile(lo,!pass),seeds);
+                });
+        } catch (::Status status) {
+            g.verify();
+            check(status,"pooled ridges");
+        }
+        if (!seeds.size()) return;
+        pairs.result.seeds+=seeds.size();
+        trace(src,nullptr,[&](auto consume){seeds.each(consume);});
+    }
 
     void run() {
+        if (fields.pages) return paged(*fields.pages);
         const auto n = fields.cells;
         const auto& shape = fields.shape;
         const auto& pooled = fields.pooled;
@@ -629,25 +852,9 @@ public:
             return a < b;
         });
         pairs.result.seeds += order.size();
-        const Dims zero{};
-        std::vector<float> points(6*max_path), tangents(6*max_path);
-        std::vector<I64> offsets(max_path);
-        fitted.resize(12*max_path);
-        for (int i : order) {
-            const Dims seed{i/shape[2]/shape[1], i/shape[2]%shape[1], i%shape[2]};
-            int count = 0;
-            check(wf_qual_trace(shape.data(), src, seed.data(), seeds[i], points.data(),
-                                tangents.data(), offsets.data(), &count), "trace");
-            for (int j = 0; j < count; ++j) {
-                const float* p = points.data()+3*offsets[j];
-                const float* t = tangents.data()+3*offsets[j];
-                const int size = int(offsets[j+1]-offsets[j]);
-                // Raw traces determine later coverage, independent of fitting.
-                check(wf_qual_mark(shape.data(), src, zero.data(), shape.data(), coverage.data(),
-                                   p, t, size), "coverage");
-                curve(p, size, src+1);
-            }
-        }
+        trace(src,coverage.data(),[&](auto consume){
+            for (int i:order) consume(i,seeds[i]);
+        });
     }
 };
 
@@ -664,18 +871,18 @@ QualResult qual_constraints(const Array& probability, const Geometry& geometry, 
 QualResult qual_constraints(const Array& probability, const Geometry& map_grid, Shape field_shape,
                             const Geometry& field_grid, double weight, int downsample) {
     Pairs out(map_grid, field_shape, field_grid, weight, probability.shape);
-    const Fields fields(probability, downsample);
+    Fields fields(probability, downsample);
     Tracer(fields, out, 0).run();
     Tracer(fields, out, 1).run();
     return out.finish();
 }
 
 void disk::trace_qual(const Path& channels,bool last,const Path& observed,const Path& support,
-                      Shape shape,const Geometry& geometry,double weight,int factor,const QualSink& emit) {
+                      Shape shape,const Geometry& geometry,double weight,int factor,const QualSink& emit,const Path& dir) {
     if (!qual_supported(shape,factor)) throw std::invalid_argument("invalid disk Qual extent");
     Acquisition input(channels,last,observed,support,shape);
     Pairs rows(geometry,shape,geometry,weight,{2,shape[0],shape[1],shape[2]},&input,&emit);
-    const Fields fields(input,factor);
+    Fields fields(input,factor,dir);
     Tracer(fields,rows,0).run();
     Tracer(fields,rows,1).run();
     rows.flush();

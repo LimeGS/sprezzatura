@@ -1,0 +1,308 @@
+module,definitions,kind,header,symbol,test,scope
+cli.afv,import_fibres,alternative,afv.hpp,afv_constraints,native/afv.cpp,The C++ path generates constraints from a local AFV.
+cli.afv_clip,pieces,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare clipping and retained chain pieces.
+cli.afv_native,clip_blocks,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare clips before forming the stencils.
+cli.bounded_lasagna,LasagnaModel.predict_raw,ai,,,,Optional network execution.
+cli.bounded_numba,trace_kernel fit_kernel,alternative,qual.hpp,qual_constraints,native/qual.cpp,C++ uses the pinned native kernels.
+cli.bounded_pipeline,fibres,alternative,qual.hpp,qual_constraints,native/qual.cpp,Trace generation only.
+cli.bounded_pipeline,prepare,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Check supported observation recipes on the paged path.
+cli.bounded_qual,trace_one trace_seeds finish_curves,candidate,qual.hpp,qual_constraints,native/qual.cpp,Check trace ordering and clipping.
+cli.bounded_seeds,seeds,candidate,qual.hpp,qual_constraints,native/qual.cpp,Compare seed selection and coverage.
+cli.cli,*,control,,,,CLI dispatch and environment checks.
+cli.cli_settings,*,control,,,,Request settings.
+cli.command_options,*,control,,,,Command parsing.
+cli.compat,*,control,,,,Version checks.
+cli.config,*,control,,,,Run options and input validation.
+cli.correction_workflow,correct_field,candidate,correction.hpp,correct_field,native/correction.cpp,Compare correction and acceptance criteria.
+cli.counted_density,density_normals,alternative,prediction.hpp,from_presence,native/prediction.cpp,Check the presence threshold and physical pitch.
+cli.ct_reader,*,control,,,,Encoded transport and cache management.
+cli.ct_visuals,*,reference,,,,CT diagnostics and plots.
+cli.demo,synthetic,alternative,pipeline.hpp,run,native-workflow.sh,Separate demo fixtures.
+cli.execution,*,control,,,,Execution settings.
+cli.export_settings,*,control,,,,Export recipes and flags.
+cli.field,solve,alternative,solve.hpp,solve,native/solve.cpp,Native configuration differs from historical settings.
+cli.field_advice,*,reference,,,,Advisory sampling and diagnostics.
+cli.field_budget,*,control,,,,Reopen and extension policies.
+cli.field_convergence,converge,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Check stopping policy and residual thresholds.
+cli.field_convergence,verify_convergence,alternative,stream_verify.hpp,verify_streamed,native/stream_verify.cpp,Check the global stopping rule independently.
+cli.field_correction,gather fit split score,candidate,correction.hpp,correct_field,native/correction.cpp,Compare sample selection and fit quality.
+cli.field_correction,resample theta_radius wrapped_steps unwrap pieces sample_field sample_field_gradient lag_differences,alternative,correction.hpp,correct_field,native/correction.cpp,Inspect correction intermediate quantities.
+cli.field_cpu,prepare_static_block,alternative,blocks.h,wf_prepare_crop_v1,native_blocks.py,Check target and halo ownership.
+cli.field_init,initial_chunk initial_chunks,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Compare supported field initialization paths.
+cli.field_orientation,calibration finish_calibration,alternative,calibration.hpp,calibrate_spiral,native/calibration.cpp,Check orientation and historical calibration.
+cli.field_orientation,coordinates,alternative,calibration.hpp,calibrate_spiral,native/calibration.cpp,Check physical coordinates on the supported grid.
+cli.field_orientation,initial_field,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Check seed field and support.
+cli.field_orientation,oriented,candidate,observations.hpp,orient_maps,native/observations.cpp,Check signed observations.
+cli.field_pairs,spline_pairs,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sample spacing and pair weights.
+cli.field_pairs,spline_samples,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sampling in physical units.
+cli.field_plan,*,control,,,,Historical memory and block options.
+cli.field_workflow,prepare_run,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Compare calibrated observation archives.
+cli.field_workflow,run_field,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Fresh native jobs use a separate workspace.
+cli.field_workflow,verify_field,candidate,stream_verify.hpp,verify_scroll,native/stream_verify.cpp,Check the residual in windows.
+cli.flattening.__init__,*,control,,,,Package discovery.
+cli.flattening.flatboi,solve_batch,alternative,slim_cpu.hpp,refine_slim,native/slim_cpu.cpp,The historical Flatboi executable is a separate oracle.
+cli.flattening.flatboi_checkpoint,import_checkpoint load_checkpoint,gap,,,,Confirm compatibility of historical Flatboi checkpoint imports.
+cli.flattening.handles,cut_handles handle_collars,gap,,,,Check localized handle surgery and collars independently of a disk cut.
+cli.flattening.legacy_charts,*,reference,,,,Historical chart generation.
+cli.flattening.lscm,lscm,alternative,mesh.hpp,seed_lscm,native/mesh.cpp,The pins and solver differ from libigl.
+cli.flattening.native_charts,flatten_mesh,alternative,mesh.hpp,flatten,native/mesh.cpp,Check distortion and topology rather than identical chart packing.
+cli.flattening.native_global,flatten_sheet,alternative,mesh.hpp,flatten,native/mesh.cpp,Native solver accepts chart inputs with separate quality gates.
+cli.flattening.native_sheet,arap_map,alternative,slim_cpu.hpp,refine_arap,native/disk.cpp,Compare energy and map orientation.
+cli.flattening.native_sheet,cut_component,alternative,disk.hpp,cut_component,native/disk.cpp,Compare parent mapping and disk topology.
+cli.flattening.native_sheet,mean_value_map,alternative,disk.hpp,prepare_disk,native/disk.cpp,Compare the MVC and uniform seeds independently.
+cli.flattening.native_sheet,qualify_map,alternative,mesh.hpp,check_chart,native/mesh.cpp,Compare UV quality gates.
+cli.flattening.obj,write_obj,candidate,mesh.hpp,write_obj,native/mesh.cpp,Compare face order and units.
+cli.flattening.original,raster_candidates raster_sheet,alternative,mesh.hpp,rasterize,native/mesh.cpp,Compare triangle coverage and scale.
+cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,native_ct.py,Compare layer maps and missing CT.
+cli.flattening.original_tifxyz,export_xyz,alternative,render.hpp,export_tifxyz,native/render.cpp,Check sampling frame and support.
+cli.flattening.patch_continue,continue_export,gap,,,,Check historical chart continuation.
+cli.flattening.patch_visuals,*,reference,,,,Chart visualizations.
+cli.flattening.patches,fit_poses seam_targets weld_chart,gap,,,,Check seams and pose fitting across charts.
+cli.flattening.selection,*,control,,,,Backend selection.
+cli.flattening.sheet_atlas,build_atlas query_pixel,gap,,,,Validate atlas ownership and pixel lookup.
+cli.flattening.sheet_atlas_verify,verify_atlas,gap,,,,Compare atlas coverage and integrity.
+cli.flattening.sheet_atlas_view,*,reference,,,,Atlas inspection.
+cli.flattening.sheet_finish,render,alternative,render.hpp,export_tifxyz,native/render.cpp,Check TIFXYZ layer order and output frame.
+cli.flattening.slim_cuda,solve,alternative,slim_cpu.hpp,refine_cudss,native/slim_cpu.cpp,Compare matched FP64 CUDA iterations and UV metrics.
+cli.flattening.topology,duplicate_faces edge_groups,alternative,mesh.hpp,check_chart,native/mesh.cpp,Verify invalid topology rejection.
+cli.flattening.turn_pipeline,export_turns,alternative,sheets.hpp,run_sheets,native-sheets.sh,Check turn levels and exported layers.
+cli.global_pairs,build,gap,,,,Compare ownership of cross-block constraints and long-range pair selection.
+cli.global_residual,verify,candidate,stream_verify.hpp,verify_streamed,native/stream_verify.cpp,Compare owned nodes and independent residual.
+cli.import_parallel,*,control,,,,Worker and import scheduling.
+cli.import_tiles,observations,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Aligned map preparation only.
+cli.input_settings,*,control,,,,Input flags.
+cli.io,fetch,alternative,fetch.hpp,fetch_zarr,native/fetch.cpp,Local and HTTPS staging with separately pinned manifests.
+cli.lasagna,decode_observations,candidate,prediction.hpp,decode_lasagna,native/prediction.cpp,Check encoded gradient and validity.
+cli.lasagna,physical_observations,candidate,prediction.hpp,lasagna,native/prediction.cpp,Check calibrated physical gradients.
+cli.lasagna_worker,run_tile_inference,ai,,,,Optional model execution.
+cli.long_pairs,chain_pairs build,gap,,,,Compare long-range chain selection and weighting.
+cli.meshes,mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Native tetrahedra can change topology.
+cli.models,*,ai,,,,Imported network definitions and weight loading.
+cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,native_ct.py,Compare layer samples on the same crop.
+cli.native_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Compare tessellation and supported boundaries.
+cli.native_pipeline,render_mesh,alternative,render.hpp,export_tifxyz,native/render.cpp,Check exported frame and tile data.
+cli.native_pipeline,run_native,alternative,pipeline.hpp,run,native/workflow.cpp,The legacy worker shares only a subset of the native stages.
+cli.native_pipeline,verify_level verify_ct_snapshot,alternative,surface_audit.hpp,audit_surface,native/surface_audit.cpp,Numerical checks of rendered levels only.
+cli.native_render,rasterize,candidate,mesh.hpp,rasterize,native/mesh.cpp,Check coverage and interpolation.
+cli.native_render,render,candidate,render.hpp,export_tifxyz,native/render.cpp,Compare geometry and CT samples.
+cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,native_ct.py,Compare normals and offsets.
+cli.overlap_audit,audit_uv,alternative,mesh.hpp,check_chart,native/mesh.cpp,Check contact policy and thresholds.
+cli.predict,observations,alternative,pipeline.hpp,observe,native/workflow.cpp,Check observation construction independently of inference.
+cli.preview,*,reference,,,,Preview visualization.
+cli.qual_native,configured,alternative,qual.hpp,qual_constraints,native/qual.cpp,Native path uses the bundled Qual source.
+cli.range_pieces,cut_range plan,candidate,range.hpp,cut_range,native/range.cpp,Check tick boundaries and overlap.
+cli.range_surface,extract_range,candidate,range.hpp,extract_range,native/range.cpp,Check roots and face ownership. Historical SQLite partials require fresh extraction.
+cli.range_surface,join_ranges,candidate,range.hpp,join_ranges,native/range.cpp,Compare adjacent ranges and repeated boundaries.
+cli.run_config,*,control,,,,Request validation.
+cli.run_options,*,control,,,,Command options.
+cli.run_watch,*,control,,,,Process monitoring.
+cli.scroll,build_pyramid,gap,,,,Check multiresolution product generation.
+cli.scroll,plan tile_ranges global_grid,candidate,scroll.hpp,scroll_plan,native/scroll.cpp,Check tiling and read halos.
+cli.scroll,render_ct,alternative,render.hpp,export_tifxyz,native/render.cpp,Check the native layer output and orientation.
+cli.scroll,run_tiles,candidate,scroll.hpp,scroll_tiles,native/scroll.cpp,Check tile execution and restart.
+cli.scroll_afv,split_afv,gap,,,,Compare per-tile AFV outputs and split ownership.
+cli.scroll_geometry,decimate_bundle decimate_arrays,gap,,,,Compare mesh simplification and world-space error.
+cli.scroll_merge,join_tiles merge,candidate,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,Check tile coupling and global verification.
+cli.scroll_merge,tile_correction pair_sign_coupling pair_moments,candidate,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,Check sign consensus and overlap errors.
+cli.spiral_calibration,afv_chains afv_tagged_chains turns_from_fibres phase_from_ct,candidate,calibration.hpp,calibrate_spiral,native/calibration.cpp,Compare CT and fibre calibration branches.
+cli.spiral_calibration,calibrate_spiral umbilicus_from_field sheet_step_from_ct,candidate,calibration.hpp,calibrate_spiral,native/calibration.cpp,Compare axis estimate and calibration.
+cli.spiral_calibration,measure_hv_offset,candidate,calibration.hpp,estimate_hv_offset,native/calibration.cpp,Compare orientation offsets.
+cli.spiral_crossings,export,candidate,crossings.hpp,export_spiral_crossings,native/crossings.cpp,Check crossings and field calibration.
+cli.spiral_cut,recover_cuts,candidate,turn.hpp,recover_turn_cut,native/turn.cpp,Check seam recovery and cut support.
+cli.spiral_cut,seam_mask cut_width,alternative,turn.hpp,recover_turn_cut,native/turn.cpp,Test seam clearance outside the recovered cut.
+cli.spiral_grid,extract_spiral,candidate,spiral.hpp,spiral_grid,native/spiral.cpp,Check the open spiral projection.
+cli.spiral_join,_weld_sheet_meshes,alternative,stitch.hpp,stitch_turns,native/stitch.cpp,Check seams between consecutive turns.
+cli.spiral_patches,load_patch patch_satisfaction,alternative,splice.hpp,splice_turns,native/splice.cpp,Check patch registration and orientation.
+cli.spiral_patches,splice_turns,candidate,splice.hpp,splice_turns,native/splice.cpp,Check fitted patch support and handoff.
+cli.spiral_quality,turn_qc,candidate,spiral_quality.hpp,spiral_quality,native/spiral_quality.cpp,Compare turn continuity and crossing diagnostics.
+cli.spiral_raster,rasterise,alternative,mesh.hpp,rasterize,native/mesh.cpp,Check raster gaps and overlap.
+cli.spiral_sheets,fill_small_holes fill_tifxyz_holes,gap,,,,Check reconstruction of missing grid samples.
+cli.spiral_sheets,grid_mesh,alternative,spiral.hpp,spiral_grid,native/spiral.cpp,Compare meshed open projections.
+cli.spiral_sheets,spiral_batch spiral_pieces,alternative,sheets.hpp,run_sheets,native-sheets.sh,Check native batch handling separately from historical output layouts.
+cli.spiral_slabs,run_job,candidate,slabs.hpp,extract_slabs,native/slabs.cpp,Compare slab boundaries and repeated nodes.
+cli.spiral_turns,stitch_turn,candidate,stitch.hpp,stitch_turns,native/stitch.cpp,Check adjacent turn stitching.
+cli.spiral_workflow,SpiralRecipe.calibrate,candidate,calibration.hpp,calibrate_spiral,native/calibration.cpp,Check calibrated geometry.
+cli.spiral_workflow,SpiralRecipe.correct,candidate,correction.hpp,correct_field,native/correction.cpp,Check field corrections.
+cli.spiral_workflow,SpiralRecipe.extract,alternative,turn.hpp,extract_turn,native/turn.cpp,Check turn geometry and support.
+cli.splines,trace_qual,candidate,qual.hpp,qual_constraints,native/qual.cpp,Verify the validated trace family and resulting stencils.
+cli.stream_policy,*,control,,,,Network and chunk validation.
+cli.surface_atlas,build_atlas face_components,gap,,,,Check face conservation and atlas partitioning.
+cli.surface_export,extract_surface,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Compare topology independently of tessellation.
+cli.surface_export,flatten_native,alternative,mesh.hpp,flatten,native/mesh.cpp,Compare UV scale and distortion.
+cli.surface_export,project_pca,gap,,,,Verify PCA projection when selected instead of LSCM.
+cli.surface_export,rasterize_surface,candidate,mesh.hpp,rasterize,native/mesh.cpp,Check rasterized coordinates.
+cli.surface_export,sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,native_ct.py,Compare CT layers and support.
+cli.surface_export,validate_uv,alternative,mesh.hpp,check_chart,native/mesh.cpp,Compare admission and distortion.
+cli.surface_geometry_check,*,reference,,,,Geometry acceptance harness.
+cli.surface_geometry_check,export_tifxyz,alternative,render.hpp,export_tifxyz,native/render.cpp,Native TIFXYZ chart export.
+cli.surface_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Native tetrahedra differ from Lewiner marching cubes.
+cli.surface_parallel,*,control,,,,Resource and scheduler utilities.
+cli.surface_probe,*,reference,,,,Legacy evaluation diagnostics.
+cli.surface_render,*,reference,,,,Pinned visualization source.
+cli.surface_workflow,run_surfaces,alternative,sheets.hpp,run_sheets,native-sheets.sh,Native recipes have a separate schema.
+cli.tifxyz,export_field,alternative,render.hpp,export_tifxyz,native/render.cpp,Native render starts from a surface chart.
+cli.tifxyz,verify_export,alternative,render.hpp,verify_tifxyz,native/render.cpp,Native product integrity checks only.
+cli.tifxyz_audit,audit_level triangle_contact,alternative,surface_audit.hpp,audit_surface,native/surface_audit.cpp,Check nonlocal candidates and projection errors.
+cli.tifxyz_guide,build_guide parameterize,gap,,,,Compare the guide grid and stride schedule.
+cli.tifxyz_predicates,Backend.classify,gap,,,,Check CUDA predicates against the exact geometry oracle.
+cli.tifxyz_project,project_tile ray_roots,gap,,,,Check historical projection and multiple roots.
+cli.tifxyz_runtime,*,control,,,,Export resource supervision.
+cli.tifxyz_store,write_segment,alternative,render.hpp,export_tifxyz,native/render.cpp,Check layer offsets and physical metadata.
+cli.tool_settings,*,control,,,,Tool request parsing.
+cli.util,*,control,,,,File utilities.
+cli.uvw,sample_w_gradient reference_points,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Compare reference alignment and W sampling.
+cli.uvw,transport correspondence_transport,candidate,uvw.hpp,export_uvw,native/uvw.cpp,Check trajectory transport across field levels.
+cli.uvw,uvw_to_xyz xyz_to_uvw,gap,,,,Verify bidirectional coordinate queries independently of the stack exporter.
+cli.uvw_intersections,trajectory_hits,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Compare plane intersections.
+cli.uvw_pipeline,export_existing,candidate,uvw.hpp,export_uvw,native/uvw.cpp,Compare reference sheet correspondence.
+cli.uvw_workers,compute_geometry,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Check geometry and support across levels.
+cli.winding_surface,load_tile_store load_synced_tiles,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Compare tile coverage and identities.
+cli.winding_surface,model_constraints split_polyline_on_winding_jumps,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check embedding jumps and family handling.
+cli.winding_surface,prepare,alternative,winding_import.hpp,import_winding,native/winding_import.cpp,Aligned archives only.
+cli.winding_surface,read_observations,candidate,observations.hpp,winding_tiles,native/observations.cpp,Compare aligned tile assembly.
+cli.workflow,plan,alternative,pipeline.hpp,plan,native/workflow.cpp,Compare supported stages and resource assumptions.
+cli.workflow,run,alternative,pipeline.hpp,run,native/workflow.cpp,Native workflow identity and stage selection differ.
+cli.workflow_plan,plan_volume,alternative,scroll.hpp,scroll_plan,native/scroll.cpp,Compare calibrated tile planning.
+cli.workflow_request,*,control,,,,Workflow request checks.
+cli.workflow_stages,*,control,,,,Stage path lookup.
+core.anisotropic_reference,exterior_seeds solve_arrival,gap,,,,Compare anisotropic arrival times with exterior seeds.
+core.block_solver,native_solver_identity,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Native sweeps pin hardware separately from the SDK implementation.
+core.block_solver,solve_blocks,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Native sweeps use a different workspace and scheduling contract.
+core.coarse_reference,*,reference,,,,Historical coarse pilot and comparison.
+core.coherence_pipeline,compile_fibres compile_separation,gap,,,,Check compiled separation constraints and trace matching.
+core.coherence_pipeline,match_trace nodal_pair_constraints,gap,,,,Check correspondence weights and trace association.
+core.common,arclength load_fibers,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Check fibre coordinate convention and chain lengths.
+core.common,decode_lasagna_normals,candidate,prediction.hpp,decode_lasagna,native/prediction.cpp,Encoded normal reconstruction with valid support.
+core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Verify chain IDs and physical units.
+core.common,trilinear,candidate,grid.hpp,interpolate,native/grid.cpp,Compare physical interpolation boundaries.
+core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Compare the canonicalized gauge.
+core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare stencil restriction on exterior nodes.
+core.dataset_config,*,control,,,,Historical dataset and frame configuration.
+core.evaluation_split,build_fibre_split validate_fibre_split build_split,gap,,,,Check deterministic holdout membership and leakage.
+core.field_accuracy,decoded_energy_change_upper,alternative,energy.h,wf_energy_finish_v1,native_energy.py,Compare decoded correction bounds.
+core.field_accuracy,field_error_upper flux_norm_bounds,alternative,field.h,wf_field_solve_certified_v1,native_exact.py,Certification scope depends on gauge and supported inputs.
+core.field_amg,assemble_free_operator,alternative,field.h,wf_field_solve_preconditioned_v1,native_preconditioners.py,Native FP64 preconditioning uses a separate hierarchy.
+core.field_block_batches,_BatchExecution.colour_batch,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,A wavefront scheduler differs from the legacy eight-colour batches.
+core.field_block_batches,_BatchExecution.guarded_batch,alternative,energy.h,wf_energy_finish_v1,native_energy.py,Check the guard and the chosen update separately.
+core.field_block_coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,native_coarse.py,Check coarse update contributions.
+core.field_block_coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,native_coarse.py,Compare prolongation for the selected crop.
+core.field_block_coarse,CoarseSpace.restrict_box,candidate,coarse.h,wf_coarse_restrict_v1,native_coarse.py,Test the transpose and fixed nodes.
+core.field_block_coarse,block_residual,alternative,energy.h,wf_energy_residual_v1,native_energy.py,Check physical residuals.
+core.field_block_layout,plan_layout,candidate,plan.h,wf_plan_create_v1,native_plan.py,Compare bounds and ownership.
+core.field_block_level,solve_level,alternative,coarse.h,wf_coarse_solve_v1,native_coarse.py,Low-level coarse solver only.
+core.field_block_local,_LocalSolver.solve,candidate,field.h,wf_field_solve_v1,native_field.py,Check the local Jacobi path with identical inputs.
+core.field_block_prepare,fixed_crop,alternative,blocks.h,wf_gather_fixed_v1,native_blocks.py,Compare fixed node extraction.
+core.field_block_progress,record_update,alternative,blocks.h,wf_record_block_v1,native_blocks.py,Compare update metadata.
+core.field_block_progress,restore_cursor,alternative,recovery.hpp,recover_field,native/recovery.cpp,Only completed historical sweeps can seed a fresh run.
+core.field_block_verification,_Enclosure.add,alternative,energy.h,wf_energy_check_crop_v1,native_energy.py,Check enclosure bounds on an owned region.
+core.field_certification,*,reference,,,,Historical certificate generator and verifier.
+core.field_constraints,QuadraticConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Test gauge anchoring.
+core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Verify constant mode detection.
+core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare restricted row membership and terms.
+core.field_constraints,QuadraticConstraints.robust_weights,gap,,,,Compare robust reweighting and scale selection.
+core.field_constraints,combine_constraints,alternative,restrict.h,wf_stencil_stack_v1,native_restrict.py,Compare stacked row identities.
+core.field_constraints,consensus_constraints,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Compare the grouped objective with identical samples.
+core.field_constraints,sample_matrix,alternative,grid.h,wf_grid_stencil_v1,native_grid.py,Native stencils use local terms.
+core.field_constraints,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,native_relations.py,Verify relation feasibility and residuals.
+core.field_kernels,pcg FusedOperator.apply,alternative,field.h,wf_field_solve_v1,cuda_field.py,CUDA comparison covers native Jacobi separately from Triton.
+core.field_memory,*,control,,,,Historical memory budgeting.
+core.field_observations,density_normals,candidate,observations.hpp,classical,native/observations.cpp,Compare calibrated CT gradients and support.
+core.field_prefetch,*,control,,,,GPU prefetch orchestration.
+core.field_runtime,*,control,,,,Supervised runtime.
+core.field_schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_v1,native_schwarz.py,Compare corrections and residual history.
+core.field_schwarz,trilinear_prolongation,candidate,coarse.h,wf_coarse_prolong_v1,native_coarse.py,Compare coarse interpolation and boundary handling.
+core.field_solver,_FieldOperator.matvec,candidate,field.hpp,matvec,native_field.py,Compare the field operator on the free nodes.
+core.field_solver,_FieldOperator.rhs,alternative,grid.hpp,rhs,native_grid.py,Compare the unconstrained operator contribution.
+core.field_solver,_SpectralPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,native_preconditioners.py,Compare spectral preconditioning.
+core.field_solver,solve_field,candidate,field.h,wf_field_solve_v1,native_field.py,FP64 Jacobi entry only. Check other precisions and preconditioners separately.
+core.field_store,BlockStore._encode_chunk,candidate,checkpoint.h,wf_checkpoint_encode_v1,native_checkpoint.py,Compare quantization and hard values.
+core.field_store,BlockStore._publish,alternative,checkpoint.h,wf_checkpoint_publish_v1,native_checkpoint.py,Compare atomic publication and generation checks.
+core.field_store,BlockStore.close,alternative,checkpoint.h,wf_checkpoint_close_v1,native_checkpoint.py,Check lease release.
+core.field_store,BlockStore.nodes BlockStore.read_nodes_plan,alternative,checkpoint.h,wf_checkpoint_gather_v1,native_checkpoint.py,Compare gathered values.
+core.field_store,BlockStore.preview_core,candidate,checkpoint.h,wf_checkpoint_preview_v1,native_checkpoint.py,Compare packed field previews.
+core.field_store,BlockStore.read,candidate,checkpoint.h,wf_checkpoint_read_v1,native_checkpoint.py,Check crop decoding separately from the storage backend.
+core.field_store,checkpoint_snapshot,alternative,recovery.hpp,recover_field,native/recovery.cpp,Check historical checkpoint and mask import.
+core.field_topology,chart_domains geometry_charts build_transversal_inventory,gap,,,,Compare topology and transversal labels.
+core.field_topology,split_segments sample_segment chart_offsets profile_relations,gap,,,,Check chart boundary and sample ownership.
+core.paris_data,*,reference,,,,Paris benchmark utilities.
+core.paris_pair_check,*,reference,,,,Historical Paris pair scoring.
+core.paris_solve,*,reference,,,,Historical Paris solver.
+core.patch_check,*,reference,,,,Historical patch evaluation.
+core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,native_grid.py,Compare physical coordinates and stencil support.
+core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,native_grid.py,Compare interpolation and boundary admission.
+core.sealed_predict,*,reference,,,,Historical evaluation harness.
+core.whole_reference,*,reference,,,,Historical global baseline.
+core.winding_surface_observations,assemble_winding_observations orient_tile_normals_to_phase,candidate,observations.hpp,winding_tiles,native/observations.cpp,Compare overlap weights and assembled gradients.
+core.winding_surface_observations,compile_winding_model_constraints annotate_fibre_breaks,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check feature-aware AFV clipping and fibre breaks.
+core.winding_surface_observations,compute_overlap_coupling synchronize_tile_signs,candidate,observations.hpp,winding_tiles,native/observations.cpp,Verify sign synchronization and disconnected tiles.
+core.winding_surface_observations,load_synchronized_tiles,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Check tile alignment and source identity.
+core.winding_surface_observations,load_tile_arrays load_winding_tiles_manifest,alternative,winding_import.hpp,import_winding,native/winding_import.cpp,Check aligned NPZ members only.
+core.winding_surface_observations,tile_feather_weights,candidate,observations.hpp,winding_tiles,native/observations.cpp,Check feathering at boundaries.
+sdk._engine,*,control,,,,Native binary discovery.
+sdk._native,*,control,,,,ABI adapter utilities.
+sdk.blocks,Blocks.exterior,candidate,blocks.h,wf_exterior_v1,native_blocks.py,Exterior lookup.
+sdk.blocks,Blocks.prepare,candidate,blocks.h,wf_prepare_crop_v1,native_blocks.py,Prepared crop.
+sdk.blocks,advance,candidate,blocks.h,wf_record_block_v1,native_blocks.py,Block update.
+sdk.blocks,gather_fixed,candidate,blocks.h,wf_gather_fixed_v1,native_blocks.py,Native fixed values.
+sdk.checkpoint,Writer.admit,candidate,checkpoint.h,wf_checkpoint_admit_v1,native_checkpoint.py,Checkpoint admit.
+sdk.checkpoint,Writer.box,candidate,checkpoint.h,wf_checkpoint_box_v1,native_checkpoint.py,Checkpoint box.
+sdk.checkpoint,Writer.check,candidate,checkpoint.h,wf_checkpoint_check_v1,native_checkpoint.py,Checkpoint check.
+sdk.checkpoint,Writer.close,candidate,checkpoint.h,wf_checkpoint_close_v1,native_checkpoint.py,Checkpoint close.
+sdk.checkpoint,Writer.correction,candidate,checkpoint.h,wf_checkpoint_correction_v1,native_checkpoint.py,Checkpoint correction.
+sdk.checkpoint,Writer.encode,candidate,checkpoint.h,wf_checkpoint_encode_v1,native_checkpoint.py,Checkpoint encode.
+sdk.checkpoint,Writer.gather,candidate,checkpoint.h,wf_checkpoint_gather_v1,native_checkpoint.py,Checkpoint gather.
+sdk.checkpoint,Writer.pack,candidate,checkpoint.h,wf_checkpoint_pack_v1,native_checkpoint.py,Checkpoint pack.
+sdk.checkpoint,Writer.preview,candidate,checkpoint.h,wf_checkpoint_preview_v1,native_checkpoint.py,Checkpoint preview.
+sdk.checkpoint,Writer.publish,candidate,checkpoint.h,wf_checkpoint_publish_v1,native_checkpoint.py,Checkpoint publish.
+sdk.checkpoint,Writer.read,candidate,checkpoint.h,wf_checkpoint_read_v1,native_checkpoint.py,Checkpoint read.
+sdk.checkpoint,Writer.retire,candidate,checkpoint.h,wf_checkpoint_retire_v1,native_checkpoint.py,Checkpoint retire.
+sdk.checkpoint,Writer.validate,candidate,checkpoint.h,wf_checkpoint_validate_v1,native_checkpoint.py,Checkpoint validate.
+sdk.checkpoint,Writer.write,candidate,checkpoint.h,wf_checkpoint_write_v1,native_checkpoint.py,Checkpoint write.
+sdk.cli,*,control,,,,Historical SDK dispatch.
+sdk.coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,native_coarse.py,Coarse add.
+sdk.coarse,CoarseSpace.guard,candidate,coarse.h,wf_coarse_guard_v1,native_coarse.py,Coarse guard.
+sdk.coarse,CoarseSpace.matrix,candidate,coarse.h,wf_coarse_seal_v1,native_coarse.py,Coarse seal.
+sdk.coarse,CoarseSpace.pass_blocks,candidate,coarse.h,wf_coarse_pass_v1,native_coarse.py,Coarse pass.
+sdk.coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,native_coarse.py,Coarse window.
+sdk.coarse,CoarseSpace.prolong_nodes,candidate,coarse.h,wf_coarse_prolong_v1,native_coarse.py,Coarse prolong.
+sdk.coarse,CoarseSpace.reduce,candidate,coarse.h,wf_coarse_reduce_v1,native_coarse.py,Coarse reduce.
+sdk.coarse,CoarseSpace.restrict,candidate,coarse.h,wf_coarse_restrict_v1,native_coarse.py,Coarse restrict.
+sdk.coarse,CoarseSpace.setup,candidate,coarse.h,wf_coarse_factor_v1,native_coarse.py,Coarse factor.
+sdk.coarse,CoarseSpace.solve,candidate,coarse.h,wf_coarse_solve_v1,native_coarse.py,Coarse solve.
+sdk.consensus,ConsensusOperator.apply ConsensusOperator.adjoint ConsensusOperator.center_weight ConsensusOperator.matvec ConsensusOperator.rhs ConsensusOperator.diagonal ConsensusOperator.residual ConsensusOperator.energy,candidate,consensus.h,wf_consensus_eval_v1,native_grid.py,Consensus objective dispatch.
+sdk.consensus,ConsensusOperator.from_core,candidate,consensus.h,wf_consensus_create_v1,native_grid.py,Compare grouped constraints and repeated nodes.
+sdk.consensus,ConsensusOperator.restrict,candidate,consensus.h,wf_consensus_restrict_v1,native_grid.py,Compare exterior values and crop ownership.
+sdk.diagnostics,*,control,,,,Runtime inspection.
+sdk.energy,Verification.check,candidate,energy.h,wf_energy_check_crop_v1,native_energy.py,Crop verification.
+sdk.energy,current_residual,candidate,energy.h,wf_energy_residual_v1,native_energy.py,Crop residual.
+sdk.energy,finish_core,candidate,energy.h,wf_energy_finish_v1,native_energy.py,Guarded correction.
+sdk.exact,verify,candidate,exact.h,wf_exact_verify_v1,native_exact.py,Exact verification.
+sdk.field,solve_field,candidate,field.h,wf_field_solve_v1,native_field.py,Jacobi FP64 path only.
+sdk.global_residual,verify,candidate,global.h,wf_global_add_v1,native_global.py,Residual accumulation.
+sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOperator.diagonal GridOperator.rhs,candidate,grid.h,wf_grid_apply_v1,native_grid.py,Grid operator dispatch.
+sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,native_grid.py,Physical stencil dispatch.
+sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,native_grid.py,Physical sampling.
+sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,native_plan.py,Plan bounds.
+sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,native_plan.py,Plan coupling.
+sdk.plan,Plan.run,candidate,plan.h,wf_plan_run_v1,native_plan.py,Plan run.
+sdk.plan,Plan.validate_cursor,candidate,plan.h,wf_plan_cursor_v1,native_plan.py,Plan cursor.
+sdk.prepared,PreparedRun.execute,alternative,solve.hpp,prepare_rows,native_prepared.py,Verify conversion separately from solver selection.
+sdk.relations,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,native_relations.py,Relational objective.
+sdk.restrict,combine,candidate,restrict.h,wf_stencil_stack_v1,native_restrict.py,Stack restricted archives.
+sdk.restrict,constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Gauge predicate.
+sdk.restrict,prepare restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Stencil restriction.
+sdk.restrict,prepare_nodes,candidate,restrict.h,wf_node_plan_v1,native_restrict.py,Node ownership.
+sdk.sampling,sample_npy sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,native_ct.py,CT sampling without Zarr staging.
+sdk.sampling,sample_zarr,candidate,ct.h,wf_ct_crop_stack_v1,native_ct.py,Sample staged Zarr crops.
+sdk.schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_history_v1,native_schwarz.py,Ordered solve with history.
+sdk.science,GlobalField.solve GlobalField.resume,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Check checkpoint semantics and input pins.
+sdk.science,GlobalField.verify,alternative,stream_verify.hpp,verify_scroll,native/stream_verify.cpp,Compare fresh residual and node coverage.
+sdk.science,Reconstruction.plan,alternative,pipeline.hpp,plan,native/workflow.cpp,Check accepted recipe subset.
+sdk.science,Reconstruction.prepare,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Check input hashes and calibration.
+sdk.science,Reconstruction.run,alternative,volume.hpp,scroll_run,native-volume.sh,Native run format differs from the SDK orchestration.
+sdk.solver,solve_rows,candidate,solver.h,wf_solve_rows_v1,solver_binding.py,Check fixed boundaries and residuals.
+sdk.surfaces,Spiral.correct,alternative,correction.hpp,correct_field,native/correction.cpp,Native recipe conversion required.
+sdk.surfaces,Spiral.extract,alternative,spiral.hpp,spiral_grid,native/spiral.cpp,Verify grid placement and geometry.
+sdk.surfaces,export_sheets,alternative,sheets.hpp,run_sheets,native-sheets.sh,Compare supported output recipes.
+sdk.surfaces,extract,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Check topology and frame.
+sdk.sweeps,run,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Native session format and crash recovery differ.

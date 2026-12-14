@@ -1,3 +1,4 @@
+#include "wf/disk.hpp"
 #include "wf/mesh.hpp"
 #include "system_error.hpp"
 #include "slabs_detail.hpp"
@@ -843,6 +844,118 @@ void solve_lscm(Mesh& mesh, bool strict) {
 
 void seed_lscm(Mesh& mesh) { solve_lscm(mesh,false); }
 void flatten(Mesh& mesh) { solve_lscm(mesh,true); }
+// Keep a spanning tree of the face adjacency graph. Its complement is
+// a cut graph. Prune interior leaves so ordinary disks need no seams.
+Disk cut_component(const Mesh& source) {
+    const Index n=source.vertices.size(), m=source.faces.size();
+    const auto topo=topology(source);
+    require(std::all_of(topo.component.begin(),topo.component.end(),
+                        [](Index id){ return id==0; }),"expected one connected component");
+    const auto next=[](Index k){ return k/3*3+(k+1)%3; };
+    const auto vertex=[&](Index k){ return source.faces[k/3][k%3]; };
+    std::vector<Index> across(m*3,absent);
+    {
+        std::vector<Index> first(topo.edges.size(),absent);
+        for (Index i=0;i<3*m;++i) {
+            const auto e=edge(vertex(i),vertex(next(i)));
+            auto& j=first[std::lower_bound(topo.edges.begin(),topo.edges.end(),e)-topo.edges.begin()];
+            if (j==absent) j=i;
+            else { across[i]=j; across[j]=i; }
+        }
+    }
+    Components corners(m*3);
+    const auto glue=[&](Index i){
+        const auto j=across[i];
+        corners.join(i,next(j));
+        corners.join(next(i),j);
+    };
+    const bool closed=std::none_of(topo.boundary.begin(),topo.boundary.end(),[](bool b){return b;});
+    const bool disk=!closed && n+m==topo.edges.size()+1;
+    if (!disk) {
+        std::vector<bool> seen(m), seam(3*m,true);
+        std::vector<Index> queue{0};
+        seen[0]=true;
+        for (Index k=0;k<queue.size();++k) {
+            for (Index j=0;j<3;++j) {
+                const Index i=3*queue[k]+j, other=across[i];
+                if (other==absent || seen[other/3]) continue;
+                glue(i);
+                seam[i]=seam[other]=false;
+                seen[other/3]=true;
+                queue.push_back(other/3);
+            }
+        }
+        require(queue.size()==m,"disconnected triangle fans");
+        // XOR of incident edge IDs identifies the last one at a leaf.
+        std::vector<Index> degree(n), incident(n);
+        Index remaining=0;
+        for (Index i=0;i<3*m;++i) if (seam[i] && across[i]!=absent && i<across[i]) {
+            ++remaining;
+            for (Index v:{vertex(i),vertex(next(i))}) { ++degree[v]; incident[v]^=i; }
+        }
+        queue.clear();
+        for (Index v=0;v<n;++v) if (degree[v]==1 && !topo.boundary[v]) queue.push_back(v);
+        // Leave at least two consecutive edges on a sphere. One alone
+        // would have coincident endpoints on both sides of the seam.
+        for (Index k=0;k<queue.size() && (!closed || remaining>2);++k) {
+            const Index v=queue[k];
+            if (degree[v]!=1) continue;
+            const Index i=incident[v];
+            glue(i);
+            --remaining;
+            for (Index w:{vertex(i),vertex(next(i))}) {
+                incident[w]^=i;
+                if (--degree[w]==1 && !topo.boundary[w]) queue.push_back(w);
+            }
+        }
+    }
+    Disk result;
+    auto& mesh=result.mesh;
+    mesh.vertices=source.vertices;
+    mesh.faces=source.faces;
+    result.parent.resize(n);
+    std::iota(result.parent.begin(),result.parent.end(),0);
+    if (!disk) {
+        std::vector<Index> copy(3*m,absent);
+        std::vector<bool> used(n);
+        for (Index i=0;i<3*m;++i) {
+            const auto v=vertex(i);
+            auto& idx=copy[corners.root(i)];
+            if (idx==absent) {
+                idx=v;
+                if (used[v]) {
+                    require(mesh.vertices.size()<vertex_limit,"cut exceeds mesh capacity");
+                    idx=mesh.vertices.size();
+                    mesh.vertices.push_back(source.vertices[v]);
+                    result.parent.push_back(v);
+                }
+                used[v]=true;
+            }
+            mesh.faces[i/3][i%3]=idx;
+        }
+    }
+    const auto after=topology(mesh);
+    require(mesh.vertices.size()+m==after.edges.size()+1,"cut did not yield a disk");
+    std::vector<Index> successor(mesh.vertices.size(),absent);
+    for (Index i=0;i<3*m;++i) {
+        if (across[i]!=absent && (disk || (corners.root(i)==corners.root(next(across[i])) &&
+            corners.root(next(i))==corners.root(across[i])))) continue;
+        auto& target=successor[mesh.faces[i/3][i%3]];
+        require(target==absent,"ambiguous disk boundary");
+        target=mesh.faces[i/3][next(i)%3];
+    }
+    const auto count=static_cast<Index>(std::count(after.boundary.begin(),after.boundary.end(),true));
+    require(count>=3,"missing disk boundary");
+    const auto first=static_cast<Index>(std::find(after.boundary.begin(),after.boundary.end(),true)-after.boundary.begin());
+    Index v=first;
+    do {
+        require(v<successor.size() && result.boundary.size()<count,"invalid disk loop");
+        result.boundary.push_back(v);
+        v=successor[v];
+    } while (v!=first);
+    require(result.boundary.size()==count,"multiple boundary loops after cut");
+    return result;
+}
 
 bool check_chart(const Mesh& mesh, bool enforce_distortion) {
     topology(mesh);

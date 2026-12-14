@@ -429,6 +429,27 @@ jobs:
           make client-check
           .venv/bin/python -m pytest -q --tb=short
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../docs/migration/compatibility.csv
+      - name: Check all installed CLI operation routes and worker arguments
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        run: |
+          studio/.venv/bin/python -I -B tools/operation_replay.py \
+            --cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Check the built UI over local HTTPS with OIDC, REST, MCP and worker authentication
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        timeout-minutes: 12
+        run: |
+          (
+            cd studio/apps/web
+            npm ci --no-audit --no-fund
+            npm run build
+            npx --no-install playwright install chromium --only-shell
+          )
+          studio/.venv/bin/python -I -B tools/studio_loopback.py --cli-python "$SCIENCE_PYTHON"
       - name: Preserve the evidence for the installed CPU run
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -443,6 +464,7 @@ jobs:
             ${{ runner.temp }}/ct-check/result.json
             ${{ runner.temp }}/restarts/result.json
             ${{ runner.temp }}/cli-replay.xml
+            ${{ runner.temp }}/operations.json
           retention-days: 3
           if-no-files-found: error
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU

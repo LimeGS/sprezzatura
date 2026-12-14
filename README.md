@@ -106,6 +106,7 @@ Choose the guide that matches your input. Start with a small region of the scan.
 | Surface predictions or fibre traces | [Import a Winding Surface archive](docs/native-winding-import.md), [load prediction maps](docs/native-prediction.md) or [read AFV data](docs/native-afv.md). |
 | A field that the solver has already computed | [Extract several sheets](docs/native-sheets.md), [extract a spiral turn](docs/native-turn.md) or [verify the global residual](docs/native-stream-verify.md). |
 | A field and a known scroll axis | [Extract a range, join ranges or cut a mesh into pieces](docs/native-range.md). |
+| A triangle mesh or adjacent turns | [Prepare UV coordinates](docs/native-disk.md) or [join turn patches](docs/native-splice.md). |
 | A rendered surface | [Check its geometry and CT samples](docs/native-surface-audit.md) or [check spiral continuity](docs/native-spiral-quality.md). |
 | A stopped historical block solve | [Recover the field and observation mask](docs/native-recovery.md). Use them to start a new solve. |
 | A small real CT example | [Replay the PHerc0139 crop](docs/native-real-crop.md) on CPU or CUDA. |

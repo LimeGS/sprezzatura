@@ -273,8 +273,18 @@ def _call(
 def _response(proc, action, decode):
     # 128+N: a cooperative stop after signal N. The engine committed its
     # checkpoint and printed a valid result, so return it marked as stopped.
-    stopped = 128 < proc.returncode < 160 and action in {"solve", "resume", "resume-to", "seed", "restart"}
-    if proc.returncode != 0 and not stopped and not (action == "verify" and proc.returncode == 2):
+    stopped = 128 < proc.returncode < 160 and action in {
+        "solve",
+        "resume",
+        "resume-to",
+        "seed",
+        "restart",
+    }
+    if (
+        proc.returncode != 0
+        and not stopped
+        and not (action == "verify" and proc.returncode == 2)
+    ):
         raise EngineError(proc.stderr.strip() or f"{action} exited {proc.returncode}")
     try:
         data = decode()

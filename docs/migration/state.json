@@ -1,4 +1,17 @@
 {
+  "readme_verification": {
+    "date": "2026-12-14",
+    "base": "a1634952c60286c4e749bb408f80328902929dae",
+    "platform": "Linux x86_64 CPU",
+    "native_ctest_passed": 41,
+    "root_pilot_unittest_passed": 169,
+    "demo_verify": "COMPLETE",
+    "demo_tifxyz": "PASS",
+    "recipe_replay": "COMPLETE",
+    "prepared_examples": "PASS",
+    "test_packages": "PASS",
+    "release_plan": "NOT_RUN"
+  },
   "specification_engineering": {
     "date": "2026-12-14",
     "pr": 22,

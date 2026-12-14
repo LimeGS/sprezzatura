@@ -3,6 +3,14 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## README verification · 14 December 2026
+
+The [quick start](../../README.md#quick-start) uses the standalone CPU executable.
+A clean Linux x86-64 build from [a163495](https://github.com/LimeGS/sprezzatura/commit/a1634952c60286c4e749bb408f80328902929dae)
+passed 41 CTest cases. The demo, TIFXYZ check, recipe replay and both prepared examples passed.
+The root pilot passed 169 tests. Package builds passed. The release plan remained `NOT_RUN`.
+The README changes the repository digest. Use the preceding revision to replay the historical evidence.
+
 ## Specification review · PR 22 · 14 December 2026
 
 [PR 22](https://github.com/LimeGS/sprezzatura/pull/22) adds the [contract register](../specification.md),

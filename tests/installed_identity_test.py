@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,8 +64,10 @@ class InstalledIdentity(unittest.TestCase):
         self.dist.files = [Path("sample/child.py")]
         expected = {"sample/child.py": self.installed}
         self.assertEqual(identity.check(self.project, expected)["files"], 1)
+        stamp = root.stat().st_mtime_ns
         (root / "child").mkdir()
         (root / "child/__init__.py").write_text("raise RuntimeError()")
+        os.utime(root, ns=(stamp, stamp))
         with self.assertRaisesRegex(ValueError, "shadowed module"):
             identity.check(self.project, expected)
 

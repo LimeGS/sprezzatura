@@ -109,6 +109,10 @@ install(FILES engine/include/wf/prepared.hpp engine/include/wf/grid.hpp engine/i
         engine/include/wf/field.hpp
         DESTINATION include/wf)
 if(BUILD_TESTING)
+  add_executable(device_replay tests/native/device_replay.cpp)
+  target_link_libraries(device_replay PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
+  wf_flags(device_replay)
+  add_test(NAME field-device-reference COMMAND device_replay $<TARGET_FILE:wf_solver>)
   add_executable(field_test tests/native/field.cpp)
   target_link_libraries(field_test PRIVATE wf_solver wf_cpu)
   wf_flags(field_test)

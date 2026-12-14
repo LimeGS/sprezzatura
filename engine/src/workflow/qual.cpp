@@ -15,6 +15,7 @@
 // The kernel's dense Source descriptor has internal linkage. Keep its single
 // definition here, independent of the optional standalone wf_qual plugin.
 #include "../../../components/cli/src/winding_field/native/qual_spline.cpp"
+#include "qual_sheet.hpp"
 
 namespace wf::flow {
 
@@ -334,6 +335,7 @@ struct Lattice {
 
 struct Fields {
     std::optional<Lattice> pages;
+    std::optional<sheet::Normals> normals;
     Acquisition* disk_input=nullptr;
     Dims native{}, shape{};
     int factor, cells;
@@ -408,6 +410,16 @@ struct Fields {
             for (std::size_t k = 0; k < ids.size(); ++k)
                 axes.direction(tensors.data()+9*k, nx[ids[k]], ny[ids[k]]);
         }
+    }
+
+    // Resident lattices only. The disk path keeps no pooled copy to smooth.
+    void lock(const SheetLock& options) {
+        if (pages) throw std::invalid_argument("the sheet lock requires a resident Qual grid");
+        normals = sheet::normals(pooled.data(), pooled.data()+cells, nx.data(), ny.data(), shape,
+                                 options, [](U8 x, U8 y) {
+                                     const D t = decode(x, y);
+                                     return std::array<double,3>{t.x, t.y, t.z};
+                                 });
     }
 
     void pool_blocks() {
@@ -528,6 +540,11 @@ struct Pairs {
     QualResult result;
     Acquisition* disk_input=nullptr;
     const disk::QualSink* emit=nullptr;
+    // With a sheet lock or a curve request, hold the validated pieces here
+    // and convert them to rows after the consensus pass.
+    std::vector<QualCurve>* collect=nullptr;
+    const SheetLock* lock=nullptr;
+    sheet::Cuts cuts;
 
     Pairs(const Geometry& source, Shape shape, const Geometry& field, double w,
           const std::vector<std::size_t>& dims, Acquisition* source_tiles=nullptr,
@@ -743,6 +760,13 @@ class Tracer {
             p = fitted.data();
             n = samples;
         }
+        if (pairs.collect) {
+            QualCurve curve{family, {}};
+            curve.points.reserve(n);
+            for (int i = 0; i < n; ++i) curve.points.push_back(pairs.physical(p+3*i, fields.factor));
+            pairs.collect->push_back(std::move(curve));
+            return;
+        }
         ++pairs.result.curves;
         Vec a = pairs.physical(p, fields.factor);
         for (int i = 1; i < n; ++i) {
@@ -782,6 +806,17 @@ public:
                 const float* p = points.data()+3*offsets[j];
                 const float* t = tangents.data()+3*offsets[j];
                 const int size = int(offsets[j+1]-offsets[j]);
+                if (pairs.lock) {
+                    // Only the accepted stretches mark coverage. A later seed
+                    // can still trace the fibre that a rejected stretch hid.
+                    for (const auto& [a, b] : sheet::accept(*fields.normals, p, t, size,
+                                                           *pairs.lock, pairs.cuts)) {
+                        check(wf_qual_mark(shape.data(),src,zero.data(),shape.data(),
+                                           coverage,p+3*a,t+3*a,b-a),"coverage");
+                        curve(p+3*a, b-a, src+1);
+                    }
+                    continue;
+                }
                 // Raw traces determine later coverage, independent of fitting.
                 if (fields.pages) mark_pages(*fields.pages,src,p,t,size);
                 else check(wf_qual_mark(shape.data(),src,zero.data(),shape.data(),
@@ -875,6 +910,96 @@ QualResult qual_constraints(const Array& probability, const Geometry& map_grid, 
     Tracer(fields, out, 0).run();
     Tracer(fields, out, 1).run();
     return out.finish();
+}
+
+namespace {
+
+struct Traced {
+    QualCurves curves;
+    Pairs pairs;
+};
+
+void check_lock(const SheetLock& o) {
+    const auto positive = [](double x) { return std::isfinite(x) && x > 0; };
+    if (!positive(o.slab_sigma) || !positive(o.signed_sigma) || !positive(o.agree_degrees) ||
+        !positive(o.off_plane_degrees) || !positive(o.drift_limit) || o.drift_window < 1 ||
+        o.drop < 0 || o.min_points < 2 || !positive(o.radius) || !positive(o.layer) ||
+        !positive(o.shift) || !positive(o.sample) || !positive(o.windows[0]) ||
+        !positive(o.windows[1]) || o.min_neighbours < 1 || !(o.agreement > 0 && o.agreement <= 1) ||
+        !(o.drop_length >= 0) || !(o.min_length >= 0) || !(o.slab_ratio >= 1) ||
+        !(o.cross_min >= 0 && o.cross_min <= 1) || !(o.family_weight >= 0))
+        throw std::invalid_argument("invalid sheet lock options");
+}
+
+Traced trace_curves(const Array& probability, const Geometry& map_grid, Shape field_shape,
+                    const Geometry& field_grid, double weight, int downsample,
+                    const SheetLock& lock) {
+    if (lock.enabled) check_lock(lock);
+    Traced out{{}, Pairs(map_grid, field_shape, field_grid, weight, probability.shape)};
+    Fields fields(probability, downsample);
+    if (lock.enabled) {
+        fields.lock(lock);
+        out.pairs.lock = &lock;
+        out.curves.normal_coverage = fields.normals->both
+            ? double(fields.normals->valid)/double(fields.normals->both) : 0.;
+    }
+    out.pairs.collect = &out.curves.curves;
+    Tracer(fields, out.pairs, 0).run();
+    Tracer(fields, out.pairs, 1).run();
+    out.pairs.collect = nullptr;
+    out.curves.seeds = out.pairs.result.seeds;
+    out.curves.no_normal = out.pairs.cuts.no_normal;
+    out.curves.off_plane = out.pairs.cuts.off_plane;
+    out.curves.drift = out.pairs.cuts.drift;
+    if (lock.enabled && lock.consensus) {
+        const int factor = fields.factor;
+        const auto& normals = *fields.normals;
+        const auto normal = [&](const Vec& q, Vec& n) {
+            double cell[3];
+            for (int d = 0; d < 3; ++d)
+                cell[d] = ((q[d]-map_grid.origin[d])/map_grid.spacing[d]-(factor-1)*.5)/factor;
+            if (!normals.at(cell[0], cell[1], cell[2], n.data())) return false;
+            // A normal is a covector: divide by the spacing, then renormalize.
+            for (int d = 0; d < 3; ++d) n[d] /= map_grid.spacing[d];
+            const double length = std::hypot(n[0], n[1], n[2]);
+            for (double& x : n) x /= length;
+            return true;
+        };
+        out.curves.curves = sheet::neighbour_cut(std::move(out.curves.curves), normal, lock,
+                                                 &out.curves.consensus);
+    }
+    return out;
+}
+
+} // namespace
+
+QualCurves qual_curves(const Array& probability, const Geometry& geometry, int downsample,
+                       const SheetLock& lock) {
+    if (probability.shape.size() != 4)
+        throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities");
+    const Shape shape{probability.shape[1], probability.shape[2], probability.shape[3]};
+    return trace_curves(probability, geometry, shape, geometry, 0., downsample, lock).curves;
+}
+
+QualResult qual_constraints(const Array& probability, const Geometry& map_grid, Shape field_shape,
+                            const Geometry& field_grid, double weight, int downsample,
+                            const SheetLock& lock) {
+    if (!lock.enabled)
+        return qual_constraints(probability, map_grid, field_shape, field_grid, weight, downsample);
+    auto traced = trace_curves(probability, map_grid, field_shape, field_grid, weight, downsample, lock);
+    auto& pairs = traced.pairs;
+    for (const auto& curve : traced.curves.curves) {
+        ++pairs.result.curves;
+        for (std::size_t i = 1; i < curve.points.size(); ++i)
+            pairs.segment(curve.points[i-1], curve.points[i]);
+    }
+    return pairs.finish();
+}
+
+std::vector<QualCurve> sheet_neighbour_cut(std::vector<QualCurve> curves,
+    const std::function<bool(const Vec&, Vec&)>& normal, const SheetLock& lock, std::size_t* cuts) {
+    check_lock(lock);
+    return sheet::neighbour_cut(std::move(curves), normal, lock, cuts);
 }
 
 void disk::trace_qual(const Path& channels,bool last,const Path& observed,const Path& support,

@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Sheet lock for Qual traces · 14 December 2026
+
+`wf::flow::qual_curves` and a new `qual_constraints` overload accept a `SheetLock` option. The default leaves every existing route unchanged.
+With the lock, the facade estimates a sheet normal from the vertical and horizontal fibre evidence alone, removes path stretches that leave the sheet plane or lack a normal, and cuts a curve where its neighbours of the same family shift along the normal. It reads no field, surface or Lasagna input.
+The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
+[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-native-qual-trace-facade) adds six requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the option.
+
+A Linux x86-64 Release build passed 80 CTest cases. `make check-fast` and `make verify-pilot` passed.
+On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 73 to 94 percent of the traced length.
+The lock supports resident grids only. No real scan, paged grid or GPU exercised it, and it has no command line entry or curve file writer.
+
 ## Public entry review and product exchange · 14 December 2026
 
 All 1,369 public-name definition sites in the three selected Python trees

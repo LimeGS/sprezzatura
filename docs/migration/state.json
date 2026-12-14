@@ -1,4 +1,17 @@
 {
+  "qual_sheet_lock": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-015",
+    "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061"],
+    "ctest_cases": 80,
+    "default": "unchanged",
+    "synthetic_crops": 7,
+    "synthetic_sheet_changes_locked": 0,
+    "paged_grid": "unsupported",
+    "real_scroll": "pending",
+    "gpu": "untested",
+    "qualified": false
+  },
   "product_exchange": {
     "date": "2026-12-14",
     "native_cpu_tests": 81,

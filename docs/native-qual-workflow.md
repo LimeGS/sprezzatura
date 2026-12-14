@@ -43,6 +43,57 @@ Targets default to zero and groups remain unset. The weight applies to
 each pair. The result counts all candidate seeds and all validated pieces
 after splitting. Empty support yields zero rows.
 
+## Lock traces to a sheet
+
+The reference tracer follows a probability ridge. Where two sheets touch,
+the ridge can continue on the neighbouring sheet. Enable `SheetLock` to
+cut each fibre at such a place. The default leaves the lock disabled, and
+a disabled lock returns the same rows as the call without it.
+
+```cpp
+wf::flow::SheetLock lock;
+lock.enabled = true;
+auto rows = wf::flow::qual_constraints(probability, map_grid, shape, field_grid, 3., 2, lock);
+auto fibres = wf::flow::qual_curves(probability, map_grid, 2, lock);
+```
+
+The lock uses the two probability channels alone. It reads no field,
+surface model or other product, so the field can still treat fibres and
+surfaces as independent evidence. Two estimates of the sheet normal must
+agree within 20 degrees in each tracing cell. The first is the cross
+product of the dominant vertical and horizontal fibre directions within
+a Gaussian slab of three cells. The second is the main axis of the slab
+structure tensor of the signed field V minus H. Its largest eigenvalue
+must be at least twice the next. A cell with one family alone has no normal.
+
+The lock tests each raw path before the path marks coverage. It removes
+a point with no normal. It removes a point whose tangent leaves the sheet
+plane by more than 20 degrees. It removes a window of 12 steps whose net
+displacement along the normal exceeds one tracing cell. It also removes
+four points on each side of a removed point. A remaining stretch needs
+eight points. Only remaining stretches mark coverage, so a later seed
+can trace the fibre that a removed stretch covered. The lock never
+joins two stretches.
+
+The neighbour pass then compares each curve with same-family curves
+within 250 physical units and 150 units along the normal. It cuts a curve
+where at least two thirds of three or more neighbours shift by more than
+35 units along the normal, in one direction, within 300 or 600 units.
+It removes 100 units on each side of the cut. Give the geometry in
+micrometres for these defaults. Set `consensus` to false to skip the pass.
+`sheet_neighbour_cut` applies this pass alone to curves from another
+source. Supply the normal through a callback.
+
+`qual_curves` returns the validated curves in physical XYZ with their
+family, the seed count and the number of removed stretches per rule.
+`normal_coverage` is the share of cells near both families that received
+a normal. The lock needs a resident grid. The disk solver does not offer it.
+
+On seven synthetic scenes with known sheets, the unlocked tracer made
+5.0 to 60.2 sheet changes per metre of fibre. The locked tracer made none
+and kept 73 to 94 percent of the traced length. These scenes share the
+assumptions of the lock. No real acquisition has been measured.
+
 ## Processing and dependencies
 
 The facade uses [the pinned Qual kernels](../components/cli/src/winding_field/native/qual_spline.cpp)

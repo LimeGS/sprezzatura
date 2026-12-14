@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -536,7 +537,156 @@ void pipeline() {
 
 } // namespace
 
+// Alternating layers: channel 1 runs along X at z 8, 24, 40 and channel 0
+// along Y at z 16, 32. With a relay, one X fibre of the top layer comes down
+// onto the fibre below it and ends, and the layer between them is missing.
+const Geometry iso{{0.,0.,0.}, {8.,8.,8.}};
+
+Array layered(bool relay) {
+    const int nz = 48, ny = 64, nx = 128;
+    auto p = fixture(nz,ny,nx);
+    const auto tube = [](double lateral, double normal) {
+        return .9*std::exp(-sq(lateral)/8.-sq(normal)/5.12);
+    };
+    const auto ramp = [](double x) { // height of the descending fibre above z 24
+        const double u = std::clamp((x-30.)/26., 0., 1.);
+        return 2.+14.*(.5+.5*std::cos(3.14159265358979323846*u));
+    };
+    for (int z = 0; z < nz; ++z)
+        for (int y = 0; y < ny; ++y)
+            for (int x = 0; x < nx; ++x) {
+                double v = 0, h = 0;
+                for (int layer : {16,32})
+                    for (int lane = 8; lane < nx; lane += 12) v = std::max(v, tube(x-lane, z-layer));
+                for (int layer : {8,24,40})
+                    for (int lane = 8; lane < ny; lane += 12) {
+                        if (relay && lane == 32 && layer == 40) {
+                            if (x <= 72) h = std::max(h, tube(y-lane, z-24-ramp(x)));
+                        } else if (relay && lane == 32 && layer == 24) {
+                            if (x >= 56) h = std::max(h, tube(y-lane, z-layer));
+                        } else h = std::max(h, tube(y-lane, z-layer));
+                    }
+                if (relay) {
+                    const double along = std::clamp(double(x), 30., 80.)-x;
+                    v *= 1-std::exp(-(sq(along)+sq(y-32.)+sq(z-32.))/162.);
+                }
+                const auto i = (std::size_t(z)*ny+y)*nx+x;
+                p.data[i] = v;
+                p.data[i+std::size_t(nz)*ny*nx] = h;
+            }
+    return p;
+}
+
+double span_z(const QualCurve& c) {
+    double lo = c.points[0][2], hi = lo;
+    for (const auto& q : c.points) {
+        lo = std::min(lo, q[2]);
+        hi = std::max(hi, q[2]);
+    }
+    return hi-lo;
+}
+
+double length(const std::vector<QualCurve>& curves) {
+    double sum = 0;
+    for (const auto& c : curves)
+        for (std::size_t i = 1; i < c.points.size(); ++i)
+            sum += std::hypot(c.points[i][0]-c.points[i-1][0], c.points[i][1]-c.points[i-1][1],
+                              c.points[i][2]-c.points[i-1][2]);
+    return sum;
+}
+
+void sheet_lock() {
+    SheetLock lock;
+    lock.enabled = true;
+    // Regular layers: the lock keeps the fibres and no curve leaves its layer.
+    {
+        const auto p = layered(false);
+        const auto plain = qual_curves(p, iso);
+        const auto locked = qual_curves(p, iso, 2, lock);
+        check(plain.no_normal+plain.off_plane+plain.drift+plain.consensus == 0 &&
+              plain.normal_coverage == 0, "disabled sheet lock reported cuts");
+        check(locked.seeds == plain.seeds && plain.curves.size() == 35, "layered fixture trace");
+        check(locked.off_plane+locked.drift+locked.consensus == 0, "sheet lock cut a regular layer");
+        check(locked.normal_coverage > .7 && length(locked.curves) > .8*length(plain.curves),
+              "sheet lock removed regular fibres");
+    }
+    // Relay: without the lock one curve changes layer (16 voxels of 8 units).
+    {
+        const auto p = layered(true);
+        const auto plain = qual_curves(p, iso);
+        const auto locked = qual_curves(p, iso, 2, lock);
+        double widest = 0;
+        for (const auto& c : plain.curves) widest = std::max(widest, span_z(c));
+        check(widest > 96, "relay fixture no longer changes layer");
+        check(!locked.curves.empty() && locked.no_normal > 0, "sheet lock did not act on the relay");
+        for (const auto& c : locked.curves) {
+            check(c.family == 0 || c.family == 1, "curve family");
+            check(span_z(c) < 16, "locked curve changed layer");
+        }
+        // The same curves become field rows.
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto rows = qual_constraints(p, iso, shape, iso, 2.5, 2, lock);
+        check(rows.curves == locked.curves.size() && rows.seeds == locked.seeds, "locked row counts");
+        check_rows(rows, rows.weights.data.size(), shape, iso);
+        check(!rows.weights.data.empty(), "locked rows missing");
+    }
+    // One family alone has no layering: nothing can be placed on a sheet.
+    {
+        const auto p = straight_probability();
+        check(qual_curves(p, geo).curves.size() == 1, "straight curve");
+        const auto locked = qual_curves(p, geo, 2, lock);
+        check(locked.curves.empty() && locked.no_normal > 0 && locked.normal_coverage == 0,
+              "sheet lock traced without a normal");
+        // A disabled lock leaves the rows unchanged.
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto a = qual_constraints(p, geo, shape, geo, 2.5, 2);
+        const auto b = qual_constraints(p, geo, shape, geo, 2.5, 2, SheetLock{});
+        check(a.curves == b.curves && a.seeds == b.seeds && a.nodes.data == b.nodes.data &&
+              a.coefficients.data == b.coefficients.data && a.weights.data == b.weights.data,
+              "disabled sheet lock changed the rows");
+    }
+    // Neighbour consensus on five parallel fibres 100 apart. The middle one
+    // climbs 80 along the normal near x 1000. Only that fibre is cut there.
+    {
+        std::vector<QualCurve> curves(5);
+        for (int k = 0; k < 5; ++k)
+            for (int i = 0; i <= 200; ++i) {
+                const double x = 10.*i;
+                const double step = k == 2 ? 80.*std::clamp((x-950.)/100., 0., 1.) : 0.;
+                curves[k].points.push_back({x, 100.*k, step});
+            }
+        const auto up = [](const Vec&, Vec& n) {
+            n = {0,0,1};
+            return true;
+        };
+        std::size_t cuts = 0;
+        const auto out = sheet_neighbour_cut(curves, up, lock, &cuts);
+        check(cuts == 1 && out.size() == 6, "consensus cut count");
+        std::size_t whole = 0;
+        for (const auto& c : out) {
+            if (c.points.size() == 201) {
+                ++whole;
+                continue;
+            }
+            check(c.points.front()[1] == 200 && span_z(c) == 0, "consensus kept the shifted stretch");
+            check(c.points.back()[0] < 950 || c.points.front()[0] > 1050, "consensus cut position");
+        }
+        check(whole == 4, "consensus cut a neighbour");
+        // Without a normal the curves pass unchanged.
+        const auto none = [](const Vec&, Vec&) { return false; };
+        check(sheet_neighbour_cut(curves, none, lock, &cuts).size() == 5 && cuts == 0,
+              "consensus cut without a normal");
+        auto bad = lock;
+        bad.shift = 0;
+        rejects([&] { sheet_neighbour_cut(curves, up, bad); });
+        bad = lock;
+        bad.min_points = 1;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+    }
+}
+
 int main(int argc,char** argv) {
+
     if (argc==2 && std::string_view(argv[1])=="--lattice") { lattice_capacity(); return 0; }
     if (argc==3 && std::string_view(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string_view(argv[1])=="--count-pages") { count_pages(argv[2]); return 0; }
@@ -548,6 +698,7 @@ int main(int argc,char** argv) {
     straight();
     crossing();
     factor_four();
+    sheet_lock();
     long_fibre(2,0,0,163,398,{5220.630797386169,6096.398676872253,128079.11188149452});
     long_fibre(2,1,1,162,398,{6100.431319236755,128117.27253890038,5221.075345993042});
     long_fibre(4,2,1,162,796,{511755.1411848068,21691.035194396973,25205.56623840332});

@@ -2,6 +2,10 @@
 
 #include "wf/workflow.hpp"
 
+#include <array>
+#include <functional>
+#include <vector>
+
 namespace wf::flow {
 
 struct QualResult {
@@ -27,5 +31,59 @@ QualResult qual_constraints(const Array& probability, const Geometry& geometry,
 QualResult qual_constraints(const Array& probability, const Geometry& map_grid,
                             Shape field_shape, const Geometry& field_grid,
                             double weight = 3., int downsample = 2);
+
+// Sheet lock: cut every traced fibre where it may have changed sheet.
+// The sheet normal comes from the two probability channels alone. No field,
+// surface model or other product is an input. Disabled by default.
+struct SheetLock {
+    bool enabled = false;
+    // Normal: cross product of the dominant V and H directions and the main
+    // axis of the slab tensor of V-H must agree. Lengths are tracing cells.
+    double slab_sigma = 3., signed_sigma = .5, agree_degrees = 20.;
+    double slab_ratio = 2., cross_min = .6, family_weight = .01;
+    // Path rules, applied before a raw path marks coverage.
+    double off_plane_degrees = 20., drift_limit = 1.;
+    int drift_window = 12, drop = 4, min_points = 8;
+    // Neighbour consensus, in the physical unit of the geometry (micrometres).
+    bool consensus = true;
+    double radius = 250., layer = 150., shift = 35., drop_length = 100.;
+    double sample = 35., min_length = 150., agreement = 2./3.;
+    std::array<double,2> windows{300., 600.};
+    int min_neighbours = 3;
+};
+
+struct QualCurve {
+    int family{};             // 0 vertical, 1 horizontal
+    std::vector<Vec> points;  // physical XYZ
+};
+
+struct QualCurves {
+    std::vector<QualCurve> curves;
+    std::size_t seeds{};
+    // Removed stretches by rule: no normal, off plane, drift along the normal,
+    // and neighbour consensus. All are zero when the lock is disabled.
+    std::size_t no_normal{}, off_plane{}, drift{}, consensus{};
+    // Share of tracing cells with both families nearby that received a normal.
+    double normal_coverage{};
+};
+
+// Trace both channels and return the validated curves instead of field rows.
+// The grid limits of qual_constraints apply.
+QualCurves qual_curves(const Array& probability, const Geometry& geometry,
+                       int downsample = 2, const SheetLock& lock = {});
+
+// qual_constraints with the sheet lock. A disabled lock gives the same rows
+// as the overload without it.
+QualResult qual_constraints(const Array& probability, const Geometry& map_grid,
+                            Shape field_shape, const Geometry& field_grid,
+                            double weight, int downsample, const SheetLock& lock);
+
+// Cut curves where at least `agreement` of `min_neighbours` or more same-family
+// neighbours shift by more than `shift` along the sheet normal, in one direction,
+// within one of the windows. normal(point, out) returns false without a normal.
+// Works on any curves in one physical frame, including an imported AFV.
+std::vector<QualCurve> sheet_neighbour_cut(std::vector<QualCurve> curves,
+    const std::function<bool(const Vec&, Vec&)>& normal, const SheetLock& lock,
+    std::size_t* cuts = nullptr);
 
 } // namespace wf::flow

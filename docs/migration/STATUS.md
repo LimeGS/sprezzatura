@@ -5,14 +5,16 @@ P01 is the first incomplete qualification gate. The full release remains open.
 
 ## Sheet lock for Qual traces · 14 December 2026
 
-`wf::flow::qual_curves` and a new `qual_constraints` overload accept a `SheetLock` option. The default leaves every existing route unchanged.
+`wf::flow::qual_curves` and a new `qual_constraints` overload accept a `SheetLock` option and a worker count. The default leaves every existing route unchanged.
 With the lock, the facade estimates a sheet normal from the vertical and horizontal fibre evidence alone, removes path stretches that leave the sheet plane or lack a normal, and cuts a curve where its neighbours of the same family shift along the normal. It reads no field, surface or Lasagna input.
+The workers prepare the lattices in parallel, trace the two families at the same time and trace seed windows ahead of an ordered commit. The curves and rows do not depend on the worker count.
 The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
-[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-native-qual-trace-facade) adds six requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the option.
+[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-qual-fibre-tracing-and-field-transfer) adds eight requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the options.
 
-A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed.
-On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 73 to 94 percent of the traced length.
-The lock supports resident grids only. No real scan, paged grid or GPU exercised it, and it has no command line entry or curve file writer.
+A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed. A ThreadSanitizer build of the Qual test reported no race.
+On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
+With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
+The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
 
 ## CUDA cell rows · 14 December 2026
 

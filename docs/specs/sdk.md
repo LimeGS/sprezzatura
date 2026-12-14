@@ -347,15 +347,15 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Scope** The [Qual adapter](../native-qual-workflow.md) traces supported source probabilities and converts validated segments into field constraints. An optional sheet lock cuts each fibre where it can change sheet.
 
-**Inputs** Supply contiguous vertical and horizontal probabilities in `[2,Z,Y,X]` order with validity already applied. The pair weight defaults to 3. The pooling factor defaults to 2. The sheet lock is disabled by default. Its neighbour lengths use the physical unit of the geometry.
+**Inputs** Supply contiguous vertical and horizontal probabilities in `[2,Z,Y,X]` order with validity already applied. The pair weight defaults to 3. The pooling factor defaults to 2. The sheet lock is disabled by default. Its neighbour lengths use the physical unit of the geometry. A curve request and the lock overload accept 1 to 64 workers. The default is 1.
 
 **Preconditions** Provide two complete pooling cells per axis at factor 2 or 4. The source limit is 16,777,216 nodes. Tensor axes require the documented LAPACK runtime.
 
 **Postconditions** The result contains seed and validated curve counts before clipping plus rows on the field lattice. Empty support yields zero rows. A curve request returns the validated curves in physical XYZ with the removed stretches per rule.
 
-**Invariants** Each equality row contains two trilinear stencils of opposite sign. The sheet lock reads the two probability channels alone and never joins two stretches. Repeated eigenvalues can yield different axes across numerical libraries.
+**Invariants** Each equality row contains two trilinear stencils of opposite sign. The sheet lock reads the two probability channels alone and never joins two stretches. The curves, their order and the rows do not depend on the worker count. Repeated eigenvalues can yield different axes across numerical libraries.
 
-**Failures** Invalid layouts, unsupported grids and more than 1,048,576 pairs fail without a partial result. A valid field crop can exclude every curve. A sheet lock option outside its domain fails the request. The lock can remove every curve.
+**Failures** Invalid layouts, unsupported grids and more than 1,048,576 pairs fail without a partial result. A valid field crop can exclude every curve. A sheet lock option or a worker count outside its domain fails the request. The lock can remove every curve.
 
 **Effects** The adapter uses resident buffers. With the lock, only accepted stretches mark coverage. Each crop has its own pooling origin and coverage history. The caller owns the returned arrays.
 
@@ -368,10 +368,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-046 | `docs/native-qual-workflow.md` | IF the request exceeds 1,048,576 pairs, THEN the adapter MUST reject the complete request. | Set the straight fixture Z spacing to 1e9. Expect length_error and no returned rows. | TEST | `tests/native/qual.cpp` |
 | SDK-056 | `docs/native-qual-workflow.md` | WHERE the sheet lock is disabled, the Qual adapter MUST return the rows of the call without a lock. | Compare both calls on the straight fixture. Expect equal counts, nodes, coefficients and weights. | TEST | `tests/native/qual.cpp` |
 | SDK-057 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve that changes layer. | Trace the relay fixture. Expect a Z extent above 96 without the lock and below 16 for each locked curve. | TEST | `tests/native/qual.cpp` |
-| SDK-058 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve from one fibre family alone. | Trace the straight fixture with the lock. Expect zero curves and zero normal coverage. | TEST | `tests/native/qual.cpp` |
-| SDK-059 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST keep regular layers. | Trace the layered fixture. Expect no plane, drift or neighbour cut and over 80 percent of the unlocked length. | TEST | `tests/native/qual.cpp` |
+| SDK-058 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve from one fibre family alone. | Trace the straight fixture with the lock. Expect zero curves, skipped seeds and zero normal coverage. | TEST | `tests/native/qual.cpp` |
+| SDK-059 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST keep regular layers. | Trace the layered fixture. Expect no plane, drift or neighbour cut. Expect over 80 percent of the unlocked length with one normal per tracing cell and over 75 percent with the default lattice. | TEST | `tests/native/qual.cpp` |
 | SDK-060 | `docs/native-qual-workflow.md` | The neighbour pass MUST cut only the curve that shifts against its neighbours. | Shift the middle of five parallel curves by 80 units. Expect one cut, four unchanged curves and no shifted stretch. | TEST | `tests/native/qual.cpp` |
-| SDK-061 | `docs/native-qual-workflow.md` | IF a sheet lock option is outside its domain, THEN the Qual adapter MUST reject the request. | Set the shift to 0, then the minimum points to 1. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
+| SDK-061 | `docs/native-qual-workflow.md` | IF a sheet lock option is outside its domain, THEN the Qual adapter MUST reject the request. | Set the shift to 0, the minimum points to 1, then the normal step to 0 and 9. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
+| SDK-062 | `docs/native-qual-workflow.md` | The Qual adapter MUST return the same result for each worker count. | Trace the relay fixture and a fixture of 280 nodes on X with 1, 2, 3 and 8 workers, with and without the lock. Expect equal curves, counts and rows. | TEST | `tests/native/qual.cpp` |
+| SDK-063 | `docs/native-qual-workflow.md` | IF the worker count is outside 1 to 64, THEN the Qual adapter MUST reject the request. | Request 0 and 65 workers. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
 
 ## C-SDK-016 One-window inference and frozen prediction reuse
 

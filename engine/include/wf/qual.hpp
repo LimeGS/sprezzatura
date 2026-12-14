@@ -41,9 +41,13 @@ struct SheetLock {
     // axis of the slab tensor of V-H must agree. Lengths are tracing cells.
     double slab_sigma = 3., signed_sigma = .5, agree_degrees = 20.;
     double slab_ratio = 2., cross_min = .6, family_weight = .01;
+    // One normal per normal_step tracing cells on each axis (1 to 8).
+    int normal_step = 2;
     // Path rules, applied before a raw path marks coverage.
     double off_plane_degrees = 20., drift_limit = 1.;
     int drift_window = 12, drop = 4, min_points = 8;
+    // Start no trace at a seed without a normal.
+    bool seed_normal = true;
     // Neighbour consensus, in the physical unit of the geometry (micrometres).
     bool consensus = true;
     double radius = 250., layer = 150., shift = 35., drop_length = 100.;
@@ -63,20 +67,26 @@ struct QualCurves {
     // Removed stretches by rule: no normal, off plane, drift along the normal,
     // and neighbour consensus. All are zero when the lock is disabled.
     std::size_t no_normal{}, off_plane{}, drift{}, consensus{};
+    // Seeds that started no trace because they have no normal (seed_normal).
+    std::size_t skipped_seeds{};
     // Share of tracing cells with both families nearby that received a normal.
     double normal_coverage{};
 };
 
 // Trace both channels and return the validated curves instead of field rows.
-// The grid limits of qual_constraints apply.
+// The grid limits of qual_constraints apply. `workers` (1 to 64) sets the
+// threads that prepare the lattices and trace the two families. The curves
+// and their order do not depend on it.
 QualCurves qual_curves(const Array& probability, const Geometry& geometry,
-                       int downsample = 2, const SheetLock& lock = {});
+                       int downsample = 2, const SheetLock& lock = {},
+                       std::size_t workers = 1);
 
-// qual_constraints with the sheet lock. A disabled lock gives the same rows
-// as the overload without it.
+// qual_constraints with the sheet lock and worker threads. A disabled lock
+// gives the same rows as the overload without it, for any worker count.
 QualResult qual_constraints(const Array& probability, const Geometry& map_grid,
                             Shape field_shape, const Geometry& field_grid,
-                            double weight, int downsample, const SheetLock& lock);
+                            double weight, int downsample, const SheetLock& lock,
+                            std::size_t workers = 1);
 
 // Cut curves where at least `agreement` of `min_neighbours` or more same-family
 // neighbours shift by more than `shift` along the sheet normal, in one direction,

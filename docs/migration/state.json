@@ -2,8 +2,11 @@
   "qual_sheet_lock": {
     "date": "2026-12-14",
     "contract": "C-SDK-015",
-    "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061"],
+    "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061", "SDK-062", "SDK-063"],
     "ctest_cases": 81,
+    "worker_result": "independent of the worker count",
+    "thread_sanitizer": "no report on the Qual test",
+    "timing": "shared cloud host, not a production measurement",
     "default": "unchanged",
     "synthetic_crops": 7,
     "synthetic_sheet_changes_locked": 0,

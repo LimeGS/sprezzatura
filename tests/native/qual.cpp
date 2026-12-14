@@ -542,8 +542,8 @@ void pipeline() {
 // onto the fibre below it and ends, and the layer between them is missing.
 const Geometry iso{{0.,0.,0.}, {8.,8.,8.}};
 
-Array layered(bool relay) {
-    const int nz = 48, ny = 64, nx = 128;
+Array layered(bool relay, int nx = 128) {
+    const int nz = 48, ny = 64;
     auto p = fixture(nz,ny,nx);
     const auto tube = [](double lateral, double normal) {
         return .9*std::exp(-sq(lateral)/8.-sq(normal)/5.12);
@@ -602,13 +602,23 @@ void sheet_lock() {
     {
         const auto p = layered(false);
         const auto plain = qual_curves(p, iso);
-        const auto locked = qual_curves(p, iso, 2, lock);
+        auto fine = lock;
+        fine.normal_step = 1;
+        const auto locked = qual_curves(p, iso, 2, fine);
         check(plain.no_normal+plain.off_plane+plain.drift+plain.consensus == 0 &&
               plain.normal_coverage == 0, "disabled sheet lock reported cuts");
         check(locked.seeds == plain.seeds && plain.curves.size() == 35, "layered fixture trace");
         check(locked.off_plane+locked.drift+locked.consensus == 0, "sheet lock cut a regular layer");
         check(locked.normal_coverage > .7 && length(locked.curves) > .8*length(plain.curves),
               "sheet lock removed regular fibres");
+        // The default lattice has one normal per two tracing cells. It keeps
+        // every layer except the one that lies 3.5 tracing cells from the
+        // upper face, which loses its normal.
+        const auto coarse = qual_curves(p, iso, 2, lock);
+        check(coarse.off_plane+coarse.drift+coarse.consensus == 0, "coarse normals cut a regular layer");
+        check(coarse.normal_coverage > .7 && coarse.curves.size() == 30 &&
+              length(coarse.curves) > .75*length(plain.curves), "coarse normals removed regular fibres");
+        for (const auto& c : coarse.curves) check(c.points.front()[2] < 300, "upper layer kept");
     }
     // Relay: without the lock one curve changes layer (16 voxels of 8 units).
     {
@@ -635,7 +645,7 @@ void sheet_lock() {
         const auto p = straight_probability();
         check(qual_curves(p, geo).curves.size() == 1, "straight curve");
         const auto locked = qual_curves(p, geo, 2, lock);
-        check(locked.curves.empty() && locked.no_normal > 0 && locked.normal_coverage == 0,
+        check(locked.curves.empty() && locked.skipped_seeds > 0 && locked.normal_coverage == 0,
               "sheet lock traced without a normal");
         // A disabled lock leaves the rows unchanged.
         const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
@@ -682,6 +692,56 @@ void sheet_lock() {
         bad = lock;
         bad.min_points = 1;
         rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+        bad = lock;
+        bad.normal_step = 0;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+        bad.normal_step = 9;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+    }
+    // One normal per tracing cell gives the same guarantee on the relay.
+    {
+        auto fine = lock;
+        fine.normal_step = 1;
+        fine.seed_normal = false;
+        const auto locked = qual_curves(layered(true), iso, 2, fine);
+        check(!locked.curves.empty() && locked.no_normal > 0, "fine normals did not act on the relay");
+        for (const auto& c : locked.curves) check(span_z(c) < 16, "fine normals changed layer");
+    }
+    // Worker lanes: the same curves and rows for any count. The wide fixture
+    // has more than 128 tracing cells on X, so its tensors run in blocks.
+    {
+        const auto same = [](const QualCurves& a, const QualCurves& b) {
+            if (a.curves.size() != b.curves.size() || a.seeds != b.seeds ||
+                a.no_normal != b.no_normal || a.off_plane != b.off_plane || a.drift != b.drift ||
+                a.consensus != b.consensus || a.skipped_seeds != b.skipped_seeds ||
+                a.normal_coverage != b.normal_coverage)
+                return false;
+            for (std::size_t i = 0; i < a.curves.size(); ++i)
+                if (a.curves[i].family != b.curves[i].family || a.curves[i].points != b.curves[i].points)
+                    return false;
+            return true;
+        };
+        for (const int nx : {128, 280}) {
+            const auto p = layered(true, nx);
+            for (const bool enabled : {false, true}) {
+                auto rules = lock;
+                rules.enabled = enabled;
+                const auto one = qual_curves(p, iso, 2, rules);
+                check(!one.curves.empty(), "worker fixture has no curve");
+                for (const std::size_t workers : {2, 3, 8})
+                    check(same(one, qual_curves(p, iso, 2, rules, workers)),
+                          "worker count changed the curves");
+            }
+        }
+        const auto p = layered(true);
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto a = qual_constraints(p, iso, shape, iso, 2.5, 2);
+        const auto b = qual_constraints(p, iso, shape, iso, 2.5, 2, SheetLock{}, 4);
+        check(a.curves == b.curves && a.seeds == b.seeds && a.nodes.data == b.nodes.data &&
+              a.coefficients.data == b.coefficients.data && a.weights.data == b.weights.data,
+              "worker count changed the rows");
+        rejects([&] { qual_curves(p, iso, 2, lock, 0); });
+        rejects([&] { qual_curves(p, iso, 2, lock, 65); });
     }
 }
 

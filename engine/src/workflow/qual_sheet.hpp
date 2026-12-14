@@ -7,9 +7,13 @@
 #include "wf/qual.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <iterator>
 #include <limits>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -24,29 +28,83 @@ inline int reflect(int i, int n) {
     return i;
 }
 
-// Separable Gaussian with reflected borders, truncated at four sigma.
-inline void blur(std::vector<float>& a, const Dims3& n, double sigma, std::vector<float>& tmp) {
+// Run task(lane) on up to `workers` lanes. The caller's thread is lane 0.
+// The first exception of the lowest lane is rethrown after every lane ends.
+template<class Task>
+void lanes(std::size_t workers, Task&& task) {
+    if (workers <= 1) return task(std::size_t{0});
+    std::vector<std::exception_ptr> error(workers);
+    std::vector<std::thread> threads;
+    const auto run = [&](std::size_t lane) {
+        try {
+            task(lane);
+        } catch (...) {
+            error[lane] = std::current_exception();
+        }
+    };
+    try {
+        for (std::size_t lane = 1; lane < workers; ++lane) threads.emplace_back(run, lane);
+    } catch (...) {
+        error.back() = std::current_exception();
+    }
+    run(0);
+    for (auto& thread : threads) thread.join();
+    for (const auto& e : error)
+        if (e) std::rethrow_exception(e);
+}
+
+// task(begin, end, lane) over contiguous parts of [0, count).
+template<class Task>
+void ranges(std::size_t workers, std::size_t count, Task&& task) {
+    const std::size_t n = std::max<std::size_t>(1, std::min(workers, count));
+    lanes(n, [&](std::size_t lane) { task(count*lane/n, count*(lane+1)/n, lane); });
+}
+
+// task(index, lane) for every index in [0, count), taken in turn by the lanes.
+template<class Task>
+void each(std::size_t workers, std::size_t count, Task&& task) {
+    std::atomic<std::size_t> next{0};
+    lanes(std::max<std::size_t>(1, std::min(workers, count)), [&](std::size_t lane) {
+        for (std::size_t i; (i = next.fetch_add(1)) < count;) task(i, lane);
+    });
+}
+
+// Separable Gaussian with reflected borders, truncated at four sigma. Every
+// output value adds its taps in ascending order, for any worker count.
+inline void blur(std::vector<float>& a, const Dims3& n, double sigma, std::vector<float>& tmp,
+                 std::size_t workers = 1) {
     const int r = std::max(1, int(4*sigma+.5));
     std::vector<double> kernel(2*r+1);
     double sum = 0;
     for (int j = -r; j <= r; ++j) sum += kernel[j+r] = std::exp(-.5*j*j/(sigma*sigma));
     for (double& k : kernel) k /= sum;
-    const std::size_t stride[3] = {std::size_t(n[1])*n[2], std::size_t(n[2]), 1};
+    const std::size_t row = std::size_t(n[2]), plane = std::size_t(n[1])*n[2];
     tmp.resize(a.size());
     for (int axis = 0; axis < 3; ++axis) {
         const int length = n[axis];
-        std::vector<std::size_t> offset(length+2*r);
-        for (int i = 0; i < length+2*r; ++i) offset[i] = reflect(i-r, length)*stride[axis];
-        std::size_t id = 0;
-        for (int z = 0; z < n[0]; ++z)
-            for (int y = 0; y < n[1]; ++y)
-                for (int x = 0; x < n[2]; ++x, ++id) {
-                    const int c = axis == 0 ? z : axis == 1 ? y : x;
-                    const float* line = a.data() + (id - c*stride[axis]);
-                    double value = 0;
-                    for (int j = 0; j <= 2*r; ++j) value += kernel[j]*line[offset[c+j]];
-                    tmp[id] = float(value);
+        std::vector<int> source(length+2*r);
+        for (int i = 0; i < length+2*r; ++i) source[i] = reflect(i-r, length);
+        const float* in = a.data();
+        float* out = tmp.data();
+        ranges(workers, std::size_t(n[0]), [&](std::size_t first, std::size_t last, std::size_t) {
+            std::vector<double> value(row);
+            std::vector<float> padded(axis == 2 ? row+2*r : 0);
+            for (std::size_t z = first; z < last; ++z)
+                for (int y = 0; y < n[1]; ++y) {
+                    const std::size_t at = z*plane+std::size_t(y)*row;
+                    std::fill(value.begin(), value.end(), 0.);
+                    if (axis == 2)
+                        for (std::size_t i = 0; i < padded.size(); ++i) padded[i] = in[at+source[i]];
+                    for (int j = 0; j <= 2*r; ++j) {
+                        const float* line = axis == 2 ? padded.data()+j
+                                          : axis == 1 ? in+z*plane+std::size_t(source[y+j])*row
+                                                      : in+std::size_t(source[z+j])*plane+std::size_t(y)*row;
+                        const double k = kernel[j];
+                        for (std::size_t x = 0; x < row; ++x) value[x] += k*line[x];
+                    }
+                    for (std::size_t x = 0; x < row; ++x) out[at+x] = float(value[x]);
                 }
+        });
         a.swap(tmp);
     }
 }
@@ -98,14 +156,17 @@ inline Eigen3 eigen(const double m[6]) { // xx xy xz yy yz zz
 }
 
 struct Normals {
-    Dims3 shape{};
-    std::vector<float> n; // XYZ per tracing cell. Zero where the estimates disagree.
+    Dims3 shape{};  // tracing lattice
+    Dims3 coarse{}; // normal lattice: one cell per `step` tracing cells on each axis
+    int step = 1;
+    std::vector<float> n; // XYZ per normal cell. Zero where the estimates disagree.
     std::size_t both = 0, valid = 0;
 
+    // Tracing lattice coordinates.
     bool at(double x, double y, double z, double out[3]) const {
         const int i = int(std::floor(x+.5)), j = int(std::floor(y+.5)), k = int(std::floor(z+.5));
         if (i < 0 || j < 0 || k < 0 || i >= shape[2] || j >= shape[1] || k >= shape[0]) return false;
-        const float* p = n.data() + 3*((std::size_t(k)*shape[1]+j)*shape[2]+i);
+        const float* p = n.data() + 3*((std::size_t(k/step)*coarse[1]+j/step)*coarse[2]+i/step);
         out[0] = p[0];
         out[1] = p[1];
         out[2] = p[2];
@@ -113,24 +174,66 @@ struct Normals {
     }
 };
 
+// Mean of value(z, y, x, id, v) over the tracing cells of each normal cell.
+// value returns false for a cell that adds nothing.
+template<class Value>
+void pool(const Dims3& shape, const Dims3& coarse, int step, std::size_t workers, int channels,
+          std::vector<float>* out, Value value) {
+    const std::size_t cells = std::size_t(coarse[0])*coarse[1]*coarse[2];
+    for (int c = 0; c < channels; ++c) out[c].assign(cells, 0.f);
+    ranges(workers, std::size_t(coarse[0]), [&](std::size_t first, std::size_t last, std::size_t) {
+        float v[6] = {};
+        for (std::size_t cz = first; cz < last; ++cz) {
+            const int z0 = int(cz)*step, z1 = std::min(shape[0], z0+step);
+            for (int z = z0; z < z1; ++z)
+                for (int y = 0; y < shape[1]; ++y) {
+                    const std::size_t row = (cz*coarse[1]+y/step)*coarse[2];
+                    std::size_t id = (std::size_t(z)*shape[1]+y)*shape[2];
+                    for (int x = 0; x < shape[2]; ++x, ++id) {
+                        if (!value(z, y, x, id, v)) continue;
+                        for (int c = 0; c < channels; ++c) out[c][row+x/step] += v[c];
+                    }
+                }
+            if (step == 1) continue;
+            for (int cy = 0; cy < coarse[1]; ++cy)
+                for (int cx = 0; cx < coarse[2]; ++cx) {
+                    const float n = float((z1-z0)*std::min(step, shape[1]-cy*step)
+                                          *std::min(step, shape[2]-cx*step));
+                    for (int c = 0; c < channels; ++c) out[c][(cz*coarse[1]+cy)*coarse[2]+cx] /= n;
+                }
+        }
+    });
+}
+
 // v and h are the pooled byte channels. nx and ny hold the encoded tangent of
 // the stronger family in each cell with v+h >= 40. decode returns its XYZ axis.
 template<class Decode>
 Normals normals(const std::uint8_t* v, const std::uint8_t* h, const std::uint8_t* nx,
-                const std::uint8_t* ny, const Dims3& shape, const SheetLock& o, Decode decode) {
+                const std::uint8_t* ny, const Dims3& shape, const SheetLock& o, Decode decode,
+                std::size_t workers = 1) {
     const std::size_t cells = std::size_t(shape[0])*shape[1]*shape[2];
+    const int step = o.normal_step;
     Normals out;
     out.shape = shape;
-    out.n.assign(3*cells, 0.f);
+    out.step = step;
+    for (int d = 0; d < 3; ++d) out.coarse[d] = (shape[d]+step-1)/step;
+    const Dims3 coarse = out.coarse;
+    const std::size_t nodes = std::size_t(coarse[0])*coarse[1]*coarse[2];
+    out.n.assign(3*nodes, 0.f);
+    // The mean over a normal cell already spreads by (step^2-1)/12.
+    const double sigma = step == 1 ? o.slab_sigma
+        : std::sqrt(std::max(o.slab_sigma*o.slab_sigma-(step*step-1)/12., .25))/step;
     std::vector<float> tmp, weight[2];
     for (int f = 0; f < 2; ++f) {
-        weight[f].resize(cells);
         const auto* own = f ? h : v;
-        for (std::size_t i = 0; i < cells; ++i) weight[f][i] = own[i]/255.f;
-        blur(weight[f], shape, o.slab_sigma, tmp);
+        pool(shape, coarse, step, workers, 1, &weight[f], [&](int, int, int, std::size_t i, float* w) {
+            w[0] = own[i]/255.f;
+            return true;
+        });
+        blur(weight[f], coarse, sigma, tmp, workers);
     }
     std::vector<std::size_t> ids;
-    for (std::size_t i = 0; i < cells; ++i)
+    for (std::size_t i = 0; i < nodes; ++i)
         if (weight[0][i] > o.family_weight && weight[1][i] > o.family_weight) ids.push_back(i);
     out.both = ids.size();
     if (ids.empty()) return out;
@@ -139,97 +242,100 @@ Normals normals(const std::uint8_t* v, const std::uint8_t* h, const std::uint8_t
 
     std::vector<float> part[6];
     const auto principal = [&](std::vector<float>& axes, std::vector<float>* ratio) {
-        for (auto& p : part) blur(p, shape, o.slab_sigma, tmp);
+        for (auto& p : part) blur(p, coarse, sigma, tmp, workers);
         axes.resize(3*ids.size());
         if (ratio) ratio->resize(ids.size());
-        for (std::size_t k = 0; k < ids.size(); ++k) {
-            double m[6];
-            for (int c = 0; c < 6; ++c) m[c] = part[c][ids[k]];
-            const auto e = eigen(m);
-            for (int d = 0; d < 3; ++d) axes[3*k+d] = float(e.vector[2][d]);
-            if (ratio) (*ratio)[k] = float(e.value[2]/std::max(e.value[1], 1e-12));
-        }
+        ranges(workers, ids.size(), [&](std::size_t first, std::size_t last, std::size_t) {
+            for (std::size_t k = first; k < last; ++k) {
+                double m[6];
+                for (int c = 0; c < 6; ++c) m[c] = part[c][ids[k]];
+                const auto e = eigen(m);
+                for (int d = 0; d < 3; ++d) axes[3*k+d] = float(e.vector[2][d]);
+                if (ratio) (*ratio)[k] = float(e.value[2]/std::max(e.value[1], 1e-12));
+            }
+        });
     };
     // A: dominant direction of each family, spread into the neighbouring layers.
     std::vector<float> direction[2];
     for (int f = 0; f < 2; ++f) {
-        for (auto& p : part) p.assign(cells, 0.f);
         const auto* own = f ? h : v;
-        for (std::size_t i = 0; i < cells; ++i) {
-            if (v[i]+h[i] < 40 || (h[i] > v[i]) != bool(f)) continue;
+        pool(shape, coarse, step, workers, 6, part, [&](int, int, int, std::size_t i, float* m) {
+            if (v[i]+h[i] < 40 || (h[i] > v[i]) != bool(f)) return false;
             const auto t = decode(nx[i], ny[i]);
             const float w = own[i]/255.f;
-            part[0][i] = float(w*t[0]*t[0]);
-            part[1][i] = float(w*t[0]*t[1]);
-            part[2][i] = float(w*t[0]*t[2]);
-            part[3][i] = float(w*t[1]*t[1]);
-            part[4][i] = float(w*t[1]*t[2]);
-            part[5][i] = float(w*t[2]*t[2]);
-        }
+            m[0] = float(w*t[0]*t[0]);
+            m[1] = float(w*t[0]*t[1]);
+            m[2] = float(w*t[0]*t[2]);
+            m[3] = float(w*t[1]*t[1]);
+            m[4] = float(w*t[1]*t[2]);
+            m[5] = float(w*t[2]*t[2]);
+            return true;
+        });
         principal(direction[f], nullptr);
     }
     // B: slab tensor of the signed field. Along the normal both families add
     // to its gradient. Each in-sheet axis receives one family only.
     std::vector<float> signed_field(cells);
     for (std::size_t i = 0; i < cells; ++i) signed_field[i] = (int(v[i])-int(h[i]))/255.f;
-    blur(signed_field, shape, o.signed_sigma, tmp);
-    for (auto& p : part) p.resize(cells);
+    blur(signed_field, shape, o.signed_sigma, tmp, workers);
     {
         const std::size_t stride[3] = {std::size_t(shape[1])*shape[2], std::size_t(shape[2]), 1};
-        std::size_t id = 0;
-        for (int z = 0; z < shape[0]; ++z)
-            for (int y = 0; y < shape[1]; ++y)
-                for (int x = 0; x < shape[2]; ++x, ++id) {
-                    const int c[3] = {z,y,x};
-                    double g[3]; // ZYX
-                    for (int a = 0; a < 3; ++a) {
-                        const auto lo = c[a] > 0 ? id-stride[a] : id;
-                        const auto hi = c[a] < shape[a]-1 ? id+stride[a] : id;
-                        g[a] = hi == lo ? 0. : (signed_field[hi]-signed_field[lo])/double((hi-lo)/stride[a]);
-                    }
-                    const double gx = g[2], gy = g[1], gz = g[0];
-                    part[0][id] = float(gx*gx);
-                    part[1][id] = float(gx*gy);
-                    part[2][id] = float(gx*gz);
-                    part[3][id] = float(gy*gy);
-                    part[4][id] = float(gy*gz);
-                    part[5][id] = float(gz*gz);
-                }
+        pool(shape, coarse, step, workers, 6, part, [&](int z, int y, int x, std::size_t id, float* m) {
+            const int c[3] = {z,y,x};
+            double g[3]; // ZYX
+            for (int a = 0; a < 3; ++a) {
+                const auto lo = c[a] > 0 ? id-stride[a] : id;
+                const auto hi = c[a] < shape[a]-1 ? id+stride[a] : id;
+                g[a] = hi == lo ? 0. : (signed_field[hi]-signed_field[lo])/double((hi-lo)/stride[a]);
+            }
+            const double gx = g[2], gy = g[1], gz = g[0];
+            m[0] = float(gx*gx);
+            m[1] = float(gx*gy);
+            m[2] = float(gx*gz);
+            m[3] = float(gy*gy);
+            m[4] = float(gy*gz);
+            m[5] = float(gz*gz);
+            return true;
+        });
     }
     signed_field = {};
     std::vector<float> slab, ratio;
     principal(slab, &ratio);
     const double agree = std::cos(o.agree_degrees*3.14159265358979323846/180);
-    for (std::size_t k = 0; k < ids.size(); ++k) {
-        const float* a = direction[0].data()+3*k;
-        const float* b = direction[1].data()+3*k;
-        double cross[3] = {double(a[1])*b[2]-double(a[2])*b[1], double(a[2])*b[0]-double(a[0])*b[2],
-                           double(a[0])*b[1]-double(a[1])*b[0]};
-        const double length = std::sqrt(cross[0]*cross[0]+cross[1]*cross[1]+cross[2]*cross[2]);
-        if (length < o.cross_min || ratio[k] < o.slab_ratio) continue;
-        const float* s = slab.data()+3*k;
-        double dot = 0;
-        for (int d = 0; d < 3; ++d) dot += (cross[d] /= length)*s[d];
-        if (std::abs(dot) < agree) continue;
-        double merged[3], norm = 0;
-        for (int d = 0; d < 3; ++d) {
-            merged[d] = cross[d]*(dot < 0 ? -1 : 1)+s[d];
-            norm += merged[d]*merged[d];
+    std::vector<std::size_t> valid(std::max<std::size_t>(1, workers), 0);
+    ranges(workers, ids.size(), [&](std::size_t first, std::size_t last, std::size_t lane) {
+        for (std::size_t k = first; k < last; ++k) {
+            const float* a = direction[0].data()+3*k;
+            const float* b = direction[1].data()+3*k;
+            double cross[3] = {double(a[1])*b[2]-double(a[2])*b[1], double(a[2])*b[0]-double(a[0])*b[2],
+                               double(a[0])*b[1]-double(a[1])*b[0]};
+            const double length = std::sqrt(cross[0]*cross[0]+cross[1]*cross[1]+cross[2]*cross[2]);
+            if (length < o.cross_min || ratio[k] < o.slab_ratio) continue;
+            const float* s = slab.data()+3*k;
+            double dot = 0;
+            for (int d = 0; d < 3; ++d) dot += (cross[d] /= length)*s[d];
+            if (std::abs(dot) < agree) continue;
+            double merged[3], norm = 0;
+            for (int d = 0; d < 3; ++d) {
+                merged[d] = cross[d]*(dot < 0 ? -1 : 1)+s[d];
+                norm += merged[d]*merged[d];
+            }
+            norm = std::sqrt(norm);
+            // One orientation convention: the largest component is positive.
+            int major = 0;
+            for (int d = 1; d < 3; ++d)
+                if (std::abs(merged[d]) > std::abs(merged[major])) major = d;
+            const double sign = merged[major] < 0 ? -1/norm : 1/norm;
+            for (int d = 0; d < 3; ++d) out.n[3*ids[k]+d] = float(merged[d]*sign);
+            ++valid[lane];
         }
-        norm = std::sqrt(norm);
-        // One orientation convention: the largest component is positive.
-        int major = 0;
-        for (int d = 1; d < 3; ++d)
-            if (std::abs(merged[d]) > std::abs(merged[major])) major = d;
-        const double sign = merged[major] < 0 ? -1/norm : 1/norm;
-        for (int d = 0; d < 3; ++d) out.n[3*ids[k]+d] = float(merged[d]*sign);
-        ++out.valid;
-    }
+    });
+    for (const auto count : valid) out.valid += count;
     return out;
 }
 
 struct Cuts {
-    std::size_t no_normal = 0, off_plane = 0, drift = 0;
+    std::size_t no_normal = 0, off_plane = 0, drift = 0, skipped = 0;
 };
 
 // Accepted index ranges [first, last) of a raw path on the tracing lattice.
@@ -335,10 +441,12 @@ inline Sampled resample(const std::vector<Vec>& line, double spacing) {
 
 template<class Normal>
 std::vector<QualCurve> neighbour_cut(std::vector<QualCurve> curves, const Normal& normal,
-                                    const SheetLock& o, std::size_t* cut_count) {
+                                    const SheetLock& o, std::size_t* cut_count,
+                                    std::size_t workers = 1) {
     constexpr double none = std::numeric_limits<double>::quiet_NaN();
     std::vector<QualCurve> out;
     std::size_t cuts = 0;
+    std::vector<std::size_t> lane_cuts(std::max<std::size_t>(1, workers), 0);
     const auto key = [&](const Vec& q) {
         std::int64_t k = 0;
         for (int d = 0; d < 3; ++d)
@@ -362,13 +470,16 @@ std::vector<QualCurve> neighbour_cut(std::vector<QualCurve> curves, const Normal
             }
         }
         const int short_window = std::max(2, int(std::lround(o.windows[0]/o.sample)));
-        for (std::size_t m = 0; m < members.size(); ++m) {
+        // Each curve reads the shared samples and writes its own pieces.
+        std::vector<std::vector<QualCurve>> pieces(members.size());
+        each(workers, members.size(), [&](std::size_t m, std::size_t lane) {
+            auto& mine = pieces[m];
             auto& curve = curves[members[m]];
             const auto& s = sampled[m];
             const int count = int(s.points.size());
             if (count <= short_window) {
-                out.push_back(std::move(curve));
-                continue;
+                mine.push_back(std::move(curve));
+                return;
             }
             // Normals along the fibre. Carry them through stretches without one.
             std::vector<Vec> n(count);
@@ -430,8 +541,8 @@ std::vector<QualCurve> neighbour_cut(std::vector<QualCurve> curves, const Normal
                 }
             }
             if (int(offsets.size()) < o.min_neighbours) {
-                out.push_back(std::move(curve));
-                continue;
+                mine.push_back(std::move(curve));
+                return;
             }
             const auto& line = curve.points;
             std::vector<char> keep(line.size(), 1);
@@ -467,15 +578,15 @@ std::vector<QualCurve> neighbour_cut(std::vector<QualCurve> curves, const Normal
                     if (keep[closest]) { // the shorter window may have cut here already
                         for (std::size_t i = 0; i < line.size(); ++i)
                             if (std::abs(s.arc[i]-centre) <= half) keep[i] = 0;
-                        ++cuts;
+                        ++lane_cuts[lane];
                         cut = true;
                     }
                     k = last+1;
                 }
             }
             if (!cut) {
-                out.push_back(std::move(curve));
-                continue;
+                mine.push_back(std::move(curve));
+                return;
             }
             for (std::size_t i = 0; i < line.size();) {
                 if (!keep[i]) {
@@ -485,11 +596,15 @@ std::vector<QualCurve> neighbour_cut(std::vector<QualCurve> curves, const Normal
                 std::size_t end = i;
                 while (end < line.size() && keep[end]) ++end;
                 if (end-i >= 2 && s.arc[end-1]-s.arc[i] >= o.min_length)
-                    out.push_back({family, {line.begin()+i, line.begin()+end}});
+                    mine.push_back({family, {line.begin()+i, line.begin()+end}});
                 i = end;
             }
-        }
+        });
+        for (auto& list : pieces)
+            out.insert(out.end(), std::make_move_iterator(list.begin()),
+                       std::make_move_iterator(list.end()));
     }
+    for (const auto count : lane_cuts) cuts += count;
     if (cut_count) *cut_count = cuts;
     return out;
 }

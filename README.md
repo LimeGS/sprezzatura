@@ -113,6 +113,7 @@ Choose the guide that matches your input. Start with a small region of the scan.
 | A small real CT example | [Replay the PHerc0139 crop](docs/native-real-crop.md) on CPU or CUDA. |
 | A mesh or surface grid | [Flatten a mesh](docs/native-mesh.md), [sample the CT volume](docs/native-ct.md) or [export TIFXYZ](docs/native-render.md). |
 | A model and local weights | Use the optional [PyTorch provider](providers/pytorch/README.md) for [one window](docs/native-infer.md) or [resumable tiles](docs/native-infer-tiles.md). |
+| A uint8 CT scan, Qual V2 weights and a GPU | [Predict presence and trace fibres in one stream](docs/native-fibres.md). |
 
 **Check the calibration before you run the solver.** Use XYZ for physical coordinates and ZYX for array indices.
 Use micrometres for spacing and offsets in a native recipe.

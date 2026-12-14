@@ -3,6 +3,7 @@
 #include "wf/workflow.hpp"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -80,6 +81,13 @@ struct QualCurves {
 QualCurves qual_curves(const Array& probability, const Geometry& geometry,
                        int downsample = 2, const SheetLock& lock = {},
                        std::size_t workers = 1);
+// Traces one block that already lies on the tracing lattice. The two maps hold
+// lattice[0]*lattice[1]*lattice[2] bytes in ZYX order, as the pooling kernel
+// writes them. The geometry locates the first acquisition sample of the block.
+// No acquisition copy exists here, so the family check uses this lattice only.
+QualCurves qual_lattice_curves(const std::uint8_t* vertical, const std::uint8_t* horizontal,
+                               Shape lattice, const Geometry& source, int downsample = 2,
+                               const SheetLock& lock = {}, std::size_t workers = 1);
 
 // qual_constraints with the sheet lock and worker threads. A disabled lock
 // gives the same rows as the overload without it, for any worker count.

@@ -27,11 +27,114 @@ def predict(network, name, output, tiled):
             )
 
 
+def stream(network, device, window, border, batch, precision, engine):
+    """Predict whole batches of Qual V2 windows over the private socket.
+
+    Request: b"B", a little-endian uint32 count, then count windows of uint8 CT.
+    Reply: b"Y", then for each window the vertical and the horizontal fibre
+    probability of its core, pooled by two and scaled to uint8.
+    """
+    import socket
+
+    import torch
+    from winding_field._vendor.qual_model import normalize_ct
+
+    if (
+        window % 64
+        or border % 2
+        or not 0 <= 2 * border < window
+        or not 1 <= batch <= 64
+    ):
+        raise ValueError("invalid stream geometry")
+    if precision not in ("fp32", "bf16") or engine not in ("eager", "compile"):
+        raise ValueError("invalid stream options")
+    cuda = torch.device(device).type == "cuda"
+    backbone = network.model.backbone
+
+    class Presence(torch.nn.Module):
+        # Only the segmentation head. The tracer does not read the other heads.
+        def __init__(self):
+            super().__init__()
+            self.backbone = backbone
+
+        def forward(self, x):
+            skips = self.backbone.encoder(x)
+            decoder = self.backbone.decoder
+            x = skips[-1]
+            for i, (up, stage) in enumerate(zip(decoder.transpconvs, decoder.stages)):
+                x = stage(torch.cat((up(x), skips[-i - 2]), dim=1))
+            return decoder.seg_layers[-1](x)
+
+    net = Presence().eval()
+    if cuda:
+        torch.backends.cudnn.benchmark = True
+        net = net.to(memory_format=torch.channels_last_3d)
+    if engine == "compile":
+        net = torch.compile(net)
+    size = window**3
+    core = slice(border, window - border)
+    half = (window - 2 * border) // 2
+    raw = torch.empty((batch, size), dtype=torch.uint8, pin_memory=cuda)
+    view = memoryview(raw.numpy()).cast("B")
+    sock = socket.socket(fileno=0)
+
+    def receive(target):
+        while len(target):
+            n = sock.recv_into(target)
+            if not n:
+                raise EOFError("host closed the stream inside a batch")
+            target = target[n:]
+
+    @torch.inference_mode()
+    def predict(count):
+        # A compiled graph keeps one batch shape. Unused rows hold old samples.
+        rows = batch if engine == "compile" else count
+        x = (
+            raw[:rows]
+            .to(device, non_blocking=True)
+            .view(rows, 1, window, window, window)
+        )
+        x = normalize_ct(x)
+        if cuda:
+            x = x.contiguous(memory_format=torch.channels_last_3d)
+        with torch.autocast(
+            torch.device(device).type, dtype=torch.bfloat16, enabled=precision == "bf16"
+        ):
+            logits = net(x)
+        probabilities = logits[:count].float().softmax(1)[:, 1:3, core, core, core]
+        pooled = torch.nn.functional.avg_pool3d(probabilities, 2)
+        if not torch.isfinite(pooled).all():
+            raise ValueError("Qual V2 returned nonfinite predictions")
+        return (pooled * 255).round_().clamp_(0, 255).to(torch.uint8).cpu().contiguous()
+
+    sock.sendall(b"R")
+    head = bytearray(5)
+    while True:
+        first = sock.recv_into(head, 1)
+        if not first:
+            return
+        receive(memoryview(head)[1:])
+        count = int.from_bytes(head[1:], "little")
+        if head[:1] != b"B" or not 1 <= count <= batch:
+            raise ValueError("invalid stream request")
+        receive(view[: count * size])
+        result = predict(count)
+        if result.shape != (count, 2, half, half, half):
+            raise ValueError("invalid stream result")
+        sock.sendall(b"Y")
+        sock.sendall(memoryview(result.numpy()).cast("B"))
+
+
 def main(name, device, checkpoint, output, *options):
-    if options not in ((), ("--tiles",)):
+    streaming = len(options) == 6 and options[0] == "--stream" and name == "qual-v2"
+    if options not in ((), ("--tiles",)) and not streaming:
         raise ValueError("invalid provider options")
     classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
+    if streaming:
+        window, border, batch = (int(text) for text in options[1:4])
+        stream(network, device, window, border, batch, options[4], options[5])
+        return
     if not options:
         predict(network, name, Path(output), False)
         return

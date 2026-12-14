@@ -36,6 +36,10 @@ public:
     const std::vector<std::size_t>& shape() const;
     const std::vector<std::size_t>& chunks() const; // empty for NPY
     Array crop(Shape lo, Shape hi) const;
+    // Rank-three C-order uint8 sources only. Writes (hi-lo) bytes in ZYX order.
+    // This call keeps no state, so threads can read disjoint crops at once.
+    // An absent Zarr chunk yields zeros if the fill value is zero or null.
+    void bytes(Shape lo, Shape hi, unsigned char* output) const;
 };
 
 } // namespace wf::flow

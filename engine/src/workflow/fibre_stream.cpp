@@ -1,0 +1,864 @@
+#include "wf/fibre_stream.hpp"
+#include "wf/arrays.hpp"
+#include "wf/json.hpp"
+#include "wf/qual.hpp"
+#include "arrays_detail.hpp"
+#include "system_error.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <fcntl.h>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace wf::flow {
+namespace {
+namespace fs = std::filesystem;
+using U8 = unsigned char;
+using Index = std::size_t;
+using Dims = std::array<Index,3>; // ZYX
+using arrays::require;
+using Clock = std::chrono::steady_clock;
+
+double seconds(Clock::time_point from) {
+    return std::chrono::duration<double>(Clock::now()-from).count();
+}
+
+struct Settings {
+    Path ct;
+    Dims lo{}, size{};
+    Vec spacing{1,1,1}; // XYZ micrometres
+    Index window = 128, border = 16, batch = 4, readers = 4, tracers = 4;
+    Index block = 256, halo = 16;
+    std::string precision = "bf16", engine = "eager";
+    int air = 0;
+    SheetLock lock;
+};
+
+Dims triple(const Json& j) {
+    const auto& a = j.array();
+    require(a.size() == 3, "expected three ZYX values");
+    return {a[0].size_value(), a[1].size_value(), a[2].size_value()};
+}
+
+Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<ArrayReader>& owner) {
+    const auto j = read_json(file);
+    for (const auto& [key, value] : j.object()) {
+        (void)value;
+        static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
+            "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
+            "sheet_lock"};
+        require(std::find(std::begin(known), std::end(known), key) != std::end(known),
+                "unknown fibre stream key: " + key);
+    }
+    require(j.at("schema").str() == "sprezzatura-fibres-v1", "invalid fibre stream schema");
+    Settings s;
+    const auto& ct = j.at("ct");
+    const auto base = fs::absolute(file).parent_path();
+    s.ct = ct.is_string() ? ct.str() : ct.at("path").str();
+    if (s.ct.is_relative()) s.ct = base/s.ct;
+    owner = std::make_unique<ArrayReader>(s.ct);
+    reader = owner.get();
+    const auto& extent = reader->shape();
+    require(extent.size() == 3, "fibre stream needs rank-three ZYX CT");
+    Dims hi{extent[0], extent[1], extent[2]};
+    if (ct.is_object()) {
+        for (const auto& [key, value] : ct.object()) {
+            (void)value;
+            require(key == "path" || key == "lo" || key == "hi", "unknown CT key: " + key);
+        }
+        if (ct.has("lo")) s.lo = triple(ct.at("lo"));
+        if (ct.has("hi")) hi = triple(ct.at("hi"));
+    }
+    for (int d = 0; d < 3; ++d) {
+        require(s.lo[d] < hi[d] && hi[d] <= extent[d], "CT selection outside source");
+        s.size[d] = hi[d]-s.lo[d];
+        require(s.size[d] >= 4 && s.size[d] <= (Index{1} << 24), "CT selection axis out of range");
+    }
+    const auto& pitch = j.at("spacing_xyz").array();
+    require(pitch.size() == 3, "expected XYZ spacing");
+    for (int d = 0; d < 3; ++d) {
+        s.spacing[d] = pitch[d].number();
+        require(std::isfinite(s.spacing[d]) && s.spacing[d] > 0, "invalid CT spacing");
+    }
+    const auto count = [&](const char* key, Index fallback, Index low, Index high) {
+        if (!j.has(key)) return fallback;
+        const auto n = j.at(key).size_value();
+        require(n >= low && n <= high, std::string("fibre stream value out of range: ") + key);
+        return n;
+    };
+    s.window = count("window", s.window, 64, 512);
+    s.border = count("border", s.border, 0, 96);
+    s.batch = count("batch", s.batch, 1, 64);
+    // By default the decoders take a quarter of the threads and the tracers the rest.
+    const Index threads = std::max<Index>(4, std::thread::hardware_concurrency());
+    s.readers = count("readers", std::clamp<Index>(threads/4, 2, 8), 1, 64);
+    s.tracers = count("tracers", std::min<Index>(256, threads-s.readers), 1, 256);
+    s.block = count("trace_block", s.block, 16, 512);
+    s.halo = count("trace_halo", s.halo, 0, 128);
+    s.air = int(count("air", 0, 0, 254));
+    // The network has six halvings. Pooling by two needs an even border.
+    require(s.window%64 == 0 && s.border%2 == 0 && 2*s.border < s.window,
+            "window must be a multiple of 64 with an even border below half of it");
+    require(s.block+2*s.halo <= 640, "trace block with halo exceeds 640 cells");
+    if (j.has("precision")) s.precision = j.at("precision").str();
+    require(s.precision == "bf16" || s.precision == "fp32", "precision must be bf16 or fp32");
+    if (j.has("engine")) s.engine = j.at("engine").str();
+    require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
+    s.lock.enabled = !j.has("sheet_lock") || j.at("sheet_lock").boolean();
+    return s;
+}
+
+template<class Body> void parallel(Index threads, Index count, Body&& body) {
+    std::atomic<Index> next{0};
+    std::exception_ptr error;
+    std::mutex guard;
+    const auto run = [&] {
+        try {
+            for (Index i; (i = next.fetch_add(1)) < count;) body(i);
+        } catch (...) {
+            std::lock_guard lock(guard);
+            if (!error) error = std::current_exception();
+            next = count;
+        }
+    };
+    std::vector<std::thread> pool;
+    for (Index t = 1; t < std::min(threads, count); ++t) pool.emplace_back(run);
+    run();
+    for (auto& t : pool) t.join();
+    if (error) std::rethrow_exception(error);
+}
+
+template<class T> class Channel {
+    std::mutex guard;
+    std::condition_variable space, items;
+    std::deque<T> queue;
+    Index limit;
+    bool closed = false, broken = false;
+public:
+    explicit Channel(Index capacity) : limit(capacity) {}
+    void push(T value) {
+        std::unique_lock lock(guard);
+        space.wait(lock, [&] { return queue.size() < limit || broken; });
+        if (broken) throw std::runtime_error("fibre stream interrupted");
+        queue.push_back(std::move(value));
+        items.notify_one();
+    }
+    bool pop(std::vector<T>& out, Index most) {
+        std::unique_lock lock(guard);
+        items.wait(lock, [&] { return !queue.empty() || closed || broken; });
+        if (broken) throw std::runtime_error("fibre stream interrupted");
+        if (queue.empty()) return false;
+        while (!queue.empty() && out.size() < most) {
+            out.push_back(std::move(queue.front()));
+            queue.pop_front();
+        }
+        space.notify_all();
+        return true;
+    }
+    void close() {
+        std::lock_guard lock(guard);
+        closed = true;
+        items.notify_all();
+    }
+    void abort() {
+        std::lock_guard lock(guard);
+        broken = true;
+        items.notify_all();
+        space.notify_all();
+    }
+};
+
+// One worker per device loads the weights once. A private duplex socket at
+// child fd 0 carries whole batches, so no window or map touches the disk.
+class Worker {
+    int fd = -1;
+    pid_t pid = -1;
+    std::function<bool()> stop;
+
+    void receive(U8* data, Index count) {
+        for (Index done = 0; done < count;) {
+            if (stop()) throw std::runtime_error("fibre stream interrupted");
+            pollfd p{fd, POLLIN, 0};
+            const int rc = poll(&p, 1, 100);
+            if (!rc || (rc < 0 && errno == EINTR)) continue;
+            require(rc > 0, "presence worker socket failed");
+            const auto n = recv(fd, data+done, count-done, 0);
+            if (n < 0 && errno == EINTR) continue;
+            require(n > 0, "presence worker failed");
+            done += Index(n);
+        }
+    }
+    void transmit(const U8* data, Index count) {
+#ifdef MSG_NOSIGNAL
+        constexpr int flags = MSG_NOSIGNAL;
+#else
+        constexpr int flags = 0;
+#endif
+        for (Index done = 0; done < count;) {
+            const auto n = send(fd, data+done, count-done, flags);
+            if (n < 0 && errno == EINTR) continue;
+            require(n > 0, "presence worker unavailable");
+            done += Index(n);
+        }
+    }
+public:
+    Worker(const Path& executable, const Path& checkpoint, const std::string& device,
+           const Path& stage, const Settings& s, std::function<bool()> interrupted)
+        : stop(std::move(interrupted)) {
+        std::string a[]{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
+                        "--stream", std::to_string(s.window), std::to_string(s.border),
+                        std::to_string(s.batch), s.precision, s.engine};
+        std::vector<char*> argv;
+        for (auto& text : a) argv.push_back(text.data());
+        argv.push_back(nullptr);
+        int pair[2];
+        require(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair), "cannot open worker socket");
+        // Later workers must not inherit this end, or the first never sees it close.
+        require(fcntl(pair[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0,
+                "worker socket options");
+        posix_spawn_file_actions_t actions;
+        int rc = posix_spawn_file_actions_init(&actions);
+        if (!rc) {
+            rc = posix_spawn_file_actions_addclose(&actions, pair[0]);
+            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO);
+            if (!rc) rc = posix_spawn_file_actions_addclose(&actions, pair[1]);
+            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+            if (!rc) rc = posix_spawn(&pid, executable.c_str(), &actions, nullptr, argv.data(), environ);
+            posix_spawn_file_actions_destroy(&actions);
+        }
+        close(pair[1]);
+        if (rc) {
+            close(pair[0]);
+            throw std::runtime_error("cannot launch presence worker");
+        }
+        fd = pair[0];
+#ifndef MSG_NOSIGNAL
+        int yes = 1;
+        require(!setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "worker socket options");
+#endif
+    }
+    Worker(const Worker&) = delete;
+    Worker& operator=(const Worker&) = delete;
+    ~Worker() {
+        if (fd >= 0) close(fd);
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+    }
+    // The worker reports once after it has loaded and checked the weights.
+    void ready() {
+        U8 mark = 0;
+        receive(&mark, 1);
+        require(mark == 'R', "presence worker did not start");
+    }
+    void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
+        const std::uint32_t n = std::uint32_t(count);
+        const U8 head[5]{'B', U8(n), U8(n >> 8), U8(n >> 16), U8(n >> 24)};
+        transmit(head, 5);
+        transmit(windows, count*window_bytes);
+        U8 mark = 0;
+        receive(&mark, 1);
+        require(mark == 'Y', "presence worker rejected a batch");
+        receive(cores, count*core_bytes);
+    }
+    void finish() {
+        close(fd);
+        fd = -1;
+        int status = 0;
+        for (int i = 0; i < 600; ++i) {
+            const auto child = waitpid(pid, &status, WNOHANG);
+            if (child == pid) {
+                pid = -1;
+                require(WIFEXITED(status) && !WEXITSTATUS(status), "presence worker failed on shutdown");
+                return;
+            }
+            require(child == 0 || errno == EINTR, "cannot reap presence worker");
+            usleep(50000);
+        }
+        throw std::runtime_error("presence worker shutdown timeout");
+    }
+};
+
+struct Job {
+    Index layer, y, x;
+    std::vector<U8> data;
+};
+struct Block {
+    Index row;
+    Dims lo, hi; // owned tracing cells
+};
+struct Layer {
+    std::vector<U8> data; // two maps of depth*cells[1]*cells[2] bytes
+    Index depth = 0, pending = 0, users = 0;
+    bool complete = false;
+};
+struct Row {
+    Index first = 0, last = 0, remaining = 0; // inclusive layers
+    bool queued = false;
+    std::vector<Block> blocks;
+};
+
+// Even cuts keep every block between half and one and a half nominal widths.
+std::vector<Index> cuts(Index cells, Index nominal) {
+    const Index n = std::max<Index>(1, (cells+nominal/2)/nominal);
+    std::vector<Index> out(n+1);
+    for (Index i = 0; i <= n; ++i) out[i] = i*cells/n;
+    return out;
+}
+
+struct Totals {
+    std::array<std::uint64_t,2> fibres{}, points{};
+    std::array<double,2> length{}; // micrometres
+    std::uint64_t seeds = 0, no_normal = 0, off_plane = 0, drift = 0, consensus = 0, skipped = 0;
+    std::uint64_t blocks = 0, empty_blocks = 0;
+};
+
+class Stream {
+    const Settings& s;
+    const ArrayReader& ct;
+    const RunOptions& options;
+    const Index core, half;  // owned voxels and cells per window axis
+    Dims cells{}, windows{};
+    Index plane;             // samples in one CT plane
+    std::vector<Layer> layers;
+    std::vector<Row> rows;
+    std::mutex state;
+    std::condition_variable room;
+    Index live = 0, cap = 0, queued_rows = 0;
+    Channel<Job> jobs;
+    Channel<Block> blocks;
+    std::atomic<bool> failed{false};
+    std::exception_ptr error;
+    std::mutex error_guard, output_guard;
+    std::ofstream output;
+    Totals totals;
+    std::atomic<std::uint64_t> air{0}, predicted{0};
+    std::atomic<std::uint64_t> read_ns{0}, predict_ns{0}, trace_ns{0};
+
+    bool stopped() const { return failed || (options.stop && options.stop()); }
+
+    void fail() {
+        {
+            std::lock_guard lock(error_guard);
+            if (!error) error = std::current_exception();
+        }
+        failed = true;
+        jobs.abort();
+        blocks.abort();
+        std::lock_guard lock(state);
+        room.notify_all();
+    }
+
+    Index window_base(Index layer) const { return core*layer; } // first owned plane
+
+    // Planes k of a slab hold z = clamp(core*layer - border + k). Read the
+    // planes that the previous layer did not hold.
+    void read_planes(std::vector<U8>& slab, Index layer) {
+        const auto start = Clock::now();
+        const auto base = std::int64_t(window_base(layer)) - std::int64_t(s.border);
+        const std::int64_t first = layer ? std::int64_t(2*s.border) : 0;
+        const std::int64_t za = std::max<std::int64_t>(0, base+first);
+        const std::int64_t zb = std::min<std::int64_t>(std::int64_t(s.size[0])-1, base+std::int64_t(s.window)-1);
+        if (za <= zb) {
+            // One task per chunk column decodes every chunk once.
+            const auto& chunk = ct.chunks();
+            const Index step_y = chunk.empty() ? 256 : chunk[1];
+            const Index step_x = chunk.empty() ? s.size[2] : chunk[2];
+            struct Tile { Index y0, y1, x0, x1; };
+            std::vector<Tile> tiles;
+            const auto edge = [](Index offset, Index step, Index at) { return (offset+at)/step*step; };
+            for (Index y = 0; y < s.size[1];) {
+                const Index y1 = std::min(s.size[1], edge(s.lo[1], step_y, y)+step_y-s.lo[1]);
+                for (Index x = 0; x < s.size[2];) {
+                    const Index x1 = std::min(s.size[2], edge(s.lo[2], step_x, x)+step_x-s.lo[2]);
+                    tiles.push_back({y, y1, x, x1});
+                    x = x1;
+                }
+                y = y1;
+            }
+            const Index depth = Index(zb-za+1);
+            parallel(s.readers, tiles.size(), [&](Index i) {
+                if (stopped()) throw std::runtime_error("fibre stream interrupted");
+                const auto t = tiles[i];
+                const Index h = t.y1-t.y0, w = t.x1-t.x0;
+                std::vector<U8> box(depth*h*w);
+                ct.bytes({s.lo[0]+Index(za), s.lo[1]+t.y0, s.lo[2]+t.x0},
+                         {s.lo[0]+Index(zb)+1, s.lo[1]+t.y1, s.lo[2]+t.x1}, box.data());
+                for (Index z = 0; z < depth; ++z) {
+                    auto* target = slab.data() + Index(za-base+std::int64_t(z))*plane;
+                    for (Index y = 0; y < h; ++y)
+                        std::memcpy(target + (t.y0+y)*s.size[2] + t.x0, box.data() + (z*h+y)*w, w);
+                }
+            });
+        }
+        read_ns += std::uint64_t(seconds(start)*1e9);
+    }
+
+    // Carry the shared planes from the previous slab and repeat the end planes.
+    void close_slab(std::vector<U8>& slab, const std::vector<U8>* previous, Index layer) {
+        const auto base = std::int64_t(window_base(layer)) - std::int64_t(s.border);
+        if (previous)
+            std::memcpy(slab.data(), previous->data()+core*plane, 2*s.border*plane);
+        const std::int64_t last = std::int64_t(s.size[0])-1;
+        for (std::int64_t k = 0; k < std::int64_t(s.window); ++k) {
+            const std::int64_t z = base+k, source = std::clamp<std::int64_t>(z, 0, last)-base;
+            if (source != k) std::memcpy(slab.data()+Index(k)*plane, slab.data()+Index(source)*plane, plane);
+        }
+    }
+
+    bool extract(const std::vector<U8>& slab, Index wy, Index wx, std::vector<U8>& out) const {
+        const Index n = s.window;
+        out.resize(n*n*n);
+        const auto y0 = std::int64_t(core*wy)-std::int64_t(s.border);
+        const auto x0 = std::int64_t(core*wx)-std::int64_t(s.border);
+        const auto ny = std::int64_t(s.size[1]), nx = std::int64_t(s.size[2]);
+        const std::int64_t left = std::clamp<std::int64_t>(-x0, 0, std::int64_t(n));
+        const std::int64_t stop = std::clamp<std::int64_t>(nx-x0, left, std::int64_t(n));
+        U8 peak = 0;
+        for (Index z = 0; z < n; ++z)
+            for (Index y = 0; y < n; ++y) {
+                const auto sy = std::clamp<std::int64_t>(y0+std::int64_t(y), 0, ny-1);
+                const U8* row = slab.data() + z*plane + Index(sy)*s.size[2];
+                U8* target = out.data() + (z*n+y)*n;
+                if (stop > left) std::memcpy(target+left, row+(x0+left), Index(stop-left));
+                // The selection has at least four samples, so an edge sample exists.
+                if (left) std::memset(target, row[0], Index(left));
+                if (stop < std::int64_t(n)) std::memset(target+stop, row[nx-1], n-Index(stop));
+                if (peak <= s.air) peak = std::max(peak, *std::max_element(target, target+n));
+            }
+        return peak > s.air;
+    }
+
+    void window_done(Index layer) {
+        std::unique_lock lock(state);
+        auto& l = layers[layer];
+        if (--l.pending) return;
+        l.complete = true;
+        schedule(lock);
+    }
+
+    // Caller holds the state lock. A row starts once its layers are complete.
+    void schedule(std::unique_lock<std::mutex>&) {
+        for (Index r = 0; r < rows.size(); ++r) {
+            auto& row = rows[r];
+            if (row.queued) continue;
+            bool ready = true;
+            for (Index l = row.first; ready && l <= row.last; ++l) ready = layers[l].complete;
+            if (!ready) continue;
+            row.queued = true;
+            row.remaining = row.blocks.size();
+            ++queued_rows;
+            for (const auto& b : row.blocks) blocks.push(b);
+        }
+        if (queued_rows == rows.size()) blocks.close();
+    }
+
+    void feed(Worker& worker) {
+        const Index window_bytes = s.window*s.window*s.window, core_bytes = 2*half*half*half;
+        std::vector<Job> batch;
+        std::vector<U8> input(s.batch*window_bytes), result(s.batch*core_bytes);
+        for (;;) {
+            batch.clear();
+            if (!jobs.pop(batch, s.batch)) return;
+            for (Index i = 0; i < batch.size(); ++i)
+                std::memcpy(input.data()+i*window_bytes, batch[i].data.data(), window_bytes);
+            const auto start = Clock::now();
+            worker.predict(input.data(), batch.size(), window_bytes, result.data(), core_bytes);
+            predict_ns += std::uint64_t(seconds(start)*1e9);
+            for (Index i = 0; i < batch.size(); ++i) {
+                const auto& job = batch[i];
+                auto& layer = layers[job.layer];
+                const Index area = cells[1]*cells[2];
+                const Index y0 = half*job.y, x0 = half*job.x;
+                const Index width = std::min(half, cells[2]-x0);
+                for (Index c = 0; c < 2; ++c)
+                    for (Index z = 0; z < layer.depth; ++z)
+                        for (Index y = 0; y < half && y0+y < cells[1]; ++y)
+                            std::memcpy(layer.data.data() + (c*layer.depth+z)*area + (y0+y)*cells[2] + x0,
+                                        result.data() + i*core_bytes + ((c*half+z)*half+y)*half, width);
+                ++predicted;
+                window_done(job.layer);
+            }
+        }
+    }
+
+    void trace(const Block& b) {
+        const auto start = Clock::now();
+        Dims lo, size;
+        for (int d = 0; d < 3; ++d) {
+            lo[d] = b.lo[d] > s.halo ? b.lo[d]-s.halo : 0;
+            size[d] = std::min(cells[d], b.hi[d]+s.halo)-lo[d];
+        }
+        const Index count = size[0]*size[1]*size[2], area = cells[1]*cells[2];
+        std::vector<U8> maps(2*count);
+        for (Index c = 0; c < 2; ++c)
+            for (Index z = 0; z < size[0]; ++z) {
+                const auto& layer = layers[(lo[0]+z)/half];
+                const U8* source = layer.data.data() + (c*layer.depth + (lo[0]+z)%half)*area;
+                for (Index y = 0; y < size[1]; ++y)
+                    std::memcpy(maps.data() + c*count + (z*size[1]+y)*size[2],
+                                source + (lo[1]+y)*cells[2] + lo[2], size[2]);
+            }
+        // The tracer seeds only where the two maps reach this sum.
+        bool signal = false;
+        for (Index z = b.lo[0]; !signal && z < b.hi[0]; ++z)
+            for (Index y = b.lo[1]; !signal && y < b.hi[1]; ++y) {
+                const Index at = ((z-lo[0])*size[1] + (y-lo[1]))*size[2] + (b.lo[2]-lo[2]);
+                for (Index x = 0; x < b.hi[2]-b.lo[2]; ++x)
+                    if (int(maps[at+x]) + int(maps[count+at+x]) >= 40) {
+                        signal = true;
+                        break;
+                    }
+            }
+        Totals local;
+        ++local.blocks;
+        std::string bytes;
+        if (!signal) ++local.empty_blocks;
+        else {
+            Geometry geometry;
+            for (int d = 0; d < 3; ++d) {
+                geometry.spacing[d] = s.spacing[d];
+                geometry.origin[d] = s.spacing[d]*double(s.lo[2-d] + 2*lo[2-d]);
+            }
+            auto traced = qual_lattice_curves(maps.data(), maps.data()+count, {size[0], size[1], size[2]},
+                                              geometry, 2, s.lock, 1);
+            local.seeds = traced.seeds;
+            local.no_normal = traced.no_normal;
+            local.off_plane = traced.off_plane;
+            local.drift = traced.drift;
+            local.consensus = traced.consensus;
+            local.skipped = traced.skipped_seeds;
+            // Every point belongs to the block that owns its tracing cell.
+            const auto owned = [&](const Vec& q) {
+                for (int d = 0; d < 3; ++d) {
+                    const double native = q[d]/s.spacing[d] - double(s.lo[2-d]);
+                    const auto cell = Index(std::clamp(std::floor((native+.5)/2), 0.,
+                                                       double(cells[2-d]-1)));
+                    if (cell < b.lo[2-d] || cell >= b.hi[2-d]) return false;
+                }
+                return true;
+            };
+            const auto emit = [&](const QualCurve& curve, Index first, Index last) {
+                if (last-first < 2) return;
+                const auto family = Index(curve.family != 0);
+                const std::uint32_t n = std::uint32_t(last-first);
+                bytes.push_back(char(family));
+                bytes.append(reinterpret_cast<const char*>(&n), 4);
+                for (Index i = first; i < last; ++i) {
+                    float xyz[3];
+                    for (int d = 0; d < 3; ++d) xyz[d] = float(curve.points[i][d]/s.spacing[d]);
+                    bytes.append(reinterpret_cast<const char*>(xyz), 12);
+                    if (i > first) {
+                        const auto& p = curve.points[i-1];
+                        const auto& q = curve.points[i];
+                        local.length[family] += std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
+                    }
+                }
+                ++local.fibres[family];
+                local.points[family] += n;
+            };
+            for (const auto& curve : traced.curves) {
+                Index first = 0;
+                for (Index i = 0; i <= curve.points.size(); ++i) {
+                    if (i < curve.points.size() && owned(curve.points[i])) continue;
+                    emit(curve, first, i);
+                    first = i+1;
+                }
+            }
+        }
+        trace_ns += std::uint64_t(seconds(start)*1e9);
+        {
+            std::lock_guard lock(output_guard);
+            output.write(bytes.data(), std::streamsize(bytes.size()));
+            for (int f = 0; f < 2; ++f) {
+                totals.fibres[f] += local.fibres[f];
+                totals.points[f] += local.points[f];
+                totals.length[f] += local.length[f];
+            }
+            totals.seeds += local.seeds;
+            totals.no_normal += local.no_normal;
+            totals.off_plane += local.off_plane;
+            totals.drift += local.drift;
+            totals.consensus += local.consensus;
+            totals.skipped += local.skipped;
+            totals.blocks += local.blocks;
+            totals.empty_blocks += local.empty_blocks;
+        }
+        std::lock_guard lock(state);
+        auto& row = rows[b.row];
+        if (--row.remaining) return;
+        for (Index l = row.first; l <= row.last; ++l)
+            if (!--layers[l].users) {
+                std::vector<U8>().swap(layers[l].data);
+                --live;
+            }
+        room.notify_all();
+    }
+
+public:
+    Stream(const Settings& settings, const ArrayReader& reader, const RunOptions& run)
+        : s(settings), ct(reader), options(run), core(s.window-2*s.border), half(core/2),
+          plane(s.size[1]*s.size[2]), jobs(4*s.batch), blocks(~Index{0}) {
+        for (int d = 0; d < 3; ++d) {
+            cells[d] = s.size[d]/2;
+            windows[d] = (cells[d]+half-1)/half;
+        }
+        require(windows[0]*windows[1]*windows[2] <= (Index{1} << 40), "too many windows");
+        layers.resize(windows[0]);
+        for (Index l = 0; l < layers.size(); ++l)
+            layers[l].depth = std::min(half, cells[0]-half*l);
+        const auto z = cuts(cells[0], s.block), y = cuts(cells[1], s.block), x = cuts(cells[2], s.block);
+        rows.resize(z.size()-1);
+        for (Index r = 0; r < rows.size(); ++r) {
+            auto& row = rows[r];
+            row.first = (z[r] > s.halo ? z[r]-s.halo : 0)/half;
+            row.last = (std::min(cells[0], z[r+1]+s.halo)-1)/half;
+            for (Index l = row.first; l <= row.last; ++l) ++layers[l].users;
+            cap = std::max(cap, row.last-row.first+5);
+            for (Index i = 0; i+1 < y.size(); ++i)
+                for (Index k = 0; k+1 < x.size(); ++k)
+                    row.blocks.push_back({r, {z[r], y[i], x[k]}, {z[r+1], y[i+1], x[k+1]}});
+        }
+    }
+
+    std::uint64_t window_count() const { return windows[0]*windows[1]*windows[2]; }
+    const Dims& lattice() const { return cells; }
+    Index core_width() const { return core; }
+
+    // Returns false after a stop request.
+    bool run(std::vector<std::unique_ptr<Worker>>& workers, const Path& file, Json::Object& report) {
+        const auto begin = Clock::now();
+        output.open(file, std::ios::binary);
+        output.exceptions(std::ios::failbit|std::ios::badbit);
+        output.write("SPZFIBR1", 8);
+        std::vector<std::thread> pool;
+        for (auto& worker : workers)
+            pool.emplace_back([&, w = worker.get()] { try { feed(*w); } catch (...) { fail(); } });
+        for (Index t = 0; t < s.tracers; ++t)
+            pool.emplace_back([&] {
+                try {
+                    std::vector<Block> one;
+                    for (;;) {
+                        one.clear();
+                        if (!blocks.pop(one, 1)) return;
+                        trace(one[0]);
+                    }
+                } catch (...) { fail(); }
+            });
+        bool paused = false;
+        try {
+            std::vector<U8> slab(s.window*plane), next(s.window*plane);
+            read_planes(slab, 0);
+            close_slab(slab, nullptr, 0);
+            auto mark = Clock::now();
+            for (Index layer = 0; layer < layers.size(); ++layer) {
+                {
+                    std::unique_lock lock(state);
+                    while (!room.wait_for(lock, std::chrono::milliseconds(200),
+                                          [&] { return live < cap || stopped(); })) {}
+                    if (stopped()) { paused = !failed; break; }
+                    auto& l = layers[layer];
+                    l.data.assign(2*l.depth*cells[1]*cells[2], 0);
+                    l.pending = windows[1]*windows[2];
+                    ++live;
+                }
+                // Decode the next planes while this layer feeds the devices.
+                std::exception_ptr ahead_error;
+                std::thread ahead;
+                if (layer+1 < layers.size())
+                    ahead = std::thread([&] {
+                        try { read_planes(next, layer+1); } catch (...) { ahead_error = std::current_exception(); }
+                    });
+                std::exception_ptr local;
+                try {
+                    parallel(s.readers, windows[1]*windows[2], [&](Index i) {
+                        if (stopped()) throw std::runtime_error("fibre stream interrupted");
+                        Job job{layer, i/windows[2], i%windows[2], {}};
+                        if (!extract(slab, job.y, job.x, job.data)) {
+                            ++air;
+                            window_done(layer);
+                        } else jobs.push(std::move(job));
+                    });
+                } catch (...) { local = std::current_exception(); }
+                if (ahead.joinable()) ahead.join();
+                if (local) std::rethrow_exception(local);
+                if (ahead_error) std::rethrow_exception(ahead_error);
+                if (layer+1 < layers.size()) {
+                    close_slab(next, &slab, layer+1);
+                    slab.swap(next);
+                }
+                if (seconds(mark) >= 15) {
+                    mark = Clock::now();
+                    std::fprintf(stderr, "fibres: layer %zu of %zu, %llu windows predicted, %llu air, %.0f s\n",
+                                 layer+1, layers.size(), static_cast<unsigned long long>(predicted.load()),
+                                 static_cast<unsigned long long>(air.load()), seconds(begin));
+                }
+            }
+            jobs.close();
+        } catch (...) { fail(); }
+        if (paused) {
+            jobs.abort();
+            blocks.abort();
+        }
+        for (auto& t : pool) t.join();
+        // A stop request interrupts the workers through the same path as a failure.
+        if (error && !(options.stop && options.stop())) std::rethrow_exception(error);
+        if (error || paused) return false;
+        output.close();
+        const auto real = [](double x) {
+            char text[64];
+            std::snprintf(text, sizeof text, "%.3f", x);
+            return Json(Json::Number{text});
+        };
+        const auto whole = [](std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); };
+        const double wall = seconds(begin);
+        Json::Object fibres, cut, time, win;
+        fibres["vertical"] = whole(totals.fibres[0]);
+        fibres["horizontal"] = whole(totals.fibres[1]);
+        fibres["points"] = whole(totals.points[0]+totals.points[1]);
+        fibres["vertical_mm"] = real(totals.length[0]/1000);
+        fibres["horizontal_mm"] = real(totals.length[1]/1000);
+        cut["seeds"] = whole(totals.seeds);
+        cut["skipped_seeds"] = whole(totals.skipped);
+        cut["no_normal"] = whole(totals.no_normal);
+        cut["off_plane"] = whole(totals.off_plane);
+        cut["drift"] = whole(totals.drift);
+        cut["consensus"] = whole(totals.consensus);
+        win["total"] = whole(window_count());
+        win["air"] = whole(air.load());
+        win["predicted"] = whole(predicted.load());
+        win["per_second"] = real(wall > 0 ? double(predicted.load())/wall : 0);
+        time["wall_seconds"] = real(wall);
+        time["read_seconds"] = real(double(read_ns.load())/1e9);
+        time["worker_seconds"] = real(double(predict_ns.load())/1e9);
+        time["trace_thread_seconds"] = real(double(trace_ns.load())/1e9);
+        report["fibre_totals"] = Json(fibres);
+        report["sheet_lock_cuts"] = Json(cut);
+        report["windows"] = Json(win);
+        report["timing"] = Json(time);
+        report["trace_blocks"] = whole(totals.blocks);
+        report["empty_trace_blocks"] = whole(totals.empty_blocks);
+        return true;
+    }
+};
+
+} // namespace
+
+std::string fibre_stream(const Path& config, const Path& provider, const Path& checkpoint,
+                         const std::string& devices, const RunOptions& options) {
+    require(provider.is_absolute(), "the provider path must be absolute");
+    const ArrayReader* reader = nullptr;
+    std::unique_ptr<ArrayReader> owner;
+    const auto s = parse(config, reader, owner);
+    std::vector<std::string> names;
+    for (std::size_t at = 0; at <= devices.size();) {
+        const auto end = std::min(devices.find(',', at), devices.size());
+        names.push_back(devices.substr(at, end-at));
+        require(!names.back().empty() && names.size() <= 16, "invalid device list");
+        at = end+1;
+    }
+    const auto out = fs::absolute(options.output);
+    require(!out.empty() && !fs::exists(fs::symlink_status(out)), "choose a new output directory");
+    wf::sys::require_io(fs::create_directory(out), "cannot create the output directory", out);
+    const auto stage = out/"stage";
+    wf::sys::require_io(fs::create_directory(stage), "cannot create the worker directory", stage);
+
+    Stream stream(s, *reader, options);
+    const auto begin = Clock::now();
+    const auto stop = [&] { return bool(options.stop && options.stop()); };
+    std::vector<std::unique_ptr<Worker>> workers;
+    for (const auto& name : names)
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+    for (auto& worker : workers) worker->ready();
+    const double load = seconds(begin);
+
+    const auto whole = [](std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); };
+    const auto list = [&](std::initializer_list<std::uint64_t> values) {
+        Json::List items;
+        for (auto v : values) items.push_back(whole(v));
+        return Json(items);
+    };
+    Json::Object report;
+    const bool done = stream.run(workers, out/"fibres.partial", report);
+    Json::Object result;
+    if (!done) {
+        result["status"] = Json(std::string("STOPPED"));
+        result["output"] = Json(out.string());
+        return Json(result).dump();
+    }
+    for (auto& worker : workers) worker->finish();
+    std::error_code ec;
+    fs::remove_all(stage, ec);
+    fs::rename(out/"fibres.partial", out/"fibres.bin");
+
+    char text[64];
+    std::snprintf(text, sizeof text, "%.3f", load);
+    report["schema"] = Json(std::string("sprezzatura-fibres-receipt-v1"));
+    report["status"] = Json(std::string("TRACED"));
+    report["config_sha256"] = Json(file_hash(config));
+    report["checkpoint_sha256"] = Json(file_hash(checkpoint));
+    report["binary_sha256"] = Json(options.binary_sha256);
+    report["ct"] = Json(s.ct.string());
+    report["lo_zyx"] = list({s.lo[0], s.lo[1], s.lo[2]});
+    report["shape_zyx"] = list({s.size[0], s.size[1], s.size[2]});
+    Json::List spacing;
+    for (double h : s.spacing) {
+        char value[64];
+        const auto end = std::to_chars(value, value+sizeof value, h);
+        Json::Number number{std::string(value, std::size_t(end.ptr-value))};
+        spacing.emplace_back(std::move(number));
+    }
+    report["spacing_xyz"] = Json(spacing);
+    report["coordinates"] = Json(std::string("source voxel index, XYZ, float32"));
+    report["window"] = whole(s.window);
+    report["border"] = whole(s.border);
+    report["batch"] = whole(s.batch);
+    report["precision"] = Json(s.precision);
+    report["engine"] = Json(s.engine);
+    report["air"] = whole(std::uint64_t(s.air));
+    report["devices"] = whole(names.size());
+    report["readers"] = whole(s.readers);
+    report["tracers"] = whole(s.tracers);
+    report["trace_block"] = whole(s.block);
+    report["trace_halo"] = whole(s.halo);
+    report["sheet_lock"] = Json(s.lock.enabled);
+    report["model_load_seconds"] = Json(Json::Number{text});
+    report["fibres_bytes"] = whole(fs::file_size(out/"fibres.bin"));
+    {
+        std::ofstream file(out/"fibres.json.partial");
+        file.exceptions(std::ios::failbit|std::ios::badbit);
+        file << Json(report).dump() << '\n';
+    }
+    fs::rename(out/"fibres.json.partial", out/"fibres.json");
+    result["status"] = Json(std::string("TRACED"));
+    result["fibres"] = Json((out/"fibres.bin").string());
+    result["receipt"] = Json((out/"fibres.json").string());
+    result["windows"] = report.at("windows");
+    result["timing"] = report.at("timing");
+    result["fibre_totals"] = report.at("fibre_totals");
+    return Json(result).dump();
+}
+
+} // namespace wf::flow

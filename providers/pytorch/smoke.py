@@ -182,6 +182,115 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         for i in range(2):
             np.testing.assert_allclose(maps["qual"][..., i], probs[i + 1])
 
+    def test_qual_stream(self):
+        # Batches over the socket must match the pinned adapter window by window.
+        plans = json.loads(
+            Path(qual_model.__file__).with_name("qual_plans.json").read_bytes()
+        )
+        cfg = plans["configurations"]["3d_fullres"]["architecture"]["arch_kwargs"]
+        cfg["features_per_stage"] = [2] * cfg["n_stages"]
+        cfg["n_blocks_per_stage"] = [1] * cfg["n_stages"]
+        detector = qual_model.FiberDetector
+        net = detector(plans)
+        extra = {
+            k: v for k, v in net.state_dict().items() if not k.startswith("backbone.")
+        }
+        torch.save(
+            {"network_weights": net.backbone.state_dict(), "auxiliary_weights": extra},
+            self.weights,
+        )
+        digest = models.file_sha(self.weights)
+        rng = np.random.default_rng(23)
+        windows = rng.integers(256, size=(3, 128, 128, 128), dtype=np.uint8)
+        # Give each window its own contrast so that the normalizer matters.
+        windows[1] //= 4
+        windows[2, :64] = 0
+        with (
+            patch.object(qual_model, "FiberDetector", lambda _: detector(plans)),
+            patch.object(models, "QUAL_MODEL_SHA", digest),
+        ):
+            adapter = models.QualV2(path=self.weights, device="cpu", offline=True)
+            expected = []
+            for window in windows:
+                fibres = torch.from_numpy(
+                    adapter.predict(window)[2][16:112, 16:112, 16:112]
+                )
+                pooled = torch.nn.functional.avg_pool3d(fibres.permute(3, 0, 1, 2), 2)
+                expected.append((pooled * 255).round().numpy())
+        self.assertGreater(float(np.ptp(np.stack(expected))), 4.0)
+        child_code = """
+import sys, runpy
+from winding_field import models
+from winding_field._vendor import qual_model
+sys.argv.pop(0)
+models.QUAL_MODEL_SHA = sys.argv.pop()
+detector = qual_model.FiberDetector
+def narrow(plans):
+    cfg = plans["configurations"]["3d_fullres"]["architecture"]["arch_kwargs"]
+    cfg["features_per_stage"] = [2] * cfg["n_stages"]
+    cfg["n_blocks_per_stage"] = [1] * cfg["n_stages"]
+    return detector(plans)
+qual_model.FiberDetector = narrow
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        args = [
+            sys.executable,
+            "-I",
+            "-c",
+            child_code,
+            str(PROVIDER),
+            "qual-v2",
+            "cpu",
+            str(self.weights),
+            str(self.stage),
+            "--stream",
+            "128",
+            "16",
+            "2",
+            "fp32",
+            "eager",
+            digest,
+        ]
+
+        def receive(host, count):
+            data = bytearray()
+            while len(data) < count:
+                part = host.recv(count - len(data))
+                self.assertTrue(part)
+                data += part
+            return bytes(data)
+
+        with contextlib.ExitStack() as stack:
+            host, provider = socket.socketpair()
+            stack.enter_context(host)
+            stack.enter_context(provider)
+            host.settimeout(300)
+            with subprocess.Popen(args, stdin=provider) as process:
+                provider.close()
+                try:
+                    self.assertEqual(receive(host, 1), b"R")
+                    # The weights stay loaded across batches of two and one.
+                    self.weights.unlink()
+                    for first, count in ((0, 2), (2, 1)):
+                        host.sendall(b"B" + count.to_bytes(4, "little"))
+                        host.sendall(windows[first : first + count].tobytes())
+                        self.assertEqual(receive(host, 1), b"Y")
+                        raw = receive(host, count * 2 * 48**3)
+                        result = np.frombuffer(raw, np.uint8).reshape(
+                            count, 2, 48, 48, 48
+                        )
+                        for k in range(count):
+                            error = np.abs(
+                                result[k].astype(np.float32) - expected[first + k]
+                            )
+                            self.assertLessEqual(float(error.max()), 1.0)
+                    host.close()
+                    self.assertEqual(process.wait(timeout=60), 0)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        self.assertEqual(list(self.stage.iterdir()), [])
+
     def test_winding(self):
         net = AtlasWindingModel(
             embed_dim=4, pretrained=False, half_res_winding_heads=True

@@ -60,6 +60,7 @@
     "C-SDK-016": "16d200650a5eb3ffa703c99c00df2bb6531f9534cfdf4e56dcebcc93c982166d",
     "C-SDK-017": "47a42411dfafc0a99282f6a3720fdbde4fbd4640b93725e327c775a7d7e21320",
     "C-SDK-018": "44be83897823ea9e43321d6ea130481fcca17f9104d6c43ca364997a34bfc865",
+    "C-SDK-019": "e344d21333b15b32cee5fa81aee094e97c409109d778d7303cf9abdbedb7d326",
     "C-SRC-001": "dcd771e92d6a20fc0aafc7e979a2dcd9f7a278ab6966d75a46f787ddfa0c6dd4",
     "C-SRC-002": "84c15ed126ac535ee1fefe8b9750648b24ee9c0e1a9b47e92e99a5be4744e2dd",
     "C-SRC-003": "a48d6303413877b32b944927830354e7e44df34bc204f049f158dff8751441a0",
@@ -1160,6 +1161,42 @@
     "SDK-063": [
       "MUST",
       "33f624996224f026c4b0adff9c321f0c53fd199939c6fd768a65a6f21347386a"
+    ],
+    "SDK-064": [
+      "MUST",
+      "479cf381e7c910a3e39067c452f2e08cc7d3caa37a71865c0a46d2a6e8e8e640"
+    ],
+    "SDK-065": [
+      "MUST",
+      "d4e6be520a6c9f98e73e8039b56bed5c39dfd451e6a0bfc5214c5e01c8198ee3"
+    ],
+    "SDK-066": [
+      "MUST NOT",
+      "9e5bf62b78d2cb32341be4b0a1239a130f5cf6f332a3cdb764526b801a0399c9"
+    ],
+    "SDK-067": [
+      "MUST",
+      "08da36532dbdc3c3ded03ccb46bf1e4c111616690d1eb693280b6b643d4dba37"
+    ],
+    "SDK-068": [
+      "MUST",
+      "63253e12347a4c3dc4f1ddc7346c3926c2d80d890af0529557909078cc30a4e0"
+    ],
+    "SDK-069": [
+      "MUST",
+      "2ed6332e778b0d4b914ae6e09b727f997ccf8ba9c9fc6afb57f2d2acce800343"
+    ],
+    "SDK-070": [
+      "MUST",
+      "127ef31480f244cda4e8debb0bea5f50d223f976abd3047f4cec93725de324ee"
+    ],
+    "SDK-071": [
+      "MUST",
+      "ba04bf20ffce9c17770b183dcda3ced6698f70bc14238c8b13d390ff500f29f2"
+    ],
+    "SDK-072": [
+      "MUST",
+      "a5af1143a3ba9a4f2a9ac605c059eac729b27c851e53ae23e9de33eaaa997624"
     ],
     "SRC-001": [
       "MUST",

@@ -446,3 +446,33 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-054 | `providers/pytorch/README.md` | BEFORE loading a checkpoint, the bundled provider MUST verify its pinned SHA-256. | For each supported model supply invalid bytes under the original pins. Expect a SHA-256 ValueError and an empty staging directory. | TEST | `providers/pytorch/smoke.py` |
 | SDK-055 | `providers/pytorch/README.md` | IF the local checkpoint is absent, THEN the offline provider MUST NOT download weights. | Block network calls in the CPU smoke fixture. With each checkpoint absent expect FileNotFoundError and no download attempt. | TEST | `providers/pytorch/smoke.py` |
+
+## C-SDK-019 Streamed fibre presence and tracing
+
+**Scope** The [fibre stream](../native-fibres.md) predicts Qual V2 presence through trusted workers and traces fibres from the pooled probabilities in memory. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
+
+**Inputs** Supply a rank-three C-order uint8 NPY or Zarr v2 source, an optional ZYX selection, the sample pitch and the stream options. Supply one device for each worker.
+
+**Preconditions** Use a trusted absolute provider path and a new output directory. Each selected axis has 4 to 16,777,216 samples. The window is a multiple of 64 and the border is even.
+
+**Postconditions** `TRACED` reports `fibres.bin` and `fibres.json`. Fibre coordinates are XYZ sample indices of the source. The receipt records window counts, fibre totals, lock counters, digests and times.
+
+**Invariants** Cores partition the selection from its first sample. Borders beyond the selection repeat its edge samples. Each fibre point belongs to the block that owns its tracing cell. Blocks check the fibre family on the tracing lattice only.
+
+**Failures** An invalid option, an existing output directory, a worker that does not start and a malformed reply fail the run. A stop request returns `STOPPED`. A stopped or failed run leaves no receipt and cannot resume.
+
+**Effects** One private duplex socket connects the host and each worker. Windows and pooled maps do not reach the disk. Reader and tracer threads run while the workers predict. No GPU run and no real scan support these statements.
+
+**Implementation** `engine/src/workflow/fibre_stream.cpp`, `engine/include/wf/fibre_stream.hpp`, `engine/src/workflow/qual.cpp`, `engine/src/workflow/arrays_zarr.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-064 | `docs/native-fibres.md` | WHEN one trace block covers the selection, the fibre stream MUST return the curves of the direct lattice trace. | Stream the layered fixture from NPY with two workers and from Zarr with one, with and without the lock. Expect the curves of `qual_lattice_curves` on the directly pooled maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-065 | `docs/native-fibres.md` | The fibre stream MUST repeat the edge samples of the selection in each window border. | Use the stand-in worker that predicts from samples one border lower. Expect the curves of the trace of the shifted, edge-repeated maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-066 | `docs/native-fibres.md` | The fibre stream MUST NOT send an air window to a worker. | Stream the fixture of 72 windows with 12 windows of zeros. Expect 12 air windows and 60 predicted windows. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-067 | `docs/native-fibres.md` | WHEN a selection starts at an offset, the fibre stream MUST report fibre coordinates as indices of the source. | Select ZYX 1, 2, 3 to 94, 127, 122. Expect the curves of the direct trace of that crop at its source offset. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-068 | `docs/native-fibres.md` | WHEN several trace blocks cover the selection, the fibre stream MUST write each fibre point once. | Stream with blocks of 32 cells and a halo of 16. Expect 12 blocks, 4 of them empty, and 85 to 105 percent of the single-block fibre length. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-069 | `docs/native-fibres.md` | IF a stream option is outside its domain, THEN the fibre stream MUST reject the request. | Supply an unknown key, a window of 100, a border of 15 and precision fp16. Supply a block of 600 with a halo of 64. Supply a relative provider, then an existing output directory. Expect a refusal each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-070 | `docs/native-fibres.md` | IF a worker fails to start or returns a short reply, THEN the fibre stream MUST fail. | Start the stand-in worker in its failing mode, then in its short-reply mode. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-071 | `docs/native-fibres.md` | IF a stop request arrives, THEN the fibre stream MUST return STOPPED without a receipt. | Request a stop after 40 polls. Expect STOPPED, no `fibres.json` and no `fibres.bin`. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-072 | `providers/pytorch/README.md` | The stream worker MUST return the pooled fibre probabilities of the pinned adapter within one uint8 level. | Send three windows with different contrast in batches of two and one on CPU in FP32. Expect at most one level of difference from the pooled adapter output. | TEST | `providers/pytorch/smoke.py` |

@@ -354,6 +354,27 @@ struct Fields {
         tensor_blocks(disk::qual::edge);
     }
 
+    // Streamed blocks arrive on the tracing lattice. No acquisition copy
+    // exists, so valid() checks the family on this lattice only.
+    Fields(const U8* vertical, const U8* horizontal, Shape lattice, int downsample, std::size_t lanes)
+        : factor(downsample), workers(lanes) {
+        Shape source;
+        for (int i = 0; i < 3; ++i) source[i] = lattice[i]*std::size_t(factor);
+        if (!vertical || !horizontal || !disk::qual_supported(source, factor))
+            throw std::invalid_argument("invalid or oversized Qual tracing lattice");
+        for (int i = 0; i < 3; ++i) {
+            shape[i] = int(lattice[i]);
+            native[i] = shape[i]*factor;
+        }
+        cells = volume(shape);
+        pooled.resize(2*std::size_t(cells));
+        std::copy_n(vertical, cells, pooled.begin());
+        std::copy_n(horizontal, cells, pooled.begin()+cells);
+        nx.assign(cells, 128);
+        ny.assign(cells, 128);
+        tensor_blocks();
+    }
+
     Fields(const Array& input, int downsample, std::size_t lanes = 1)
         : factor(downsample), workers(lanes) {
         if (input.shape.size() != 4 || input.shape[0] != 2 ||
@@ -532,6 +553,7 @@ struct Fields {
         }
         std::vector<float> v(n+1), h(n+1);
         for (int level = 0; level <= 1; ++level) {
+            if (level && full.empty() && !disk_input) break;
             const Dims& dims = level ? native : shape;
             if (level)
                 for (auto& x : points) x = float(x)*factor + (factor-1)*.5f;
@@ -565,6 +587,11 @@ struct Pairs {
     QualResult result;
     Acquisition* disk_input=nullptr;
     const disk::QualSink* emit=nullptr;
+
+    // Curves only. No field grid receives rows.
+    explicit Pairs(const Geometry& source)
+        : map_grid(source), grid{Shape{2,2,2}, source.origin, source.spacing}, upper{}, weight(0),
+          step(1) {}
 
     Pairs(const Geometry& source, Shape shape, const Geometry& field, double w,
           const std::vector<std::size_t>& dims, Acquisition* source_tiles=nullptr,
@@ -1155,6 +1182,9 @@ void check_lock(const SheetLock& o) {
         throw std::invalid_argument("invalid sheet lock options");
 }
 
+void trace_fields(Fields& fields, Traced& out, const Geometry& map_grid, const SheetLock& lock,
+                  std::size_t workers);
+
 Traced trace_curves(const Array& probability, const Geometry& map_grid, Shape field_shape,
                     const Geometry& field_grid, double weight, int downsample,
                     const SheetLock& lock, std::size_t workers) {
@@ -1162,6 +1192,12 @@ Traced trace_curves(const Array& probability, const Geometry& map_grid, Shape fi
     if (!workers || workers > 64) throw std::invalid_argument("Qual workers must be 1 to 64");
     Traced out{{}, Pairs(map_grid, field_shape, field_grid, weight, probability.shape)};
     Fields fields(probability, downsample, workers);
+    trace_fields(fields, out, map_grid, lock, workers);
+    return out;
+}
+
+void trace_fields(Fields& fields, Traced& out, const Geometry& map_grid, const SheetLock& lock,
+                  std::size_t workers) {
     if (lock.enabled) {
         fields.lock(lock);
         out.curves.normal_coverage = fields.normals->both
@@ -1200,10 +1236,23 @@ Traced trace_curves(const Array& probability, const Geometry& map_grid, Shape fi
         out.curves.curves = sheet::neighbour_cut(std::move(out.curves.curves), normal, lock,
                                                  &out.curves.consensus, workers);
     }
-    return out;
 }
 
 } // namespace
+
+QualCurves qual_lattice_curves(const std::uint8_t* vertical, const std::uint8_t* horizontal,
+                               Shape lattice, const Geometry& source, int downsample,
+                               const SheetLock& lock, std::size_t workers) {
+    if (lock.enabled) check_lock(lock);
+    if (!workers || workers > 64) throw std::invalid_argument("Qual workers must be 1 to 64");
+    for (int i = 0; i < 3; ++i)
+        if (!(source.spacing[i] > 0) || !std::isfinite(source.origin[i]))
+            throw std::invalid_argument("invalid Qual lattice geometry");
+    Traced out{{}, Pairs(source)};
+    Fields fields(vertical, horizontal, lattice, downsample, workers);
+    trace_fields(fields, out, source, lock, workers);
+    return std::move(out.curves);
+}
 
 QualCurves qual_curves(const Array& probability, const Geometry& geometry, int downsample,
                        const SheetLock& lock, std::size_t workers) {

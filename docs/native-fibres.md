@@ -69,8 +69,9 @@ The sum of `trace_block` and twice `trace_halo` is at most 640 cells.
 3. Each worker returns the vertical and the horizontal fibre probability
    of each core, pooled by two and scaled to uint8. The coordinator
    assembles these cores into layers of the tracing lattice. With
-   `source_check` the worker also returns the unpooled uint8 probabilities
-   and the coordinator keeps them with the layer.
+   `source_check` the worker also returns the unpooled uint8 probabilities.
+   One store thread per worker packs them as run-length deflate streams
+   and keeps them with the layer. The device does not wait for that work.
 4. A row of trace blocks starts when its layers are complete. Tracer
    threads run while the workers predict later layers.
 5. Each block reads its own cells and a halo, and traces them with
@@ -88,15 +89,18 @@ defaults that is 9 or 10 layers.
 
 | Memory | Without `source_check` | With `source_check` |
 | --- | --- | --- |
-| One predicted window in a live layer, defaults | 0.22 MB | 2.0 MB |
+| One predicted window in a live layer, defaults | 0.22 MB | 0.22 MB and the packed core, at most 2.0 MB |
 | One active block of 288 cells per axis | less than 0.7 GiB | about 0.4 GiB more |
 
 A scan of 8,000 by 8,000 samples has about 7,000 windows per layer. Ten
-live layers of such a scan with no air hold about 140 GB with the source
-check and about 15 GB without it. A smaller `trace_block` holds fewer
-layers. The receipt reports the peak resident memory of the coordinator
-in `peak_resident_bytes`. These figures are estimates from the sizes of
-the buffers. No whole scan supports them.
+live layers of such a scan with no air hold about 15 GB without the source
+check. With it they hold at most 140 GB, divided by the packing ratio. On
+synthetic maps with 6 percent noise the ratio was 2.2 to 2.8. On
+synthetic maps with saturated values it was 6 to 15. No output of the
+real model supports a ratio. A smaller `trace_block` holds fewer layers.
+The receipt reports `source_maps.plain_bytes` and `source_maps.held_bytes`
+for the whole run, and the peak resident memory of the coordinator in
+`peak_resident_bytes`.
 
 ## Read the result
 
@@ -116,6 +120,7 @@ coordinator takes both digests before the first window.
 | `absent_chunk_reads` | Reads of Zarr chunks that are absent and yield the fill value. |
 | `worker_exit` | `clean`, or `failed after the last reply` if a worker failed while it closed. |
 | `peak_resident_bytes` | Peak resident memory of the coordinator without the workers. |
+| `source_maps` | Bytes of the unpooled probabilities of all predicted windows, plain and as held in memory. |
 
 The receipt records these times in seconds.
 

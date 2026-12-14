@@ -20,7 +20,8 @@ A logic review before the first GPU run compared the stream with the villa and f
 Window borders now mirror the selection as the reference predictors do. The last window of an axis now ends at the last tracing cell. Blocks now check the fibre family on the unpooled probabilities also, through `source_check`.
 The review also fixed a default of zero tracer threads on hosts with few threads, silent zeros for unreadable Zarr chunks, a stop during the model load and a discarded result after a late worker failure. The digests are now taken before the run.
 On seven synthetic crops with known layers (outside this repository), one block gave the fibre length of the resident trace within 0.1 percent and no sheet change. Blocks of 64 cells kept 95 to 97 percent of that length with no sheet change.
-With the source check, ten live layers of a scan of 8,000 by 8,000 samples can hold about 140 GB. This figure is an estimate from buffer sizes.
+With the source check, ten live layers of a scan of 8,000 by 8,000 samples would hold about 140 GB of plain unpooled maps. The coordinator now packs each core as a run-length deflate stream on a store thread.
+The packing ratio was 2.2 to 2.8 on noisy synthetic maps. The seven synthetic crops gave the same fibres with packing. No output of the real model supports a ratio.
 
 ## Sheet lock for Qual traces · 14 December 2026
 

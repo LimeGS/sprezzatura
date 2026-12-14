@@ -342,6 +342,9 @@ void cases(const Path& root, const Path& exe) {
               receipt.at("windows").at("predicted").size_value() == 60 &&
               receipt.at("devices").size_value() == 2 &&
               receipt.at("absent_chunk_reads").size_value() == 0, "window accounting");
+        // The unpooled maps stay packed in memory: 60 cores of two families.
+        check(receipt.at("source_maps").at("plain_bytes").size_value() == 60*2*32*32*32 &&
+              receipt.at("source_maps").at("held_bytes").size_value() < 60*2*32*32*32/2, "packed source maps");
         check(receipt.at("fibre_totals").at("vertical").size_value() +
               receipt.at("fibre_totals").at("horizontal").size_value() == npy.size(), "fibre accounting");
         const auto [zarr, other] = run(R"("ct":"ct.zarr",)"+small+tail, "cpu");
@@ -370,7 +373,8 @@ void cases(const Path& root, const Path& exe) {
         // Without the source maps the blocks use the tracing lattice only.
         const auto [plain, third] = run(R"("ct":"ct.npy","source_check":false,)"+small+tail, "cpu");
         same(plain, reference(v, {0,0,0}, all, 0, true, false), "stream without the source check");
-        check(!third.at("source_check").boolean(), "source check receipt");
+        check(!third.at("source_check").boolean() &&
+              third.at("source_maps").at("plain_bytes").size_value() == 0, "source check receipt");
     }
     // The window border reaches the model, with reflected samples outside the selection.
     {

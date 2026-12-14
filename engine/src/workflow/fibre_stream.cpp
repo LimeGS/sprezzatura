@@ -29,6 +29,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <zlib.h>
 
 extern char** environ;
 
@@ -323,10 +324,21 @@ struct Block {
     Index row;
     Dims lo, hi; // owned tracing cells
 };
+// One window core of both families at the source pitch. The bytes are a
+// zlib stream, or the plain samples where `size` is the plain size.
+struct Core {
+    std::unique_ptr<U8[]> bytes;
+    Index size = 0;
+};
+// One reply of a worker, waiting for its store thread.
+struct Reply {
+    std::vector<Job> batch;
+    std::unique_ptr<U8[]> result;
+};
 struct Layer {
     std::vector<U8> data; // two maps of depth*cells[1]*cells[2] bytes
-    // With the source check: one core of both families per predicted window.
-    std::vector<std::unique_ptr<U8[]>> cores;
+    // With the source check: one core per predicted window.
+    std::vector<Core> cores;
     Index depth = 0, pending = 0, users = 0;
     bool complete = false;
 };
@@ -379,7 +391,10 @@ class Stream {
     std::condition_variable room;
     Index live = 0, cap = 0, queued_rows = 0;
     Channel<Job> jobs;
+    Channel<Reply> replies;
     Channel<Block> blocks;
+    std::atomic<Index> feeding{0};
+    std::atomic<std::uint64_t> plain_bytes{0}, held_bytes{0};
     std::atomic<bool> failed{false};
     std::exception_ptr error;
     std::mutex error_guard, output_guard;
@@ -397,6 +412,7 @@ class Stream {
         }
         failed = true;
         jobs.abort();
+        replies.abort();
         blocks.abort();
         std::lock_guard lock(state);
         room.notify_all();
@@ -518,28 +534,80 @@ class Stream {
     Index core_bytes() const { return 2*core*core*core; }
     Index pooled_bytes() const { return 2*half*half*half; }
 
+    Index reply_bytes() const { return (s.source_check ? core_bytes() : 0) + pooled_bytes(); }
+
+    // The feed thread only moves batches to and from its device. A store
+    // thread keeps the replies, so the device does not wait for that work.
     void feed(Worker& worker) {
-        const Index window_bytes = s.window*s.window*s.window;
-        const Index reply = (s.source_check ? core_bytes() : 0) + pooled_bytes();
+        const Index window_bytes = s.window*s.window*s.window, reply = reply_bytes();
         std::vector<Job> batch;
-        std::vector<U8> input(s.batch*window_bytes), result(s.batch*reply);
+        std::vector<U8> input(s.batch*window_bytes);
         for (;;) {
             batch.clear();
             if (!jobs.pop(batch, s.batch)) return;
-            for (Index i = 0; i < batch.size(); ++i)
+            for (Index i = 0; i < batch.size(); ++i) {
                 std::memcpy(input.data()+i*window_bytes, batch[i].data.data(), window_bytes);
+                std::vector<U8>().swap(batch[i].data);
+            }
+            auto result = std::make_unique_for_overwrite<U8[]>(batch.size()*reply);
             const auto start = Clock::now();
-            worker.predict(input.data(), batch.size(), window_bytes, result.data(), reply);
+            worker.predict(input.data(), batch.size(), window_bytes, result.get(), reply);
             predict_ns += std::uint64_t(seconds(start)*1e9);
+            replies.push(Reply{std::move(batch), std::move(result)});
+        }
+    }
+
+    // Unpooled probabilities are mostly runs of one value. A run-length
+    // deflate stream holds them in a fraction of their size.
+    Core pack(const U8* samples, z_stream& stream, std::vector<U8>& scratch) {
+        const Index plain = core_bytes();
+        Core out;
+        require(deflateReset(&stream) == Z_OK, "cannot reset deflater");
+        stream.next_in = const_cast<Bytef*>(samples);
+        stream.avail_in = uInt(plain);
+        stream.next_out = scratch.data();
+        stream.avail_out = uInt(scratch.size());
+        const bool smaller = deflate(&stream, Z_FINISH) == Z_STREAM_END && stream.total_out < plain;
+        out.size = smaller ? Index(stream.total_out) : plain;
+        out.bytes = std::make_unique_for_overwrite<U8[]>(out.size);
+        std::memcpy(out.bytes.get(), smaller ? scratch.data() : samples, out.size);
+        plain_bytes += plain;
+        held_bytes += out.size;
+        return out;
+    }
+
+    void unpack(const Core& packed, U8* samples) const {
+        const Index plain = core_bytes();
+        if (packed.size == plain) {
+            std::memcpy(samples, packed.bytes.get(), plain);
+            return;
+        }
+        uLongf size = uLongf(plain);
+        require(uncompress(samples, &size, packed.bytes.get(), uLong(packed.size)) == Z_OK && size == plain,
+                "invalid packed core");
+    }
+
+    void store() {
+        const Index reply = reply_bytes();
+        z_stream stream{};
+        std::vector<U8> scratch;
+        if (s.source_check) {
+            require(deflateInit2(&stream, 1, Z_DEFLATED, MAX_WBITS, 8, Z_RLE) == Z_OK, "cannot initialize deflater");
+            scratch.resize(core_bytes());
+        }
+        struct End { z_stream* stream; bool live; ~End() { if (live) deflateEnd(stream); } } end{&stream, s.source_check};
+        std::vector<Reply> one;
+        for (;;) {
+            one.clear();
+            if (!replies.pop(one, 1)) return;
+            const auto& batch = one[0].batch;
             for (Index i = 0; i < batch.size(); ++i) {
                 const auto& job = batch[i];
                 auto& layer = layers[job.layer];
-                const U8* answer = result.data() + i*reply;
+                const U8* answer = one[0].result.get() + i*reply;
                 if (s.source_check) {
-                    auto copy = std::make_unique<U8[]>(core_bytes());
-                    std::memcpy(copy.get(), answer, core_bytes());
                     // Each window has its own slot. Blocks read it after the layer completes.
-                    layer.cores[job.y*windows[2]+job.x] = std::move(copy);
+                    layer.cores[job.y*windows[2]+job.x] = pack(answer, stream, scratch);
                     answer += core_bytes();
                 }
                 // Copy the cells that this window owns.
@@ -568,25 +636,27 @@ class Stream {
         const Dims n{2*size[0], 2*size[1], 2*size[2]};
         const Index count = n[0]*n[1]*n[2], face = core*core;
         out.assign(2*count, 0);
+        // Window w owns the samples [from(w), to(w)) of its axis.
         const auto window = [&](int d, Index sample) { return std::min(sample/core, windows[d]-1); };
-        for (Index z = 0; z < n[0]; ++z) {
-            const Index gz = 2*lo[0]+z, wz = window(0, gz), lz = gz-origin[0][wz];
-            const auto& layer = layers[wz];
-            for (Index y = 0; y < n[1]; ++y) {
-                const Index gy = 2*lo[1]+y, wy = window(1, gy), ly = gy-origin[1][wy];
-                for (Index x = 0; x < n[2];) {
-                    const Index gx = 2*lo[2]+x, wx = window(2, gx);
-                    // The run ends where the next window starts to own samples.
-                    const Index end = wx+1 < windows[2] ? core*(wx+1) : 2*cells[2];
-                    const Index run = std::min(n[2]-x, end-gx);
-                    if (const auto& data = layer.cores[wy*windows[2]+wx])
-                        for (Index c = 0; c < 2; ++c)
-                            std::memcpy(out.data() + c*count + (z*n[1]+y)*n[2] + x,
-                                        data.get() + c*core*face + lz*face + ly*core + (gx-origin[2][wx]), run);
-                    x += run;
+        const auto from = [&](int d, Index w) { return std::max(core*w, 2*lo[d]); };
+        const auto to = [&](int d, Index w) {
+            return std::min(w+1 < windows[d] ? core*(w+1) : 2*cells[d], 2*lo[d]+n[d]);
+        };
+        std::vector<U8> plain(core_bytes());
+        for (Index wz = window(0, 2*lo[0]); wz <= window(0, 2*lo[0]+n[0]-1); ++wz)
+            for (Index wy = window(1, 2*lo[1]); wy <= window(1, 2*lo[1]+n[1]-1); ++wy)
+                for (Index wx = window(2, 2*lo[2]); wx <= window(2, 2*lo[2]+n[2]-1); ++wx) {
+                    const auto& packed = layers[wz].cores[wy*windows[2]+wx];
+                    if (!packed.bytes) continue; // an air window
+                    unpack(packed, plain.data());
+                    const Index x0 = from(2, wx), run = to(2, wx)-x0;
+                    for (Index c = 0; c < 2; ++c)
+                        for (Index z = from(0, wz); z < to(0, wz); ++z)
+                            for (Index y = from(1, wy); y < to(1, wy); ++y)
+                                std::memcpy(out.data() + c*count + ((z-2*lo[0])*n[1] + (y-2*lo[1]))*n[2] + (x0-2*lo[2]),
+                                            plain.data() + c*core*face + (z-origin[0][wz])*face +
+                                                (y-origin[1][wy])*core + (x0-origin[2][wx]), run);
                 }
-            }
-        }
     }
 
     void trace(const Block& b) {
@@ -702,7 +772,7 @@ class Stream {
         for (Index l = row.first; l <= row.last; ++l)
             if (!--layers[l].users) {
                 std::vector<U8>().swap(layers[l].data);
-                std::vector<std::unique_ptr<U8[]>>().swap(layers[l].cores);
+                std::vector<Core>().swap(layers[l].cores);
                 --live;
             }
         room.notify_all();
@@ -711,7 +781,7 @@ class Stream {
 public:
     Stream(const Settings& settings, const ArrayReader& reader, const RunOptions& run)
         : s(settings), ct(reader), options(run), core(s.window-2*s.border), half(core/2),
-          plane(s.size[1]*s.size[2]), jobs(4*s.batch), blocks(~Index{0}) {
+          plane(s.size[1]*s.size[2]), jobs(4*s.batch), replies(2), blocks(~Index{0}) {
         for (int d = 0; d < 3; ++d) {
             cells[d] = s.size[d]/2;
             windows[d] = (cells[d]+half-1)/half;
@@ -745,8 +815,16 @@ public:
         output.exceptions(std::ios::failbit|std::ios::badbit);
         output.write("SPZFIBR1", 8);
         std::vector<std::thread> pool;
-        for (auto& worker : workers)
-            pool.emplace_back([&, w = worker.get()] { try { feed(*w); } catch (...) { fail(); } });
+        feeding = workers.size();
+        for (auto& worker : workers) {
+            pool.emplace_back([&, w = worker.get()] {
+                try {
+                    feed(*w);
+                    if (!--feeding) replies.close();
+                } catch (...) { fail(); }
+            });
+            pool.emplace_back([&] { try { store(); } catch (...) { fail(); } });
+        }
         for (Index t = 0; t < s.tracers; ++t)
             pool.emplace_back([&] {
                 try {
@@ -812,6 +890,7 @@ public:
         } catch (...) { fail(); }
         if (paused) {
             jobs.abort();
+            replies.abort();
             blocks.abort();
         }
         for (auto& t : pool) t.join();
@@ -842,6 +921,11 @@ public:
         win["air"] = whole(air.load());
         win["predicted"] = whole(predicted.load());
         win["per_second"] = real(wall > 0 ? double(predicted.load())/wall : 0);
+        // Unpooled probabilities of all predicted windows, plain and as held in memory.
+        Json::Object unpooled;
+        unpooled["plain_bytes"] = whole(plain_bytes.load());
+        unpooled["held_bytes"] = whole(held_bytes.load());
+        report["source_maps"] = Json(unpooled);
         time["wall_seconds"] = real(wall);
         time["read_seconds"] = real(double(read_ns.load())/1e9);
         time["worker_seconds"] = real(double(predict_ns.load())/1e9);

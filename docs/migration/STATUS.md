@@ -10,9 +10,25 @@ With the lock, the facade estimates a sheet normal from the vertical and horizon
 The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
 [Contract C-SDK-015](../specs/sdk.md#c-sdk-015-native-qual-trace-facade) adds six requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the option.
 
-A Linux x86-64 Release build passed 80 CTest cases. `make check-fast` and `make verify-pilot` passed.
+A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed.
 On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 73 to 94 percent of the traced length.
 The lock supports resident grids only. No real scan, paged grid or GPU exercised it, and it has no command line entry or curve file writer.
+
+## CUDA cell rows · 14 December 2026
+
+The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for
+resident solves. A fibre row is described as the difference of two cell
+stencils. Array sizes give 44 bytes per point and 16 bytes per row in FP32.
+The CSR form needs 24 bytes per row and 32 bytes per nonzero entry.
+The host packing, its checks and the kernel arithmetic passed on a CPU.
+NVCC 12.0 compiled and linked the library for compute capability 7.5.
+A manual run at revision 7cf0d75 passed the hardware check on one GTX 1660
+with NVCC 13.5. CSR and cell rows took 56 iterations in FP64 and 40 in FP32.
+The largest field difference was 1.0e-15 in FP64 and 4.8e-7 in FP32.
+This fixture has 210 nodes. Device memory and solve time on a production
+grid remain unmeasured. The workflow keeps CSR rows unless
+`WF_CUDA_CELL_ROWS=1` selects cell rows.
+The native GPU profile now runs the hardware check after a merge to main.
 
 ## Public entry review and product exchange · 14 December 2026
 

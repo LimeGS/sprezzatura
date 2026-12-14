@@ -3,7 +3,7 @@
     "date": "2026-12-14",
     "contract": "C-SDK-015",
     "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061"],
-    "ctest_cases": 80,
+    "ctest_cases": 81,
     "default": "unchanged",
     "synthetic_crops": 7,
     "synthetic_sheet_changes_locked": 0,
@@ -11,6 +11,19 @@
     "real_scroll": "pending",
     "gpu": "untested",
     "qualified": false
+  },
+  "cuda_cell_rows": {
+    "date": "2026-12-14",
+    "scope": "Optional cell row entry points of the CUDA field library for resident solves. Host packing, CSR comparison and kernel arithmetic on a CPU. NVCC 12.0 compile and link for compute capability 7.5.",
+    "abi": "wf_field_solve_cells_v1",
+    "cpu": "PASS",
+    "hardware": "PASS",
+    "hardware_revision": "7cf0d758655f24f24d888260e653facc806aedf0",
+    "hardware_scope": "Manual run of field_cells_test with libwf_cuda on one GTX 1660, NVCC 13.5.37. FP64 and FP32, 210 nodes, 64 described rows.",
+    "checks": [
+      "field-cell-rows"
+    ],
+    "limits": "Device memory and solve time on a production grid are unmeasured. No workflow run with WF_CUDA_CELL_ROWS=1. The workflow default remains CSR rows."
   },
   "product_exchange": {
     "date": "2026-12-14",

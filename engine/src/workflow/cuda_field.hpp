@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wf/field.h"
+#include "wf/field_cells.h"
 #include "wf/json.hpp"
 #include "../solvers/arithmetic.hpp"
 #include <algorithm>
@@ -91,6 +92,15 @@ inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibr
         throw std::runtime_error(std::string("CUDA field probe failed: ") + error);
     require(report.converged && output[0] == 7 && output[1] == 8, "CUDA field probe failed");
     return run;
+}
+
+// The probe in cuda_solver has already accepted this library and device.
+// An explicit cell row request never falls back to the CSR entry point.
+inline decltype(&wf_field_solve_cells_v1) cuda_cells_solver(
+        bool fp32, const std::unique_ptr<void, CloseLibrary>& library) {
+    const auto symbol = dlsym(library.get(), fp32 ? "wf_field_solve_cells_fp32_v1" : "wf_field_solve_cells_v1");
+    if (!symbol) throw std::runtime_error("CUDA library lacks the cell row entry point");
+    return reinterpret_cast<decltype(&wf_field_solve_cells_v1)>(symbol);
 }
 
 } // namespace wf::flow::device

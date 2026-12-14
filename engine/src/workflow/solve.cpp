@@ -10,17 +10,21 @@
 #include "../solvers/arithmetic.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include "cuda_field.hpp"
+#include "../solvers/field_cells.hpp"
 #include <fcntl.h>
 #include <map>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -131,12 +135,15 @@ struct Input {
     std::vector<Label> groups;
     // Positive members only, in input order within each group.
     std::map<Label, std::vector<Index>> members;
+    // Present only on request. It describes rows of two cell stencils.
+    std::optional<cells::Builder> cell_rows;
 
     Input(const Observations& observations, const Geometry& geometry,
-          const Constraints& c, bool fp32 = false, bool auto_gauge = true) {
+          const Constraints& c, bool fp32 = false, bool auto_gauge = true, bool describe_cells = false) {
         const auto& shape = observations.weights.shape;
         const Index n = size_of(shape);
         require(shape.size() == 3 && n > 0, "expected nonempty ZYX observation grid");
+        if (describe_cells) cell_rows.emplace(cells::Shape{shape[0], shape[1], shape[2]});
         for (Index i = 0; i < 3; ++i) {
             checked(geometry.origin[i]);
             require(checked(geometry.spacing[i]) > 0, "spacing must be positive");
@@ -258,6 +265,13 @@ struct Input {
             slots.clear();
             const auto first = csr ? static_cast<Index>(c.indptr.data[i]) : i * width;
             const auto end = csr ? static_cast<Index>(c.indptr.data[i+1]) : (i + 1) * width;
+            if (cell_rows) {
+                std::array<std::size_t, 16> ids{};
+                const bool pair = !csr && width == 16 && g == -1;
+                if (pair)
+                    for (Index j = 0; j < 16; ++j) ids[j] = node(c.nodes.data[first + j], request.nodes);
+                cell_rows->row(ids.data(), c.coefficients.data.data() + (pair ? first : 0), pair);
+            }
             for (Index j = first; j < end; ++j) {
                 const auto k = node(c.nodes.data[j], request.nodes);
                 if (csr && j != first)
@@ -679,7 +693,13 @@ template<class Emit> void extra_rows(const Input& in, Emit emit) {
 Solution solve(const Observations& observations, const Geometry& geometry,
                const SolveOptions& options, const Constraints& constraints) {
     const Profile profile(options, constraints);
-    Input in(observations, geometry, constraints, profile.fp32, !profile.relations);
+    // Opt-in until hardware evidence covers the cell row entry points.
+    const bool resident = profile.device >= 0 && !profile.schwarz && !profile.relations;
+    const char* choice = resident ? std::getenv("WF_CUDA_CELL_ROWS") : nullptr;
+    require(!choice || !std::strcmp(choice, "0") || !std::strcmp(choice, "1"),
+            "WF_CUDA_CELL_ROWS expects 0 or 1");
+    const bool describe = choice && *choice == '1';
+    Input in(observations, geometry, constraints, profile.fp32, !profile.relations, describe);
     in.request.device = profile.device;
     in.request.rtol = options.rtol;
     in.request.maxiter = options.maxiter;
@@ -727,7 +747,13 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             std::unique_ptr<void, CloseLibrary> library;
             const auto run = profile.device >= 0 ? cuda_solver(profile.fp32, profile.device, library) :
                                                    wf_field_solve_fp32_v1;
-            if (run(&in.request, x, n, &report, error)) throw std::runtime_error(wf::error_text(error));
+            const auto described = in.cell_rows ? in.cell_rows->description() : wf_field_cells_v1{};
+            if (described.rows) {
+                if (device::cuda_cells_solver(profile.fp32, library)(&in.request, &described, x, n, &report, error))
+                    throw std::runtime_error(wf::error_text(error));
+            } else if (run(&in.request, x, n, &report, error)) {
+                throw std::runtime_error(wf::error_text(error));
+            }
         } else if (options.field_atol) {
             if (wf_field_solve_certified_v1(&in.request, profile.policy, options.field_atol, x, n,
                                             &report, &metadata, &accuracy, error))

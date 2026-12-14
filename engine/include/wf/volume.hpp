@@ -2,7 +2,8 @@
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {
-// One resumable execution from bounded preparation or existing observations
-// through global disk sweeps and an explicit single or multi-level product.
+// Resume from bounded preparation or existing observations. Only a converged
+// global disk solve can supply a single-level or multi-level product.
+// A COMPLETE receipt leaves physical review unassessed.
 std::string scroll_run(const Path& config, const RunOptions& options);
 } // namespace wf::flow

@@ -51,7 +51,8 @@ enum wf_plan_event_v1 {
 typedef int (*wf_plan_callback_v1)(void* context, int event, int64_t sweep,
                                    int64_t block, int64_t stamp, int64_t first);
 
-// Return 0 for completion, 1 for failure or 2 for a requested stop.
+// The plan runner returns 0 for completion, 1 for failure or 2 for a
+// requested stop. These codes differ from the event callback responses.
 int wf_plan_run_v1(wf_plan_v1* plan, int64_t budget, int64_t sweep, int64_t block,
                    int64_t workers, unsigned coupled, int has_policy,
                    wf_plan_callback_v1 callback, void* context, char error[256]);

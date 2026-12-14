@@ -1,11 +1,18 @@
 # Managed Schwarz sweep recovery
 
-Use `Session.run_policy` on a **fresh**, private local POSIX workspace.
-The native program still owns all solver writes. The SDK coordinates
-one full sweep at a time using absolute budgets. This costs a subprocess,
-a verified snapshot and journal commits per sweep. The default solver
-path and PCG iteration loop are unchanged. Python needs its standard
-`sqlite3` and `fcntl` modules for this option.
+Use `Session.run_policy` in the integration Python SDK for
+[prepared Schwarz sessions](native.md#multiplicative-schwarz-for-prepared-rows).
+The standalone C++ workflow uses [its own recovery procedure](native-workflow.md#recover-a-workflow).
+The native program owns solver writes. For each sweep, the SDK launches
+a subprocess, verifies a snapshot and commits journal records. This option
+leaves the default solver path and PCG loop unchanged.
+
+## Prepare the session
+
+Use a **fresh**, private local POSIX workspace. Install the Python SDK
+and native executable. Python needs the standard `sqlite3` and `fcntl`
+modules. The parent directory must support directory locks, durable
+rename and fsync. Run this example from the integration checkout root.
 
 ```python
 from hashlib import sha256
@@ -22,40 +29,59 @@ result = session.run_policy(128, policy_sha256=policy, decide=stop)
 print(result.reason, result.snapshot.generation_sha256)
 ```
 
-Supply the SHA-256 of the exact policy definition and configuration.
-The caller owns this identity. The SDK cannot inspect callable semantics.
-The policy must be a pure deterministic function of each `SweepCommitted`
-event. It receives the initial, intermediate and last committed snapshots,
-including a converged state or a state at the budget. It returns a Boolean.
-A true decision stops the policy permanently. Only `snapshot.converged`
-indicates solver convergence. An optional `cancelled` predicate pauses
-before a subsequent sweep. Reuse the same or a larger absolute budget on
-restart. Changing workers or row storage is permitted.
+## Define the policy
 
-A sibling directory named `.trial.sweeps` stores a `managed` marker and `history.sqlite`.
-Reserve both names there. A foreign directory cannot be adopted. It binds
-the plan, executable and policy and records budget extensions, intents
-and decisions with a hash chain. The policy and generation digests together
-identify a decision within the session. The consumer holds an exclusive
-directory lock across reconciliation and a shared native lock while
-deciding. Each native writer for a published journal inherits the exclusive
-lock. If Python exits first, another consumer must retry after that writer
-exits, even if the writer has yet to lock the workspace.
-Only one new generation may be outstanding. If interrupted after
-publication, the next call reconciles the verified snapshot before allowing
-another advance. If an interrupted advance never published and the caller
+1. Supply an absolute sweep target from 0 to 1,000,000. Use an integer.
+2. Supply the SHA-256 of the exact policy definition and configuration
+   as 64 lowercase hexadecimal digits. The caller owns the policy identity.
+   The SDK cannot inspect callable semantics.
+3. Provide a pure, deterministic `decide` function. Return a Boolean for
+   each `SweepCommitted` event. The function receives the initial,
+   intermediate and last committed snapshots. This includes snapshots
+   at convergence or at the budget.
+4. To pause before another sweep, provide a `cancelled` predicate that
+   returns a Boolean.
+5. On restart, reuse the policy digest and the same or a larger absolute
+   budget. You can change workers or row storage.
+
+Check `result.snapshot.converged` for solver convergence. The SDK checks
+the following return reasons in order.
+
+| `result.reason` | Meaning |
+| --- | --- |
+| `converged` | The verified snapshot meets the solver tolerance. |
+| `policy_stop` | A durable true policy decision permanently stops this managed session. |
+| `budget` | The cursor reached the absolute target. |
+| `cancelled` | The predicate requested a pause before another sweep. |
+
+## Recover a managed sweep
+
+For the `trial` workspace, the sibling directory `.trial.sweeps` stores a
+`managed` marker and `history.sqlite`. Reserve both names. The SDK rejects
+foreign directories. The journal binds the plan, executable and policy.
+A hash chain covers budget extensions, intents and decisions. The policy
+and generation digests together identify a decision within the session.
+The consumer holds an exclusive directory lock across reconciliation
+and a shared native lock while deciding. Each native writer for a published journal inherits the exclusive
+lock. If Python exits first, wait for that writer to exit before retrying.
+The writer can still hold the journal lock before it locks the workspace.
+
+At most one new generation can await a decision. After an interruption
+following publication, the next call reconciles the verified snapshot
+before another advance. If an interrupted advance never published and the caller
 requests cancellation, the journal revokes that intent before reporting
 `cancelled`. The next managed sweep needs a fresh intent. A generation
 published by a standalone writer during this pause fails reconciliation.
-A durable decision is reused. A callback that failed or
-was interrupted **before** its decision committed may execute again.
+The SDK reuses durable decisions. If a callback fails or stops
+**before** its decision commits, the SDK can call it again.
 Do not perform external side effects in callbacks.
 
 Use the managed API exclusively for writes. Standalone native commands
 do not consult this journal. Back up or restore both directories together
-while quiescent. Missing history, pointer rewind, unexpected advancement
-and corrupt generations require investigation. Checksums detect damage in
-trusted storage. They do not authenticate a writer.
+while quiescent. If history is missing, the cursor moves unexpectedly
+or a generation fails validation, preserve both directories for
+investigation. Checksums detect damage in trusted storage. They do not
+authenticate a writer.
 
 ## Interrupted initialization
 

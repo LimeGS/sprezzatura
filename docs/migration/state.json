@@ -1,4 +1,51 @@
 {
+  "specification_engineering": {
+    "date": "2026-12-14",
+    "pr": 22,
+    "base": "4d1179ece53bbf50458cb54d66ee8481fad6e0c1",
+    "checked_revision": "1151ff0fc63c8576d523715e158312c493ce3da4",
+    "checked_tree": "3036fe9a99339e94c64bf378150c30d32cbfcbd2",
+    "register": "docs/specification.md",
+    "audit": "docs/spec-audit.md",
+    "evidence_index": "docs/spec-reports/2026-12-14-cpu/index.json",
+    "coverage": {
+      "baseline_files": 1612,
+      "modified_originals": 119,
+      "unchanged_originals": 1493,
+      "protected_originals": 1219,
+      "new_files": 36,
+      "contracts": 78,
+      "requirements": 324,
+      "criteria": 324
+    },
+    "local_checks": {
+      "native_cpu_ctest_passed": 41,
+      "root_pilot_unittest_passed": 169,
+      "specification_tests_in_root": 17,
+      "sdk_cpu_profile_tests": 37
+    },
+    "attached_verification": {
+      "PASS": 21,
+      "BLOCKED": 1,
+      "NOT_RUN": 302
+    },
+    "actions_on_checked_revision": {
+      "runs": [
+        49280042135,
+        49280042134
+      ],
+      "failed_jobs": 9,
+      "recorded_steps": 0,
+      "runner_assigned": false
+    },
+    "release": {
+      "plan": "NOT_RUN",
+      "matrix_exit": 2,
+      "outstanding": 245,
+      "first_open_phase": "P01",
+      "qualified": false
+    }
+  },
   "native_volume": {
     "branch": "integration/native-completion",
     "pr": 21,

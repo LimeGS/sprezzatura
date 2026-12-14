@@ -3,6 +3,28 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Specification review · PR 22 · 14 December 2026
+
+[PR 22](https://github.com/LimeGS/sprezzatura/pull/22) adds the [contract register](../specification.md),
+[controlled terms](../glossary.md) and [review findings](../spec-audit.md).
+The [tested revision](https://github.com/LimeGS/sprezzatura/commit/1151ff0fc63c8576d523715e158312c493ce3da4)
+has tree `3036fe9a99339e94c64bf378150c30d32cbfcbd2`.
+The subsequent handoff adds the audit and scoped evidence. It preserves the checked inputs.
+
+The register links 324 requirements to 78 contracts. Use `make spec-check` and `make spec-trace`.
+The [evidence index](../spec-reports/2026-12-14-cpu/index.json) covers 21 passing checks and one blocked cuDSS check.
+The local CPU run passed all 41 CTest cases. The final pilot passed 169 root tests including 17 specification tests.
+The SDK CPU profile recorded 37 tests. Do not add counts from overlapping suites.
+
+At the tested revision, [Migration checks](https://github.com/LimeGS/sprezzatura/actions/runs/49280042135)
+and [Lean numerical contracts](https://github.com/LimeGS/sprezzatura/actions/runs/49280042134)
+reported nine failed jobs with no assigned runner and zero recorded steps.
+No runner diagnosis follows from these records. Remote validation remains outstanding.
+
+The historical release matrix returned exit 2 with 245 outstanding entries.
+The plan ran without launching qualification. Keep deployment and release blocked.
+See [qualification](qualification.md) for the separate hardware, service and real-data requirements.
+
 ## Native CT-to-sheet pipeline · PR 21
 
 [PR 21](https://github.com/LimeGS/sprezzatura/pull/21) integrates the

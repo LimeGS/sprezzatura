@@ -6,16 +6,25 @@ hard anchors. The solver starts a fresh trajectory at cursor zero. Historical
 sweeps, convergence claims and Krylov vectors belong to the old solver. Normal
 resume continues to enforce its exact implementation identity.
 
-Install matching CLI, Core and SDK wheels, the native executable and the CPU
-library. Stop writers and supervisors first. Keep the old environment,
-configuration, external arrays and hashes. Use private directories on a local
-filesystem with advisory locks and atomic rename. The destination must be new
-and outside the source. `RECIPE` is the **exact file recorded by RUN.json**
-in `config_path`. For CLI runs this can be a saved request containing resolved
-overrides. Use a trusted copy of the recorded recipe and verify its SHA-256.
-`PIN` is the SHA-256 of the stopped `CHECKPOINT.json` from trusted storage.
-Migration can compute the digest locally when the pin is omitted. A locally
-computed checksum alone cannot authenticate an untrusted writer.
+## Prepare the source and destination
+
+1. Stop the source writers and supervisors.
+2. Preserve the old environment, configuration, external arrays and hashes.
+3. Install matching CLI, Core and SDK wheels, the native executable and the CPU library.
+4. Select the [SDK command](sdk.md) for `migrate` and `rollback`.
+5. Use a private local filesystem with advisory locks and atomic rename.
+
+| Variable | Value |
+| --- | --- |
+| `OLD` | Stopped prepared CPU workspace with a complete sweep |
+| `RECIPE` | Exact file from `config_path` in `RUN.json`, including any resolved CLI overrides |
+| `PIN` | SHA-256 of the stopped `CHECKPOINT.json` from trusted storage |
+| `NEW` or `NEW_ROWS` | New destination path outside the source |
+| `RESTORED` | Separate new path for a rollback copy |
+
+Verify the recorded recipe against its trusted SHA-256. Without a pin,
+migration computes a local digest. That checksum alone cannot authenticate
+an untrusted writer. Rollback requires the pin.
 
 ## Continue with the native scientific block solver
 
@@ -79,11 +88,13 @@ copy and their digests are bound to the new recipe.
 
 A private sibling staging tree contains `recipe.json`, `field/`,
 `MIGRATION.json`, `rollback/` and, for standalone use, `problem.rows`.
-The migrator checks exact decoded values, recomputes both global residuals,
-requires zero fixed-value error, and compares the residual and RHS norms
-with relative tolerance 1e-10 and absolute tolerance 1e-12. It rechecks the
-inputs, implementation and original generation under the source lease before
-publishing the tree. Reserve space for both outputs, the rollback payloads
+Before publication, the migrator checks the decoded values for exact equality.
+The free, observed and total node counts must match. The destination
+fixed-value error must equal zero. The migrator recomputes both global
+residuals. For each of `residual_l2` and `rhs_l2`, the old value `a` and
+new value `b` pass when `abs(a-b) <= max(1e-12, 1e-10 * max(abs(a), abs(b)))`.
+The migrator rechecks the inputs, implementation and original generation
+under the source lease before publishing the tree. Reserve space for both outputs, the rollback payloads
 and scratch storage for a float64 field and the optional native seed.
 `--spill-rows` controls the standalone solve. Reading the legacy scientific
 recipe still needs the original resident constraint representation.
@@ -98,8 +109,10 @@ original trusted checkpoint pin and a third new directory.
 sprezzatura rollback "$NEW" "$RESTORED" --checkpoint-sha256 "$PIN"
 ```
 
-The command verifies and restores the published manifest, RUN record and
-referenced chunks byte for byte. It creates an empty writer lock. Runtime
+If the pin differs or a referenced chunk fails verification, rollback rejects
+the snapshot. The [migration tests](../tests/native_field_pipeline.py)
+check that a wrong pin leaves no destination. On success, the command
+restores the published manifest, RUN record and referenced chunks byte for byte. It creates an empty writer lock. Runtime
 logs, derived products and stale generations are outside this snapshot.
 Keep the original external arrays and recipe at their recorded paths.
 For a saved request tied to the old output name, use the original Python

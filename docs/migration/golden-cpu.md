@@ -1,8 +1,20 @@
 # P01 CLI CPU golden comparison
 
-Use the `installed-science` job's locked CPU interpreter on Linux with a
-readable memory controller, full Git history and a fresh output directory
-outside the checkout.
+Use a clean Linux checkout with full Git history and a readable memory controller.
+Set `SCIENCE_PYTHON` to the absolute path of the locked CPU interpreter
+from the [installed-science job](../../.github/workflows/migration.yml).
+Set `RUNNER_TEMP` to a private directory outside the checkout.
+Use a new output directory for each invocation.
+
+| Mode | Scope | Required comparison |
+| --- | --- | --- |
+| Default | Three-way source comparison | A, A1 and candidate must agree on all nine hashes. |
+| `--recorded` | [Linux reference replay](#replaying-the-211-reference) | All three must also match the reviewed recording. |
+| `--portable` | [Target CPU](#portable-numerical-comparison) | Compare the candidate with the pinned products and UV fixtures under the stated bounds. |
+
+Select one mode per invocation. The tool rejects simultaneous `--recorded` and `--portable`.
+
+## Three-way source comparison
 
 ```sh
 "$SCIENCE_PYTHON" -I tools/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"
@@ -70,7 +82,14 @@ The result covers neither CUDA SLIM nor the complete P01 campaign.
 ## Replaying the 2.1.1 reference
 
 On the locked Ubuntu 24.04 x86-64 job with Python 3.12.12, pass
-`--recorded` to the command above. The job requires the SHA-256 of
+`--recorded` to the command above. If you already ran the default comparison,
+select a fresh output path.
+
+```sh
+"$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/recorded-cpu"
+```
+
+The job requires the SHA-256 of
 [the reviewed receipt](evidence/20261212-cpu.json), both upstream identities
 and all nine prior product hashes. It fails even if the same discrepancy
 affects A, A1 and the candidate. The receipt identifies the original
@@ -100,10 +119,13 @@ this repository's code. Fork PRs stay on GitHub's standard hosted runner.
 Check the detected profile in the job itself. Removing the variable restores
 the default selection. An alternate label never changes the acceptance test.
 
-Inspect `shared_runtime.recorded_profile` for the model, missing flags and
-requested core, `shared_runtime.openblas_wheel_sha256` for the bundled
-OpenBLAS libraries and each side's `measurements.*.openblas_cores` for
-the dispatch names reported by OpenBLAS. The unrecorded comparison and
+If a recorded product differs, inspect these fields before rerunning.
+
+* `shared_runtime.recorded_profile` gives the model, missing flags and requested core.
+* `shared_runtime.openblas_wheel_sha256` identifies the bundled OpenBLAS libraries.
+* Each side's `measurements.*.openblas_cores` gives the dispatch names that OpenBLAS reported.
+
+The unrecorded comparison and
 the production runtime retain automatic dispatch.
 
 On 2026-12-13, changing just the single-threaded OpenBLAS core on an AMD

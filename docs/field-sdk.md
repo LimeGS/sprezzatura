@@ -2,8 +2,9 @@
 
 `sprezzatura.field.solve_field` runs the [field ABI](../engine/include/wf/field.h)
 in the current process. The caller supplies an entire grid or an already
-restricted block. Each call returns a new NumPy field and a JSON-compatible
-solver receipt. It writes no checkpoints. For durable WFROWS1 sessions see
+restricted block. Each successful call returns a new NumPy field and a JSON-compatible
+solver receipt. The caller owns both outputs. The solver writes no
+checkpoints. For durable WFROWS1 sessions see
 [the prepared SDK](sdk.md).
 
 For restartable scientific checkpoints, use
@@ -46,8 +47,9 @@ assert info["library_sha256"] == library_digest("cpu")
 
 ## Inputs and numerical contract
 
-The positional parameters follow Core's `field_solver.solve_field`. This
-entry point defaults to `dtype="float64"` and `preconditioner="jacobi"`.
+The positional parameters follow Core's `field_solver.solve_field`. The
+[SDK entry point](specs/sdk.md) defaults to `dtype="float64"` and
+`preconditioner="jacobi"`.
 Jacobi accepts `dtype="float32"` on CPU and CUDA. The SDK returns an FP64
 array in both modes to preserve the original hard values. In FP32 mode
 the free values are exact widenings of FP32 iterates. The receipt's `dtype`
@@ -61,7 +63,9 @@ pass `kernel="native", dtype="float64"` to `field_solver.solve_field`.
 Core's reference defaults remain `eager` and `float32`.
 
 - `target_xyz` has shape `(Z, Y, X, 3)`. The last axis gives the X, Y and Z
-  components of a physical gradient. `weights` has shape `(Z, Y, X)`.
+  components of a physical gradient. Use the same length unit for spacing
+  and the gradient denominator. For calibrated CT, use raw field units per
+  micrometre and XYZ spacing in micrometres. `weights` has shape `(Z, Y, X)`.
   Weights and the three XYZ spacings must be strictly positive. Spacing
   defaults to `(1, 1, 1)`.
 - Optional `pairs` is an integer array of shape `(M, 2)` in flat C-order
@@ -88,13 +92,18 @@ Core's reference defaults remain `eager` and `float32`.
   device tensors require staging.
   Budget memory for the entire local problem and the solver workspace.
 
-The stopping test compares the recomputed free residual norm with
-`rtol * residual_scale`, where the scale is the reduced right-hand-side norm
+The solver compares the recomputed free residual norm with
+`rtol * residual_scale`. The scale equals the reduced right-hand-side norm
 or 1 for a zero right-hand side. The defaults are `rtol=1e-5` and
-`maxiter=4000`. Zero iterations checks the initial solution. Exhausting the
-budget returns the current field with `converged=False` and `reason="maxiter"`.
-Check convergence before publishing. Invalid arguments raise `ValueError`.
-Library, device, numerical and response failures raise `sprezzatura.EngineError`.
+`maxiter=4000`. A zero budget checks the initial solution.
+
+| Condition | Result |
+| --- | --- |
+| The iteration budget expires before convergence | The solver returns the current field with `converged=False` and `reason="maxiter"`. |
+| The caller supplies invalid arguments | The SDK raises `ValueError`. |
+| The library, device, arithmetic or response check fails | The SDK raises `sprezzatura.EngineError`. |
+
+Check convergence before publishing.
 A residual check alone does not certify physical reconstruction accuracy.
 Consult the [CPU arithmetic limits](field-cpu.md) and [CUDA arithmetic
 limits](field-cuda.md) for the checked ranges. Native arithmetic can

@@ -7,14 +7,21 @@ full-volume coordinates and dimensions. Read the requested half-open box
 with `load_crop`. Reading beyond the staged chunks fails. Include additional
 intersecting chunks in the declared crop if interpolation needs a halo.
 
-Network access is off by default. The online build uses libcurl with HTTPS
-certificate and hostname validation. The only accepted sources begin with
+Network access defaults to off. For online transfers, configure CMake
+with `-DWF_CURL=ON`. Build the executable with libcurl. Pass `--online`
+to `sprezzatura fetch-zarr --config MANIFEST.json --output CACHE` or
+set the API argument `online` to `true`.
+
+The online build validates the HTTPS certificate and hostname.
+The only accepted sources begin with
 `s3://vesuvius-challenge-open-data/` or
 `https://vesuvius-challenge-open-data.s3.amazonaws.com/` and identify an
-array directory without a trailing slash. Every object is fetched from
-the latter HTTPS host. Redirects, query parameters, credentials in the URL
+array directory without a trailing slash. The fetcher requests all objects
+from the listed HTTPS host. Redirects, query parameters, credentials in the URL
 and arbitrary hosts are unsupported. An offline build can verify previously
-staged outputs.
+staged outputs. The current [transport](../engine/src/workflow/fetch.cpp)
+sets a 15-second connection timeout and a 300-second total timeout per
+object. It accepts only HTTP status 200.
 
 ## Manifest
 
@@ -50,14 +57,14 @@ separate.
 
 Use a fresh destination under a trusted private parent on Linux or macOS.
 An interrupted run retains verified objects in an adjacent, manifest-bound
-cache. Repeat the same request to validate cached objects before reusing
-them and fetch missing objects only when online. A hash mismatch is an
-error. The operation never overwrites an existing destination. To recover
-from a damaged cache, preserve its contents for diagnosis and stage the
-same request under a new parent.
+cache. Repeat the same request. The fetcher verifies cached objects
+before reuse. It fetches missing objects only in online mode. A hash
+mismatch stops the request. The operation never overwrites an existing
+destination. For a damaged cache, preserve its contents for diagnosis.
+Stage the same request under a new parent.
 
-The complete array, including the normalized manifest in `FETCH.json`, is
-published by atomic rename. Repeating the request on an existing output
+The fetcher publishes the crop by atomic rename. The directory includes
+the normalized manifest in `FETCH.json`. Repeating the request on an existing output
 checks its receipt, exact inventory and every hash without downloading
 anything. Treat the directory and its manifest as immutable. The arrays
 reader can load local data outside this fetcher, so authenticate the

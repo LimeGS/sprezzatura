@@ -5,8 +5,8 @@ Baseline A is the historical Python API and CLI. Its solver calls enter
 reach `field.solve` and `block_solver.solve_blocks`, and use the single-writer
 BlockStore to publish CHECKPOINT.json atomically. The default prepared command also
 calls solve_blocks via field_workflow.py. The opt-in native path delegates
-to PreparedRun and checks the independent scientific residual before export. See [Studio](studio.md) for the
-other end of the product. The pilot implements a separate explicit weighted
+to PreparedRun and checks the independent scientific residual before export.
+See [Studio](studio.md) for the other end of the product. The pilot implements a separate explicit weighted
 row problem. It does not replace this pipeline.
 
 ## Frozen CPU experiment
@@ -75,28 +75,36 @@ browser regressions and end-to-end timings remain open.
 
 ## Recheck original packages
 
-Use clean independent reference environments. For core install the test
-extra with the pinned checkout editable and CPU PyTorch. Ensure isolated
-child processes can import installed packages. Run the source CI commands,
-including `python -m pytest -q --cov=src --cov-report=term-missing` and
-`python tools/verify.py --baseline 3107852b06012b55603d8ffd274ead4bee573999`.
-For the original CLI install the core at 16b95c1 and the pinned CT dependencies.
-Run `python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e`.
-Inspect the per-step statuses and core.matches_pin. These original verifiers
-exercise the source references only. Original flags contain historical TIFXYZ approvals.
-Do not infer end-to-end proof from a parser-only check.
+Use separate, clean reference environments. Run each command inside its
+original reference checkout. Confirm that isolated child processes can
+import the installed packages.
+
+1. For Core, install the test extra with the pinned checkout editable and CPU PyTorch.
+2. Run the source CI commands, including `python -m pytest -q --cov=src --cov-report=term-missing`.
+3. Run `python tools/verify.py --baseline 3107852b06012b55603d8ffd274ead4bee573999` in Core.
+4. For the original CLI, install Core at `16b95c1` and the pinned CT dependencies.
+5. Run `python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e` in the original CLI.
+6. Inspect each step status and `core.matches_pin`.
+
+These original verifiers exercise only the source references.
+Original flags contain historical TIFXYZ approvals.
+A parser check cannot establish end-to-end execution.
 
 The evidence records a control-only Studio install and a separate combined
 test environment for the original in-process fixtures. Run `make client-check`
-and `make verify` from Studio in the documented environments. Use an isolated
+and `make verify` from Studio in the documented environments. Use an isolated,
 authorized container host for `make contract-check`, `make e2e`, `make smoke`,
-`make backup` and `make restore-test`. Do not substitute a host parser capture
-for a container contract. Check SQLite and PostgreSQL independently.
+`make backup` and `make restore-test`. Use the container capture for the
+[deployed contract](qualification.md#release-evidence).
+Check SQLite and PostgreSQL independently.
 
 ## Integrated CLI comparison
 
 Use the Python environment containing the candidate CLI wheel and its science
-dependencies. Provide the local CLI reference clone and a new output directory.
+dependencies. Run from a clean repository root. Provide the local CLI
+reference clone and a new output directory outside both checkouts.
+The default comparison includes real CUDA execution. For the CPU subset,
+append `--steps review,flags,golden,e2e-demo,cross-version`.
 
 ```sh
 python tools/verify_cli_import.py --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
@@ -105,6 +113,9 @@ python tools/verify_cli_import.py --reference ../winding-field-cli --output /tmp
 The adapter checks the baseline commit and tree and constructs a disposable
 local Git checkout of the exact candidate CLI subtree. The synthetic commit
 allows the existing verifier to compare its normal root layout to the source
-commit. source.json records its relation to the monorepo and the verifier
-digest. Inspect individual steps in receipt.json including WARN and the
-installed core pin. Hardware and golden checks retain their original limits.
+commit. `source.json` records the relation to the monorepo and the verifier
+digest. Inspect each step in `receipt.json`, including `WARN` and the
+installed Core pin. Review the requested steps, candidate, CUDA, historical
+SLIM and full-comparison verdicts in `assessment.json`. An exit of 2 can
+indicate an inconclusive comparison. Partial results cannot establish the
+full comparison. Hardware and golden checks retain their original limits.

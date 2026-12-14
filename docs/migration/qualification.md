@@ -1,51 +1,78 @@
 # Running a verification campaign
 
-Use a clean checkout and an isolated, disposable runner. Never point a campaign
-at a production deployment. Start with `make qualify PLAN=1`. The command
-prints the planned jobs, prerequisites, missing inputs and a NOT_RUN verdict.
-An individual target replaces `qualify` to inspect a smaller campaign. The
-plan does not import Torch, start containers or modify the selected output.
+Use an isolated, disposable runner with a clean checkout. Never point a campaign
+at a production deployment. Run commands from the repository root.
+See the [operational contracts](../specs/operations.md) for acceptance criteria.
 
-Use a fresh absolute `OUT` directory outside the checkout. Without `OUT` the
-campaign chooses a new temporary path. Keep it for review. Each job gets a
-log and JSON record. The final `result.json` and `SHA256` record the Git
-revision, command fingerprints, requested backends and individual outcomes.
-The logs can contain local paths and service output. Keep them private.
-A missing prerequisite blocks its dependents. Other independent jobs still
-run. Inspect the log before repeating a failed job in a fresh directory.
-An incomplete JUnit suite, skipped pytest cases or a changed checkout cannot
-yield an aggregate PASS. Each pytest job checks the XML counters and records
-skipped test names and reasons, including GPU, operating system and privilege
-requirements. Inherited pytest selection and historical launcher settings
-are removed before running a job. A plan's exit code only confirms plan
-generation.
+## Plan a run
+
+1. Select the interpreters in [Environments](#environments).
+2. Inspect the jobs, dependencies and missing inputs with `make qualify PLAN=1`.
+   For a smaller plan, replace `qualify` with the target name.
+3. Set `OUT` to a new absolute directory outside the checkout.
+   Create its parent first. Without `OUT`, the launcher selects a temporary path.
+4. Run the selected target without `PLAN=1`.
+5. Retain the directory for review. Keep paths and service logs private.
+
+A plan returns `NOT_RUN`. It does not import Torch, start containers or modify
+the selected output. A zero plan exit confirms only plan generation.
+
+## Inspect a result
+
+The launcher writes a JSON record for each job. A blocked job can lack a log.
+`result.json` records the revision, command fingerprints, requested backends
+and individual outcomes. `SHA256` covers `result.json` alone. On Linux, run
+`(cd "$OUT" && sha256sum --check --strict SHA256)` against the retained output.
+Check each log and JUnit digest against its job record before using the data.
+
+| Campaign status | Interpretation and next action |
+| --- | --- |
+| `FAIL` | Inspect the first failing job, its exit code and its log. Check the report format if the command returned zero. |
+| `BLOCKED` | Resolve missing prerequisites or unmet dependencies. Independent jobs can still run. |
+| `INCONCLUSIVE` | Check `skipped_tests` and `unverified_tree`. Restore the required device, OS or privileges, or repeat from a clean checkout. |
+| `PASS` | Review the exact scope and commit. A result covers only the selected campaign. |
+
+The launcher checks JUnit counters and records skipped test names and reasons.
+Invalid or incomplete JUnit data cannot yield a passing check. The launcher
+clears inherited pytest selection and historical launcher settings.
+Failure takes precedence over blocked and inconclusive outcomes.
+The launcher checks Git status at entry and exit and compares the final HEAD.
+It cannot detect a transient change that leaves both checks clean.
+After investigating a problem, repeat in a fresh output directory.
 
 ## Environments
 
-Use the root packaging environment from the README for `PYTHON`.
-Use `CORE_PYTHON` with the Core test stack, and `SCIENCE_PYTHON` with
-the matching Core, CLI and SDK wheels plus test dependencies. The
-`installed-identity` job checks these installations against the candidate
-before the SDK and installed CLI tests. Use `REFERENCE_PYTHON` with the
-historical Core 2.1.0 at `16b95c1` for the A comparisons. Set
-`ACTIVE_REFERENCE_PYTHON` to a separate interpreter with the original A1
-Core 2.1.1 at `9e43c8a` and the CLI test dependencies. The module hashes in
-both pins match, but their distribution versions differ. The interpreter
-settings default to `PYTHON`. Use absolute paths. Supply `CORE` and `CLI`
-as read-only paths to the frozen upstream checkouts when comparing
-references. The campaign creates a native binary from source in its
-output directory and puts it on PATH for the installed client.
+Use absolute paths. The four interpreter overrides default to `PYTHON`.
+For `cli-cpu`, select a host without `/opt/vc3d/AppRun`. The launcher
+blocks this job when it detects that historical executable.
+
+| Variable | Environment or checkout |
+| --- | --- |
+| `PYTHON` | Root packaging environment from the [README](../../README.md), default `python3` |
+| `CORE_PYTHON` | Core test stack |
+| `SCIENCE_PYTHON` | Matching Core, CLI and SDK wheels plus test dependencies |
+| `REFERENCE_PYTHON` | Historical A reference with Core 2.1.0 at `16b95c1` |
+| `ACTIVE_REFERENCE_PYTHON` | Separate A1 reference with Core 2.1.1 at `9e43c8a` and CLI test dependencies |
+| `CORE`, `CLI` | Read-only upstream checkouts for reference comparisons. Both apply to `verify` and `qualify`. |
+
+The two reference pins have matching module hashes and different distribution
+versions. The `installed-identity` job checks the candidate wheels before
+the SDK and installed CLI tests. For full CPU and restart runs, the launcher builds
+a native binary under `OUT`. It adds that directory to PATH for the installed client.
+
 The upstream `test_installed_core_matches_frozen_source` requires the
 original standalone Core commit, so `cli-frozen-core` runs that exact test
-with `ACTIVE_REFERENCE_PYTHON`. It remains mandatory in all CPU campaigns.
+with `ACTIVE_REFERENCE_PYTHON`. The full CPU suite requires this test.
+The narrower restart and CT suites omit it.
 The candidate CLI suite uses `SCIENCE_PYTHON`. Both jobs retain their own
-JUnit reports and require candidate installation identity. The published Colab export and restart run in `cuda-cli`.
+JUnit reports and require candidate installation identity.
+The published Colab export and restart run in `cuda-cli`.
 The `cuda-notebook` job exercises the integrated SDK, checks the native CUDA
 library digest, exports the extracted turn and rechecks its receipts on resume.
 The CPU notebook job runs the same form inputs with the native CPU solver
 and compares spiral products against the installed command.
 
-Each CPU campaign now records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
+The full CPU suite records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
 under `portable-cpu/`. The migration workflow separately requires both
 the exact reference replay and native comparison. It also checks
 [isolated installs](isolated-products.md) on the same PR. Qualification
@@ -54,11 +81,11 @@ separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
-The CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
-installed [prepared workflow](../sdk.md). Verification also compares a
+The full CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
+installed [prepared workflow](../sdk.md). The `verify` and `qualify` targets also compare a
 [tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
 
-CPU campaigns build the C++ field library and run the native test,
+Full CPU campaigns build the C++ field library and run the native test,
 [SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
 They build the optional Qual and geometry targets. The `native-crops` job
 pins the two CMake libraries for the installed tests. Ordinary CLI jobs
@@ -69,8 +96,10 @@ Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU
 campaign also checks [worker activity and restart](../../tests/cuda_multi_field.py)
 on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
-The standalone `make test-profiles OUT=/new/path` expects the native binary
-on PATH and tests the supported profiles separately.
+## Local targets
+
+For the separate minimal install, follow the [SDK profile](#minimal-sdk-profile).
+For these examples, replace the upstream paths and select unused output directories.
 
 ```sh
 make test-resume OUT=/tmp/sprezzatura-resume
@@ -83,8 +112,8 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
   `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
   from the synthetic reconstruction. This requires a readable memory cgroup
-  on Linux. The shorter `tools/qualification.py field-sdk` check stops at
-  the atlas. Tests run with CUDA hidden. Explicit
+  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification.py field-sdk`
+  check stops at the atlas for this fixture. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
 - `verify-lean` runs the pinned Lake build, axiom audit, bridges, precision
@@ -116,9 +145,9 @@ See [the private GPU runner](gpu-runner.md) for the two-device procedure.
   recovery. It does not measure production scaling or run the separate
   [SLIM real crop and CT export checks](slim.md).
 - For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
-  matching the verified contract, with Docker available. Follow the
-  [image instructions](image.md) and Studio runbook to generate the
-  contract in advance. Activate the Studio toolchain including its
+  matching the verified contract. Provide Docker access.
+  [Capture the Studio contract](image.md#capture-the-studio-contract) in advance.
+  Activate the Studio toolchain including its
   dedicated virtual environment and web dependencies. Set `PACKAGES`
   to the verified distribution directory or let the campaign build one.
   `runtime-check` delegates to Studio's image and runtime check.
@@ -131,20 +160,23 @@ See [the private GPU runner](gpu-runner.md) for the two-device procedure.
   and the browser/worker path to local verification. It uses freshly
   built distributions. Before accepting any result it also checks the
   phase, component identities, operation inventory and pending release
-  evidence including real volumes, macOS and OIDC. The current migration
-  is open. Review external receipts, hardware profiles, benchmark gates,
+  evidence including real volumes, macOS and OIDC.
+  See the [migration status](STATUS.md) for open gates.
+  Review external receipts, hardware profiles, benchmark gates,
   recovery and physical evidence separately before a release decision.
 
 ### Reproduce the multi-GPU check
 
-Choose two authorized physical GPU UUIDs in `CUDA_VISIBLE_DEVICES` and a
-new private output directory. Use the CUDA-enabled Core test environment.
+Select two authorized physical GPU UUIDs in `CUDA_VISIBLE_DEVICES`.
+Set `RUN` to an existing private directory outside the checkout.
+Use the CUDA-enabled Core test environment. Export `SCIENCE_PYTHON` for the
+installed identity check. Select `CUDAARCHS` for the new build.
 
 ```sh
 make test-multigpu CORE_PYTHON="$CORE_PYTHON" OUT="$RUN/multigpu"
 ```
 
-Check `result.json` and `SHA256` after a successful exit. Keep
+After a successful exit, check `result.json` and `SHA256` under `$RUN/multigpu`. Keep
 `multigpu.json` and `multigpu.log` in the same directory. Include both
 relative paths and SHA-256 digests in the campaign's `multigpu` artifacts.
 The checker requires the `multi-gpu` backend, exit code 0 and the same
@@ -198,16 +230,21 @@ These observations do not establish a performance improvement.
 For a new release, set `QUALIFICATION_EVIDENCE` to a private campaign
 directory outside the checkout. It holds `state.json`, `compatibility.csv`
 and the evidence files listed in the state. The default is the checked-in
-migration inventory, whose older revision cannot qualify the current tree.
+migration inventory. Its recorded revision and component trees describe
+an earlier candidate. That inventory cannot qualify the current tree.
 The integrated candidate's `monorepo` and each required check's `revision`
 must equal HEAD. The component trees must match the lock and the Git trees.
 Each required artifact path is relative to the campaign directory and
-must name a nonempty regular file with the specified SHA-256. Both operation
+must name a nonempty regular file with the specified SHA-256. Exclude
+symlinks and parent directory segments from artifact paths. Both operation
 inventories must have unique IDs and identical coverage. The CSV must
 contain unique column names, including `operation_id`, `C_contract`,
 `C_UI_API_MCP`, `C_execution` and `C_science`. Each row must have exactly
 the declared number of fields. The campaign state and deployed contract
-must use unique JSON keys.
+must use unique JSON keys. Each operation needs `PASS` in all four acceptance
+columns. The checker expects phase `P12`. Retain the actual phase until
+the required evidence exists.
+
 The deployed snapshot's runtime identity must equal the adjacent
 `runtime.lock.json` generated by Studio. The matrix checks its revision
 against HEAD, its CUDA variant, the contract digest and the CLI and Core
@@ -224,6 +261,17 @@ the gate must agree. Keep previous attempts in separate campaigns. This stricter
 requirement applies to release qualification only. It checks consistency
 with the submitted evidence. It cannot authenticate its producer or
 independently reproduce the underlying experiment.
+
+To inspect a prepared inventory without running hardware jobs, set
+`QUALIFICATION_EVIDENCE` to the campaign directory and run the following.
+
+```sh
+python -I tools/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
+```
+
+The matrix command reports unresolved checks in `outstanding`. Exit 2
+indicates gaps. Exit zero means this consistency check found none.
+A missing or unreadable inventory can stop the check before it prints a result.
 
 The CLI product check requires passing CPU and resident CUDA results.
 The optional historical comparison retains its own verdict in
@@ -260,11 +308,11 @@ candidate API test captures parsers using the isolated CLI interpreter.
 Neither fixture supplies a production image contract.
 
 Linux and Apple Silicon exercise the shared solver with the minimal installed
-SDK. Set WF_SOLVER_LIBRARY to the absolute path of the matching build when
-running make test-profiles locally. See the [SDK guide](../sdk.md#in-process-cpu-solve).
+SDK. Set `WF_SOLVER_LIBRARY` to the absolute path of the matching build when
+running `make test-profiles` locally. See the [SDK guide](../sdk.md#in-process-cpu-solve).
 
-The reverse-order preparation fixture models three CPU slots and sufficient
-memory for two real workers. A separate admission test checks that reserving
+The reverse-order preparation fixture models three CPU slots.
+Its memory settings admit two worker processes. A separate admission test checks that reserving
 one parent slot on a two-CPU host limits this workload to one worker.
 The saved-run export case checks the precise missing-CuPy error and absence
 of a published sheet on the CPU-only runtime. CUDA campaigns set
@@ -276,7 +324,14 @@ does not certify successful GPU rendering.
 GitHub cancels superseded runs of the same workflow on the same pull
 request. Pushes to main and manually triggered proof runs use independent
 groups. The installed science job caches uv downloads and native builds
-for the locked CPU dependencies. Cache keys include architecture, Python
-and uv versions, the OS package fingerprint, workflow and both lock inputs.
+for the locked CPU dependencies. The [cache fingerprint](isolated-products.md#hosted-cpu-dependency-cache)
+covers the installation script, its uv pin, both dependency inputs and
+the build environment. The key includes the runner architecture.
+A workflow edit alone does not invalidate the cache.
 The job still synchronizes with hash checking and installs the current
 wheels into a fresh environment. A cache hit never replaces a job result.
+
+The separate [Lean workflow](../../.github/workflows/lean-pilot.yml) runs the
+proof build, axiom audit, bridges, precision checks and installed certification.
+Use its logs to assess that commit. A passing proof job does not qualify
+runtime performance or deployment.

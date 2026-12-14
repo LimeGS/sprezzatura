@@ -8,9 +8,13 @@ verifies saved fields. Python supplies observation and geometry providers,
 manages workflow callbacks and serializes the existing file formats.
 Prediction, mesh generation and chart export keep their own backends.
 
-The native kernel is opt-in. Ordinary CLI runs default to `eager` and
-select `fused` by default with `--field-coarse-factor`. Prepared block
-recipes default to `eager`.
+## Select the solver
+
+| Scientific command | Default | Explicit native selection | Budget unit |
+| --- | --- | --- | --- |
+| `winding-field run` | `eager`, or `fused` with `--field-coarse-factor` | `--field-kernel native` | Field sweeps |
+| `winding-field prepared build` with the block workflow | `eager` kernel | `--kernel native` | Field sweeps |
+| `winding-field prepared build --engine native` | Jacobi PCG for the default prepared configuration | `--engine native` selects the standalone workflow | Absolute PCG iterations or committed Schwarz sweeps |
 
 For [prepared observation arrays](../components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
 select `solver.kernel = "native"` in the recipe or pass `--kernel native`.
@@ -39,7 +43,7 @@ uv pip install --python "$SCIENCE_PYTHON" --offline --no-index --no-deps \
 "$SCIENCE_PYTHON" -I tests/native_field_pipeline.py
 ```
 
-These commands target Linux. Keep the shared libraries and all three
+These commands target Linux. Build the shared libraries and all three
 wheels from the same checkout. Native Jacobi accepts `--field-dtype float32`
 or the default `float64`. Use `--dtype` on `prepared build`. Restart with the
 same arithmetic. A positive `--prepared-cache-bytes` lets the host reuse
@@ -75,8 +79,8 @@ Open `$work/atlas/index.html` to inspect the chart previews. In
 `solver.native_solver.library_sha256` for the local solver digest.
 `solver.native_solver.engine_sha256` identifies the host engine. The two
 digests match in this CPU example. The field stage also records its
-checkpoint digest. For an interrupted CT run, remove any user-created
-`STOP` file and run
+checkpoint digest. For an interrupted CT run, wait for the previous writer to exit.
+Remove any user-created `STOP` file. Run
 `"$SCIENCE_PYTHON" -I -m winding_field resume "$work/atlas"`.
 
 ## Resume and verify prepared blocks
@@ -92,9 +96,13 @@ Set `RECIPE` to its path. The flags below set the solver options explicitly.
 "$SCIENCE_PYTHON" -I -m winding_field prepared verify --output "$work/blocks"
 ```
 
-To request a stop during construction, create `$work/blocks/STOP`. Wait for
-`CHECKPOINTED_STOP`, remove the marker and run
-`"$SCIENCE_PYTHON" -I -m winding_field prepared resume --output "$work/blocks"`.
+To stop and resume the block workflow, follow these steps.
+
+1. Create `$work/blocks/STOP` during construction.
+2. Wait for `CHECKPOINTED_STOP`.
+3. Remove the marker.
+4. Run `"$SCIENCE_PYTHON" -I -m winding_field prepared resume --output "$work/blocks"`.
+
 Keep the sibling request file, inputs, runtime, `CHECKPOINT.json` and all its
 referenced chunks together. The [checkpoint identity](field-dispatch.md#identity-and-recovery)
 binds the kernel, Core and SDK adapters, and library digests. Changing

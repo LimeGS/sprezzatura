@@ -7,7 +7,12 @@ UNQUALIFIED for execution. The Studio generator rebuilt the same 55 operations
 from the saved parser captures. The historical snapshot and coverage remain in
 the Studio import. Keep them frozen for future comparisons.
 
-Run from the monorepo root after verifying the source snapshots.
+## Reproduce the audit
+
+1. Verify the source snapshots.
+2. Use Python 3.12 from the repository root for the first two commands.
+3. For the optional third command, activate the CLI scientific environment.
+   Use only trusted source paths. The host check loads code from these paths.
 
 ```sh
 python tools/studio_matrix.py
@@ -16,15 +21,17 @@ python tools/studio_matrix.py --host
 ```
 
 For separate reference checkouts pass `--studio PATH --cli PATH --core PATH`.
-Set `STUDIO_B_ROOT` for unit tests outside the imported layout. The first two
-checks need only Python 3.12. The optional host check needs the CLI scientific
-imports. It uses Studio's introspector in a fresh subprocess and checks where
-the CLI, contracts and core modules were loaded. Use only trusted source paths.
-Use `--host --output NEW.csv` to inspect a new matrix without replacing a file.
+Set `STUDIO_B_ROOT` for unit tests outside the imported layout.
+The host check runs Studio's introspector in a fresh subprocess and checks
+the origins of the CLI, contracts and Core modules.
+Use `--host --output NEW.csv` to write a provisional matrix at a new path.
+Without `--output`, the host check compares against the existing matrix.
+The tool reports `host_status` as `INCONCLUSIVE`. A successful comparison
+does not qualify the [deployed contract](qualification.md#release-evidence).
 
 ## Host comparison
 
-The reviewed 2.1.1 host matrix now has 39 roots and 59 operations, with
+The reviewed 2.1.1 host matrix has 39 roots and 59 operations, with
 42 unchanged, 13 changed and four added relative to B. The normalized digest
 is `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
 The prior `f6451904` digest included the old 2.1.0 version. Running the

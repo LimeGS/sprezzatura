@@ -6,7 +6,7 @@
 namespace wf::flow {
 
 // Numeric arrays only. File input is NPY, directory input is a Zarr v2 array.
-// The input is always returned in C order. Integer conversion must be exact.
+// The caller owns the C-order result. Integer conversion must be exact.
 Array load_array(const Path& path);
 Array load_npz(const Path& path, const std::string& key);
 std::vector<std::string> npz_keys(const Path& path);
@@ -22,7 +22,8 @@ Array load_crop(const Path& path, Shape lo, Shape hi);
 Array load_crop(const Path& path, std::span<const std::size_t> lo,
                 std::span<const std::size_t> hi);
 
-// For repeated crops of one immutable source. Single consumer per reader.
+// Keep the source immutable. Use one consumer per reader, even for const crops.
+// The reader owns the shape and chunk references. Each crop owns its data.
 // The cache retains at most one decoded Zarr chunk between calls.
 class ArrayReader {
     struct Impl;

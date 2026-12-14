@@ -74,9 +74,10 @@ typedef struct {
     const wf_coarse_exterior_v1* exterior;
 } wf_coarse_job_v1;
 
-// Provider status: 0 ready, 1 controlled stop, other failure. Pass status:
-// 0 done, 1 failure, 2 stopped. On failure or stop discard the partial
-// operator and output. All workers are joined before returning.
+// The provider returns 0 when ready, 1 to stop or another value on failure.
+// The pass returns 0 on completion, 1 on failure or 2 on a controlled stop.
+// On failure or stop discard the partial operator and output. The pass
+// joins all workers before returning.
 typedef int (*wf_coarse_provider_v1)(void* context, size_t block, wf_coarse_job_v1* out);
 int wf_coarse_pass_v1(wf_coarse_v1* space, size_t blocks, size_t workers, int assemble,
                       wf_coarse_provider_v1 provider, void* context, double* rhs,

@@ -2,7 +2,8 @@
 
 Use the matching installed SDK and a trusted shared library from the same
 build as [the CPU solver](sdk.md#in-process-cpu-solve). The binding uses
-standard-library ctypes and releases the GIL for native calls. It copies
+standard-library `ctypes` and releases the Python global interpreter lock
+for native calls. It copies
 Python inputs to private native buffers and returns immutable tuples.
 
 ```python
@@ -24,6 +25,8 @@ grid = PhysicalGrid(shape, (0.0, 0.0, 0.0), spacing, library=library)
 samples = grid.sample(field, [(0.5, 1.0, 1.5), (2.0, 0.0, 0.0)])  # (3.5, None)
 ```
 
+The [operator definitions](grid-operators.md) specify the difference
+operator, edge weights, right-hand side and physical coordinates.
 Shapes use ZYX order. Fields, positive nodal weights and optional boolean
 support are flat with X fastest. Pair endpoints are zero-based flat node
 indices and share a nonnegative weight. The unanchored operator caches its
@@ -36,14 +39,16 @@ triple per node and the corresponding positive XYZ spacing.
 Physical grids require at least two nodes per axis. Coordinates and origin
 use the same units as spacing. Both `point_stencil` and `constraint_stencil`
 return eight (index, coefficient) pairs in native corner order, including
-zero weights. The constraint version normalizes the coefficients to exact
+zero weights. Z is the fastest corner bit. The constraint version normalizes the coefficients to exact
 unit sum on a binary lattice. Outside points and missing positive-weight
-corners yield None. Interpolation also yields None if a contributing field
-value is nonfinite. Prefer `sample` over repeated `interpolate` calls to
+corners yield `None`. Interpolation also yields `None` if a contributing
+field value is nonfinite. Prefer `sample` over repeated `interpolate` calls to
 copy the field only once per batch.
 
 The [v1 C interface](../engine/include/wf/grid.h) takes explicit counts and
 caller-owned outputs. Destroy an operator once after all readers finish.
-Sample masks distinguish uncovered points from actual zero values. Native
-validation errors raise EngineError in Python. The operators are independent
-of solver workspaces and create no files.
+The C stencil call returns 2 for an uncovered point. The batch sample call
+sets `valid=0` and `value=0` for that point. Check validity before interpreting
+a zero. Status 1 indicates a native error. Discard the outputs on error.
+Native validation errors raise `EngineError` in Python. The operators use
+no solver workspace and create no files.

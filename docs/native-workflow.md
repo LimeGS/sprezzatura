@@ -6,8 +6,10 @@ operators, stage coordinator, command-line interface and local MCP server.
 Reconstruction, verification and export run without an interpreter.
 Only [infer](native-infer.md) and [infer-tiles](native-infer-tiles.md)
 start an explicitly selected external model provider. Use the
-[local worker](native-worker.md) for queued CPU jobs. The historical application, Web UI
-services and release tooling are separate.
+[local worker](native-worker.md) for queued CPU jobs. The historical
+application, Web UI services and release tooling run separately.
+The native `doctor` reports the executable digest. Its `cuda_runtime`
+value of `NOT_RUN` gives no GPU test result.
 
 ## Build and try a complete run
 
@@ -39,10 +41,16 @@ and legacy integration build without the new zlib requirement.
 
 ## A recipe is a reproducible input
 
-This recipe uses the demo data. Save it beside `ct.npy`. Use a fresh
-directory for each experiment. All lengths and sampling offsets in the
-native schema are micrometres. Coordinates are XYZ and array indices are
-ZYX. The origin is the position of the first sample.
+This recipe uses the demo data. Save it beside `ct.npy`. Create each
+workflow at an unused path under an existing parent outside the inputs.
+Use an ordinary final directory name without a trailing slash.
+
+Use micrometres for grid spacing, coordinates and sampling offsets in
+`sprezzatura-native-v1`. Supply coordinates in XYZ order and indices in ZYX
+order. Each grid dimension contains at least two samples. The origin
+locates the first sample. If you omit `grid.origin_xyz`, the origin is
+`[0,0,0]`. If you omit `grid.spacing_xyz`, the spacing is `[1,1,1]`.
+For `map_grid`, supply both origins and both spacings explicitly.
 
 ```json
 {
@@ -71,7 +79,7 @@ exe=dist/bin/sprezzatura
 "$exe" verify --output job
 ```
 
-For uniform isotropic sampling a short form is available.
+For uniform isotropic sampling, use the short form.
 
 ```sh
 dist/bin/sprezzatura field --source scan/ct.npy --voxel-um 1 \
@@ -79,10 +87,38 @@ dist/bin/sprezzatura field --source scan/ct.npy --voxel-um 1 \
 ```
 
 Use `--config` for anisotropy, nonzero origins, predictions, constraints
-or sampling a second source. Relative paths are resolved against the
-canonical recipe parent. The frame and calibration are mandatory.
-`sheet_step` is the number of raw field units per turn. The selected
-isovalue is expressed in raw field units.
+or sampling a second source. The reader resolves relative inputs from
+the canonical recipe parent. Supply nonblank `frame` and `calibration`
+strings. Specify a positive `sheet_step` in raw field units per turn.
+Express the selected isovalue in raw field units.
+
+## JSON input
+
+Supply one UTF-8 JSON value per file. Use a regular file of at most
+16 MiB. The parser counts up to 500,000 values including containers.
+The root has depth zero. The maximum depth is 64. Object keys must
+be unique after escape decoding. The parser rejects trailing data,
+invalid Unicode and numbers outside finite `double` conversion.
+A number can occupy up to 256 bytes. Use decimal integer tokens for
+counts. Integer accessors check the original digits and target range.
+For example, `1.0` and `1e0` fail the nonnegative integer check.
+
+## C++ interface
+
+For the C++ SDK, include `wf/pipeline.hpp`. In `wf::flow`, call
+`read_recipe(read_json(file), base)` with the recipe directory as `base`.
+Keep the recipe and sources unchanged. Use `plan` to inspect the selected
+stages. The plan alone gives no numerical result. Set `RunOptions.output`
+and `RunOptions.binary_sha256` before `run`, `resume` or `verify`.
+Supply the executable SHA-256 in 64 lowercase hexadecimal digits.
+The CLI computes this digest. The SDK caller supplies it.
+
+`plan`, `run`, `resume`, `verify` and `status` return JSON strings.
+Parse the result and inspect `status`.
+A true result from the optional `stop` callback requests a pause.
+If validation, computation or I/O throws an exception, inspect the
+published directories before retrying. A failed call can leave committed
+work. See [workflow recovery](#recover-a-workflow).
 
 ## Select inputs and numerical policies
 
@@ -96,7 +132,9 @@ not infer a new origin. Use `inspect --source` for a shape and
 using `fetch-zarr --config manifest.json --output cache --online`.
 
 Select exactly one of the following routes. For a route other than
-classical CT, add `ct` for sampling a surface. A different CT sampling
+classical CT, add `ct` for sampling a surface. TIFXYZ requires `ct`.
+Outside the mesh and TIFXYZ routes, a secondary CT requires a level.
+Use `threshold` only with classical CT. A different CT sampling
 frame can supply `ct_grid.origin_xyz` and `ct_grid.spacing_xyz` in the same
 physical coordinate system.
 
@@ -146,24 +184,31 @@ path in `afv`, optional `geometry`, `source`, `max_pairs` and `weight`.
 With winding predictions, phase cuts default to enabled. Add `embedding`
 or `feather` to the corresponding prediction, and configure
 `winding_cuts`, `cut_phase_turns` and `cut_min_cosine` under `fibres`.
-For [Qual](native-qual-workflow.md) use `fibres.qual` for V/H
-probabilities shaped 2×Z×Y×X with `downsample` 2 or 4. The workflow masks
-both channels before tracing and excludes rows with unsupported corners.
+For [Qual](native-qual-workflow.md), supply V/H probabilities in
+`fibres.qual`. Choose `layout` of `2ZYX` (default) or `ZYX2`. Use
+`downsample` 2 or 4. Before tracing, the workflow masks both channels
+on the source grid. Use `fibres.support` for an explicit boolean source
+mask. Otherwise the workflow uses observation support. On a single grid,
+the workflow excludes rows with unsupported contributing corners. With
+`map_grid`, it clips source-supported fibres in physical coordinates.
 
 ## Solve, stop and resume
 
 * The default `solver.mode` is `resident`. [PCG](native-solve.md) runs
-  in CPU FP64 with Jacobi. The CPU also supports FP32 Jacobi, FP64 AMG
+  in CPU FP64 with Jacobi, `rtol` 1e-8 and `maxiter` 4000 by default.
+  The CPU also supports FP32 Jacobi, FP64 AMG
   and spectral preconditioning, Schwarz, robust grouped relations and
   an optional `field_atol` certificate. Method-specific restrictions are
-  checked. A failed residual or certificate prevents publication.
+  checked. A failed residual or certificate prevents field publication.
 * The `session` mode writes WFROWS1 and uses the checkpoint engine for
   CPU FP64. Its relative tolerance is fixed at 1e-12. Select `spill_rows`
   for paged rows and solver vectors. `block_size` selects ordered
   multiplicative Schwarz with optional `workers` and `coarse_factor`.
   Supply an absolute `--iterations` budget, including zero for an initial
-  checkpoint. A later budget can extend the run. AMG requires an
-  unpartitioned, non-paged session. `wfrows --help` exposes the underlying
+  checkpoint. The default budget is `maxiter`. Set the target from 0 to
+  1,000,000. A target below the cursor fails. For additional steps,
+  use a target above the cursor. AMG requires an unpartitioned,
+  non-paged session. `wfrows --help` exposes the underlying
   lower-level commands.
 * The prepared adapter also accepts a restricted, SHA-pinned
   `winding-field-run-v1` CPU recipe. It preserves declared grid units,
@@ -172,22 +217,58 @@ both channels before tracing and excludes rows with unsupported corners.
   halo and sweep metadata do not select a new CPU schedule. It selects
   spill storage when the node or grid edge count exceeds resident limits.
   Unsupported advice, cache and execution settings are rejected.
-* Use `--until prepare|field|mesh|flatten|render` to stop after a selected
-  stage. The stage must exist in the plan. Creating `STOP` in the output
-  directory pauses at a stage boundary or a session callback. Remove it
-  before resuming. Resident work can restart from the last committed
-  stage. Only the session persists numerical iterations.
-* The output holds `RUN.json` and `PLAN.json`. Each stage is an atomic
-  directory with `data/`, `receipt.json` and `COMMITTED`. Keep the same
-  binary and original inputs for resume. The executable, recipe, resolved
-  paths, file contents and stage ancestry are bound by SHA-256. The
-  checks detect accidental corruption. They do not authenticate an
-  untrusted writer. Use a private workspace with reliable POSIX locks,
-  fsync and atomic renames.
-* `status` checks stored history. `verify` also reopens the input recipe,
-  reruns numerical checks for solved fields and validates stored output.
-  A pause returns structured progress. Verification exits 3 when incomplete,
-  1 for errors and 0 on completion. Physical review remains unassessed.
+* Use `--until prepare|field|mesh|flatten|render` to limit new work.
+  Select a stage from the plan. An earlier limit leaves later committed
+  stages intact.
+
+### Recover a workflow
+
+Use a private workspace with reliable POSIX locks, fsync and atomic
+renames that reject replacement. The workflow publishes `RUN.json` and
+`PLAN.json` together. Each stage directory contains `data/`, `receipt.json`
+and `COMMITTED`. One directory rename publishes these members together.
+SHA-256 binds the executable, saved recipe, resolved paths, input contents
+and stage ancestry. The checks detect accidental corruption. They do not
+authenticate a writer.
+
+1. To request a pause, create `STOP` in the output directory. The workflow
+   checks for a stop before a new stage and at session callbacks.
+2. Wait for the writer to exit. Keep the binary and original inputs.
+   Use `status` to check the stored plan and stage history.
+3. Run `verify`. It reads the saved recipe from `RUN.json`, rechecks inputs
+   and validates committed output. It reruns numerical checks for solved
+   fields. If checks fail, preserve the workspace for diagnosis.
+4. For a valid pause, remove `STOP` if present. Use `resume` with the
+   original output path. Resident execution restarts from the last
+   committed stage. A session also saves numerical progress under `state/`.
+   The session publishes generation zero and each completed Schwarz sweep.
+   For PCG, it publishes every 32 steps and on a stop or final advance.
+   After an abrupt stop, the session can repeat unpublished work.
+
+The workflow holds an exclusive directory lock during stage updates.
+`status` and `verify` use shared locks. A conflicting lock fails the call.
+After an abrupt stop, ignore hidden staging directories. A gap in the
+stage history blocks recovery. If initialization never published the
+output path, start a new run after all writers stop.
+
+### Interpret process results
+
+Check both the process exit code and the JSON result. The following
+values apply to normal returns from the standalone workflow CLI.
+
+| Command | Exit 0 | Other outcomes |
+| --- | --- | --- |
+| `run`, `resume` and stage commands | `COMPLETE` or `PAUSED` | Inspect `reason` and `last_stage` before continuing. |
+| `status` | `COMPLETE` or `PAUSED` | `numerical_recheck` is false. |
+| `verify` | `COMPLETE` | Exit 3 means `PAUSED`. |
+| `scroll verify` | Global tolerance met | Exit 4 means the field failed the global check. |
+| `wfrows verify` | Converged | Exit 2 means unconverged. See [prepared rows](native.md). |
+
+A command error returns 1 with a diagnostic on stderr. If the workflow
+CLI catches SIGINT or SIGTERM and emits a result, it returns 128 plus
+the signal number. After interruption, check durable progress before
+retrying. [Workers](native-worker.md) report pauses separately. Physical
+review remains unassessed.
 
 ## Surface, export and hardware
 
@@ -219,20 +300,23 @@ for the CPU comparison and optional cuDSS check.
 
 ## Scope and remaining work
 
-Each resident array holds at most 67,108,864 values. Each XYZ vector
-needs three values. An in-memory session problem admits up to 65,536
-nodes and 131,072 rows. The spill profile admits up to 16,777,216 nodes
-within its separate byte, row and term budgets. The ordinary `run` path
-materializes observations and constraints in RAM. Use
+The resident array reader admits at most 67,108,864 values per array.
+Each XYZ vector needs three values. An in-memory session problem admits
+up to 65,536 nodes and 131,072 rows. The spill profile admits up to 16,777,216 nodes
+within its separate byte, row and term budgets. See the
+[storage limits](native.md#wfrows1). A session with AMG admits at most
+8,192 nodes and 32,768 rows. Even with `spill_rows`, the ordinary `run`
+path materializes observations and constraints in RAM. Use
 [map_grid](native-resample.md) for calibrated maps with a different
 pitch or origin. Check [disk workflow](native-volume.md) memory limits
-separately. Staging only the
-required Zarr chunks avoids hashing a complete large scan. Check
-module-specific limits before planning a production volume.
+separately. Staging only the required Zarr chunks avoids hashing a
+complete large scan. Check module-specific limits before planning a
+production volume.
 
 The native worker uses a local queue. Remote scheduling, additional
-model families, automatic multi-turn segmentation and seam repair, the complete
-historical command and REST surface, Web UI services and the release
-qualification suite still require separate work or the historical stack.
+model families, automatic multi-turn segmentation and seam repair remain
+outside this workflow. The complete historical CLI and REST API, Web UI
+services and release qualification suite still require separate work
+or the historical stack.
 Keep the previous integrated workflow available for comparisons and
 existing runs. Never reuse a workspace across versions or algorithms.

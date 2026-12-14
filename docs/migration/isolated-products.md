@@ -1,7 +1,8 @@
 # P02 isolated product installs
 
-Use Python 3.12 on Linux with the build tools from the migration workflow and a
-clean checkout. Reuse the complete output directory of `make test-packages` if
+Run from a clean repository root on Linux. Use Python 3.12 and the build
+tools from the [migration workflow](../../.github/workflows/migration.yml).
+Reuse the complete output directory of `make test-packages` if
 already built for this revision. For a new build, choose an unused output path.
 
 ```sh
@@ -10,7 +11,15 @@ make test-packages PYTHON=python OUT="$out"
 python -I tools/isolated_products.py "$out"
 ```
 
-The build exports each tracked product tree separately. The verifier checks each
+The build exports each tracked product tree separately from HEAD.
+The complete build writes `packages.json`, the Core and CLI wheel list
+`science.txt`, the Studio wheel list `control.txt` and the frozen
+`studio-reference-B/` files. The two lists contain relative wheel paths with
+SHA-256 pins. Resolve them from the distribution directory. They omit external
+dependencies. A `tools/packages.py --component` build omits the lists and
+reference directory.
+
+The verifier checks each
 wheel against its recorded tree, SHA-256, size and tracked file inventory. It
 installs Core, CLI and Studio one at a time in separate temporary environments
 outside the checkout. The installs use the build interpreter's pip with no

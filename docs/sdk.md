@@ -1,6 +1,26 @@
 # Sprezzatura SDK
 
-The private wheel supplies the typed Python facade and the `sprezzatura` command. The durable Session API calls the separately installed [native pilot](native.md) as a subprocess. The native engine owns parsing, planning, numerical work and durable state. The default SDK path uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. Use `block_size=4` on `Session` or `--block-size 4` before the CLI command to select ordered Schwarz and WFSCHWARZ1. Keep the same partition on resume and verification. There is no fallback. The standalone session accepts prepared inputs. For CT preparation and scientific solvers use the [scientific workflow](#scientific-workflow-from-ct).
+The private wheel supplies a typed Python interface and the `sprezzatura`
+command. The [SDK contracts](specs/sdk.md) cover the session, scientific
+adapters and prediction inputs. The wheel and the native workflow executable
+share the name `sprezzatura`. Check the executable path before running examples.
+
+## Choose an entry point
+
+| Task | Entry point | State |
+| --- | --- | --- |
+| Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura` | The separate [native pilot](native.md) manages durable state. |
+| Build from scientific NPY arrays | [`PreparedRun`](#scientific-npy-recipes) | The adapter binds the scientific inputs to the native state. |
+| Solve resident arrays | [`solve_field`](field-sdk.md) | The caller owns the returned array and receipt. |
+| Prepare CT with the scientific stack | [`Reconstruction`](#scientific-workflow-from-ct) | The workflow publishes stage receipts. |
+| Run native CT workflows | [C++ executable](native-workflow.md) | The executable reads native recipes and writes its own workspace. |
+
+`Session` starts `sprezzatura-native` as a subprocess. The native engine
+handles parsing, planning, numerical work and durable state. The default path
+uses WFROWS1 and WFPCG1 with CPU Jacobi PCG and FP64. For ordered Schwarz
+and WFSCHWARZ1, set `block_size=4` on `Session` or put `--block-size 4`
+before the SDK subcommand. Keep the same partition on resume and verification.
+The SDK rejects unsupported configurations without switching solvers.
 
 For the separate in-process field solver, use
 [`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
@@ -8,23 +28,33 @@ a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
 that need multiple blocks use [Core dispatch](field-dispatch.md) or the
 [scientific CLI](field-pipeline.md) to manage windows and persistent state.
 
-Use Python 3.11 or 3.12 on POSIX. From the repository root, build and install the native pilot as documented, then install the SDK in a fresh environment. The wheel has no mandatory Python runtime dependencies. Setuptools 84.2.1 is a build dependency.
+## Install and check the standalone session
+
+Use Python 3.11 or 3.12 on POSIX. From the repository root, build and
+install the native pilot as documented. Then install the SDK in a fresh
+environment. The wheel has no mandatory Python runtime dependencies.
+The build requires Setuptools 84.2.1. Keep the virtual environment first
+on `PATH`. The full CMake install can also put a native `sprezzatura` in
+`build/runtime/bin` beside `sprezzatura-native`.
 
 ```sh
 python -m venv /tmp/sprezzatura-sdk
 . /tmp/sprezzatura-sdk/bin/activate
 python -m pip install ./python/sprezzatura
-export PATH="$PWD/build/runtime/bin:$PATH"
+export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
 sprezzatura --help
 sprezzatura --backend cpu plan fixtures/oracle/coupled.rows
 python -I tests/sdk_integration.py fixtures/oracle
 ```
 
-For full-support observations, supply gradients in turns per micrometre, flattened
-with X fastest. Each edge uses the arithmetic mean of endpoint weights and
-gradients with physical axis spacing. Hard anchors use turns. Optional pairs
-carry a positive equality weight. The bounded converter supports up to 65,536
-nodes and 131,072 rows. It rejects subnormal inputs and underflowing edge targets. It publishes to a new path via a local hard link.
+For full-support observations, supply gradients in turns per micrometre,
+flattened with X fastest. Use positive weights and positive XYZ spacing in
+micrometres. Each edge uses the arithmetic means of endpoint weights and
+gradients with physical axis spacing. Supply at least one hard anchor in
+turns. Anchor indices must be unique. Each optional pair connects distinct
+nodes with a positive equality weight. The bounded converter supports up to
+65,536 nodes and 131,072 rows. It rejects subnormal inputs and underflowing
+edge targets. It publishes to a new path via a local hard link.
 
 ```python
 import sprezzatura as sp
@@ -36,16 +66,27 @@ problem = sp.FieldProblem.from_observations(
 rows = problem.write("ramp.rows")
 ```
 
+## Solve, resume and verify
+
+The session accepts integer budgets from 0 through 1,000,000.
+The cursor counts PCG iterations or committed Schwarz sweeps.
 For an ordered parallel run, set `block_size=4, workers=3, spill_rows=True`
 on a new CPU session. Worker count and temporary storage affect execution
 only. After a solve, `session.snapshot()` returns one immutable report with
 the generation SHA-256. `session.extend_budget(128)` advances to at most
-iteration 128 with a single locked request. `session.resume(128)` adds 128
-iterations to the committed cursor. On CLI use `snapshot` or `resume-to`.
+cursor 128 with a single locked request. `session.resume(128)` adds 128
+units to the committed cursor. The CLI equivalents are `snapshot`,
+`resume-to` for an absolute target and `resume` for an increment.
 The native executable exposes event streaming and batch inspection.
 See [native recovery](native.md) for interrupted runs.
 
-Use a new session directory under an existing private parent. Keep the input and executable immutable during a run. Use the same trusted build across processes. The optional `executable=` argument accepts a specific path. A new session records SHA-256 identities for that process. Opening an existing directory with a different build does not independently prove binary continuity. Preserve the original binary digest externally and check it before resuming.
+Use a new session directory under an existing private parent. Keep the
+input and executable immutable during a run. Use the same trusted build
+across processes. The optional `executable=` argument accepts a specific path.
+A new session records SHA-256 identities for that process. Reopening a
+directory alone cannot establish binary continuity. Store the original
+binary digest separately. Compare that digest with `session.binary_sha256`
+before resuming.
 
 ```python
 from pathlib import Path
@@ -68,7 +109,19 @@ with TemporaryDirectory() as parent:
     print(finished.field, finished.relative_residual, finished.physical_review)
 ```
 
-The CLI has the same argument order as the native commands. The `plan` and `inspect` commands both request the selected native strategy via inspection. A budget stop is a successful checkpoint. Before consuming any output, inspect `converged`. CLI verification of an incomplete session returns 2 and emits its JSON receipt. The Python method returns the incomplete report. The scientific result remains physically unassessed. A failed or incompatible native response raises `EngineError`. An engine may already have published before a receipt check fails. Preserve the directory and inspect a copy before proceeding.
+The SDK session commands follow the native argument order. Both `plan` and
+`inspect` request the selected strategy through native inspection.
+
+| Outcome | SDK CLI | Python |
+| --- | --- | --- |
+| Solve or resume reaches its budget before convergence | Exit 0 with a JSON receipt | Return the checkpoint report with `converged=False`. |
+| Verify an incomplete session | Exit 2 with a JSON receipt | Return the incomplete report. |
+| Native execution or response validation fails | Exit 1 with an error on stderr | Raise `EngineError`. |
+
+Argument parsing can also return exit 2. Check the receipt and `converged`
+before using the field. Numerical convergence leaves physical review open.
+The engine can publish a checkpoint before the SDK detects a receipt error.
+On failure, preserve the directory and inspect a copy before proceeding.
 
 ## Selecting the solver
 
@@ -133,6 +186,14 @@ committed Schwarz sweep. It replaces the reference solver's local sweep and
 iteration schedules. The native global objective has no local halo. Supply
 the same input, block width and coarse factor on every invocation. Do not
 reuse a saved Python request, resource override or supervisor setting.
+The adapter preserves positive-weight gradients even where the observation
+mask is false. The mask travels separately. Each pair of positive-weight
+members in a group contributes one contrast with weight `a * b / W`.
+Here `a` and `b` are the member weights and `W` is the group weight sum.
+This expansion preserves the weighted objective in exact arithmetic.
+Floating-point evaluation order can change low bits. The native solver
+checks its own residual. The adapter independently checks the decoded field
+against the original constraints and recipe tolerance.
 The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
@@ -230,14 +291,15 @@ The initial checkpoint does not imply numerical convergence.
 
 ## In-process CPU solve
 
-Build from the same checkout as the installed SDK. Use libwf_solver.dylib
+Activate the SDK virtual environment. Build from the same checkout as the
+installed SDK. Use `libwf_solver.dylib`
 on macOS. Select only a trusted local library. The doctor command compares
 the executable and the library on a fixed problem.
 
 ```sh
 cmake -S . -B build/cpu -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cpu --parallel 2
-export PATH="$PWD/build/cpu:$PATH"
+export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
 sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
 python -I tests/solver_binding.py
@@ -253,8 +315,8 @@ report = solve_rows(rows, 100, library=os.environ["WF_SOLVER_LIBRARY"])
 print(report.converged, report.relative_residual)
 ```
 
-Pass a FieldProblem or prepared bytes. Optional amg=True selects AMG.
-Use block_size with optional workers and coarse_factor for ordered Schwarz.
+Pass a `FieldProblem` or prepared bytes. Optional `amg=True` selects AMG.
+For ordered Schwarz, use `block_size` with optional `workers` and `coarse_factor`.
 Each solve starts over. See the [ABI decision](migration/decisions/0009-solver-binding.md)
 and [notebook](../notebooks/prepared_cpu.ipynb).
 
@@ -414,8 +476,9 @@ print(sheets["levels"])
 For an explicit CPU comparison use `solver="lscm"` and
 `scope="patches"` or `scope="sheet"`. Use `stages="uv"` first and
 `stages="ct"` later with the same mesh, settings and output directory
-to avoid a second UV solve. A readable memory limit and sufficient disk
-reserve are required for that path. Run `python -I tests/scientific_sdk.py`
+to avoid a second UV solve. The CPU export checks the memory limit and disk reserve.
+Expose the memory limit to the process. Leave the configured disk reserve
+available for each stage. Run `python -I tests/scientific_sdk.py`
 for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
 

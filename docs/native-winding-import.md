@@ -42,7 +42,8 @@ example tests alignment, signs and units. Physical review requires real data.
 ## Manifest contract
 
 The manifest schema is `winding-tiles-v1`. Its `frame` and `spacing_xyz`
-must match the grid. Positive `voxel_um` records the nominal voxel size.
+must match the prediction lattice. The [recipe](native-resample.md) uses
+`map_grid` when present and `grid` otherwise. Positive `voxel_um` records the nominal voxel size.
 Optional `model`, `checkpoint_sha256` and `ct_sha256` record provenance.
 A digest in this metadata does not authenticate a model or a sampling CT.
 
@@ -50,18 +51,26 @@ Each item in `tiles` must provide a unique nonblank `id`, relative `path`,
 `sha256`, physical `origin_xyz` and `shape_zyx`. The optional per-tile
 `spacing_xyz` must agree with the grid. Paths stay beneath the manifest
 directory. Parent traversal and symlink components are rejected. The recipe
-pins the manifest and every archive. Tiles must lie on integer lattice
-offsets, fit entirely inside the grid and jointly cover every grid node.
-This route performs no interpolation across mismatched grids.
+pins the manifest and every archive. Tile extents start at two nodes
+per axis. Tile origins must map to integer offsets within `1e-8` lattice
+units. Tiles must fit inside the prediction lattice and jointly cover
+every node. This import performs no interpolation across mismatched grids.
+
+The [resident importer](../engine/include/wf/winding_import.hpp) checks
+coverage and decodes required members during import. The disk indexer
+binds metadata and hashes first. Disk preparation checks member data and
+coverage incrementally. A successful index alone cannot establish coverage.
 
 NPZ archives contain `surface_prob` (alias `band_p`), `phase` and
 `normal_xyz` (alias `normal`). Scalars use ZYX with an optional leading
 singleton. Normals have three XYZ components. Channel-first and channel-last
-vectors are supported, with channel-last taking precedence on ambiguous
-shapes. [Observation preparation](native-observations.md) aligns normals to
+vectors both work. The reader chooses channel-last when both layouts fit.
+Phase uses turns. The historical archive reader tolerates roundoff up to
+`1e-6` outside [0, 1] for probability and feather values. It clamps those
+values to [0, 1] before FP32 conversion. [Observation preparation](native-observations.md) aligns normals to
 the physical phase gradient, synchronizes signs over overlaps and feathers
 the blend. A node requires blended probability at least 0.2 and nonzero
-gradient magnitude above 1e-7 to enter the observation mask.
+gradient magnitude above 1e-7 turns per micrometre to enter the observation mask.
 
 [AFV cuts](native-afv.md) can use the optional `embedding` and `feather`
 members. The reader normalizes embeddings on demand and supplies geometric

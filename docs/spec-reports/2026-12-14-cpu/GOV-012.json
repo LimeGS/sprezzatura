@@ -1,0 +1,14 @@
+{
+  "baseline_sha256": "802cb0ad38e3ef2e595cd033d6bc50373616b877b6066170b3455761d29441e1",
+  "check": "tests/specs_test.py",
+  "environment": "Linux x86_64 CPU | CPython 3.12.16 | GCC 14.2.0 | CMake 3.31.10 Release -Werror | WF_CT,WF_CURL,WF_WORKFLOW=ON",
+  "executed": 1,
+  "failed": 0,
+  "observation": "make spec-selftest / test_bad_requirements. A nonexistent check file raised a validation error before tracing.",
+  "requirement": "GOV-012",
+  "skipped": 0,
+  "source_sha256": "4826e5201a60acecadf0e0642be33226822e5ee3b5667aec9ccd4e45cf6eecbc",
+  "specification_sha256": "ed39f5f6ccf7ff78e207352b801683b2a3dad6a5d4150ae0ae4cccdf5396bcad",
+  "verification": "V-GOV-012",
+  "verification_state": "PASS"
+}

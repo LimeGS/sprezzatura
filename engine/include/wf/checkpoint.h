@@ -12,8 +12,8 @@ void preview_core(const double* values, const uint8_t* exact, size_t count, doub
 extern "C" {
 #endif
 
-// All buffers remain caller-owned except the result of wf_checkpoint_read_v1.
-// On error discard outputs. A non-null error buffer must hold 256 bytes.
+// The caller owns all buffers except the bytes from wf_checkpoint_read_v1.
+// On error, discard outputs. Supply NULL or at least 256 bytes for error.
 // Return 0 on success, 1 for invalid data, 2 for storage admission failure,
 // 3 for a failed operation or lost ownership, and -errno on POSIX errors.
 typedef struct wf_checkpoint_writer_v1 wf_checkpoint_writer_v1;
@@ -27,8 +27,9 @@ typedef struct {
     size_t mask_bytes;             // zero or ceil(count/8)
 } wf_checkpoint_chunk_v1;
 
-// When lossless is returned, use the original values with zero offset.
-// Otherwise delta contains the quantized float32 deltas. exact may be NULL.
+// If lossless is nonzero on success, use the original values with zero offset.
+// Otherwise delta contains count float32 deltas. Supply NULL for exact
+// or one byte per entry. A nonzero byte requests exact reconstruction.
 int wf_checkpoint_encode_v1(const double* values, const uint8_t* exact, size_t count,
                             float* delta, double* offset, double* error_max, int* lossless,
                             char error[256]);
@@ -46,18 +47,20 @@ int wf_checkpoint_gather_v1(const wf_checkpoint_chunk_v1* chunk, const int64_t* 
                             const int64_t* order, size_t entries, double* result,
                             size_t count, char error[256]);
 
-// The writer holds an exclusive POSIX lease. Resume requires reading the
-// manifest first. Publication checks that the recorded generation is unchanged.
-// Filename arguments are single components, never paths. Drain all readers and
-// any in-flight publication before closing the handle.
+// On success, close the returned writer with wf_checkpoint_close_v1.
+// The writer holds an exclusive POSIX lease. If resume is 1, read the
+// manifest before publication. Publication checks the recorded generation.
+// Supply a single component for each member name. Finish all reads and
+// publication before closing the handle.
 int wf_checkpoint_open_v1(const char* root, int resume, wf_checkpoint_writer_v1** writer,
                           char error[256]);
 void wf_checkpoint_close_v1(wf_checkpoint_writer_v1* writer);
 int wf_checkpoint_check_v1(wf_checkpoint_writer_v1* writer, char error[256]);
 int wf_checkpoint_admit_v1(wf_checkpoint_writer_v1* writer, uint64_t additional,
                            const uint64_t* cap, uint64_t reserve, char error[256]);
-// Optional expected size. Only CHECKPOINT.json can be read without a SHA-256.
-// Free the returned buffer with wf_checkpoint_free_v1 on success.
+// For CHECKPOINT.json, pass NULL for digest and expected. For other members,
+// supply the SHA-256 and an optional expected size in bytes.
+// On success, release the returned bytes with wf_checkpoint_free_v1.
 int wf_checkpoint_read_v1(wf_checkpoint_writer_v1* writer, const char* name,
                           const char* digest, const size_t* expected, void** data,
                           size_t* size, char error[256]);
@@ -68,8 +71,9 @@ int wf_checkpoint_write_v1(wf_checkpoint_writer_v1* writer, const char* name,
                            const void* data, size_t size, char error[256]);
 int wf_checkpoint_correction_v1(wf_checkpoint_writer_v1* writer, const void* data,
                                 size_t size, char digest[65], char error[256]);
-// With a non-null name a write-through commit publishes the immutable chunk
-// first. A sweep commit uses previously staged chunks and passes NULL.
+// A write-through commit publishes the named immutable chunk first.
+// For a sweep commit, stage the chunks first. Pass NULL for name and data
+// and zero for size. Only manifest publication advances the checkpoint.
 int wf_checkpoint_publish_v1(wf_checkpoint_writer_v1* writer, const void* manifest,
                              size_t length, const char* name, const void* data,
                              size_t size, char error[256]);

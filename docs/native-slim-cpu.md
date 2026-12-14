@@ -1,16 +1,18 @@
 # Native SLIM refinement
 
 The [C++20 entry points](../engine/include/wf/slim_cpu.hpp) refine UVs on
-an oriented triangle mesh. Supply one UV per vertex, or run `seed_lscm`
-from the [native mesh API](native-mesh.md) first. Seed and result must pass
+an oriented triangle mesh. Supply one UV per vertex. If the mesh lacks
+UVs, run `seed_lscm` from the [native mesh API](native-mesh.md) first.
+Seed and result must pass
 the topology, orientation and overlap checks. An exception leaves the input
 unchanged. Successful refinement translates each UV axis to start at zero.
 
 ## CPU solver
 
 `refine_slim(mesh, iterations, rtol)` uses the symmetric Dirichlet energy.
-For each triangle, multiply the sum of the squared singular values and their
-squared reciprocals by twice its XYZ area. Divide the sum by total XYZ area.
+For each triangle `f`, let `A_f` denote its XYZ area. Let `s1` and `s2`
+denote the singular values of its local map. The energy is
+`sum_f(2 * A_f * (s1² + s2² + 1/s1² + 1/s2²)) / sum_f(A_f)`.
 The minimum for an isometry is 8, matching the resident solver's convention.
 
 The local step computes rotations and squared weights from the two singular
@@ -24,10 +26,12 @@ order can give different last digits from a sparse direct factorization.
 
 The initial trial step is at most one and at most 80 percent of the first
 positive area collapse time across all triangles. Up to 12 trials halve the
-step after each rejection. The last accepted chart is retained if all fail.
+step after each rejection. If all trials fail, the solver keeps the last
+accepted chart.
 Every accepted trial strictly decreases energy. The iteration budget is
-1 to 10,000. Starting at iteration two, relative improvement below `rtol`
-stops the loop. `rtol` must be finite in [0, 1). Zero requests a fixed
+1 to 10,000. From iteration two onward, the loop stops when
+`(previous_energy - energy) / previous_energy < rtol`. Use finite
+`rtol` in [0, 1). Zero requests a fixed
 iteration count. The shared driver checks a one-hour limit between iterations
 and trials. It cannot interrupt an individual solve.
 
@@ -51,8 +55,10 @@ Ensure the dynamic loader can resolve cuDSS and CUDA runtime libraries.
 
 The host opens the library locally, calls `wf_slim_solve_v1`, checks sparse
 solve counts and transfers, validates stopping history and recomputes both
-endpoint energies. Missing libraries, device errors and inconsistent reports
-are fatal. This route never switches to CPU. Building the CPU path requires
+endpoint energies. The current [host check](../engine/src/workflow/slim_cpu.cpp)
+requires `abs(recomputed - recorded) <= 1e-10 * recorded` at both endpoints.
+Missing libraries, device errors and inconsistent reports stop refinement.
+This route never switches to CPU. Building the CPU path requires
 neither CUDA nor Python. The host links the platform dynamic loader.
 
 ## Verification
@@ -64,5 +70,5 @@ sheet, gate failures and invalid arguments. Invoke the test executable with
 `--rolled` for a 9,409-vertex sheet. Twelve CPU iterations give energy
 8.000512779846906 against the historical value 8.00051277984696. Invoke it
 with `--cudss /absolute/path/to/libwf_cudss.so` to require the real device
-on the small and rolled fixtures. Device correctness and performance still
-require a compatible GPU run.
+on the small and rolled fixtures. CPU results provide no device evidence.
+Device correctness and performance still require a compatible GPU run.

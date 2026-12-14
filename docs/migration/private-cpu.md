@@ -1,6 +1,9 @@
 # Private Linux CPU pilot
 
-The migration workflow keeps two independent artifacts on a private repository.
+The [migration workflow](../../.github/workflows/migration.yml) defines two independent
+artifacts on a private repository. Each artifact covers its own job.
+This pilot uses the minimal Python SDK with the prepared CPU engine.
+For the standalone C++ CLI and static SDK, use the [C++ archives](../native-package.md).
 If the CPU replay fails with a receipt, an additional
 `cpu-diagnostic-<sha>-<attempt>` exposes that failure before the longer
 integration checks complete. Keep it separate from passing evidence.
@@ -23,8 +26,8 @@ request this is the tested merge ref. Use the matching push for a main build.
 
 Use an isolated Ubuntu x86-64 host with Docker, the root [build tools](../../README.md)
 and a clean checkout. Choose a new private absolute directory outside the
-checkout for `RUN`. The first three commands reproduce the workflow's native
-build. Reuse the existing build and profile when already verified together.
+checkout for `RUN`. The example reproduces the native build and grid checks.
+Reuse the existing build and profile when already verified together.
 No CUDA, Studio, models or scientific package environments are distributed.
 
 ```bash
@@ -60,11 +63,15 @@ does not establish recovery across architectures, a CT result or a release.
 Extract the Actions ZIP to a private directory. Set `ARCHIVE` to the absolute
 path of the tar and `DIGEST` to the digest from its trusted assembly log.
 The internal checksums alone cannot authenticate an untrusted archive.
+Use a compatible Linux host with Python 3.12 and venv.
+The example uses a fresh temporary directory on an executable filesystem.
+Retain the printed directory path with the results.
 
 ```bash
 set -eu
 printf '%s  %s\n' "$DIGEST" "$ARCHIVE" | sha256sum --check --strict -
 work=$(mktemp -d)
+printf '%s\n' "$work"
 cd "$work"
 tar -xf "$ARCHIVE"
 sha256sum --check --strict SHA256SUMS

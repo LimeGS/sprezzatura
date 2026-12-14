@@ -1,14 +1,30 @@
 # Recovery and rollback
 
-Preserve the current checkout. In a full GitHub clone, restore P02 with
-`git worktree add --detach ../sp-import 83ebab5daced5f7d63dacfbe1218f7d8d579906c`.
-In the original bundle use `6413a51647ddc15fd644cb1b91fb347265f32d90` instead.
-Both commits have the same root tree pinned in `provenance/import.json` as
-`snapshot_tree`. Check it with `git -C ../sp-import rev-parse HEAD^{tree}` before use.
-Verify each imported tree with `git rev-parse HEAD:components/core`,
-`git rev-parse HEAD:components/cli` and `git rev-parse HEAD:studio` in that worktree.
-Compare against provenance/sources.lock.json. The original software and its
-historical pins remain available in that checkout. This recovers source only.
+Stop all writers before snapshot or recovery. Use private copies on a trusted
+host. Keep each copy with its original binary or image digest, inputs and
+receipts. Restoring source alone cannot recover a running session.
+
+## Recover the P02 source
+
+Preserve the current checkout. Use a full Git clone and an unused worktree
+path. The GitHub clone and the original bundle have different commit IDs.
+Both commits have the same root tree pinned as `snapshot_tree` in
+[import.json](../../provenance/import.json).
+
+1. In a full GitHub clone, run `git worktree add --detach ../sp-import 83ebab5daced5f7d63dacfbe1218f7d8d579906c`.
+   For the original bundle, substitute commit `6413a51647ddc15fd644cb1b91fb347265f32d90`.
+2. Compare `git -C ../sp-import rev-parse HEAD^{tree}` with `snapshot_tree`.
+3. Check each imported tree against [sources.lock.json](../../provenance/sources.lock.json).
+
+```sh
+git -C ../sp-import rev-parse HEAD:components/core
+git -C ../sp-import rev-parse HEAD:components/cli
+git -C ../sp-import rev-parse HEAD:studio
+```
+
+If the trees match, this checkout supplies the original software and its historical pins.
+
+## Select the recovery path
 
 For a complete prepared CPU block sweep, use the
 [verified checkpoint migration](../checkpoint-migration.md) to start a
@@ -27,15 +43,25 @@ recovery, old CT checkpoints and real-volume migration remain unqualified.
 
 ## Disposable database recovery
 
-For PostgreSQL, use the Studio environment variable for the connection and
-percent-encode reserved characters in credentials. The backup command converts
-the psycopg dialect to libpq syntax. Keep secrets out of command arguments and
-logs. Use a private passfile when possible. Empty dumps are rejected. A passing
-restore-test for PostgreSQL checks archive hashes only. Restore the extracted
-database/studio.sql using psql with ON_ERROR_STOP in a fresh isolated database.
-Compare schema, row data, migration head and managed file hashes before switching
-any clients. Keep all writers stopped during coordinated snapshots and recovery.
-The delivered evidence/postgres/hardened directory records a synthetic restore,
+1. Stop all writers for the entire coordinated snapshot and recovery.
+2. Set `STUDIO_DATA_ROOT` for the managed files. Set `STUDIO_DATABASE_URL` for the database.
+3. In the isolated Studio checkout, run `make backup`.
+4. Check the selected archive before running `make restore-test`.
+   The target selects the newest timestamped archive by name.
+5. To select a specific archive, run `.venv/bin/python tools/restore_test.py "$ARCHIVE"` from Studio.
+6. Compare schema, row data, migration head and managed file hashes before switching any clients.
+
+For PostgreSQL, install `pg_dump` and `psql`. Percent-encode reserved characters
+in credentials. Keep secrets out of command arguments and logs. Prefer a
+private passfile. The backup command converts the psycopg dialect to libpq
+syntax and rejects an empty dump. For PostgreSQL, `restore-test` verifies
+the archive contents without importing the database. Restore the extracted
+`database/studio.sql` using `psql` with `ON_ERROR_STOP` in a fresh isolated database.
+
+For SQLite, the restore test also requires `PRAGMA integrity_check` to return
+`ok` and checks the required tables. Missing or corrupt payloads fail validation.
+
+The historical private delivery under `evidence/postgres/hardened` records a synthetic restore,
 including schema/data comparisons and physical checksum verification. The old
 source checkout needs a libpq URL override just for backup. For SQLite the
 restore-test also ran integrity_check and checked required tables. Corruption
@@ -64,7 +90,9 @@ existing checked products available until both outputs have been compared.
 
 Stop writers first. Preserve the input, binary, hashes, CURRENT pointer,
 referenced generations and the complete workspace on a private copy. For a
-source rollback to the preceding candidate use a new checkout.
+source rollback to the historical candidate below, use a new checkout.
+Confirm the commit exists in your clone. Set `INPUT` to the original row
+problem and `COPY` to the stopped workspace copy before verification.
 
 ```sh
 git worktree add --detach ../sp-prior 20080768df917c9a6901d37308088cfd24a6523a
@@ -85,8 +113,8 @@ requeue and experiment guards.
 
 ## Guarded execution
 
-The private delivery includes the preceding 3343ea1 Linux executable under
-evidence/guarded. Its upgrade check creates new test directories using the
+The historical private delivery includes the preceding `3343ea1` Linux executable under
+`evidence/guarded`. Its upgrade check creates new test directories using the
 coupled fixture, duplicates each two-step session, resumes only that copy
 with the guarded executable, and verifies byte-identical final generations
 against the preceding executable. It then restores the earlier generation in

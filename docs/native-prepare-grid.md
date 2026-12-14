@@ -5,14 +5,19 @@ map, an aligned winding prediction or a winding archive into hash-pinned inputs 
 [global sweeps](native-sweeps.md). The CPU workflow uses local arrays.
 It does not run a model. Only `scroll solve` evaluates global convergence.
 
+Supply the scan calibration and physical geometry in the example below.
+Save the recipe as `scan.json`. Choose a private local POSIX directory.
+Keep the inputs and binary
+unchanged throughout the run. When preparation reports `COMPLETE`, run
+the second command.
+
 ```sh
 sprezzatura scroll prepare --config scan.json --output grid
 sprezzatura scroll solve --config grid/complete/solve.json --output solution
 ```
 
-Save a recipe like this as `scan.json`, supplying the scan's calibration
-and physical geometry. Coordinates and spacing use XYZ in micrometres.
-Storage dimensions use ZYX. Source paths resolve relative to the recipe.
+Coordinates and spacing use XYZ in micrometres. Storage dimensions use
+ZYX. Source paths resolve relative to the recipe.
 
 ```json
 {
@@ -30,9 +35,10 @@ Storage dimensions use ZYX. Source paths resolve relative to the recipe.
 }
 ```
 
-Specify one source. Each array must match the grid and can be an NPY
-file or a Zarr v2 array, expressed as a path or a descriptor with `path`
-and optional `sha256`. There is no implicit resampling or crop.
+Specify one source. Match each array to the grid. Use an
+[NPY file or Zarr v2 array](native-arrays.md). Supply a path or descriptor with
+`path` and optional `sha256`. Preparation neither resamples nor crops
+misaligned inputs.
 
 * `ct` uses a global patch-based Otsu threshold unless an explicit
   numerical `threshold` accompanies it.
@@ -47,9 +53,10 @@ and optional `sha256`. There is no implicit resampling or crop.
   memory during alignment. Only its probability, normal, phase and
   optional feather members are needed.
 
-Optional solver terms are top-level fields. Each file is pinned by
-canonical absolute path and SHA-256 in both `PREPARE.json` and the
-generated recipe. Changing a path or its contents prevents resumption.
+Optional solver terms are top-level fields. Preparation records each
+term file's canonical absolute path and SHA-256 in both `PREPARE.json`
+and the generated recipe. Changing a path or its contents prevents
+resumption.
 
 * `fixed`, `initial` and `reference` use the full ZYX grid. A reference
   requires a matching `reference_weight` grid or a scalar array file.
@@ -72,16 +79,16 @@ validates numerical contents, individual rows and solver controls.
 
 The numerical core covers at most 64³ nodes per block. CT and presence
 read 40 nodes of halo. Winding reads five for the central derivative and
-Gaussian smoothing. Global orientation statistics are reduced in C order
-before constructing any final field targets. This includes the single
-confidence-weighted fallback sign used by low-confidence winding nodes.
+Gaussian smoothing. Preparation reduces global orientation statistics
+in C order before constructing final field targets. Low-confidence
+winding nodes use one confidence-weighted fallback sign.
 Tests compare every output element to the resident CPU implementation
 across a 64-node boundary.
 
 For a manifest, the reader hashes the source archives, then aligns one
 tile at a time. It preserves each tile's full phase gradient and
-orientation. These products are cached under `aligned-N` at 64 bytes
-per tile node, including overlap. Pairwise agreement reads at most
+orientation. The reader caches these products under `aligned-N` at
+64 bytes per tile node, including overlap. Pairwise agreement reads at most
 65,536 samples per tile and pass, in storage order. The global sign
 graph uses the resident synchronization algorithm and supports up to
 65,536 tiles and 262,144 nonzero overlap edges. The sign vector is in
@@ -91,11 +98,12 @@ tile cache hashes and alignment before continuing. The cache is additional
 to the per-grid storage below. It avoids decoding the source NPZ archives
 again for every overlap, block or restart.
 
-Use a private local POSIX directory. `PREPARE.json` binds configuration,
+`PREPARE.json` binds configuration,
 binary and input digests. Create `grid/STOP` to pause after an active
-block or linear scan batch. Remove it and repeat the same command. The
-process checks the receipt chain, recomputes any unfinished block, then
-repeats orientation and final output if needed. A sealed result checks
+block or linear scan batch. To resume, remove `grid/STOP`. Repeat the
+same command. The process checks the receipt chain and recomputes any
+unfinished block. It repeats orientation and final output for unfinished
+results. A sealed result checks
 source and product digests again. Keep original inputs and the workspace
 unchanged. Revised inputs require a new directory.
 
@@ -104,5 +112,6 @@ per winding node. `complete` adds 33 bytes per node for FP64 target and
 weights plus boolean support, along with small NPY headers and receipts.
 Allow space for metadata, Zarr decompression and a separate solver
 workspace. Full-source hashing reads all input bytes. A `COMPLETE`
-receipt certifies preparation only. Physical accuracy and model quality
-need independent review.
+receipt covers preparation only. Use `complete/solve.json` in the
+[global solver](native-sweeps.md) to check convergence. Physical accuracy
+and model quality need independent review.

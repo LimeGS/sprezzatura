@@ -11,11 +11,14 @@ namespace wf::flow {
 using Path = std::filesystem::path;
 using Shape = std::array<std::size_t,3>; // ZYX
 using Vec = std::array<double,3>; // XYZ
+// An array owns its shape and samples. The source dtype describes the
+// stored representation. The reader converts each sample to double.
 struct Array {
     std::vector<std::size_t> shape;
     std::vector<double> data; // C order
     std::string dtype = "<f8"; // source descriptor
 };
+// The origin locates the first sample. Native recipes use micrometres.
 struct Geometry {
     Vec origin{0,0,0}, spacing{1,1,1}; // physical XYZ
 };
@@ -30,6 +33,8 @@ struct Mesh {
 struct Grid {
     Array xyz, normals, mask; // physical [H,W,3] XYZ, [H,W,3] unit XYZ, [H,W]
 };
+// These defaults apply to a resident solve. Recipe validation sets the
+// effective tolerance for a prepared session.
 struct SolveOptions {
     std::string device = "cpu", preconditioner = "jacobi", dtype = "float64";
     double rtol = 1e-8;

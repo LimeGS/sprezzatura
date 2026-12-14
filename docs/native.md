@@ -1,8 +1,10 @@
 # Native prepared-row pilot
 
-This isolated CPU pilot exercises a small, global, explicit-gauge FP64 least-squares
-problem. Its checkpoint is private to this pilot. Do not point it at a Studio run
-or an existing solver workspace. No default scientific backend changes.
+Use `sprezzatura-native` or `sprezzatura wfrows` to solve an assembled
+FP64 least-squares problem on the CPU. Supply the gauge explicitly.
+Use these commands only on dedicated prepared-row sessions. Keep Studio
+runs, workflow directories and other solver workspaces separate. For
+recipe-based reconstruction, use the [standalone workflow](native-workflow.md).
 
 ## Build and run
 
@@ -12,7 +14,16 @@ used GCC 14.2 and OpenSSL 3.5.10. Only libcrypto from OpenSSL is requested,
 for SHA-256 through EVP. Reusing the system implementation avoids embedding
 a hash implementation. The tradeoff is a native runtime dependency. Pin the
 exact system build for each release before qualifying or distributing it.
-The library and executable use no Python, CUDA, inference or geometry packages.
+The prepared-row library and executable use no Python, CUDA, inference
+or geometry packages. The commands below also build the standalone
+workflow in a full checkout or C++ source archive. Install the
+[workflow prerequisites](native-workflow.md#build-and-try-a-complete-run)
+for that build. For the small build without zlib, add `-DWF_WORKFLOW=OFF`
+to the configure command.
+
+Use the full integration checkout for the Python SDK, Make targets,
+comparison tools, proof fixtures and benchmarks in this guide.
+The standalone source archive contains the native examples and tests.
 
 ```sh
 cmake -S . -B build/native -DCMAKE_BUILD_TYPE=Release
@@ -67,17 +78,18 @@ or release-image qualification.
 
 The stream is ASCII decimal text, independent of endianness, with whitespace
 separators. Integers are unsigned. Floating tokens are finite binary64 values
-in the general format accepted by C++ from_chars, without leading plus. The pilot rejects subnormal inputs, subnormal
-intermediates and products or quotients rounded to zero from nonzero operands.
+in the general format that C++ `from_chars` accepts without a leading plus.
+The pilot rejects subnormal inputs and intermediates. It also rejects
+products or quotients that round to zero from nonzero operands.
 Every index is zero-based. The full (Z,Y,X) grid is active. Index
 `(z*Y+y)*X+x` references an unknown in turns. This is an already assembled
 problem. Fold spacing and observation scaling into coefficients and targets
 before writing. No implicit gauge, centering, clipping or physical units
 conversion occurs.
 
-1. Header `WFROWS1 Z Y X A M`.
-2. A unique hard anchors, each `index value`.
-3. M rows, each `weight target K index_1 coefficient_1 ... index_K coefficient_K`.
+1. Write the header `WFROWS1 Z Y X A M`.
+2. Supply `A` hard anchors at unique indices. Write `index value` for each.
+3. Supply `M` rows, each `weight target K index_1 coefficient_1 ... index_K coefficient_K`.
    Each row has strictly positive weight, K positive, unique indices and nonzero
    coefficients. Every free node must have a positive diagonal.
 
@@ -98,8 +110,8 @@ indices. The canonical stream uses at most 128 bytes for the header, 34 per
 anchor, 56 per row header and 34 per term. These are admission ceilings.
 Choose smaller inputs to fit available time, scratch and checkpoint storage.
 
-The canonical writer
-(`canonical INPUT`) sorts anchors by index and preserves row and term order.
+The canonical writer (`canonical INPUT`) sorts anchors by index.
+It preserves row and term order.
 It uses one header, anchor or row per LF-terminated line, single spaces and
 17 significant digits in classic-locale defaultfloat. The problem identifier
 is the lowercase SHA-256 of those bytes. Source path and session directory
@@ -109,29 +121,51 @@ The objective is the sum of weight times squared row misfit. Fixed values
 enter the right-hand side through exact elimination. Jacobi PCG starts at
 zero on free nodes. A fresh free residual AᵀW(b−Ax) is evaluated after
 every step and after reloading the checkpoint. Convergence requires its
-Euclidean norm to be at most 1e-12 times the initial norm, with unit scale
-for a zero initial norm. The test concerns stationarity. Callers must supply
-a well-scaled system with positive definite reduced normal matrix. The pilot
+Euclidean norm to be at most 1e-12 times the reference norm. The reference
+uses the prescribed anchors and zeros on free nodes, even for a warm start.
+If that norm is zero, use unit scale. The test concerns stationarity.
+Supply a well-scaled system with a positive definite reduced normal matrix. The pilot
 does not certify rank, forward error or physical correctness. Extreme
 arithmetic, singularity or lack of progress can prevent convergence.
 
+## Start from a field
+
+Use `seed INPUT DIRECTORY WFSEED1` for a new session. Supply a regular
+file with the ASCII header `WFSEED1 problem_sha256` and one LF. Use the
+digest from `inspect`. Append exactly one little-endian IEEE binary64
+value per node in C order. Match every hard anchor. The reader rejects
+a different digest, a truncated payload, extra bytes or an invalid field.
+The solver recomputes the residual and direction at cursor zero.
+Use `resume` or `resume-to` to advance. The seed transfers no iteration
+history. The CLI rejects `--events` for `seed`.
+
 ## WFPCG1 and recovery
 
-`solve` creates a directory. A finite iteration budget including zero is the
-pause mechanism. `resume` supplies an additional budget. Maximum total
-1,000,000 iterations. Both commands return 0 on durable checkpoint and
-successful reload even if unconverged. Check JSON `converged` before using
-any field. `verify` uses a shared reader lock and returns 2 for an
-unconverged state, 0 for convergence. Errors return 1 with a diagnostic.
-No success implies physical review. Inspect and plan report the selected strategy.
+Use a new directory with `solve`. Give `solve` and `resume` a finite
+budget, including zero for a pause. The maximum total is 1,000,000
+iterations or sweeps. Inspect `converged` before using the field.
+Solver success gives no physical assessment.
 
-One exclusive directory lock spans each update. Each immutable generation
-has a header `WFPCG1 problem_sha256 iterations` followed by full field,
-recurrence residual and direction vectors as round-trip decimal text.
+| Operation | Budget | Normal return |
+| --- | --- | --- |
+| `inspect`, `plan` | None | Exit 0 with the selected strategy |
+| `solve`, `resume` | Additional iterations or sweeps | Exit 0 after durable publication and successful reload, even if unconverged |
+| `resume-to` | Absolute target | Exit 0 after successful reload, even if unconverged |
+| `snapshot` | None | Exit 0 with the verified generation digest and field, even if unconverged |
+| `verify` | None | Exit 0 for convergence or 2 for an unconverged state |
+
+Errors return 1 with a diagnostic. See [publication and recovery](#publication-and-recovery)
+for signals and lost notifications. `verify` and `snapshot` share a reader
+lock. The session rejects conflicting locks without waiting.
+
+One exclusive directory lock spans each update. For Jacobi PCG, each
+immutable generation starts with `WFPCG1 problem_sha256 iterations`.
+The full field, recurrence residual and direction vectors follow in
+round-trip decimal text. AMG and Schwarz use the tags described below.
 The generation filename is its SHA-256. The writer syncs a staging file,
-renames it, syncs the directory and repeats that protocol for the CURRENT
-pointer. Before any solve step the writer commits generation zero, even for
-ordinary PCG. On Linux and macOS, the writer prepares this first generation in
+renames it and syncs the directory. It repeats the protocol for the
+`CURRENT` pointer. Before any solve step the writer commits generation
+zero, even for ordinary PCG. On Linux and macOS, the writer prepares this first generation in
 a private sibling directory, then atomically installs it without replacing
 an existing path. This requires no-replace rename support on the filesystem.
 The directory lock spans that rename. A hard kill during initialization can
@@ -139,20 +173,28 @@ leave a private `.wf-init-*` directory. Preserve it for inspection and never
 resume from it. If the requested session path is absent and all writers
 have stopped, start a fresh solve. After publication, resume from the last
 committed pointer with the original solver and problem.
-Without a valid CURRENT, preserve the directory and start fresh elsewhere.
-To roll back deliberately, copy a quiescent session, put the known earlier
-64-character generation name without a newline in the copy's CURRENT,
-and verify it against the original problem before resuming. Never edit
-the original. Hashes detect accidental corruption. A trusted private
-directory and trustworthy inputs are required, since checksums do not
-authenticate a writer. Keep the same build, architecture and floating-point
-environment across resumes.
+Without a valid `CURRENT`, preserve the directory and start fresh elsewhere.
 
-Pending work includes broader crash and resource fault injection,
-legacy checkpoint conversion, full-volume qualification, richer masks and group
-semantics, Python bindings and cross-platform qualification. The tests here
-cover only explicit prepared rows, restart and rejection. Numerical
-comparisons require an independent oracle.
+For deliberate rollback of an unmanaged prepared session, use a copy.
+Never edit the original. For managed sessions, follow the integration
+SDK recovery procedure in `docs/recovery.md`.
+
+1. Wait for all writers to stop. Copy the session.
+2. Write the known earlier 64-character generation name into the copy's
+   `CURRENT`. Omit the newline.
+3. Verify the copy against the original problem before resuming.
+
+Hashes detect accidental corruption. They do not authenticate a writer.
+Use a trusted private directory and trustworthy inputs. Keep the same
+build, architecture and floating-point environment across resumes.
+
+The integration Python SDK invokes the prepared executable. The
+prepared session examples cover explicit rows, restart and rejection.
+Direct bindings for the C++ session API remain separate work. The pilot
+does not convert legacy checkpoints or infer mask and group semantics.
+Broader crash and resource fault injection, full-volume tests and
+cross-platform qualification remain open. Use an independent oracle for
+numerical comparisons.
 
 ## Resident smoothed-aggregation PCG
 
@@ -177,7 +219,8 @@ session creation. The CLI rejects `--spill-rows`, `--block-size`,
 `--coarse-factor` and `--workers` with AMG. C++ callers select the same
 path with `Problem::use_amg()` before constructing a resident state.
 
-The setup follows [Core's Torch hierarchy](../components/core/src/field_amg.py).
+The setup follows Core's Torch hierarchy in the integration checkout
+at `components/core/src/field_amg.py`.
 Three passes of pairwise matching use six mutual-choice rounds per pass
 on strong negative edges with a relative threshold of 0.25. One damped
 Jacobi step smooths the tentative prolongator using a 20-step power
@@ -237,7 +280,8 @@ work=$(mktemp -d)
 python tools/schwarz_oracle.py "$exe"
 ```
 
-The SDK accepts `Session(problem, workspace, backend="cpu", block_size=4)`.
+The integration Python SDK accepts
+`Session(problem, workspace, backend="cpu", block_size=4)`.
 Each local PCG solve starts from zero correction, touches only incident rows
 and uses at most 64 iterations or the block width, whichever is smaller.
 Exterior values are read from the latest field, including hard anchors and
@@ -262,8 +306,8 @@ Use the same options on each command for a given workspace.
 "$exe" --block-size 4 --coarse-factor 2 verify "$casefile" "$work/two"
 ```
 
-The SDK accepts `coarse_factor=2` with `block_size=4`. Supply a spacing
-from 2 to 65536 fine indices. The last index on each axis is always kept.
+The integration Python SDK accepts `coarse_factor=2` with `block_size=4`.
+Supply a spacing from 2 to 65,536 fine indices. The last index on each axis is always kept.
 The transfer P interpolates from the tensor grid at free nodes and is zero
 at fixed nodes. For row matrix R, weights W and current field x, the
 correction solves the weighted least-squares problem with rows R P and
@@ -282,8 +326,8 @@ most eight entries. Projected rows honor `--spill-rows`.
 
 The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
 Changing or omitting the factor invalidates a restart. A coarse correction
-and all local steps share a single publication boundary. See
-[decision 0007](migration/decisions/0007-coarse.md).
+and all local steps share a single publication boundary. See decision
+0007 in `docs/migration/decisions/0007-coarse.md` in the integration checkout.
 Run `python benchmarks/coarse.py "$exe" "$work/measurements"` for the
 paired synthetic comparison with one-level Schwarz. Both sides include
 durable publication and an independent rational check.
@@ -323,9 +367,9 @@ matrix products, preconditioned vectors and correction candidates. Each
 FP64 vector above 4,096 values owns an anonymous file rounded up to a
 4 KiB page, at most 128 MiB per vector. The same cache pages 32-bit index
 arrays above 8,192 entries. This includes row offsets, the coarse column
-lookup, the Schwarz block-to-row index and the ordered batch ends. Each paged array needs one file
-descriptor and holds eight pages, or 32 KiB of values. Smaller arrays stay
-in RAM. Copies of vectors have separate backing. Concurrent workers
+lookup, the Schwarz block-to-row index and the ordered batch ends.
+Each paged array needs one file descriptor. It holds eight pages, or
+32 KiB of values. Smaller arrays stay in RAM. Copies of vectors have separate backing. Concurrent workers
 synchronize individual accesses so disjoint blocks can share a page.
 
 Schwarz visits each row's distinct free blocks in ascending order to
@@ -389,15 +433,14 @@ address limit per solver process. The largest child peak RSS from `wait4`
 was 6,844 KiB, including any inherited pages at launch. This measurement
 excludes the Python harness, temporary file storage on tmpfs and kernel
 page cache. It covers a synthetic diagonal reduced system with a shared
-exterior anchor. It does not establish performance at the grid ceiling. A separate admission
-check parsed and hashed all 16,777,216 nodes of an all-anchored 256³ grid
-under the same address limit. It contained no free variables or rows.
+exterior anchor. It does not establish performance at the grid ceiling.
+Under the same address limit, a separate check parsed and hashed every
+node of an all-anchored 256³ grid with 16,777,216 nodes. It contained no free variables or rows.
 
 An earlier Linux Schwarz stress run used a 64×64×128 grid, one worker,
 width 1,024 and a 26,627,563-byte input. Node zero was fixed at 3.
-Every other node had one
-unit-weight equation with target `((937 * i) % 524287) / 1048576` for
-`x[i] - x[0]`. Writing targets with 30 decimal places, solving with budget
+Every other node had one unit-weight equation with target
+`((937 * i) % 524287) / 1048576` for `x[i] - x[0]`. Writing targets with 30 decimal places, solving with budget
 zero and resuming for one sweep reproduced all 524,288 exact dyadic values.
 Under a 20 MiB process address-space limit the paged implementation reached
 10,824 KiB maximum child RSS. The prior row-only implementation at
@@ -453,16 +496,17 @@ persistent reservation for a future process.
 After generation zero, Schwarz commits each complete sweep. By default PCG
 publishes at the end of each solve or resume that advances the cursor.
 Use `resume-to` with the original absolute target after interruption.
-The starting cursor generates no notification. `--events` enables durable
-publication at every PCG iteration too, with the corresponding storage cost.
-Each new iteration emits an IterationCommitted JSON line on stderr and
-each new Schwarz sweep emits SweepCommitted when events are enabled.
+The starting cursor generates no notification. With `--events`, PCG also
+publishes every iteration. Allow storage for each generation. After
+publication, the CLI writes one JSON line to stderr. The event name is
+`IterationCommitted` for PCG and `SweepCommitted` for Schwarz.
 Each record includes the cursor and the problem and generation digests.
 Publication precedes delivery. A failed event write or result flush fails the
-command. Check the committed snapshot before retrying. Consumers must reconcile lost
-notifications with CURRENT. There is no durable event queue. SIGINT or SIGTERM
+command. Check the committed snapshot before retrying. Reconcile lost
+notifications with `CURRENT`. There is no durable event queue. SIGINT or SIGTERM
 during a solve or resume requests a stop at the next complete PCG iteration
-or Schwarz sweep boundary. The process returns 128 plus the signal number.
+or Schwarz sweep boundary. After successful output, the process returns
+128 plus the signal number.
 Inspect a snapshot before resuming.
 Schwarz verification recomputes both stored vectors. PCG recurrence vectors
 can differ from freshly evaluated residuals and follow the original policy.
@@ -487,7 +531,7 @@ The output retains the four-node cases and adds `coupled_recovery` with its
 own input digest, generation hashes, receipts and rejection diagnostics.
 The checker matches all declared integer rows and anchors to the prepared
 input before solving. Both fixtures reject a changed request digest, a
-different objective and incomplete support. The Lean theorems cover the decoded final fields under
-these declared exact models. The event and recovery comparisons are runtime
+different objective and incomplete support. The Lean theorems cover the
+decoded final fields under these declared exact models. The event and recovery comparisons are runtime
 checks. General floating point, CUDA, arbitrary CT inputs and the full
 implementation remain outside the theorem.

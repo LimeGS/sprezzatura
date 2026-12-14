@@ -1,9 +1,47 @@
 # Repository rules
 
-Read this file and applicable component CLAUDE.md, REVIEW.md, contribution and CI rules before editing. Keep client adapters linked here. Use English. Preserve component licenses, pins and tests. Never format vendor files or surface_render.py. Keep source repositories read-only and secrets, CT, weights and bulk results out of Git.
+These rules cover this checkout. Keep client adapters linked here.
+Before editing, read the applicable CLAUDE.md, REVIEW.md, contribution and CI rules.
+Use the [import guide](docs/imports.md) to select the component rules.
+Review [Core](components/core/REVIEW.md), [CLI](components/cli/REVIEW.md)
+and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 
-Define success and regression cases first. Keep changes scoped, typed and reproducible. Use configured formatters, linters and locked tools. Justify new dependencies and interface changes. Reproduce logic bugs on the original. Implement behavior and tests together. Target at most 1 s per blocking wait and 2 s total before final checks. Batch reads and run independent work concurrently. Give each parallel writer its own branch, worktree and test data. Validate the stable batch once, repeat only affected or mandatory checks after diagnosis. Never weaken checks. Obtain independent diff review. Report commands, failures and missing evidence. Update docs/migration/STATUS.md and state.json at handoff.
+## Protect the boundaries
 
-Use Python 3.12 at the root. Run `make check-fast` for source integrity and unit checks, `make verify-pilot` for native tests and the rational oracle, and `make test-packages OUT=<new-path>` for distributions. See README.md for isolation, scope and component checks. Review [core](components/core/REVIEW.md), [CLI](components/cli/REVIEW.md) and [Studio](studio/CONTRIBUTING.md) before modifying their contracts. These checks do not confer release qualification.
+Keep source repositories read-only. Preserve component licenses, pins and tests.
+Never format vendor files or `surface_render.py`.
+Keep secrets, CT data, weights and bulk results out of Git.
+Keep the [standalone engine](docs/native-workflow.md) independent of the Python adapters.
 
-Use `make qualify PLAN=1` to inspect the release campaign. See [qualification](docs/migration/qualification.md) for isolated environments, `make verify`, hardware checks and immutable output directories.
+## Specify and implement
+
+Write controlled English. Follow the [specification standard](docs/specification.md)
+and [glossary](docs/glossary.md). Use explicit BCP 14 terms for approved obligations.
+Separate observations from decisions. Preserve contract semantics.
+Give each material requirement one observable response.
+Trace changes through the contract, implementation and acceptance check to the evidence.
+
+Define success and regression cases first. Reproduce logic bugs on the original.
+Implement behavior and tests together. Keep changes scoped, typed and reproducible.
+Use configured formatters, linters and locked tools. Justify new dependencies and interface changes.
+
+Batch reads and run independent work concurrently.
+Target at most 1 s per blocking wait and 2 s total before final checks.
+Give each parallel writer a separate branch, worktree and test data.
+Validate the stable batch once. After diagnosis, repeat only affected or mandatory checks.
+Never weaken checks. Obtain independent diff review.
+
+## Verify and hand off
+
+Use Python 3.12 at the root. Follow the [build and isolation instructions](README.md).
+
+- Run `make check-fast` for specifications, source integrity and unit checks.
+- Run `make verify-pilot` for native tests and the rational oracle.
+- Run `make test-packages OUT=<new-path>` for distributions.
+- Inspect the release campaign with `make qualify PLAN=1`.
+
+These checks do not confer release qualification.
+See [qualification](docs/migration/qualification.md) for isolated environments,
+`make verify`, hardware checks and immutable output directories.
+Report commands, failures and missing evidence. Limit claims to the verified scope.
+Update [status](docs/migration/STATUS.md) and [state](docs/migration/state.json) at handoff.

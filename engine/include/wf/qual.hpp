@@ -16,6 +16,8 @@ bool qual_grid_supported(Shape shape, int downsample) noexcept;
 // V, H probabilities on the observation grid in [2,Z,Y,X] order.
 // Each output row compares two trilinear field samples along a validated fibre.
 // Targets default to zero and the rows do not belong to consensus groups.
+// Supply finite nonnegative pair weights. Empty support returns zero rows.
+// Exceeding 1,048,576 pairs throws without returning a partial constraint set.
 QualResult qual_constraints(const Array& probability, const Geometry& geometry,
                             double weight = 3., int downsample = 2);
 

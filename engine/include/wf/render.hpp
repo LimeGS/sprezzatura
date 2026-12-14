@@ -5,8 +5,8 @@
 namespace wf::flow {
 
 // The input grid, CT origin/spacing and depth offsets are in micrometres.
-// Publish only to a fresh private staging directory. A complete product
-// must pass verify_tifxyz before its parent publishes the staging tree.
+// Pass an existing, empty private directory. An error can leave partial files.
+// Verify the product with verify_tifxyz before publishing the staging tree.
 void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
                    const Array& ct, const std::vector<double>& offsets);
 // The path overload reads local NPY or Zarr v2 crops instead of a resident CT.

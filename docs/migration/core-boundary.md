@@ -1,9 +1,10 @@
 # Core and CLI import boundary
 
-For the integrated build install the paired wheels recorded in `science.txt`.
-The historical core revision predates these public entry points. Use the
-original CLI and core together to reproduce that cut. Retain the package
-hashes because the integration build still carries upstream version numbers.
+For the integrated build, use the [complete package build](isolated-products.md).
+Install the paired wheels in its generated `science.txt` within the science
+environment. The historical Core revision predates these public entry points.
+To reproduce the historical cut, pair the original CLI with the original Core.
+Retain package hashes because the integrated build still carries upstream version numbers.
 
 The following ten explicit imports were private in the frozen CLI source.
 The new public names retain the implementation, accepted arguments,
@@ -35,4 +36,6 @@ single-process profile. Preserve the independent uninstrumented timing run.
 
 Run `python -m unittest discover -s tests -p 'core_boundary_test.py'`
 at the repository root to check direct imports and module attribute accesses
-in the CLI source, tests, tools and examples, including nested imports.
+in the CLI source, tests, tools and examples, including nested imports. The check uses syntax trees.
+It cannot establish runtime import resolution or the numerical equivalence of two builds.
+See the [installed checks](qualification.md#environments) for candidate identity.

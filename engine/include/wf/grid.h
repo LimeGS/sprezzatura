@@ -46,7 +46,8 @@ typedef struct {
     double coefficients[8];
 } wf_stencil_v1;
 
-// Returns 2 for an uncovered point. Set constraint to 1 for exact unit sum.
+// Returns 2 for an uncovered point. Read out only on status 0. Set
+// constraint to 1 for an exact unit sum. The Z corner bit changes fastest.
 int wf_grid_stencil_v1(const wf_physical_grid_v1* grid, const double point_xyz[3],
                        int constraint, wf_stencil_v1* out, char error[256]);
 

@@ -19,7 +19,8 @@ void flatten(Mesh& mesh);
 // SLIM seeds require the same topology and contact checks but can still
 // have metric distortion. The final raster enforces the full UV gate.
 void seed_lscm(Mesh& mesh);
-// Returns the metric gate result. Invalid geometry or contacts always throw.
+// With enforce_distortion=false, return false for a metric failure.
+// The default throws on metric failure. Invalid geometry or contacts always throw.
 bool check_chart(const Mesh& mesh, bool enforce_distortion = true);
 
 // Physical UV units, grid nodes at uv_min + (column,row) * pitch.

@@ -8,7 +8,8 @@ extern "C" {
 #endif
 
 // Contiguous host memory, ZYX order. Inputs are borrowed until return.
-// A nonzero return invalidates all outputs. Error buffers have 256 bytes.
+// For status-returning calls, a nonzero status invalidates all outputs.
+// Error buffers have 256 bytes. The ABI query returns a version number.
 uint32_t wf_engine_abi_v1(void);
 
 typedef struct {

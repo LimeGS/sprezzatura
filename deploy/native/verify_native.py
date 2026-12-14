@@ -81,7 +81,7 @@ def verify(provenance):
     from sprezzatura.field import library_digest
     from sprezzatura.solver import solve_rows
 
-    # The CPU probe runs a two-node solve even on a builder without a GPU.
+    # library_digest probes two CPU nodes. The separate session below uses three.
     if library_digest("cpu") != sha(library):
         raise ValueError("unexpected CPU field solver")
     if context["variant"] == "cuda" and library_digest("cuda:0", probe=False) != sha(

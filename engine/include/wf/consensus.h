@@ -32,6 +32,8 @@ wf_consensus* wf_consensus_create_v1(size_t nodes, size_t rows, size_t nnz,
                                      char* error);
 
 // The independent result preserves the row count and uses count local nodes.
+// previous contains length values for the full input domain. Exterior-only
+// rows influence group means even when the restricted row has no columns.
 wf_consensus* wf_consensus_restrict_v1(const wf_consensus* handle, size_t count,
                                        const size_t* local_nodes, size_t length,
                                        const double* previous, char* error);

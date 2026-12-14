@@ -6,8 +6,9 @@
 
 namespace wf::flow {
 
-// One angular sweep on an existing indexed sheet. Positions and distances
-// are in micrometres. The seam is measured in radians from +X towards +Y.
+// One angular sweep on an indexed sheet. Positions and distances use
+// micrometres. The seam uses radians from +X towards +Y. Supply at least
+// two rows. The axis samples must span every requested row in increasing Z.
 struct SpiralOptions {
     std::vector<Vec> umbilicus;
     std::size_t columns = 6400, rows = 0;

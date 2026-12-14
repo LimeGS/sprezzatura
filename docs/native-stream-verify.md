@@ -4,30 +4,31 @@ Run `sprezzatura verify --output scan/run --chunk 32` on a completed
 quadratic field solve. The C++20 entry point is
 `wf::flow::verify_streamed(recipe, workspace, chunk)` in
 [`wf/stream_verify.hpp`](../engine/include/wf/stream_verify.hpp).
-The workflow caller owns the workspace lock, input integrity checks,
-receipts and checkpoint identity. This function performs the numerical
-check and returns JSON on success. It throws on failure.
+For direct calls, hold the workflow lock. Validate input integrity,
+receipts and checkpoint identity before calling `verify_streamed`. The
+function returns JSON on success. It throws on integrity errors,
+unsupported objectives or a residual above tolerance.
 
 ## Numerical contract
 
 Each window reads the prepared gradient, weights, observed mask, saved
 field and saved mask, with a one-node halo for incident grid edges.
 Only core nodes contribute to counts and norms. Every free node contributes
-to the residual, including unobserved nodes. Both masks must match and be
-binary. Fixed values must match exactly. In the absence of hard values
+to the residual, including unobserved nodes. The checker requires identical
+binary masks and exact fixed values. In the absence of hard values
 and positive reference penalties, a single zero gauge applies at flat
 node zero across the entire domain.
 
 The checker invokes `wf_global_add_v1` for both the decoded field and a
 field with the same fixed anchors and zero free values. The second
-evaluation gives the right-hand side norm. A pair crossing a window
+evaluation gives the right-hand side (RHS) norm. A pair crossing a window
 boundary uses the exterior field value for the first evaluation and the
 exterior anchor or zero for the second. Both endpoint equations contribute
 once, each in the window owning that endpoint.
 
 The nominal FP64 acceptance rule is
-`residual <= rtol * rhs_norm`. A zero RHS requires an exactly zero
-residual, stricter than the resident verifier's unit scale fallback.
+`residual <= rtol * rhs_norm`. For a zero RHS, only zero
+residual passes. The resident verifier uses a unit scale fallback.
 This check supplies no outward-rounded certificate. The JSON report
 contains `global_converged`, `residual`, `rhs_norm`, `relative`,
 `max_anchor_error`, `implicit_gauge`, `free_nodes`, `observed_nodes`,
@@ -60,9 +61,15 @@ nonzero residuals with a zero RHS.
 
 ## Auditing a scroll against the global observations
 
-Run `sprezzatura scroll verify --output scan/scroll --chunk 32`. The CLI
-returns exit code 0 on convergence or 4 for a completed numerical check
-above tolerance. Both cases emit the audit report.
+For a sealed scroll with explicit global observations, run
+`sprezzatura scroll verify --output scan/scroll --chunk 32`. This audit
+reports a completed numerical check even when the residual exceeds
+tolerance.
+
+| Audit result | CLI exit code | `global_converged` |
+| --- | --- | --- |
+| Residual passes | 0 | `true` |
+| Intact result above tolerance | 4 | `false` |
 
 `wf::flow::verify_scroll(root, chunk, binary_sha256)` checks a completed
 scroll that uses explicit target, weights and observed arrays and has a
@@ -83,8 +90,7 @@ preserves the exact stored anchors and gauge.
 
 The `sprezzatura-scroll-audit-v1` report includes `field_source`,
 `rtol`, `gauge_offset`, receipt hashes and the numerical results above.
-An intact field exceeding tolerance returns `global_converged: false`.
-An undefined ratio returns `relative: null`. Incomplete runs, damaged
+For an undefined ratio, the audit returns `relative: null`. Incomplete runs, damaged
 artifacts and unsupported inputs raise errors. The audit leaves the
 original completion receipt and physical review status unchanged.
 

@@ -1,0 +1,206 @@
+{
+  "baseline_sha256": "802cb0ad38e3ef2e595cd033d6bc50373616b877b6066170b3455761d29441e1",
+  "environment": "Linux x86_64 CPU | CPython 3.12.16 | GCC 14.2.0 | CMake 3.31.10 Release -Werror | WF_CT,WF_CURL,WF_WORKFLOW=ON",
+  "records": [
+    {
+      "disposition": "APPLY",
+      "evidence": "CLI-024.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "CLI-024",
+      "sha256": "c57c234502e0b5396ada6489e2bfc67ebc425611d647c96cfa969f6b63d5576a",
+      "verification": "V-CLI-024",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-008.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-008",
+      "sha256": "adbc8b5335755c43743178331791ba5c9951fbbc7735e4a4605f0640e49c3fea",
+      "verification": "V-GOV-008",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-009.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-009",
+      "sha256": "25d3bf2b46afbf0293542340f28ca5ecfa3de90cfedd1b8ba0fc1a5ad1603b58",
+      "verification": "V-GOV-009",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-010.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-010",
+      "sha256": "2b6b13bb4a59b6ce6d9515c26a62820bb9e2385fe302bdb60e419e14906521a9",
+      "verification": "V-GOV-010",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-011.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-011",
+      "sha256": "9281d5ecb715324d787ef8bbd68ea9cfe2470a0444834b8dfc774177ad1cc26b",
+      "verification": "V-GOV-011",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-012.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-012",
+      "sha256": "6525ff23f83e8c1a017cc0835dd96df854aa272d2c7074472cc0fbc83acffccc",
+      "verification": "V-GOV-012",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-013.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-013",
+      "sha256": "1947da939b267ac8eb8fd81aaf33b6057baf2db3cee7f4d75e7b34b48690899a",
+      "verification": "V-GOV-013",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-014.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-014",
+      "sha256": "2f59bee20768eb679d083b1f6274348310f9d1f3d61a38c2604fa22c0601671c",
+      "verification": "V-GOV-014",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-015.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-015",
+      "sha256": "56ec5c4146da73587ba9c10e94a30804fef7292975a45a252b43699ca4074eea",
+      "verification": "V-GOV-015",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-016.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-016",
+      "sha256": "76bcf037e423f9a328e919fb46959e4b04b9dcdf4fe3913a2c186eaaae890be1",
+      "verification": "V-GOV-016",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-017.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-017",
+      "sha256": "880fc1f10c95667d4654ad01c117486803bdda10270f27f20e06942c2820494c",
+      "verification": "V-GOV-017",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-018.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-018",
+      "sha256": "b3a1d880191efed9b574350aa8158cce0d120b35c237e5f11dde083e7447a9a8",
+      "verification": "V-GOV-018",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-019.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-019",
+      "sha256": "c88a83e17421981df7e2de5e4ccf5277a978de1d099d0a76fff7e24ddc61bda6",
+      "verification": "V-GOV-019",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-020.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-020",
+      "sha256": "b7541198fcfea0bd54ec6bfcec4248f0b3f2215f749cec2c8ecc972729834836",
+      "verification": "V-GOV-020",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-021.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-021",
+      "sha256": "97bfe8a555fa12d5d8dc681874b7f73efcb2a71adb80b91d8fa73cf81b625e8b",
+      "verification": "V-GOV-021",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "GOV-022.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "GOV-022",
+      "sha256": "676fcc7d2b63ccb8e876acfcb77a942d3c39159da072190c68a206c094f8284d",
+      "verification": "V-GOV-022",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "NUM-028.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "NUM-028",
+      "sha256": "6207e6480335901b7e2d4b876625ee4b6cd871eb1e26f4e255184811d7645a3c",
+      "verification": "V-NUM-028",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "OPS-016.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "OPS-016",
+      "sha256": "fc2e5b4f83095b1fb65e85bd969a476d75eeccbda5aee0f6b8e7473a9e752427",
+      "verification": "V-OPS-016",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "SDK-030.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "SDK-030",
+      "sha256": "364f3023d3b7964890a4bba550d577d310dd6d843a2bd31e6d662b6746f63ba7",
+      "verification": "V-SDK-030",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "VOL-010.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "VOL-010",
+      "sha256": "3d92db930b4166fde4f9a7bfd80bbd7efd0fbb1439c119a79fc08077ea9bbfa6",
+      "verification": "V-VOL-010",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "evidence": "VOL-039.json",
+      "implementation": "IMPLEMENTED",
+      "requirement": "VOL-039",
+      "sha256": "673d0b6f111d4068d9f3f3f4437151e673a6fcfc2c88867290e8717af0844e87",
+      "verification": "V-VOL-039",
+      "verification_state": "PASS"
+    },
+    {
+      "disposition": "APPLY",
+      "implementation": "IMPLEMENTED",
+      "reason": "The cuDSS path and fixture exist. No CUDA device was available for the 12-iteration check.",
+      "requirement": "VOL-041",
+      "verification": "V-VOL-041",
+      "verification_state": "BLOCKED"
+    }
+  ],
+  "schema": "sprezzatura-evidence-1",
+  "source_sha256": "4826e5201a60acecadf0e0642be33226822e5ee3b5667aec9ccd4e45cf6eecbc",
+  "specification_sha256": "ed39f5f6ccf7ff78e207352b801683b2a3dad6a5d4150ae0ae4cccdf5396bcad"
+}

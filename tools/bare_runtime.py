@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -64,6 +65,17 @@ def _stage(binary: Path, context: Path) -> None:
     )
 
 
+def _container_user() -> str:
+    # In rootless mode, container UID/GID zero map to the unprivileged
+    # daemon owner. The numeric host IDs would map to subordinate IDs.
+    options = subprocess.check_output(
+        ["docker", "info", "--format", "{{json .SecurityOptions}}"], text=True
+    )
+    if "name=rootless" in json.loads(options):
+        return "0:0"
+    return f"{os.getuid()}:{os.getgid()}"
+
+
 @contextmanager
 def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
     """Yield a docker run prefix for the fixture and a fresh output directory."""
@@ -95,7 +107,7 @@ def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
                 "--read-only",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
-                f"--user={os.getuid()}:{os.getgid()}",
+                f"--user={_container_user()}",
                 "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
                 f"--mount=type=bind,src={problem},dst=/problem.rows,readonly",
                 f"--mount=type=bind,src={output},dst=/output",

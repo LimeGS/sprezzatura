@@ -1,30 +1,49 @@
 name: Lean numerical contracts
 
 on:
-  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
+env:
+  CUDA_VISIBLE_DEVICES: ''
+  SCIENCE_PYTHON: ''
+  CORE_PYTHON: ''
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  MAX_JOBS: '4'
+  MAKEFLAGS: '-j4'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+
+concurrency:
+  group: sprezzatura-gpu-1
+  queue: max
+  cancel-in-progress: false
+
 jobs:
   proofs-and-bridges:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true'
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
     defaults:
       run:
         working-directory: components/core
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
+      LEAN_NUM_THREADS: '4'
       ELAN_HOME: ${{ github.workspace }}/.elan-pilot
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
         with:
           python-version: '3.12'
       - name: Install isolated pinned Elan
@@ -67,8 +86,11 @@ jobs:
           cmake -S "$GITHUB_WORKSPACE" -B "$RUNNER_TEMP/native-proof" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/native-proof" --parallel 2
           for kind in wheel sdist; do
-            python -m venv --system-site-packages "$RUNNER_TEMP/winding-$kind"
+            python -m venv "$RUNNER_TEMP/winding-$kind"
             verifier="$RUNNER_TEMP/winding-$kind/bin/python"
+            # A nested venv cannot inherit packages from the build venv.
+            python -m pip list --format=freeze | grep -Ei '^(numpy|scipy|tifffile)==' > "$RUNNER_TEMP/verifier-deps"
+            "$verifier" -m pip install -r "$RUNNER_TEMP/verifier-deps"
             if [[ "$kind" == wheel ]]; then
               "$verifier" -m pip install --no-deps --ignore-installed "$RUNNER_TEMP"/winding-distributions/*.whl
             else

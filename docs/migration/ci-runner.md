@@ -1,0 +1,179 @@
+# Set up the private Linux runner
+
+Use one repository runner named `gpu-1` on Debian 13 x86-64.
+Keep CI disabled during setup. Give the runner its default labels and add
+`gpu-1` and `sprezzatura-ci` in [runner settings](https://github.com/LimeGS/sprezzatura/settings/actions/runners).
+Assign this label combination to one runner only. A runner name does not add a label.
+
+Use a dedicated `github-runner` account. Keep it out of the `sudo` and `docker`
+groups. Deny access to the system Docker socket, RAG data and production credentials.
+Limit repository write access to trusted maintainers. A writer can change a workflow.
+A label or a workflow condition cannot prevent this. Disable fork workflows on this host.
+
+## Check the host
+
+Run the administration commands as root, outside Actions.
+Check free space **before** you start the service.
+
+```bash
+id github-runner
+df -h /home/github-runner/actions-runner /tmp
+stat -fc %T /sys/fs/cgroup
+```
+
+Expect `cgroup2fs`. Leave more than 30 GiB free. Each job checks for at least
+30 GiB on both the checkout and runner temporary filesystems after checkout.
+Allow extra space for persistent tools, Docker layers, and the next job.
+This check does not reserve disk space. Monitor usage between runs.
+
+Install host libraries for the native build, Python bootstrap, and Chromium.
+Use the project's locked Playwright version to check browser dependencies
+if the browser fails to start. The workflow installs Chromium as the runner user.
+
+```bash
+apt-get update
+apt-get install --no-install-recommends \
+  ca-certificates curl git unzip xz-utils zstd build-essential cmake ninja-build \
+  pkg-config python3 python3-venv libssl-dev zlib1g-dev liblapack3 libblosc-dev \
+  libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev \
+  libtiff-dev libpng-dev libjpeg-dev uidmap dbus-user-session slirp4netns \
+  libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+  libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+  libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+  libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1 \
+  fonts-liberation fonts-noto-color-emoji
+```
+
+Only the [GPU workflow](gpu-runner.md) needs `nvidia-smi`, CUDA and a prepared
+science environment. Keep the RAG service under a different account.
+
+## Limit the runner and its containers together
+
+Use [the GitHub runner service](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/configure-the-application)
+for the registered account. Stop the interactive listener before installation.
+On a fresh, verified installation only, run `./svc.sh install github-runner`
+from `/home/github-runner/actions-runner` if the service is absent.
+Never run a script from the runner account as root after it has processed jobs.
+
+```bash
+systemctl list-unit-files 'actions.runner.*.service'
+```
+
+Set `unit` to the exact service name from the list. Check that the unit runs as
+`github-runner`. Apply the [resource limits](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html)
+to the entire account. The runner, the Docker daemon and container processes
+share four CPUs of execution time and 8 GiB of RAM. They cannot use swap.
+
+```bash
+set -eu
+unit=actions.runner.LimeGS-sprezzatura.gpu-1.service
+test "$(systemctl show "$unit" -p User --value)" = github-runner
+systemctl stop "$unit"
+uid=$(id -u github-runner)
+slice="user-${uid}.slice"
+loginctl enable-linger github-runner
+systemctl start "user@${uid}.service"
+systemctl set-property "$slice" CPUQuota=400% MemoryMax=8G MemorySwapMax=0
+install -d -m 0755 "/etc/systemd/system/$unit.d"
+printf '[Service]\nSlice=%s\n' "$slice" > "/etc/systemd/system/$unit.d/ci-limits.conf"
+systemctl daemon-reload
+systemctl show "$slice" -p CPUQuotaPerSecUSec -p MemoryMax -p MemorySwapMax
+```
+
+Expect `4s`, `8589934592` and `0`. The limits persist across reboots.
+
+## Prepare rootless Docker
+
+The bare runtime and PostgreSQL restore checks require Docker.
+Follow [Docker's rootless installation instructions](https://docs.docker.com/engine/security/rootless/).
+Install the Docker CLI, rootless extras and daemon binaries, Buildx and Compose v2.
+Make the CLI and both plugins available system-wide. The restore test uses a fresh
+home directory. Do not change an existing system daemon or expose its socket.
+Check for at least 65,536 non-overlapping subordinate IDs for the runner in
+each file. Assign unused ranges if the entries are absent.
+
+```bash
+grep '^github-runner:' /etc/subuid /etc/subgid
+```
+
+Run the following in a **login session as github-runner**. Use the setup command
+only on first installation. Use the user service inside the limited account.
+
+```bash
+dockerd-rootless-setuptool.sh install
+systemctl --user enable --now docker.service
+export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+docker info --format '{{json .SecurityOptions}}'
+docker compose version
+docker buildx version
+```
+
+Expect `name=rootless`. The [runner check](../../tools/ci_runner.py) verifies
+the socket owner's UID and cgroup. It selects this socket for the job,
+including the Studio restore test. In the bare runtime, Docker
+[maps container UID 0](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)
+to the unprivileged host account so it can write to the test directory.
+
+Start the runner as root through systemd. Reuse the verified unit name.
+Check that both services appear under the same user slice.
+
+```bash
+systemctl enable --now "$unit"
+systemctl show "$unit" -p User -p Slice -p ActiveState
+systemd-cgls --unit "$slice"
+```
+
+## Test the setup and enable CI
+
+Leave the repository variable `SPREZZATURA_CI_READY` unset during setup.
+The automatic jobs require the value `true`. A skipped job supplies no evidence.
+The manual preflight can run before you set the variable.
+
+1. Check [registered runners](https://github.com/LimeGS/sprezzatura/settings/actions/runners).
+   Confirm the service is idle and the labels match. Remove unexpected registrations.
+2. On a trusted administrator machine, start the preflight on `main`.
+   Alternatively, open [Migration checks](https://github.com/LimeGS/sprezzatura/actions/workflows/migration.yml).
+   Select **Run workflow**, **main**, then **preflight**.
+
+   ```bash
+   gh workflow run migration.yml -R LimeGS/sprezzatura --ref main -f target=preflight
+   ```
+
+3. Inspect the **preflight** job. Require a pass for the host checks, Python installation,
+   package fingerprint, Compose version and CPU profile report.
+   Review the [CPU flags](golden-cpu.md) before interpreting a recorded comparison.
+4. Enable automatic jobs in [repository variables](https://github.com/LimeGS/sprezzatura/settings/variables/actions).
+   Start the first Linux suite and proof run. Setting a variable alone does not start them.
+
+   ```bash
+   gh variable set SPREZZATURA_CI_READY -R LimeGS/sprezzatura --body true
+   gh workflow run migration.yml -R LimeGS/sprezzatura --ref main -f target=linux
+   gh workflow run lean-pilot.yml -R LimeGS/sprezzatura --ref main
+   ```
+
+5. Check the [job logs](https://github.com/LimeGS/sprezzatura/actions) for the same commit.
+   Require all seven Linux jobs and **proofs-and-bridges** to pass.
+   The two Python versions count as separate jobs.
+   Investigate an out-of-memory stop under the configured limit. Keep the acceptance criteria intact.
+
+## Operation
+
+Only trusted pushes to private `LimeGS/sprezzatura` on `main` start the Linux and Lean suites.
+Review changes before merge. Run local checks on an isolated development machine for pull requests.
+The persistent runner must never execute untrusted pull request code.
+Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
+
+The Linux workflows share one queue. The single service runs one job at a time.
+Builds use up to four workers. CPU jobs hide CUDA devices.
+The [manual GPU procedure](gpu-runner.md) selects idle GPU 0 by default.
+Reserve a maintenance window before requesting both GPUs. The CI checks do not stop RAG.
+Device visibility controls cooperative software. It does not isolate workloads from a hostile process.
+
+For Apple Silicon, provision a separate private Mac with `self-hosted`, `macOS`,
+`ARM64` and `sprezzatura-ci` labels, CMake and Homebrew OpenSSL 3.
+Set `SPREZZATURA_MACOS_READY` to `true` only for that runner.
+Select **macos** in **Migration checks** on `main`. Linux cannot validate the macOS SDK.
+
+To suspend new full suites, set `SPREZZATURA_CI_READY` to `false`.
+Cancel queued runs separately. Wait for any active job to finish before stopping the service.
+The manual preflight remains available. Stop the service to block all work on the host.

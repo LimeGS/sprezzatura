@@ -162,12 +162,25 @@ bash tools/qualify_gpu.sh "$REVIEWED_SHA"
 The repository owner must restrict the isolated `gpu-1` runner to trusted
 workflows on main. Keep production credentials and data off the runner. Its
 service environment must provide `SCIENCE_PYTHON` for the exact main revision.
+Complete the [host setup and preflight](ci-runner.md) before enabling the full suites.
+Use the `gpu-1` and `sprezzatura-ci` labels and set the repository variable
+`SPREZZATURA_CI_READY` to `true` only after setup.
+
 From Actions, select **Private GPU qualification**, choose `main` and enter
 the full reviewed main SHA. The [workflow](../../.github/workflows/gpu-qualification.yml)
 runs only on manual dispatch for private `LimeGS/sprezzatura` on `main` at
 the matching revision. The job has a 120-minute timeout. A skipped job is unqualified.
 
-Review both [campaigns](qualification.md#hardware-and-services). Require a
+Leave `multi_gpu` clear to run only `test-cuda` on GPU 0. This leaves GPU 1
+available to the retrieval service. For both campaigns, reserve both cards
+and pause other clients before you select `multi_gpu`. The
+[dispatch script](../../tools/ci_gpu.sh) checks each selected card with
+`nvidia-smi`. It requires a physical UUID, zero utilization and no compute
+clients. It sets `CUDA_VISIBLE_DEVICES` by UUID for the launcher only.
+The check cannot prevent another process from starting later.
+A single-device pass leaves the multi-GPU check open.
+
+For full qualification, review both [campaigns](qualification.md#hardware-and-services). Require a
 passing job, two matching candidate SHAs, valid `SHA256` files and both
 `result.json` statuses equal to `PASS`. The private artifact keeps these
 receipts and selected measurements. Failed checks can yield partial evidence.

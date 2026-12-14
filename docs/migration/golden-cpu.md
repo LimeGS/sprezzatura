@@ -110,14 +110,10 @@ keeps automatic dispatch and reports the missing capabilities. Forcing
 unsupported kernels can terminate the process with an illegal instruction.
 The same nine pinned hashes remain mandatory on every recorded run.
 
-The installed job uses `ubuntu-24.04` by default. For a provisioned pool,
-an administrator can set the repository variable `SPREZZATURA_REPLAY_RUNNER`
-to one unique label identifying isolated, disposable Ubuntu 24.04 x86-64
-runners with the required flags, a readable memory cgroup, standard build
-tools and no access to production services. Only use a pool trusted to run
-this repository's code. Fork PRs stay on GitHub's standard hosted runner.
-Check the detected profile in the job itself. Removing the variable restores
-the default selection. An alternate label never changes the acceptance test.
+The installed job uses the [private Linux runner](ci-runner.md).
+Check the detected profile in the job log. A different host can select
+different kernels even with the same lock. Keep the recorded acceptance test
+and investigate each difference. A portable pass cannot replace that result.
 
 If a recorded product differs, inspect these fields before rerunning.
 

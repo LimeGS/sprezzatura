@@ -305,7 +305,9 @@ The wheel requires external contract and migration files. Keep this test separat
   Use `make baseline CORE=/path/to/winding-field CAMPAIGN=/different/new/path` to record the original API.
   Never overwrite an earlier campaign. See the [measurement protocol](docs/migration/benchmarks.md) and [ramp fixture](benchmarks/ramp.md).
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
-  Require the pilot, numerical CPU, CLI preflight and Lean jobs through branch protection.
+  Follow the [private runner guide](docs/migration/ci-runner.md) to enable CI.
+  Review pull requests before merge. Check the Linux and Lean results on the merged revision.
+  Run GPU and Apple Silicon checks separately. Skipped jobs supply no evidence.
   Require independent review for fixtures, thresholds, manifests, workflows and verifiers.
   The Studio web job alone cannot qualify the service image.
 

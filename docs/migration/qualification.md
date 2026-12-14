@@ -289,13 +289,13 @@ as the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
 run this chain. See [local grid sampling](../native-ct.md).
 
-The migration workflow includes a macOS ARM64 native and SDK check and a
-Linux CPU installation using the CLI's hashed lock. The latter exercises CT,
-restart and a separate cross-host transfer test through surface generation.
-A workflow definition does not establish that a remote job ran. Repository
-administrators must configure required checks on the destination branch.
+The migration workflow runs the Linux installation with the CLI's hashed lock.
+It tests CT, restart and cross-host transfer through surface generation.
+The Apple Silicon native and SDK job requires a separate manual run.
+See the [runner setup and dispatch instructions](ci-runner.md).
+A workflow definition does not establish that a remote job ran.
 
-## Pull request checks
+## Installed checks
 
 The installed Linux CPU job runs the historical CLI cases from
 [the replay list](../../tests/cli-regressions.txt). Pytest must report all
@@ -321,9 +321,11 @@ does not certify successful GPU rendering.
 
 ## Incremental CI
 
-GitHub cancels superseded runs of the same workflow on the same pull
-request. Pushes to main and manually triggered proof runs use independent
-groups. The installed science job caches uv downloads and native builds
+The Linux and Lean suites run on trusted pushes to private `main` after activation.
+They share a queue with manual GPU checks on `gpu-1`.
+Review pull requests separately. No pull request event starts these jobs.
+Check the tested commit and individual results before promotion.
+The installed science job caches uv downloads and native builds
 for the locked CPU dependencies. The [cache fingerprint](isolated-products.md#hosted-cpu-dependency-cache)
 covers the installation script, its uv pin, both dependency inputs and
 the build environment. The key includes the runner architecture.

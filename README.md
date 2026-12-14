@@ -107,6 +107,7 @@ Choose the guide that matches your input. Start with a small region of the scan.
 | A field that the solver has already computed | [Extract several sheets](docs/native-sheets.md), [extract a spiral turn](docs/native-turn.md) or [verify the global residual](docs/native-stream-verify.md). |
 | A field and a known scroll axis | [Extract a range, join ranges or cut a mesh into pieces](docs/native-range.md). |
 | A triangle mesh or adjacent turns | [Prepare UV coordinates](docs/native-disk.md) or [join turn patches](docs/native-splice.md). |
+| Traced curves or prepared prediction maps | [Export AFV or Lasagna OME-Zarr](docs/native-product-export.md). |
 | A rendered surface | [Check its geometry and CT samples](docs/native-surface-audit.md) or [check spiral continuity](docs/native-spiral-quality.md). |
 | A stopped historical block solve | [Recover the field and observation mask](docs/native-recovery.md). Use them to start a new solve. |
 | A small real CT example | [Replay the PHerc0139 crop](docs/native-real-crop.md) on CPU or CUDA. |
@@ -247,6 +248,9 @@ Use Python 3.12 for the repository checks.
 Run `make spec-check` to validate the register. Run `make spec-trace` to inspect the requirement matrix.
 The [specification audit](docs/spec-audit.md) records the original review.
 To replay the evidence, use the [snapshot that includes the results](https://github.com/LimeGS/sprezzatura/tree/a1634952c60286c4e749bb408f80328902929dae).
+
+Before you replace a scientific function, check the [Python and C++ inventory](docs/migration/science-inventory.md).
+For an interface change, [compare the operation routes](docs/migration/operation-replay.md) and [test the Web UI on localhost](docs/migration/studio-loopback.md).
 
 ### Run the native CPU tests
 

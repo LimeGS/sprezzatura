@@ -112,6 +112,8 @@ void product(const Path& dir) {
     auto output=dir/"product";
     auto receipt=parse_json(project_guide(config,output));
     check(receipt.at("valid_pixels").size_value()>4,"insufficient projection");
+    check(receipt.at("precheck_samples").size_value()==std::min<std::size_t>(64,receipt.at("valid_pixels").size_value()),
+          "missing or wrong precheck count");
     auto grid=read_tifxyz(output/"tifxyz");
     auto bounds=load_array(output/"root_error_um.npy");
     check(bounds.shape==grid.mask.shape && receipt.at("max_root_error_um").number()>0,

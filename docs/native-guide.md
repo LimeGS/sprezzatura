@@ -70,3 +70,7 @@ use the result as evidence of geometry quality. The `workflow-guide` CTest
 case covers the ray classifications, closed and open guides, and a plane
 projection with CT export. See [guide.hpp](../engine/include/wf/guide.hpp)
 for the C++ interface.
+
+The [projection precheck](native-query-checks.md) evaluates up to 64 ranked
+rays first. The complete projection reuses those results. The receipt records
+the number of prechecked rays in `precheck_samples`.

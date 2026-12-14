@@ -9,6 +9,7 @@
 #include "wf/recovery.hpp"
 #include "wf/range.hpp"
 #include "wf/disk.hpp"
+#include "wf/lasagna_export.hpp"
 #include "wf/guide.hpp"
 #include "wf/topology.hpp"
 #include "wf/surface_charts.hpp"
@@ -133,6 +134,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
   sprezzatura prepare-chart --config FILE --output NEW_DIR
+  sprezzatura export-lasagna --config FILE --output NEW_DIR
   sprezzatura tifxyz-guide --config FILE --output NEW_DIR
   sprezzatura field-topology --config FILE --output NEW_DIR
   sprezzatura split-charts --config FILE --output NEW_DIR
@@ -145,6 +147,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura solve-arrival --config FILE --output NEW_DIR
   sprezzatura query-uvw --config FILE --output NEW_DIR
   sprezzatura split-afv --config FILE --output NEW_DIR
+  sprezzatura export-afv --config FILE --output NEW_DIR
   sprezzatura split-fibres --config FILE --output NEW_DIR
   sprezzatura split-geometry --config FILE --output NEW_DIR
   sprezzatura splice-turns --config FILE --output NEW_DIR
@@ -382,13 +385,34 @@ int dispatch(int argc,char** argv) {
             throw Error("unsupported prepared command");
     }
     Args args(argc,argv,prepared||scroll?3:2);
-    // These commands have no checkpoint to pause at. Keep the default
-    // signal action so an interrupt ends them at once.
-    static const std::set<std::string> no_checkpoint{"calibrate-spiral","correct-field",
-        "export-spiral-crossings","export-uvw","spiral-quality","audit-surface","extract-range",
-        "join-ranges","cut-range","build-pyramid","decimate-obj","cut-handles","prepare-chart","tifxyz-guide","field-topology","split-charts","recover-tiles","recover-chart","build-atlas","solve-arrival","query-uvw","split-afv","split-geometry","split-fibres","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
-        "doctor","plan","status"};
-    if (!scroll && !prepared && no_checkpoint.contains(command) &&
+    using Operation=std::string (*)(const Path&,const Path&);
+    static const std::map<std::string,Operation> operations{
+        {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
+        {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
+        {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
+        {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
+        {"prepare-chart",prepare_chart},
+        {"export-lasagna",export_lasagna},
+        {"tifxyz-guide",project_guide},
+        {"field-topology",field_topology},
+        {"split-charts",split_charts},
+        {"recover-chart",import_checkpoint},
+        {"recover-tiles",continue_export},
+        {"build-atlas",build_atlas},
+        {"solve-arrival",solve_arrival},
+        {"query-uvw",query_uvw},
+        {"split-afv",split_afv},
+        {"export-afv",export_afv},
+        {"split-fibres",split_fibres},
+        {"split-geometry",split_geometry},
+        {"splice-turns",splice_turns},
+    };
+    // Config operations are atomic. Keep the default interrupt action for
+    // them and for commands that do not support a pause checkpoint.
+    static const std::set<std::string> no_checkpoint{
+        "build-pyramid","decimate-obj","cut-handles","recover-field","fetch-zarr",
+        "hash","inspect","verify-tifxyz","doctor","plan","status"};
+    if (!scroll && !prepared && (operations.contains(command) || no_checkpoint.contains(command)) &&
         (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
         throw std::runtime_error("cannot configure cancellation");
     if (command=="doctor") {
@@ -479,26 +503,6 @@ int dispatch(int argc,char** argv) {
         args.check();
         return emit(prepare_handles(input,o.output,width));
     }
-    using Operation=std::string (*)(const Path&,const Path&);
-    static const std::map<std::string,Operation> operations{
-        {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
-        {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
-        {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
-        {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
-        {"prepare-chart",prepare_chart},
-        {"tifxyz-guide",project_guide},
-        {"field-topology",field_topology},
-        {"split-charts",split_charts},
-        {"recover-chart",import_checkpoint},
-        {"recover-tiles",continue_export},
-        {"build-atlas",build_atlas},
-        {"solve-arrival",solve_arrival},
-        {"query-uvw",query_uvw},
-        {"split-afv",split_afv},
-        {"split-fibres",split_fibres},
-        {"split-geometry",split_geometry},
-        {"splice-turns",splice_turns},
-    };
     if (auto op=operations.find(command); op!=operations.end()) {
         const auto config=args.take("--config");
         args.check();

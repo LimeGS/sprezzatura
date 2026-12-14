@@ -3,10 +3,32 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Public entry review and product exchange · 14 December 2026
+
+All 1,369 public-name definition sites in the three selected Python trees
+have a review category. The index includes 286 possible direct counterparts
+and 389 alternatives among those sites. Alternatives can have API, algorithm,
+format and memory differences. The remaining public categories include
+orchestration, optional AI, reference, vendor and signature rows. A total
+of 1,713 non-public or nested sites still have no individual classification.
+The absence of an explicit gap row cannot establish functional parity.
+
+The integrated CPU build passed 81 native tests. A separate local comparison
+matched the decoded values in 48 sets of Lasagna channels. An AFV test
+preserved 300 points and an integer ID above 2^53 across two blocks.
+See [product export](../native-product-export.md) and the
+[scientific library guide](../native-workflow.md#c-interface).
+
+The 59 host operation checks verify contracts and routing. The 71 empty
+project plans report missing inputs or invalid plans by design. These checks
+do not populate the deployed acceptance matrix. Run the [release campaign](qualification.md)
+on the final revision. Keep field recovery, scientific parity, physical
+review and hardware evidence separate.
+
 ## Native coverage and limits · 14 December 2026
 
 The [inventory](science-inventory.md) now classifies every public name in the
-selected modules. Review the [mapped gaps](science-map.csv) before choosing
+selected modules. Review the [documented differences](science-map.csv) before choosing
 a migration path. Private and nested definitions still need individual review.
 A native alternative can change file formats, numerics or memory limits.
 

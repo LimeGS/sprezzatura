@@ -37,6 +37,7 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 | Arrival field | [solve-arrival](native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
 | UVW and XYZ | [query-uvw](native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
 | Physical fibre tiles | [split-afv](native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |
+| Export curves or prediction maps | [export-afv and export-lasagna](native-product-export.md) | `wf/split_afv.hpp` and `wf/lasagna_export.hpp` |
 | Evaluation | [split-fibres and split-geometry](native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
 | Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
 | CT atlas | [build-atlas](native-atlas.md) | `wf/atlas.hpp` · `wf::flow::build_atlas` |
@@ -156,6 +157,22 @@ A true result from the optional `stop` callback requests a pause.
 If validation, computation or I/O throws an exception, inspect the
 published directories before retrying. A failed call can leave committed
 work. See [workflow recovery](#recover-a-workflow).
+
+Use these C++ interfaces for individual steps.
+
+| Task | Guide |
+| --- | --- |
+| Read observations and constraints | [Calibrated inputs and archives](native-field-inputs.md) |
+| Trace tangent fibres and apply priors | [Fibre and density arrays](native-traces.md) |
+| Compile trace and separation constraints | [Coherence](native-coherence.md) |
+| Choose field levels and compare coordinate frames | [Product inputs](native-product-inputs.md) |
+| Locate a turn in the scroll | [Orientation and ranges](native-orientation.md) |
+| Check candidate ray intersections and tile bounds | [Projection checks](native-query-checks.md) |
+| Classify triangle batches | [CPU predicates](native-predicates.md) |
+| Check a calibrated chart against CT samples | [Sheet checks](native-sheet-checks.md) |
+| Audit saved CT chunks | [Chunk ledger](native-chunk-ledger.md) |
+| Verify a saved AFV and read curve journals | [Retained data](native-retained.md) |
+| Read a historical mesh and trace its source identifiers | [Patch keys](native-patch-keys.md) |
 
 ## Select inputs and numerical policies
 

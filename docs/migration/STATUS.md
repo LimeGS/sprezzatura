@@ -3,6 +3,38 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Extended two-card replay · 14 December 2026
+
+[Run 49326484215](https://github.com/LimeGS/sprezzatura/actions/runs/49326484215)
+on `ac71788` failed its final SDK check. The CPU producer fed all 32
+small jobs to one worker. The test now synchronizes two real calls after
+the serial warm-up. It still requires successful solves on both cards.
+A delayed input reader reproduced the original failure in a CPU harness.
+
+The preceding checks passed on two GTX 1660 cards.
+
+* The 209,475-node case converged in 11 sweeps. The maximum difference
+  from CPU was 8.89e-16 or less. One GPU and two GPUs produced the
+  same sequence of field hashes in both repeats.
+* On PHerc0139, one CUDA window converged. Its field differed from CPU
+  by at most 8.99e-14. The split case tested two sweeps and restart.
+  Its maximum difference was 2.67e-15. It did not reach convergence.
+* Both field oracles, the native demo, cuDSS and 42 Triton tests passed.
+
+The event reader now groups interleaved records by attempt. The CLI
+reads the backend diagnostic after the call returns. An injected failure
+previously gave an empty message and now returns the original text.
+
+## Concurrent recovery and event logs · 14 December 2026
+
+Eight simultaneous recovery commands could reuse an attempt number in
+the same log. The [writer](../native-events.md) now locks the log until
+it publishes the start record. A test with 25 groups of eight processes
+produced 200 distinct attempts across 25 logs. Each group published one
+field. All fields matched the reference. Holding an external lock
+prevented logging but did not prevent recovery. The new regression test
+failed on the previous writer and passed with the lock.
+
 ## Scientific workflows and device replay · 14 December 2026
 
 * P04. Use [spiral-quality](../native-spiral-quality.md) to check turn continuity.

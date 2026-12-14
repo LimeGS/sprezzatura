@@ -65,6 +65,106 @@ events::Limits quiet() {
     return l;
 }
 
+void concurrent_attempts(const Path& root) {
+    const auto file = root / "concurrent.events.jsonl";
+    constexpr std::size_t writers = 8;
+    int gate[2];
+    check(::pipe(gate) == 0, "cannot create start gate");
+    pid_t children[writers];
+    for (auto& child : children) {
+        child = ::fork();
+        check(child >= 0, "cannot start event writer");
+        if (child == 0) {
+            ::close(gate[1]);
+            char byte;
+            if (::read(gate[0], &byte, 1) != 0) ::_exit(2);
+            ::close(gate[0]);
+            try {
+                events::open(file, "test", std::string(64, 'a'), root / "shared", quiet());
+                events::close("ok", 0);
+                ::_exit(0);
+            } catch (...) { ::_exit(1); }
+        }
+    }
+    ::close(gate[0]);
+    ::close(gate[1]);
+    for (auto child : children) {
+        int status = 0;
+        check(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+              "event writer failed");
+    }
+    const auto list = records(file);
+    check(list.size() == 2 * writers, "lost event records");
+    std::size_t starts = 0;
+    bool finished[writers]{};
+    for (const auto& record : list) {
+        check(record.at("run_id").str() == list.front().at("run_id").str(), "split log identity");
+        const auto attempt = record.at("attempt").size_value();
+        if (record.at("event").str() == "run.start") {
+            ++starts;
+            check(attempt == starts && record.at("seq").integer() == 0, "duplicate attempt");
+        } else {
+            check(attempt > 0 && attempt <= starts && attempt <= writers && !finished[attempt-1] &&
+                  record.at("event").str() == "run.end" && record.at("seq").integer() == 1, "invalid end");
+            finished[attempt-1] = true;
+        }
+    }
+    check(starts == writers, "wrong attempt count");
+
+    // Force overlap on a serial host. All attempts start before any end.
+    // A late record from an older writer must not change the latest attempt.
+    const auto overlap = root / "overlap.events.jsonl";
+    {
+        std::ofstream stream(overlap);
+        for (const auto& item : list) if (item.at("event").str() == "run.start") {
+            auto start = item.object();
+            start["pid"] = Json(Json::Number{std::to_string(::getpid())});
+            stream << Json(std::move(start)).dump() << '\n';
+        }
+    }
+    const auto pending = parse_json(events::report(overlap));
+    for (const auto& item : pending.at("attempts").array())
+        check(item.at("state").str() == "running", "live concurrent attempt marked lost");
+    {
+        std::ofstream stream(overlap, std::ios::app);
+        for (auto i = writers; i > 0; --i)
+            for (const auto& item : list)
+                if (item.at("event").str() == "run.end" && item.at("attempt").size_value() == i) {
+                    auto end = item.object();
+                    if (i <= 2) {
+                        auto error = end;
+                        error["event"] = Json(std::string("error"));
+                        error["message"] = Json(std::to_string(i));
+                        stream << Json(std::move(error)).dump() << '\n';
+                        end["seq"] = Json(Json::Number{"2"});
+                        end["status"] = Json(std::string("error"));
+                        end["exit_code"] = Json(Json::Number{"1"});
+                    }
+                    end["result"] = Json(std::to_string(i));
+                    stream << Json(std::move(end)).dump() << '\n';
+                }
+    }
+    const auto snapshot = parse_json(events::snapshot(overlap));
+    check(snapshot.at("attempt").size_value() == writers && snapshot.at("result").str() == std::to_string(writers)
+          && snapshot.at("command").str() == "test", "late record changed latest attempt");
+    const auto report = parse_json(events::report(overlap));
+    const auto& attempts = report.at("attempts").array();
+    check(report.at("first_error").at("attempt").size_value() == 2 &&
+          report.at("first_error").at("message").str() == "2", "first error reordered");
+    check(attempts.size() == writers && report.at("skipped_lines").size_value() == 0, "split event history");
+    for (std::size_t i = 0; i < writers; ++i)
+        check(attempts[i].at("attempt").size_value() == i + 1 && attempts[i].at("state").str() == (i < 2 ? "error" : "ok") &&
+              attempts[i].at("result").str() == std::to_string(i + 1), "mixed concurrent results");
+
+    const auto exhausted = root / "exhausted.events.jsonl";
+    std::ofstream(exhausted) << R"({"event":"run.start","run_id":"old","attempt":18446744073709551615})" << '\n';
+    bool rejected = false;
+    try {
+        events::open(exhausted, "test", std::string(64, 'a'), root / "shared", quiet());
+    } catch (const std::runtime_error&) { rejected = true; }
+    check(rejected && !events::active(), "attempt number wrapped");
+}
+
 void lifecycle(const Path& root) {
     const auto file = root / "run.events.jsonl";
     events::open(file, "test", std::string(64, 'a'), root / "run", quiet());
@@ -115,6 +215,18 @@ void lifecycle(const Path& root) {
     check(list.size() == 10 && list[8].at("attempt").integer() == 2 &&
           list[8].at("run_id").str() == start.at("run_id").str() && list[8].at("seq").integer() == 0,
           "attempt was not continued");
+
+    // A retained suffix must not reuse its own attempt number.
+    const auto suffix = root / "suffix.events.jsonl";
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line))
+        if (parse_json(line).at("attempt").integer() == 2) std::ofstream(suffix, std::ios::app) << line << '\n';
+    events::open(suffix, "resume", std::string(64, 'a'), root / "run", quiet());
+    events::close("ok", 0);
+    const auto resumed = records(suffix);
+    check(resumed.size() == 4 && resumed[2].at("attempt").integer() == 3 &&
+          resumed[2].at("run_id").str() == start.at("run_id").str(), "reused attempt after a gap");
     check(events::exit_code(events::snapshot(file)) == 0, "finished run must exit 0");
     events::open(file, "resume", "", root / "run", quiet());
     events::close("ok", 0, "PAUSED");
@@ -330,6 +442,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     environment(dir.root);
+    concurrent_attempts(dir.root);
     lifecycle(dir.root);
     watchdog(dir.root);
     residuals(dir.root);

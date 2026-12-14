@@ -443,7 +443,8 @@ struct Window {
         Values result(in.nodes);
         wf_field_report_v1 report{};
         char error[256]{};
-        require(!p.solve(&in,result.data(),result.size(),&report,error),wf::error_text(error).c_str());
+        const auto status_code=p.solve(&in,result.data(),result.size(),&report,error);
+        require(!status_code,wf::error_text(error).c_str());
         require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
                 std::isfinite(report.residual_scale) && report.residual_scale>0 &&
                 report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");

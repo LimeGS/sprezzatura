@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Tiered CI · 14 December 2026
+
+Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `gpu-1`.
+Core and CLI suites run only when their sources change. The heavy Linux suites run nightly.
+Lean runs on its own paths. See [incremental CI](qualification.md#incremental-ci).
+Hosted runners are unavailable for this account. The fast checks have not run on `gpu-1` yet.
+
 ## Scientific workflows and device replay · 14 December 2026
 
 * P04. Use [spiral-quality](../native-spiral-quality.md) to check turn continuity.

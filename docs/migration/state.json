@@ -68,7 +68,13 @@
     "host_preflight": "NOT_RUN",
     "linux_and_lean": "NOT_RUN",
     "gpu": "NOT_RUN",
-    "macos_arm64": "NOT_RUN"
+    "macos_arm64": "NOT_RUN",
+    "tiers": {
+      "fast": "pull_request, push main: ci-fast.yml",
+      "lean": "push main on proof, Core and solver paths; nightly",
+      "linux": "nightly 06:00 UTC; manual",
+      "fast_on_gpu_1": "NOT_RUN"
+    }
   },
   "readme_verification": {
     "date": "2026-12-14",

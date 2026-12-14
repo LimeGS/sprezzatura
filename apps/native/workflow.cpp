@@ -1,4 +1,5 @@
 #include "wf/pipeline.hpp"
+#include "wf/events.hpp"
 #include "wf/calibration.hpp"
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
@@ -195,20 +196,57 @@ std::string demo(const Path& path) {
     RunOptions o;
     o.output=path/"run";
     o.binary_sha256=binary_hash();
-    o.stop=[] { return stopped.load()!=0; };
+    o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
     auto result=run(read_recipe(parse_json(request),path),o);
     if (parse_json(result).at("status").str()!="COMPLETE") return result;
     return verify(o);
 }
 
+std::string reported;
 int emit(const std::string& json,int code=0) {
     std::cout << json << '\n' << std::flush;
     if (!std::cout) throw std::runtime_error("cannot write result");
+    if (events::active()) {
+        // Record the published status. A result without one keeps the field empty.
+        try {
+            const auto value=parse_json(json);
+            if (value.is_object() && value.has("status") && value.at("status").is_string())
+                reported=value.at("status").str();
+        } catch (const std::exception&) {}
+    }
     return stopped.load()?128+stopped.load():code;
 }
+
+// Monitoring must not block the science. Report a log that cannot open.
+void start_log(const std::string& command,const Path& output) {
+    try {
+        const auto file=events::log_path(output);
+        if (file.empty()) return;
+        events::open(file,command,binary_hash(),output,events::limits_from_environment());
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::exception& e) {
+        std::cerr << "sprezzatura: " << e.what() << '\n';
+    }
+}
+int dispatch(int argc,char** argv);
 } // namespace
 
-int main(int argc,char** argv) try {
+int main(int argc,char** argv) {
+    try {
+        const int code=dispatch(argc,argv);
+        events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
+        return code;
+    } catch (const std::exception& e) {
+        events::error(e.what());
+        events::close("error",1,reported);
+        std::cerr << "sprezzatura: " << e.what() << '\n';
+        return 1;
+    }
+}
+
+namespace {
+int dispatch(int argc,char** argv) {
     if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
         std::cout << help;
         return 0;
@@ -280,6 +318,9 @@ int main(int argc,char** argv) try {
     if (requested.filename()=="." || requested.filename()==".." || !requested.has_filename())
         throw Error("expected a named output directory");
     o.output=fs::canonical(requested.parent_path())/requested.filename();
+    // Read-only commands leave no record beside the workflow.
+    if (command!="status" && command!="verify")
+        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
     if (command=="calibrate-spiral" || command=="correct-field" ||
         command=="export-spiral-crossings" || command=="export-uvw") {
         const auto config=args.take("--config");
@@ -300,7 +341,7 @@ int main(int argc,char** argv) try {
         return emit(R"({"status":"PASS","source":"pinned-zarr"})");
     }
     o.binary_sha256=binary_hash();
-    o.stop=[] { return stopped.load()!=0; };
+    o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
     if (scroll && command=="prepare") {
         auto config=args.take("--config");
         args.check();
@@ -361,7 +402,5 @@ int main(int argc,char** argv) try {
         else o.until=command;
     }
     return emit(run(r,o));
-} catch (const std::exception& e) {
-    std::cerr << "sprezzatura: " << e.what() << '\n';
-    return 1;
 }
+} // namespace

@@ -1,4 +1,5 @@
 #include "wf/sweeps.hpp"
+#include "wf/events.hpp"
 #include "wf/arrays.hpp"
 #include "wf/qual.hpp"
 #include "wf/field.h"
@@ -456,6 +457,8 @@ struct Window {
 template<class Stop>
 bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
     const auto lanes=p.devices.size();
+    Index total=1, finished=0;
+    for (Index d=0;d<3;++d) total*=(p.shape[d]-1)/p.chunk+1;
     if (lanes==1 || p.pair_count || p.archive.size()) {
         Index slot=0;
         for (Index z=0; z<p.shape[0]; z+=p.chunk)
@@ -464,6 +467,7 @@ bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
                     if (stop()) return false;
                     Window window(p,path,{z/p.chunk,y/p.chunk,x/p.chunk},true);
                     window.commit(p,file,window.compute(p,p.devices[slot++%lanes]));
+                    events::progress("windows",++finished,total);
                 }
         return true;
     }
@@ -474,6 +478,8 @@ bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
     std::vector<std::future<Values>> results;
     auto flush=[&] {
         for (Index i=0;i<results.size();++i) windows[i].commit(p,file,results[i].get());
+        finished+=results.size();
+        if (!results.empty()) events::progress("windows",finished,total);
         results.clear();
         windows.clear();
     };
@@ -680,6 +686,7 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         }
         const auto state=verify_global(p,path);
         result=report(p,state,n,file_hash(path),parent);
+        events::progress("sweeps",n,target,state.relative<0 ? std::optional<double>{} : state.relative);
         p.confirm();
         require(parent==file_hash((n ? generation(root,n-1) : root)/"receipt.json"),
                 "checkpoint changed during sweep");

@@ -1,0 +1,712 @@
+#include "wf/observations.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <numeric>
+#include <stdexcept>
+#include <utility>
+
+namespace wf::flow {
+namespace {
+
+using FVec = std::array<float, 3>;
+using Floats = std::vector<float>;
+using Doubles = std::vector<double>;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::invalid_argument(message);
+}
+
+void validate(const Geometry& geo, double step) {
+    for (std::size_t d = 0; d < 3; ++d) {
+        require(std::isfinite(geo.origin[d]), "observation origin must be finite");
+        require(std::isfinite(geo.spacing[d]) && geo.spacing[d] > 0,
+                "positive finite observation spacing required");
+    }
+    require(std::isfinite(step) && step > 0, "positive finite sheet_step required");
+}
+
+std::size_t size(Shape shape) {
+    std::size_t n = 1;
+    for (auto dim : shape) {
+        require(dim >= 2 && dim <= Doubles().max_size() / 3 / n,
+                "observation lattice requires three nontrivial, representable extents");
+        n *= dim;
+    }
+    return n;
+}
+
+void finite(const Array& a) {
+    require(std::all_of(a.data.begin(), a.data.end(), [](double v) { return std::isfinite(v); }),
+            "observation input contains a nonfinite value");
+}
+
+Shape scalar_shape(const Array& a) {
+    require(a.shape.size() == 3, "observation scalar volume must be ZYX");
+    Shape shape{a.shape[0], a.shape[1], a.shape[2]};
+    require(a.data.size() == size(shape), "observation data length disagrees with shape");
+    finite(a);
+    return shape;
+}
+
+float as_float(double value) {
+    require(std::abs(value) <= std::numeric_limits<float>::max(),
+            "observation outside FP32 range");
+    return static_cast<float>(value);
+}
+
+Observations allocate(Shape shape) {
+    auto n = size(shape);
+    return {Array{{shape[0], shape[1], shape[2], 3}, Doubles(3 * n), "<f4"},
+            Array{{shape[0], shape[1], shape[2]}, Doubles(n, 1.e-3f), "<f4"},
+            Array{{shape[0], shape[1], shape[2]}, Doubles(n), "|b1"}};
+}
+
+std::size_t offset(Shape s, std::size_t z, std::size_t y, std::size_t x) {
+    return (z * s[1] + y) * s[2] + x;
+}
+
+std::size_t stride(Shape s, std::size_t xyz) {
+    return xyz == 0 ? 1 : xyz == 1 ? s[2] : s[1] * s[2];
+}
+
+template<class T>
+double dot(const T& a, const T& b) {
+    return double(a[0]) * b[0] + double(a[1]) * b[1] + double(a[2]) * b[2];
+}
+
+Vec cross(Vec a, Vec b) {
+    return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
+}
+
+double length(Vec v) {
+    return std::hypot(v[0], v[1], v[2]);
+}
+
+// Trace-normalized symmetric eigensystem. The dominant director is zero if
+// there is no distinguished principal direction.
+struct Director {
+    Vec axis;
+    double anisotropy;
+    double concentration;
+};
+
+Director principal(std::array<double, 6> packed) {
+    const double trace = packed[0] + packed[3] + packed[5];
+    if (trace <= 0) return {};
+    for (double& v : packed) v /= trace;
+    const auto [a, b, c, d, e, f] = packed;
+    const double q = (a + d + f) / 3;
+    const double aa = a - q, dd = d - q, ff = f - q;
+    const double p = std::sqrt((aa*aa + dd*dd + ff*ff + 2*(b*b + c*c + e*e)) / 6);
+    if (p == 0) return {};
+    const double det = aa*dd*ff + 2*b*c*e - aa*e*e - dd*c*c - ff*b*b;
+    const double angle = std::acos(std::clamp(det / (2*p*p*p), -1., 1.)) / 3;
+    const double high = q + 2*p*std::cos(angle);
+    const double low = q + 2*p*std::cos(angle + 2*std::numbers::pi / 3);
+    const double mid = 3*q - high - low;
+    const Vec u{a-high, b, c}, v{b, d-high, e}, w{c, e, f-high};
+    auto axis = cross(u, v);
+    for (auto candidate : {cross(u, w), cross(v, w)})
+        if (dot(candidate, candidate) > dot(axis, axis)) axis = candidate;
+    const double norm = std::sqrt(dot(axis, axis));
+    if (norm == 0) return {};
+    for (double& value : axis) value /= norm;
+    return {axis, (high - mid)*trace / std::max(high*trace, 1.e-12), high};
+}
+
+// Correlation in Z, Y, X order. The derivative kernel has the +x sign.
+// Phase smoothing replicates the nearest edge. The CT filters operate on
+// explicitly padded crops with 40 nodes of halo, beyond their joint radius.
+template<class T>
+void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
+                   bool derivative, std::vector<T>& scratch) {
+    const int radius = 4 * sigma;
+    Doubles kernel(2 * radius + 1);
+    double total = 0;
+    for (int i = -radius; i <= radius; ++i) {
+        const double x = double(i) / sigma;
+        total += kernel[i + radius] = std::exp(-0.5 * x * x);
+    }
+    for (int i = -radius; i <= radius; ++i)
+        kernel[i + radius] = kernel[i + radius] / total *
+                              (derivative ? double(i) / (sigma * sigma) : 1.);
+    scratch.assign(values.size(), T{});
+    const auto width = static_cast<std::ptrdiff_t>(s[axis]);
+    const std::size_t inner = stride(s, 2 - axis);
+    const std::size_t line = inner * s[axis];
+    for (std::size_t outer = 0; outer < values.size(); outer += line) {
+        auto* dest = scratch.data() + outer;
+        const auto* src = values.data() + outer;
+        for (int k = -radius; k <= radius; ++k) {
+            const auto coefficient = static_cast<T>(kernel[k + radius]);
+            const auto begin = std::min(line, std::size_t(std::max(0, -k)) * inner);
+            const auto end = std::max<std::ptrdiff_t>(0, width - std::max(0, k)) * inner;
+            const auto delta = k * static_cast<std::ptrdiff_t>(inner);
+            for (std::size_t j = 0; j < begin; ++j) dest[j] += coefficient * src[j % inner];
+            for (std::size_t j = begin; j < end; ++j)
+                dest[j] += coefficient * src[static_cast<std::ptrdiff_t>(j) + delta];
+            for (std::size_t j = end; j < line; ++j)
+                dest[j] += coefficient * src[line - inner + j % inner];
+        }
+    }
+    values.swap(scratch);
+}
+
+template<class T>
+void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -1) {
+    std::vector<T> scratch;
+    for (int axis = 0; axis < 3; ++axis)
+        gaussian_axis(values, shape, axis, sigma, derivative == axis, scratch);
+}
+
+// Otsu uses one bin per distinct integer intensity or 256 equal-width bins
+// for floating-point CT. Skipping empty integer gaps preserves first maximum.
+double otsu(Doubles samples, const std::string& dtype) {
+    std::sort(samples.begin(), samples.end());
+    const auto lo = samples.front(), hi = samples.back();
+    if (lo == hi) return lo;
+    Doubles bins, counts;
+    if (dtype.find_first_of("uib") != std::string::npos) {
+        for (double v : samples) {
+            if (bins.empty() || bins.back() != v) {
+                bins.push_back(v);
+                counts.push_back(0);
+            }
+            ++counts.back();
+        }
+    } else {
+        const double width = (hi - lo) / 256;
+        require(width > 0 && std::isfinite(width), "unrepresentable CT histogram");
+        counts.resize(256);
+        for (int i = 0; i < 256; ++i) bins.push_back(lo + (i + 0.5) * width);
+        for (double v : samples) ++counts[std::min<std::size_t>(255, (v - lo) / width)];
+    }
+    double sum = 0;
+    for (std::size_t i = 0; i < bins.size(); ++i) sum += counts[i] * bins[i];
+    double left_sum = 0, left = 0, best = -1, threshold = lo;
+    for (std::size_t i = 0; i + 1 < bins.size(); ++i) {
+        left_sum += bins[i] * counts[i];
+        left += counts[i];
+        const double right = samples.size() - left;
+        if (!left || !right) continue;
+        const double delta = left_sum / left - (sum - left_sum) / right;
+        const double score = left * right * delta * delta;
+        require(std::isfinite(score), "CT histogram overflow");
+        if (score > best) {
+            best = score;
+            threshold = bins[i];
+        }
+    }
+    return threshold;
+}
+
+double threshold_from_patches(const Array& ct, Shape s) {
+    std::array<std::vector<std::size_t>, 3> coordinates;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        const auto count = std::min<std::size_t>(s[axis], 16);
+        const auto end = s[axis] - count;
+        std::size_t previous = s[axis];
+        for (const auto start : {std::size_t(0), end / 2, end}) {
+            if (start == previous) continue;
+            previous = start;
+            for (std::size_t j = 0; j < count; ++j) coordinates[axis].push_back(start + j);
+        }
+    }
+    Doubles samples;
+    for (auto z : coordinates[0])
+        for (auto y : coordinates[1])
+            for (auto x : coordinates[2]) samples.push_back(ct.data[offset(s, z, y, x)]);
+    return otsu(std::move(samples), ct.dtype);
+}
+
+float sample(const Floats& material, Shape s, Shape pos, const FVec& n, float sign) {
+    Shape lo{}, hi{};
+    FVec frac{};
+    for (std::size_t j = 0; j < 3; ++j) {
+        const double at = std::clamp(double(pos[j]) + sign*n[j], 0., double(s[j] - 1));
+        lo[j] = static_cast<std::size_t>(at);
+        hi[j] = std::min(lo[j] + 1, s[j] - 1);
+        frac[j] = static_cast<float>(at - lo[j]);
+    }
+    float value = 0;
+    for (unsigned k = 0; k < 8; ++k) {
+        const auto p = offset(s, k&4 ? hi[0] : lo[0], k&2 ? hi[1] : lo[1], k&1 ? hi[2] : lo[2]);
+        const float w = (k&4 ? frac[0] : 1-frac[0]) * (k&2 ? frac[1] : 1-frac[1])
+                      * (k&1 ? frac[2] : 1-frac[2]);
+        value += material[p] * w;
+    }
+    return value;
+}
+
+std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
+    std::array<Floats, 6> tensors;
+    {
+        std::array<Floats, 3> gradients{material, material, material};
+        for (int a = 0; a < 3; ++a) gaussian(gradients[a], s, 1, a);
+        std::size_t k = 0;
+        for (std::size_t a = 0; a < 3; ++a)
+            for (std::size_t b = a; b < 3; ++b) {
+                auto& product = tensors[k++];
+                product.resize(material.size());
+                for (std::size_t i = 0; i < product.size(); ++i)
+                    product[i] = gradients[a][i] * gradients[b][i];
+                gaussian(product, s, 2);
+            }
+    }
+    coherent = material;
+    gaussian(coherent, s, 2);
+    std::vector<FVec> normals(material.size());
+    for (std::size_t i = 0; i < material.size(); ++i) {
+        const auto p = principal({tensors[0][i], tensors[1][i], tensors[2][i],
+                                  tensors[3][i], tensors[4][i], tensors[5][i]});
+        coherent[i] = coherent[i] > 0.02f && p.anisotropy > 0.3;
+        if (coherent[i])
+            for (int d = 0; d < 3; ++d) normals[i][d] = static_cast<float>(p.axis[d]);
+    }
+    return normals;
+}
+
+void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double threshold,
+                    Shape start, Shape extent, Observations& out) {
+    constexpr std::size_t halo = 40;
+    Shape s = extent;
+    for (auto& n : s) n += 2 * halo;
+    Floats material(size(s));
+    auto source = [&](std::size_t coord, int axis) {
+        return std::clamp(start[axis] + coord, halo, shape[axis] - 1 + halo) - halo;
+    };
+    for (std::size_t z = 0; z < s[0]; ++z)
+        for (std::size_t y = 0; y < s[1]; ++y)
+            for (std::size_t x = 0; x < s[2]; ++x) {
+                const auto idx = offset(shape, source(z, 0), source(y, 1), source(x, 2));
+                material[offset(s, z, y, x)] = ct.data[idx] > threshold;
+            }
+    Floats coherent;
+    const auto normal = directors(material, s, coherent);
+    Floats density(material.size());
+    for (std::size_t z = 0; z < s[0]; ++z)
+        for (std::size_t y = 0; y < s[1]; ++y)
+            for (std::size_t x = 0; x < s[2]; ++x) {
+                const auto i = offset(s, z, y, x);
+                if (!coherent[i]) continue;
+                for (float sign : {-1.f, 1.f}) {
+                    const auto v = sample(material, s, {z, y, x}, normal[i], sign);
+                    density[i] += 0.25f * std::abs(material[i] - v);
+                }
+            }
+    gaussian(density, s, 6);
+    gaussian(coherent, s, 6);
+    for (std::size_t z = 0; z < extent[0]; ++z)
+        for (std::size_t y = 0; y < extent[1]; ++y)
+            for (std::size_t x = 0; x < extent[2]; ++x) {
+                const auto idx = offset(s, z+halo, y+halo, x+halo);
+                if (coherent[idx] <= 0.2f) continue;
+                Vec world{};
+                for (int axis = 0; axis < 3; ++axis)
+                    world[axis] = normal[idx][2 - axis] / geo.spacing[axis];
+                const double norm = length(world);
+                const double rate = density[idx] * norm;
+                require(std::isfinite(norm) && std::isfinite(rate), "invalid CT sampling scale");
+                if (!(norm > 1.e-6 && rate > 1.e-7)) continue;
+                const auto dst = offset(shape, start[0]+z, start[1]+y, start[2]+x);
+                out.mask.data[dst] = 1;
+                // Reuse weights and target as staging for density and signed normals.
+                out.weights.data[dst] = as_float(rate);
+                for (int d = 0; d < 3; ++d)
+                    out.target.data[dst*3+d] = as_float(world[d] / norm);
+            }
+}
+
+void orient_classical(Observations& result, Shape s, const Geometry& geo, double step) {
+    std::array<double, 6> matrix{};
+    Vec centre{};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < result.mask.data.size(); ++i) {
+        if (!result.mask.data[i]) continue;
+        ++count;
+        std::size_t k = 0;
+        for (int a = 0; a < 3; ++a) {
+            centre[a] += (i / stride(s, a)) % s[2-a];
+            for (int b = a; b < 3; ++b)
+                matrix[k++] += result.target.data[3*i+a] * result.target.data[3*i+b];
+        }
+    }
+    require(count != 0, "no supported sheets in CT");
+    for (double& c : centre) c /= count;
+    auto [axis, anisotropy, concentration] = principal(matrix);
+    auto peak = std::max_element(axis.begin(), axis.end(), [](double x, double y) {
+        return std::abs(x) < std::abs(y);
+    });
+    if (*peak < 0) for (double& component : axis) component = -component;
+    bool observed = false;
+    for (std::size_t i = 0; i < result.mask.data.size(); ++i) {
+        if (!result.mask.data[i]) continue;
+        Vec direction = axis;
+        if (concentration <= 0.65) {
+            direction[0] = (double(i%s[2]) - centre[0]) * geo.spacing[0];
+            direction[1] = (double((i/s[2])%s[1]) - centre[1]) * geo.spacing[1];
+            direction[2] = 0;
+            const double mag = std::max(length(direction), 1.e-12);
+            for (double& component : direction) component /= mag;
+        }
+        double score = 0;
+        for (int d = 0; d < 3; ++d) score += result.target.data[3*i+d]*direction[d];
+        const bool valid = std::abs(score) > 0.15;
+        const double scale = valid ? std::copysign(step * result.weights.data[i], score) : 0;
+        for (int d = 0; d < 3; ++d)
+            result.target.data[3*i+d] = as_float(scale * result.target.data[3*i+d]);
+        result.weights.data[i] = valid ? 1 : 1.e-3f;
+        result.mask.data[i] = valid;
+        observed |= valid;
+    }
+    require(observed, "no oriented sheets in CT");
+}
+
+// Aligned winding tiles. Keep the unfiltered derivative for field targets.
+// Only the local orientation decision uses the Gaussian-smoothed derivative.
+struct Tile {
+    Shape lo, shape;
+    const Array& phase;
+    std::vector<FVec> normals;
+    std::vector<Vec> gradients;
+    Floats probability;
+
+    std::size_t index(Shape at) const {
+        return offset(shape, at[0]-lo[0], at[1]-lo[1], at[2]-lo[2]);
+    }
+
+    float feather(Shape at) const {
+        double w = 1;
+        for (int d = 0; d < 3; ++d) {
+            const auto local = at[d] - lo[d];
+            const double span = std::clamp(shape[d] / 4., 1., 16.);
+            const double edge = 0.5 + std::min(local, shape[d] - 1 - local);
+            w *= std::clamp(edge / span, 1.e-3, 1.);
+        }
+        return static_cast<float>(w);
+    }
+};
+
+Tile align(const WindingTile& tile, Shape output, const Geometry& geo) {
+    const auto& phase = tile.phase;
+    const auto& normal = tile.normal;
+    const auto& probability = tile.probability;
+    const auto shape = scalar_shape(phase);
+    const auto count = phase.data.size();
+    for (int d = 0; d < 3; ++d)
+        require(shape[d] <= output[d] && tile.offset_zyx[d] <= output[d] - shape[d],
+                "winding tile is outside the output lattice");
+    require(probability.shape == phase.shape && probability.data.size() == count,
+            "winding probability shape mismatch");
+    auto vector_shape = phase.shape;
+    vector_shape.push_back(3);
+    require(normal.shape == vector_shape && normal.data.size() == count * 3,
+            "winding normals must be ZYX by XYZ");
+    finite(normal);
+
+    Tile out{tile.offset_zyx, shape, phase, std::vector<FVec>(count),
+             std::vector<Vec>(count), Floats(count)};
+    for (std::size_t i = 0; i < count; ++i) {
+        const double p = probability.data[i];
+        require(p >= -1.e-6 && p <= 1 + 1.e-6, "winding probability outside [0,1]");
+        out.probability[i] = static_cast<float>(std::clamp(p, 0., 1.));
+    }
+    Doubles smooth(count), score(count);
+    for (int d = 0; d < 3; ++d) {
+        const auto delta = stride(shape, d);
+        const auto width = shape[2-d];
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto j = i / delta % width;
+            const auto prev = j ? i - delta : i;
+            const auto next = j+1 < width ? i + delta : i;
+            const double spacing = (i == prev || i == next ? 1. : 2.) * geo.spacing[d];
+            smooth[i] = (phase.data[next] - phase.data[prev]) / spacing;
+            require(std::isfinite(smooth[i]) && std::isfinite(spacing),
+                    "winding gradient overflow");
+            out.gradients[i][d] = smooth[i];
+        }
+        gaussian(smooth, shape, 1);
+        for (std::size_t i = 0; i < count; ++i)
+            score[i] += normal.data[3*i+d] * smooth[i];
+    }
+    double fallback = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const Vec raw{normal.data[3*i], normal.data[3*i+1], normal.data[3*i+2]};
+        const double length_n = length(raw);
+        require(std::isfinite(length_n), "winding normal overflow");
+        if (length_n <= 1.e-8) {
+            score[i] = 0;
+            continue;
+        }
+        for (int d = 0; d < 3; ++d)
+            out.normals[i][d] = static_cast<float>(raw[d] / length_n);
+        score[i] /= length_n;
+        require(std::isfinite(score[i]), "winding orientation overflow");
+        fallback += std::max<double>(out.probability[i], 1.e-3) * score[i];
+    }
+    require(std::isfinite(fallback), "winding sign overflow");
+    for (std::size_t i = 0; i < count; ++i) {
+        const double direction = std::abs(score[i]) > 1.e-6 ? score[i] : fallback;
+        if (direction < 0)
+            for (float& value : out.normals[i]) value = -value;
+    }
+    return out;
+}
+
+template<class Visit>
+void visit(Shape lo, Shape end, Visit take) {
+    for (std::size_t z = lo[0]; z < end[0]; ++z)
+        for (std::size_t y = lo[1]; y < end[1]; ++y)
+            for (std::size_t x = lo[2]; x < end[2]; ++x) take(Shape{z,y,x});
+}
+
+// Agreement in direction and in centred phase. A constant phase offset in
+// either input does not influence the score. A one-node overlap has no volume.
+double coupling(const Tile& a, const Tile& b) {
+    Shape lo{}, end{};
+    for (int d = 0; d < 3; ++d) {
+        lo[d] = std::max(a.lo[d], b.lo[d]);
+        end[d] = std::min(a.lo[d] + a.shape[d], b.lo[d] + b.shape[d]);
+        if (end[d] <= lo[d] + 1) return 0;
+    }
+    auto overlap = [&](const auto& accumulate) {
+        visit(lo, end, [&](Shape at) {
+            const auto i = a.index(at), j = b.index(at);
+            const double w = double(a.feather(at)) * b.feather(at)
+                           * a.probability[i] * b.probability[j];
+            if (w > 0) accumulate(i, j, w);
+        });
+    };
+    double mass = 0, alignment = 0, avg_a = 0, avg_b = 0;
+    overlap([&](std::size_t i, std::size_t j, double w) {
+        const auto& u = a.normals[i];
+        const auto& v = b.normals[j];
+        const double magnitude = std::sqrt(dot(u,u) * dot(v,v));
+        if (magnitude > 0) alignment += w * dot(u,v) / magnitude;
+        avg_a += w * a.phase.data[i];
+        avg_b += w * b.phase.data[j];
+        mass += w;
+    });
+    if (mass <= 1.e-6) return 0;
+    avg_a /= mass;
+    avg_b /= mass;
+    double va = 0, vb = 0, cov = 0;
+    overlap([&](std::size_t i, std::size_t j, double w) {
+        const double da = a.phase.data[i] - avg_a, db = b.phase.data[j] - avg_b;
+        va += w * da * da;
+        vb += w * db * db;
+        cov += w * da * db;
+    });
+    require(std::isfinite(va) && std::isfinite(vb) && std::isfinite(cov),
+            "winding phase covariance overflow");
+    if (va > 1.e-4*mass && vb > 1.e-4*mass)
+        alignment = (alignment + mass * (cov/std::sqrt(va))/std::sqrt(vb)) * 0.5;
+    require(std::isfinite(alignment), "winding tile agreement overflow");
+    return alignment;
+}
+
+struct Edge {
+    std::size_t i, j;
+    double weight;
+};
+
+// Maximal spanning forest assigns deterministic starting signs. Components
+// with inconsistent cycles also try normalized spectral rounding, followed
+// by deterministic single-tile energy improvements.
+std::vector<int> synchronize(const std::vector<Tile>& tiles) {
+    const auto n = tiles.size();
+    std::vector<Edge> edges;
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i+1; j < n; ++j)
+            if (const double w = coupling(tiles[i], tiles[j]); w != 0)
+                edges.push_back({i,j,w});
+    std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
+        return std::abs(a.weight) > std::abs(b.weight);
+    });
+    std::vector<std::size_t> parent(n);
+    std::iota(parent.begin(), parent.end(), 0);
+    auto find = [&](std::size_t node) {
+        while (parent[node] != node) {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        return node;
+    };
+    std::vector<std::vector<std::pair<std::size_t,int>>> tree(n);
+    for (const auto& [i,j,w] : edges) {
+        const auto x = find(i), y = find(j);
+        if (x == y) continue;
+        parent[y] = x;
+        const int relative = w > 0 ? 1 : -1;
+        tree[i].emplace_back(j, relative);
+        tree[j].emplace_back(i, relative);
+    }
+    std::vector<int> signs(n);
+    std::vector<std::vector<Edge>> groups(n);
+    for (const auto& edge : edges) groups[find(edge.i)].push_back(edge);
+    Doubles inv(n), v(n), work(n);
+    std::vector<int> alternative(n);
+    for (std::size_t root = 0; root < n; ++root) {
+        if (signs[root]) continue;
+        signs[root] = 1;
+        std::vector<std::size_t> nodes{root};
+        for (std::size_t k = 0; k < nodes.size(); ++k) {
+            const auto i = nodes[k];
+            for (const auto& [j, rel] : tree[i]) {
+                if (signs[j]) continue;
+                signs[j] = rel * signs[i];
+                nodes.push_back(j);
+            }
+        }
+        const auto& group = groups[find(root)];
+        bool consistent = true;
+        for (auto [i,j,w] : group) {
+            inv[i] += std::abs(w);
+            inv[j] += std::abs(w);
+            if (signs[i]*signs[j]*w < 0) consistent = false;
+        }
+        if (consistent) continue;
+        std::sort(nodes.begin(), nodes.end());
+        for (auto i : nodes) {
+            inv[i] = 1 / std::sqrt(std::max(inv[i], 1.e-12));
+            v[i] = signs[i] / std::sqrt(double(nodes.size()));
+        }
+        for (int iteration = 0; iteration < 64; ++iteration) {
+            for (auto i : nodes) work[i] = v[i];
+            for (auto [i,j,w] : group) {
+                const double a = w*inv[i]*inv[j];
+                work[i] += a * v[j];
+                work[j] += a * v[i];
+            }
+            double norm = 0;
+            for (auto i : nodes) norm += work[i]*work[i];
+            norm = std::sqrt(norm);
+            if (norm < 1.e-15) break;
+            for (auto i : nodes) v[i] = work[i] / norm;
+        }
+        for (auto i : nodes) alternative[i] = v[i] >= 0 ? 1 : -1;
+        double delta = 0;
+        for (auto [i,j,w] : group)
+            delta += w * (alternative[i]*alternative[j] - signs[i]*signs[j]);
+        if (delta > 0)
+            for (auto i : nodes) signs[i] = alternative[i];
+        while (true) {
+            for (auto i : nodes) work[i] = 0;
+            for (auto [i,j,w] : group) {
+                work[i] += w * signs[j];
+                work[j] += w * signs[i];
+            }
+            auto best = root;
+            for (auto i : nodes)
+                if (work[i]*signs[i] < work[best]*signs[best]) best = i;
+            if (-2 * signs[best]*work[best] <= 1.e-12) break;
+            signs[best] *= -1;
+        }
+        if (signs[root] < 0)
+            for (auto i : nodes) signs[i] *= -1;
+    }
+    return signs;
+}
+
+Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& signs,
+                      Shape shape, double step) {
+    const auto count = size(shape);
+    auto out = allocate(shape);
+    Doubles summed(count);
+    std::fill(out.weights.data.begin(), out.weights.data.end(), 0.);
+    for (std::size_t t = 0; t < tiles.size(); ++t) {
+        const auto& tile = tiles[t];
+        Shape end{};
+        for (int d = 0; d < 3; ++d) end[d] = tile.lo[d] + tile.shape[d];
+        visit(tile.lo, end, [&](Shape at) {
+            const auto i = tile.index(at), dst = offset(shape, at[0], at[1], at[2]);
+            const auto& g = tile.gradients[i];
+            const auto& n = tile.normals[i];
+            const double p = tile.probability[i], w = tile.feather(at);
+            const double projected = std::max(0., g[0]*n[0] + g[1]*n[1] + g[2]*n[2]);
+            for (int d = 0; d < 3; ++d)
+                out.target.data[3*dst+d] += signs[t]*w*((1-p)*g[d] + p*projected*n[d]);
+            out.weights.data[dst] += w*p;
+            summed[dst] += w;
+        });
+    }
+    bool any = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        require(summed[i] > 1.e-12, "winding tiles do not cover the requested lattice");
+        const float probability = as_float(out.weights.data[i] / summed[i]);
+        Vec g{};
+        for (int d = 0; d < 3; ++d) g[d] = as_float(out.target.data[3*i+d] / summed[i]);
+        const double mag = length(g);
+        const bool valid = probability >= 0.2f && mag > 1.e-7;
+        out.mask.data[i] = valid;
+        out.weights.data[i] = valid ? 1 : 1.e-3f;
+        for (int d = 0; d < 3; ++d) {
+            // The scientific CLI rounds normals and density separately before
+            // multiplying them in its tile-sync orientation path.
+            const float value = valid ? as_float(g[d] / mag) * as_float(mag) : 0;
+            out.target.data[3*i+d] = as_float(step * value);
+        }
+        any |= valid;
+    }
+    require(any, "no supported winding-surface observations");
+    return out;
+}
+
+} // namespace
+
+double classical_threshold(const Array& ct) {
+    return threshold_from_patches(ct, scalar_shape(ct));
+}
+
+Observations classical(const Array& ct, const Geometry& geo, double step, double threshold) {
+    validate(geo, step);
+    const auto shape = scalar_shape(ct);
+    require(std::isfinite(threshold), "finite CT threshold required");
+    const auto [min, max] = std::minmax_element(ct.data.begin(), ct.data.end());
+    require(*min <= threshold && *max > threshold, "no supported sheets in CT");
+    auto out = allocate(shape);
+    // Only intermediates are bounded here. The input and returned arrays are resident.
+    constexpr std::size_t edge = 64;
+    for (std::size_t z = 0; z < shape[0]; z += edge)
+        for (std::size_t y = 0; y < shape[1]; y += edge)
+            for (std::size_t x = 0; x < shape[2]; x += edge) {
+                const Shape extent{std::min(edge, shape[0]-z), std::min(edge, shape[1]-y),
+                                   std::min(edge, shape[2]-x)};
+                classical_tile(ct, shape, geo, threshold, {z,y,x}, extent, out);
+            }
+    orient_classical(out, shape, geo, step);
+    return out;
+}
+
+Observations classical(const Array& ct, const Geometry& geo, double step) {
+    return classical(ct, geo, step, classical_threshold(ct));
+}
+
+Observations winding(const Array& probability, const Array& normal, const Array& phase,
+                     const Geometry& geo, double step, int sign) {
+    validate(geo, step);
+    require(sign == 1 || sign == -1, "winding sign must be +1 or -1");
+    const auto shape = scalar_shape(phase);
+    std::vector<Tile> tiles;
+    tiles.push_back(align({probability, normal, phase, {}}, shape, geo));
+    return assemble(tiles, {sign}, shape, step);
+}
+
+Observations winding_tiles(std::span<const WindingTile> input, Shape shape, const Geometry& geo,
+                           double step, std::vector<int>* signs) {
+    validate(geo, step);
+    size(shape);
+    require(!input.empty(), "winding tiles required");
+    std::vector<Tile> tiles;
+    tiles.reserve(input.size());
+    for (const auto& tile : input) tiles.push_back(align(tile, shape, geo));
+    auto synced = synchronize(tiles);
+    auto out = assemble(tiles, synced, shape, step);
+    if (signs) *signs = std::move(synced);
+    return out;
+}
+
+} // namespace wf::flow

@@ -1,0 +1,197 @@
+#include "wf/arrays.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <zlib.h>
+
+namespace {
+using namespace wf::flow;
+using Dims = std::vector<std::size_t>;
+
+void check(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class Fn> void reject(Fn attempt, const char* message) {
+    try { attempt(); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error(message);
+}
+
+struct Directory {
+    Path root;
+    Directory() {
+        auto pattern = (std::filesystem::temp_directory_path() / "wf-arrays-XXXXXX").string();
+        check(::mkdtemp(pattern.data()) != nullptr, "mkdtemp");
+        root = pattern;
+    }
+    ~Directory() {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    }
+};
+
+void write_bytes(const Path& path, const std::string& bytes) {
+    std::ofstream stream(path, std::ios::binary);
+    stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    stream.close();
+    check(stream.good(), "fixture write failed");
+}
+
+std::string little(std::uint64_t value, std::size_t n) {
+    std::string bytes;
+    for (std::size_t i = 0; i < n; ++i) bytes += static_cast<char>(value >> (8 * i));
+    return bytes;
+}
+
+std::string header(std::string fields) {
+    fields.append(64 - (11 + fields.size()) % 64, ' ');
+    fields += '\n';
+    return "\x93NUMPY" + little(1, 2) + little(fields.size(), 2) + fields;
+}
+
+void test_npy(const Path& root) {
+    const Array a{{2,2,3}, {0,1,2,3,4,5,6,7,8,9,10,11}};
+    for (const auto& dtype : {"<f8", "<f4", "|i1", "|u1", "<i2", "<u2", "<i4", "<u4", "<i8", "<u8"}) {
+        auto path = root / (std::string(dtype) + ".npy");
+        save_array(path, a, dtype);
+        ArrayReader reader(path);
+        check(reader.shape() == a.shape && reader.chunks().empty(), "source shape");
+        check(reader.crop({1,0,0},{2,1,1}).data == std::vector<double>{6}, "reader NPY crop");
+        const auto b = load_array(path);
+        check(b.dtype == dtype && b.data == a.data && b.shape == a.shape, "numeric roundtrip");
+        const auto crop = load_crop(path, {0,1,1}, {2,2,3});
+        check(crop.data == std::vector<double>{4,5,10,11} && crop.shape == Dims{2,1,2}, "crop");
+        reject([&]{ save_array(path, Array{{1},{3}}); }, "replaced existing array");
+        reject([&]{ load_crop(path, {0,0,0}, {2,2,4}); }, "read beyond edge");
+    }
+    const auto temp = root / "temporary";
+    reject([&]{ save_array(temp, Array{{1}, {1.2}}, "|u1"); }, "rounded integral output");
+    reject([&]{ save_array(temp, Array{{1}, {-1}}, "<u4"); }, "negative unsigned output");
+    reject([&]{ save_array(temp, Array{{1}, {2}}, "|b1"); }, "invalid mask written");
+    reject([&]{ save_array(temp, Array{{2}, {1}}); }, "short output");
+    check(!std::filesystem::exists(temp), "partial output published");
+    save_array(temp, Array{{2}, {1,0}}, "|b1");
+    check(load_array(temp).data == std::vector<double>{1,0}, "mask");
+    save_array(root / "empty", Array{{0,3}, {}});
+    check(load_array(root / "empty").shape == Dims{0,3}, "empty matrix");
+    save_array(root / "scalar", Array{{}, {-0.0}});
+    check(std::signbit(load_array(root / "scalar").data.at(0)), "negative zero");
+
+    const auto f = root / "external";
+    const auto matrix = header("{'shape': (2,2), 'descr': '>u2', 'fortran_order': True}");
+    const auto body = little(256,2) + little(3*256,2) + little(2*256,2) + little(4*256,2);
+    write_bytes(f, matrix + body);
+    check(load_array(f).data == std::vector<double>{1,2,3,4}, "column-major big endian");
+    write_bytes(f, header("{'shape': (3,), 'descr': '<f2', 'fortran_order': False}")
+                 + little(0x3c00,2) + little(1,2) + little(0xfc00,2));
+    check(load_array(f).data == std::vector<double>{1,std::ldexp(1.,-24),-INFINITY}, "float16");
+    for (const auto& bad : {
+            matrix + body + "!", matrix + body.substr(1),
+            header("{'descr': '|O', 'shape': (), 'fortran_order': False}"),
+            header("{'descr': '<i8', 'shape': (), 'fortran_order': False}") + little((1ULL<<53)+1,8),
+            header("{'descr': '<f8', 'descr': '|i1', 'shape': (0,)}"),
+            header("{'descr': '<f8', 'shape': (9223372036854775808,4), 'fortran_order': False}")
+        }) {
+        write_bytes(f, bad);
+        reject([&]{ load_array(f); }, "malformed NPY accepted");
+    }
+}
+
+std::string compress(const std::string& bytes, int window) {
+    z_stream s{};
+    check(deflateInit2(&s, 1, Z_DEFLATED, window, 8, Z_DEFAULT_STRATEGY) == Z_OK, "deflate init");
+    std::string data(compressBound(bytes.size()) + 32, '\0');
+    s.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(bytes.data()));
+    s.avail_in = static_cast<uInt>(bytes.size());
+    s.next_out = reinterpret_cast<Bytef*>(data.data());
+    s.avail_out = static_cast<uInt>(data.size());
+    const auto rc = deflate(&s, Z_FINISH);
+    data.resize(s.total_out);
+    deflateEnd(&s);
+    check(rc == Z_STREAM_END, "deflate");
+    return data;
+}
+
+std::string archive(const std::string& bytes, bool compressed, const std::string& name) {
+    const auto payload = compressed ? compress(bytes, -MAX_WBITS) : bytes;
+    const auto crc = crc32(0, reinterpret_cast<const Bytef*>(bytes.data()), static_cast<uInt>(bytes.size()));
+    const auto base = little(20,2) + little(0,2) + little(compressed ? 8 : 0,2) + little(0,4)
+                    + little(crc,4);
+    const auto local = little(0x04034b50,4) + base + little(0xffffffff,4) + little(0xffffffff,4)
+                     + little(name.size(),2) + little(20,2) + name + little(1,2) + little(16,2)
+                     + little(bytes.size(),8) + little(payload.size(),8) + payload;
+    const auto central = little(0x02014b50,4) + little(20,2) + base + little(payload.size(),4)
+                       + little(bytes.size(),4) + little(name.size(),2) + std::string(16,0) + name;
+    return local + central + little(0x06054b50,4) + little(0,4) + little(1,2) + little(1,2)
+         + little(central.size(),4) + little(local.size(),4) + little(0,2);
+}
+
+void test_npz(const Path& root) {
+    const auto file = root / "stencils.npz";
+    const auto data = header("{'shape': (2,), 'descr': '<i8', 'fortran_order': False}")
+                    + little(17,8) + little(0xffffffffffffffffULL,8);
+    for (bool compressed : {true,false}) {
+        auto zip = archive(data, compressed, "nodes.npy");
+        write_bytes(file, zip);
+        check(npz_keys(file) == std::vector<std::string>{"nodes"}, "keys");
+        check(load_npz(file, "nodes").data == std::vector<double>{17,-1}, "NPZ values");
+        reject([&]{ load_npz(file, "other"); }, "unknown key");
+        zip[65] ^= 0x40;
+        write_bytes(file, zip);
+        reject([&]{ load_npz(file, "nodes"); }, "corrupt member");
+    }
+    write_bytes(file, archive(data, false, "../nodes.npy"));
+    reject([&]{ npz_keys(file); }, "nonflat path");
+    write_bytes(file, archive(data, true, "nodes.npy") + "trailing");
+    reject([&]{ npz_keys(file); }, "trailing bytes");
+}
+
+void test_zarr(const Path& root) {
+    auto folder = root / "test.zarr";
+    std::filesystem::create_directory(folder);
+    for (auto window : {MAX_WBITS, MAX_WBITS + 16, 0}) {
+        const std::string codec = !window ? "null" : window == MAX_WBITS ?
+            R"({"id":"zlib"})" : R"({"id":"gzip"})";
+        const std::string meta = R"({"zarr_format":2,"shape":[2,2,3],"chunks":[2,2,2],)"
+            R"("dtype":"|u1","order":"C","filters":null,"fill_value":0,"compressor":)" + codec + "}";
+        write_bytes(folder / ".zarray", meta);
+        const auto first = folder / "0.0.0", last = folder / "0.0.1";
+        const auto encode = [&](const std::string& s){ return window ? compress(s, window) : s; };
+        write_bytes(first, encode(std::string{"\0\1\3\4\6\7\11\12",8}));
+        const auto tail = encode(std::string{"\2\0\5\0\10\0\13\0",8});
+        write_bytes(last, tail);
+        {
+            ArrayReader reader(folder);
+            check(reader.shape() == Dims{2,2,3} && reader.chunks() == Dims{2,2,2}, "Zarr layout");
+            for (int i = 0; i < 2; ++i)
+                check(reader.crop({0,0,2},{1,1,3}).data == std::vector<double>{2}, "cached Zarr crop");
+        }
+        check(array_shape(folder) == Dims{2,2,3}, "Zarr shape");
+        check(load_array(folder).data == std::vector<double>{0,1,2,3,4,5,6,7,8,9,10,11}, "Zarr");
+        check(load_crop(folder,{1,0,1},{2,2,3}).data == std::vector<double>{7,8,10,11}, "Zarr crop");
+        write_bytes(last, tail + "!");
+        reject([&]{ load_array(folder); }, "excess chunk data");
+        std::filesystem::remove(last);
+        reject([&]{ load_array(folder); }, "missing chunk");
+        check(load_crop(folder,{0,0,0},{1,1,1}).data == std::vector<double>{0}, "partial volume");
+    }
+}
+} // namespace
+
+int main() {
+    try {
+        Directory test;
+        test_npy(test.root);
+        test_npz(test.root);
+        test_zarr(test.root);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

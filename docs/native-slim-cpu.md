@@ -1,0 +1,68 @@
+# Native SLIM refinement
+
+The [C++20 entry points](../engine/include/wf/slim_cpu.hpp) refine UVs on
+an oriented triangle mesh. Supply one UV per vertex, or run `seed_lscm`
+from the [native mesh API](native-mesh.md) first. Seed and result must pass
+the topology, orientation and overlap checks. An exception leaves the input
+unchanged. Successful refinement translates each UV axis to start at zero.
+
+## CPU solver
+
+`refine_slim(mesh, iterations, rtol)` uses the symmetric Dirichlet energy.
+For each triangle, multiply the sum of the squared singular values and their
+squared reciprocals by twice its XYZ area. Divide the sum by total XYZ area.
+The minimum for an isometry is 8, matching the resident solver's convention.
+
+The local step computes rotations and squared weights from the two singular
+values and left singular vectors. The global step solves for the vertex
+displacements with a proximal term of 1e-4. A matrix-free conjugate gradient
+iteration uses one 2 by 2 Jacobi block per vertex. It checks a recomputed
+relative residual of 1e-11 within four iterations per vertex plus 32,
+capped at 8192. A singular block, a nonpositive search curvature or an
+exhausted solve raises an error. The iterative solve and floating-point
+order can give different last digits from a sparse direct factorization.
+
+The initial trial step is at most one and at most 80 percent of the first
+positive area collapse time across all triangles. Up to 12 trials halve the
+step after each rejection. The last accepted chart is retained if all fail.
+Every accepted trial strictly decreases energy. The iteration budget is
+1 to 10,000. Starting at iteration two, relative improvement below `rtol`
+stops the loop. `rtol` must be finite in [0, 1). Zero requests a fixed
+iteration count. The shared driver checks a one-hour limit between iterations
+and trials. It cannot interrupt an individual solve.
+
+`SlimReport` includes the initial energy, every subsequent energy, convergence,
+accepted steps, flip bounds and backtracks. A stationary chart or an exhausted
+line search can trigger the relative stopping rule. Check `metric_pass`
+separately. It signals the 95th percentile distortion gate. A failed metric
+check still allows further refinement and diagnostic OBJ export. The raster
+API refuses those charts. Intrinsic curvature can prevent a chart from ever
+meeting the gate.
+
+## Optional direct CUDA solver
+
+`refine_cudss` requires the absolute path to a trusted `libwf_cudss.so` built
+from this tree. Configure CMake with `-DWF_CUDSS=ON`, a full CUDA 12.8 or 12.9
+Toolkit, and `-DWF_CUDSS_ROOT=/path/to/cudss` pointing to a cuDSS 1.0.0.35
+CUDA 12 prefix with headers and libraries. Build target `wf_cudss`. The
+[build fragment](../engine/backends/cuda/slim/standalone.cmake) verifies and
+embeds the pinned CUDA sources. NVRTC compiles them on the selected device.
+Ensure the dynamic loader can resolve cuDSS and CUDA runtime libraries.
+
+The host opens the library locally, calls `wf_slim_solve_v1`, checks sparse
+solve counts and transfers, validates stopping history and recomputes both
+endpoint energies. Missing libraries, device errors and inconsistent reports
+are fatal. This route never switches to CPU. Building the CPU path requires
+neither CUDA nor Python. The host links the platform dynamic loader.
+
+## Verification
+
+The [C++ tests](../tests/native/slim_cpu.cpp) compare nine iterations and
+sample UVs to a separate dense SVD calculation. They also exercise the flip
+bound, backtracking, a stationary chart, a cylinder, a perforated curved
+sheet, gate failures and invalid arguments. Invoke the test executable with
+`--rolled` for a 9,409-vertex sheet. Twelve CPU iterations give energy
+8.000512779846906 against the historical value 8.00051277984696. Invoke it
+with `--cudss /absolute/path/to/libwf_cudss.so` to require the real device
+on the small and rolled fixtures. Device correctness and performance still
+require a compatible GPU run.

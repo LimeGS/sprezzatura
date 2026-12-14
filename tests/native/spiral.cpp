@@ -1,0 +1,137 @@
+#include "wf/spiral.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+
+using namespace wf::flow;
+
+namespace {
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+template<class F>
+void reject(F call) {
+    try { call(); }
+    catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("accepted invalid projection");
+}
+
+SpiralOptions options() {
+    SpiralOptions o;
+    o.umbilicus = {{0,0,0},{0.5,0,2}};
+    o.columns = 12;
+    o.rows = 3;
+    o.smoothing_um = 80;
+    return o;
+}
+
+Vec point(const SpiralOptions& o, std::size_t c, double radius, double z) {
+    const auto angle = 2 * std::numbers::pi * (c + 0.5) / o.columns + o.seam_radians;
+    return {0.25*z + radius*std::cos(angle), radius*std::sin(angle), z};
+}
+
+void strip(Mesh& mesh, const SpiralOptions& o, double radius, std::size_t first, std::size_t last) {
+    for (auto c = first; c <= last; ++c) {
+        const auto i = mesh.vertices.size();
+        mesh.vertices.push_back(point(o, c, radius, 0));
+        mesh.vertices.push_back(point(o, c, radius, 2));
+        if (c == first) continue;
+        mesh.faces.push_back({i-2,i,i+1});
+        mesh.faces.push_back({i-2,i+1,i-1});
+    }
+}
+
+void verify(const SpiralOptions& o, const Grid& g, double radius, std::size_t hole=999) {
+    check(g.xyz.shape == decltype(g.xyz.shape){o.rows,o.columns,3}, "XYZ grid shape");
+    check(g.normals.shape == g.xyz.shape &&
+          g.mask.shape == decltype(g.mask.shape){o.rows,o.columns}, "normal or mask shape");
+    for (std::size_t row = 0; row < o.rows; ++row) {
+        for (std::size_t col = 0; col < o.columns; ++col) {
+            auto i = row*o.columns + col;
+            const auto p = point(o, col, radius, o.z_start + row * o.z_step);
+            if (col == hole) {
+                check(!g.mask.data[i] && std::isnan(g.xyz.data[i*3])
+                    && std::isnan(g.normals.data[i*3]), "filled unsupported column");
+                continue;
+            }
+            check(g.mask.data[i] == 1, "missing surface");
+            const auto n = g.normals.data.data() + 3*i;
+            for (int j=0; j<3; ++j)
+                check(std::abs(g.xyz.data[3*i+j]-p[j]) < 1e-9, "incorrect position");
+            check(std::abs(std::hypot(n[0],n[1],n[2])-1) < 1e-12, "nonunit normal");
+            check(n[0]*(p[0]-0.25*p[2])+n[1]*p[1] > 0, "inward normal");
+        }
+    }
+}
+
+void run() {
+    auto o = options();
+    Mesh mesh;
+    strip(mesh, o, 200, 0, 11);
+    verify(o, spiral_grid(mesh, o), 200);
+    for (auto& f : mesh.faces) std::swap(f[1], f[2]);
+    verify(o, spiral_grid(mesh, o), 200);
+    strip(mesh, o, 100, 3, 6);
+    verify(o, spiral_grid(mesh, o), 200);
+    o.smoothing_um = 0;
+    verify(o, spiral_grid(mesh, o), 200);
+    o.min_radius = 150;
+    verify(o, spiral_grid(mesh, o), 200);
+    o.min_radius = 0;
+    o.min_area_mm2 = 0.001;
+    verify(o, spiral_grid(mesh, o), 200);
+    o.max_radius = 150;
+    reject([&] { spiral_grid(mesh, o); });
+
+    o = options();
+    o.seam_radians = 0.23;
+    o.rows = 2;
+    o.z_start = 0.5;
+    Mesh split;
+    strip(split, o, 100, 0, 4);
+    strip(split, o, 100, 6, 11);
+    // This bridge crosses the open cut. It may never fill the central gap.
+    split.faces.push_back({0,1,21});
+    split.faces.push_back({0,21,20});
+    verify(o, spiral_grid(split, o), 100, 5);
+
+    // Resume the native hit cursor across the 65,536-record boundary.
+    auto large = options();
+    large.columns = 258;
+    large.rows = 258;
+    large.z_step = 2.0 / (large.rows-1);
+    large.smoothing_um = 0;
+    Mesh cylinder;
+    strip(cylinder, large, 200, 0, large.columns-1);
+    verify(large, spiral_grid(cylinder, large), 200);
+
+    reject([&] { spiral_grid({},o); });
+    o.max_radius = 90;
+    reject([&] { spiral_grid(split,o); });
+    o.min_radius = 95;
+    reject([&] { validate_spiral(o); });
+    o = options();
+    o.umbilicus[1][2] = 0;
+    reject([&] { validate_spiral(o); });
+    o.umbilicus[1][2] = 1;
+    reject([&] { validate_spiral(o); });
+    o = options();
+    o.columns = 65537;
+    reject([&] { validate_spiral(o); });
+    o = options();
+    mesh.faces[0][0] = mesh.vertices.size();
+    reject([&] { spiral_grid(mesh,o); });
+    mesh.vertices[0] = {0,0,0};
+    reject([&] { spiral_grid(mesh,o); });
+}
+} // namespace
+
+int main() {
+    try { run(); }
+    catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
+    return 0;
+}

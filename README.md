@@ -1,5 +1,28 @@
 # Sprezzatura
 
+## Standalone scientific workflow in C++20
+
+Build and test the [native CLI and SDK](docs/native-workflow.md) from this
+checkout or the [standalone source package](docs/native-package.md). Both
+run without a Python interpreter. The workflow accepts local CT volumes,
+observations, frozen predictions, AFV, fields, meshes and TIFXYZ. It can
+[render several isovalues](docs/native-sheets.md) from one field and serve
+[local MCP tools](docs/native-mcp.md) over standard input and output.
+
+```sh
+cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
+cmake --build build/cpp --parallel 2
+ctest --test-dir build/cpp --output-on-failure --no-tests=error
+build/cpp/sprezzatura demo --output scan
+build/cpp/sprezzatura verify --output scan/run
+```
+
+The native route is a development candidate with explicit size and
+algorithm limits. The integrated applications, Python references, model
+runners and qualification harness are still present in the full repository.
+
+## Integration checkpoint
+
 Private migration checkpoint. **Do not deploy.** The executable and SDK implement
 prepared FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz. Studio requires a candidate contract
 generated from the integrated CLI image. The current distribution is a local

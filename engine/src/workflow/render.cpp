@@ -1,0 +1,572 @@
+#include "wf/render.hpp"
+
+#include "wf/arrays.hpp"
+#include "wf/ct.h"
+#include "wf/json.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <iomanip>
+#include <locale>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string_view>
+#include <type_traits>
+
+#include <openssl/evp.h>
+#include <unistd.h>
+#include <zlib.h>
+
+namespace wf::flow {
+namespace {
+namespace fs = std::filesystem;
+using Bytes = std::vector<unsigned char>;
+struct Closer { void operator()(FILE* f) const { std::fclose(f); } };
+using File = std::unique_ptr<FILE, Closer>;
+using Index = std::size_t;
+constexpr Index side = 256, tile_pixels = side * side;
+constexpr Index max_pixels = 16'777'216, max_samples = 64'000'000;
+constexpr auto hole = std::numeric_limits<double>::quiet_NaN();
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(std::string("TIFXYZ: ") + message);
+}
+
+struct Size {
+    Index h, w;
+    Size(Index height, Index width) : h(height), w(width) {
+        require(h >= 2 && h <= 65536 && w >= 2 && w <= 65536 && w <= max_pixels / h,
+                "shape exceeds the native raster budget");
+    }
+    Index pixels() const { return h * w; }
+    Index cols() const { return (w + side - 1) / side; }
+    Index tiles() const { return cols() * ((h + side - 1) / side); }
+    Index index(Index tile, Index slot) const {
+        auto y = (tile / cols()) * side + slot / side;
+        auto x = (tile % cols()) * side + slot % side;
+        return y < h && x < w ? y * w + x : pixels();
+    }
+};
+
+File open_file(const Path& path, bool create) {
+    if (!create) {
+        require(fs::is_regular_file(fs::symlink_status(path)) && fs::hard_link_count(path) == 1,
+                "missing or linked product file");
+    }
+    File f(std::fopen(path.c_str(), create ? "wbx" : "rb"));
+    if (!f) throw std::runtime_error("TIFXYZ: cannot open " + path.string());
+    return f;
+}
+
+void write(File& f, const void* p, Index n) {
+    require(std::fwrite(p, 1, n, f.get()) == n, "short file write");
+}
+
+void finish(File& f) {
+    require(std::fflush(f.get()) == 0 && ::fsync(::fileno(f.get())) == 0, "sync failed");
+    require(std::fclose(f.release()) == 0, "close failed");
+}
+
+void write_text(const Path& path, const std::string& data) {
+    auto f = open_file(path, true);
+    write(f, data.data(), data.size());
+    finish(f);
+}
+
+std::string checksum(const Path& path) {
+    auto f = open_file(path, false);
+    require(fs::file_size(path) <= (1ULL << 30), "oversized product");
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> md(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    require(md && EVP_DigestInit_ex(md.get(), EVP_sha256(), nullptr) == 1, "digest initialization");
+    unsigned char buffer[16384];
+    while (auto n = std::fread(buffer, 1, sizeof buffer, f.get()))
+        require(EVP_DigestUpdate(md.get(), buffer, n) == 1, "digest update");
+    require(!std::ferror(f.get()) && std::feof(f.get()), "digest read failed");
+    unsigned char bytes[32];
+    unsigned len = 0;
+    require(EVP_DigestFinal_ex(md.get(), bytes, &len) == 1 && len == 32, "digest failure");
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    for (auto b : bytes) {
+        result += digits[b >> 4];
+        result += digits[b & 15];
+    }
+    return result;
+}
+
+// Emit the same numeric plane layout as the tiled field writer. Restrict
+// decoding to this single little-endian, single-channel TIFF profile.
+void put(Bytes& b, std::uint32_t value, int count = 4) {
+    for (int i = 0; i < count; ++i) b.push_back(static_cast<unsigned char>(value >> (8 * i)));
+}
+
+std::uint32_t get(const unsigned char* data) {
+    return std::uint32_t(data[0]) | (std::uint32_t(data[1]) << 8)
+        | (std::uint32_t(data[2]) << 16) | (std::uint32_t(data[3]) << 24);
+}
+
+constexpr Index table = 8 + 2 + 11 * 12 + 4 + 2; // header, IFD, no next page, alignment
+Index header_size(Size s) { return table + (s.tiles() == 1 ? 0 : 8 * s.tiles()); }
+
+Bytes header(Size s, bool mask, const std::vector<std::uint32_t>& lengths) {
+    const auto count = s.tiles();
+    Index pos = header_size(s);
+    Bytes b{'I', 'I', 42, 0, 8, 0, 0, 0, 11, 0};
+    auto tag = [&](int id, int type, Index val, Index n = 1) {
+        put(b, id, 2);
+        put(b, type, 2);
+        put(b, n);
+        put(b, val);
+    };
+    tag(256, 4, s.w);
+    tag(257, 4, s.h);
+    tag(258, 3, mask ? 8 : 32);
+    tag(259, 3, 8);
+    tag(262, 3, 1);
+    tag(277, 3, 1);
+    tag(322, 4, side);
+    tag(323, 4, side);
+    tag(324, 4, table, count);
+    tag(325, 4, count == 1 ? lengths.front() : table + 4 * count, count);
+    tag(339, 3, mask ? 1 : 3);
+    put(b, 0);
+    put(b, 0, 2);
+    if (count > 1) {
+        for (auto length : lengths) {
+            put(b, pos);
+            pos += length;
+        }
+        for (auto length : lengths) put(b, length);
+    }
+    return b;
+}
+
+template <typename T, class Visit>
+void decode(const Path& path, Size s, T padding, Visit visit) {
+    static_assert(std::is_same_v<T, float> || std::is_same_v<T, std::uint8_t>);
+    auto f = open_file(path, false);
+    auto read = [&](Bytes& bytes) {
+        require(std::fread(bytes.data(), 1, bytes.size(), f.get()) == bytes.size(), "truncated TIFF");
+    };
+    Bytes h(header_size(s));
+    read(h);
+    std::vector<std::uint32_t> lengths(s.tiles());
+    Index total = h.size();
+    for (Index i = 0; i < lengths.size(); ++i) {
+        auto offset = s.tiles() == 1 ? 10 + 9 * 12 + 8 : table + 4 * (s.tiles() + i);
+        lengths[i] = get(&h[offset]);
+        require(lengths[i] && lengths[i] <= compressBound(tile_pixels * sizeof(T)),
+                "invalid compressed tile size");
+        total += lengths[i];
+    }
+    require(total == fs::file_size(path) && h == header(s, sizeof(T) == 1, lengths),
+            "TIFF dimensions, offsets, tags or length mismatch");
+    Bytes raw(tile_pixels * sizeof(T));
+    for (Index i = 0; i < lengths.size(); ++i) {
+        Bytes encoded(lengths[i]);
+        read(encoded);
+        uLong encoded_len = encoded.size(), n = raw.size();
+        require(uncompress2(raw.data(), &n, encoded.data(), &encoded_len) == Z_OK
+                && encoded_len == encoded.size() && n == raw.size(), "bad deflate stream");
+        for (Index j = 0; j < tile_pixels; ++j) {
+            T value;
+            if constexpr (sizeof(T) == 1) value = raw[j];
+            else value = std::bit_cast<float>(get(&raw[4*j]));
+            const auto p = s.index(i, j);
+            if (p < s.pixels()) visit(p, value);
+            else require(value == padding, "invalid edge padding");
+        }
+    }
+}
+
+template <typename T, class Sample>
+void plane(const Path& path, Size s, T padding, Sample sample) {
+    auto f = open_file(path, true);
+    std::vector<std::uint32_t> lengths;
+    Bytes raw;
+    raw.reserve(tile_pixels * sizeof(T));
+    Bytes encoded(compressBound(tile_pixels * sizeof(T)));
+    require(std::fseek(f.get(), static_cast<long>(header_size(s)), SEEK_SET) == 0, "TIFF seek failed");
+    for (Index i = 0; i < s.tiles(); ++i) {
+        raw.clear();
+        for (Index j = 0; j < tile_pixels; ++j) {
+            const auto p = s.index(i, j);
+            T value = p == s.pixels() ? padding : sample(p);
+            if constexpr (sizeof(T) == 1) raw.push_back(value);
+            else put(raw, std::bit_cast<std::uint32_t>(value));
+        }
+        uLong length = encoded.size();
+        require(compress2(encoded.data(), &length, raw.data(), raw.size(), 6) == Z_OK,
+                "deflate failed");
+        lengths.push_back(static_cast<std::uint32_t>(length));
+        write(f, encoded.data(), length);
+    }
+    const auto h = header(s, sizeof(T) == 1, lengths);
+    require(std::fseek(f.get(), 0, SEEK_SET) == 0, "TIFF rewind failed");
+    write(f, h.data(), h.size());
+    finish(f);
+    decode(path, s, padding, [&](Index i, T value) {
+        const T expected = sample(i);
+        require(std::memcmp(&value, &expected, sizeof(T)) == 0, "TIFF readback differs");
+    });
+}
+
+using Files = std::map<std::string, std::string>;
+constexpr const char* axes[] = {"x.tif", "y.tif", "z.tif"};
+
+void validate_ct(const Geometry& ct, const std::vector<Index>& dims) {
+    require(dims.size() == 3, "expected a ZYX CT volume");
+    for (Index i = 0; i < 3; ++i) {
+        require(std::isfinite(ct.origin[i]) && std::isfinite(ct.spacing[i]) && ct.spacing[i] > 0,
+                "invalid CT origin or spacing");
+        require(dims[i] >= 2 && dims[i] <= (1ULL << 52), "invalid CT dimension");
+    }
+}
+
+void validate_offsets(Size s, const std::vector<double>& offsets) {
+    require(!offsets.empty() && offsets.size() <= 1024 && offsets.size() <= max_samples / s.pixels(),
+            "empty or oversized depth stack");
+    for (double d : offsets) require(std::isfinite(d), "invalid depth offset");
+}
+
+double unit(const Geometry& ct) {
+    return *std::min_element(ct.spacing.begin(), ct.spacing.end());
+}
+
+double norm(const double* v) { return std::hypot(v[0], v[1], v[2]); }
+
+Vec validate_grid(Size s, const Grid& grid, const Geometry& ct) {
+    const std::vector<Index> shape{s.h, s.w, 3};
+    require(grid.xyz.shape == shape && grid.normals.shape == shape
+            && grid.xyz.data.size() == 3 * s.pixels() && grid.normals.data.size() == 3 * s.pixels()
+            && grid.mask.data.size() == s.pixels(), "invalid XYZ, normals or mask shape");
+    auto origin = ct.origin;
+    bool any = false;
+    for (Index i = 0; i < s.pixels(); ++i) {
+        if (grid.mask.data[i] == 0) continue;
+        require(grid.mask.data[i] == 1, "mask must contain only 0 or 1");
+        any = true;
+        require(std::abs(norm(&grid.normals.data[3*i]) - 1) <= 1e-7, "invalid unit normal");
+        for (Index k = 0; k < 3; ++k) {
+            const double v = grid.xyz.data[3*i+k];
+            require(std::isfinite(v), "nonfinite covered point");
+            origin[k] = std::min(origin[k], v);
+        }
+    }
+    require(any, "empty geometry");
+    return origin;
+}
+
+float as_float(double value) {
+    require(std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max(),
+            "coordinate is not representable");
+    return static_cast<float>(value);
+}
+
+std::string layer(Index i, bool mask) {
+    return "layers/" + std::to_string(10000 + i).substr(1) + (mask ? "-mask.tif" : ".tif");
+}
+
+std::set<std::string> inventory(Index layers) {
+    std::set<std::string> names{"mask.tif", "meta.json"};
+    for (const auto* axis : axes) {
+        names.insert(axis);
+        names.insert(std::string("normal-") + axis);
+    }
+    for (Index i = 0; i < layers; ++i) {
+        names.insert(layer(i, true));
+        names.insert(layer(i, false));
+    }
+    return names;
+}
+
+template<class V>
+std::string list(const V& values) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(17) << '[';
+    for (Index i = 0; i < values.size(); ++i) out << (i ? "," : "") << values[i];
+    return out.str() + ']';
+}
+
+std::string receipt(const Path& dir, Index layers) {
+    Json::Object files;
+    for (const auto& name : inventory(layers)) files.emplace(name, Json(checksum(dir / name)));
+    return "{\"schema\":\"sprezzatura-tifxyz-receipt-v1\","
+           "\"status\":\"TIFXYZ_READBACK_VERIFIED\",\"physical_acceptance\":false,\"files\":"
+         + Json(std::move(files)).dump() + "}\n";
+}
+
+std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origin,
+                     const Geometry& ct, const std::vector<Index>& dims,
+                     const std::vector<double>& offsets, const std::vector<Index>& kept) {
+    // XYZ is already rounded to the delivered float32 voxel coordinates here.
+    Vec hi{}, lo{};
+    lo.fill(std::numeric_limits<double>::infinity());
+    Index count = 0;
+    std::array<Index, 2> edges{};
+    std::array<double, 2> distance{};
+    for (Index i = 0; i < s.pixels(); ++i) {
+        if (!grid.mask.data[i]) continue;
+        ++count;
+        const auto* p = &grid.xyz.data[3*i];
+        for (Index k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], p[k]);
+            hi[k] = std::max(hi[k], p[k]);
+        }
+        for (Index axis = 0; axis < 2; ++axis) {
+            if (axis == 0 ? i % s.w == 0 : i < s.w) continue;
+            auto j = i - (axis == 0 ? 1 : s.w);
+            if (!grid.mask.data[j]) continue;
+            const auto* q = &grid.xyz.data[3*j];
+            const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+            require(d > 0, "float32 output collapses neighbouring nodes");
+            distance[axis] += d;
+            ++edges[axis];
+        }
+    }
+    require(edges[0] && edges[1], "need covered neighbours in both raster directions");
+    const std::array<double, 2> scale{edges[0] / distance[0], edges[1] / distance[1]};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(17)
+        << "{\"format\":\"tifxyz\",\"type\":\"seg\",\"schema\":\"sprezzatura-tifxyz-v1\""
+        << ",\"dtype\":\"float32\",\"axis_order\":\"XYZ\",\"invalid_xyz_sentinel\":-1"
+        << ",\"coordinate_units\":\"output voxels of " << unit(ct) << " um\""
+        << ",\"voxel_um\":" << unit(ct) << ",\"output_origin_xyz_um\":" << list(origin)
+        << ",\"ct_origin_xyz_um\":" << list(ct.origin) << ",\"ct_spacing_xyz_um\":" << list(ct.spacing)
+        << ",\"ct_shape_zyx\":" << list(dims) << ",\"shape_yx\":[" << s.h << ',' << s.w << ']'
+        << ",\"scale\":" << list(scale)
+        << ",\"scale_convention\":\"column,row cells per voxel from mean adjacent distances\""
+        << ",\"bbox\":[" << list(lo) << ',' << list(hi) << "],\"geometry_pixels\":" << count
+        << ",\"depth_offsets_um\":" << list(offsets) << ",\"ct_pixels\":" << list(kept)
+        << ",\"physical_acceptance\":false";
+    std::string binding = out.str();
+    for (const auto* axis : axes) binding += checksum(dir / axis);
+    binding += checksum(dir / "mask.tif");
+    unsigned char digest[32];
+    require(EVP_Digest(binding.data(), binding.size(), digest, nullptr, EVP_sha256(), nullptr) == 1,
+            "cannot derive segment identifier");
+    out << ",\"uuid\":\"" << std::hex << std::setfill('0');
+    for (auto byte : digest) out << std::setw(2) << unsigned(byte);
+    out << "\"}\n";
+    return out.str();
+}
+
+Grid decode_grid(const Path& dir, Size s) {
+    Grid grid;
+    grid.mask.shape = {s.h, s.w};
+    grid.mask.dtype = "|b1";
+    grid.mask.data.resize(s.pixels());
+    decode(dir / "mask.tif", s, std::uint8_t{0}, [&](Index p, std::uint8_t b) {
+        require(b == 0 || b == 255, "nonbinary mask");
+        grid.mask.data[p] = b != 0;
+    });
+    grid.xyz.shape = grid.normals.shape = {s.h, s.w, 3};
+    grid.xyz.data.resize(3 * s.pixels(), hole);
+    grid.normals.data.resize(3 * s.pixels(), hole);
+    for (Index k = 0; k < 3; ++k) {
+        decode(dir / axes[k], s, -1.f, [&](Index p, float value) {
+            if (grid.mask.data[p]) {
+                require(std::isfinite(value) && value >= 0, "invalid XYZ");
+                grid.xyz.data[3*p+k] = value;
+            } else require(value == -1, "XYZ hole mismatch");
+        });
+        decode(dir / (std::string("normal-") + axes[k]), s, 0.f, [&](Index p, float value) {
+            if (grid.mask.data[p]) grid.normals.data[3*p+k] = value;
+            else require(value == 0, "normal hole mismatch");
+        });
+    }
+    return grid;
+}
+
+void to_physical(Grid& grid, const Vec& origin, double voxel_um) {
+    for (Index p = 0; p < grid.mask.data.size(); ++p) {
+        if (!grid.mask.data[p]) continue;
+        const double n = norm(&grid.normals.data[3*p]);
+        require(std::abs(n - 1) <= 2e-7, "invalid encoded normal");
+        for (Index k = 0; k < 3; ++k) {
+            auto i = 3*p+k;
+            grid.normals.data[i] /= n;
+            grid.xyz.data[i] = grid.xyz.data[i] * voxel_um + origin[k];
+            require(std::isfinite(grid.xyz.data[i]), "nonfinite decoded XYZ");
+        }
+    }
+}
+
+Vec vector3(const Json& values) {
+    const auto& a = values.array();
+    require(a.size() == 3, "expected XYZ triple");
+    return {a[0].number(), a[1].number(), a[2].number()};
+}
+
+void check_files(const Path& dir, Index layers) {
+    auto expected = inventory(layers);
+    expected.insert("VERIFIED.json");
+    expected.insert("layers");
+    for (const auto& file : fs::recursive_directory_iterator(dir)) {
+        const auto local = file.path().lexically_relative(dir).generic_string();
+        require(expected.erase(local) == 1 && (local == "layers"
+                ? fs::is_directory(file.symlink_status())
+                : fs::is_regular_file(file.symlink_status()) && file.hard_link_count() == 1),
+                "unexpected file or link in product");
+    }
+    require(expected.empty(), "incomplete file inventory");
+}
+struct CropSource {
+    const ArrayReader& reader;
+    std::exception_ptr error{};
+
+    static int read(void* context, const Index* lo, const Index* hi, double* buffer) noexcept {
+        auto& source = *static_cast<CropSource*>(context);
+        try {
+            const auto crop = source.reader.crop({lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]});
+            require(crop.data.size() == (hi[0]-lo[0]) * (hi[1]-lo[1]) * (hi[2]-lo[2]),
+                    "CT crop dimensions changed");
+            std::copy(crop.data.begin(), crop.data.end(), buffer);
+            return 0;
+        } catch (...) {
+            source.error = std::current_exception();
+            return 1;
+        }
+    }
+};
+
+template <class Sample>
+void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
+            const std::vector<Index>& dims, const std::vector<double>& offsets, Sample sample) {
+    require(grid.mask.shape.size() == 2, "expected H x W mask");
+    const Size s(grid.mask.shape[0], grid.mask.shape[1]);
+    validate_offsets(s, offsets);
+    const auto origin = validate_grid(s, grid, ct_geometry);
+    const auto step = unit(ct_geometry);
+    fs::create_directories(directory);
+    require(fs::is_directory(fs::symlink_status(directory)) && fs::is_empty(directory)
+            && fs::create_directory(directory / "layers"), "output must be a fresh directory");
+    plane(directory / "mask.tif", s, std::uint8_t{0}, [&](Index i) {
+        return grid.mask.data[i] ? 255 : 0;
+    });
+    for (Index k = 0; k < 3; ++k) {
+        plane(directory / axes[k], s, -1.f, [&](Index i) {
+            return grid.mask.data[i] ? as_float((grid.xyz.data[3*i+k] - origin[k]) / step) : -1.f;
+        });
+        plane(directory / (std::string("normal-") + axes[k]), s, 0.f, [&](Index i) {
+            return grid.mask.data[i] ? as_float(grid.normals.data[3*i+k]) : 0.f;
+        });
+    }
+
+    // Sample only after reloading the published grid precision. Reusing this
+    // grid cannot silently choose different subvoxel points at layer edges.
+    auto decoded = decode_grid(directory, s);
+    std::vector<Index> kept(offsets.size());
+    to_physical(decoded, origin, step);
+    std::vector<float> values(s.pixels());
+    std::vector<std::uint8_t> valid(s.pixels());
+    for (Index k = 0; k < offsets.size(); ++k) {
+        sample(decoded, offsets[k], values.data(), valid.data());
+        kept[k] = std::count(valid.begin(), valid.end(), 1);
+        plane(directory / layer(k, false), s, 0.f, [&](Index i) { return values[i]; });
+        plane(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i) {
+            return valid[i] ? 255 : 0;
+        });
+    }
+    require(std::any_of(kept.begin(), kept.end(), [](Index n) { return n > 0; }),
+            "no CT samples on the requested layers");
+    decoded = Grid{};
+    const auto encoded = decode_grid(directory, s);
+    const auto meta = metadata(directory, encoded, s, origin, ct_geometry, dims, offsets, kept);
+    write_text(directory / "meta.json", meta);
+    write_text(directory / "VERIFIED.json", receipt(directory, offsets.size()));
+}
+}  // namespace
+
+void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
+                   const Array& ct, const std::vector<double>& offsets) {
+    validate_ct(ct_geometry, ct.shape);
+    Index elements = 1;
+    for (auto n : ct.shape) {
+        require(n <= ct.data.size() / elements, "truncated CT volume");
+        elements *= n;
+    }
+    require(elements == ct.data.size(), "invalid CT storage size");
+    render(directory, grid, ct_geometry, ct.shape, offsets,
+           [&](const Grid& g, double offset, float* values, std::uint8_t* valid) {
+        require(wf_ct_stack_v1(ct.data.data(), WF_F64, ct.shape.data(), nullptr,
+                               ct_geometry.origin.data(), ct_geometry.spacing.data(),
+                               g.xyz.data.data(), g.normals.data.data(), g.mask.data.size(),
+                               &offset, 1, values, valid) == 0, "CT sample failed");
+    });
+}
+
+void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
+                   const Path& ct_path, const std::vector<double>& offsets) {
+    const ArrayReader reader(ct_path);
+    const auto& dims = reader.shape();
+    validate_ct(ct_geometry, dims);
+    const auto& chunks = reader.chunks().empty() ? dims : reader.chunks();
+    require(chunks.size() == 3, "invalid CT chunk dimensions");
+    CropSource source{reader};
+    render(directory, grid, ct_geometry, dims, offsets,
+           [&](const Grid& g, double offset, float* values, std::uint8_t* valid) {
+        auto error = wf_ct_crop_stack_v1(CropSource::read, &source, dims.data(), chunks.data(),
+                                         ct_geometry.origin.data(), ct_geometry.spacing.data(),
+                                         g.xyz.data.data(), g.normals.data.data(), g.mask.data.size(),
+                                         &offset, 1, values, valid);
+        if (source.error) std::rethrow_exception(source.error);
+        require(error == 0, "CT crop sampling failed");
+    });
+}
+
+Grid read_tifxyz(const Path& directory) {
+    require(fs::is_directory(fs::symlink_status(directory))
+            && fs::is_regular_file(fs::symlink_status(directory / "meta.json")),
+            "missing product or invalid path");
+    const auto meta = read_json(directory / "meta.json");
+    const auto& dims = meta.at("shape_yx").array();
+    require(dims.size() == 2, "invalid metadata shape");
+    const Size s(dims[0].size_value(), dims[1].size_value());
+    std::vector<double> offsets;
+    for (const auto& offset : meta.at("depth_offsets_um").array()) offsets.push_back(offset.number());
+    validate_offsets(s, offsets);
+    check_files(directory, offsets.size());
+    const auto recorded = read_json(directory / "VERIFIED.json");
+    require(recorded.dump() == parse_json(receipt(directory, offsets.size())).dump(),
+            "receipt or product hashes differ");
+    const auto origin = vector3(meta.at("output_origin_xyz_um"));
+    const Geometry ct{vector3(meta.at("ct_origin_xyz_um")), vector3(meta.at("ct_spacing_xyz_um"))};
+    std::vector<Index> shape;
+    for (const auto& size : meta.at("ct_shape_zyx").array()) shape.push_back(size.size_value());
+    validate_ct(ct, shape);
+    auto grid = decode_grid(directory, s);
+    std::vector<Index> kept(offsets.size());
+    std::vector<std::uint8_t> valid(s.pixels());
+    for (Index k = 0; k < offsets.size(); ++k) {
+        decode(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i, std::uint8_t b) {
+            require(b == 0 || (b == 255 && grid.mask.data[i] == 1), "invalid CT mask");
+            valid[i] = b;
+            kept[k] += (b != 0);
+        });
+        decode(directory / layer(k, false), s, 0.f, [&](Index i, float v) {
+            require(valid[i] ? std::isfinite(v) : std::isnan(v), "CT value and mask disagree");
+        });
+    }
+    require(std::any_of(kept.begin(), kept.end(), [](Index n) { return n > 0; }),
+            "empty CT stack");
+    require(meta.dump() == parse_json(metadata(directory, grid, s, origin, ct, shape, offsets, kept)).dump(),
+            "metadata and delivered grid differ");
+    to_physical(grid, origin, unit(ct));
+    return grid;
+}
+
+void verify_tifxyz(const Path& directory) {
+    (void)read_tifxyz(directory);
+}
+}  // namespace wf::flow

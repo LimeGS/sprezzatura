@@ -1,7 +1,7 @@
 module,definitions,kind,header,symbol,test,scope
 cli.afv,import_fibres,alternative,afv.hpp,afv_constraints,native/afv.cpp,The C++ path generates constraints from a local AFV.
 cli.afv,source_identity,alternative,afv.hpp,afv_constraints,native/afv.cpp,Verify archive digest and coordinate frame while compiling constraints. The call does not return the historical identity object.
-cli.afv,validate_retained,gap,,,,No validator for the historical retained fibre database and IMPORT.json binding.
+cli.afv,validate_retained,alternative,retained.hpp,validate_retained,native/retained.cpp,Check stopped imports and local descriptors. Only offline recipes can skip remote pins.
 cli.afv_clip,SupportTiles.close,control,,,,Clear historical support tile cache state.
 cli.afv_clip,SupportTiles.load,alternative,arrays.hpp,crop,native/arrays.cpp,Read a support crop through the native array cache. Historical support tile storage differs.
 cli.afv_clip,pieces,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare clipping and retained chain pieces.
@@ -18,13 +18,13 @@ cli.artifacts,Tiles.read Tiles.read_many,alternative,arrays.hpp,load_crop,native
 cli.artifacts,Tiles.sample,alternative,resample.hpp,resample_observations,native/resample.cpp,Interpolate aligned observations with positive-corner mask checks. The source layout and available channels differ.
 cli.bounded_coarse,NativeMaps.close,control,,,,Empty close hook for the historical callback reader.
 cli.bounded_coarse,NativeMaps.load,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Read validated observation windows in native preparation. The historical callback layout differs.
-cli.bounded_coarse,endpoint_grid,gap,,,,No direct endpoint-preserving coarse grid constructor from native extent and requested maximum pitch.
+cli.bounded_coarse,endpoint_grid,candidate,field_inputs.hpp,endpoint_grid,native/field_inputs.cpp,Compare the final node position and physical coarse spacing at a requested maximum pitch.
 cli.bounded_coarse,produce,alternative,resample.hpp,resample_observations,native/resample.cpp,Resample previously oriented observations. Native calibration and durable preparation use separate operations.
 cli.bounded_constraints,PairCatalog.exterior,alternative,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Expose exterior slots for selected stencil rows. The original pair catalogue format differs.
 cli.bounded_constraints,PairCatalog.native,alternative,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Select local stencil rows from a prepared inventory. Historical SQLite catalogue queries require separate decoding.
 cli.bounded_constraints,PairCatalog.prepared_key,control,,,,Template cache key for a verified pair catalogue.
 cli.bounded_constraints,build,alternative,qual.hpp,qual_constraints,native/qual.cpp,Generate trilinear constraints from Qual curves. The native path does not publish the historical SQLite pair catalogue.
-cli.bounded_journal,CurveJournal.curves,gap,,,,No direct regional curve query against the historical Qual span journal.
+cli.bounded_journal,CurveJournal.curves,alternative,retained.hpp,journal_curves,native/retained.cpp,Check the complete historical seed inventory and return ordered box candidates within the native point budget.
 cli.bounded_journal,CurveJournal.next_seed CurveJournal.commit,control,,,,Resume cursor and transactional commits for the historical Qual trace journal.
 cli.bounded_lasagna,LasagnaModel.predict_raw,ai,,,,Optional network execution.
 cli.bounded_lasagna,finalize LasagnaModel.finalize,ai,,,,The Lasagna adapter converts eight raw network channels to four products.
@@ -36,7 +36,7 @@ cli.bounded_pipeline,prepare,alternative,prepare_grid.hpp,scroll_prepare,native/
 cli.bounded_pipeline,surface_maps,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Prepare observations from supported maps without the historical model context.
 cli.bounded_predictions,LasagnaProducts.channel,control,,,,Select a channel for reading.
 cli.bounded_predictions,LasagnaProducts.tile,ai,,,,Use the model adapter to finalize raw Lasagna tiles.
-cli.bounded_predictions,LasagnaWindows.read_raw LasagnaProducts.raw,gap,,,,Check averaging of overlapping raw Lasagna windows and multiscale filtering before quantization.
+cli.bounded_predictions,LasagnaWindows.read_raw LasagnaProducts.raw,candidate,traces.hpp,lasagna_raw,native/traces.cpp,Compare cropped raw eight-channel cores and the reflected pyramid.
 cli.bounded_predictions,LasagnaWindows.window,ai,,,,Cache raw predictions from the optional Lasagna network.
 cli.bounded_predictions,QualWindows.window QualWindows.read,alternative,infer_tiles.hpp,infer_tiles,native/infer_tiles.cpp,Native Qual inference assembles provider tiles instead of exposing a Python window cache.
 cli.bounded_predictions,region,control,,,,Validate the requested prediction box.
@@ -54,11 +54,11 @@ cli.command_options,*,control,,,,Command parsing.
 cli.compat,*,control,,,,Version checks.
 cli.config,*,control,,,,Run options and input validation.
 cli.correction_workflow,correct_field,candidate,correction.hpp,correct_field,native/correction.cpp,Compare correction and acceptance criteria.
-cli.correction_workflow,load_correction,gap,,,,Check an existing correction against an extraction request and reopen it as a node function.
+cli.correction_workflow,load_correction,alternative,traces.hpp,sample_correction,native/traces.cpp,Check the supplied binding and gain status before sampling at explicit physical points.
 cli.correction_workflow,spiral_binding,alternative,correction.hpp,correct_field,native/correction.cpp,Native fitting constructs a binding using its own source descriptors.
-cli.counted_density,build,gap,,,,Build a counted density product from Lasagna cosine levels and publish the manifest.
-cli.counted_density,density_normals,alternative,prediction.hpp,from_presence,native/prediction.cpp,Check the presence threshold and physical pitch.
-cli.counted_density,encode,gap,,,,Encode measured counts and hemisphere normals as Lasagna bytes. The native decoder takes existing products.
+cli.counted_density,build,alternative,traces.hpp,density_normals,native/traces.cpp,Native arrays cover the crossing count and smoothing. Manifest publication and Zarr level output remain separate.
+cli.counted_density,density_normals,candidate,traces.hpp,density_normals,native/traces.cpp,Compare physical counted normals before encoding.
+cli.counted_density,encode,candidate,traces.hpp,encode_density,native/traces.cpp,Compare byte encoding and hemisphere flips at the selected scale.
 cli.counted_density,resolve_device,control,,,,Select a device for counted density and handle fallback.
 cli.ct_reader,*,control,,,,Encoded transport and cache management.
 cli.ct_visuals,*,reference,,,,CT diagnostics and plots.
@@ -66,10 +66,10 @@ cli.demo,gallery,reference,,,,Display outputs from a demonstration run.
 cli.demo,synthetic,alternative,pipeline.hpp,run,native-workflow.sh,Separate demo fixtures.
 cli.execution,*,control,,,,Execution settings.
 cli.export_settings,*,control,,,,Export recipes and flags.
-cli.exports,export_afv,gap,,,,Write an AFV from traced curves. Splitting an existing AFV requires a different input.
+cli.exports,export_afv,alternative,split_afv.hpp,export_afv,native/split_afv.cpp,Export supplied XYZ curves to AFV v1. No historical SQLite run ledger.
 cli.exports,export_db exported record_export,control,,,,Track resumable file exports in the historical SQLite ledger.
-cli.exports,export_lasagna,gap,,,,Export prepared products in the Lasagna OME-Zarr layout.
-cli.fibres,streamlines,gap,,,,Trace bidirectional seed paths through a supplied tangent field and support mask.
+cli.exports,export_lasagna,alternative,lasagna_export.hpp,export_lasagna,native/lasagna_export.cpp,Export physical arrays as OME-Zarr channels with zlib compression instead of Blosc.
+cli.fibres,streamlines,candidate,traces.hpp,streamlines,native/traces.cpp,Compare bidirectional traces with physical spacing and nearest support.
 cli.fibres,trace,alternative,pipeline.hpp,constraints_for,native/afv.cpp,Native recipes use AFV or Qual directly to generate constraint rows.
 cli.field,open_field,alternative,recovery.hpp,recover_field,native/recovery.cpp,Recover pinned historical field values as restart seeds instead of opening a live checkpoint reader.
 cli.field,sample_prior,alternative,resample.hpp,resample_observations,native/resample.cpp,Resample already oriented observations without the historical prior sign checks.
@@ -81,9 +81,9 @@ cli.field_convergence,converge,alternative,sweeps.hpp,scroll_solve,native/sweeps
 cli.field_convergence,main,control,,,,Parse the historical convergence command.
 cli.field_convergence,policy,control,,,,Validate the sweep budget and select stagnation thresholds.
 cli.field_convergence,verify_convergence,alternative,stream_verify.hpp,verify_streamed,native/stream_verify.cpp,Check the global stopping rule independently.
-cli.field_correction,Correction.manifest load,gap,,,,Reopen an existing correction sidecar and verify its binaries and binding before use.
-cli.field_correction,Model.nodes Correction.nodes Correction.on_grid NodeCorrection.values,alternative,correction.hpp,correct_field,native/correction.cpp,The native fit can apply the correction to its source grid without exposing a reusable node sampler.
-cli.field_correction,Model.supported Correction.supported,gap,,,,Query support for arbitrary world points after a fit. Aggregate counts of supported cells do not provide these queries.
+cli.field_correction,Correction.manifest load,candidate,traces.hpp,sample_correction,native/traces.cpp,Check pinned array shapes and digests when loading the model and manifest.
+cli.field_correction,Model.nodes Correction.nodes Correction.on_grid NodeCorrection.values,alternative,traces.hpp,sample_correction,native/traces.cpp,Supply explicit physical points instead of an object with a node crop callback.
+cli.field_correction,Model.supported Correction.supported,candidate,traces.hpp,sample_correction,native/traces.cpp,Compare the affine support box and eight-node lattice support.
 cli.field_correction,Samples.subset,alternative,correction.hpp,correct_field,native/correction.cpp,Native fitting partitions chains internally without an arbitrary sample subset API.
 cli.field_correction,binding write,alternative,correction.hpp,correct_field,native/correction.cpp,Native sidecars record the native configuration and explicit chain identity.
 cli.field_correction,gather fit split score,candidate,correction.hpp,correct_field,native/correction.cpp,Compare sample selection and fit quality.
@@ -100,19 +100,19 @@ cli.field_orientation,coordinates,alternative,calibration.hpp,calibrate_spiral,n
 cli.field_orientation,initial_field,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Check seed field and support.
 cli.field_orientation,map_axes,alternative,resample.hpp,resample_observations,native/resample.cpp,Check calibrated source coordinates and edge clamping in the native sampler.
 cli.field_orientation,oriented,candidate,observations.hpp,orient_maps,native/observations.cpp,Check signed observations.
-cli.field_orientation,sheet_inconsistent,gap,,,,Probe the prior gradient in tangent directions to reject inconsistent signs within one sheet.
+cli.field_orientation,sheet_inconsistent,candidate,traces.hpp,sheet_inconsistent,native/traces.cpp,Compare the rounded tangent probes and the strict disagreement threshold.
 cli.field_pairs,global_pair_constraints,alternative,afv.hpp,afv_pages,native/afv.cpp,Native pages use AFV blocks in place of the historical curves database.
 cli.field_pairs,pair_index_bytes,control,,,,Budget memory for an optional spatial index.
 cli.field_pairs,spline_pairs,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sample spacing and pair weights.
 cli.field_pairs,spline_samples,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check sampling in physical units.
 cli.field_plan,*,control,,,,Historical memory and block options.
-cli.field_prior,FieldPrior.anchor,gap,,,,Select the first supported prior node in the requested block order.
+cli.field_prior,FieldPrior.anchor,candidate,traces.hpp,prepare_prior,native/traces.cpp,Check the first supported node in owned chunk order.
 cli.field_prior,FieldPrior.close,control,,,,Close prior field readers.
-cli.field_prior,FieldPrior.gradient,alternative,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,The tile merge uses normalized central differences for sign selection.
-cli.field_prior,FieldPrior.initial,gap,,,,Shift fallback values by the median difference to a supported prior before initialization.
-cli.field_prior,FieldPrior.sample,alternative,grid.hpp,interpolate,native/grid.cpp,Compare supported physical interpolation without checkpoint storage policies.
-cli.field_prior,fixed_provider,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Supply a prepared fixed array with one finite anchor instead of a callback.
-cli.field_prior,owned_chunks scoped_fixed,gap,,,,Choose chunks by prior support and freeze the exterior of the owned subdomain.
+cli.field_prior,FieldPrior.gradient,alternative,traces.hpp,prepare_prior,native/traces.cpp,Evaluate supported central differences of stored values on a destination lattice.
+cli.field_prior,FieldPrior.initial,candidate,traces.hpp,prepare_prior,native/traces.cpp,Compare chunkwise median shifts of unsupported fallback values.
+cli.field_prior,FieldPrior.sample,alternative,traces.hpp,prepare_prior,native/traces.cpp,Native preparation samples a regular destination lattice and takes explicit observed values.
+cli.field_prior,fixed_provider,alternative,traces.hpp,prepare_prior,native/traces.cpp,Native preparation returns a dense fixed array instead of a callback.
+cli.field_prior,owned_chunks scoped_fixed,candidate,traces.hpp,prepare_prior,native/traces.cpp,Select supported chunks and freeze the exterior at the initialized values.
 cli.field_workflow,load_run_config validate_run_config,alternative,pipeline.hpp,read_recipe,native/workflow.cpp,Native recipes use a separate schema and path validation.
 cli.field_workflow,main,control,,,,Dispatch historical field commands.
 cli.field_workflow,prepare_run,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Compare calibrated observation archives.
@@ -130,7 +130,7 @@ cli.flattening.flatboi_checkpoint,import_checkpoint,alternative,chart_checkpoint
 cli.flattening.flatboi_checkpoint,load_checkpoint,alternative,chart_checkpoint.hpp,load_checkpoint,native/chart_checkpoint.cpp,Check pinned offline checkpoint receipts with existing UV.
 cli.flattening.flatboi_checkpoint,observe,control,,,,Read bounded solver log tails for progress reporting.
 cli.flattening.flatboi_checkpoint,positive_uv,alternative,chart_checkpoint.hpp,load_checkpoint,native/chart_checkpoint.cpp,The native reader checks chart orientation and original geometry in a pinned checkpoint.
-cli.flattening.flatboi_checkpoint,publish_checkpoint,gap,,,,Publish a resumable batch during historical chart refinement. Offline import reads a completed batch.
+cli.flattening.flatboi_checkpoint,publish_checkpoint,alternative,sheet_checks.hpp,publish_checkpoint,native/sheet_checks.cpp,Publish and reload a pinned UV batch under an exclusive writer lease. The input is already a solved mesh and the historical solver state is external.
 cli.flattening.flatboi_checkpoint,run,alternative,slim_cpu.hpp,refine_slim,native/slim_cpu.cpp,Native SLIM refines a chart without the Flatboi process or its checkpoint protocol.
 cli.flattening.flatboi_checkpoint,sync_dir native_envelope require_cgroup,control,,,,Synchronize output and check the cgroup memory policy.
 cli.flattening.handles,cut_handles,alternative,handles.hpp,cut_handles,native/handles.cpp,Compare genus and face ownership. The deterministic tree and cotree basis can select other seams.
@@ -142,11 +142,11 @@ cli.flattening.matrix,settings,control,,,,Validate the historical solver and sco
 cli.flattening.matrix,solve,alternative,disk.hpp,prepare_disk,native/disk.cpp,Check disk initialization separately. Flatboi checkpoints and convergence rules differ.
 cli.flattening.matrix_pipeline,export_existing,alternative,sheets.hpp,run_sheets,native-sheets.sh,Native field levels use separate UV and CT products. Matrix checkpoint reuse differs.
 cli.flattening.matrix_pipeline,render_contract,control,,,,Select identity fields for CT-only render reuse.
-cli.flattening.matrix_pipeline,verify_level,gap,,,,Verify historical LEVEL.json identities and consumed CT SQLite entries on resume.
+cli.flattening.matrix_pipeline,verify_level,candidate,sheet_checks.hpp,verify_level,native/sheet_checks.cpp,Verify identity and payloads and require each prior chunk digest in a checkpointed current SQLite snapshot.
 cli.flattening.native_charts,assemble,alternative,patches.hpp,assemble_patches,native/patches.cpp,The native graph fits connected components. The historical SQLite frontier stops at an area target.
 cli.flattening.native_charts,flatten_mesh,alternative,mesh.hpp,flatten,native/mesh.cpp,Check distortion and topology rather than identical chart packing.
 cli.flattening.native_charts,solver_identity,control,,,,Select and fingerprint the legacy solver runtime.
-cli.flattening.native_charts,summary,gap,,,,Report mapped area and face coverage by component from the chart store.
+cli.flattening.native_charts,summary,alternative,sheet_checks.hpp,sheet_coverage,native/sheet_checks.cpp,Compute mapped area and component counts from face rows and labels in memory. No SQLite store query.
 cli.flattening.native_charts,weld,alternative,patches.hpp,weld_chart,native/patches.cpp,Cotangent extension only. The bounded SLIM repair needs a separate comparison.
 cli.flattening.native_export,available short,control,,,,Detect platform support and report a paused or incomplete export.
 cli.flattening.native_export,export_existing,alternative,sheets.hpp,run_sheets,native-sheets.sh,Check native field levels. The mesh bundle and partial coverage path has a different contract.
@@ -156,36 +156,39 @@ cli.flattening.native_sheet,cut_component,alternative,disk.hpp,cut_component,nat
 cli.flattening.native_sheet,mean_value_map,alternative,disk.hpp,prepare_disk,native/disk.cpp,Compare the MVC and uniform seeds independently.
 cli.flattening.native_sheet,qualify_map,alternative,mesh.hpp,check_chart,native/mesh.cpp,Compare UV quality gates.
 cli.flattening.obj,write_obj,candidate,mesh.hpp,write_obj,native/mesh.cpp,Compare face order and units.
-cli.flattening.original,face_quality,alternative,mesh.hpp,check_chart,native/mesh.cpp,The native quality gate rejects bad maps. Compare per-face diagnostics separately.
+cli.flattening.original,face_quality,candidate,sheet_checks.hpp,sheet_quality,native/sheet_checks.cpp,"Compare display and metric masks, area fractions and the 95th percentile of valid distortion."
 cli.flattening.original,inside_triangles,alternative,mesh.hpp,rasterize_faces,native/atlas.cpp,Rasterization covers regular UV samples. Arbitrary point queries and boundary ties differ.
 cli.flattening.original,make_map,alternative,mesh.hpp,flatten,native/mesh.cpp,Compare chart quality and coverage against the libigl map.
 cli.flattening.original,raster_candidates raster_sheet,alternative,mesh.hpp,rasterize,native/mesh.cpp,Compare triangle coverage and scale.
 cli.flattening.original,sample_points,candidate,ct.h,wf_ct_crop_stack_v1,native/ct.cpp,Use a zero offset and test positive interpolation weights and missing corners.
-cli.flattening.original,scale_uv_to_world,alternative,mesh.hpp,flatten,native/mesh.cpp,Native chart packing scales by edge lengths as part of a new flattening.
+cli.flattening.original,scale_uv_to_world,candidate,sheet_checks.hpp,scale_uv_to_world,native/sheet_checks.cpp,Verify unique edge scaling and minimum UV removal.
 cli.flattening.original_pipeline,component,alternative,surface_charts.hpp,face_components,native/surface_charts.cpp,Component discovery uses in-memory face indices. The historical reader selects the largest SQLite level component.
 cli.flattening.original_pipeline,export_mesh run_original export_existing,alternative,sheets.hpp,run_sheets,native-sheets.sh,Compare native field surface exports. Historical level databases and raster receipts differ.
 cli.flattening.original_pipeline,frame_coordinates,alternative,render.hpp,export_tifxyz,native/render.cpp,The native writer converts physical coordinates to its own isotropic voxel frame.
 cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,native_ct.py,Compare layer maps and missing CT.
 cli.flattening.original_pipeline,settings admit available_memory,control,,,,Parse historical export settings and check the memory estimate against headroom.
 cli.flattening.original_pipeline,verify_level,alternative,render.hpp,verify_tifxyz,native/render.cpp,Validate the native inventory. The old map and LEVEL.json have a different schema.
-cli.flattening.original_pipeline,verify_missing_ct,gap,,,,Recheck formerly unavailable CT chunks before resuming a partial historical export.
-cli.flattening.original_tifxyz,domain_edges,gap,,,,Extract edges with incidence other than two after the eligible positive UV face filter.
+cli.flattening.original_pipeline,verify_missing_ct,candidate,chunk_ledger.hpp,verify_missing_ct,native/chunk_ledger.cpp,Use an authoritative callback for previously unavailable keys. Reappearing chunks invalidate the prior result.
+cli.flattening.original_tifxyz,domain_edges,candidate,sheet_checks.hpp,domain_edges,native/sheet_checks.cpp,Compare sorted undirected edge incidence on eligible positive UV faces.
 cli.flattening.original_tifxyz,export_xyz,alternative,render.hpp,export_tifxyz,native/render.cpp,Check sampling frame and support.
 cli.flattening.patch_continue,continue_export TileReuse.validate TileReuse.get,alternative,chart_checkpoint.hpp,continue_export,native/chart_checkpoint.cpp,Offline reuse only for pinned matching tiles. No historical sampler regeneration for missing PNG tiles.
 cli.flattening.patch_continue,copy_verified_file map_array_bytes main,control,,,,Bound the map archive and copy verified payloads for the historical continuation command.
-cli.flattening.patch_mapping,SourceKeys.iter_pairs write_key_mapping PatchMapping.iter_keys,gap,,,,Stream and preserve the original vertex and face string keys in keys.sqlite.
+cli.flattening.patch_mapping,PatchMapping.iter_keys,alternative,patch_keys.hpp,iter_keys,native/patch_keys.cpp,Compare pinned SQLite-backed maps. The older NPZ-only string key format requires conversion.
+cli.flattening.patch_mapping,SourceKeys.iter_pairs,candidate,patch_keys.hpp,iter_pairs,native/patch_keys.cpp,Check exact SQLite string keys for requested source IDs in caller order.
 cli.flattening.patch_mapping,SourceKeys.unicode_bytes PatchMapping.close,control,,,,Estimate Unicode storage and close the mapping reader.
+cli.flattening.patch_mapping,write_key_mapping,candidate,patch_keys.hpp,write_key_mapping,native/patch_keys.cpp,Check fresh publication of the map and level keys including omitted faces.
 cli.flattening.patch_visuals,*,reference,,,,Chart visualizations.
 cli.flattening.patches,NativeQueue.submit NativeQueue.get NativeQueue.close,control,,,,Schedule historical subprocess charts and manage lookahead and cancellation.
 cli.flattening.patches,PatchCT.close,control,,,,Release sampler and CT database handles.
 cli.flattening.patches,PatchCT.sample,candidate,ct.h,wf_ct_crop_stack_v1,native/ct.cpp,Convert historical frame coordinates to physical XYZ before sampling the requested CT.
 cli.flattening.patches,PatchCT.validate_used,alternative,fetch.hpp,fetch_zarr,native/fetch.cpp,The staging path checks manifest pins. It does not replay a SQLite ledger of consumed chunks.
-cli.flattening.patches,PixelBounds.batches PixelBounds.candidates,gap,,,,Enumerate the ordered face candidates for each requested tile under the memory budget.
+cli.flattening.patches,PixelBounds.batches PixelBounds.candidates,candidate,sheet_checks.hpp,batches,native/sheet_checks.cpp,Compare ordered candidate batches with 16-bit and 32-bit boxes. Round leaf capacity down to a whole box.
 cli.flattening.patches,boundary_edges,candidate,patches.hpp,seam_links,native/patches.cpp,Boundary extraction is internal to seam discovery. Compare directed edge multiplicities.
 cli.flattening.patches,build_map,alternative,patches.hpp,assemble_patches,native/patches.cpp,Assembly starts with flattened charts. Recursive partitioning and omitted-face recovery differ.
 cli.flattening.patches,export_mesh export_existing,alternative,atlas.hpp,build_atlas,native/atlas.cpp,Native UV inputs bypass historical splitting and the patch export database.
 cli.flattening.patches,fit_poses,candidate,patches.hpp,fit_poses,native/patches.cpp,Check seam and pose fitting on the same chart components.
-cli.flattening.patches,open_mesh read_level,gap,,,,Read historical range or surface databases with level-specific source keys under a memory budget.
+cli.flattening.patches,open_mesh,alternative,patch_keys.hpp,open_mesh,native/patch_keys.cpp,Check pinned scalar and wrapped range meshes. Native checks do not replay historical per-tile audits.
+cli.flattening.patches,read_level,alternative,patch_keys.hpp,read_level,native/patch_keys.cpp,Compare level-specific numeric rows and remapped faces under a resident byte budget. The Python memory-mapped scratch mode is separate.
 cli.flattening.patches,render_map,alternative,atlas.hpp,build_atlas,native/atlas.cpp,Native UV sheets render CT with source face rows. Compare overlaps and historical blocker masks separately.
 cli.flattening.patches,rotation place rigid_fit,candidate,patches.hpp,fit_poses,native/patches.cpp,Rotation and placement are internal. Compare the two-chart rigid initialization including reflections.
 cli.flattening.patches,seam_links,candidate,patches.hpp,seam_links,native/patches.cpp,Check seam and pose fitting on the same chart components.
@@ -199,13 +202,13 @@ cli.flattening.sheet_atlas,main,control,,,,"Dispatch historical build, query and
 cli.flattening.sheet_atlas_verify,region,alternative,atlas.hpp,build_atlas,native/atlas.cpp,Bytewise replay checks the whole product in place of individual historical tile crops.
 cli.flattening.sheet_atlas_verify,verify_atlas,alternative,atlas.hpp,build_atlas,native/atlas.cpp,Compare receipt and CT replay with the historical verifier.
 cli.flattening.sheet_atlas_view,*,reference,,,,Atlas inspection.
-cli.flattening.sheet_finish,calibrate,gap,,,,Scale UVs and orient the increasing Z direction with the fitted height gradient.
+cli.flattening.sheet_finish,calibrate,candidate,sheet_checks.hpp,calibrate_sheet,native/sheet_checks.cpp,Fit the height gradient on the scaled UV chart. Compare the direction and correlation.
 cli.flattening.sheet_finish,check_samples,alternative,surface_audit.hpp,audit_surface,native/surface_audit.cpp,Audit delivered TIFXYZ samples against CT and field. Legacy raster masks and tile sampling differ.
-cli.flattening.sheet_finish,reference_anchor,gap,,,,Derive a reference anchor from the centerline and sheet at a specified Z. Native atlases require a supplied anchor.
+cli.flattening.sheet_finish,reference_anchor,candidate,sheet_checks.hpp,reference_anchor,native/sheet_checks.cpp,Compare angular ties at the exact reference height and endpoint-clamped centerlines.
 cli.flattening.sheet_finish,render,alternative,render.hpp,export_tifxyz,native/render.cpp,Check TIFXYZ layer order and output frame.
-cli.flattening.sheet_finish,validate,gap,,,,Bind a solver result to the original prepared map and certify the calibrated Z-oriented sheet.
+cli.flattening.sheet_finish,validate,alternative,sheet_checks.hpp,validate_sheet,native/sheet_checks.cpp,Rebind all original face and vertex rows in memory. Native topology checks reject overlap. The caller authenticates the source and checkpoint.
 cli.flattening.sheet_prepare,centerline_points,alternative,spiral.hpp,validate_spiral,native/spiral.cpp,Axis validation is part of projection. The native projection also requires row coverage.
-cli.flattening.sheet_prepare,load_prepared,gap,,,,Read and authenticate historical PREPARED.json and its initial-map payloads.
+cli.flattening.sheet_prepare,load_prepared,candidate,sheet_checks.hpp,load_prepared_sheet,native/sheet_checks.cpp,Authenticate PREPARED.json and its bound archives and OBJ. Require principal and disconnected inventories.
 cli.flattening.sheet_prepare,prepare,alternative,disk.hpp,prepare_chart,native/disk.cpp,Compare the native disk and mean-value initialization. Historical level selection and reference seam differ.
 cli.flattening.sheet_prepare,reference_cut,alternative,disk.hpp,cut_component,native/disk.cpp,Both cut mesh edges. The native disk cut does not enforce a positive X angular preference.
 cli.flattening.slim_cuda,kernels identity,control,,,,Load CuPy kernels and fingerprint the historical CUDA environment.
@@ -223,17 +226,20 @@ cli.global_residual,verify,candidate,stream_verify.hpp,verify_streamed,native/st
 cli.import_parallel,*,control,,,,Worker and import scheduling.
 cli.import_tiles,observations,alternative,prepare_grid.hpp,scroll_prepare,native/prepare_grid.cpp,Aligned map preparation only.
 cli.input_settings,*,control,,,,Input flags.
-cli.io,Volume.bind_ledger Volume.capture_pins Volume.merge_pins Volume.chunk_batch,gap,,,,Capture and merge an incremental SQLite ledger of consumed encoded chunks across workers.
+cli.io,Volume.bind_ledger,candidate,chunk_ledger.hpp,bind_ledger,native/chunk_ledger.cpp,Bind the historical SQLite chunks table and bound database growth including rollback journal reserve.
+cli.io,Volume.capture_pins,candidate,chunk_ledger.hpp,capture_pins,native/chunk_ledger.cpp,Capture distinct worker pins within the supplied result budget.
+cli.io,Volume.chunk_batch,candidate,chunk_ledger.hpp,chunk_batch,native/chunk_ledger.cpp,Compare bounded commits and rollback on worker failure.
 cli.io,Volume.decoded_chunk,alternative,arrays.hpp,crop,native/arrays.cpp,ArrayReader caches decoded chunks for crop access. Compare invalidation and storage limits separately.
-cli.io,Volume.keep_cached,gap,,,,Pin selected encoded cache entries against eviction during subsequent fetches.
-cli.io,Volume.sample,gap,,,,Sample a sparse Cartesian product of ZYX indices without reading the dense bounding crop.
+cli.io,Volume.keep_cached,candidate,chunk_ledger.hpp,keep_cached,native/chunk_ledger.cpp,Promote cached encoded entries in the historical cache index. Promotion changes eviction priority only.
+cli.io,Volume.merge_pins,candidate,chunk_ledger.hpp,merge_pins,native/chunk_ledger.cpp,Validate grid keys and digest syntax before merging with durable pins.
+cli.io,Volume.sample,candidate,sheet_checks.hpp,sample_volume,native/sheet_checks.cpp,Check repeated and unordered ZYX indices on local NPY and sparse Zarr v2 volumes. The native output limit is 64 Mi samples.
 cli.io,Volume.stats Volume.close,control,,,,Report transport statistics and release the historical reader.
 cli.io,Volume.verified_chunks Volume.validate_metadata Volume.validate_used,alternative,fetch.hpp,fetch_zarr,native/fetch.cpp,Revalidate a staged Zarr crop using manifest digests. The source pin set is fixed before staging.
 cli.io,bounds Volume.read,candidate,arrays.hpp,load_crop,native/arrays.cpp,Check half-open ZYX bounds and crop values on local NPY and Zarr v2 inputs.
 cli.io,fetch,alternative,fetch.hpp,fetch_zarr,native/fetch.cpp,Local and HTTPS staging with separately pinned manifests.
 cli.io,http_url source_choices resolve_source,control,,,,Select historical catalogue sources and translate object-store URLs.
 cli.lasagna,decode_observations,candidate,prediction.hpp,decode_lasagna,native/prediction.cpp,Check encoded gradient and validity.
-cli.lasagna,input_geometry,gap,,,,Reproduce the stride-aligned Lasagna input border and ROI offset.
+cli.lasagna,input_geometry,candidate,product_inputs.hpp,input_geometry,native/product_inputs.cpp,Check the 16-sample Lasagna border and stride alignment.
 cli.lasagna,physical_observations,candidate,prediction.hpp,lasagna,native/prediction.cpp,Check calibrated physical gradients.
 cli.lasagna,prepare,alternative,pipeline.hpp,observe,native-volume.sh,Only the supplied product branch has a native route. The tiled model runner cannot execute the official Lasagna subprocess.
 cli.lasagna,read_observations,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Compare decoded observations from explicit channel arrays instead of a retained Lasagna run.
@@ -244,7 +250,7 @@ cli.lasagna_input,CalibratedLasagnaInput.validate_used CalibratedLasagnaInput.cl
 cli.lasagna_input,prepare,alternative,pipeline.hpp,observe,native-volume.sh,Prepare observations from declared products. Historical resumable map tiles have separate receipts.
 cli.lasagna_input,read_observations CalibratedLasagnaInput.read,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Compare calibrated sampling on declared arrays. Check CT validity and tile boundaries separately.
 cli.lasagna_input,streamed source_identity validate_retained,control,,,,Choose the import route and verify source and retained product identities.
-cli.lasagna_stream,LasagnaInput.check_ome,gap,,,,Verify composed OME axis scales and translations against the selected Lasagna channel.
+cli.lasagna_stream,LasagnaInput.check_ome,candidate,product_inputs.hpp,check_ome,native/product_inputs.cpp,Compare ZYX dataset and multiscale transforms in pixels and micrometres.
 cli.lasagna_stream,LasagnaInput.coverage,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Compare pooled cell coverage near declared crop seams. Native sampling requires one crop covering the ROI.
 cli.lasagna_stream,LasagnaInput.read,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Compare sampled products and validity on an explicit grid. Remote source management remains separate.
 cli.lasagna_stream,LasagnaInput.validate_used LasagnaInput.close,control,,,,Validate chunk use and close the stream stack.
@@ -252,20 +258,21 @@ cli.lasagna_stream,retained_import missing_policy location LasagnaInput.document
 cli.lasagna_worker,bounded_main,ai,,,,Execute the optional Lasagna model through its private framed worker protocol.
 cli.lasagna_worker,output_size,alternative,resample.hpp,sample_lasagna_maps,native/resample.cpp,Check odd-size output dimensions for power-of-two scales. Native sampling validates the supplied pyramid.
 cli.lasagna_worker,run_tile_inference,ai,,,,Optional model execution.
-cli.long_pairs,LongPairs.candidates LongPairs.read,gap,,,,Query the historical lag-pair catalog by stencil bucket and load selected endpoint records.
-cli.long_pairs,arclength,alternative,coherence.hpp,compile_fibres,native/coherence.cpp,Compare cumulative length after conversion to millimetres. Pair selection uses a different rule.
-cli.long_pairs,chain_pairs build,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare arclength sampling on AFV v1. Historical SQLite curves and PAIRS.json are separate formats.
+cli.long_pairs,LongPairs.candidates LongPairs.read,candidate,product_inputs.hpp,candidates,native/product_inputs.cpp,Compare sorted candidate IDs and endpoint reads from a pinned historical pair catalog.
+cli.long_pairs,arclength,alternative,product_inputs.hpp,chain_pairs,native/product_inputs.cpp,Compute cumulative arclength internally when placing lagged endpoints.
+cli.long_pairs,build,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare arclength sampling on AFV v1. Historical SQLite curves and PAIRS.json are separate formats.
+cli.long_pairs,chain_pairs,candidate,product_inputs.hpp,chain_pairs,native/product_inputs.cpp,Compare lagged endpoints before filtering.
 cli.long_pairs,chains,alternative,afv.hpp,read_fibre_chains,native/afv.cpp,Read native AFV chains. Compare duplicate removal and units against fitted SQLite curves.
 cli.long_pairs,field_identity LongPairs.summary,control,,,,Describe the long-pair catalog and report counts.
 cli.mesh_chain,flatten_command check_chain chain_flatten,control,,,,Validate paths and launch a second CLI command after mesh publication.
 cli.meshes,mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Native tetrahedra can change topology.
-cli.meshes,select_levels,alternative,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,Compare phase-weighted automatic levels during tile merge. The historical midpoint fallback and level ceiling differ.
+cli.meshes,select_levels,candidate,product_inputs.hpp,select_levels,native/product_inputs.cpp,Check explicit levels and phase selection with midpoint fallback on the supplied sampled field.
 cli.models,*,ai,,,,Imported network definitions and weight loading.
 cli.native_cache_index,cache_index,control,,,,Open the SQLite cache index with the reader library.
 cli.native_ct_sampling,NativeCTSampler.close,control,,,,Release the underlying CT reader.
 cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,native_ct.py,Compare layer samples on the same crop.
 cli.native_mesh,MeshDB.add MeshDB.rebuild_topology,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Check connectivity of native meshes. C++ builds topology in memory and does not rebuild historical database tables.
-cli.native_mesh,MeshDB.finish,gap,,,,Recreate per-level component summaries and exports from the historical mesh database.
+cli.native_mesh,MeshDB.finish,alternative,product_inputs.hpp,summarize_mesh,native/product_inputs.cpp,Compare per-level counts and area on native geometry. This API does not commit SQLite tables or publish historical exports.
 cli.native_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Compare tessellation and supported boundaries.
 cli.native_mesh,import_mesh,alternative,mesh.hpp,read_obj,native/mesh.cpp,Check triangulated OBJ coordinates and indexing. This path does not import NPZ into a mesh database.
 cli.native_mesh,rows_sha MeshDB.row_digest,control,,,,Compute canonical row hashes for the SQLite mesh journal.
@@ -275,7 +282,7 @@ cli.native_pipeline,render_mesh,alternative,render.hpp,export_tifxyz,native/rend
 cli.native_pipeline,run_native,alternative,pipeline.hpp,run,native/workflow.cpp,The legacy worker shares only a subset of the native stages.
 cli.native_pipeline,verify_level verify_ct_snapshot,alternative,surface_audit.hpp,audit_surface,native/surface_audit.cpp,Numerical checks of rendered levels only.
 cli.native_pipeline,work,alternative,sheets.hpp,run_sheets,native-sheets.sh,Check ordered extraction and render stages. Native batches use their own level recipes and receipts.
-cli.native_render,layer_offsets,gap,,,,Derive a centered stack of layer offsets from slab thickness and pitch. Native rendering accepts explicit offsets.
+cli.native_render,layer_offsets,candidate,product_inputs.hpp,layer_offsets,native/product_inputs.cpp,Compare ties-to-even rounding of centered slabs within the native layer limit.
 cli.native_render,rasterize,candidate,mesh.hpp,rasterize,native/mesh.cpp,Check coverage and interpolation.
 cli.native_render,render,candidate,render.hpp,export_tifxyz,native/render.cpp,Compare geometry and CT samples.
 cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,native_ct.py,Compare normals and offsets.
@@ -290,7 +297,8 @@ cli.qual_native,QualNative.pool QualNative.tensors QualNative.tensor_axes QualNa
 cli.qual_native,QualNative.ridges QualNative.trace QualNative.mark QualNative.fit,candidate,qual.hpp,qual_constraints,native/qual.cpp,Check seed ordering and trace coverage and fitted samples through the integrated kernels.
 cli.qual_native,configured,alternative,qual.hpp,qual_constraints,native/qual.cpp,Native path uses the bundled Qual source.
 cli.range_pieces,cut_range plan,candidate,range.hpp,cut_range,native/range.cpp,Check tick boundaries and overlap.
-cli.range_pieces,open_pieces piece_trace,gap,,,,Reopen a historical PIECES.json bundle and validate per-piece node and cell traces.
+cli.range_pieces,open_pieces,alternative,product_inputs.hpp,open_pieces,native/product_inputs.cpp,Check historical manifest hashes and payloads. The trace importer does not attest SQLite mesh bindings.
+cli.range_pieces,piece_trace,candidate,product_inputs.hpp,piece_trace,native/product_inputs.cpp,Check node and cell provenance in pinned historical NPZ pieces.
 cli.range_pieces,read_columns,alternative,range.hpp,cut_range,native/range.cpp,Check requested column boundaries. Native columns are part of the request instead of a separate file.
 cli.range_pieces,source_kind,control,,,,Identify range wrappers and detached mesh bundles.
 cli.range_surface,Correction.values,alternative,correction.hpp,correct_field,native/correction.cpp,The historical protocol declares a read-time correction. Compare node values with the native materialized field.
@@ -314,13 +322,13 @@ cli.scroll,main render_short,control,,,,Scroll command dispatch and text for pau
 cli.scroll,plan tile_ranges global_grid,candidate,scroll.hpp,scroll_plan,native/scroll.cpp,Check tiling and read halos.
 cli.scroll,render_ct,alternative,render.hpp,export_tifxyz,native/render.cpp,Check the native layer output and orientation.
 cli.scroll,run_tiles,candidate,scroll.hpp,scroll_tiles,native/scroll.cpp,Check tile execution and restart.
-cli.scroll,site,gap,,,,The pyramid builder handles one render component. The scroll viewer and level index need a separate publisher.
+cli.scroll,site,alternative,orientation.hpp,scroll_site,native/orientation.cpp,Compare sorted render levels and sparse pyramids in the offline viewer. Directory names and viewer controls differ.
 cli.scroll,tile_bytes_per_node auto_tile_nodes auto_tile_size visible_gpus,control,,,,Historical GPU memory estimates and tile scheduling. Native plans take an explicit tile size.
 cli.scroll_afv,split_afv,candidate,split_afv.hpp,split_afv,native/split_afv.cpp,Compare tile ownership and per-fibre AFV payloads.
 cli.scroll_geometry,decimate_arrays,alternative,pyramid.hpp,decimate_mesh,native/pyramid.cpp,Compare quadric simplification and physical deviations.
 cli.scroll_geometry,decimate_bundle,alternative,pyramid.hpp,decimate_obj,native/pyramid.cpp,Compare remeshing using an untextured OBJ in place of a bundle.
-cli.scroll_geometry,mesh_ct_chunks,gap,,,,Enumerate the CT chunks touched by a mesh and the interpolation stencil before rendering.
-cli.scroll_geometry,micrometre_bundle,gap,,,,Convert legacy mesh bundles and their metadata from source voxels to physical coordinates.
+cli.scroll_geometry,mesh_ct_chunks,candidate,orientation.hpp,mesh_ct_chunks,native/orientation.cpp,Check conservative triangle bounds and the interpolation margin in ZYX chunk order.
+cli.scroll_geometry,micrometre_bundle,alternative,orientation.hpp,micrometre_mesh,native/orientation.cpp,Convert indexed vertices and physical metadata without the historical SQLite bundle or reuse receipt.
 cli.scroll_geometry,prefetch_ct,alternative,fetch.hpp,fetch_zarr,native/fetch.cpp,Stage pinned Zarr crops instead of a list of CT cache keys.
 cli.scroll_merge,join_tiles merge,candidate,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,Check tile coupling and global verification.
 cli.scroll_merge,tile_correction pair_sign_coupling pair_moments,candidate,tile_merge.hpp,merge_tiles,native/tile_merge.cpp,Check sign consensus and overlap errors.
@@ -337,7 +345,12 @@ cli.spiral_cut,recover_cuts,candidate,turn.hpp,recover_turn_cut,native/turn.cpp,
 cli.spiral_cut,seam_mask cut_width,alternative,turn.hpp,recover_turn_cut,native/turn.cpp,Test seam clearance outside the recovered cut.
 cli.spiral_grid,extract_spiral,candidate,spiral.hpp,spiral_grid,native/spiral.cpp,Check the open spiral projection.
 cli.spiral_join,_weld_sheet_meshes,alternative,stitch.hpp,stitch_turns,native/stitch.cpp,Check seams between consecutive turns.
-cli.spiral_orientation,orientation_metadata GridLayout.spiral GridLayout.catalog GridLayout.from_metadata GridLayout.apply GridLayout.column_ranges,gap,,,,Catalog layout metadata and the inverse row and column transformations need a native grid interface.
+cli.spiral_orientation,GridLayout.apply,candidate,orientation.hpp,apply,native/orientation.cpp,Check the inverse transform on grids with trailing channels.
+cli.spiral_orientation,GridLayout.catalog,candidate,orientation.hpp,catalog,native/orientation.cpp,Check direction and outward sense flags.
+cli.spiral_orientation,GridLayout.column_ranges,candidate,orientation.hpp,column_ranges,native/orientation.cpp,Compare reflected half-open ranges in display order.
+cli.spiral_orientation,GridLayout.from_metadata,alternative,orientation.hpp,from_metadata,native/orientation.cpp,Check explicit flags and catalog fallback. Native decoding rejects malformed flags.
+cli.spiral_orientation,GridLayout.spiral,candidate,orientation.hpp,spiral,native/orientation.cpp,Check the identity layout.
+cli.spiral_orientation,orientation_metadata,candidate,orientation.hpp,orientation_metadata,native/orientation.cpp,Check catalog sense overrides and row and column flags.
 cli.spiral_orientation,resolve_orientation,alternative,calibration.hpp,calibrate_spiral,native/calibration.cpp,Compare explicit orientation overrides and missing flag handling in calibration.
 cli.spiral_orientation,spiral_outward_sense_for radial_w_sign handedness_from_sense outward_sense_from_handedness,candidate,calibration.hpp,calibrate_spiral,native/calibration.cpp,Check catalog direction flags and the radial sign in both handedness conversions.
 cli.spiral_patches,discover_patches,control,,,,Discover and order input directories for historical patch requests.
@@ -368,19 +381,19 @@ cli.spiral_workflow,SpiralScan.select,control,,,,Select the catalog source and s
 cli.splines,afv_points,candidate,afv.hpp,read_fibre_chains,native/afv.cpp,Check AFV block continuity and point counts before conversion to micrometres.
 cli.splines,bind,control,,,,Compare stored identity before reuse of historical spline inputs.
 cli.splines,import_curves,alternative,afv.hpp,afv_constraints,native/afv.cpp,Generate supported AFV constraints directly. The historical importer persists a separate curve database.
-cli.splines,materialize_predictions,gap,,,,Materialize a support-masked probability tensor from prediction tiles with per-tile restart checks.
+cli.splines,materialize_predictions,alternative,orientation.hpp,materialize_predictions,native/orientation.cpp,Compare masked float32 channels in V/H order. Native tiles publish atomically without per-tile resume.
 cli.splines,run_child upstream_hashes,control,,,,Supervise the spline child process and record the upstream implementation hashes.
 cli.splines,supported_pieces,alternative,afv.hpp,afv_constraints,native/afv.cpp,Compare unsupported curve breaks before generating constraints. Verify the historical quarter-voxel sampling rule separately.
 cli.splines,trace_qual,candidate,qual.hpp,qual_constraints,native/qual.cpp,Verify the validated trace family and resulting stencils.
 cli.stream_policy,*,control,,,,Network and chunk validation.
 cli.surface_atlas,build_atlas,alternative,surface_charts.hpp,split_charts,native/surface_charts.cpp,Compare face conservation and partitioning before native atlas layout.
 cli.surface_atlas,chart_preview,reference,,,,Visualization of the historical chart and diagnostic window.
-cli.surface_atlas,choose_human_seed,gap,,,,Select and freeze an interior human seed by physical distance before reading field values.
+cli.surface_atlas,choose_human_seed,alternative,orientation.hpp,choose_human_seed,native/orientation.cpp,Check interior margins and row-major ties. The caller must persist the seed before evaluation.
 cli.surface_atlas,conservation,alternative,surface_charts.hpp,split_charts,native/surface_charts.cpp,The native split checks exact face ownership. Compare the historical area summary separately.
 cli.surface_atlas,face_components,alternative,surface_charts.hpp,face_components,native/surface_charts.cpp,Compare connected face ownership.
 cli.surface_atlas,local_chart,alternative,surface_charts.hpp,split_charts,native/surface_charts.cpp,Compare local vertex remapping and preserved source IDs after disk cuts.
 cli.surface_atlas,main,control,,,,Parse and dispatch the historical surface atlas command.
-cli.surface_atlas,save_cuts,gap,,,,Compute shared cut edges and chart pairs from face ownership and record the chart directories.
+cli.surface_atlas,save_cuts,alternative,orientation.hpp,save_cuts,native/orientation.cpp,Check source edge and chart pair order in the native JSON cut inventory instead of NPZ.
 cli.surface_atlas,split_faces,candidate,surface_charts.hpp,split_charts,native/surface_charts.cpp,Check centroid PCA bisection with connected components.
 cli.surface_export,extract_surface,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Compare topology independently of tessellation.
 cli.surface_export,flatten_native,alternative,mesh.hpp,flatten,native/mesh.cpp,Compare UV scale and distortion.
@@ -394,25 +407,28 @@ cli.surface_export,scale_uv_to_world,alternative,mesh.hpp,flatten,native/mesh.cp
 cli.surface_export,validate_uv,alternative,mesh.hpp,check_chart,native/mesh.cpp,Compare admission and distortion.
 cli.surface_geometry_check,*,reference,,,,Geometry acceptance harness.
 cli.surface_geometry_check,export_tifxyz,alternative,render.hpp,export_tifxyz,native/render.cpp,Native TIFXYZ chart export.
-cli.surface_mesh,MeshDB.add MeshDB.finish,gap,,,,Insert tiled vertices and faces and seal the persistent historical mesh database with topology summaries.
+cli.surface_mesh,MeshDB.add,alternative,orientation.hpp,add,native/orientation.cpp,Compare tile key deduplication and shared vertex consistency in a single native level.
 cli.surface_mesh,MeshDB.close,control,,,,Release the writable mesh database connection.
 cli.surface_mesh,MeshDB.export,alternative,mesh.hpp,write_obj,native/mesh.cpp,Write a selected in-memory mesh as OBJ. Historical export queries the level from SQLite.
+cli.surface_mesh,MeshDB.finish,alternative,orientation.hpp,finish,native/orientation.cpp,Seal one level as OBJ and hashed triangle blocks. Historical SQLite summaries differ.
 cli.surface_mesh,MeshDB.get MeshDB.set MeshDB.check MeshDB.admit MeshDB.validate_tiles MeshDB.last_id MeshDB.row_digest MeshDB.checkpoint_tile,control,,,,Legacy mesh database metadata and resource checks plus sequential tile checkpoints.
 cli.surface_mesh,MeshDB.link_face MeshDB.rebuild_topology MeshDB.find,alternative,surface_charts.hpp,face_components,native/surface_charts.cpp,Compare connected face ownership in memory. The native traversal does not maintain SQLite edge records.
 cli.surface_mesh,MeshReader.close,control,,,,Release the historical mesh reader.
-cli.surface_mesh,MeshReader.triangles,gap,,,,Stream selected triangle batches from a stored mesh level with their level IDs.
+cli.surface_mesh,MeshReader.triangles,alternative,orientation.hpp,stream_triangles,native/orientation.cpp,Compare bounded triangle batches from a pinned single-level native store.
 cli.surface_mesh,MeshReader.validate,control,,,,Check the legacy mesh file signature and manifest hash before use.
 cli.surface_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Native tetrahedra differ from Lewiner marching cubes.
 cli.surface_mesh,import_mesh,alternative,mesh.hpp,read_obj,native/mesh.cpp,Compare preserved source indices on triangular OBJ input. Historical import also accepts NPZ.
 cli.surface_parallel,*,control,,,,Resource and scheduler utilities.
 cli.surface_probe,*,reference,,,,Legacy evaluation diagnostics.
-cli.surface_ranges,build_ranges load_ranges RangedSource.tile_bounds,gap,,,,Build and verify a field chunk range index and combine extrema for a half-open crop.
+cli.surface_ranges,RangedSource.tile_bounds,alternative,orientation.hpp,tile_bounds,native/orientation.cpp,Compare conservative unions of chunk bounds. Empty crops with no support return an empty optional.
+cli.surface_ranges,build_ranges,alternative,orientation.hpp,build_ranges,native/orientation.cpp,Build mask-aware extrema for explicit chunk sizes over NPY or Zarr arrays.
 cli.surface_ranges,default_workers,control,,,,Choose a worker count for the historical range index.
+cli.surface_ranges,load_ranges,alternative,orientation.hpp,load_ranges,native/orientation.cpp,Verify native range receipts and source digests. The historical checkpoint schema differs.
 cli.surface_render,*,reference,,,,Pinned visualization source.
 cli.surface_sources,FieldSource.close,control,,,,Release source mappings and the historical field cache.
 cli.surface_sources,FieldSource.identity FieldSource.validate,alternative,pipeline.hpp,confirm_sources,native/workflow.cpp,Compare the native recipe hash checks with historical field identities and cached payload validation.
 cli.surface_sources,FieldSource.read,alternative,arrays.hpp,load_crop,native/arrays.cpp,Read half-open NPY or Zarr crops. Load the support array separately.
-cli.surface_sources,FieldSource.validate_region,gap,,,,Verify the retained payload identities for a selected crop without decoding the field.
+cli.surface_sources,FieldSource.validate_region,alternative,orientation.hpp,validate_region,native/orientation.cpp,Check crop bounds and full native source digests without decoding. Historical checks select individual payloads.
 cli.surface_sources,chunk_cache_floor,control,,,,Estimate minimum decoded chunk cache capacity for a tile-ordered reader.
 cli.surface_workflow,load_surface_config validate_surface_config,alternative,pipeline.hpp,read_recipe,native/workflow.cpp,Compare native recipe path resolution and geometry validation with the historical surface configuration.
 cli.surface_workflow,main,control,,,,Dispatch the historical prepared surface workflow.
@@ -439,11 +455,11 @@ cli.tifxyz_guide,validate_input validate_orientation validate_map,alternative,gu
 cli.tifxyz_predicates,Backend.classify,alternative,predicates.hpp,classify_predicates,native/predicates.cpp,CPU path only. Check CUDA dispatch and exact fallback independently.
 cli.tifxyz_predicates,cuda_device identity,control,,,,Select the configured GPU and check the historical accelerator manifest.
 cli.tifxyz_project,make_grid,alternative,guide.hpp,project_guide,native/guide.cpp,Compare UV pitch and extent rounding on the generated grid.
-cli.tifxyz_project,precheck_projection,gap,,,,Reproduce the historical boundary counterexample search with its mandatory sample set and order.
+cli.tifxyz_project,precheck_projection,candidate,query_checks.hpp,precheck_projection,native/query_checks.cpp,Compare nearest-exit ranking and batches of eight on the same reader-visible grid.
 cli.tifxyz_project,project_tile,alternative,guide.hpp,project_guide,native/guide.cpp,Compare all projected samples and provenance.
 cli.tifxyz_project,ray_batch,alternative,guide.hpp,guide_ray_roots,native/guide.cpp,Compare per-ray support and roots. The native API handles one ray per call.
 cli.tifxyz_project,ray_roots,candidate,guide.hpp,guide_ray_roots,native/guide.cpp,Compare multiple roots and one-sided support.
-cli.tifxyz_project,segment_value_interval,gap,,,,Compare interval enclosures along arbitrary ray segments separately from the native cubic root isolator.
+cli.tifxyz_project,segment_value_interval,candidate,query_checks.hpp,segment_value_interval,native/query_checks.cpp,Check trilinear enclosures with ZYX endpoint bounds and outward rounding.
 cli.tifxyz_runtime,*,control,,,,Export resource supervision.
 cli.tifxyz_store,TileStore.guard TileStore.transaction TileStore.commit TileStore.read TileStore.iter_ids TileStore.read_region TileStore.close,control,,,,Historical SQLite tile storage and quota management. No compatibility claim for replay of those stores.
 cli.tifxyz_store,iter_tiff_tiles,control,,,,Historical bounded TIFF tile decoder and file checks.
@@ -459,9 +475,10 @@ cli.uvw_pipeline,export_existing,candidate,uvw.hpp,export_uvw,native/uvw.cpp,Com
 cli.uvw_pipeline,load_reference,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Compare pinned Original map ledger verification and frame conversion inside the exporter.
 cli.uvw_workers,GeometryWorkers.map,control,,,,Choose local or pooled geometry execution and yield ordered jobs.
 cli.uvw_workers,compute_geometry,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Check geometry and support across levels.
+cli.winding_surface,SyncedTileIndex.query_points,candidate,query_checks.hpp,query_points,native/query_checks.cpp,Compare the finite point envelope and tile orientation with an aligned payload loader.
 cli.winding_surface,WindingTileStore.get_tile,alternative,winding_import.hpp,read_winding_member,native/winding_import.cpp,Compare component decoding. Check orientation signs and cache behavior separately.
 cli.winding_surface,WindingTileStore.open synced_tile_views,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Compare tile metadata and bindings. Historical synchronized views have a separate object interface.
-cli.winding_surface,WindingTileStore.query_box SyncedTileIndex.query_points,gap,,,,Check standalone box and point queries over overlapping synchronized tiles including tie ordering.
+cli.winding_surface,WindingTileStore.query_box,candidate,query_checks.hpp,query_box,native/query_checks.cpp,Compare inclusive physical tile overlap and input-order indices.
 cli.winding_surface,WindingTileStore.stats tile_settings,control,,,,Historical cache statistics and tile parameter checks.
 cli.winding_surface,load_tile_store load_synced_tiles,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Compare tile coverage and identities.
 cli.winding_surface,model_constraints split_polyline_on_winding_jumps,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check embedding jumps and family handling.
@@ -498,17 +515,18 @@ core.common,trilinear,candidate,grid.hpp,interpolate,native/grid.cpp,Compare phy
 core.constraint_templates,StencilConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Check binary64 anchoring on repeated nodes and consensus groups.
 core.constraint_templates,StencilConstraints.canonical_rows,alternative,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,The restricted CSR view folds repeated columns and does not preserve slot locations.
 core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Compare the canonicalized gauge.
-core.constraint_templates,StencilConstraints.load,alternative,pipeline.hpp,constraints_for,native_field_pipeline.py,Load the six stencil members from a recipe path. Stream input and template caches differ.
+core.constraint_templates,StencilConstraints.load,alternative,field_inputs.hpp,load_stencils,native/field_inputs.cpp,Read the six numeric row members from an immutable local file. Template caches and binary streams are outside this API.
 core.constraint_templates,StencilConstraints.pairs StencilConstraints.consensus,alternative,coherence.hpp,compile_fibres,native/coherence.cpp,The compiler selects pairs and groups from fibre traces. Compare arbitrary endpoint and group inputs separately.
 core.constraint_templates,StencilConstraints.prepare,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare source rows and exterior slots in a prepared crop.
 core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare stencil restriction on exterior nodes.
-core.constraint_templates,StencilConstraints.save,gap,,,,No standalone writer for immutable six-member stencil NPZ archives.
+core.constraint_templates,StencilConstraints.save,alternative,field_inputs.hpp,save_stencils,native/field_inputs.cpp,"Store the six original fixed-width row members. The native API requires explicit per-row weights, targets and groups."
 core.dataset_config,*,control,,,,Historical dataset and frame configuration.
 core.evaluation_split,build_fibre_split,candidate,evaluation.hpp,build_fibre_split,native/evaluation.cpp,Check deterministic fibre holdout membership and leakage.
 core.evaluation_split,build_split,candidate,evaluation.hpp,build_split,native/evaluation.cpp,Compare geometry-only group membership and manifest hashes.
-core.evaluation_split,read_fibre_fit write_fibre_fit,gap,,,,The split validator lacks the fitted-fibre audit sidecar and inherited parent contributor checks.
+core.evaluation_split,read_fibre_fit,alternative,field_inputs.hpp,read_fibre_fit,native/field_inputs.cpp,Verify a sibling audit and return unique contributor IDs. The C++ call reads metadata directly from a sidecar.
 core.evaluation_split,validate_fibre_split,candidate,evaluation.hpp,validate_fibre_split,native/evaluation.cpp,Check deterministic fibre holdout membership and leakage.
-core.field_accuracy,declared_float64,gap,,,,No general lossless conversion check for all declared objective operand types.
+core.evaluation_split,write_fibre_fit,alternative,field_inputs.hpp,write_fibre_fit,native/field_inputs.cpp,Union verified parent contributors and pin sidecars. Invalid bindings raise instead of returning an absent audit.
+core.field_accuracy,declared_float64,alternative,field_inputs.hpp,declared_float64,native/field_inputs.cpp,Check typed scalar round trips before conversion. Tensor transfer and mixed sequence construction remain outside the scalar interface.
 core.field_accuracy,decoded_energy_change_upper,alternative,energy.h,wf_energy_finish_v1,native_energy.py,Compare decoded correction bounds.
 core.field_accuracy,field_error_upper flux_norm_bounds,alternative,field.h,wf_field_solve_certified_v1,native_exact.py,Certification scope depends on gauge and supported inputs.
 core.field_accuracy,outward_field_factor,alternative,field.h,wf_field_solve_certified_v1,native_exact.py,The native certificate rounds arithmetic outwards within its own field factor calculation.
@@ -539,12 +557,13 @@ core.field_certification,*,reference,,,,Historical certificate generator and ver
 core.field_constraints,QuadraticConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Test gauge anchoring.
 core.field_constraints,QuadraticConstraints.constant_anchor_resistance,alternative,field.h,wf_field_solve_certified_v1,native_exact.py,The certificate computes a resistance bound inside the field factor for supported soft anchors.
 core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Verify constant mode detection.
-core.field_constraints,QuadraticConstraints.digest,gap,,,,No standalone digest of the historical quadratic CSR arrays in their original byte order.
+core.field_constraints,QuadraticConstraints.digest,candidate,field_inputs.hpp,quadratic_digest,native/field_inputs.cpp,Compare the historical digest for canonical little-endian CSR arrays and compact groups.
+core.field_constraints,QuadraticConstraints.load,alternative,field_inputs.hpp,load_quadratic,native/field_inputs.cpp,"Read canonical producer archives. Reject duplicates, explicit zeros and unnormalized groups."
 core.field_constraints,QuadraticConstraints.operator,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Construct the CPU operator from CSR terms. Torch layout and device controls do not transfer.
 core.field_constraints,QuadraticConstraints.residual,alternative,consensus.hpp,residual,native_grid.py,Check weighted grouped residuals. The native operator owns its centering weights.
 core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare restricted row membership and terms.
 core.field_constraints,QuadraticConstraints.robust_weights,candidate,relations.h,wf_robust_weights_v1,native/robust_weights.cpp,Check profiled centers and explicit centering weights separately.
-core.field_constraints,QuadraticConstraints.save QuadraticConstraints.load,gap,,,,The native stencil archive uses different members from the historical quadratic CSR NPZ.
+core.field_constraints,QuadraticConstraints.save,alternative,field_inputs.hpp,save_quadratic,native/field_inputs.cpp,Emit a new compressed CSR archive. Require sorted unique terms and a compact group namespace.
 core.field_constraints,QuadraticConstraints.trace,candidate,coherence.hpp,trace,native/coherence.cpp,Compare sums of the reduced constraint diagonal including grouped rows.
 core.field_constraints,QuadraticConstraints.with_targets,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Construct an independent operator with new targets. Static CSR storage is copied.
 core.field_constraints,checked_integers,alternative,pipeline.hpp,constraints_for,native_field_pipeline.py,Check integer source dtypes for recipe constraint archives. Arbitrary Python integer sequences are outside this path.
@@ -567,7 +586,7 @@ core.field_solver,_FieldOperator.matvec,candidate,field.hpp,matvec,native_field.
 core.field_solver,_FieldOperator.rhs,alternative,grid.hpp,rhs,native_grid.py,Compare the unconstrained operator contribution.
 core.field_solver,_SpectralPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,native_preconditioners.py,Compare spectral preconditioning.
 core.field_solver,solve_field,candidate,field.h,wf_field_solve_v1,native_field.py,FP64 Jacobi entry only. Check other precisions and preconditioners separately.
-core.field_sources,CertifiedPresence.read,gap,,,,The native Zarr crop reader lacks the certified presence manifest rule for implicitly absent zero chunks.
+core.field_sources,CertifiedPresence.read,alternative,field_inputs.hpp,read_presence,native/field_inputs.cpp,Check complete chunk coverage and per-chunk receipts including implicit zeros. Use only the native Zarr codec set.
 core.field_sources,NpyObservations.identity NpyFixedValues.identity,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Native sweep receipts bind observation and fixed input hashes under a different identity format.
 core.field_store,BlockStore._encode_chunk,candidate,checkpoint.h,wf_checkpoint_encode_v1,native_checkpoint.py,Compare quantization and hard values.
 core.field_store,BlockStore._publish,alternative,checkpoint.h,wf_checkpoint_publish_v1,native_checkpoint.py,Compare atomic publication and generation checks.
@@ -602,24 +621,24 @@ core.paris_pair_check,*,reference,,,,Historical Paris pair scoring.
 core.paris_solve,*,reference,,,,Historical Paris solver.
 core.patch_check,*,reference,,,,Historical patch evaluation.
 core.physical_grid,check_pair_resolution,alternative,afv.hpp,afv_constraints,native/afv.cpp,Reject indistinguishable interpolation weights in the AFV segment sampler.
-core.physical_grid,grid_shape,gap,,,,No general half-open XYZ bounds to ZYX shape conversion with the historical four-ULP admission rule.
+core.physical_grid,grid_shape,candidate,field_inputs.hpp,grid_shape,native/field_inputs.cpp,Check four-ULP admission for declared and inferred shapes under half-open XYZ bounds.
 core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,native_grid.py,Compare physical coordinates and stencil support.
 core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,native_grid.py,Compare interpolation and boundary admission.
 core.sealed_predict,*,reference,,,,Historical evaluation harness.
 core.whole_reference,*,reference,,,,Historical global baseline.
-core.winding_surface_observations,WindingTile.high_xyz,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Check aligned tile extent on the destination grid. The native index stores offsets instead of exposing the physical endpoint.
+core.winding_surface_observations,WindingTile.high_xyz,candidate,field_inputs.hpp,high_xyz,native/field_inputs.cpp,Compute the final XYZ node on the calibrated ZYX lattice.
 core.winding_surface_observations,assemble_winding_observations orient_tile_normals_to_phase,candidate,observations.hpp,winding_tiles,native/observations.cpp,Compare overlap weights and assembled gradients.
 core.winding_surface_observations,compile_winding_model_constraints annotate_fibre_breaks,alternative,afv.hpp,afv_constraints,native/afv.cpp,Check feature-aware AFV clipping and fibre breaks.
 core.winding_surface_observations,compute_overlap_coupling synchronize_tile_signs,candidate,observations.hpp,winding_tiles,native/observations.cpp,Verify sign synchronization and disconnected tiles.
 core.winding_surface_observations,concat_stencil_constraints,alternative,restrict.h,wf_stencil_stack_v1,native_restrict.py,Combine two CSR inventories with separate group namespaces. Check exact original slot preservation separately.
-core.winding_surface_observations,ensure_grid_shape,gap,,,,No matching shape derivation from physical bounds with optional declared ZYX shape validation.
-core.winding_surface_observations,load_centerline_points,gap,,,,No reader for the dataset orientation centerline control points with matching frame and digest.
+core.winding_surface_observations,ensure_grid_shape,candidate,field_inputs.hpp,grid_shape,native/field_inputs.cpp,Use the same checked physical grid shape rule for winding tiles.
+core.winding_surface_observations,load_centerline_points,candidate,field_inputs.hpp,load_centerline_points,native/field_inputs.cpp,Check optional frame-bound centerline JSON points and file digest.
 core.winding_surface_observations,load_synchronized_tiles,alternative,winding_import.hpp,index_winding,native/winding_import.cpp,Check tile alignment and source identity.
 core.winding_surface_observations,load_tile_arrays load_winding_tiles_manifest,alternative,winding_import.hpp,import_winding,native/winding_import.cpp,Check aligned NPZ members only.
-core.winding_surface_observations,sample_surface_probability,gap,,,,No standalone probability output for both scaled source volumes and synchronized winding tile blends.
+core.winding_surface_observations,sample_surface_probability,alternative,field_inputs.hpp,sample_surface_probability,native/field_inputs.cpp,Sample a calibrated resident source or blend tile probabilities with supplied feather weights. Dataset discovery remains separate.
 core.winding_surface_observations,sha256_bytes_hex,candidate,session.hpp,sha256,native/recovery.cpp,Compare lowercase SHA-256 over the original payload bytes.
 core.winding_surface_observations,tile_feather_weights,candidate,observations.hpp,winding_tiles,native/observations.cpp,Check feathering at boundaries.
-core.winding_surface_observations,tiles_from_volume_sources,alternative,winding_import.hpp,import_winding,native/winding_import.cpp,Import aligned prediction tiles. Independent source-volume crops and halo construction differ.
+core.winding_surface_observations,tiles_from_volume_sources,alternative,field_inputs.hpp,tiles_from_volume_sources,native/field_inputs.cpp,Assemble phase-aligned volumes and normalized embedding channels from resident arrays. Source opening and receipts stay with the caller.
 sdk.__init__,Session.snapshot,alternative,session.hpp,load,sdk_integration.py,Check generation and field identity before the SDK packages the snapshot.
 sdk.__init__,Session.solve Session.resume Session.extend_budget,alternative,prepared.hpp,advance_until,sdk_integration.py,Check prepared recurrence advancement and cursor interpretation. The SDK also selects a locked action and handles managed state.
 sdk.__init__,Session.verify,candidate,prepared.hpp,verify,sdk_integration.py,Verify the prepared state through the selected session backend.

@@ -96,6 +96,23 @@ int main() try {
     Fixture f;
     run(f,false);
     run(f,true);
+    const auto config=f.folder/"export.json";
+    const auto dest=f.folder/"exported";
+    {
+        std::ofstream stream(config);
+        stream<<R"({"schema":"sprezzatura-export-afv-v1","source":{"source":"scan",
+          "level":0,"origin_xyz":[100,200,300],"spacing_xyz":[1,2,3],"shape":[4,4,512]},
+          "curves":[{"id":9007199254740993,"family":"H","xyz_um":[)";
+        for (int k=0;k<300;++k) stream<<(k?",":"")<<"["<<100+k<<",202,303]";
+        stream<<"]}]}";
+    }
+    auto report=parse_json(export_afv(config,dest));
+    check(report.at("block_count").size_value()==2,"block count");
+    auto curves=read_fibre_chains(dest/"fibres.afv",{},"H",1,0);
+    check(curves.size()==1 && curves[0].id==9007199254740993LL && curves[0].points.size()==300,
+          "lost exported AFV points");
+    for (std::size_t i=0;i<300;++i)
+        check(curves[0].points[i]==Vec{100+static_cast<double>(i),202,303},"wrong physical coordinates");
     std::cout<<"AFV tile selection, metadata and validation passed\n";
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

@@ -1,0 +1,51 @@
+name: Check the private Linux runner
+description: Check the service limits before any build or dependency installation.
+inputs:
+  docker:
+    description: Require the rootless daemon under the same resource limits.
+    default: 'false'
+  python-version:
+    description: Optional managed CPython version for this job only.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check the host, quotas and available space
+      working-directory: ${{ github.workspace }}
+      shell: bash
+      env:
+        REQUIRE_DOCKER: ${{ inputs.docker }}
+      run: |
+        case "$REQUIRE_DOCKER" in
+          true) python3 -I tools/ci_runner.py --docker ;;
+          false) python3 -I tools/ci_runner.py ;;
+          *) exit 64 ;;
+        esac
+        {
+          echo "PIP_NO_CACHE_DIR=1"
+          echo "UV_CACHE_DIR=$RUNNER_TEMP/uv-cache"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers"
+        } >> "$GITHUB_ENV"
+    - name: Create a fresh Python environment
+      if: inputs.python-version != ''
+      working-directory: ${{ github.workspace }}
+      shell: bash
+      env:
+        VERSION: ${{ inputs.python-version }}
+        UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/interpreters
+        UV_PYTHON_BIN_DIR: ${{ runner.temp }}/managed-bin
+      run: |
+        python3 -I -m venv "$RUNNER_TEMP/bootstrap"
+        "$RUNNER_TEMP/bootstrap/bin/python" -I -m pip install uv==0.13.13
+        uv="$RUNNER_TEMP/bootstrap/bin/uv"
+        "$uv" python install "$VERSION" --no-bin
+        base=$("$uv" python find --managed-python --system "$VERSION")
+        "$base" -I -m venv "$RUNNER_TEMP/ci-python"
+        "$RUNNER_TEMP/ci-python/bin/python" -I -c '
+        import sys
+        wanted = tuple(map(int, sys.argv[1].split(".")))
+        if sys.version_info[:len(wanted)] != wanted:
+            raise SystemExit("unexpected Python version")
+        print(sys.version)' "$VERSION"
+        echo "$RUNNER_TEMP/ci-python/bin" >> "$GITHUB_PATH"

@@ -3,6 +3,14 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Private CI runner · 14 December 2026
+
+The [setup guide](ci-runner.md) describes the Debian service, preflight and activation.
+The Linux and Lean jobs require an explicit readiness variable. GPU and Apple Silicon runs are manual.
+A skipped job supplies no evidence. Live service, Docker, numerical replay and hardware checks remain open.
+The [routing tests](../../tests/ci_workflows.py), [host tests](../../tests/ci_runner_test.py)
+and [device tests](../../tests/gpu_launcher_test.py) cover configuration and simulated failures.
+
 ## README verification · 14 December 2026
 
 The [quick start](../../README.md#quick-start) uses the standalone CPU executable.

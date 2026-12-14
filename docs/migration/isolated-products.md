@@ -71,4 +71,4 @@ On a miss the workflow saves the external uv cache before building any
 candidate wheel. The candidate and pytest install use a separate cache.
 There is no fallback key. Cache availability depends on GitHub's branch
 scope and retention. Compare restore status and install durations on
-matching hosted runs before attributing a speedup to this change.
+matching runs on the same runner before attributing a speedup to this change.

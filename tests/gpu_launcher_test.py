@@ -17,7 +17,7 @@ class GpuLauncher(unittest.TestCase):
         self.path = Path(tmp.name).resolve()
         self.root = self.path / "repo"
         (self.root / "tools").mkdir(parents=True)
-        for script in ("prepare_gpu.sh", "qualify_gpu.sh"):
+        for script in ("prepare_gpu.sh", "qualify_gpu.sh", "ci_gpu.sh"):
             shutil.copy(
                 Path(__file__).resolve().parents[1] / "tools" / script,
                 self.root / "tools",
@@ -49,7 +49,10 @@ class GpuLauncher(unittest.TestCase):
             """
 case "$2" in
     tools/installed_identity.py) exit 0 ;;
-    tools/gpu_environment.py) echo "$5" > "$OUT-devices"; echo 89 ;;
+    tools/gpu_environment.py)
+        echo "$5" > "$OUT-devices"
+        echo "${CUDA_VISIBLE_DEVICES-}" > "$OUT-visible"
+        echo 89 ;;
     *) exit 91 ;;
 esac
 """,
@@ -82,6 +85,69 @@ if [[ $1 == test-cuda && -n $INJECT_FAILURE ]]; then exit 1; fi
             check=False,
             capture_output=True,
             text=True,
+        )
+
+    def dispatch(self, multi, **extra):
+        self.script(
+            "nvidia-smi",
+            """
+case "$1 $2" in
+    "--id=0 --query-gpu=uuid,utilization.gpu") echo "$FIRST, ${UTILIZATION:-0}" ;;
+    "--id=1 --query-gpu=uuid,utilization.gpu") echo "$SECOND, 0" ;;
+    "--id=$FIRST --query-compute-apps=pid") echo "$BUSY_ZERO"; exit "${QUERY_EXIT:-0}" ;;
+    "--id=$SECOND --query-compute-apps=pid") echo "$BUSY_ONE" ;;
+    *) exit 93 ;;
+esac
+""",
+        )
+        env = self.env | {
+            "FIRST": "GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "SECOND": "GPU-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            "BUSY_ONE": "2761",
+            "CUDA_VISIBLE_DEVICES": "",
+            "PATH": f"{self.path}:{os.environ['PATH']}",
+        }
+        result = subprocess.run(
+            ["bash", "tools/ci_gpu.sh", self.sha, multi],
+            cwd=self.root,
+            env=env | extra,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result, env
+
+    def test_ci_single_allows_other_card_in_use(self):
+        result, env = self.dispatch("false")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.path / "out-visible").read_text().strip(), env["FIRST"])
+        self.assertEqual((self.path / "out-campaigns").read_text(), "test-cuda\n")
+
+    def test_ci_dual_requires_two_free_cards(self):
+        for multi, changes in (
+            ("", {}),
+            ("false", {"FIRST": "N/A"}),
+            ("false", {"BUSY_ZERO": "555"}),
+            ("false", {"UTILIZATION": "100"}),
+            ("false", {"UTILIZATION": "N/A"}),
+            ("false", {"QUERY_EXIT": "1"}),
+            ("true", {}),
+            (
+                "true",
+                {"SECOND": "GPU-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "BUSY_ONE": ""},
+            ),
+        ):
+            with self.subTest(multi=multi, changes=changes):
+                self.assertNotEqual(self.dispatch(multi, **changes)[0].returncode, 0)
+                self.assertFalse(self.out.exists())
+        result, env = self.dispatch("true", BUSY_ONE="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.path / "out-visible").read_text().strip(),
+            f"{env['FIRST']},{env['SECOND']}",
+        )
+        self.assertEqual(
+            (self.path / "out-campaigns").read_text(), "test-cuda\ntest-multigpu\n"
         )
 
     def test_single_device_requires_explicit_opt_in(self):

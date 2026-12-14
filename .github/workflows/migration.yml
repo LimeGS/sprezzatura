@@ -1,26 +1,72 @@
 name: Migration checks
+
 on:
-  pull_request:
   push:
     branches: [main]
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Select the preflight check or a complete platform suite
+        type: choice
+        options: [preflight, linux, macos]
+        default: preflight
 
 permissions:
   contents: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ''
+  SCIENCE_PYTHON: ''
+  CORE_PYTHON: ''
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  MAX_JOBS: '4'
+  MAKEFLAGS: '-j4'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+
+concurrency:
+  group: ${{ inputs.target == 'macos' && 'sprezzatura-macos' || 'sprezzatura-gpu-1' }}
+  queue: max
+  cancel-in-progress: false
+
 jobs:
-  cpp:
-    name: Standalone C++ source distribution
-    runs-on: ubuntu-latest
+  preflight:
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.target == 'preflight'
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install CPU dependencies
+      - uses: ./.github/actions/runner-guard
+        with:
+          python-version: '3.12'
+          docker: 'true'
+      - name: Check build tools and report the CPU profile
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev libblosc1 libzstd1 liblapack3 libsqlite3-0 libcurl4-openssl-dev
+          bash tools/locked_cpu.sh fingerprint
+          docker compose version
+          python -c 'from tools.golden_cpu import replay_profile; print(replay_profile())'
+  cpp:
+    name: Standalone C++ source distribution
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
       - name: Build the archived sources and run native tests
         run: |
           root="$RUNNER_TEMP/cpp"
@@ -41,16 +87,25 @@ jobs:
           if grep -i libpython "$root/libraries"; then exit 1; fi
           env -i PATH=/nonexistent "$exe" demo --output "$root/demo"
           env -i PATH=/nonexistent "$exe" verify --output "$root/demo/run"
+
   pilot:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/runner-guard
         with:
           python-version: '3.12'
+          docker: 'true'
       - run: python -m pip install ruff==0.17.6 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
       - run: |
           ruff check tools tests benchmarks python/sprezzatura deploy/native
@@ -91,27 +146,36 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
       - name: Retain the pilot for private evaluation only
         if: github.event.repository.private
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/cpu-pilot/*.tar
             ${{ runner.temp }}/cpu-pilot/recovery.json
+          retention-days: 3
           if-no-files-found: error
+
   studio-web:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: studio/apps/web
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: ./.github/actions/runner-guard
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: studio/apps/web/package-lock.json
+          package-manager-cache: false
       - name: Install locked frontend and build the production bundle
         run: |
           npm ci --no-audit --no-fund
@@ -119,19 +183,31 @@ jobs:
           npm run build
       - name: Exercise browser requests against the reference API fixtures
         run: |
-          npx --no-install playwright install --with-deps chromium
+          npx --no-install playwright install chromium
           npm run test:e2e -- e2e/http-idempotency.spec.ts e2e/native-prepared.spec.ts e2e/mesh-flattener.spec.ts e2e/session-auth.spec.ts e2e/module-inputs.spec.ts
+
   core-cpu:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 90
     strategy:
+      max-parallel: 1
+      fail-fast: false
       matrix:
         python: ['3.11', '3.12']
     defaults:
       run:
         working-directory: components/core
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
         with:
           python-version: ${{ matrix.python }}
       - run: |
@@ -143,31 +219,53 @@ jobs:
           mypy
           python -m pytest -q --cov=src --cov-report=term-missing
           python examples/benchmark_demo.py --output "$RUNNER_TEMP/demo"
+
   cli-preflight:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: components/cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
         with:
           python-version: '3.12'
       - run: |
           python -m pip install pytest PyYAML ruff==0.16.9
+          python -I "$GITHUB_WORKSPACE/tests/ci_workflows.py"
           ruff format --check .
           ruff check .
           python -m pytest -q --durations=30 -o pythonpath= .github/tests/test_ci_workflows.py tests/test_container_layout.py tests/test_install_script.py
+
   native-arm64:
-    runs-on: macos-15
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.target == 'macos' &&
+      vars.SPREZZATURA_MACOS_READY == 'true'
+    runs-on: [self-hosted, macOS, ARM64, sprezzatura-ci]
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
+      - run: |
+          python -m venv "$RUNNER_TEMP/ci-python"
+          echo "$RUNNER_TEMP/ci-python/bin" >> "$GITHUB_PATH"
       - name: Build and exercise the native CPU and standalone SDK on Apple Silicon
         shell: bash
         run: |
@@ -180,27 +278,27 @@ jobs:
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.dylib"
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles"
+
   installed-science:
-    # A repository administrator may select an isolated compatible Linux
-    # runner. Fork PRs must stay on the standard hosted pool.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.SPREZZATURA_REPLAY_RUNNER || 'ubuntu-24.04' }}
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'push' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 180
     env:
       WINDING_FLATBOI_OFFLINE: '1'
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/runner-guard
         with:
           python-version: '3.12.12'
-      - name: Native CT build dependencies (Linux)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libcurl4-openssl-dev libblosc-dev libzstd-dev liblz4-dev libsqlite3-dev nlohmann-json3-dev zlib1g-dev libtiff-dev libpng-dev libjpeg-dev
+          docker: 'true'
       - name: Identify the native reader build environment
         id: native-env
         run: |
@@ -211,15 +309,15 @@ jobs:
       # Always install candidate wheels from the current checkout in a new venv.
       - name: Restore locked CPU build cache
         id: cpu-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/locked-uv
-          key: science-ubuntu24-${{ runner.arch }}-${{ steps.native-env.outputs.digest }}
+          key: science-debian13-${{ runner.arch }}-${{ steps.native-env.outputs.digest }}
       - name: Install the locked external CPU runtime
         run: bash tools/locked_cpu.sh sync
       - name: Save locked CPU build cache
         if: steps.cpu-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/locked-uv
           key: ${{ steps.cpu-cache.outputs.cache-primary-key }}
@@ -245,12 +343,13 @@ jobs:
           test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
       - name: Keep a failed comparison available during the remaining checks
         if: ${{ failure() && steps.golden.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cpu-diagnostic-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/golden-cpu/receipt.json
             ${{ runner.temp }}/golden-cpu/dependencies.json
+          retention-days: 3
           if-no-files-found: error
       - name: Compare native CPU UV coordinates, topology and exact non-UV products
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
@@ -331,7 +430,7 @@ jobs:
           make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../docs/migration/compatibility.csv
       - name: Preserve the evidence for the installed CPU run
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cpu-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: |
@@ -343,6 +442,7 @@ jobs:
             ${{ runner.temp }}/ct-check/result.json
             ${{ runner.temp }}/restarts/result.json
             ${{ runner.temp }}/cli-replay.xml
+          retention-days: 3
           if-no-files-found: error
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}

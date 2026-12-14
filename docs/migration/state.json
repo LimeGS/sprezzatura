@@ -1,4 +1,15 @@
 {
+  "private_ci": {
+    "date": "2026-12-14",
+    "base": "56cfe070f6cea4ec94e611ee89a4c605874427f4",
+    "runner": "gpu-1",
+    "guide": "docs/migration/ci-runner.md",
+    "activation": "SPREZZATURA_CI_READY",
+    "host_preflight": "NOT_RUN",
+    "linux_and_lean": "NOT_RUN",
+    "gpu": "NOT_RUN",
+    "macos_arm64": "NOT_RUN"
+  },
   "readme_verification": {
     "date": "2026-12-14",
     "base": "a1634952c60286c4e749bb408f80328902929dae",

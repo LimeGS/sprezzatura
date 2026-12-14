@@ -7,8 +7,8 @@ For the standalone C++ CLI and static SDK, use the [C++ archives](../native-pack
 If the CPU replay fails with a receipt, an additional
 `cpu-diagnostic-<sha>-<attempt>` exposes that failure before the longer
 integration checks complete. Keep it separate from passing evidence.
-The name identifies the exact checkout SHA and workflow attempt. On a pull
-request this is the tested merge ref. Use the matching push for a main build.
+The name identifies the exact checkout SHA and workflow attempt on `main`.
+Use the matching workflow run. Download the artifacts within three days.
 
 * `cpu-evidence-<sha>-<attempt>` keeps the available CPU comparison, dependencies,
   prepared mesh, CT, recovery and CLI replay receipts even when the comparison

@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/blocks.h"
 
 #include "arithmetic.hpp"
@@ -19,9 +20,9 @@ int invoke(char* error, F operation) noexcept {
         operation();
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown block engine exception");
+        wf::detail::fail(error, "unknown block engine exception");
     }
     return 1;
 }

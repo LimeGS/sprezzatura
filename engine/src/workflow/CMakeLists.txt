@@ -12,7 +12,7 @@ add_library(wf_workflow STATIC
   ${field_sources}
   ../sampling/ct.cpp
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
-  json.cpp events.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
+  json.cpp events.cpp events_read.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
   volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp
   inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   calibration.cpp correction.cpp crossings.cpp uvw.cpp
@@ -41,7 +41,7 @@ install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include COMPONENT cpp-sdk)
 
 if(BUILD_TESTING)
-  foreach(unit IN ITEMS arrays events fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
+  foreach(unit IN ITEMS arrays events error_text fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
                         prediction winding_import scroll sweeps stream_verify turn stitch
                         prepare_grid slabs resample infer_tiles calibration correction crossings uvw)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
@@ -67,6 +67,8 @@ if(BUILD_TESTING)
            $<TARGET_FILE:workflow_resample_test> $<TARGET_FILE:workflow_winding_import_test>
            ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:workflow_infer_tiles_test>)
   add_test(NAME workflow-rolled COMMAND workflow_slim_cpu_test --rolled)
+  add_library(wf_nvml_stub MODULE ${PROJECT_SOURCE_DIR}/tests/native/nvml_stub.cpp)
+  add_test(NAME workflow-event-gpu COMMAND workflow_events_test $<TARGET_FILE:wf_nvml_stub>)
   add_test(NAME workflow-event-log COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-events.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
   add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-mcp.sh

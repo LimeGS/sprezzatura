@@ -20,6 +20,8 @@ struct Limits {
     double stall_seconds = 900;
     double disk_free_min = 0.10;
     double memory_used_max = 0.90;
+    double gpu_idle_seconds = 600;      // all visible GPUs below gpu_idle_max
+    double gpu_idle_max = 0.05;
     std::size_t residual_rising = 5;
     Policy policy = Policy::warn;
     bool watchdog = true;
@@ -27,7 +29,8 @@ struct Limits {
 
 // Read SPREZZATURA_WATCHDOG, SPREZZATURA_HEARTBEAT_SECONDS,
 // SPREZZATURA_STALL_SECONDS, SPREZZATURA_DISK_FREE_MIN,
-// SPREZZATURA_MEMORY_USED_MAX and SPREZZATURA_RESIDUAL_RISING.
+// SPREZZATURA_MEMORY_USED_MAX, SPREZZATURA_RESIDUAL_RISING and
+// SPREZZATURA_GPU_IDLE_SECONDS.
 // An invalid value throws std::invalid_argument.
 Limits limits_from_environment();
 
@@ -56,6 +59,19 @@ bool stop_requested();
 // Write run.end, stop the watchdog and close the file. The result is the
 // status that the command published, or empty.
 void close(std::string_view status, int exit_code, std::string_view result = {});
+
+// Readers. They never modify the log. They skip a line that is not a
+// complete JSON object and count it in "skipped_lines".
+// snapshot returns the current state of the latest attempt as
+// sprezzatura-monitor-v1 JSON. report returns the history of all attempts
+// as sprezzatura-report-v1 JSON.
+std::string snapshot(const Path& log);
+std::string report(const Path& log);
+// Exit code for a snapshot: 0 running or finished, 3 paused, 5 active
+// warning, 6 failed, crashed, interrupted or lost.
+int exit_code(const std::string& snapshot_json);
+// One text line for an operator terminal.
+std::string describe(const std::string& snapshot_json);
 
 // RAII helper for one stage. The destructor reports "failed" unless
 // done() was called.

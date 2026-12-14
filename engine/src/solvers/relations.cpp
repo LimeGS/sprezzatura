@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/relations.h"
 
 #include "accuracy.hpp"
@@ -431,9 +432,9 @@ extern "C" int wf_relations_solve_v1(const Field* field, const Field* lower, dou
         solve(*field, lower, delta, field_atol, outer_iterations, policy, output, factors, history, *report);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "native relation solve failed");
+        wf::detail::fail(error, "native relation solve failed");
     }
     return 1;
 }

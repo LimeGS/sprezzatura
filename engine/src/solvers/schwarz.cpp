@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/schwarz.h"
 
 #include "accuracy.hpp"
@@ -472,9 +473,9 @@ int run(const Field* input, const Settings* options, double* output, size_t capa
         *report = solve(*input, *options, output, callback, receive, context);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown Schwarz solve failure");
+        wf::detail::fail(error, "unknown Schwarz solve failure");
     }
     return 1;
 }
@@ -490,7 +491,7 @@ extern "C" int wf_schwarz_solve_history_v1(const Field* input, const Settings* o
                                            size_t capacity, Report* report, wf_schwarz_history_v1 receive,
                                            void* context, char error[256]) {
     if (!receive) {
-        if (error) std::snprintf(error, 256, "missing Schwarz history receiver");
+        wf::detail::fail(error, "missing Schwarz history receiver");
         return 1;
     }
     return run(input, options, output, capacity, report, nullptr, receive, context, error);

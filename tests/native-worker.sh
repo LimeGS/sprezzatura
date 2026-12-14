@@ -47,6 +47,13 @@ attempt 1
 test ! -e "$work/frozen-result"
 rm "$root/linked.npz"
 attempt 3 PAUSED
+# A working attempt appends to the log beside its output. The refused
+# assignment above never started work and left no record.
+log=$work/frozen-result.events.jsonl
+[[ $(grep -c '"event":"run.start"' "$log") == 1 ]] || { echo "worker attempt was not logged once" >&2; exit 1; }
+[[ $(head -n 1 "$log") == *'"command":"worker run"'* ]] || { echo "worker command was not logged" >&2; exit 1; }
+[[ $(tail -n 1 "$log") == *'"event":"run.end","status":"incomplete","result":"PAUSED","exit_code":3'* ]] ||
+    { echo "worker pause was not logged" >&2; exit 1; }
 
 run='"sprezzatura","run","--config","recipe.json"'
 cfg=',"config_sha256":"'"$config"'"'

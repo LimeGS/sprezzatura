@@ -99,6 +99,15 @@ void lifecycle(const Path& root) {
     check(end.at("event").str() == "run.end" && end.at("status").str() == "error" &&
           end.at("exit_code").integer() == 1 && end.at("result").str() == "PAUSED", "invalid end");
 
+    auto view = parse_json(events::snapshot(file));
+    check(view.at("schema").str() == "sprezzatura-monitor-v1" && view.at("state").str() == "error" &&
+          view.at("error").str() == message && view.at("attempt").integer() == 1 &&
+          view.at("stages").array().size() == 2 && view.at("stages").array()[1].at("status").str() == "failed" &&
+          view.at("progress").at("fraction").number() == 0.5 && view.at("skipped_lines").integer() == 0,
+          "invalid snapshot");
+    check(events::exit_code(events::snapshot(file)) == 6, "failed run must exit 6");
+    check(events::describe(events::snapshot(file)).find(" error attempt 1 ") != std::string::npos, "description");
+
     // A second process invocation keeps the identifier and counts the attempt.
     events::open(file, "resume", std::string(64, 'a'), root / "run", quiet());
     events::close("ok", 0);
@@ -106,6 +115,27 @@ void lifecycle(const Path& root) {
     check(list.size() == 10 && list[8].at("attempt").integer() == 2 &&
           list[8].at("run_id").str() == start.at("run_id").str() && list[8].at("seq").integer() == 0,
           "attempt was not continued");
+    check(events::exit_code(events::snapshot(file)) == 0, "finished run must exit 0");
+    events::open(file, "resume", "", root / "run", quiet());
+    events::close("ok", 0, "PAUSED");
+    check(parse_json(events::snapshot(file)).at("state").str() == "paused" &&
+          events::exit_code(events::snapshot(file)) == 3, "paused run must exit 3");
+    // Readers skip damaged lines and count them.
+    {
+        std::ofstream damage(file, std::ios::app);
+        damage << "{\"v\":1,\"event\":\n" << "not json\n" << "{\"v\":1,\"cut";
+    }
+    const auto history = parse_json(events::report(file));
+    check(history.at("schema").str() == "sprezzatura-report-v1" && history.at("attempts").array().size() == 3 &&
+          history.at("skipped_lines").integer() == 3 && history.at("state").str() == "paused" &&
+          history.at("first_error").at("attempt").integer() == 1 &&
+          history.at("first_error").at("message").str() == message &&
+          history.at("attempts").array()[0].at("state").str() == "error", "invalid report");
+    try {
+        events::snapshot(root / "absent.jsonl");
+        check(false, "read a missing log");
+    } catch (const std::runtime_error&) {
+    }
 }
 
 void watchdog(const Path& root) {
@@ -121,10 +151,17 @@ void watchdog(const Path& root) {
     check(!events::stop_requested(), "premature stop");
     pause(0.4);
     check(events::stop_requested(), "stall did not request a stop");
+    // The open attempt belongs to this live process.
+    check(parse_json(events::snapshot(file)).at("state").str() == "warning" &&
+          events::exit_code(events::snapshot(file)) == 5, "active warning must exit 5");
     events::progress("field", 1, 2);
+    auto live = parse_json(events::snapshot(file));
+    check(live.at("state").str() == "running" && live.at("active_warnings").array().empty() &&
+          live.at("resources").has("disk_free_bytes") && live.at("progress_age_s").number() < 0.3, "invalid live view");
     pause(0.4);
     events::close("ok", 0);
     const auto list = records(file);
+    check(count(list, "recovered") == 1, "stall recovery not recorded");
     check(count(list, "heartbeat") >= 4, "missing heartbeats");
     // One warning per episode. Progress ends the first episode.
     check(count(list, "warning", "stall") == 2, "expected two stall episodes");
@@ -158,6 +195,7 @@ void residuals(const Path& root) {
     events::close("ok", 0);
     const auto list = records(file);
     check(count(list, "warning", "residual_rising") == 1, "rising residual not reported once");
+    check(count(list, "recovered") == 1, "residual recovery not recorded");
     check(count(list, "warning", "residual_nonfinite") == 1, "nonfinite residual not reported");
     check(list[list.size() - 3].at("residual").is_null(), "nonfinite residual must be null");
 }
@@ -201,10 +239,58 @@ void abrupt(const Path& root, int sig) {
         for (const auto& r : list)
             if (r.at("event").str() == "crash") check(r.at("signal").integer() == sig, "wrong signal");
     }
+    const auto view = parse_json(events::snapshot(file));
+    check(view.at("state").str() == (sig == SIGKILL ? "lost" : "crashed") &&
+          events::exit_code(events::snapshot(file)) == 6, "abrupt exit must read as lost or crashed");
+    if (sig == SIGKILL)
+        check(view.at("progress").at("stage").str() == "field" && view.at("progress").has("residual"), "lost progress");
+    else check(view.at("signal").integer() == sig, "signal not reported");
     // The next attempt appends to the same history.
     events::open(file, "resume", "", root / "abrupt", quiet());
     events::close("ok", 0);
     check(records(file).back().at("attempt").integer() == 2, "attempt after abrupt exit");
+}
+
+// Idle devices are a cost signal. They never stop the work.
+void gpus(const Path& root, const char* stub) {
+    ::setenv("SPREZZATURA_NVML", stub, 1);
+    const auto file = root / "gpu.events.jsonl";
+    events::Limits l;
+    l.heartbeat_seconds = 0.02;
+    l.stall_seconds = 0;
+    l.disk_free_min = 0;
+    l.memory_used_max = 0;
+    l.gpu_idle_seconds = 0.1;
+    l.policy = events::Policy::stop;
+    events::open(file, "test", "", root / "gpu", l);
+    pause(0.4);
+    check(!events::stop_requested(), "idle GPU requested a stop");
+    const auto view = parse_json(events::snapshot(file));
+    events::close("ok", 0);
+    ::unsetenv("SPREZZATURA_NVML");
+    const auto list = records(file);
+    check(count(list, "warning", "gpu_idle") == 1, "idle GPU not reported once");
+    for (const auto& r : list) {
+        if (r.at("event").str() == "warning") check(r.at("action").str() == "none", "idle GPU action");
+        if (r.at("event").str() != "heartbeat") continue;
+        const auto& devices = r.at("gpus").array();
+        check(devices.size() == 2 && devices[1].at("index").integer() == 1 &&
+              devices[0].at("utilization").number() == 0.01 &&
+              devices[0].at("memory_used_bytes").size_value() == (1ULL << 30) &&
+              devices[0].at("memory_total_bytes").size_value() == (8ULL << 30), "invalid GPU counters");
+    }
+    check(view.at("state").str() == "warning" && view.at("resources").at("gpus").array().size() == 2, "GPU view");
+    check(parse_json(events::report(file)).at("attempts").array()[0].at("peak_gpu_utilization").number() == 0.01,
+          "GPU peak");
+
+    // A missing library leaves the heartbeat without device counters.
+    ::setenv("SPREZZATURA_NVML", (root / "absent.so").c_str(), 1);
+    const auto plain = root / "nogpu.events.jsonl";
+    events::open(plain, "test", "", root / "nogpu", l);
+    pause(0.1);
+    events::close("ok", 0);
+    ::unsetenv("SPREZZATURA_NVML");
+    for (const auto& r : records(plain)) check(!r.has("gpus"), "counters without a library");
 }
 
 void environment(const Path& root) {
@@ -236,8 +322,13 @@ void environment(const Path& root) {
 }
 }  // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     Directory dir;
+    if (argc == 2) {
+        gpus(dir.root, argv[1]);
+        std::cout << "event GPU counters: PASS\n";
+        return 0;
+    }
     environment(dir.root);
     lifecycle(dir.root);
     watchdog(dir.root);

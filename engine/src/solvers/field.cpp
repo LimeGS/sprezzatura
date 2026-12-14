@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/field.hpp"
 
 #include "arithmetic.hpp"
@@ -214,9 +215,9 @@ extern "C" int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, 
         *report = wf::solve(*input, output, policy, *metadata);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown field solve failure");
+        wf::detail::fail(error, "unknown field solve failure");
     }
     return 1;
 }
@@ -238,9 +239,9 @@ extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* ou
         *report = wf::solve_fp32(*input, output);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown FP32 field solve failure");
+        wf::detail::fail(error, "unknown FP32 field solve failure");
     }
     return 1;
 }
@@ -260,9 +261,9 @@ extern "C" int wf_field_solve_certified_v1(const wf_field_input_v1* input, int p
         *report = wf::solve(*input, output, policy, *metadata, field_atol, accuracy);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown field certification failure");
+        wf::detail::fail(error, "unknown field certification failure");
     }
     return 1;
 }

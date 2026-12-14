@@ -1,3 +1,4 @@
+#include "wf/error.h"
 #include "wf/stream_verify.hpp"
 #include "wf/arrays.hpp"
 #include "wf/global.h"
@@ -35,7 +36,7 @@ bool next(const wf_global_v1& state, Window& box) {
     char error[256]{};
     const int rc = wf_global_next_v1(&state, key.data(), box.lo.data(), box.hi.data(), error);
     if (rc == 2) return false;
-    require(!rc, error);
+    require(!rc, wf::error_text(error).c_str());
     return true;
 }
 
@@ -206,7 +207,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         rows.bind(rhs,true);
         wf_global_norm_v1 region{};
         char error[256]{};
-        require(!wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error),error);
+        require(!wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error),wf::error_text(error).c_str());
     } while (next(state,box));
 
     require(state.fixed_error == 0, "streamed field changed a fixed anchor");

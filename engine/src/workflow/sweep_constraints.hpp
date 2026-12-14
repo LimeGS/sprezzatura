@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wf/error.h"
 #include "wf/arrays.hpp"
 #include "wf/field.h"
 #include "wf/pipeline.hpp"
@@ -128,7 +129,7 @@ struct Archive {
         const auto ordered=gauge_values();
         const auto gauge=fp32 ? wf_constraint_gauge_fp32_v1 : wf_constraint_gauge_v1;
         check(!gauge(groups.size(),width,ordered.size(),nullptr,ordered.data(),
-                     weights.data(),groups.data(),&anchored,error),error);
+                     weights.data(),groups.data(),&anchored,error),wf::error_text(error).c_str());
         return anchored!=0;
     }
 };
@@ -241,7 +242,7 @@ struct Rows {
         wf_stencil_plan_v1* plan=nullptr;
         wf_stencil_view_v1 view{};
         char error[256]{};
-        check(!wf::restrict_page(&archive,low,high,labels,&plan,&view,error),error);
+        check(!wf::restrict_page(&archive,low,high,labels,&plan,&view,error),wf::error_text(error).c_str());
         std::unique_ptr<wf_stencil_plan_v1,decltype(&wf_stencil_plan_free_v1)>
             hold(plan,wf_stencil_plan_free_v1);
         if (!view.rows) return;

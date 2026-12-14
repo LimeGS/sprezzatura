@@ -89,7 +89,8 @@ add_library(wf_solver SHARED
   engine/src/storage/checkpoint.cpp
   engine/src/solvers/binding.cpp
   engine/src/solvers/grid_binding.cpp
-  engine/src/solvers/consensus_binding.cpp)
+  engine/src/solvers/consensus_binding.cpp
+  engine/src/solvers/error.cpp)
 target_link_libraries(wf_solver PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads)
 wf_flags(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)

@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/restrict.h"
 
 #include "arithmetic.hpp"
@@ -32,9 +33,9 @@ template<class F> int guarded(char* error, F operation) noexcept {
         operation();
         return 0;
     } catch (const std::exception& ex) {
-        std::snprintf(error, 256, "%s", ex.what());
+        wf::detail::fail(error, ex.what());
     } catch (...) {
-        std::snprintf(error, 256, "unknown stencil error");
+        wf::detail::fail(error, "unknown stencil error");
     }
     return 1;
 }

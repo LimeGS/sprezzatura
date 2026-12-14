@@ -1,3 +1,4 @@
+#include "wf/error.h"
 #include "wf/sweeps.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
@@ -428,7 +429,7 @@ struct Window {
         Values result(in.nodes);
         wf_field_report_v1 report{};
         char error[256]{};
-        require(!p.solve(&in,result.data(),result.size(),&report,error),error);
+        require(!p.solve(&in,result.data(),result.size(),&report,error),wf::error_text(error).c_str());
         require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
                 std::isfinite(report.residual_scale) && report.residual_scale>0 &&
                 report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");
@@ -517,7 +518,7 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
         char error[256]{};
         auto rc=wf_global_next_v1(&state,key.data(),lo.data(),hi.data(),error);
         if (rc==2) break;
-        require(!rc,error);
+        require(!rc,wf::error_text(error).c_str());
         const Window zone(p,field,key,false);
         require(lo==zone.lo && hi==zone.hi,"wrong verification window");
         const auto in=zone.input(p);

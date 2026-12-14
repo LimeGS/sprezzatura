@@ -9,7 +9,9 @@ The [schema](../schemas/events.json) defines each record.
 
 A command that takes `--output DIR` and can change it writes `DIR.events.jsonl` beside that path.
 The file stays outside the workflow directory. Receipts, hashes and `verify` exclude it.
-`status`, `verify`, `plan`, `doctor`, `hash`, `inspect`, `verify-tifxyz`, `worker` and `mcp` write no log.
+`status`, `verify`, `plan`, `doctor`, `hash`, `inspect`, `verify-tifxyz`, `monitor`, `report` and `mcp` write no log.
+A [worker](native-worker.md) attempt that starts work writes `OUTPUT.events.jsonl` beside the job output inside its workspace.
+Its `command` member has the prefix `worker`. A refused assignment, `cancel` and the verification jobs write no log.
 
 | Variable | Effect | Default |
 | --- | --- | --- |
@@ -20,6 +22,8 @@ The file stays outside the workflow directory. Receipts, hashes and `verify` exc
 | `SPREZZATURA_DISK_FREE_MIN` | Smallest accepted free fraction of the output filesystem. Zero disables the check. | 0.10 |
 | `SPREZZATURA_MEMORY_USED_MAX` | Largest accepted used fraction of host memory. Zero disables the check. | 0.90 |
 | `SPREZZATURA_RESIDUAL_RISING` | Consecutive residual increases that trigger a warning. Zero disables the check. | 5 |
+| `SPREZZATURA_GPU_IDLE_SECONDS` | Longest accepted time with every GPU below 5 % utilization. Zero disables the check. | 600 |
+| `SPREZZATURA_NVML` | Path of the NVIDIA management library | `libnvidia-ml.so.1` |
 
 The command rejects an invalid value before it starts work.
 The log file has mode 0600. It contains host names and absolute paths. Keep it private.
@@ -41,8 +45,9 @@ A stage record names its `stage`.
 | `stage.start` | `stage` | A pipeline stage started. |
 | `stage.end` | `stage`, `status` | The stage ended as `ok`, `paused` or `failed`. |
 | `progress` | `stage`, `done`, `total`, optional `residual` | Work advanced. A zero `total` means unknown. A nonfinite residual is `null`. |
-| `heartbeat` | `progress_age_s`, memory and disk counters when available | The process is alive. The age measures time since the last progress or stage change. |
+| `heartbeat` | `progress_age_s`, memory, disk and `gpus` counters when available | The process is alive. The age measures time since the last progress or stage change. |
 | `warning` | `kind`, `message`, `action` | The watchdog found a condition. `action` is `none` or `stop`. |
+| `recovered` | `kind` | The condition of an earlier warning ended. |
 | `error` | `message` | The command failed. The message is complete. |
 | `crash` | `signal` | A fatal signal arrived. The stack trace goes to standard error. |
 | `run.end` | `status`, `result`, `exit_code`, `seconds` | The invocation ended. |
@@ -65,14 +70,62 @@ The watchdog records one warning per episode. A later progress record ends a `st
 | `residual_rising` | The residual of one stage rose for the configured number of consecutive reports. |
 | `disk_low` | The free fraction of the output filesystem is below the limit. |
 | `memory_high` | The used fraction of host memory is above the limit. |
+| `gpu_idle` | Every visible GPU stayed below 5 % utilization for the idle limit. |
 
-With `SPREZZATURA_WATCHDOG=stop`, a warning requests the same cooperative pause as a `STOP` file.
+A `recovered` record ends the episode of `stall`, `residual_rising`, `disk_low`, `memory_high` or `gpu_idle`.
+`residual_nonfinite` stays active until the attempt ends.
+
+The watchdog loads the NVIDIA management library when the driver provides it. A host without it reports no `gpus` member.
+Each `gpus` entry has `index`, `utilization` from 0 to 1, `memory_used_bytes` and `memory_total_bytes`.
+The counters cover every visible device, including devices that this run does not use.
+`gpu_idle` reports a cost. Its `action` is always `none`.
+
+With `SPREZZATURA_WATCHDOG=stop`, every other warning requests the same cooperative pause as a `STOP` file.
 The run then pauses at its next supported boundary and keeps its committed work.
 A process that never reaches a boundary cannot pause itself. Use the heartbeat age to detect this case.
 
+## Monitor a run
+
+Three read-only commands use the log alone. Select it with `--output DIR` or `--log FILE`.
+
+```sh
+sprezzatura monitor --output DIR                 # follow until the attempt ends
+sprezzatura monitor --output DIR --once          # one JSON snapshot
+sprezzatura report --output DIR                  # history of all attempts
+```
+
+`monitor` prints one text line per interval. `--interval SECONDS` accepts 0.05 to 3600 and defaults to 5.
+The line shows the state, elapsed time, stage, progress, estimated time left, residual, idle time and resources.
+`monitor --once` prints a `sprezzatura-monitor-v1` object for the latest attempt.
+`report` prints a `sprezzatura-report-v1` object with stage durations, warning counts, resource extremes and the first error of each attempt.
+Both readers count each skipped line in `skipped_lines`.
+
+| State | Meaning | Exit code |
+| --- | --- | --- |
+| `running` | The attempt is open without an active warning. | 0 |
+| `ok` | The attempt ended and the command succeeded. | 0 |
+| `unknown` | The attempt is open on another host with the watchdog disabled. | 0 |
+| `paused` | The attempt ended with the result `PAUSED`. | 3 |
+| `warning` | The attempt is open with an active warning. | 5 |
+| `error`, `incomplete`, `interrupted` | The attempt ended with a failure, a nonzero exit or a signal. | 6 |
+| `crashed` | A fatal signal ended the attempt. | 6 |
+| `lost` | The attempt has no end record and its process is gone. | 6 |
+
+In follow mode, `monitor` returns the code of the final state.
+On the host of the run, `lost` means that the recorded process identifier no longer exists.
+On another host, `lost` means that the last record is older than three heartbeats and 120 s.
+The estimate divides the remaining count by the observed rate of the current progress stage.
+
+## Complete error text
+
+`wf_last_error_v1` in `wf/error.h` returns the complete text of the last failure of a `wf_*` call on the calling thread.
+The 256-byte buffer of each entry point keeps the first 255 bytes of the same text.
+The standalone command reports the complete text in its `error` record and on standard error.
+
 ## Limits
 
-Memory counters use `/proc` and exist on Linux only. The log has no GPU counters.
-The C interface still limits solver error text to 255 bytes before it reaches the command.
-The imported Python command, Studio and the worker do not write this format.
+Memory counters use `/proc` and exist on Linux only. GPU counters need the NVIDIA management library.
+The CUDA plugin and the cuDSS library still limit their own error text to their buffer size.
+The imported Python command and Studio do not write or read this format.
+A reused process identifier on the same host can hide a `lost` attempt.
 A log that cannot open is reported on standard error. The work continues without a log.

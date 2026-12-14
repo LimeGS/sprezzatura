@@ -84,7 +84,8 @@ struct Attempt {
 
 struct History {
     std::string run_id;
-    std::vector<Attempt> attempts;
+    std::map<std::uint64_t, Attempt> attempts;
+    Json first_error;
     std::uint64_t skipped = 0;
 };
 
@@ -95,29 +96,36 @@ std::uint64_t member(const Json& r, const char* key, std::uint64_t fallback) {
 void feed(History& h, const Json& r) {
     const auto& event = r.at("event").str();
     const auto number = r.at("attempt").size_value();
-    if (h.run_id.empty()) h.run_id = r.at("run_id").str();
-    if (event == "run.start" || h.attempts.empty() || h.attempts.back().number != number) {
-        auto& fresh = h.attempts.emplace_back();
-        fresh.number = number;
-    }
-    auto& a = h.attempts.back();
-    if (event == "crash") {
-        a.crashed = true;
-        a.signal = r.at("signal").integer();
-        return;
-    }
-    a.last_time = r.at("time").str();
-    a.last = epoch(a.last_time);
+    const auto& id = r.at("run_id").str();
+    if (number == 0 || id.empty() || (!h.run_id.empty() && h.run_id != id))
+        throw std::invalid_argument("invalid event identity");
+    // Concurrent processes share one log. Only a complete start can create
+    // an attempt. Later lines can belong to any previously started writer.
     if (event == "run.start") {
-        a.start_time = a.last_time;
-        a.start = a.activity = a.last;
+        Attempt a;
+        a.number = number;
+        a.start_time = a.last_time = r.at("time").str();
+        a.start = a.activity = a.last = epoch(a.last_time);
         a.command = r.at("command").str();
         a.host = r.at("host").str();
         a.pid = r.at("pid").size_value();
         a.watchdog = r.at("watchdog").str();
         a.heartbeat_seconds = r.at("heartbeat_seconds").number();
         a.stall_seconds = r.at("stall_seconds").number();
-    } else if (event == "stage.start") {
+        if (!h.attempts.emplace(number, std::move(a)).second)
+            throw std::invalid_argument("duplicate event attempt");
+        if (h.run_id.empty()) h.run_id = id;
+        return;
+    }
+    auto& a = h.attempts.at(number);
+    if (event == "crash") {
+        a.signal = r.at("signal").integer();
+        a.crashed = true;
+        return;
+    }
+    a.last_time = r.at("time").str();
+    a.last = epoch(a.last_time);
+    if (event == "stage.start") {
         a.stage = r.at("stage").str();
         a.activity = a.last;
         a.stages.push_back({a.stage, "running", a.last, -1});
@@ -164,6 +172,8 @@ void feed(History& h, const Json& r) {
         a.active.erase(r.at("kind").str());
     } else if (event == "error") {
         if (a.error.empty()) a.error = r.at("message").str();
+        if (h.first_error.is_null())
+            h.first_error = Json(Object{{"attempt", whole(number)}, {"message", text(a.error)}});
     } else if (event == "run.end") {
         a.ended = true;
         a.status = r.at("status").str();
@@ -248,7 +258,7 @@ std::string bytes(double n) {
 
 std::string snapshot(const Path& log) {
     const auto h = read(log);
-    const auto& a = h.attempts.back();
+    const auto& a = h.attempts.rbegin()->second;
     const double at = now();
     const auto current = state(a, at);
     const bool open = current == "running" || current == "warning" || current == "unknown";
@@ -356,11 +366,9 @@ std::string report(const Path& log) {
     const double at = now();
     Json::List attempts;
     double total = 0;
-    Json first_error;
     std::map<std::string, std::uint64_t> warnings;
-    for (const auto& a : h.attempts) {
-        const bool last = &a == &h.attempts.back();
-        const auto current = last ? state(a, at) : a.crashed ? "crashed" : a.ended ? state(a, at) : "lost";
+    for (const auto& [number, a] : h.attempts) {
+        const auto current = state(a, at);
         const bool open = current == "running" || current == "warning" || current == "unknown";
         const double seconds = (open ? at : a.last) - a.start;
         total += seconds;
@@ -369,7 +377,7 @@ std::string report(const Path& log) {
             kinds[kind] = whole(count);
             warnings[kind] += count;
         }
-        Object o{{"attempt", whole(a.number)}, {"command", text(a.command)}, {"host", text(a.host)},
+        Object o{{"attempt", whole(number)}, {"command", text(a.command)}, {"host", text(a.host)},
                  {"started", text(a.start_time)}, {"last_record", text(a.last_time)},
                  {"seconds", secs(seconds)}, {"state", text(current)},
                  {"stages", stages(a, at, open)}, {"warnings", Json(std::move(kinds))}};
@@ -377,11 +385,7 @@ std::string report(const Path& log) {
             o["exit_code"] = whole(static_cast<std::uint64_t>(a.exit_code));
             o["result"] = text(a.result);
         }
-        if (!a.error.empty()) {
-            o["error"] = text(a.error);
-            if (first_error.is_null())
-                first_error = Json(Object{{"attempt", whole(a.number)}, {"message", text(a.error)}});
-        }
+        if (!a.error.empty()) o["error"] = text(a.error);
         if (a.crashed) o["signal"] = whole(static_cast<std::uint64_t>(a.signal));
         if (a.has_progress) o["last_progress"] = Json(progress(a));
         if (a.peak_rss) o["peak_rss_bytes"] = whole(a.peak_rss);
@@ -395,7 +399,7 @@ std::string report(const Path& log) {
     Object o{{"schema", text("sprezzatura-report-v1")}, {"log", text(log.string())}, {"run_id", text(h.run_id)},
              {"state", attempts.back().at("state")}, {"attempts", Json(std::move(attempts))},
              {"total_seconds", secs(total)}, {"warnings", Json(std::move(totals))},
-             {"first_error", first_error}, {"skipped_lines", whole(h.skipped)}};
+             {"first_error", h.first_error}, {"skipped_lines", whole(h.skipped)}};
     return Json(std::move(o)).dump();
 }
 

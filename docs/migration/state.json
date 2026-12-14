@@ -1,4 +1,13 @@
 {
+  "concurrent_recovery": {
+    "date": "2026-12-14",
+    "contract": "OPS-072",
+    "processes_per_destination": 8,
+    "destinations": 25,
+    "event_attempts": 200,
+    "exact_fields_published": 25,
+    "busy_log_timeout_seconds": 2
+  },
   "scientific_replay": {
     "date": "2026-12-14",
     "historical_recovery": "exact field and mask, fresh solve in 24 sweeps",
@@ -11,7 +20,18 @@
     "triangle_centers": 9188,
     "centers_without_full_support": 1,
     "physical_acceptance": false,
-    "extended_gpu": "pending",
+    "extended_gpu": {
+      "revision": "ac717883cac835d24a8b13818e13183e80d2d9ac",
+      "run": 49326484215,
+      "result": "failed",
+      "passed": ["native", "native-e2e", "real-crop", "oracle-0", "oracle-1", "slim", "triton"],
+      "failed": ["multi-sdk"],
+      "cuda_sweeps": 11,
+      "cuda_max_abs_cpu": 8.881784197001252e-16,
+      "crop_single_max_abs_cpu": 8.981704269217516e-14,
+      "crop_split_max_abs_cpu": 2.6645352591003757e-15,
+      "crop_split_converged": false
+    },
     "complete_scroll": "deferred to larger hardware"
   },
   "local_event_log": {

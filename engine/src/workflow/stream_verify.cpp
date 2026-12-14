@@ -207,7 +207,8 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         rows.bind(rhs,true);
         wf_global_norm_v1 region{};
         char error[256]{};
-        require(!wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error),wf::error_text(error).c_str());
+        const auto status_code=wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error);
+        require(!status_code,wf::error_text(error).c_str());
     } while (next(state,box));
 
     require(state.fixed_error == 0, "streamed field changed a fixed anchor");

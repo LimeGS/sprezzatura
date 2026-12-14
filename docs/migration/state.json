@@ -1,4 +1,10 @@
 {
+  "native_device_replay": {
+    "date": "2026-12-14",
+    "profile": "native",
+    "scope": "two analytic field blocks, FP32 and FP64",
+    "hardware": "pending"
+  },
   "linux_cpu_replay": {
     "date": "2026-12-14",
     "base": "cfcf87713ff9bd362565db00c290286215a64456",

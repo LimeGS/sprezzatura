@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native device replay · 14 December 2026
+
+The optional [native profile](ci-runner.md#native-field-replay) checks the field solver
+on one or two idle GTX 1660 cards. It does not certify a production sweep or the installed stack.
+The package and image checks refresh import caches before inspecting the installed modules.
+This covers a stale directory listing observed in [the pilot](https://github.com/LimeGS/sprezzatura/actions/runs/49302578032/job/151722204468).
+
 ## Linux CPU replay · 14 December 2026
 
 The [preflight](https://github.com/LimeGS/sprezzatura/actions/runs/49292033234) passed on `gpu-1`.

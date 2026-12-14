@@ -7,6 +7,11 @@ on:
         description: Full reviewed commit SHA at the tip of main
         type: string
         required: true
+      profile:
+        description: Native field replay or the full installed science campaign
+        type: choice
+        default: science
+        options: [science, native]
       multi_gpu:
         description: Run both campaigns on GPU 0 and GPU 1 only during a reserved maintenance window
         type: boolean
@@ -48,6 +53,7 @@ jobs:
       - name: Check selected GPUs and qualify the installed candidate
         shell: bash
         env:
+          GPU_PROFILE: ${{ inputs.profile }}
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           MULTI_GPU: ${{ inputs.multi_gpu }}
           OUT: ${{ runner.temp }}/gpu-${{ github.run_id }}-${{ github.run_attempt }}

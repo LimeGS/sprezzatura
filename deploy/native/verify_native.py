@@ -16,6 +16,8 @@ def sha(path):
 
 
 def verify_modules(root, files):
+    # An installation can change a directory within one filesystem clock tick.
+    PathFinder.invalidate_caches()
     # The installed SDK is a flat package. Reject residual packages or native
     # extensions that would take precedence over a matching module on disk.
     for item in files:

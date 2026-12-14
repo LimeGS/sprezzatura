@@ -177,3 +177,20 @@ Select **macos** in **Migration checks** on `main`. Linux cannot validate the ma
 To suspend new full suites, set `SPREZZATURA_CI_READY` to `false`.
 Cancel queued runs separately. Wait for any active job to finish before stopping the service.
 The manual preflight remains available. Stop the service to block all work on the host.
+
+## Native field replay
+
+Use **Private GPU qualification** on main. Enter the full current commit ID.
+Select **native** to test the C++ solver on gpu-1. Reserve GPU 0. To test two
+cards, reserve both cards and enable **multi_gpu**. Release the cards after the run.
+The job refuses to run if it finds a compute client on a selected card.
+
+This profile needs nvcc with SM 75 support. It builds the libraries from the
+reviewed commit. Each precision uses two independent 32 × 24 × 16 blocks.
+The test checks the six faces, a fresh residual, the analytic field and CPU
+agreement. It compares three repeats byte for byte. With two cards it
+also compares device hashes and solves the blocks concurrently.
+The receipts include warm timings, hardware samples at 100 ms intervals
+and field hashes. Samples can miss short memory peaks. Compare timings
+only for these blocks. Use the default **science** profile for the installed
+campaign. A native pass cannot qualify Triton, cuDSS or a full scroll.

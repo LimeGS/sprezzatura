@@ -111,6 +111,9 @@ class WorkflowTests(unittest.TestCase):
     def test_dispatch_defaults_and_guard(self):
         directory = ROOT / ".github/workflows"
         gpu = load(directory / "gpu-qualification.yml")
+        profile = gpu["on"]["workflow_dispatch"]["inputs"]["profile"]
+        self.assertEqual(profile["default"], "science")
+        self.assertEqual(profile["options"], ["science", "native"])
         mode = gpu["on"]["workflow_dispatch"]["inputs"]["multi_gpu"]
         self.assertEqual((mode["type"], mode["default"]), ("boolean", "false"))
         migration = load(directory / "migration.yml")

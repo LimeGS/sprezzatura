@@ -42,6 +42,8 @@ def payload(root: Path, project: str) -> dict[str, Path]:
 
 
 def check(project: dict, expected: dict[str, Path]) -> dict:
+    # An installation can change a directory within one filesystem clock tick.
+    PathFinder.invalidate_caches()
     name = project["name"]
     dist = metadata.distribution(name)
     if dist.version != project["version"]:

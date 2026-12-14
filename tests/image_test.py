@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
 import tarfile
 import tempfile
@@ -185,8 +186,10 @@ class Image(unittest.TestCase):
         target.write_text("raise RuntimeError()")
         members = ["sprezzatura/prepared.py"]
         verify_modules(self.root, members)
+        stamp = sdk.stat().st_mtime_ns
         (sdk / "prepared").mkdir()
         (sdk / "prepared/__init__.py").write_text("raise RuntimeError()")
+        os.utime(sdk, ns=(stamp, stamp))
         with self.assertRaisesRegex(ValueError, "shadowed SDK"):
             verify_modules(self.root, members)
 

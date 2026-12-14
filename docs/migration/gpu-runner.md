@@ -1,14 +1,19 @@
 # Private GPU checks
 
-Use a trusted, disposable Linux x86-64 host with two visible CUDA devices,
-a readable memory controller, Bash, Git, GNU Make, coreutils, CMake 3.20 or
-later, OpenSSL 3 development files, a C++20 compiler, a compatible CUDA
-toolkit with nvcc and
-`nvidia-smi` access to both physical GPUs. Provide a
-dedicated Python 3.12 virtual environment outside the checkout. Install the
-Core, CLI and SDK wheels built from the reviewed commit, the CLI test stack,
-CUDA-enabled PyTorch with device UUIDs, Triton and cuDSS. Match the CUDA
-version reported by PyTorch, independently of the host driver version.
+## Prerequisites
+
+1. Obtain `REVIEWED_SHA` independently from the review. Use the full lowercase 40-digit commit hash.
+2. Check out that commit in a clean, full clone on a trusted, disposable Linux x86-64 host.
+3. Provide a readable memory controller, Bash, Git, GNU Make, coreutils and CMake 3.20 or later.
+4. Install OpenSSL 3 development files, a C++20 compiler and a compatible CUDA toolkit with `nvcc`.
+5. Expose two authorized physical GPUs to CUDA and `nvidia-smi` for the full run.
+
+For cu128, the [preparation script](#fresh-cu128-host) builds the science environment.
+For manual provisioning, use a dedicated Python 3.12 virtual environment
+outside the checkout. Install the Core, CLI and SDK wheels from the reviewed commit.
+Include the CLI test stack, CUDA-enabled PyTorch with device UUIDs, Triton
+and cuDSS. Match the CUDA version that PyTorch reports, independently of
+the host driver version.
 
 * For CUDA 12.8 use both [CLI](../../components/cli/docker/cli-cu128.txt) and
   [SLIM](../../components/cli/docker/slim-cu128.txt) locks with hash checking,
@@ -16,7 +21,8 @@ version reported by PyTorch, independently of the host driver version.
   from both files, including PyTorch, torchvision and Triton.
 * For CUDA 12.9 use the exact CLI `cuda-slim` extra. Do not overlay it on cu128.
 
-Other PyTorch runtimes fail preflight. Keep the historical launcher off the host. The launcher
+Other PyTorch CUDA runtimes fail preflight. Keep the historical launcher
+(`/opt/vc3d/AppRun`) off the host. The [qualification launcher](../../tools/qualify_gpu.sh)
 checks the installed payload and CUDA package versions. It does not install
 software, provision a runner or change device visibility.
 
@@ -26,7 +32,8 @@ Use an Ubuntu 24.04 CUDA 12.8 development image with a compatible driver.
 Install [the Ubuntu development packages](../../components/cli/tools/ubuntu-packages.txt),
 `libssl-dev`, `ca-certificates` and `uv`. The runtime wheels alone do not
 provide the full CUDA compiler. Keep a writable, executable temporary
-directory available for the direct cuDSS probe. Set `TMPDIR` if needed.
+directory available for the direct cuDSS probe. If the default mount forbids
+execution, set `TMPDIR` to an executable location.
 Ensure the process can read its cgroup memory limits, usage and CPU quota.
 Provide at least one worker slot beyond the parent thread. Keep more than
 the 8 GiB default reserve free on the temporary output filesystem, in
@@ -35,9 +42,10 @@ Two matching physical cards, such as two L4s or two A100s, are recommended
 for the exact cross-device comparisons. MIG slices cannot establish two
 independent physical devices.
 
-Use a full clone at the reviewed revision. Set `WORK` to a new absolute
-directory with an existing parent outside the checkout. Use a canonical
-path without spaces. Run the following from the repository root.
+Set `WORK` to a new absolute directory outside the checkout under an existing private parent.
+Use a canonical path without symlinks. For launcher paths, use only ASCII letters,
+digits, underscores, dots, slashes, plus signs and hyphens.
+Run from the repository root. Stop on the first failure.
 
 ```bash
 bash tools/prepare_gpu.sh "$REVIEWED_SHA" "$WORK"
@@ -55,9 +63,9 @@ pins its historical Core. Avoid running that installer over this environment.
 The separate Lasagna inference environment is outside the fixture campaign.
 Preparation alone produces no hardware qualification.
 
-For a single visible device, use the following **instead of** the last
-command with a fresh `OUT`. This runs only `test-cuda`. It cannot qualify
-the two-device case. The default launcher still requires both campaigns.
+For one visible device, replace the last command with the following command.
+Use a fresh `OUT`. This runs only `test-cuda`. It cannot qualify the two-device
+case. The default launcher still requires both campaigns.
 
 ```bash
 bash tools/qualify_gpu.sh "$REVIEWED_SHA" --single
@@ -76,10 +84,19 @@ directories and an isolated CPU installation of the same revision for
 CPU-only evidence. Keep the GPU runtime separate for the hardware jobs.
 The full CPU and release campaigns have additional gates.
 
+For this CPU-only subshell, set `CPU_PYTHON` to the absolute interpreter
+path of the matching installed CPU stack, including pytest.
+Use an existing private `WORK` directory with unused paths for each output.
+The commands leave the parent shell's GPU interpreter unchanged.
+
 ```bash
 (
   set -eu
-  export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+  export SCIENCE_PYTHON="${CPU_PYTHON:?Set the installed CPU interpreter}"
+  export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+  export WINDING_FLATBOI_OFFLINE=1
+  unset PYTEST_ADDOPTS PYTEST_PLUGINS WINDING_REQUIRE_CUDA WINDING_SLIM_BACKEND
+  "$SCIENCE_PYTHON" -I tools/installed_identity.py --root "$PWD"
   cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
   cmake --build "$WORK/cpu" --target wf_solver --parallel 2
   export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"
@@ -93,6 +110,16 @@ The full CPU and release campaigns have additional gates.
       tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory \
       --junitxml="$WORK/cli-replay.xml"
   )
+  "$SCIENCE_PYTHON" -I - "$WORK/cli-replay.xml" <<'PY'
+import sys
+from pathlib import Path
+from xml.etree import ElementTree as ET
+sys.path.insert(0, str(Path.cwd()))
+from tools.qualification import junit_status
+report = Path(sys.argv[1])
+if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
+    raise SystemExit("incomplete installed CLI replay")
+PY
   "$SCIENCE_PYTHON" -I tests/scientific_sdk.py --sheets
   "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$WORK/portable"
 )
@@ -103,7 +130,8 @@ The full CPU and release campaigns have additional gates.
 The `cuda-notebook` job runs the integrated notebook on analytical CT,
 AFV and phase inputs. It checks the native CUDA field kernel and the digest
 of the library built for this run. The SDK then exports a turn with resident
-FP64 SLIM, checks the TIFXYZ product and resumes the export. It compares per-turn receipt hashes in the same workspace. The published notebook
+FP64 SLIM, checks the TIFXYZ product and resumes the export.
+It compares per-turn receipt hashes in the same workspace. The published notebook
 export remains a separate case in `cuda-cli`.
 
 `test-cuda` includes the production CuPy SLIM checks and a separate
@@ -135,8 +163,9 @@ The repository owner must restrict the isolated `gpu-1` runner to trusted
 workflows on main. Keep production credentials and data off the runner. Its
 service environment must provide `SCIENCE_PYTHON` for the exact main revision.
 From Actions, select **Private GPU qualification**, choose `main` and enter
-the full reviewed main SHA. The workflow runs only on manual dispatch for
-that private repository and matching revision. A skipped job is unqualified.
+the full reviewed main SHA. The [workflow](../../.github/workflows/gpu-qualification.yml)
+runs only on manual dispatch for private `LimeGS/sprezzatura` on `main` at
+the matching revision. The job has a 120-minute timeout. A skipped job is unqualified.
 
 Review both [campaigns](qualification.md#hardware-and-services). Require a
 passing job, two matching candidate SHAs, valid `SHA256` files and both

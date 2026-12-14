@@ -10,8 +10,9 @@
 
 namespace wf::flow {
 
-// Strict RFC 8259 input. Preserve number text so dimensions and counters never
-// pass through a rounded double when validating an integer contract.
+// The parser accepts a bounded subset of RFC 8259. Each Json owns its data.
+// Integer accessors read the original number text to avoid FP64 rounding.
+// References from accessors borrow storage from the unmodified owner.
 class Json {
 public:
     struct Number { std::string text; };
@@ -45,6 +46,9 @@ private:
     std::variant<std::monostate, bool, Number, std::string, List, Object> value_;
 };
 
+// Parse one UTF-8 value. Reject duplicate keys and trailing input.
+// Parsing and typed access throw on invalid input. read_json requires
+// a regular file. Both entry points enforce the 16 MiB input limit.
 Json parse_json(std::string_view text);
 Json read_json(const Path& filename);
 std::string quote_json(std::string_view text);

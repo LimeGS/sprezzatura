@@ -17,6 +17,7 @@ struct FieldSystem {
     Vector fixed_values, rhs, inverse, initial, reference_weight;
 
     // Vectors in the reduced space have zero at every fixed node.
+    // The vectors still have grid.nodes() entries in flat ZYX order.
     Vector matvec(std::span<const double> x) const;
 };
 

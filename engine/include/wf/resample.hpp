@@ -8,7 +8,9 @@
 namespace wf::flow {
 
 // Input and output already use the same physical frame and field units.
-// Interpolate after orientation. All contributing corners must be valid.
+// Interpolate signed gradients after orientation. The observation mask
+// excludes samples with any unsupported, positive-weight corner. The
+// probability helper below handles channel values without an observation mask.
 Observations resample_observations(Observations source, const Geometry& source_grid,
                                    Shape shape, const Geometry& grid);
 Array resample_qual(Array channels, const Geometry& source_grid,

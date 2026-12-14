@@ -3,7 +3,8 @@
 The optional `wf_cuda` target builds `libwf_cuda.so` for the
 [field ABI](../engine/include/wf/field.h). One call solves one
 resident grid on one explicit CUDA device. This target is independent
-of the sheet flattening library.
+of the sheet flattening library. The [CUDA contract](specs/science.md#c-num-004-cuda-field-solve-and-worker-replay)
+separates single-device and two-device evidence.
 
 ## Build and run
 
@@ -35,12 +36,18 @@ from the repository root.
 python -I tests/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
 ```
 
-The check requires a working GPU and driver. It verifies the SDK's
-backend name, precision and binary digest, compares both FP64 and FP32
-solutions and residuals with a dense independent system, checks zero and
-one-step budgets, repeats the solve and exercises invalid device and
-arithmetic failures. FP32 cases cover loss of an absolute constraint after
-rounding and a false convergence decision on a rounded right hand side.
+The check requires a working GPU and driver. It verifies the SDK backend,
+precision, device and library digest. It exercises zero, one-step and
+500-step budgets in both precisions. It also tests invalid devices and
+arithmetic failures. The FP32 cases cover a lost absolute constraint and
+a rounded right-hand side that would give false convergence.
+
+On the dense fixture, the check compares the free field with an independent
+solution. The absolute limits are 1e-9 for FP64 and 1.58e-4 for FP32,
+with zero relative tolerance. The FP32 limit uses this fixture's eigenvalue
+and right-hand side bounds. For repeated calls with budget 500 on the
+same setup, the test requires equal arrays, iteration counts, residual
+norms and scales.
 Compilation alone provides no hardware evidence.
 
 In Python, call `sprezzatura.field.solve_field` with `device="cuda:0"`.
@@ -48,9 +55,10 @@ Use `dtype="float32"` for FP32 Jacobi iterations or keep the FP64 default.
 Inspect `info["dtype"]` to identify the selected arithmetic. Each precision
 has its own device probe. An older library without the FP32 entry point
 fails an explicit FP32 request.
+
 The ordinal is relative to the visible devices in the current process.
-The SDK returns a host NumPy array and a report. Require
-`info["converged"]` before using the field. A completed iteration
+The SDK returns a host NumPy array and a report.
+Check `info["converged"]` before using the field. A completed iteration
 budget can return an unconverged iterate. Failure to load, select,
 allocate or run on CUDA raises an error. There is no CPU fallback.
 
@@ -73,10 +81,10 @@ and test convergence, then downloads the final field. Repeatability
 is scoped to the same inputs, binary, device and runtime. The sequential
 CPU and CUDA reduction orders differ.
 
-The true residual is `b - A x` on the free equations. Its Euclidean
-norm must be at most `rtol * ||b||`, using scale one when `b` is zero.
-A recurrence crossing that threshold triggers a fresh matrix product
-and a restart if necessary. A fresh residual also determines the report
+The true residual is `b - A x` on the free equations. Convergence requires
+a Euclidean norm at most `rtol * ||b||`, using scale one for a zero b.
+When the recurrence meets the threshold, the solver recomputes the
+matrix product. If the fresh residual fails, the solver restarts. A fresh residual also determines the report
 on budget exhaustion. Hard anchors are restored exactly.
 
 The separate `wf_field_solve_fp32_v1` entry point narrows the initial
@@ -88,7 +96,7 @@ An unrepresentable step fails. The original FP64 criterion can exhaust
 the budget if no FP32 iterate meets it. Both entry points return FP64
 arrays to keep hard anchors exact, even during FP32 iteration.
 
-The entire grid and sparse work arrays must fit on the selected device.
+Allow device memory for the entire grid and all sparse work arrays.
 This backend implements Jacobi PCG only. It refuses nonfinite,
 subnormal or underflowed arithmetic, including unrepresentable dot
 products, and nonpositive curvature. Extreme inputs may require
@@ -106,8 +114,8 @@ and the matching Core and SDK adapters fixed when changing
 
 Use Python 3.12 with the matching Core and SDK wheels installed and
 two visible, compatible GPUs. The test addresses logical devices
-`cuda:0` and `cuda:1`. Select the physical devices before launching
-Python if necessary.
+`cuda:0` and `cuda:1`. To change the visible devices, select the physical
+GPUs before launching Python.
 
 ```sh
 python -I tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
@@ -121,8 +129,8 @@ hash, decoded fields, support, chunk hashes, source receipts and sweep
 history. Use matching devices for this exact comparison.
 
 A Python monitoring callback records the SDK's returned metadata without
-replacing the solver. Every selected device must complete local solves
-with positive iteration counts. The command exits nonzero if either
+replacing the solver. The test requires completed local solves
+with positive iteration counts on every selected device. The command exits nonzero if either
 device is unavailable or goes unused. Each precision prints one JSON
 record with per-device solve counts and SHA-256 hashes of the field,
 library and SDK adapter. The local convergence checks cover the block

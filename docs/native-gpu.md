@@ -9,9 +9,11 @@ launch to select one allocated GPU. The campaign runs locally without Python.
 
 Use a trusted Linux Release build from this checkout. The harness requires
 Bash, coreutils, `cmp` and the [native C++20 build dependencies](native-workflow.md).
-It compiles a small comparison program with `CXX` (default `c++`) and the
-existing static SDK libraries. Use a new directory on an executable filesystem
-for every run. Keep the inputs, libraries and results outside Git.
+The harness compiles a small comparison program with `CXX` (default `c++`)
+and the static SDK libraries. Use an unpacked source archive or the full
+checkout. The binary archive alone lacks the source harness.
+For each `--output`, use a new directory under an existing parent on an
+executable filesystem. Keep the inputs, libraries and results outside Git.
 
 For a fresh field build, configure CUDA for the target GPU and use the
 following commands from the source root.
@@ -27,7 +29,11 @@ By default the script uses `build-gpu/libwf_cuda.so`. An explicit
 The default synthetic CT exercises preparation, field solving, meshing,
 flattening, rendering and TIFXYZ verification. To check the harness without
 a GPU, use `--cpu-only` with a native build. That mode produces `CPU_ONLY`
-and rejects GPU options.
+and rejects GPU options. The check still needs the CLI and static libraries.
+
+```sh
+tests/native-gpu.sh --build build-gpu --cpu-only --output /tmp/native-smoke-cpu
+```
 
 For optional SLIM coverage, configure the same build with
 `-DBUILD_TESTING=ON -DWF_CUDSS=ON -DWF_CUDSS_ROOT=/path/to/cudss` and the
@@ -73,6 +79,8 @@ tests/native-gpu.sh --build build-gpu --recipe /tmp/native-smoke/crop.json \
 ```
 
 The template accepts the keys shown plus `threshold` and `surface`.
+Omit solver settings. The harness rejects other top-level keys.
+It generates the same solver controls for both devices.
 Omit `surface` for a field-only run. The script resolves CT paths relative
 to the template and pins the source SHA-256 for both runs. Hashing covers
 the whole input, even when using a crop. Prefer a locally staged subset of
@@ -89,8 +97,15 @@ This threshold is a regression check. It provides no physical accuracy bound.
 Inspect `cpu/field/receipt.json`, `cuda/field/receipt.json`, the verification
 reports, `comparison.json` and `tools.sha256`. The optional cuDSS check writes
 `cudss.log`. A successful GPU run publishes `summary.json` with
-`GPU_SMOKE_PASS` and a separate `cudss_tested` flag. On failure inspect
-`FAILED` and `stderr.log`. Correct the cause and choose a fresh output path.
+`GPU_SMOKE_PASS` and a separate `cudss_tested` flag. The harness checks
+`tools.sha256` again before publishing the summary.
+For a GPU run, keep `environment.txt` and any device inventory private.
+
+If argument or directory validation fails, read the terminal diagnostic.
+After the harness creates the output directory, inspect `FAILED` and
+`stderr.log` for the failing stage. For `preflight`, check the CLI, libraries
+and optional test binary. For `compare`, preserve both fields and receipts.
+Correct the cause and choose a fresh output path.
 
 This smoke test leaves physical review, production-scale memory and timing,
 full-volume reconstruction and release qualification open.

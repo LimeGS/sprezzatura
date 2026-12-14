@@ -1,16 +1,71 @@
 # Exact CPU pilot
 
-From the repository root, use Python 3.12. The tests and native comparison use the standard library. The optional original core comparison needs its own environment with CPU PyTorch, NumPy and SciPy and an unmodified checkout at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager result omits the kernel key in that tree. The command checks imported paths and prints the actual commit and versions.
+Use Python 3.12 from the repository root. The unit tests and native comparison
+use the standard library. For the optional original Core comparison, install
+CPU PyTorch, NumPy and SciPy in its environment. Use an unmodified checkout
+at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager result omits
+the kernel key in that tree. The command checks imported paths and prints
+the actual commit and versions.
 
 ```sh
 python -m unittest discover -s tests -p 'oracle*.py'
 python tools/oracle.py --core ../winding-field --native build/sprezzatura-native
 ```
 
-Select one fixture with `--case ramp`, `--case coupled` or `--case constant`. Omit either implementation to test the other independently. With neither argument the command checks the fixtures and labels solver execution NOT_RUN. Any failed comparison exits nonzero. The exact fixture manifests and inputs under `fixtures/oracle` are read only by the tool. Review any modification against the original fixture commit independently. Never regenerate after a discrepancy.
+Select one fixture with `--case ramp`, `--case coupled` or `--case constant`.
+Omit either implementation to test the other independently. Without either
+argument, the command checks the fixtures and labels solver execution
+`NOT_RUN`. Any failed comparison exits nonzero.
 
-Each full-support ZYX grid has shape 2 × 2 × 3, with XYZ spacing (2, 3, 5) µm and weight 1 + x + 2y + z at index (z,y,x). The unit is turns. Row targets are the physical gradient times the corresponding step. The ramp starts at 1.25 turns. The coupled case fixes the far corner to −1.75 turns and adds three cross-plane pair rows of weight 2.5 including a repeated pair. The zero-gradient constant case exercises a zero RHS and cannot establish layer separation. These are global Jacobi PCG tests only. They cover no block, codec, model, CT or physical validation claims.
+The tool only reads the [fixture manifests and inputs](../fixtures/oracle).
+Review any modification independently against the original fixture commit.
+Never regenerate the fixtures after a discrepancy.
 
-The checker assembles the reduced normal matrix A and RHS b independently with exact rational arithmetic, eliminates hard anchors and solves by Gauss-Jordan elimination. It tests all nodes, exact anchors and a residual limit of 1e-12 on the free equations, normalized by ‖b‖₂ or 1 for zero RHS. From e = A⁻¹r the pointwise limit is ‖A⁻¹‖∞ × 1e-12 × (‖b‖₂ or 1). Relative field tolerance is zero. Both implementations face that same exact solution, with their mutual maximum difference reported separately. Percentiles use nearest rank. The native energy receipt is checked to 1e-12 relative or 1e-20 absolute near a zero-energy optimum. Norms and output statistics are rounded to binary64. This is a regression test, not a formal certificate.
+## Fixture domain
 
-The native run uses temporary copies of the prepared files. The evidence distinguishes input bytes from canonical problem hashes. The verifier decodes the published WFPCG1 field independently and checks its SHA-256 and agreement with the receipt. For both nonconstant cases it compares the complete checkpoint bytes after one iteration plus 99 more allowed iterations against one continuous budget of 100. The case manifest fixes full support and units by construction. WFROWS1 cannot express partial masks. No checkpoint is retained outside the temporary work directory.
+Each full-support ZYX grid has shape 2 × 2 × 3. The XYZ spacing is
+(2, 3, 5) µm. At index (z, y, x), the weight is 1 + x + 2y + z.
+Row targets equal the physical gradient component times the corresponding
+step. The field unit is turns.
+
+| Fixture | Distinguishing input |
+| --- | --- |
+| `ramp` | Start at 1.25 turns |
+| `coupled` | Fix the far corner at −1.75 turns. Include three cross-plane pair rows of weight 2.5 with one repeated pair |
+| `constant` | Use zero gradient and a zero right-hand side. This case cannot establish layer separation |
+
+The case manifests fix full support and units by construction.
+WFROWS1 cannot express partial masks. These cases exercise global Jacobi
+PCG only. They cover no block, codec, model, CT or physical validation claims.
+
+## Independent comparison
+
+The [checker](../tools/oracle.py) eliminates hard anchors and assembles the
+reduced normal matrix A and right-hand side b independently. It computes
+the reference with exact rational Gauss-Jordan elimination. Define
+`scale = ‖b‖₂` for nonzero b and 1 otherwise. For residual r, the field
+error satisfies `e = A⁻¹r`. Apply the [oracle contract](specs/science.md#c-num-009-rational-cpu-oracle)
+to each selected implementation.
+
+| Quantity | Decision rule |
+| --- | --- |
+| Declared anchors | Exact equality |
+| Free residual | ‖r‖₂ / scale ≤ 1e-12 |
+| Every node | Absolute error ≤ ‖A⁻¹‖∞ × 1e-12 × scale. Relative tolerance is zero |
+| Native energy receipt | Relative tolerance 1e-12 or absolute tolerance 1e-20 near a zero-energy optimum |
+
+The checker reports the maximum difference between implementations
+separately. Percentiles use nearest rank. Norms and output statistics use
+binary64 rounding. For formal proof boundaries, see [exact-minimum witnesses](certificate.md).
+This pilot supplies regression evidence.
+
+## Persistence checks
+
+The native run uses temporary copies of the prepared files. The evidence
+distinguishes input bytes from canonical problem hashes. The verifier
+decodes the published WFPCG1 field independently. It checks the SHA-256
+digest and agreement with the receipt. For each nonconstant case, the
+verifier compares two complete checkpoint payloads byte for byte.
+One run uses one iteration followed by a budget of 99 more iterations.
+The continuous run has a budget of 100. No checkpoint persists outside
+the temporary work directory.

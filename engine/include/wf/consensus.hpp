@@ -16,6 +16,8 @@ public:
 
     Vector apply(std::span<const double> field) const;
     Vector adjoint(std::span<const double> values) const;
+    // Return w * (values - mean) per row. Absolute rows and groups with
+    // total weight zero use a zero mean.
     Vector center_weight(std::span<const double> values) const;
     Vector matvec(std::span<const double> field) const;
     Vector rhs() const;
@@ -24,6 +26,8 @@ public:
     double energy(std::span<const double> field) const;
 
     // Retain even the exterior-only observations in the group means.
+    // Local indices follow local_nodes order. Rebuild the restriction when
+    // the exterior field changes because the shifted targets depend on it.
     ConsensusOperator restrict(std::span<const std::size_t> local_nodes,
                                std::span<const double> previous) const;
 

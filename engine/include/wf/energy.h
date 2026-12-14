@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 // Host-only operations on binary64 field crops. Coordinates are ZYX. For all
-// calls use contiguous non-overlapping arrays owned by the caller; on error
+// calls use contiguous non-overlapping arrays owned by the caller. On error
 // discard outputs. A non-null error buffer must hold 256 bytes. The field
 // input uses initial for the current field and finite fixed values for pins.
 // No pair or reference penalties are accepted (use the CSR rows).

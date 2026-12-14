@@ -5,7 +5,10 @@ aligned probability channels into trilinear equality constraints on a field.
 The input order is vertical then horizontal in a contiguous `[2,Z,Y,X]`
 array. Use finite probabilities in [0,1] with acquisition validity already
 applied. Supply the geometry of this same observation grid. Origin and
-spacing are physical XYZ, normally in micrometres.
+spacing use physical XYZ coordinates, normally in micrometres.
+The pair weight defaults to 3 and accepts finite nonnegative values.
+The downsampling factor defaults to 2. Keep probability data unchanged
+until return. The caller owns the returned arrays.
 
 ```cpp
 auto q = wf::flow::qual_constraints(probability, geometry, 3., 2);
@@ -24,11 +27,12 @@ const wf::flow::Geometry field_grid{{5.,8.,15.}, {4.,6.,8.}};
 auto q = wf::flow::qual_constraints(probability, map_grid, {13,6,6}, field_grid, 2.5, 2);
 ```
 
-The field must lie within the prediction grid. The two arrays of Qual
-probabilities stay at their acquisition pitch through tracing and family
-validation. Each accepted curve is converted to physical XYZ, clipped
-segment by segment to the closed field box and sampled at intervals up to
-the minimum **field** pitch. The resulting stencils index field nodes in
+The field needs at least two samples per axis. The reader allows `1e-8`
+prediction sample units of roundoff at the prediction grid boundary.
+The adapter traces both channels at acquisition pitch through family validation.
+The adapter converts each accepted curve to physical XYZ. It clips each
+segment to the closed field box. It samples retained segments at intervals
+up to the minimum **field** pitch. The resulting stencils index field nodes in
 ZYX order. A curve outside the field still contributes to input coverage
 and the curve count, while producing zero constraint rows.
 

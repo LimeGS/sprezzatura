@@ -2,12 +2,14 @@
 
 Add `"slab_cells": 16` to the `surface` object in a
 [native workflow](native-workflow.md) with at least 17 Z planes.
-Use a positive cell count up to Z minus one. The optional
+The recipe accepts integers from 1 through `Z - 1`. The optional
 [turn](native-turn.md) settings use the same depth as ordinary level
 extraction. A count of one is useful when a slice has many XY samples.
 
 The C++20 entry point in [wf/slabs.hpp](../engine/include/wf/slabs.hpp)
-also accepts scalar NPY or Zarr v2 volumes directly. A caller can read
+also accepts scalar [NPY or Zarr v2 volumes](native-arrays.md) directly.
+For a positive depth, the current [C++ loop](../engine/src/workflow/slabs.cpp)
+limits the last slab to the remaining cells. A caller can read
 a [saved sweep](native-sweeps.md) with the original observed mask.
 The example assumes the matching field, mask and calibration are available.
 
@@ -22,8 +24,8 @@ void export_plane(const wf::flow::Path& field, const wf::flow::Path& observed,
 }
 ```
 
-Use an empty mask path only for full support. A supplied mask has the
-same ZYX shape as the field and contains binary values. For turns, pass
+For full support, pass an empty mask path. Otherwise, supply a binary
+mask with the same ZYX shape as the field. For turns, pass
 the sheet step in field units and `TurnOptions` after the slab depth. The level
 argument then specifies the signed integer turn. Direct callers own source
 immutability, receipt validation and publication.
@@ -56,14 +58,18 @@ uses eight bytes. Budget also for mask, Zarr chunk decoding, per-slab
 intersection keys and mesh construction. The mesh, topology checks,
 projection grids and final rendered product still have resident limits.
 The extractor supports up to 1,000,000 vertices and 2,000,000 triangles.
-The native algorithm uses conforming tetrahedra. Equality to the
-resident implementation does not imply a Lewiner triangulation.
+The [native algorithm](native-mesh.md) uses conforming tetrahedra.
+Equality to the resident implementation does not imply a Lewiner
+triangulation.
 
 The [native tests](../tests/native/slabs.cpp) compare vertices, face
 indices, masks, seam recovery and orientation for oblique planes,
 integer levels and tilted spirals in both winding directions. They also
 check unsupported regions, malformed late inputs and truncated Zarr
-chunks. A separate Release probe streams 16,385 × 64 × 64 Zarr nodes
+chunks. The fixtures compare vertex values and ordered face indices
+exactly. They do not establish file-byte equivalence for other inputs.
+
+A separate Release probe streams 16,385 × 64 × 64 Zarr nodes
 under a 128 MiB address-space limit on Linux. It reuses a zero chunk
 by hard link and checks a single planar surface on the last interval.
 

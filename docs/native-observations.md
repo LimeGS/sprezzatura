@@ -4,7 +4,8 @@
 CT volume or frozen winding-surface predictions into the target, weights and
 mask used by the field solver. It uses only the C++ standard library. Supply
 a regular ZYX lattice with at least two samples on each axis. Geometry is in
-XYZ micrometres. Set `sheet_step` to raw field units per turn, normally one.
+XYZ micrometres. Use finite, positive spacing. Set `sheet_step` to a
+finite, positive number of raw field units per turn, normally one.
 The three interleaved target channels are X, Y, Z in raw field units per
 micrometre. An observed node has weight 1. Other nodes have zero target, mask
 zero and the binary32 background weight 0.001. Empty support is an error.
@@ -37,17 +38,21 @@ gradient supervision are separate operations.
 
 `winding(probability, normal, phase, geometry, sheet_step)` takes ZYX
 probability in [0, 1], ZYX × 3 raw XYZ normals and ZYX phase in turns.
-The optional final sign defaults to +1. Finite differences use physical
+The optional final sign accepts +1 or −1 and defaults to +1. Finite differences use physical
 spacing, centred interior samples and first-order boundary differences.
 A nearest-edge Gaussian with sigma 1 smooths derivatives for orientation.
 Low-confidence signs use the probability-weighted vote over the tile.
-The original derivative is blended with its nonnegative projection on the
-signed director. Support requires probability at least 0.2 and derivative
-magnitude above 1e-7 turns per micrometre.
+The adapter blends the original derivative with its nonnegative
+projection on the signed director. Support requires probability at least 0.2 and derivative
+magnitude above 1e-7 turns per micrometre. The implementation blends overlapping contributions
+before rounding the effective probability to binary32. It compares that value with `0.2f`.
 
 For `winding_tiles`, pass nonnegative offsets in ZYX nodes. All inputs must
 align with the same lattice and cover the complete output. The caller owns
-the arrays throughout the call. Intersections use feathered directional
+the arrays throughout the call. Keep those arrays unchanged until return.
+The function writes the optional `signs` vector only after successful
+assembly. Each entry corresponds to the tile at the same input index.
+Intersections use feathered directional
 agreement and centred phase correlation. A maximum spanning forest sets
 the first tile of each component positive. Frustrated components also use
 64 shifted spectral iterations and deterministic one-sign optimization.

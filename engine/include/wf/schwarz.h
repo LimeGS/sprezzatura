@@ -37,6 +37,8 @@ typedef int (*wf_schwarz_callback_v1)(void* context, size_t iteration, double re
 
 // Ownership and output capacity as for wf_field_solve_v1. Callback may be
 // NULL. On failure return nonzero and discard the output and report.
+// On success inspect reason. Only WF_SCHWARZ_CONVERGED means that the
+// solver met the requested convergence tests.
 int wf_schwarz_solve_v1(const wf_field_input_v1* input, const wf_schwarz_options_v1* options,
                         double* output, size_t capacity, wf_schwarz_report_v1* report,
                         wf_schwarz_callback_v1 callback, void* context, char error[256]);

@@ -3,7 +3,10 @@
 A [native recipe](native-workflow.md) can specify an observation lattice
 using `map_grid`. The solver reads the physical field lattice from `grid`.
 Supply explicit XYZ origins and pitches in µm and array extents in ZYX
-for both grids, all in the same frame. Omitting `map_grid` uses `grid`
+for both grids, all in the same frame. The [sampling API](../engine/include/wf/resample.hpp)
+assumes matching field units. Resampling changes where the solver evaluates
+a gradient. The components retain raw field units per micrometre.
+Omitting `map_grid` uses `grid`
 for both purposes. The optional `lasagna.sampling` object describes the
 independent source grids of encoded Lasagna products.
 
@@ -64,9 +67,9 @@ the position of its first retained sample as the origin.
   vertical and horizontal channels in `2ZYX` order on their original
   lattice. Set `fibres.layout` to `ZYX2` for channels last. Use
   `fibres.support` for an explicit boolean mask on the original grid.
-  Otherwise the source observation mask is preserved during preparation
-  for use in solving and verification. The field receives trilinear constraints from the clipped
-  physical curves. The separate C++ `resample_qual` helper interpolates
+  Without `fibres.support`, preparation preserves the source observation
+  mask for solving and verification. The field receives trilinear constraints
+  from the clipped physical curves. The separate C++ `resample_qual` helper interpolates
   probability images for callers that need those values on another grid.
 * For prepared `observations` supply field-grid arrays directly. This
   resident path assumes axis-aligned grids in a common coordinate frame.
@@ -85,7 +88,7 @@ Use the base grid spacing for physical density and normal conversion.
 
 Each crop gives XYZ start and XYZ size in base nodes. At least one
 declared crop must contain the full requested map lattice. Interpolation
-uses only contributing corners, each covered by some declared crop.
+uses only contributing corners. Each corner needs coverage by a declared crop.
 Omitting crops covers the base volume. Zero gradient or zero presence
 at any contributing corner clears support. Samples outside a decimated
 array's last node also lose support. To average unsigned normals, decode

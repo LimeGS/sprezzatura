@@ -2,7 +2,10 @@
 
 Use the Git checkout to create a source snapshot. On Linux the packaging
 command needs Bash, Git, GNU coreutils, GNU tar, find, cmp and gzip.
-The destination must be new. Its parent may already exist.
+Use a new destination. The script creates missing parent directories.
+For these examples, start at the repository root and stop on the first error.
+The archive omits the packaging script. To create another snapshot, return
+to the full checkout.
 
 ```bash
 bash tools/package-cpp.sh --output dist/source
@@ -19,9 +22,10 @@ archive needs neither Git nor a Python interpreter.
 ## Build and check the source archive
 
 Use a Linux C++20 compiler, CMake 3.20 or newer, OpenSSL 3 development
-files and zlib development files. The Qual tests use LP64
-LAPACK at runtime. Install `liblapack3` on Debian or Ubuntu. Run these
-commands from the same checkout where the source package was created.
+files and zlib development files. The Qual tests use LP64 LAPACK at runtime.
+Install `liblapack3` on Debian or Ubuntu. Include the
+[workflow test dependencies](native-workflow.md#build-and-try-a-complete-run)
+for the full CTest run. Use the same checkout where you created the package.
 
 ```bash
 mkdir dist/check
@@ -56,14 +60,17 @@ and C++ ABI. Additional GPU plugins and runtime dependencies are separate.
 Both archives preserve documentation and component licenses. Keep the
 archives private. No license is asserted for the combined project.
 
-Archive paths and checksum entries are sorted. Owner and group IDs are
-zero. Timestamps use `SOURCE_DATE_EPOCH` in seconds or zero by default.
+The packager sorts archive paths and checksum entries. It writes zero
+owner and group IDs. Supply `SOURCE_DATE_EPOCH` as a nonnegative decimal
+integer in seconds. The default timestamp is zero.
 These settings stabilize the archive for identical input files. Different
 compilers, flags or build paths can still change binary contents.
 
 ## Standalone CPU container
 
-Build from a fresh unpacked source archive or its distribution branch.
+Start in the root of a fresh unpacked source archive or its distribution branch.
+The packager places `Dockerfile` at this root. Provide Docker access and a
+writable directory for `jobs`. Choose an unused `jobs/scan` for the demo.
 The Dockerfile compiles the native sources, runs CTest, installs the
 CLI and verifies a synthetic reconstruction as an unprivileged user.
 The final stage runs without Python. It includes CPU linear algebra,

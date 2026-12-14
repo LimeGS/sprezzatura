@@ -12,6 +12,8 @@ enum wf_ct_type { WF_U8, WF_U16, WF_F32, WF_F64 };
 // product(shape_zyx) elements. Optional support has one byte per voxel.
 // XYZ and unit normals each have 3*pixels doubles. A nonfinite point is
 // uncovered. The two outputs have layers*pixels elements, layer-major.
+// Express points, offsets, origin and spacing in the same world units.
+// A sample needs support at every corner with positive interpolation weight.
 // Success is 0. Discard outputs on invalid input (1).
 int wf_ct_stack_v1(const void* ct, int type, const size_t* shape_zyx,
                    const uint8_t* support, const double* origin_xyz,
@@ -20,8 +22,8 @@ int wf_ct_stack_v1(const void* ct, int type, const size_t* shape_zyx,
                    float* values, uint8_t* valid);
 
 // Fill one C-order ZYX box [lo, hi) with native Float64 values. Each extent
-// is in [1,33]. A missing voxel can be represented by NaN. The callback runs
-// synchronously and must not keep the borrowed buffers or throw exceptions.
+// is in [1,33]. The callback can use NaN for a missing voxel. It runs
+// synchronously. Do not retain the borrowed buffers or throw exceptions.
 // Return nonzero to abort the whole request (I/O or integrity failure).
 typedef int (*wf_ct_read_v1)(void* context, const size_t* lo, const size_t* hi,
                              double* crop);

@@ -1,8 +1,16 @@
 # Native GPU SLIM for sheet and chart export
 
-New native sheet and chart exports use the project's symmetric Dirichlet solver by default. It keeps
-FP64 working arrays on the device, assembles the normal equations in CUDA and
-performs sparse factorization and solution with cuDSS. The comparison below reads
+This guide covers the integrated Python CLI and its resident CUDA backend.
+For the standalone C++ workflow, see [native SLIM](../native-slim-cpu.md).
+
+On Linux x86-64, new native CLI sheet and chart exports default to the project's CUDA symmetric Dirichlet solver.
+An explicit solver or backend can override that selection.
+On other platforms the integrated CLI defaults to LSCM.
+See the [solver selection](../../components/cli/src/winding_field/flattening/selection.py)
+and [backend selection](../../components/cli/src/winding_field/flattening/flatboi.py).
+The CUDA solver keeps FP64 working arrays on the device,
+assembles normal equations in CUDA and uses cuDSS for sparse factorization
+and solution. The comparison below reads
 frozen reference arrays offline. Keep existing
 runs bound to their original backend and create a fresh output directory when
 switching. Matrix, patch and constant-sheet checkpoint formats have their own
@@ -28,7 +36,7 @@ L4 system. Candidate timing, peak memory and performance on a complete roll
 await a comparable run. The JSON identifies each measured input and numerical
 implementation. The candidate preserves the recorded CUDA kernel. Its Python
 adapter and cuDSS binding now distinguish device failures from numerical
-failures so a lost device aborts the job. Its SHA-256 is
+failures so a lost device aborts the job. The observations JSON has SHA-256
 `0c0373326eae4b34705feda1c935395321ca2ea997619179f491cdcc497cfc99`.
 
 See the [source observations](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
@@ -47,8 +55,10 @@ The command checks the installed solver sources against the checkout,
 requires the resident FP64 runtime identity, calls `slim_cuda.solve` directly
 and checks a decoded triangle against its known
 minimum. A rigid planar embedding has energy 8 in the CLI's normalization.
-The test uses a stretched seed so returning its input cannot pass. It prints
-the solver identity and decoded UV coordinates. Full export qualification
+The test uses a stretched seed so returning its input cannot pass.
+Check for exit zero and JSON `status` equal to `PASS`.
+Retain the solver identity, decoded UV coordinates and `candidate_files_sha256`.
+If the installed files differ, rebuild the wheel from the reviewed revision. Full export qualification
 also requires the upstream real-mesh comparisons, original inputs and
 iteration limits. Use the archived outputs for comparison.
 Capture candidate measurements and GPU peak memory before deployment.
@@ -70,8 +80,11 @@ comparison, obtain the original `1447`, `0306B`, `1447-native` and
 `0306B-native` OBJ seeds and the matching archived FP64
 `<case>-historical-<rep>.npy` UV outputs of the original benchmark. Preserve
 their trusted SHA-256 values and the approved absolute UV bound in micrometres
-before executing the candidate. The checked-in observations contain summary
-metrics only. Missing raw inputs leave this check outstanding.
+before executing the candidate. The tool accepts finite, nonnegative
+`ATOL_UM` values. The checked-in observations contain summary metrics only.
+**UNRESOLVED** The observations do not specify an approved campaign bound.
+Missing raw inputs or a missing approved bound leave this check outstanding.
+Do not derive the limit from the observed maximum.
 
 For each case, set `CASE`, `SEED`, `SEED_SHA`, `REFERENCE`, `REFERENCE_SHA`
 and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
@@ -84,7 +97,9 @@ env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/check_slim_cuda.py \
 ```
 
 Add `--preflight` to validate the inputs on CPU with NumPy. It reports
-`NOT_RUN`. The hardware path sends two fresh solves through the installed
+`NOT_RUN` even on exit zero. For hardware acceptance, omit `--preflight`.
+Check exit zero, `status` equal to `PASS`, the candidate commit and both input hashes.
+The hardware path sends two fresh solves through the installed
 native CUDA solver with the original 200-step cap and 1e-6 tolerance. The
 historical rows supply the expected step count, stop reason and energies.
 The check reconstructs symmetric Dirichlet energy from XYZ and UV, rejects

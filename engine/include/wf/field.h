@@ -33,6 +33,9 @@ typedef struct {
     int device;  // -1 for libwf_solver, explicit CUDA ordinal for libwf_cuda
 } wf_field_input_v1;
 
+// The fresh residual and right-hand side norms use free equations only.
+// A zero right-hand side gives residual_scale = 1. A zero iteration budget
+// evaluates the initial field. Check the call status before using this report.
 typedef struct {
     size_t iterations;
     double residual_norm, residual_scale;
@@ -71,6 +74,9 @@ int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
 
 // CPU-only absolute field-error gate. Report the ordinary residual test and
 // the extra gate independently. The field passes only if both gates pass.
+// The finite positive field_atol uses field units. The residual threshold
+// can tighten relative to ordinary PCG. Check accuracy.accepted because a
+// passing PCG report alone cannot certify a rounded physical flux residual.
 // Infinity in a bound means there is no finite certificate.
 typedef struct {
     double factor, residual_upper, error_upper, threshold, nominal;

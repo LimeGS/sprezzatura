@@ -2,7 +2,7 @@
 
 The [native API](../engine/include/wf/mesh.hpp) consumes in-memory arrays.
 It has no Python, libigl or CUDA dependency. Use a bounded local field or a
-triangulated, cut OBJ. Keep the original inputs and use a fresh output path.
+triangulated, cut OBJ. Keep the original inputs. Use a fresh output path.
 
 ## Extraction
 
@@ -35,14 +35,23 @@ vertex plus 32, capped at 16,384. Closed components first require a cut.
 A single scale per chart restores the sum of unique XYZ edge lengths.
 A rigid rotation and translation orient and separate the charts.
 
-An accepted chart has finite counterclockwise UV triangles, no detected
-nonlocal contact or overlap and at most 2 percent distortion at the 95th
-percentile. Distortion is the maximum absolute departure of either singular
-value of the UV-to-world Jacobian from one. Intersection checks use
-floating-point orientations and a spatial hierarchy. Verification stops
-at the greater of two million candidate pairs and 32 pairs per face. The native ordering,
-pins, packing and arithmetic can differ from libigl. `seed_lscm` omits the
-metric gate solely to supply an optimization seed. `rasterize` always
+An accepted chart has finite counterclockwise UV triangles and no detected
+nonlocal contact or overlap. The nominal distortion limit at the 95th
+percentile is 2 percent. Distortion is the maximum absolute departure of
+either singular value of the UV-to-world Jacobian from one.
+
+The current [validator](../engine/src/workflow/mesh.cpp) sorts per-face
+distortions in ascending order. It linearly interpolates at zero-based
+position `0.95 * (face_count - 1)` and tests `p95 <= 0.02 + 1e-10`.
+`check_chart(mesh, false)` returns the metric result. By default,
+`check_chart(mesh)` throws on metric failure. Both calls throw on invalid
+geometry or contact.
+
+Intersection checks use floating-point orientations and a spatial
+hierarchy. Verification stops
+at the greater of two million candidate pairs and 32 pairs per face.
+The native ordering, pins, packing and arithmetic can differ from libigl.
+`seed_lscm` omits the metric gate solely to supply an optimization seed. `rasterize` always
 checks the full gate.
 
 The pitch overload samples grid nodes at UV minimum plus column and row
@@ -56,15 +65,16 @@ Two triangles sharing a sampled point must agree in XYZ and normal within
 ## Bounds and exchange
 
 Resident limits are one million vertices, two million triangles and
-16 million pixels. These ceilings do not guarantee available RAM. The
-OBJ loader accepts regular files up to 512 MiB, lines under 8192 bytes,
+16,000,000 pixels. Each raster axis needs at least two samples. These
+ceilings do not guarantee available RAM. The OBJ loader accepts regular
+files up to 512 MiB, lines under 8192 bytes,
 three-coordinate vertices, optional two-coordinate textures, normals
 and triangular faces. Indices may be negative relative references.
-Duplicate vertices at texture seams before importing. Material references
-are ignored and never opened. The writer stores round-trip decimal
+Duplicate vertices at texture seams before importing. The loader ignores material
+references without opening them. The writer stores round-trip decimal
 coordinates and atomically links a fresh file on a local POSIX filesystem.
-An existing target is never replaced. A written OBJ is geometry exchange
-only. Check the UV gate separately before using imported texture coordinates.
+The writer never replaces an existing target. Use OBJ for geometry
+exchange only. Check the UV gate separately before using imported texture coordinates.
 
 [Native tests](../tests/native/mesh.cpp) cover exact and oblique planes,
 anisotropic voxels, missing support, disconnected sheets, a developable

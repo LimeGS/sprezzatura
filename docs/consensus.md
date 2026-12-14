@@ -26,16 +26,25 @@ auto local = op.restrict(block, field);
 auto local_b = local.rhs();    // {3 + 8/3}, including the observation at node 1
 ```
 
-For observation matrix A, weights w and values v, each positive-mass group
-uses the mean m = sum(w v) / sum(w). Zero-mass groups use zero. The methods
-`apply` and `adjoint` evaluate A and its transpose. The method `center_weight`
-evaluates C v = w v − w m. The normal operator is Aᵀ C A and its right hand
-side is Aᵀ C target. The diagonal includes the contribution of shared nodes
-after grouping. The energy is the sum of weighted squared centered residuals
-with no factor of one half.
+## Group projection
+
+Let A denote the observation matrix, w the row weights and t the targets.
+For row values v, define m(v) per group as `sum(w v) / sum(w)`.
+Absolute rows and zero-mass groups use zero. The following identities
+define the [quadratic consensus contract](specs/science.md#c-num-002-quadratic-consensus-and-restriction).
+
+| Operation | Mathematical result |
+| --- | --- |
+| `apply(x)`, `adjoint(v)` | A x, Aᵀ v |
+| `center_weight(v)` | C v = w (v − m(v)), with elementwise multiplication |
+| `matvec(x)`, `rhs()` | Aᵀ C A x, Aᵀ C t |
+| `residual(x)` | r = (A x − t) − m(A x − t) |
+| `energy(x)` | sum(w r²), without a factor of one half |
+
+The diagonal includes the contribution of shared nodes after grouping.
 
 Restriction uses the supplied local node order. Exterior contributions from
-the previous global field shift targets. An entirely exterior row still
+the previous global field shift targets by `−A_exterior x_previous`. An entirely exterior row still
 participates in the mean. This makes a block update depend on all observations
 in a group, even when they share no interpolation nodes. Rebuild the restriction
 when the exterior field changes.
@@ -51,8 +60,9 @@ solver selection and historical robust objectives remain unchanged.
 ## Python and C interfaces
 
 Use the matching solver library from the [SDK build](sdk.md#in-process-cpu-solve).
-The constructor takes a node count, CSR offsets, column indices, coefficients
-and one weight and target per row. Omit groups for absolute observations.
+The Python constructor takes a node count, compressed sparse row (CSR)
+offsets, column indices, coefficients and one weight and target per row.
+Omit groups for absolute observations.
 
 ```python
 import os
@@ -74,8 +84,11 @@ To reuse validated Core rows, pass a `QuadraticConstraints` instance to
 CSR inputs once into an immutable native operator. Each product converts its
 own vector. A restricted operator owns its rows independently. The
 [C interface](../engine/include/wf/consensus.h) uses caller-owned buffers
-and one release per successful creation or restriction. Do not free a handle
-while another thread uses it.
+and one release per successful creation or restriction. Supply one group
+per row in C. Only empty data buffers can be null. Provide a 256-byte
+error buffer. A failed constructor or restriction returns a null handle.
+After a failed evaluation, read only the error buffer.
+Do not free a handle while another thread uses it.
 
 ## Installed CPU comparison
 

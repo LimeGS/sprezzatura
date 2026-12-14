@@ -29,6 +29,8 @@ typedef struct {
     int converged, zero_reference;
 } wf_exact_report_v1;
 
+// Compare the squared free residual with rtol^2 times the squared reference
+// norm before rounding displayed values. A zero reference requires zero residual.
 // Returns zero on success. Discard the report on any error. The caller
 // supplies at most 4096 nodes and 8192 stencil slots, and an optional
 // 256-byte message buffer. The call never retains the input arrays.

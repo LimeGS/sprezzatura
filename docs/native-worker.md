@@ -8,9 +8,12 @@ environment overrides, downloads, inference or CUDA plugin loading.
 
 ## First attempt
 
-The supervisor chooses a private root, places the job inside it and keeps
-the root, ancestors, inputs and workspaces under exclusive control. A local
-example uses a fresh `queue` directory.
+Use a dedicated local root. Keep the root, ancestors, mounts, inputs
+and workspaces under the supervisor's exclusive control. Keep inputs
+unchanged throughout execution. Allow only the documented stop requests
+and queue operations during a run. The example uses a fresh `queue`
+directory and the Linux `sha256sum` utility. To test the queue instead,
+stop before the last command and follow [Private local queue](#private-local-queue).
 
 ```sh
 mkdir -m 700 queue
@@ -31,25 +34,45 @@ EOF
 sprezzatura worker --root queue --assignment first.json
 ```
 
-The maximum assignment size is 1 MiB. Paths to the assignment and
-workspace resolve relative to the root. Argument paths resolve relative
-to the workspace. Recipes resolve their own inputs. Absolute paths inside
-the root are valid. The output must be a direct child of the workspace
-and match `--output`. Path traversal, symbolic links, linked files,
-special files and unknown options are rejected. Only empty `env` objects
-are permitted. The supervisor is responsible for authenticity, resource
-quotas, isolation and avoiding concurrent changes to files and paths.
-The worker checks digests and private filesystem boundaries. It provides
-no sandbox against local actors who can mutate those files.
+### Assignment format
+
+Supply one JSON object of at most 1 MiB. Set `schema` to
+`sprezzatura-attempt-v1`.
+Use a regular, single-link file. Omit `env` or use an empty object.
+The worker rejects unknown fields and options. Supply each required
+digest as 64 lowercase hexadecimal SHA-256 digits.
+
+| Field | Meaning |
+| --- | --- |
+| `attempt_id` | Use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. Queue names have an additional restriction below. |
+| `workspace` | Existing directory. The worker resolves this path and the assignment path from the root. |
+| `output_path` | Direct child of the workspace. It must resolve to the same path as `--output`. |
+| `argv` | Array of 4 to 64 nonempty strings. Each string holds at most 8,192 bytes without CR, LF or NUL. Pass each command, subcommand, flag and value separately. |
+| `binary_sha256` | Lowercase hexadecimal SHA-256 of the executing file. |
+| `config_sha256` | Digest of the config bytes. Supply this digest exactly when `--config` is present. |
+| `source_sha256` | Digest of the inner source recipe. Supply this digest exactly for `scroll run`. |
+| `manifest_sha256` | Digest of the workspace manifest bytes. Supply this digest exactly when the output exists. |
+
+The worker resolves argument paths from the workspace. Recipes resolve
+their own inputs. Absolute paths inside the root are valid. Do not use
+parent traversal, symbolic links, hard-linked inputs or special files.
+The supervisor controls authenticity, quotas, isolation and concurrent
+access. The worker checks digests and paths. These checks cannot isolate
+a job from another writer with access to the same files.
 
 ## Reopening and cancellation
 
-On any existing output, supply `manifest_sha256` from the original
-completion or pause record. It binds the request to that run's manifest
-and executable. The worker checks the stored recipe and sources before
-resuming. It checks every supplied config against `config_sha256`.
-`scroll run` also requires `source_sha256` for the volume's inner source
-recipe. Repeating a completed batch checks its recorded results.
+For `run`, `prepared build` and `scroll merge`, choose an unused output.
+For `resume`, `verify`, their prepared variants, `scroll verify` and
+`cancel`, use an existing output. Other batch operations can create or
+reopen their own outputs.
+
+For an existing output, use the manifest digest from the last trusted
+completion or pause record. The worker checks the manifest and executable.
+For resume, it checks the stored recipe and sources. A supplied prepared
+config must match the saved base and recipe. Repeating a completed batch
+checks its recorded results. For `--chunk`, use an integer from 1 to
+65,536. Use absolute session budgets as in the [workflow guide](native-workflow.md).
 
 | Accepted argv after the executable name | Arguments beyond the required output | Manifest |
 | --- | --- | --- |
@@ -66,25 +89,39 @@ recipe. Repeating a completed batch checks its recorded results.
 | `scroll run` | `--config FILE`, optional `--sweeps N` | VOLUME.json |
 | `cancel` | No other arguments | Any manifest above |
 
-To stop an active job issue a separate assignment with
+To request a stop, issue a separate assignment with
 `["sprezzatura","cancel","--output","product"]` and the manifest digest.
 If the first attempt is still active, the supervisor can hash its
 published manifest or send SIGTERM directly to its process. Cancellation
 creates a private `STOP` file without replacing an existing file. Repeated
 requests are safe. `STOP_REQUESTED` acknowledges the request. A running
-workflow stops at the next supported checkpoint. Remove the marker after
+workflow checks the request at its next supported checkpoint. Remove the marker after
 the active process exits before resuming. The supervisor can also request
 a stop for all jobs in a workspace via `workspace/STOP`.
 
 ## Completion and service boundaries
 
-The worker writes one JSON record to stdout with `attempt_id`, hash of
-the original assignment, executable and NUL-delimited argv hashes,
-manifest digest, stop flag, exit code and the native `result`. Code 0
-means completion or an acknowledged cancellation, 3 means paused, and
-4 means a scroll audit exceeded tolerance. Rejections and engine failures
-use stderr and code 1. A caught termination signal takes precedence over
-the normal process return code. A supervisor must check that return code.
+For a normal return, the worker writes one `sprezzatura-completion-v1`
+JSON record to stdout. It includes `attempt_id`, `assignment_sha256`,
+`manifest_sha256`, `process_identity`, `killed`, `stop_requested`,
+`exit_code` and the native `result`. Hash the original assignment bytes.
+For `process_identity.argv_sha256`, join the original tokens with NUL
+bytes and omit a trailing separator. `process_identity.binary_sha256`
+identifies the executable.
+
+| Code | Direct assignment outcome |
+| --- | --- |
+| 0 | Completion or acknowledged cancellation |
+| 1 | Rejection or execution failure. Read stderr. A completion record can be absent. |
+| 3 | Paused with a completion record |
+| 4 | Scroll audit outside tolerance |
+
+Check the process return code even after receiving a record. For a caught
+SIGINT or SIGTERM, result emission returns 128 plus the signal number.
+The record still describes the workflow outcome. A stop flag alone gives
+no final status. If execution fails after dispatch, inspect the workspace
+for committed stages before retrying. The worker rechecks the assignment
+and any config and inner source recipe digests after execution.
 
 The attempt uses the Web UI worker's `attempt_id`, `workspace`,
 `output_path` and tokenized `argv` conventions. `winding-field` is accepted
@@ -100,13 +137,13 @@ This local adapter covers scientific computation only.
 Use a dedicated direct child of the worker root for a local queue. Relative
 queue names resolve from the root. Use an operator-owned local filesystem
 supporting exclusive rename, directory synchronization and advisory locks.
-The root and queue directories must be owned by the worker account with
-mode 0700. The worker creates the queue and its managed directories.
-Keep workspaces outside the queue.
+Use the worker account to own the root, queue and managed directories.
+Set their mode to 0700. The worker creates the queue and managed
+directories if absent. Put workspaces below the root, outside the queue.
 
-For the first example above, use the following commands **before** running
-the one-shot command. The initial empty poll creates the directories.
-The second poll claims the staged assignment.
+Use these commands instead of the direct assignment in the first example.
+Start with an unused `product` path. The initial empty poll creates the
+directories. The second poll claims the staged assignment.
 
 ```sh
 umask 077
@@ -122,18 +159,20 @@ sprezzatura worker --root queue --queue pending --once
 cat queue/pending/results/local-1/result.json
 ```
 
-The producer stages a regular 0600 file with no links under a hidden name,
-syncs it and publishes it under a unique `ID.json` without replacement.
-The ID must equal `attempt_id`. Use 1 to 128 ASCII letters, digits, dots,
-underscores or hyphens. Leading dots are reserved for unpublished files.
-Each ID is permanent within this queue. Never alter claims, results or
-events. Unsafe entries and duplicate IDs stop the consumer with a diagnostic.
-Inspect the relevant inbox entry before restarting.
+1. Stage the assignment under a hidden name in `inbox`. Use a regular
+   file with mode 0600, one link and the worker account as owner.
+2. Sync the file. Publish it as `ID.json` without replacement.
+   Use the `attempt_id` as the ID. Reserve leading dots for staging.
+3. Sync the inbox. Never reuse a published ID in this queue.
+
+Never alter claims, results or events. Unsafe entries and duplicate IDs
+stop the consumer with a diagnostic. Inspect the inbox entry before restarting.
 
 Omit `--once` to poll continuously. A single process holds the queue lock
-throughout startup recovery and execution. It processes each visible batch
-in filename order, one job at a time. The same assignment checks, digests,
-CPU restrictions and stop checkpoints apply to queued jobs.
+throughout startup recovery and execution. It sorts each visible batch by ID
+without the `.json` suffix. It processes one job at a time. Queued jobs
+use the same assignment checks, digests, CPU restrictions and stop
+checkpoints.
 
 | Path under the queue | Meaning |
 | --- | --- |
@@ -144,20 +183,36 @@ CPU restrictions and stop checkpoints apply to queued jobs.
 | `results/ID/result.json` | One-shot completion record or bounded failure diagnostic |
 
 Both terminal files become visible together by exclusive directory rename.
-A single poll prints its terminal event and returns 0 for `SUCCEEDED`,
-1 for `FAILED`, 3 for `PAUSED`, 4 for `AUDIT_FAILED` or 5 for
-`RECONCILIATION_REQUIRED`. An empty poll reports `IDLE` and returns 0.
-Continuous mode saves each individual result and keeps polling through job
-failures. Queue integrity and publication errors stop the process.
+A single poll prints the terminal `sprezzatura-queue-event-v1` event for
+one attempt or one reconciliation. Continuous mode saves individual
+results and continues after job failures. Queue integrity and publication
+errors stop the process. An exit code of 1 alone cannot distinguish a
+job failure from a queue error. Check stderr and the terminal directory.
+
+| Single poll outcome | Code | Supervisor action |
+| --- | --- | --- |
+| `IDLE` or `STOPPED` | 0 | Check the inbox or the stop marker. Neither result closes an attempt. |
+| `SUCCEEDED` | 0 | Read the completion. A cancellation acknowledgment only confirms the request. |
+| `FAILED` | 1 | Read the diagnostic in `result.json`. Inspect the workspace for changes. |
+| `PAUSED` | 3 | Check the manifest and stop markers before resuming. |
+| `AUDIT_FAILED` | 4 | Inspect the scroll residual and tolerance. |
+| `RECONCILIATION_REQUIRED` | 5 | Follow interruption recovery below. |
+
+### Recover an interrupted queue
 
 At startup the worker checks retained claim and result digests. A claim
 without a terminal directory may have changed scientific output before an
 interruption. Recovery publishes `RECONCILIATION_REQUIRED` for that ID and
 never replays the assignment. A missing initial claim event is recorded as
-`RECOVERED`. Inspect the workspace and verify its manifest before submitting
-a separate, freshly pinned resume attempt with a new ID. Retain the entire
-queue history together. Hidden staging directories left by an abrupt stop
-are ignored.
+`RECOVERED` if no terminal directory exists. A terminal directory without
+its claim event indicates inconsistent history. The worker stops.
+
+1. Inspect the workspace. Verify its manifest and review durable progress.
+2. If the workspace supports recovery, submit a new attempt with a fresh
+   ID and the verified manifest digest. Use the appropriate resume or
+   batch command.
+3. Retain the entire queue history together. The worker ignores hidden
+   staging directories left by an abrupt stop.
 
 Create `queue/pending/STOP` to request a checkpoint stop and end polling.
 The marker persists until the operator removes it. Use the direct
@@ -166,18 +221,19 @@ queued cancellation waits its turn behind the active job.
 
 ## Web UI compatibility
 
-The local queue has no network transport. The current Web UI contracts
-require additional coordination before direct registration can be enabled.
+The local queue has no network transport. Direct registration requires
+additional coordination. The paths below refer to the full integration
+checkout.
 
-- [Registration and claim](../studio/services/api/studio_api/services/worker_service.py)
+- Registration and claim in `studio/services/api/studio_api/services/worker_service.py`
   check the locked runtime identity and CLI image. Claiming selects the
   oldest queued run without filtering by supported operation. A local
   consumer could take a run it cannot execute.
-- [The launcher](../studio/services/worker/studio_worker/launcher.py)
+- The launcher in `studio/services/worker/studio_worker/launcher.py`
   requires a pinned container image, isolated networking, restricted
   privileges and read-only prepared mounts. The prepared entry point uses
   a pinned Python verifier inside the container.
-- [The observer](../studio/packages/adapters/studio_adapters/native.py)
+- The observer in `studio/packages/adapters/studio_adapters/native.py`
   checks the UI-specific `native-source.json`, runtime implementation
   identity, checkpoint generation and publication descriptors. The C++
   queue publishes independent scientific workflow manifests.

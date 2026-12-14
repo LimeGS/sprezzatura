@@ -71,7 +71,8 @@ int wf_stencil_targets_v1(size_t rows, size_t width, const double* targets,
 
 // A zero width denotes CSR with rows+1 indptr entries. Otherwise the matrix
 // has rows x width coefficients including zero padding. The output is one for
-// a reliable absolute witness, zero for proven shift invariance.
+// a reliable absolute witness, zero for proven shift invariance. A failure
+// to distinguish these cases returns an error. Discard anchored on error.
 int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
                            const int64_t* indptr, const double* data, const double* weights,
                            const int64_t* groups, int* anchored, char error[256]);

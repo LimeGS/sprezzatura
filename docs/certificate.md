@@ -1,12 +1,20 @@
 # Native exact-minimum witnesses
 
-Run `python -I tools/native_certificate.py /path/to/sprezzatura-native`
-with the installed Core verifier and its pinned Lean toolchain on PATH.
-The executable must support `seed`. The root `make verify-lean` campaign
-checks the wheel and source distribution independently. Each invocation
-requires ten accepted fields and ten rejected perturbations. It emits a
+Install the Core verifier. Put its pinned Lean toolchain on `PATH`.
+Use a native executable that supports `seed`. Run the witness campaign
+from the repository root.
+
+```sh
+python -I tools/native_certificate.py /path/to/sprezzatura-native
+```
+
+The root `make verify-lean` campaign checks the wheel and source distribution
+independently. Each invocation requires ten accepted fields and ten rejected
+perturbations. The verifier reports `certified` for the accepted witnesses.
+For each perturbation, the harness increases the last value by one.
+It expects `inconclusive` and a failed owner check. The campaign emits a
 JSON summary and uses temporary proof ZIPs. Preserve the summary together
-with the distribution hashes.
+with the distribution hashes. See the [witness contract](specs/science.md#c-num-010-exact-minimum-witnesses).
 
 ## Fixed objectives and exact trajectories
 
@@ -27,14 +35,14 @@ accepted by AMG with two conflicting measurements and a difference of −2
 across owners. Its minimum is (1, 2, 0).
 
 The last two cases give the verifier original NPY operands and geometry.
-It reconstructs twelve directed differences on a 2 × 2 × 2 grid from an
-FP32 vector field, FP64 weights and XYZ spacings (2, 4, 6). Native-resolution
+The verifier reconstructs twelve directed differences on a 2 × 2 × 2 grid.
+It uses an FP32 vector field, FP64 weights and XYZ spacings (2, 4, 6). Native-resolution
 integer CT samples anchor seven dark exterior nodes at 1. A trilinear
 sample at the cell centre averages all eight nodes with target 5/4 and
 weight 64. The native solver receives a separately specified WFROWS1 table.
-The checker compares its rows, hard anchors and decoded field to the
-concrete sparse declarations in the published Lean model, including the
-common factor of eight that clears the fractional coefficients and target.
+The checker compares the rows, hard anchors and decoded field with the
+sparse declarations in the published Lean model. This comparison includes
+the common factor of eight that clears fractional coefficients and target.
 
 The last node starts at 0 or at the imported WFSEED1 value 2. Both reach 3.
 The seeded relative residual starts at 1/3 because its norm is 7 and the
@@ -44,30 +52,42 @@ the ordinary start and 1 for the imported start.
 
 ## Recovery and proof boundaries
 
-Before native execution the verification request binds the objective,
-prepared rows, seed if used, expected reports and events, final CURRENT
-pointers and all 21 checkpoint payloads across the five fixtures. The
-ordinary and seeded starts have separate requests. Each recovery record
+Before native execution, the verification request binds the objective,
+prepared rows, optional seed, expected reports and events. The requests
+also bind final `CURRENT` pointers and all 21 checkpoint payloads across
+the five fixtures. The ordinary and seeded starts have separate requests. Each recovery record
 contains the native report, commit events and generation digest by cursor.
 A rational reference checks the complete field, free residual and direction
 for these dyadic trajectories, including the intermediate PCG update.
 Norm and relative residual comparisons use the reported binary64 precision.
 Fresh processes check `snapshot`, `verify` and repeated absolute targets
-at every cursor. The verifier exit must distinguish an unfinished state
-from a converged one.
+at every cursor. The harness checks that exit codes distinguish unfinished
+states from converged states.
 
-Each session also exercises a lost event after a durable commit, a retry,
-relative resume with stale staging, and a continuous run from the same
-initial state. All journal bytes must match. A changed objective or a
-rewind must fail without altering the journal. The installed verifier
-must reject changed prepared inputs, reports, original grid operands or
-seed, a different objective, a stale request digest and incomplete support.
-A unit perturbation of the last field value must fail at the expected
-proof owner. The checker validates the exact ZIP inventory, hashes, owner
+Each session tests a retry after a lost event following a durable commit.
+It also tests relative resume with stale staging and continuous execution
+from the same initial state. The harness requires identical journal bytes.
+It requires rejection of a changed objective or rewind without journal
+mutation. The negative cases require rejection of changed prepared inputs,
+reports, original grid operands or seed. They also cover a different
+objective, a stale request digest and incomplete support. For a unit
+perturbation of the last field value, check the expected failing proof owner. The checker validates the exact ZIP inventory, hashes, owner
 ranges and receipt.
 
-Lean checks the global minimum of the decoded field under the declared
-quadratic objective through the owner proofs and their composition.
+## Proven proposition
+
+The Lean [owner proofs](../components/core/lean-verification/WindingPilot/Owned.lean)
+use the same declared problem and decoded rational field x for every owner.
+The owners cover the declared nodes exactly once. Fixed entries satisfy
+the anchors. Each free normal equation vanishes exactly. Each sparse row
+has nonnegative weight w, coefficients a and target t.
+
+For the [declared quadratic objective](../components/core/lean-verification/WindingPilot/Optimality.lean),
+`E(x) = Σᵢ wᵢ (aᵢᵀ x − tᵢ)²`. The composition establishes feasibility
+of x and `E(x) ≤ E(y)` for every rational field y satisfying the same
+anchors. The fields can have different positive denominators. This
+proposition does not assert uniqueness.
+
 The Python harness checks the concrete translations, receipts and recovery
 histories. These examples do not prove C++ execution, general floating
 point recurrence, arbitrary checkpoint integrity, data provenance outside

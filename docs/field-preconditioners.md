@@ -17,9 +17,11 @@ rebuilds the local preconditioner for each solve. Select its local policy
 with `preconditioner` in Core or `--preconditioner` in the CLI. The
 optional coarse correction has a separate solver on the host.
 
-Each policy leaves the field equation and the [true residual test](field-cpu.md)
-unchanged. Inspect `info["preconditioner"]`, `info["preconditioner_metadata"]`
-and `info["converged"]` after every solve. A hard anchor retains its declared
+Each policy changes the PCG iteration and preserves the original field
+equation. The [resident CPU contract](specs/science.md#c-num-003-resident-cpu-field-solve)
+uses the same [true residual test](field-cpu.md) for all three policies.
+Inspect `info["preconditioner"]`, `info["preconditioner_metadata"]` and
+`info["converged"]` after every solve. A hard anchor retains its declared
 value even if the iteration budget expires.
 
 ## Select a policy
@@ -54,9 +56,12 @@ value. Six prescribed faces use an orthonormal DST-I on the interior.
 The eigenvalue denominator uses the mean nodal weight `alpha`. The receipt
 reports `point`, `faces` or `all_fixed`. The native transforms use radix-2 FFTs
 and Bluestein convolution for arbitrary lengths. The transform workspace
-scales with the axis lengths. A partial halo generally needs Jacobi or AMG.
+scales with the axis lengths. If the mask contains a partial face and matches none of the supported
+cases, use Jacobi or AMG.
 
 ## AMG setup
+
+Algebraic multigrid (AMG) builds a hierarchy on the free equations.
 
 The solver removes fixed rows and columns, retains their diagonal edge
 contributions and assembles pair, reference and sparse row terms. It
@@ -66,9 +71,9 @@ diagonal map terminates the cycle. The native hierarchy uses FP64.
 Core's Torch hierarchy uses float32 during an FP64 solve. Compare fields
 and recomputed residuals across implementations. Iteration counts can differ.
 
-Setup accounts for the sum of squared free row widths and rejects more than
-50 million potential row-product entries. Weighted group means include
-exterior-only rows. When group projections exceed 50 million potential
+AMG setup bounds the sum of squared free row widths at 50 million
+potential row-product entries. Setup fails above that limit. Weighted group
+means include exterior-only rows. When group projections exceed 50 million potential
 entries, the hierarchy uses the unprojected Gram matrix and reports
 `projected_groups=False`. The residual always includes the full group
 projection. Budget for the sparse matrix and hierarchy in addition to the

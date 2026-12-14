@@ -19,7 +19,7 @@ struct MergeOptions {
     bool align_signs = true; // winding-surface overlap join only
     double coarse_sigma_mm = 0.5;
     std::optional<Geometry> prior_geometry{};
-    const Array* phase = nullptr; // optional global owner-selected phase weights
+    const Array* phase = nullptr; // optional caller-owned global phase weights in [0,1]
 };
 
 struct TileSeam {

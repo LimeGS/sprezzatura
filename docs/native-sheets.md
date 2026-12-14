@@ -1,16 +1,15 @@
 # Render several levels of one field
 
-Use `sprezzatura sheets --config sheets.json --output scan-sheets`.
-Repeat exactly that command to continue interrupted work or to verify all
-outputs of a completed batch. Run on a private local POSIX filesystem.
-Choose a new directory whose parent already exists. Keep the workspace,
-configuration, executable and sources in place throughout the run.
+Use a private local POSIX filesystem. Choose a new output directory
+whose parent already exists. Keep the workspace, configuration, executable
+and sources in place throughout the run.
 
 Start from a native recipe with a CT volume and explicit field geometry.
 Replace `surface.level` with `surface.levels`. Supply one to 32,768
 finite values in strictly increasing or decreasing order. These are
-absolute isovalues in the calibrated field. Signed CT offsets are in µm
-along surface normals. The algorithm extracts one surface per supplied
+absolute isovalues in the calibrated field. For `surface.turn`, use
+[signed integer turn indices](native-turn.md) instead. Signed CT offsets
+are in µm along surface normals. The algorithm extracts one surface per supplied
 value. It does not estimate the number, order or spacing of physical turns.
 
 This example reads a previously solved field and its support from a
@@ -38,6 +37,10 @@ workspace called `scan`. All array paths are relative to the configuration.
 }
 ```
 
+Save the recipe as `sheets.json`. Run
+`sprezzatura sheets --config sheets.json --output scan-sheets`.
+Repeat that command to continue interrupted work or verify completed outputs.
+
 For a fresh reconstruction, replace the field and mask with the desired
 native solver inputs or a tile-merge recipe. Use `ct_grid` for CT sampling
 when its physical grid differs from the field. All sheets share the same
@@ -49,8 +52,8 @@ explicit axis and seam. The regular UV modes use each extracted mesh.
 * `SHEETS.json` binds the exact configuration bytes, ordered levels,
   executable and input identities. A mismatch stops the batch.
 * `source/` imports, assembles or solves one field. A supplied field
-  receives input validation. Its earlier solver convergence and scientific
-  calibration must be checked separately.
+  receives input validation. Check its earlier solver convergence and
+  scientific calibration separately.
 * `sheet-0000/`, `sheet-0001/` and subsequent directories follow the
   requested order. Each regular native workspace imports the same pinned
   field and support, then extracts, projects and renders one level.
@@ -60,20 +63,20 @@ explicit axis and seam. The regular UV modes use each extracted mesh.
   [Scroll run](native-volume.md) uses this mode for the solver output.
   The [TIFXYZ product](native-render.md) lives in `render/data/tifxyz/`
   inside each workspace.
-* `complete/receipt.json` appears atomically after every render succeeds.
-  It lists the source receipt and the ordered per-level receipts.
+* After all renders and any requested stitching succeed, the batch
+  publishes `complete/receipt.json` atomically. The receipt lists the
+  source receipt and the ordered per-level receipts.
   Rerunning after publication verifies each chain and its TIFXYZ data.
   Missing or modified outputs fail verification. A completed batch
   carries no physical acceptance claim.
 
 Create `scan-sheets/STOP` to pause at the next workflow checkpoint.
-Remove that file and repeat the command to continue. With a shared CPU
+To resume, remove the file. Repeat the command. With a shared CPU
 solver in session mode, `--iterations N` sets the absolute iteration
 limit for that solve alone. Increase the limit on the next invocation
 to continue a paused solve without changing the configuration.
 If a selected level has no usable surface, earlier completed levels
-remain available. Use a
-new output directory for revised inputs or levels.
+remain available. For revised inputs or levels, use a new output directory.
 
 For consecutive turns use the optional [continuous sheet](native-stitch.md)
 mode. The `stitch` setting requests one additional mesh and TIFXYZ product

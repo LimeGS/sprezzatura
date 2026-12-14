@@ -6,13 +6,15 @@
 
 namespace wf::flow {
 
-// Aligned V,H probabilities from a frozen prediction. Layout is mandatory.
+// Pass 2ZYX or ZYX2 explicitly, vertical then horizontal. The returned
+// array uses 2ZYX and preserves the input dtype. Validate even masked values.
 Array qual_channels(Array probability, std::string_view layout);
 
 // Decode the normal at a channel node before interpolating directors.
 std::array<float,3> lasagna_direction(double nx, double ny);
 
-// Physical outputs of the Lasagna decoder before choosing a field direction.
+// Density uses turns per micrometre. Normals have trailing XYZ components.
+// surface_phase holds cos / 255. This scalar differs from phase in turns.
 struct LasagnaMaps {
     Array density, normals, support, surface_phase;
 };

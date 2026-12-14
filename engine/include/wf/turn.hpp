@@ -31,7 +31,8 @@ struct SpiralOptions;
 void validate_cut_geometry(const Shape& shape, const Geometry& geometry,
                            const TurnOptions& options, const SpiralOptions& projection);
 // The last columns at k-h and the first columns at k share a signed chart.
-// Returns the total number of newly supported projected grid nodes.
+// Pass distinct grids. Recovery fills gaps in place and returns the total
+// number of newly supported projected grid nodes. Tolerance uses micrometres.
 std::size_t recover_turn_cut(Grid& tail, Grid& head, const Array& field, const Array& mask,
                              const Geometry& geometry, double step, double head_k,
                              const TurnOptions& options, const SpiralOptions& projection,

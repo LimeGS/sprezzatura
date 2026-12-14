@@ -10,8 +10,9 @@
 
 namespace wf::flow {
 
-// Every numerical input is pinned before the first stage. A descriptor may
-// address one NPY/Zarr array, or a named array in an NPZ archive.
+// A descriptor stores a path and digest. Keep the input unchanged.
+// For a crop, lo is inclusive and hi is exclusive in storage order.
+// For an NPZ member, set key and omit both crop bounds.
 struct Source {
     Path path;
     std::string digest, key;
@@ -95,6 +96,11 @@ struct Recipe {
     bool needs_solve() const { return !field && !mesh && !tifxyz && tiles.empty(); }
 };
 
+// Use a new path for run and the published path for resume or verify.
+// Supply the executable SHA-256 as 64 lowercase hexadecimal digits.
+// An empty until selects the full plan. For prepared CPU sessions,
+// iterations is an absolute target. The default is the recipe budget.
+// A true stop result requests a pause at a supported boundary.
 struct RunOptions {
     Path output;
     std::string binary_sha256;
@@ -103,15 +109,24 @@ struct RunOptions {
     std::function<bool()> stop;
 };
 
+// Resolve relative paths from base. Keep the returned recipe unchanged.
+// Validation and I/O failures propagate as exceptions.
 Recipe read_recipe(const Json&, const Path& base);
 std::string file_hash(const Path&);
 std::string artifact_hash(const Path&);
 void confirm_sources(const Recipe&);
 std::string plan(const Recipe&);
+// For a separate map grid, pass map_support to retain the source mask.
+// Use that mask in constraints_for when Recipe::save_map_support() is true.
 Observations observe(const Recipe&, Array* map_support=nullptr);
 Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr);
+// Return JSON with progress. A PAUSED result can include durable work.
+// On failure, inspect the workspace before you retry.
 std::string run(const Recipe&, const RunOptions&);
 std::string resume(const RunOptions&);
+// A positive chunk selects windowed residual checks on a solved grid.
+// Zero selects the default checks. Neither verify nor status advances work.
 std::string verify(const RunOptions&, std::size_t chunk = 0);
+// Check the stored history only. Use verify to recheck numerical results.
 std::string status(const Path& output);
 } // namespace wf::flow

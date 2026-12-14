@@ -4,6 +4,9 @@ The C++ coordinator reads local NPY or Zarr v2 CT, computes the sampling
 windows, owns borders and validates products. A trusted external provider
 loads a checkpoint once per invocation. The model environment is optional.
 For a single aligned model window see [infer](native-infer.md).
+Use the native executable and a trusted provider. Start with a new
+private output directory. The following example uses a resident grid.
+Run reconstruction after inference returns `PREDICTED` and lists `recipe`.
 
 ```sh
 sprezzatura infer-tiles --config model.json --model winding-surface --device cpu \
@@ -12,6 +15,8 @@ sprezzatura infer-tiles --config model.json --model winding-surface --device cpu
 sprezzatura run --config frozen/complete/recipe.json --output scan
 sprezzatura verify --output scan --chunk 16
 ```
+
+## Configure the batch
 
 Start with a [native CT recipe](native-workflow.md). Supply explicit
 `grid.shape_zyx`, `grid.origin_xyz`, `grid.spacing_xyz`, calibration and
@@ -69,8 +74,8 @@ horizontal order. Native reconstruction uses the assembled presence map
 for surface observations and the Qual maps for fibre constraints. The
 provider protocol does not export the separate tangent prediction.
 
-Both `complete/prepare.json` and the resident `complete/recipe.json`
-pin `fibres.qual` and set its layout to `ZYX2`. With their default settings
+For Qual V2, both `complete/prepare.json` and the resident
+`complete/recipe.json` pin `fibres.qual` with layout `ZYX2`. With their default settings
 the native [Qual tracer](native-qual-workflow.md) downsamples by two.
 The observation mask supplies support for both channels. An invalid CT
 sample excludes a 40-node neighbourhood along each axis, and any
@@ -98,24 +103,27 @@ physical position of the first selected voxel.
 
 ## Publication and recovery
 
-Choose a fresh private output directory. Each committed tile pins its
-input crop, model and output digests. Create `frozen/STOP` to request a
-pause. Remove it and repeat the original command to resume. Already
-committed tiles and sampled CT digests are rechecked. A stopped or failed
-window is recomputed. A completed directory is published only after the
-provider exits successfully and the model, input and metadata checks pass.
-An interrupted final assembly can be regenerated from the retained tiles.
-A repeated completed call verifies the batch with the original executable,
-provider, recipe, CT and checkpoint available. It launches no model.
-Ordinary reconstruction of the frozen maps requires neither the checkpoint
-nor the provider. Keep the CT in place for surface sampling.
+Each committed tile pins its input crop, model and output digests. The
+coordinator publishes `complete/` only after successful provider shutdown
+and model, input and metadata checks.
 
-Every run produces `complete/prepare.json` with the grid and frozen
+| State | Action | Coordinator behavior |
+| --- | --- | --- |
+| Running | Create `frozen/STOP`. | The coordinator checks for the stop request during processing. |
+| `PAUSED` | Remove the marker. Repeat the original command. | The coordinator rechecks committed tiles and sampled CT digests. |
+| Interrupted window or final assembly | Preserve the tile workspace. Retry with the original inputs. | The coordinator recomputes missing windows and can rebuild final maps from retained tiles. |
+| `PREDICTED` | Repeat with the original executable, provider, recipe, CT and checkpoint available. | The coordinator verifies the completed batch without launching the model. |
+
+Reconstruction of frozen maps requires neither checkpoint nor provider.
+Keep the CT in place for surface sampling.
+
+Every completed batch produces `complete/prepare.json` with the grid and frozen
 prediction descriptors, including any Qual fibre channels.
 The additional `complete/recipe.json` is produced for grids up to
 22,369,621 nodes and can preserve CPU solver and surface settings.
-For larger grids omit solver and surface in this command. Use bounded
-preparation and an appropriate solver separately. Prediction batches
+For larger grids, omit `solver` and `surface` in this command.
+Pass `complete/prepare.json` to `scroll prepare` for bounded preparation.
+Select a solver within its documented grid and memory limits. Prediction batches
 are limited to 16,384 windows. The host retains one model window at a
 time plus validation buffers, per-window metadata and one decoded CT
 chunk. Allocate disk space for all uncompressed tiles, staging and any
@@ -125,10 +133,10 @@ assembled maps. The host does not guarantee a device memory budget.
 
 Use a trusted executable and model environment. The provider inherits
 the caller's permissions. Arguments are the model name, device, absolute
-checkpoint, private staging directory, and `--tiles`. A private duplex
-socket on file descriptor zero sends one ASCII `P` for each completed
-CT crop. The provider reads `ct.npy`, writes NPY outputs, closes them
-and replies with one ASCII `Y`. It exits successfully when the host
+checkpoint, private staging directory, and `--tiles`. The coordinator sends one ASCII `P` per staged crop over a private
+duplex socket on file descriptor zero. The provider reads `ct.npy`.
+After closing every NPY output, the provider replies with one ASCII `Y`
+over the same socket. It exits successfully when the host
 closes the socket. Winding adds `embedding.npy` with ZYX and trailing
 feature channels to the [single-window outputs](native-infer.md).
 Other model contracts are unchanged. A one-shot provider cannot be used

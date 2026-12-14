@@ -12,6 +12,8 @@ typedef struct {
     int measured;  // relative_residual is defined only when the true gradient was evaluated
 } wf_relation_iteration_v1;
 
+// inner reports the last frozen system. Use the outer converged flag for
+// the original objective. iterations counts outer updates.
 typedef struct {
     wf_field_report_v1 inner;
     wf_field_preconditioner_v1 preconditioner;
@@ -25,8 +27,8 @@ typedef struct {
 // the original quadratic rows, prescribed anchors (NaN for free) and the PCG
 // budget. Do not add an implicit anchor. The solver selects the gauge of
 // each frozen quadratic separately from the gauge of the full objective.
-// lower is optional; only nodes and CSR fields are used. Its groups must all
-// be -1. delta=0 selects quadratic observations. policy is a WF_FIELD_* value.
+// For optional lower, supply nodes and CSR fields with every group set to -1.
+// delta=0 selects quadratic observations. policy is a WF_FIELD_* value.
 // field_atol=0 disables the optional uniform field-error certificate.
 // Supply disjoint writable arrays for field->nodes output values, field->rows
 // final robust factors and outer_iterations history entries. On failure discard

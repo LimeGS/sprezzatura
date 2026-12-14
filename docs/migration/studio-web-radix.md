@@ -26,9 +26,15 @@ Studio's documented Node major (22.24.0) with a Vite chunk warning above
 TS2307 because src/publicScans.ts imports the API catalog. Restoring that file
 at its original relative path resolved the error. The staging tool preserves it.
 
-From a clean monorepo, using disposable output and cache paths, run the
-following. Run the same install and build on a disposable unmodified Studio
-checkout as a control. Use Node 22 throughout the next qualification campaign.
+## Repeat the experiment
+
+1. Start at a clean repository root with Python, Node 22, npm and GNU `du`.
+2. Set `NEW_DIR` to a new absolute path outside Studio under an existing parent.
+3. Set `EMPTY_CACHE` to a separate empty npm cache directory.
+4. Run the following commands. Staging updates only the copy and uses offline lock resolution.
+5. Repeat installation and build on a disposable, unmodified Studio checkout with another empty cache.
+
+Keep Node 22 throughout the next qualification campaign.
 
 ```sh
 python tools/studio_web_radix.py --studio studio "$NEW_DIR"

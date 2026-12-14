@@ -3,7 +3,7 @@
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {
-// Build pinned, aligned observation files for scroll_solve. A paused
-// preparation can be continued by repeating the same request.
+// Build pinned, aligned observations for scroll_solve. Repeat the same
+// request to resume. COMPLETE covers preparation only.
 std::string scroll_prepare(const Path& config, const RunOptions& options);
 } // namespace wf::flow

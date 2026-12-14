@@ -1,6 +1,6 @@
 # Paired CPU experiments
 
-This harness measures one trusted POSIX CPU case per campaign. No Winding Field speedup has been measured. The synthetic copy tests validate the harness only.
+This harness measures one trusted POSIX CPU case per campaign. The harness alone establishes no Winding Field speedup. The synthetic copy tests validate the harness only.
 
 ## Before running
 
@@ -12,15 +12,47 @@ Provide a JSON object with exactly these keys.
 |---|---|
 | `case`, `phase` | Nonempty case ID and phase |
 | `input` | Absolute path to the frozen problem or input manifest. Include case-specific quality criteria, units, tolerances, masks, memory budget and seeds before timing |
-| `warmups`, `pairs` | Even counts of warmup pairs and measured pairs. Use 2 and 10 or more. Shorter experiments remain exploratory |
+| `warmups`, `pairs` | Even integer counts. Warmup pairs can start at zero. Measured pairs start at two. Timing acceptance requires at least two warmup pairs and ten measured pairs. |
 | `timeout_s`, `threads`, `seed` | Positive integer timeout per process and CPU thread count, nonnegative integer seed |
 | `reference`, `candidate`, `verifier` | Objects with `entry` (absolute executable), `implementation` (absolute file for the effective algorithm), `revision` (full lowercase Git SHA or SHA-256) and `dependencies` (list of absolute paths). Include scripts, external data, libraries and interpreter dependencies actually used |
 
-For a self-contained executable set entry and implementation to the same file. Supply different executables and implementations across roles. Each runner receives two positional arguments, the absolute input and the absolute output. It runs in a new directory, with a fresh HOME and TMPDIR, system PATH, C locale, SP_SEED and fixed BLAS/OpenMP thread variables. Use absolute paths for runtime interpreters. Write one regular output file and finish all work, including internal verification and durable publication, before returning zero. Include actual implementation and backend provenance in the result. Record preprocessing, transfers, solve, publishing, iteration counts and memory in the result as applicable.
+### Runner interface
 
-The independent verifier receives the same paths. Validate the decoded result against the frozen criteria, including coverage, residual and memory constraints when applicable. Verify the actual implementation identity against observed execution evidence. On success return zero and emit a single JSON object on stdout containing `status` equal to `PASS`, `backend` equal to `cpu`, `implementation_sha256`, `input_sha256`, `output_sha256` and a nonempty `metrics` object. Otherwise fail. The harness checks hashes and status. The verifier owns the scientific judgment. Review its independence and all transitive dependencies externally. Distinct wrapper bytes alone cannot establish independence.
+For a self-contained executable, set `entry` and `implementation` to the same file.
+Supply different executables and implementations across roles.
+Each runner receives two positional arguments, the absolute input and absolute output paths.
+The harness uses a new directory, fresh `HOME` and `TMPDIR`, system `PATH`,
+C locale, `SP_SEED` and fixed BLAS/OpenMP thread variables.
+Use absolute paths for runtime interpreters.
+
+1. Write one regular output file.
+2. Include the actual implementation and backend provenance in the result.
+3. Record preprocessing, transfers, solve, publication, iteration counts and memory for the phases in use.
+4. Finish all work, including internal verification and durable publication, before returning zero.
+
+### Independent verifier
+
+The verifier receives the same paths. Validate the decoded result against
+the frozen criteria. Include coverage, residual and memory constraints
+when the case defines them. Verify implementation identity against observed
+execution evidence. On success, return zero and emit one JSON object on stdout.
+
+| Field | Accepted value |
+| --- | --- |
+| `status` | `PASS` |
+| `backend` | `cpu` |
+| `implementation_sha256` | SHA-256 of the role's locked implementation |
+| `input_sha256`, `output_sha256` | SHA-256 of the input and verified result respectively |
+| `metrics` | Nonempty object with the case measurements |
+
+Fail the check on any discrepancy. The harness checks status and hashes.
+The verifier owns scientific acceptance. Review its independence and all
+transitive dependencies externally. Distinct wrapper bytes alone cannot establish independence.
 
 ## Commands
+
+Set `SPEC` to the protocol JSON path and `CASE` to its case ID.
+Use new paths for `LOCK` and `NEW_CAMPAIGN`. Run from the repository root.
 
 ```sh
 python benchmarks/paired.py freeze "$SPEC" "$LOCK"
@@ -29,15 +61,44 @@ python benchmarks/paired.py report "$NEW_CAMPAIGN"
 python -B -m unittest discover -s tests -p 'bench*.py'
 ```
 
-Use new paths for the lock and campaign. The executable test in `tests/bench_paired_test.py` builds an entire example with real subprocesses and intentionally rejects changed data, self-comparisons, incorrect implementations, failed quality and altered samples.
+The [harness test](../../tests/bench_paired_test.py) runs a complete example
+with real subprocesses. It exercises rejection of changed data, self-comparisons,
+incorrect implementations, failed quality checks and altered samples.
 
 ## Interpretation
 
-The paired time in nanoseconds sums the adapter and independent verifier process durations, including launch through exit with the timeout watchdog. Raw adapter and verifier times are also retained. Harness integrity checks between launches are outside the sum. Input files and binaries are hashed outside timing, warming filesystem caches. Each group of two pairs randomly starts with RC or CR then reverses order. Failed samples and raw logs remain on disk. No post hoc exclusions or retries are made. Preserve the failed campaign and predeclare another campaign if the host is contaminated.
+The harness adds adapter and verifier process durations in nanoseconds,
+including launch through exit with a timeout watchdog. It retains both
+durations separately. Integrity checks between launches fall outside the sum.
+Input and binary hashing warms filesystem caches outside timing.
+For each two pairs, the harness randomizes the first order between reference-first
+and candidate-first. It reverses that order for the second pair.
+Failed samples and raw logs remain on disk. Do not exclude or retry individual
+samples. After host contamination, preserve the run and predeclare a new campaign.
 
-Inspect `host.json`, `samples.csv`, `samples.json`, individual sample directories and `report.json`. The report checks the harness digest, host record, sample records and successful output bytes before recomputing statistics. Q is candidate time divided by reference time, S is its reciprocal. Time reduction in percent is 100 × (1 − Q). Summary statistics use medians, IQR and p95 from 20 pairs onward. The percentile bootstrap resamples complete pair indices 10,000 times with the locked seed, using linear interpolation at 2.5% and 97.5%.
+Inspect `host.json`, `samples.csv`, `samples.json`, individual sample
+directories and `report.json`. Before recomputing statistics, the report
+checks the harness digest, host record, sample records and successful output bytes.
 
-Exit 0 for a run or report means the single-case timing screen passed. This requires all receipts, two warmup pairs, ten measured pairs, median Q ≤ 0.95, lower S bound > 1 and upper Q bound ≤ 1.05. Exit 1 reports failure. Exit 2 denotes insufficient or inconclusive timing evidence on a valid invocation. No automatic promotion is possible. Multi-case non-regression, host contention, temperature, energy, process-tree RSS, cold-start, GPU, multi-GPU and scientific qualification require separate evidence. No defaults change based on this screen.
+* Q equals candidate time divided by reference time. S is the reciprocal of Q.
+* Time reduction in percent is 100 × (1 − Q).
+* Summary statistics include medians and interquartile ranges.
+  The 95th percentile requires at least 20 pairs.
+* The percentile bootstrap resamples complete pair indices 10,000 times with
+  the locked seed. It uses linear interpolation at 2.5% and 97.5%.
+
+| Exit for run or report | Meaning |
+| --- | --- |
+| 0 | `PASS` for this single timing case |
+| 1 | Failure |
+| 2 | `INCONCLUSIVE` timing evidence on a valid invocation |
+
+Timing acceptance requires all receipts, at least two warmup pairs and
+at least ten measured pairs. The median Q must be ≤ 0.95. The lower
+95% bound for S must exceed 1. The upper 95% bound for Q must be ≤ 1.05.
+The harness cannot promote a default. Require separate evidence for multi-case
+non-regression, contention, temperature, energy, process-tree RSS, cold starts,
+GPU, multi-GPU and scientific qualification.
 
 ## Guarded storage
 

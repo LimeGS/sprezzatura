@@ -31,11 +31,14 @@ The first and last edges of the combined grid remain open.
 ## Requirements and checks
 
 * Supply two or more consecutive integer levels, ascending or descending.
+  Set `tolerance_um` to a finite positive distance. The current
+  [batch validator](../engine/src/workflow/sheets.cpp) requires at least
+  20 columns per turn.
   Columns follow the winding sense. For levels [2, 3] and `h = -1` the
   first block is turn 3 and the second is turn 2.
 * Use one set of physical XYZ axis samples, consecutive native Z planes
-  and the positive X cut. Both outside columns of each native grid must be
-  unsupported before joining. The signed contour recovery operates once
+  and the positive X cut. Before joining, check that both outside columns
+  of each native grid lack support. The signed contour recovery operates once
   per internal cut. Its eight anchor distances must be within
   `tolerance_um`. Original samples retain their coordinates and normals.
 * Each internal cut must contribute at least one complete, observed
@@ -46,12 +49,15 @@ The first and last edges of the combined grid remain open.
   reuse the same vertex index at each common sample, including recovered
   flanks. The generator checks outward orientation, agreement with the
   supplied normals, connectedness and a single incident fan at each vertex.
-  An edge longer than five times the median in its raster direction fails
-  the operation. The output mesh represents the projected raster. It has
+  The nominal edge limit is five times the median in its raster direction.
+  The current [edge check](../engine/src/workflow/stitch.cpp) accepts finite
+  lengths in µm with `0 < length <= 5 * max(1e-9, median)`.
+  The output mesh represents the projected raster. It has
   distinct topology from the per-turn tetrahedral extraction meshes.
 * Combined output limits are 65,536 columns, 16,777,216 grid positions,
-  1,000,000 referenced vertices and 2,000,000 triangles. Use shorter runs
-  when a single sheet exceeds these limits.
+  1,000,000 referenced vertices and 2,000,000 triangles. The combined
+  [TIFXYZ stack](native-render.md) permits 64,000,000 total samples.
+  If a single sheet exceeds these limits, use shorter runs.
 
 The [native test](../tests/native/stitch.cpp) covers both winding senses,
 reverse input order, three turns, partial and missing support, invalid

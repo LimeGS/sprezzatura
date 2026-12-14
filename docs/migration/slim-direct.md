@@ -1,13 +1,18 @@
 # Iterative C++ cuDSS comparison
 
-This experiment runs a complete FP64 symmetric Dirichlet SLIM loop on the
-current CUDA device and compares it with the installed resident CuPy solver.
+The hardware experiment runs a complete FP64 symmetric Dirichlet SLIM loop
+on the current CUDA device. It compares the experimental C++ loop with the
+installed resident CuPy solver.
 The production backend, dependencies and export recipes remain unchanged.
 
 ## Run the checks
 
 Use the [GPU campaign environment](gpu-runner.md) at the reviewed revision.
 Run from a clean checkout with matching installed wheels.
+Set `SCIENCE_PYTHON` to the absolute interpreter path.
+Keep the CUDA 12.8 and 12.9 profiles separate.
+Select an executable temporary directory. Unset `WINDING_SLIM_BACKEND`
+before checking the default backend. For a CPU rehearsal, run only the first command.
 
 ```bash
 "$SCIENCE_PYTHON" -I tests/cudss_direct.py
@@ -25,8 +30,7 @@ have no bearing on GPU performance.
 The second command is the `cuda-cudss-direct` job in `make test-cuda`.
 It builds a disposable shared library against the installed CUDA 12 and
 cuDSS 1.0.0.35 wheel headers. NVRTC compiles the verified resident kernels
-and the additional deterministic reduction for the visible device. Keep
-the 12.8 and 12.9 profiles separate and the temporary directory executable.
+and the additional deterministic reduction for the visible device.
 The command fails on missing native support.
 
 ## Cases and acceptance
@@ -65,7 +69,9 @@ count as a scroll crop cannot establish real-scroll parity.
 ## Pinned real mesh
 
 To append a private native OBJ replay, supply a trusted seed digest and an
-approved absolute UV bound in micrometres. Use an OBJ with one texture
+approved absolute UV bound in micrometres. Set `SEED` to the OBJ path,
+`SEED_SHA` to its trusted SHA-256 and `ATOL_UM` to that finite, nonnegative bound.
+Use an OBJ with one texture
 coordinate per vertex and the native face ordering. The check restores a
 common origin by subtracting the seed's coordinate minima before both runs.
 It uses 200 iterations and tolerance `1e-6`.

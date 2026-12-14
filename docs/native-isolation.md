@@ -1,6 +1,7 @@
 # Independent CPU installation check
 
-Build from the full Git checkout with the intended source changes staged.
+Run from the full Git checkout. Stage the intended source changes first.
+The exported archives omit `tools/test-cpp-isolated.sh`.
 The [archive command](native-package.md) reads the Git index. The build,
 test and installation run from the extracted archive in a separate Linux
 filesystem. No legacy application directory is mounted.
@@ -30,6 +31,15 @@ network namespaces, an explicit `WF_ALLOW_HOST_NETWORK=1` permits sharing
 the host network. Record that choice in the test report. The HTTP backend
 is disabled in both cases. Shared networking provides no network isolation.
 
+## Diagnose a failure
+
+* If Bubblewrap cannot create the required namespaces, use a host that permits them.
+  The network override only changes network isolation.
+* If the scan reports a Python artifact, inspect the named path and its origin.
+  Rebuild the toolchain or correct the selected source before repeating the check.
+* On a build or test failure, retain the available transcript and checksums.
+  Repeat in a new directory after correcting the cause.
+
 ## What is checked
 
 * The host creates the standalone source archive and checks its SHA-256.
@@ -55,7 +65,8 @@ is disabled in both cases. Shared networking provides no network isolation.
   `build/dist/bin/sprezzatura`. Check the script exit status and retain
   these files with the source revision.
 
-The trap test may also run alone against an existing trusted installation.
+From the full checkout or unpacked source archive, you can run the trap test
+alone against an existing trusted installation.
 
 ```sh
 bash tests/native-isolation.sh /absolute/prefix/bin/sprezzatura /tmp

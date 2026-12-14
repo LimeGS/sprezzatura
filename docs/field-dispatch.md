@@ -1,8 +1,10 @@
 # Native block sweeps in Core
 
-Set `kernel="native"` in `block_solver.solve_blocks` to run sweeps with the
-C++20 host library. Jacobi supports FP64 and FP32 iterations. Core defaults to `eager`. The Python `eager` and
-`fused` paths keep their existing checkpoint formats.
+For sweeps with the C++20 host library, set `kernel="native"` in
+`block_solver.solve_blocks`. Jacobi supports FP64 and FP32 iterations.
+Core defaults to `eager`. The Python `eager` and `fused` paths retain
+their checkpoint formats. The [SDK contracts](specs/sdk.md) distinguish
+this block interface from the standalone prepared session.
 
 ## What runs where
 
@@ -25,8 +27,11 @@ C++20 host library. Jacobi supports FP64 and FP32 iterations. Core defaults to `
 
 Python connects the scheduler to observation and boundary providers, custom
 constraint callbacks, device admission, stop requests and sweep policies.
-It also serializes JSON, NPY and NPZ records. Keep providers deterministic
-and pin their inputs in the caller's identity.
+Python also serializes JSON, NPY and NPZ records. Keep provider results
+deterministic for a given request. Pin the inputs in the caller's identity.
+The observation callback receives lower and exclusive upper ZYX bounds.
+Return the XYZ target channels, weights, support mask and metadata for
+that crop. A solver visit can request the same crop again.
 
 ## CPU example
 
@@ -75,7 +80,7 @@ an overhead allowance per entry. The default zero disables reuse. A content
 digest detects changes even when the caller updates the same storage.
 The solver always rebuilds exterior values and row targets for each visit.
 This budget is separate from chunk caches, transient buffers and peak RSS.
-To try CPU AMG, change the example to `preconditioner="amg"`. Block
+For CPU AMG, change the example to `preconditioner="amg"`. Block
 workflows reject spectral preconditioning because a crop can have a
 partially fixed boundary.
 
@@ -129,8 +134,9 @@ With `partial_order=True`, inspect `final_residual.converged` for the
 must supply consistent finite values on unowned halos and the unowned endpoints
 of active rows or groups that reach an owned node. The verifier uses these
 boundary values in both fields, even when the endpoint is outside all crops.
-Missing data produce `missing_exterior_values`. A missing halo or an opaque
-partial provider leaves the check unavailable with `partial_domain`.
+Missing exterior data produce `missing_exterior_values`. A missing halo or an
+opaque partial provider leaves the check unavailable with `partial_domain`.
+Treat either result as unavailable evidence of convergence.
 
 A custom provider can expose the entire objective as a `verification_stencil`
 attribute of type `StencilConstraints`. The bound `stencil.restrict` method

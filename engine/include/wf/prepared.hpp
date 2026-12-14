@@ -20,6 +20,8 @@ struct Term {
     double coefficient;
 };
 
+// One term list defines a linear observation. Its contribution is
+// weight * (sum(coefficient * field[index]) - target)^2.
 struct Row {
     double weight, target;
     std::vector<Term> terms;
@@ -30,8 +32,9 @@ struct State {
     Vector field, residual, direction;
 };
 
-// A private scratch file per vector. Indexing returns values, never pointers
-// into the mutable cache. Copies allocate independent backing stores.
+// Spill mode uses a private scratch file per vector. With spill=false,
+// storage stays resident. Indexing never exposes pointers into the mutable
+// cache. Copies allocate independent backing stores.
 class PagedVector {
     struct Cache;
     std::unique_ptr<Cache> cache_;

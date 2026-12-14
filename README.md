@@ -1,5 +1,11 @@
 # Sprezzatura
 
+Sprezzatura reconstructs sheets from volumetric scans. **Private development candidate. Do not deploy.**
+Read the [specification standard and contract index](docs/specification.md),
+[glossary](docs/glossary.md) and [import guide](docs/imports.md) before changing interfaces.
+Run `make spec-check` from a Git checkout with Python 3.12.
+Use `make spec-trace` for the requirement matrix. See the [audit](docs/spec-audit.md) for verification scope.
+
 ## Standalone scientific workflow in C++20
 
 Build and test the [native CLI and SDK](docs/native-workflow.md) from this
@@ -33,17 +39,19 @@ runners and qualification harness are still present in the full repository.
 
 ## Integration checkpoint
 
-Private migration checkpoint. **Do not deploy.** The executable and SDK implement
-prepared FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz. Studio requires a candidate contract
-generated from the integrated CLI image. The current distribution is a local
-checkpoint pending container, hardware and real-volume qualification.
+The prepared executable and SDK implement FP64 Jacobi PCG, bounded AMG-PCG and paged ordered Schwarz.
+Studio requires a candidate contract from the integrated CLI image.
+Container, hardware and real-volume qualification remain open.
+
+The [Python pilot](python/sprezzatura/README.md) and [C++ workflow](apps/native/README.md) both install a command named `sprezzatura`.
+Select the intended executable by path. Keep the pilot's matching `sprezzatura-native` on its own search path.
 
 Choose `--field-kernel native` in the [scientific CLI](docs/field-pipeline.md)
 to run the [block engine](docs/field-dispatch.md) in C++20. It schedules
 overlapping blocks, restricts constraints, solves the local and coarse
 systems, checks energy, publishes checkpoints and verifies the stored field.
-Python supplies observations, geometry, callbacks and file formats. The
-existing Python kernels remain the defaults.
+Python supplies observations, geometry, callbacks and file formats. This integrated CLI selects the
+Python kernels by default.
 
 Use `--field-dtype float32` with native Jacobi to opt into mixed precision.
 FP64 remains the default. Both modes check the true residual in FP64.
@@ -61,9 +69,9 @@ solves, absolute error bounds and a
 
 See [current status](docs/migration/STATUS.md), [current sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
 [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
-Use a full Git checkout containing the pinned P02 tree. Both the GitHub and
-original histories contain it. A Git bundle
-recipient can run the following from the unpacked delivery directory.
+Use a full Git checkout containing the pinned P02 tree. The GitHub and original histories include it.
+For the historical P05 bundle only, run these commands from the unpacked delivery directory.
+For the current checkout, start at `git status` in the repository root.
 
 ```sh
 git clone -b migration/p05-recovery Sprezzatura.bundle sprezzatura
@@ -130,9 +138,9 @@ See [integrated image builds](docs/migration/image.md) and the
 * `make sources-check` verifies the frozen map, the three import trees, all
   materialized active bytes and modes and the reviewed path delta. Add
   `SOURCES=/absolute/path` to verify the six original Git identities from clean
-  sibling reference clones. `make deps-audit` checks the active static catalog.
+  sibling reference clones. `make deps-audit` checks the [active static catalog](docs/migration/catalog.md).
 * `make affected BASE=<commit>` selects pilot checks. `make check-fast` runs
-  source, root unit and historical metadata checks. `make history-check HOST=1`
+  specification, source, root unit and historical metadata checks. `make history-check HOST=1`
   compares the installed scientific environment's parser from tracked source.
   A passing comparison still leaves image execution unqualified.
 * With the frozen external core checkout and CPU dependencies, run
@@ -156,16 +164,22 @@ See [integrated image builds](docs/migration/image.md) and the
   cli-contract.snapshot.json and run Alembic from that directory on a disposable
   database. The wheel requires external contract and migration resources.
   Keep this B test separate from the pending candidate.
-* Root CI covers pilot, numerical CPU, CLI preflight and Lean jobs. Use branch
-  protection to require them and independent review for fixtures, thresholds,
-  manifests, workflow and verifier changes. Additional CLI installation, Studio,
-  container and hardware jobs remain to be integrated. No remote settings were changed.
+* Review the [migration jobs](.github/workflows/migration.yml), [Lean pilot](.github/workflows/lean-pilot.yml)
+  and [GPU campaign](.github/workflows/gpu-qualification.yml) separately.
+  Root CI defines CPU, CLI preflight, installed science, Studio web and standalone C++ checks.
+  Require the pilot, numerical CPU, CLI preflight and Lean jobs through branch protection.
+  Require independent review of fixtures, thresholds, manifests, workflow and verifier changes.
+  Check the actual job results. The Studio web job alone cannot qualify the service image.
 
 ## GPU sheet flattening
 
-New native sheet and chart exports default to the project’s FP64 CUDA SLIM
-solver. Field and mesh preparation can run on CPU. Install the CUDA SLIM extra in the CLI environment. With the candidate
-wheel installed, run `make test-slim-cuda PYTHON=/path/to/cli/bin/python` to
+On Linux x86-64, new native [integrated sheet and chart exports](docs/migration/slim.md)
+default to FP64 CUDA SLIM unless the configuration overrides it.
+On other platforms the integrated CLI defaults to LSCM.
+The standalone [C++ mesh stage](docs/native-workflow.md) uses LSCM when the recipe omits `surface.flattening`.
+Field and mesh preparation can run on CPU.
+Install the CUDA SLIM extra in the integrated CLI environment.
+After you install the candidate wheel, run `make test-slim-cuda PYTHON=/path/to/cli/bin/python` to
 solve a planar chart and verify the actual backend, UV orientation and energy.
 The check exits nonzero when a CUDA solve cannot complete. The upstream L4
 measurements and their scope are in [the SLIM migration note](docs/migration/slim.md).

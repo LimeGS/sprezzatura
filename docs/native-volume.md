@@ -3,8 +3,8 @@
 Use `sprezzatura scroll run` to run [preparation](native-prepare-grid.md),
 [global Schwarz sweeps](native-sweeps.md), [slab extraction](native-slabs.md)
 and CT projection in one workspace. This CPU route uses the native
-executable throughout. All files must be on a trusted local POSIX filesystem.
-The same invocation continues a paused run and checks an existing result.
+executable throughout. Keep all files on a trusted local POSIX filesystem.
+Repeat the invocation to continue a paused run or check an existing result.
 
 ## Reproducible example
 
@@ -48,15 +48,17 @@ sprezzatura scroll run --config scan/volume.json --output volume
 ```
 
 The initial zero budget exercises pause and restart on this fixture.
-Inspect the JSON status. A complete run reports `global_converged`,
-the relative residual and `physical_review` equal to `unassessed`.
+Inspect the JSON status. `PAUSED` identifies the incomplete stage.
+`COMPLETE` reports `global_converged` as `true`, the relative residual
+in `relative` and `physical_review` as `unassessed`.
 A numerical tolerance alone cannot establish segmentation accuracy.
 
 ## Input and result contract
 
-* Resolve `source` relative to the volume file. Resolve the source's own
-  paths relative to the source file. It accepts a preparation request
-  for CT, presence, aligned Winding Surface or a tiled winding manifest.
+* Resolve `source` relative to the volume file. Resolve paths inside the
+  source file relative to that file. The source accepts a preparation
+  request for CT, presence, aligned Winding Surface or a tiled winding
+  manifest.
   A prepared observations file such as `grid/complete/solve.json` skips
   preparation. Use the solver and external constraint options documented
   for the corresponding command.
@@ -80,8 +82,8 @@ A numerical tolerance alone cannot establish segmentation accuracy.
   field hash and product recipe. Check `pair_rows` and `stencil_rows`
   to confirm that the requested constraints reached the objective.
   Keep the original files and paths.
-* Request a stop at a checkpoint with `touch volume/STOP`. Remove that
-  marker and repeat the command. A changed recipe, input or binary
+* To request a stop at a checkpoint, run `touch volume/STOP`. To resume,
+  remove that marker. Repeat the command. A changed recipe, input or binary
   requires a fresh workspace. Each child enforces its own integrity checks.
 
 ## Capacity

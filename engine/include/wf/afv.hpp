@@ -30,10 +30,12 @@ struct AfvOptions {
     const Geometry* winding_grid = nullptr; // separate calibrated map grid
 };
 
-// Read an AFV v1 database without modifying it. Each consecutive pair in a
-// supported, sampled curve adds one equal-value constraint with 16 slots.
+// Keep the AFV v1 database, masks, tiles and callbacks valid and unchanged
+// until return. The reader opens the database read-only. Each consecutive
+// pair of samples on a supported curve adds one 16-slot equality constraint.
 // The grid origin and spacing are XYZ micrometres. An empty set of supported
-// pairs yields empty arrays, as for an unconstrained grid.
+// pairs yields empty arrays, as for an unconstrained grid. Use a finite
+// nonnegative weight. A pair limit violation throws without returning rows.
 Constraints afv_constraints(const Path& file, Shape shape, const Geometry& grid,
                             double weight = 1.0, const AfvOptions& options = {});
 

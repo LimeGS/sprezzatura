@@ -7,7 +7,9 @@ sweep reopens the saved FP64 field and measures the global residual.
 
 ## Example
 
-Save this as `global.json` alongside prepared arrays with matching shapes.
+Use a private local POSIX directory. Keep the inputs and executable
+unchanged. Save this recipe as `global.json` alongside the prepared
+arrays with matching shapes. The example shows the current solver defaults.
 
 ```json
 {
@@ -43,12 +45,18 @@ sprezzatura scroll solve --config global.json --output global-run --sweeps 4
 sprezzatura scroll solve --config global.json --output global-run --sweeps 32
 ```
 
-The last argument sets an **absolute** sweep target, overriding `maxiter`.
-Start with a new workspace. Sweep zero initializes and checks the field
-using the supplied seed or zero, with hard values imposed.
+`--sweeps` sets an **absolute** target and overrides `maxiter`.
+Start with a new workspace. Sweep zero initializes the field from the
+supplied seed or zero, imposes hard values and checks the result.
+The current [solver](../engine/src/workflow/sweeps.cpp) rejects an explicit
+target below the last committed sweep. It accepts `maxiter` and `--sweeps`
+from 0 to 1,000,000 and `local_maxiter` from 1 to 1,000,000. Both
+`rtol` and `local_rtol` lie strictly between 0 and 1.
+
 The solver stops early when the saved solution passes. A `PAUSED` receipt
-indicates further work is needed. Increase the target to continue. A local
-PCG failure aborts the current sweep without publishing it. A file named
+indicates an incomplete solve. Increase the target to continue. A local
+preconditioned conjugate gradient (PCG) failure aborts the current sweep
+without publishing it. A file named
 `STOP` under the output directory requests a pause between blocks. Remove
 it to continue from the last complete sweep.
 
@@ -56,10 +64,10 @@ it to continue from the last complete sweep.
 
 The input uses the [native recipe](native-workflow.md) with prepared
 `observations` only. Paths are relative to the recipe. Each input may also
-be a pinned object with `path` and `sha256`. Whole numeric NPY and Zarr v2
-arrays are read by crop. The finite target has shape ZYX × 3 and XYZ
-components in physical units. The target already includes the sheet
-calibration. Weights are finite, strictly positive and have shape ZYX.
+be a pinned object with `path` and `sha256`. The solver reads crops from
+whole numeric [NPY and Zarr v2 arrays](native-arrays.md). The finite
+target has shape ZYX × 3 and XYZ components in physical units. The target
+already includes the sheet calibration. Weights are finite, strictly positive and have shape ZYX.
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
 This profile accepts CPU FP64 Jacobi and a one-node halo. It supports
@@ -100,57 +108,59 @@ uses an explicit boolean ZYX mask for tracing. By default the trace uses
 must lie on an observed node. The default layout is `2ZYX`. The optional
 positive `weight` defaults to 3 and `downsample` accepts 2 (default) or 4.
 Each axis must contain at least twice the downsample factor. The map
-can have up to 16,777,216 nodes. Tracing uses the same LAPACK implementation as the resident
-solver. It loads the full probability map and support masks in memory,
+can have up to 16,777,216 nodes. Tracing uses the same LAPACK
+implementation as the resident solver. It loads the full probability map
+and support masks in memory,
 then retains the sparse equal-value rows across all windows. A trace
-without supported fibres contributes no rows. Oversized maps are rejected.
+without supported fibres contributes no rows. The solver rejects oversized
+maps.
 
 This route consumes prepared gradients directly. Raw CT, model inputs,
 nonquadratic objectives, lower bounds and surface generation require
 separate operations.
 
-A local solve freezes every halo value at the latest field value. Earlier
-cores in the same sweep have already been updated. Only owned core nodes
-are written. For translation-invariant objectives, each multi-block sweep
+A local solve freezes halo values at their latest field values, including
+updates from earlier cores in the same sweep. Each solve writes only its
+own core nodes. For translation-invariant objectives, each multi-block sweep
 subtracts the value at the global first node to choose a common zero
 gauge. A single block fixes the first node directly. Hard anchors,
 positive priors and absolute stencil observations suppress this shift.
 The global verification counts each free node once, including nodes
 outside the observed mask. `COMPLETE` requires all hard values to match
 exactly and the residual norm to be no larger than `rtol` times the
-reduced RHS norm. A zero RHS requires zero residual. A nonzero seed
-with zero RHS is replaced on the next sweep by the exact homogeneous
-solution. The receipt includes `implicit_gauge` and `max_anchor_error`.
+reduced RHS norm. A zero RHS requires zero residual. For a nonzero seed
+with zero RHS, the next sweep substitutes the exact homogeneous solution.
+The receipt includes `implicit_gauge` and `max_anchor_error`.
 This nominal FP64 check does not provide an interval error certificate
 or physical review.
 
 ## Storage and recovery
 
-Each `sweep-N` directory contains `field.npy` and `receipt.json`. The
-returned `field` is relative to the output directory. Receipts bind the
+Each `sweep-N` directory contains `field.npy` and `receipt.json`. Resolve
+the returned `field` relative to the output directory. Receipts bind the
 config bytes, absolute source paths, input hashes, executable identity,
 field digest and previous receipt hash. Replaying the invocation verifies
 the chain and recomputes the latest saved residual. A completed run also
 has a matching `complete/receipt.json`. Keep the history unchanged.
 
 The working set includes one expanded core, local PCG vectors, reader
-buffers and decoded source chunks. Pair tables are scanned in batches
-of 4,096 rows per window. Each window permits up to the larger of
-65,536 pairs or eight times its expanded node count. A six-member NPZ
-is decoded as a resident sparse archive. Budget separately for its
+buffers and decoded source chunks. The solver scans pair tables in
+batches of 4,096 rows per window. Each window permits up to the larger of
+65,536 pairs or eight times its expanded node count. The solver decodes
+a six-member NPZ as a resident sparse archive. Budget separately for its
 slots, complete affected groups and restricted CSR rows. Sparse archive
 size and repeated pair scans can dominate an otherwise bounded solve.
-The target window is limited to
-67,108,864 scalar values. The largest crop on each axis is at most the
+Each target window can contain at most 67,108,864 scalar values.
+The largest crop on each axis is at most the
 smaller of that axis and `chunk + 2`. The limit applies independently
 to any decoded Zarr chunk. Zarr directory integrity checks also track
-the file inventory. No full field array is allocated in RAM.
+the file inventory. The solver keeps the full field on disk.
 
 Budget **8 × node count + 128 bytes per generation** on disk, including
 generation zero, plus receipts and filesystem overhead. A new sweep
 temporarily needs another generation. The writer locks the workspace
-and publishes a new directory atomically after all data and the receipt
-are synchronized. A process killed before publication can leave a private
+and synchronizes the data and receipt before publishing each directory
+atomically. A process killed before publication can leave a private
 staging directory. Recovery ignores that unfinished work. Each repeat
 hashes all retained fields, so long histories can involve significant I/O.
 

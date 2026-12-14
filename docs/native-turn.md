@@ -30,10 +30,12 @@ with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
 
 ## Coordinates and support
 
-* Each umbilicus point is a physical XYZ sample in µm, strictly increasing
-  in Z. XY is linearly interpolated between samples and held constant
-  beyond the endpoints for half-slice and cropped-volume calculations.
-* For a signed winding sense `h` of +1 or −1, compute
+* Supply at least two finite XYZ umbilicus samples in µm in strictly
+  increasing Z order. The extractor interpolates XY linearly between
+  samples. For half-slice and cropped-volume calculations beyond the
+  endpoints, it holds XY constant.
+* Use a positive finite `sheet_step` in field units per turn. For a signed
+  winding sense `h` of +1 or −1, compute
   `s = field / sheet_step - h * theta / (2π)` with theta in [0, 2π)
   measured from +X towards +Y about the local axis.
 * The level is an integer turn index `k`, including negative indices.
@@ -43,7 +45,11 @@ with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
   than one. Recto subtracts half that value and verso adds half.
 * Exclude the core within 1.5 times the larger XY spacing and the +X
   cut within 1.5 Y spacings of the swept axis. The sweep samples the
-  centre and both half-slice boundaries. Original holes remain excluded.
+  centre and both half-slice boundaries. The current
+  [extractor](../engine/src/workflow/turn.cpp) excludes
+  `r < 1.5 * max(dx, dy)` around the centre. The cut excludes
+  `x > min(axis_x)` with `min(axis_y) - 1.5 * dy < y < max(axis_y) + 1.5 * dy`
+  across those three samples. Original holes remain excluded.
   A cell requires all eight nodes to be observed. An additional check
   rejects triangles whose bounds may cross the cut inside a Z interval,
   including sharp axis bends missed by the half-slice samples.
@@ -52,25 +58,26 @@ The mesh remains open at the cut. A continuation from the tail of turn
 `k` belongs to the head of `k + h`. Never close a turn onto itself.
 This path uses the native tetrahedral extractor. Matching the historical
 field and mask does not imply identical vertex ordering or triangulation.
-Axis, sense, phase and side calibration must be supplied by the caller.
+The caller owns axis, sense, phase and side calibration.
 
 ## Recovering observed nodes at a cut
 
 Add this optional object inside `surface` to recover the end of turn 2
-against turn 3 in the example. The tolerance is a physical distance in µm.
+against turn 3 in the example. Supply a finite positive tolerance in µm.
 
 ```json
 {"recover_cut": {"head": false, "tail": true, "tolerance_um": 0.2}}
 ```
 
 For turn `k`, `head` requests the neighbour at `k - h` and `tail` requests
-`k + h`. Either or both can be requested. Each enabled flank re-extracts
+`k + h`. Request either or both. Each enabled flank re-extracts
 and projects its neighbour, even when it is outside the requested batch.
 Choose neighbours present in the volume. For C++ callers retaining both
-native rasters, `recover_turn_cut` updates a pair directly.
+native rasters, `recover_turn_cut` updates a distinct pair in place.
+It returns the count of newly supported grid nodes.
 
-Use the same umbilicus for extraction and projection, a zero projection
-seam angle and consecutive rows at native Z planes. The signed angular
+Use the same umbilicus for extraction and projection. Set the projection
+seam angle to zero. Align consecutive rows with native Z planes. The signed angular
 chart examines the whole observed positive X ray. A row requires a
 single continuous contour matching four original samples on each flank
 within the supplied tolerance. The check excludes possible competing

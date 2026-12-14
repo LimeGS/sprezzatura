@@ -1,10 +1,9 @@
 # Native scroll planning and execution
 
-The C++20 commands plan one isotropic CT level, solve independent overlapping
-tiles in ZYX order, and optionally join the fields, refine a shared
-objective and produce a surface.
-They use the native workflow directly. No interpreter, network, model
-runtime or GPU is needed for the CPU route.
+The C++20 commands plan one isotropic CT level and solve independent
+overlapping tiles in ZYX order. Optional stages join the fields, refine a
+shared objective and produce a surface. The native CPU workflow runs
+without an interpreter, network, model runtime or GPU.
 
 ## Geometry
 
@@ -27,8 +26,9 @@ prediction data.
 
 `shape_zyx` is the full level shape. The XYZ origin in micrometres is
 the first sample of that level. Bounds default to the full CT and use
-half-open Z, Y, X pairs. The spacing ratio must be a positive integer to
-relative tolerance 1e-9. The first selected voxel is the first node.
+half-open Z, Y, X pairs. The ratio
+`field_spacing_um / level_spacing_um` must equal a positive integer
+within relative tolerance `1e-9`. The first selected voxel is the first node.
 The last node lies on the lattice inside the box. Each axis needs two
 nodes. Core and halo node limits in the plan are inclusive, and CT
 `roi` upper limits are exclusive.
@@ -44,7 +44,8 @@ and 96–255. The CT X ranges are [3,640) and [387,1024).
 Run `sprezzatura demo --output scan` once. Save the following as
 `scan/scroll.json` for a synthetic test that assigns a new isotropic
 calibration to the pattern. Real inputs need their own verified spacing,
-frame, origin and sheet calibration.
+frame, origin and sheet calibration. For the first tile run, choose a new
+output directory under an existing parent.
 
 ```json
 {
@@ -72,10 +73,10 @@ sprezzatura scroll tiles --config scan/scroll.json --output batch
 
 The first execution requests a pause at iteration zero. The next resumes
 and the third verifies the completed run. The iteration limit applies to
-each CPU session as an absolute target. Create `batch/STOP` to request a
-pause and remove it before resuming. Start with a new directory under an
-existing parent. Keep the binary, config path and bytes, input paths and contents
-unchanged. A directory lock excludes concurrent batch writers.
+each CPU session as an absolute target. To request a pause, create
+`batch/STOP`. Before resuming, remove `batch/STOP`. Keep the binary,
+config path and bytes, input paths and contents unchanged. A directory
+lock excludes concurrent batch writers.
 
 The root contains `SCROLL.json`, `tile-ZZZ-YYY-XXX` native workspaces,
 an optional `merged` workspace, and a terminal `complete/receipt.json`
@@ -106,9 +107,9 @@ and optional `sha256`. See [array limits](native-arrays.md).
   or `winding` with `probability`, `normal`, `phase` and optional `sign`
   (+1 or −1). These are prealigned arrays on the **selected field grid**,
   including the selected bounds and stride. The target and normal append
-  a final XYZ axis of length three. Prepared signs are preserved. Classical
-  CT uses overlap sign alignment. Winding arrays can be exported by an
-  optional external model.
+  a final XYZ axis of length three. The workflow preserves prepared signs.
+  Classical CT uses overlap sign alignment. An optional external model can
+  export winding arrays.
 * An optional [native surface](native-workflow.md) requires an explicit
   `level` in field units. Add full-level `ct` to the prepared routes only
   for surface sampling. CT coordinates retain the original level origin
@@ -126,7 +127,9 @@ Each tile has a local gauge and local boundary conditions. A
 components when observed overlaps are sparse. Review overlap support,
 orientation, seam errors, and physical levels before using surfaces.
 `COMPLETE` reports completed stages. Without refinement global convergence
-remains null. Physical review is always unassessed.
+remains `null`. Physical review stays `unassessed`. Use a
+[streamed audit](native-stream-verify.md) to check a sealed merge against
+its explicit observations.
 
 ## Global refinement
 
@@ -162,8 +165,9 @@ to refinement. `fixed` contains hard values with NaN at free nodes.
 `pairs` contains N × 2 integer flat C-order indices on the selected ZYX
 grid. Its nonnegative equality penalty defaults to 3. `reference` requires
 `reference_weight`, a nonnegative scalar array or nodal volume. References
-and fixed values are in raw field units. Global terms without refinement,
-classical or winding refinement, fibres and arbitrary stencils are rejected.
+and fixed values are in raw field units. The planner rejects global terms
+without refinement, classical or winding refinement, fibres and arbitrary
+stencils.
 
 The ordinary `solver` handles individual tiles. The independent
 `refinement_solver` uses a [prepared CPU FP64 session](native-solve.md)

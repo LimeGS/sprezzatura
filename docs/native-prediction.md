@@ -6,6 +6,9 @@ model weights or a CT volume. The caller supplies physical XYZ spacing in
 micrometres and handles any model-specific sampling, cropping and inference.
 All probability values must be finite in [0, 1]. A validity mask is a boolean
 ZYX array on the same lattice. All products must be finite even under a mask.
+Keep input buffers unchanged during each call. The caller owns the returned
+arrays. The decoder reports invalid input through an exception.
+For different physical lattices, use [calibrated sampling](native-resample.md).
 
 ## Qual fibre probabilities
 
@@ -18,9 +21,9 @@ interleaved pairs. The default for existing recipes is `2ZYX`.
 
 ## Lasagna
 
-Supply matching ZYX arrays for nonnegative `grad_mag`, `nx`, `ny`, `cos`
-and mandatory `validity`. The three encoded products use the interval
-[0, 255]. Both `encode_scale` and `grad_mag_factor` must be positive finite
+Supply matching ZYX arrays for `grad_mag`, `nx`, `ny`, `cos` and mandatory
+`validity`. Use nonnegative `grad_mag` and encoded values in [0, 255]
+for `nx`, `ny` and `cos`. Both `encode_scale` and `grad_mag_factor` must be positive finite
 numbers. Use the input pitch corresponding to these full-resolution maps.
 
 1. `decode_lasagna` decodes X and Y about 128 with divisor 127. It reconstructs
@@ -29,7 +32,8 @@ numbers. Use the input pitch corresponding to these full-resolution maps.
 2. Divide each component by the corresponding input pitch and take the vector
    length. Density in turns per micrometre equals this length times
    `grad_mag * (grad_mag_factor / encode_scale)`. Normalize the physical
-   direction. Surface phase is `cos / 255`. A masked or zero-gradient node
+   direction. The decoder returns `surface_phase = cos / 255`.
+   This normalized intensity differs from Winding Surface phase in turns. A masked or zero-gradient node
    has no support and zero values in every output.
 3. `lasagna` applies [field calibration](native-observations.md) to density
    and normals. The target is a signed physical gradient scaled by
@@ -41,8 +45,8 @@ numbers. Use the input pitch corresponding to these full-resolution maps.
 A sample at or above 0.5 is material, including the historical round-to-even
 tie at 127.5. The native CT structure tensor and sheet crossing filters run
 on that mask with replicated edges. A missing sample excludes every output
-within 40 nodes on each axis. The validity window is applied before global
-orientation with three linear passes. The input and result are resident,
+within 40 nodes on each axis. The adapter applies the validity window in
+three linear passes before global orientation. The input and result are resident,
 and these passes use two additional bytes per node. Both field preparation
 routes require at least two samples per axis and reject empty support.
 Fibre tangents are a separate product.

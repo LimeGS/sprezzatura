@@ -5,15 +5,16 @@ Install the matching `sprezzatura-native` executable from the same source
 revision separately, with its OpenSSL 3.x runtime. Set PATH to its directory.
 The Python adapter has no third-party runtime dependencies.
 
-Run `sprezzatura --help` for the available commands. Use only trusted WFROWS1
-inputs and new private session directories. Inspect `converged` before
-consuming any output. The pilot supports global Jacobi PCG in float64 on CPU.
+Run this environment's `sprezzatura --help` for the available commands.
+The standalone C++ workflow uses the same command name with a different interface.
+Use only trusted WFROWS1 inputs. Create a new private directory for each session.
+Inspect `converged` before consuming any output. The pilot supports global Jacobi PCG in float64 on CPU.
 See docs/sdk.md and docs/native.md in the repository for examples, numerical
 assumptions and recovery. Keep this distribution private.
 
 For ordered multiplicative Schwarz, supply `block_size=N` to `Session` or
 `inspect`, or pass `--block-size N` before the command. Each iteration counts
-one full sweep. The native runtime commits a generation after each sweep.
+one full sweep. The native runtime commits a generation after each completed sweep.
 Use the original width on verify and resume. Omitting the option selects PCG.
 
 For durable policy decisions across complete Schwarz sweeps, start a

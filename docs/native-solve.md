@@ -1,10 +1,11 @@
 # C++20 field solves
 
 Include `wf/solve.hpp` and link `wf_workflow`. The entry points are in
-`wf::flow`. All input arrays are caller-owned. A successful return from
-`solve` can still report `converged == false`, for example after exhausting
-the iteration budget. Check that flag and verify the saved field against
-the same observations, geometry, options and constraints before reuse.
+`wf::flow`. The caller owns all input arrays. Keep them valid until return.
+If the iteration budget expires, `solve` can return `converged == false`.
+Check that flag. Before reuse, verify the saved field against the same
+observations, geometry, options and constraints. Invalid input, unsupported
+profiles and backend errors raise exceptions.
 
 ```cpp
 using namespace wf::flow;
@@ -23,11 +24,12 @@ auto checked = verify_field(input, geometry, result.field, options);
 ## Inputs
 
 The shape is ZYX in contiguous C order. The last target axis stores XYZ
-physical gradients. Geometry uses XYZ. Edges use the average of the two
-gradients times the physical spacing and the average of the two positive
-nodal weights. The binary support mask describes observed samples. Low
-confidence and missing-data weights must already be encoded in the
-positive weights. Every grid node participates in the equations.
+physical gradients. Geometry uses XYZ. Each edge target equals the average
+endpoint gradient component times the positive physical step along that axis.
+Each edge weight equals the mean of the two positive endpoint weights.
+The binary support mask describes observed samples. Encode low confidence
+and missing data in the positive weights. Every grid node participates in
+the equations.
 
 Leave an optional array empty to omit it. A scalar has empty shape and
 one value. The following fields belong to `Constraints`.
@@ -36,22 +38,27 @@ one value. The following fields belong to `Constraints`.
 | --- | --- |
 | `fixed` | Nodal hard values, NaN for free nodes |
 | `initial` | Finite nodal warm start |
-| `pairs`, `pair_weight` | Two flat node indices per row and one shared nonnegative weight for equalities |
+| `pairs`, `pair_weight` | Two flat node indices per row and one shared nonnegative weight for equalities. The weight defaults to 3 |
 | `reference`, `reference_weight` | Nodal targets with scalar or nodal nonnegative penalties |
 | `nodes`, `coefficients` | Matching matrices of flat node indices and stencil coefficients |
-| `indptr`, `lower_indptr` | Optional CSR offsets for flat node and coefficient vectors. Columns must be sorted and distinct within each row |
+| `indptr`, `lower_indptr` | Optional compressed sparse row (CSR) offsets for flat node and coefficient vectors. Each row uses sorted, distinct columns |
 | `weights`, `targets` | Scalars or one value per stencil row, defaulting to 1 and 0 |
 | `groups` | One integer per row. The default -1 is absolute. Nonnegative IDs fit one shared offset per group |
 | `lower_nodes`, `lower_coefficients`, `lower_weights`, `lower_targets` | Ungrouped lower stencils. Penalize the squared positive part of target minus stencil value |
 
-Duplicate slots on a row coalesce only when their sum is exactly
-representable. Zero penalties are inactive. The quadratic gauge is a
-hard zero at node 0 when no hard value, reference, or absolute stencil
-contrast fixes the constant mode. The relations solver chooses the gauge
+Only fixed-width stencils permit duplicate slots. The workflow coalesces
+them only when their sum is exactly representable. Zero penalties are inactive.
+If no hard value, reference or absolute stencil contrast fixes the constant
+mode, the quadratic workflow fixes node 0 at zero. The relations solver chooses the gauge
 of each frozen system separately. Independent verification uses the gauge
 of the original objective.
 
 ## Profiles
+
+The defaults in `wf/workflow.hpp` select CPU `float64` Jacobi PCG,
+`rtol=1e-8` and `maxiter=4000`. The relative tolerance is positive.
+By default, `field_atol=0` disables the extra accuracy test and
+`robust_delta=0` selects quadratic observations.
 
 | `SolveOptions.method` | Supported settings |
 | --- | --- |
@@ -67,11 +74,18 @@ disable the coarse space or at least 2 to enable it. `coarse_kind` and
 `direct_coarse_limit` control the coarse solve. Spectral PCG needs a
 supported hard-value mask. For relations, `iterations` counts outer
 iterations and `maxiter` limits each inner solve. `outer_iterations`
-sets the outer budget.
+sets the outer budget from 1 through 1,000,000. The default is 20.
 
-Use `cpu`, `cuda` or `cuda:N` as the SDK device. Recipes require an explicit
-CUDA ordinal. Set `WF_CUDA_LIBRARY` to the native CUDA field library. The loader tests
-one free equation on that device at the selected precision. Failures propagate
+The default Schwarz settings use `chunk=32`, `halo=4`,
+`local_rtol=1e-3`, `local_maxiter=4000`, `restricted=false` and
+`reuse_local=true`. The coarse settings default to `coarse_factor=0`,
+`coarse_kind="trilinear"` and `direct_coarse_limit=200000`.
+
+Use `cpu`, `cuda` or `cuda:N` as the SDK device. In the C++ API, `cuda`
+selects ordinal zero. Recipes require an explicit CUDA ordinal. Use a
+nonnegative decimal ordinal without leading zeros. For CUDA solves, set
+`WF_CUDA_LIBRARY` to the native CUDA field library. The loader tests one
+free equation on that device at the selected precision. Failures propagate
 to the caller. A CPU-only build can verify CUDA results from host arrays.
 
 ## Checking a field
@@ -79,16 +93,17 @@ to the caller. A CPU-only build can verify CUDA results from host arrays.
 `verify_field` evaluates the original gradient in extended precision,
 including group offsets, Huber scores and active lower bounds. It also
 evaluates the gradient at zero free values with prescribed anchors to
-obtain the residual scale. A zero scale becomes 1. Acceptance requires
-exact hard values and a free gradient norm at most `rtol * scale`.
+obtain `rhs_norm`. The `scale` equals `rhs_norm` when positive and 1 otherwise.
+Acceptance requires exact hard values and a free gradient norm at most
+`rtol * scale`.
 The overload taking only `rtol` checks the ordinary quadratic system.
 
 A positive `field_atol` on a CPU float64 profile also requires an
 outward-rounded uniform field-error bound at or below that tolerance.
 `solve_certified` requires this setting. The optional `field_error_bound`
 is NaN when disabled. A nonfinite bound cannot certify accuracy. The
-persistent quadratic part must control the field, so an absolute Huber
-observation or hinge alone cannot supply the required bound. Verification
+bound requires the persistent quadratic part to control the field.
+An absolute Huber observation or hinge alone cannot supply this bound. Verification
 does not advance the iterate.
 
 ## Prepared sessions
@@ -103,8 +118,8 @@ format. The spill flag raises the parser limits for paged sessions. The
 source observation arrays still reside in memory during preparation.
 
 The `workflow-solve` CTest exercises analytic fields, convergence failures,
-modified saved fields, nonlinear objectives, certificates, prepared
-round trips with both storage modes and rejection of unavailable CUDA.
+modified saved fields, nonlinear objectives and certificates. It checks
+prepared round trips with both storage modes and rejection of unavailable CUDA.
 It also runs 150 deterministic mixed grids through both the quadratic and
 Huber plus hinge solvers and verifies each resulting field independently.
 It does not establish CUDA numerical parity on real hardware.

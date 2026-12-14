@@ -1,7 +1,9 @@
 # In-memory CPU field solve
 
 The [CPU field ABI](../engine/include/wf/field.h) solves one nonperiodic
-grid by preconditioned conjugate gradients. `wf_field_solve_v1` uses FP64 Jacobi.
+grid by preconditioned conjugate gradients (PCG). See the
+[CPU contract](specs/science.md#c-num-003-resident-cpu-field-solve).
+`wf_field_solve_v1` uses FP64 Jacobi.
 `wf_field_solve_preconditioned_v1` also accepts AMG and spectral
 [preconditioners](field-preconditioners.md). Each call owns its workspace
 and returns an in-memory field. For durable sweeps over many grids see the
@@ -16,6 +18,8 @@ transform buffers and a compatible fixed mask.
 ## Input and gauge
 
 Use `device = -1` with `libwf_solver`. Supply contiguous buffers in C order.
+Keep the caller-owned buffers valid until return. Keep outputs disjoint
+from each other and from inputs. Specify output capacity in doubles.
 A node at `(z, y, x)` has index `(z * Y + y) * X + x`. Every node needs one
 strictly positive weight, three XYZ gradient components and one fixed value.
 Use NaN for free nodes. Spacing is positive and in XYZ order. A null
@@ -23,22 +27,24 @@ Use NaN for free nodes. Spacing is positive and in XYZ order. A null
 
 Each discrete pair adds the common nonnegative weight times the squared
 difference. Duplicate pairs count separately and self-pairs vanish. Supply
-both reference arrays for a nodal penalty, repeating a scalar weight at
-every node if needed. Omit both arrays to disable this penalty.
+both reference arrays for a nodal penalty. For a uniform penalty, repeat
+the scalar weight at every node. Omit both arrays to disable this penalty.
 
-Constraint rows use zero-based CSR with strictly increasing columns per row.
+Constraint rows use zero-based compressed sparse row (CSR) storage.
+Order each row by strictly increasing column index.
 Each observation has a target, nonnegative weight and signed 64-bit group.
 Group -1 means an absolute row. Each nonnegative group fits one offset.
 For a restricted block, shift the targets by the exterior field and retain
 rows with zero local columns. They still affect group means.
 
-The caller declares the gauge. Supply at least one hard value, positive
-reference weight or absolute constraint witness. For a translation-invariant
+The caller declares the gauge. The field ABI adds no implicit anchor.
+Supply at least one hard value, positive reference weight or absolute
+constraint witness. For a translation-invariant
 problem following Core's zero-gauge convention, explicitly set `fixed[0] = 0`.
 A constraint-only gauge requires a row sum distinguishable from zero or two
 distinguishable sums within a positive-mass group, with positive weights
-on both rows. The response to a constant must survive the normal equations.
-An unresolved gauge fails the call.
+on both rows. Gauge validation requires a detectable response to a
+constant in the normal equations. An unresolved gauge fails the call.
 
 For FP32 block solves, `wf_constraint_gauge_fp32_v1` checks the original
 coefficients against FP32 summation error and the curvature floor before
@@ -51,15 +57,21 @@ covers groups whose distinct sums coincide after rounding.
 ## Stopping and output
 
 [FieldSystem](../engine/include/wf/field.hpp) eliminates hard columns from the
-right hand side, masks their equations and zeros their initial values.
+right-hand side, masks their equations and zeros their initial values.
 The Jacobi inverse includes the grid, pair, reference and centered sparse
 diagonals. Hard values are copied exactly into the returned field.
 
-The scale is the Euclidean norm of the reduced right hand side, or one for
-a zero right hand side. The solve accepts a field only if the recomputed
-free residual norm is at most `rtol * residual_scale`. If the recurrence
-passes this threshold but a fresh residual fails, PCG restarts with the
-fresh residual. A zero budget checks the initial iterate.
+Let A and b denote the reduced operator and right-hand side. The ordinary
+PCG test uses the Euclidean norm on free nodes.
+
+```text
+residual_scale = ||b||₂ if b ≠ 0, otherwise 1
+residual_norm  = ||b − A x||₂
+converged      = residual_norm ≤ rtol × residual_scale
+```
+
+If only the recurrence passes this threshold, PCG restarts with a fresh
+residual. A zero budget checks the initial iterate.
 
 Check the return code before reading any output. A nonzero return indicates
 invalid input, allocation failure or numerical breakdown. An optional
@@ -101,8 +113,10 @@ and an anchor witness to bound the maximum algebraic error in field units.
 It tightens the iteration threshold when needed, then encloses the physical
 flux residual at the returned field with outward rounding.
 
-Require `accuracy.accepted` before using a certified result. The residual
-test must pass and `accuracy.error_upper` must be at most `field_atol`.
+Check `accuracy.accepted` before using a certified result. Acceptance
+requires `report.converged` at `accuracy.threshold` and
+`accuracy.error_upper <= field_atol`. A reported PCG residual of zero can
+coexist with a nonzero physical flux residual after rounding.
 An infinite bound supplies no finite guarantee. The bound covers this grid
 and its declared objective. A checkpointed sweep needs its own verification
 after storage encoding.
@@ -116,6 +130,6 @@ ctest --test-dir build/field --output-on-failure --no-tests=error -R '^field-sol
 ```
 
 The [native tests](../tests/native/field.cpp) check a hand-reduced coupled
-system at three budgets, anisotropic ramps, hard and soft anchors, grouped
-exterior rows, invalid buffers, extreme FP64 scales and a restart caused by
-rounding away the true residual.
+system at three budgets. Other cases cover anisotropic ramps, hard and soft
+anchors, grouped exterior rows, invalid buffers and extreme FP64 scales.
+One case checks a restart after rounding hides the true residual.

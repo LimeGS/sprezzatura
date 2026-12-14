@@ -1,9 +1,11 @@
 #include "wf/sweeps.hpp"
 #include "wf/arrays.hpp"
+#include "wf/qual.hpp"
 #include "wf/field.h"
 #include "wf/global.h"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
+#include "sweep_constraints.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -51,7 +53,13 @@ struct Plan {
     Vec spacing{};
     Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
     double rtol=1e-8, local_rtol=1e-12;
-    Path target,weights,mask;
+    Path target,weights,mask,pairs;
+    Index pair_count=0,hard_count=0;
+    double pair_weight=3;
+    bool gauge=true;
+    std::optional<ArrayReader> fixed,initial,reference,penalty;
+    std::optional<double> scalar_penalty;
+    disk::Archive archive;
     std::map<Path,std::string> inputs;
     std::string digest;
 
@@ -61,7 +69,9 @@ struct Plan {
         require(!inside(config,root),"configuration in workspace");
         inputs[config]=file_hash(config);
         const auto j=read_json(config);
-        keys(j,{"schema","frame","calibration","sheet_step","grid","observations","solver"});
+        keys(j,{"schema","frame","calibration","sheet_step","grid","observations","solver",
+                "fixed","initial","reference","reference_weight","pairs","pair_weight","constraints","fibres"});
+        require(!j.has("constraints") || !j.has("fibres"),"choose explicit stencils or fibres");
         require(j.at("schema").str()=="sprezzatura-native-v1" && j.at("sheet_step").number()>0,
                 "expected native prepared recipe");
         for (auto name : {"frame","calibration"})
@@ -71,10 +81,11 @@ struct Plan {
         keys(g,{"shape_zyx","origin_xyz","spacing_xyz"});
         for (auto name : {"shape_zyx","spacing_xyz","origin_xyz"})
             require(g.at(name).array().size()==3,"expected three coordinates");
+        Vec origin{};
         for (Index d=0; d<3; ++d) {
             shape[d]=g.at("shape_zyx").array()[d].size_value();
             spacing[d]=g.at("spacing_xyz").array()[d].number();
-            (void)g.at("origin_xyz").array()[d].number();
+            origin[d]=g.at("origin_xyz").array()[d].number();
             require(shape[d]>=2 && shape[d]<=(INT64_MAX-128)/8/count && spacing[d]>0,
                     "invalid or oversized grid");
             count*=shape[d];
@@ -105,28 +116,122 @@ struct Plan {
         (void)arrays::product(extent,arrays::max_values/3);
         const auto& obs=j.at("observations");
         keys(obs,{"target","weights","observed"});
-        auto pin=[&](const char* key,bool vector) {
-            const auto& src=obs.at(key);
+        std::string identity="sprezzatura-sweeps-v1\n"+binary+quote_json(config.string());
+        auto pin=[&](const Json& src) {
             if (!src.is_string()) keys(src,{"path","sha256"});
             const auto& name=(src.is_string() ? src : src.at("path")).str();
             require(!name.empty() && name.find('\0')==std::string::npos,"invalid source path");
             const auto path=fs::canonical(config.parent_path()/name);
             require(!inside(path,root) && !inside(root,path),"source overlaps workspace");
-            arrays::Dims dims(shape.begin(),shape.end());
-            if (vector) dims.push_back(3);
-            require(array_shape(path)==dims,"observation shape mismatch");
-            inputs[path]=artifact_hash(path);
+            identity+=quote_json(path.string());
+            if (!inputs.contains(path)) inputs[path]=artifact_hash(path);
             require(src.is_string() || !src.has("sha256") || src.at("sha256").str()==inputs.at(path),
-                    "observation checksum mismatch");
+                    "source checksum mismatch");
             return path;
         };
-        target=pin("target",true);
-        weights=pin("weights",false);
-        mask=pin("observed",false);
-        std::string identity="sprezzatura-sweeps-v1\n"+binary;
-        for (const auto& path : {config,target,weights,mask}) identity+=quote_json(path.string());
+        const arrays::Dims dims(shape.begin(),shape.end());
+        target=pin(obs.at("target"));
+        weights=pin(obs.at("weights"));
+        mask=pin(obs.at("observed"));
+        require(array_shape(target)==arrays::Dims{shape[0],shape[1],shape[2],3} &&
+                array_shape(weights)==dims && array_shape(mask)==dims,"observation shape mismatch");
+
+        auto grid=[&](const char* name,std::optional<ArrayReader>& reader) {
+            if (!j.has(name)) return;
+            reader.emplace(pin(j.at(name)));
+            require(reader->shape()==dims,"constraint grid shape mismatch");
+        };
+        grid("fixed",fixed);
+        grid("initial",initial);
+        grid("reference",reference);
+        require(bool(reference)==j.has("reference_weight"),"incomplete reference");
+        if (reference) {
+            const auto path=pin(j.at("reference_weight"));
+            if (array_shape(path).empty()) {
+                scalar_penalty=load_array(path).data.at(0);
+                require(std::isfinite(*scalar_penalty) && *scalar_penalty>=0,"invalid reference weight");
+                if (*scalar_penalty>0) gauge=false;
+            } else {
+                penalty.emplace(path);
+                require(penalty->shape()==dims,"reference weight shape mismatch");
+            }
+        }
+        if (j.has("pairs")) {
+            pairs=pin(j.at("pairs"));
+            const auto axes=array_shape(pairs);
+            require(axes.size()==2 && axes.back()==2,"expected [pairs,2]");
+            pair_count=axes[0];
+        }
+        if (j.has("pair_weight")) {
+            pair_weight=j.at("pair_weight").number();
+            require(j.has("pairs") && std::isfinite(pair_weight) && pair_weight>=0,
+                    "invalid pair weight");
+        }
+        if (j.has("constraints") || j.has("fibres")) {
+            Recipe r;
+            r.shape=shape;
+            r.geometry={origin,spacing};
+            Array support;
+            if (j.has("constraints")) r.constraints.path=pin(j.at("constraints"));
+            else {
+                // Trace once over the entire aligned map. Cropping per
+                // window would change ridge seeds and cut crossing curves.
+                const auto& f=j.at("fibres");
+                keys(f,{"qual","layout","weight","downsample","support"});
+                if (f.has("layout")) r.qual_layout=f.at("layout").str();
+                if (f.has("weight")) r.fibre_weight=f.at("weight").number();
+                const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
+                require((r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2") &&
+                        std::isfinite(r.fibre_weight) && r.fibre_weight>0 &&
+                        (factor==2 || factor==4),"invalid Qual options");
+                r.downsample=static_cast<int>(factor);
+                require(count<=arrays::max_values/2,"Qual probability map exceeds resident limit");
+                require(qual_grid_supported(shape,r.downsample),"invalid Qual map extent");
+                r.qual.path=pin(f.at("qual"));
+                auto axes=dims;
+                axes.insert(r.qual_layout=="2ZYX" ? axes.begin() : axes.end(),2);
+                require(array_shape(r.qual.path)==axes,"Qual map shape mismatch");
+                if (f.has("support")) {
+                    r.qual_support.path=pin(f.at("support"));
+                    require(array_shape(r.qual_support.path)==dims,"Qual support shape mismatch");
+                }
+                support=load_array(mask);
+                for (auto v:support.data) require(v==0 || v==1,"nonbinary observed mask");
+            }
+            archive.read(r,support,count);
+        }
+
+        // A single remote prior or hard point fixes the constant mode
+        // everywhere. Scan bounded *cores* only, before any local solve.
+        if (fixed || penalty) cores([&](Shape lo,Shape hi) {
+            if (fixed) {
+                const auto pins=fixed->crop(lo,hi);
+                for (double x:pins.data) {
+                    require(!std::isinf(x),"invalid fixed value");
+                    hard_count+=std::isfinite(x);
+                }
+            }
+            if (penalty) {
+                const auto values=penalty->crop(lo,hi);
+                for (double x:values.data) {
+                    require(std::isfinite(x) && x>=0,"invalid reference weight");
+                    if (x>0) gauge=false;
+                }
+            }
+        });
+        gauge=gauge && !hard_count && !archive.absolute();
         for (const auto& [path,hash] : inputs) identity+=quote_json(path.string())+hash;
         digest=wf::sha256(identity);
+    }
+
+    template<class F> void cores(F action) const {
+        for (Index z=0;z<shape[0];z+=chunk)
+            for (Index y=0;y<shape[1];y+=chunk)
+                for (Index x=0;x<shape[2];x+=chunk) {
+                    Shape lo{z,y,x},hi{};
+                    for (Index d=0;d<3;++d) hi[d]=std::min(lo[d]+chunk,shape[d]);
+                    action(lo,hi);
+                }
     }
 
     void confirm() const {
@@ -180,6 +285,28 @@ public:
         transfer(header_size+8*index,bytes.data(),bytes.size(),true);
     }
 
+    void seed(const Plan& p,bool include_initial) {
+        if (!p.fixed && !(include_initial && p.initial)) return;
+        p.cores([&](Shape lo,Shape hi) {
+            const auto width=hi[2]-lo[2];
+            Values x((hi[0]-lo[0])*(hi[1]-lo[1])*width);
+            if (include_initial && p.initial) x=p.initial->crop(lo,hi).data;
+            for (double v:x) require(std::isfinite(v),"invalid initial field");
+            if (p.fixed) {
+                const auto pins=p.fixed->crop(lo,hi);
+                for (Index i=0;i<x.size();++i)
+                    if (!std::isnan(pins.data[i])) x[i]=pins.data[i];
+            }
+            Index cursor=0;
+            for (Index z=lo[0];z<hi[0];++z)
+                for (Index y=lo[1];y<hi[1];++y) {
+                    write((z*p.shape[1]+y)*p.shape[2]+lo[2],std::span(x).subspan(cursor,width));
+                    cursor+=width;
+                }
+        });
+        if (p.gauge) normalize(p.count);
+    }
+
     void restore(const Path& path,Index count) {
         const arrays::File previous(path);
         require(previous.size()==header_size+8*count,"invalid field size");
@@ -213,6 +340,7 @@ public:
 struct Window {
     Shape lo{},hi{},core_lo{},core_hi{},extent{};
     Values target,weights,x,fixed;
+    disk::Rows rows;
     std::vector<uint8_t> support;
 
     Window(const Plan& p, const Path& field, Shape key, bool solve) {
@@ -237,7 +365,21 @@ struct Window {
             require(v==0 || v==1,"nonbinary observed mask");
             support.push_back(static_cast<uint8_t>(v));
         }
-        fixed.assign(x.size(),std::numeric_limits<double>::quiet_NaN());
+        if (p.fixed) fixed=p.fixed->crop(lo,hi).data;
+        else fixed.assign(x.size(),std::numeric_limits<double>::quiet_NaN());
+        if (p.reference) {
+            const auto prior=p.reference->crop(lo,hi);
+            auto lambda=p.penalty ? p.penalty->crop(lo,hi).data : Values(x.size(),*p.scalar_penalty);
+            for (Index i=0;i<x.size();++i) {
+                require(std::isfinite(prior.data[i]),"invalid reference value");
+                if (lambda[i]) rows.add(i,lambda[i],prior.data[i],prior.data[i]);
+            }
+        }
+        if (p.pair_count || !p.archive.groups.empty()) {
+            const disk::Crop crop(p.shape,lo,hi,field,p.fixed ? &*p.fixed : nullptr);
+            rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight,x.size());
+            rows.stencils(crop,p.archive);
+        }
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
             // neighbour whose outer face lies on the physical boundary.
@@ -247,7 +389,7 @@ struct Window {
                     for (Index a=lo[2]; a<hi[2]; ++a,++i)
                         if (z<core_lo[0] || z>=core_hi[0] || y<core_lo[1] || y>=core_hi[1] ||
                             a<core_lo[2] || a>=core_hi[2]) fixed[i]=x[i];
-        } else if (lo==Shape{}) fixed.front()=0;
+        } else if (p.gauge && lo==Shape{}) fixed.front()=0;
     }
 
     wf_field_input_v1 input(const Plan& p) const {
@@ -262,6 +404,7 @@ struct Window {
         in.rtol=p.local_rtol;
         in.maxiter=p.local_maxiter;
         in.device=-1;
+        rows.bind(in,false);
         return in;
     }
 
@@ -297,10 +440,13 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
         const Window zone(p,field,key,false);
         require(lo==zone.lo && hi==zone.hi,"wrong verification window");
         const auto in=zone.input(p);
+        auto rhs=in;
+        zone.rows.bind(rhs,true);
         wf_global_norm_v1 region{};
-        require(!wf_global_add_v1(&state,&in,&in,zone.support.data(),zone.support.size(),&region,error),error);
+        require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
     }
-    require(state.fixed_error==0 && state.total.free_nodes==p.count-1,"invalid global gauge");
+    require(state.fixed_error==0 && state.total.free_nodes==p.count-p.hard_count-Index(p.gauge),
+            "invalid global anchors");
     return state;
 }
 
@@ -371,7 +517,10 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"sweeps",number(n)},{"chunk",number(p.chunk)},{"windows",number(state.completed)},
         {"field_sha256",Json(hash)},{"field",Json((generation({},n)/"field.npy").string())},
         {"residual",number(state.total.norm)},{"rhs_norm",number(state.total.rhs_norm)},
-        {"relative",number(state.relative)},{"free_nodes",number(state.total.free_nodes)},
+        {"implicit_gauge",Json(p.gauge)},{"max_anchor_error",number(state.fixed_error)},
+        {"relative",state.relative<0 || !std::isfinite(state.relative) ? Json{} : number(state.relative)},
+        {"free_nodes",number(state.total.free_nodes)},
+        {"pair_rows",number(p.pair_count)},{"stencil_rows",number(p.archive.weights.size())},
         {"observed_nodes",number(state.total.observed_nodes)},{"rtol",number(p.rtol)},
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}});
@@ -431,7 +580,12 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         {
             Field file(path);
             file.create(p);
-            if (n) {
+            if (!n) file.seed(p,true);
+            else if (result.at("rhs_norm").number()==0) {
+                // A homogeneous reduced system has the exact zero solution.
+                // Discard a nonzero warm start instead of chasing zero rtol.
+                file.seed(p,false);
+            } else {
                 file.restore(generation(root,n-1)/"field.npy",p.count);
                 require(file_hash(path)==result.at("field_sha256").str(),"sweep seed changed");
                 for (Index z=0; z<p.shape[0]; z+=p.chunk)
@@ -441,9 +595,9 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
                             const Shape key{z/p.chunk,y/p.chunk,x/p.chunk};
                             Window(p,path,key,true).update(p,file);
                         }
-                // The objective contains only edge differences. Choose one
-                // common gauge after the sweep, never a separate tile gauge.
-                file.normalize(p.count);
+                // Preserve all absolute terms. A shift is valid only for
+                // a translation-invariant objective.
+                if (p.gauge) file.normalize(p.count);
             }
             file.sync();
         }

@@ -53,9 +53,11 @@ explicit axis and seam. The regular UV modes use each extracted mesh.
   calibration must be checked separately.
 * `sheet-0000/`, `sheet-0001/` and subsequent directories follow the
   requested order. Each regular native workspace imports the same pinned
-  field and support, then extracts, projects and renders one level. Each
-  retains a separate field and mask copy for independent verification.
-  Budget disk space for those copies, the source, meshes and layers.
+  field and support, then extracts, projects and renders one level.
+  By default each retains its own field and mask copy. For a standalone
+  field and optional mask, set [slab_cells](native-slabs.md) to read
+  the original arrays directly. Keep those pinned sources available.
+  [Scroll run](native-volume.md) uses this mode for the solver output.
   The [TIFXYZ product](native-render.md) lives in `render/data/tifxyz/`
   inside each workspace.
 * `complete/receipt.json` appears atomically after every render succeeds.

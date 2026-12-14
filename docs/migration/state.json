@@ -1,4 +1,134 @@
 {
+  "native_volume": {
+    "branch": "integration/native-completion",
+    "pr": 21,
+    "base": "411269d4ad791b9e1316ea8ab1f48297b0ea13a7",
+    "code_revision": "81e8241e9541f99b9e731c7594393de0215c73fd",
+    "code_tree": "f9dbd8d1ba30ec03024c9d70e7d33ef262b0f2f5",
+    "provider_format_revision": "db5a2a6a051da20626fe7bb48032a2125a86f7a9",
+    "distribution": {
+      "branch": "distribution/cpp-81e8241",
+      "commit": "6331bdb251ee912b82f07a0fa04cbfc546e362c8",
+      "tree": "c1b03f3b3bca73a8f40d4bf6c7ab0b1b5ff3d304",
+      "files": 223,
+      "python_files": 0,
+      "notebooks": 0,
+      "checked_remote_blobs_and_modes": true,
+      "source_archive_sha256": "819016241854afa71e0148edda169c48b350ec2f88aabf2fdcd5eae89b195955"
+    },
+    "local": {
+      "isolated_native": {
+        "ctests": 41,
+        "failed": 0,
+        "python": false,
+        "libpython": false,
+        "curl": false,
+        "network_namespace": "host",
+        "installed_cli_sha256": "f2d4deea800ec378768229b060e3a71b836394bfe7e0c8635edb809aa2ddb51b"
+      },
+      "release": {
+        "ctests": 40,
+        "prepared_pilot": "PASS",
+        "curl": true,
+        "werror": true,
+        "cli_sha256": "7fe2bac6ae73ad6a11887b22e7b762dfc6ef569907fcc663507dce1f73648f70"
+      },
+      "asan_ubsan": {
+        "initial_pass": 28,
+        "initial_total": 31,
+        "rechecked_on_final_build": [
+          "workflow-qual",
+          "workflow-sweeps",
+          "workflow-prepare_grid",
+          "workflow-infer_tiles",
+          "workflow-worker",
+          "workflow-queue",
+          "workflow-volume",
+          "workflow-sheets"
+        ],
+        "additional_pass": [
+          "workflow-rolled"
+        ],
+        "unique_passes": 32,
+        "leak_detection": false
+      },
+      "capacity": {
+        "address_limit_mib": 128,
+        "disk_solver": {
+          "nodes": 7077888,
+          "windows": 216,
+          "relative_residual": 8.830282493343373e-13,
+          "max_abs_error": 5.07991e-13
+        },
+        "slabs": {
+          "nodes": 67112960,
+          "triangles": 31752
+        }
+      },
+      "historical_cpu": {
+        "version": "2.1.1",
+        "synthetic_cases": 3,
+        "per_path": {
+          "mask_matches": 9,
+          "exact_samples": 3609,
+          "samples": 3610,
+          "max_abs_sample_error": 0.00000762939453125
+        },
+        "resident_max_abs_field_error": 4.799830426449603e-7,
+        "disk_max_abs_field_error": 4.799830550794582e-7
+      },
+      "qual": {
+        "transfer_cases": 20,
+        "long_grid_cases": 3,
+        "max_axis_tested": 647,
+        "max_source_nodes": 16777216,
+        "stitched_prediction_fixture": {
+          "windows": 2,
+          "stencil_rows": 152,
+          "sheets": 2
+        }
+      },
+      "torch_cpu_synthetic_tests": 5,
+      "unit_tests": 152,
+      "sdk_cpu_tests": 37,
+      "packages": "PASS",
+      "installed_products": "PASS",
+      "cli_archive_and_mcp": "PASS",
+      "images": "CPU and CUDA contexts staged. Standalone Dockerfile unbuilt",
+      "qualification": "PLAN_ONLY",
+      "cuda_field": {
+        "nvcc": "13.0.88",
+        "compiled_sm": [
+          75,
+          80,
+          89,
+          90
+        ],
+        "cpu_smoke": "PASS",
+        "crop_cpu_iterations": 107,
+        "device_probe": "CUDA driver version is insufficient for CUDA runtime version",
+        "gpu_validated": false,
+        "cudss_validated": false
+      }
+    },
+    "ci": {
+      "revision": "81e8241e9541f99b9e731c7594393de0215c73fd",
+      "runs": [
+        49260306538,
+        49260306721
+      ],
+      "runner_assigned": 0,
+      "steps_executed": 0,
+      "jobs": 9,
+      "conclusion": "failure"
+    },
+    "remaining_scope": [
+      "Device execution on a supported CUDA and cuDSS host",
+      "Real CT, trained checkpoints, physical review and topology validation",
+      "Remote Web UI worker protocols and historical qualification remain separate",
+      "Release gates and container smoke checks"
+    ]
+  },
   "scientific_native": {
     "branch": "integration/scientific-native",
     "pr": 20,

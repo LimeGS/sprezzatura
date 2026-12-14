@@ -66,7 +66,7 @@ while IFS= read -r -d '' entry; do
     case $path in
         engine/*|apps/native/*|tests/native/*)
             case $path in
-                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|tests/native/ramp.rows|apps/native/README.md) ;;
+                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|tests/native/ramp.rows|apps/native/README.md|apps/native/Dockerfile) ;;
                 *) continue ;;
             esac ;;
         docs/*|*/LICENSE|*/THIRD_PARTY.md|*/licenses/*.txt) common+=("$path") ;;
@@ -89,6 +89,7 @@ archive() {
         | gzip -n > "$work/release/$name.tar.gz"
 }
 mv "$source_dir/apps/native/README.md" "$source_dir/README.md"
+mv "$source_dir/apps/native/Dockerfile" "$source_dir/Dockerfile"
 archive "$source_dir"
 
 if [[ -n $build ]]; then

@@ -1,9 +1,11 @@
+#include "projection.hpp"
 #include "wf/sheets.hpp"
 #include "wf/prepared.hpp"
 #include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
 #include "wf/render.hpp"
 #include "wf/stitch.hpp"
+#include "wf/slabs.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -115,7 +117,7 @@ Json advance(const Recipe& recipe, const RunOptions& o, bool sealed) {
 }
 
 Json pinned(const Path& path) {
-    return Json(Object{{"path", Json(path.string())}, {"sha256", Json(file_hash(path))}});
+    return Json(Object{{"path", Json(path.string())}, {"sha256", Json(artifact_hash(path))}});
 }
 
 std::string name(std::size_t index) {
@@ -138,7 +140,14 @@ void validate_layout(const Path& root, std::size_t count, bool sealed) {
         require(children.contains(name(i)), "non-contiguous sheet workspaces");
 }
 
-void validate_levels(const Json::List& levels) {
+std::string paused(const std::string& workspace, const Json& progress, bool sealed) {
+    require(!sealed, "finished batch contains an incomplete workspace");
+    return R"({"status":"PAUSED","workspace":)" + quote_json(workspace)
+        + R"(,"progress":)" + progress.dump() + "}";
+}
+} // namespace
+
+void projection::validate_levels(const Json::List& levels) {
     require(!levels.empty() && levels.size() <= 32768, "expected 1 to 32768 explicit levels");
     bool ascending = true;
     double previous = 0;
@@ -152,40 +161,7 @@ void validate_levels(const Json::List& levels) {
     }
 }
 
-std::string paused(const std::string& workspace, const Json& progress, bool sealed) {
-    require(!sealed, "finished batch contains an incomplete workspace");
-    return R"({"status":"PAUSED","workspace":)" + quote_json(workspace)
-        + R"(,"progress":)" + progress.dump() + "}";
-}
-} // namespace
-
-std::string run_sheets(const Path& config, const RunOptions& options) {
-    require(options.until.empty() && options.binary_sha256.size() == 64,
-            "expected a full run and an executable identity");
-    require(options.output.has_filename() && options.output.filename() != "." &&
-            options.output.filename() != "..", "choose a batch directory");
-    const auto root = fs::canonical(fs::absolute(options.output).parent_path()) / options.output.filename();
-    const auto file = fs::canonical(config);
-    const auto base = file.parent_path();
-    const auto input_hash = file_hash(file);
-    const auto input = read_json(file);
-    require(input.at("schema").str() == "sprezzatura-native-v1" && input.has("ct") &&
-            !input.has("mesh") && !input.has("tifxyz"), "expected a field or reconstruction with CT");
-    require(input.at("grid").has("origin_xyz") && input.at("grid").has("spacing_xyz"),
-            "explicit field origin and spacing required");
-    const auto& surface = input.at("surface");
-    require(!surface.has("level"), "supply surface.levels only");
-    const auto& levels = surface.at("levels").array();
-    validate_levels(levels);
-
-    // Validate every surface option before starting a possibly expensive solve.
-    auto projection = surface.object();
-    projection.erase("levels");
-    projection["level"] = levels.front();
-    auto request = input.object();
-    request.erase("stitch");
-    request["surface"] = Json(projection);
-    auto checked = read_recipe(Json(request), base);
+double projection::validate_stitch(const Recipe& checked,const Json& input,const Json::List& levels) {
     if (checked.surface.turn)
         for (const auto& level:levels) (void)turn_level(level.number(),*checked.surface.turn);
     double tolerance=0;
@@ -205,12 +181,44 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
         require(s.offsets_um.size()<=64000000/(levels.size()*p.columns*p.rows),
                 "joined depth stack too large");
     }
+    return tolerance;
+}
+
+std::string run_sheets(const Path& config, const RunOptions& options) {
+    require(options.until.empty() && options.binary_sha256.size() == 64,
+            "expected a full run and an executable identity");
+    require(options.output.has_filename() && options.output.filename() != "." &&
+            options.output.filename() != "..", "choose a batch directory");
+    const auto root = fs::canonical(fs::absolute(options.output).parent_path()) / options.output.filename();
+    const auto file = fs::canonical(config);
+    const auto base = file.parent_path();
+    const auto input_hash = file_hash(file);
+    const auto input = read_json(file);
+    require(input.at("schema").str() == "sprezzatura-native-v1" && input.has("ct") &&
+            !input.has("mesh") && !input.has("tifxyz"), "expected a field or reconstruction with CT");
+    require(input.at("grid").has("origin_xyz") && input.at("grid").has("spacing_xyz"),
+            "explicit field origin and spacing required");
+    const auto& surface = input.at("surface");
+    require(!surface.has("level"), "supply surface.levels only");
+    const auto& levels = surface.at("levels").array();
+    projection::validate_levels(levels);
+
+    // Validate every surface option before starting a possibly expensive solve.
+    auto projection = surface.object();
+    projection.erase("levels");
+    projection["level"] = levels.front();
+    auto request = input.object();
+    request.erase("stitch");
+    request["surface"] = Json(projection);
+    auto checked = read_recipe(Json(request), base);
+    const auto tolerance=projection::validate_stitch(checked,input,levels);
     request.erase("surface");
     if (!checked.needs_solve() || checked.target || checked.presence || checked.grad_mag || !checked.predictions.empty()) {
         request.erase("ct");
         request.erase("ct_grid");
     }
-    auto shared = read_recipe(Json(std::move(request)), base);
+    const bool direct=checked.field && checked.surface.slab_cells;
+    auto shared = direct ? checked : read_recipe(Json(std::move(request)), base);
     if (options.iterations)
         require(shared.persistent && *options.iterations <= wf::iteration_limit,
                 "absolute iteration budget requires a CPU session within its limit");
@@ -238,7 +246,16 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     RunOptions child = options;
     child.stop = [&] { return (options.stop && options.stop()) || present(root/"STOP"); };
     child.output = root / "source";
-    const auto source = advance(shared, child, sealed);
+    const auto source = [&] {
+        if (!direct) return advance(shared, child, sealed);
+        const Json binding(Object{{"recipe_sha256",Json(checked.digest)},
+                                  {"field_sha256",Json(checked.field.digest)},
+                                  {"mask_sha256",Json(checked.mask.digest)}});
+        if (!present(child.output) && !sealed) publish(child.output,"receipt.json",binding);
+        require(record(child.output,"receipt.json").dump()==binding.dump(),"external field changed");
+        return Json(Object{{"status",Json(std::string("COMPLETE"))},{"last_stage",Json(std::string("field"))},
+                           {"receipt_sha256",Json(file_hash(child.output/"receipt.json"))}});
+    }();
     if (source.at("status").str() != "COMPLETE") return paused("source", source, sealed);
     require(source.at("last_stage").str() == "field", "expected a shared field");
     child.iterations.reset();
@@ -249,8 +266,15 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     for (auto key : {"schema","frame","calibration","sheet_step","grid","ct","ct_grid"})
         if (input.has(key)) sheet.emplace(key, input.at(key));
     const auto field = child.output / "field/data";
-    sheet["field"] = pinned(field/"field.npy");
-    sheet["mask"] = pinned(field/"observed.npy");
+    const auto field_file=direct ? checked.field.path : field/"field.npy";
+    const auto mask_file=direct ? checked.mask.path : field/"observed.npy";
+    sheet["field"] = pinned(field_file);
+    if (!mask_file.empty()) sheet["mask"] = pinned(mask_file);
+    if (input.has("map_grid") && !input.has("ct_grid")) {
+        auto ct_grid=input.at("map_grid").object();
+        ct_grid.erase("shape_zyx");
+        sheet["ct_grid"]=Json(std::move(ct_grid));
+    }
     Json::List results;
     for (std::size_t i = 0; i < levels.size(); ++i) {
         const auto workspace = name(i);
@@ -291,43 +315,51 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
         return expected.dump();
     }
     if (!tolerance) return publish(terminal,"receipt.json",report).dump();
-    return publish(terminal,"receipt.json",report,[&](const Path& stage,Object& doc) {
-        std::vector<Grid> grids;
-        std::vector<double> turns;
-        for (std::size_t i=0;i<levels.size();++i) {
-            require(!child.stop(),"interrupted while joining turns");
-            const auto dir=root/name(i)/"flatten/data";
-            grids.push_back({load_array(dir/"xyz.npy"),load_array(dir/"normals.npy"),
-                             load_array(dir/"mask.npy")});
-            turns.push_back(levels[i].number());
-        }
-        const auto& s=checked.surface;
-        const auto joined=stitch_turns(std::move(grids),turns,load_array(field/"field.npy"),
-            load_array(field/"observed.npy"),checked.geometry,checked.sheet_step,
-            *s.turn,*s.spiral,tolerance);
-        const auto product=stage/"stitched";
-        require(fs::create_directory(product),"could not stage joined sheet");
-        write_obj(product/"mesh.obj",joined.mesh);
-        const auto target=product/"tifxyz";
-        if (checked.ct.key.empty() && checked.ct.lo.empty())
-            export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.path,s.offsets_um);
-        else export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.read(),s.offsets_um);
-        verify_tifxyz(target);
-        auto integer=[](std::size_t i){ return Json(Json::Number{std::to_string(i)}); };
-        Json stats(Object{{"recovered_nodes",integer(joined.recovered_nodes)},
-                          {"seam_faces",integer(joined.seam_faces)},
-                          {"vertices",integer(joined.mesh.vertices.size())},
-                          {"faces",integer(joined.mesh.faces.size())}});
-        std::ofstream out(product/"stitch.json");
-        out.exceptions(std::ios::badbit | std::ios::failbit);
-        out << stats.dump() << '\n';
-        out.close();
-        for (const auto& item:fs::recursive_directory_iterator(product)) sync(item.path());
-        sync(product);
-        doc.emplace("stitch",std::move(stats));
-        doc.emplace("stitched_sha256",Json(artifact_hash(product)));
-        confirm_sources(checked);
-        require(!child.stop() && file_hash(file)==input_hash,"interrupted or configuration changed");
-    }).dump();
+    struct StitchPaused {};
+    try {
+        return publish(terminal,"receipt.json",report,[&](const Path& stage,Object& doc) {
+            std::vector<Grid> grids;
+            std::vector<double> turns;
+            for (std::size_t i=0;i<levels.size();++i) {
+                if (child.stop()) throw StitchPaused{};
+                const auto dir=root/name(i)/"flatten/data";
+                grids.push_back({load_array(dir/"xyz.npy"),load_array(dir/"normals.npy"),
+                                 load_array(dir/"mask.npy")});
+                turns.push_back(levels[i].number());
+            }
+            const auto& s=checked.surface;
+            const auto joined=s.slab_cells
+                ? stitch_turns(std::move(grids),turns,field_file,mask_file,checked.geometry,
+                               checked.sheet_step,*s.turn,*s.spiral,tolerance)
+                : stitch_turns(std::move(grids),turns,load_array(field_file),load_array(mask_file),
+                               checked.geometry,checked.sheet_step,*s.turn,*s.spiral,tolerance);
+            const auto product=stage/"stitched";
+            require(fs::create_directory(product),"could not stage joined sheet");
+            write_obj(product/"mesh.obj",joined.mesh);
+            const auto target=product/"tifxyz";
+            if (checked.ct.key.empty() && checked.ct.lo.empty())
+                export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.path,s.offsets_um);
+            else export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.read(),s.offsets_um);
+            verify_tifxyz(target);
+            auto integer=[](std::size_t i){ return Json(Json::Number{std::to_string(i)}); };
+            Json stats(Object{{"recovered_nodes",integer(joined.recovered_nodes)},
+                              {"seam_faces",integer(joined.seam_faces)},
+                              {"vertices",integer(joined.mesh.vertices.size())},
+                              {"faces",integer(joined.mesh.faces.size())}});
+            std::ofstream out(product/"stitch.json");
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out << stats.dump() << '\n';
+            out.close();
+            for (const auto& item:fs::recursive_directory_iterator(product)) sync(item.path());
+            sync(product);
+            doc.emplace("stitch",std::move(stats));
+            doc.emplace("stitched_sha256",Json(artifact_hash(product)));
+            confirm_sources(checked);
+            require(file_hash(file)==input_hash,"configuration changed");
+            if (child.stop()) throw StitchPaused{};
+        }).dump();
+    } catch (const StitchPaused&) {
+        return paused("stitch",Json(Object{{"status",Json(std::string("PAUSED"))}}),false);
+    }
 }
 } // namespace wf::flow

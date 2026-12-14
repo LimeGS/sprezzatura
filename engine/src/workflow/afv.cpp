@@ -634,7 +634,17 @@ Constraints afv_constraints(const Path& file, Shape shape, const Geometry& geome
     require(std::isfinite(options.cut_phase_turns) && options.cut_phase_turns > 0 &&
             options.cut_min_cosine >= -1 && options.cut_min_cosine <= 1, "invalid AFV cut threshold");
     std::vector<TileView> tiles;
-    for (const auto& tile : options.winding) tiles.emplace_back(tile, shape);
+    const auto& map_shape=options.winding_grid ? options.winding_shape : shape;
+    for (const auto& tile : options.winding) tiles.emplace_back(tile, map_shape);
+    auto map_point=[&](Vec point) {
+        if (const auto* g=options.winding_grid) {
+            for (Index a=0;a<3;++a) {
+                require(g->spacing[a]>0 && std::isfinite(g->spacing[a]),"invalid winding map spacing");
+                point[a]=checked(((geometry.origin[a]-g->origin[a])+geometry.spacing[a]*point[a])/g->spacing[a]);
+            }
+        }
+        return point;
+    };
     Index cuts = 0;
     PhysicalGrid grid{shape, geometry.origin, geometry.spacing};
     require(file.native().find(char(0)) == std::string::npos &&
@@ -653,7 +663,7 @@ Constraints afv_constraints(const Path& file, Shape shape, const Geometry& geome
     Sampler sampler(grid, options.max_pairs);
     read_blocks(db.get(), h, source, grid, [&](Vec a, Vec b) {
         fragments(a, b, upper, mask, [&](Vec left, Vec right) {
-            if (!tiles.empty() && jump(left, right, tiles, options)) ++cuts;
+            if (!tiles.empty() && jump(map_point(left), map_point(right), tiles, options)) ++cuts;
             else sampler.segment(left, right);
         });
     });

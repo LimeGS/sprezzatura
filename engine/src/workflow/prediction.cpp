@@ -48,6 +48,16 @@ Array qual_channels(Array probability, std::string_view layout) {
     return result;
 }
 
+std::array<float,3> lasagna_direction(double nx, double ny) {
+    require(nx >= 0 && nx <= 255 && ny >= 0 && ny <= 255, "invalid encoded Lasagna normal");
+    // Decode the positive-Z hemisphere in FP32, including normals whose
+    // rounded X,Y coordinates land just outside the unit disk.
+    const float x = component(nx), y = component(ny);
+    const float z = std::sqrt(std::max(0.f, 1.f - x*x - y*y));
+    const float norm = std::sqrt(x*x + y*y + z*z);
+    return {x/norm,y/norm,z/norm};
+}
+
 LasagnaMaps decode_lasagna(const Array& grad_mag, const Array& nx, const Array& ny,
                            const Array& cos, const Array& validity, const Geometry& geo,
                            double encode_scale, double grad_mag_factor) {
@@ -76,12 +86,9 @@ LasagnaMaps decode_lasagna(const Array& grad_mag, const Array& nx, const Array& 
             require(a->data[i] >= 0 && a->data[i] <= 255, "invalid Lasagna encoded product");
         require(validity.data[i] == 0 || validity.data[i] == 1, "invalid Lasagna mask value");
 
-        // Decode the positive-Z hemisphere in FP32, including normals whose
-        // rounded X,Y coordinates land just outside the unit disk.
-        const float x = component(nx.data[i]), y = component(ny.data[i]);
-        const float z = std::sqrt(std::max(0.f, 1.f - x*x - y*y));
-        const float norm = std::sqrt(x*x + y*y + z*z);
-        const Vec world{(x/norm)/geo.spacing[0], (y/norm)/geo.spacing[1], (z/norm)/geo.spacing[2]};
+        const auto direction = lasagna_direction(nx.data[i],ny.data[i]);
+        const Vec world{direction[0]/geo.spacing[0],direction[1]/geo.spacing[1],
+                        direction[2]/geo.spacing[2]};
         const double length = std::sqrt(world[0]*world[0] + world[1]*world[1] + world[2]*world[2]);
         const double density = g * factor * length;
         require(std::isfinite(density) && density <= std::numeric_limits<float>::max() &&

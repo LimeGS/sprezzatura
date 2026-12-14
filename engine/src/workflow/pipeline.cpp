@@ -1,8 +1,10 @@
+#include "transactions.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
 #include "wf/mesh.hpp"
+#include "wf/slabs.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
 #include "wf/slim_cpu.hpp"
@@ -36,7 +38,7 @@ void require(bool ok, std::string_view message) {
 Stages stages(const Recipe& r) {
     Stages steps;
     if (r.needs_solve()) steps.push_back("prepare");
-    if (!r.mesh && !r.tifxyz) steps.push_back("field");
+    if (!r.mesh && !r.tifxyz && !(r.surface.slab_cells && r.field)) steps.push_back("field");
     if (r.mesh || r.surface.level) {
         steps.push_back("mesh");
         steps.push_back("flatten");
@@ -59,77 +61,9 @@ template <class Range> std::string numbers(const Range& list) {
     return s.str();
 }
 
-void sync_path(const Path& path) {
-    const int fd = open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-    require(fd>=0,"cannot open for synchronization");
-    int synced=fsync(fd);
-    int closed=close(fd);
-    require(!synced && !closed,"cannot sync workflow transaction");
-}
-
-void save_json(const Path& path, const std::string& json) {
-    std::ofstream file(path, std::ios::binary);
-    file.exceptions(std::ios::failbit|std::ios::badbit);
-    file << parse_json(json).dump() << '\n';
-    file.close();
-    sync_path(path);
-}
-
-struct Lease {
-    int fd;
-    Lease(const Path& path,bool reader) : fd(open(path.c_str(),O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW)) {
-        if (fd<0) throw Failure("cannot open workflow directory");
-        if (flock(fd,(reader?LOCK_SH:LOCK_EX)|LOCK_NB)) {
-            close(fd);
-            throw Failure("workflow is busy");
-        }
-    }
-    ~Lease() { close(fd); }
-    Lease(const Lease&)=delete;
-    Lease& operator=(const Lease&)=delete;
-};
-
-// A receipt and all payloads become visible together via a single directory
-// rename. A stopped writer may leave a hidden temporary directory, never a
-// partially accepted stage. Use only private local POSIX workspaces.
-class Staging {
-    Path path_;
-public:
-    explicit Staging(const Path& parent) {
-        std::string name=(parent/".flow-XXXXXX").string();
-        if (!::mkdtemp(name.data())) throw Failure("cannot stage workflow");
-        path_=name;
-    }
-    ~Staging() {
-        std::error_code ec;
-        if (!path_.empty()) fs::remove_all(path_,ec);
-    }
-    Staging(const Staging&)=delete;
-    Staging& operator=(const Staging&)=delete;
-    const Path& path() const { return path_; }
-    void publish(const Path& final_path) {
-        std::vector<Path> dirs{path_};
-        for (const auto& v:fs::recursive_directory_iterator(path_)) {
-            require(!v.is_symlink(),"invalid staged link");
-            if (v.is_directory()) dirs.push_back(v.path());
-            else {
-                require(v.is_regular_file(),"invalid staged file");
-                sync_path(v.path());
-            }
-        }
-        for (auto i=dirs.rbegin();i!=dirs.rend();++i) sync_path(*i);
-#ifdef __linux__
-        require(renameat2(AT_FDCWD,path_.c_str(),AT_FDCWD,final_path.c_str(),RENAME_NOREPLACE)==0,
-                "cannot publish workflow directory without replacing existing data");
-#elif defined(__APPLE__)
-        require(renamex_np(path_.c_str(),final_path.c_str(),RENAME_EXCL)==0,"cannot publish workflow directory");
-#else
-        throw Failure("atomic no-replace directory publication unavailable");
-#endif
-        path_.clear();
-        sync_path(final_path.parent_path());
-    }
-};
+using transaction::Lease;
+using transaction::save_json;
+using transaction::Staging;
 
 std::string metadata(const Recipe& r,const RunOptions& options,const Path& plan_path) {
     require(options.binary_sha256.size()==64 &&
@@ -170,8 +104,10 @@ Observations saved_observations(const Path& dir) {
 }
 
 std::string prepare(const Recipe& r,const Path& dir) {
-    auto obs=observe(r);
-    const auto c=constraints_for(r,obs.mask);
+    Array map_support;
+    auto obs=observe(r,r.save_map_support()?&map_support:nullptr);
+    const auto c=constraints_for(r,obs.mask,&map_support);
+    if (r.save_map_support()) save_array(dir/"map_support.npy",map_support,"|b1");
     if (r.persistent) prepare_rows(dir/"problem.rows",obs,r.geometry,c,r.resources.spill_rows);
     save_array(dir/"target.npy",obs.target);
     save_array(dir/"weights.npy",obs.weights);
@@ -284,9 +220,15 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
     return execute(fresh?p.initial():session.load(p),[&]{return session.load(p,&generation);});
 }
 
+Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask) {
+    if (!r.save_map_support()) return constraints_for(r,mask);
+    auto source_mask=load_array(dir/"map_support.npy");
+    return constraints_for(r,mask,&source_mask);
+}
+
 std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool& paused) {
     auto obs=saved_observations(o.output/"prepare/data");
-    auto c=constraints_for(r,obs.mask);
+    auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
     std::string generation;
     if (!r.cuda_library.empty()) {
         const auto* lib=std::getenv("WF_CUDA_LIBRARY");
@@ -331,7 +273,7 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
         report=verify_streamed(r,o.output,chunk);
     } else {
         auto obs=saved_observations(o.output/"prepare/data");
-        auto c=constraints_for(r,obs.mask);
+        auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
         auto field=load_array(stored_field);
         require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
         const auto check=verify_field(obs,r.geometry,field,r.solver,c);
@@ -367,7 +309,12 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     Mesh mesh;
     if (r.mesh) mesh=read_obj(r.mesh.path);
-    else {
+    else if (r.surface.slab_cells) {
+        const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
+        const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
+        mesh=extract_slabs(field,mask,r.geometry,*r.surface.level,r.surface.slab_cells,
+                           r.sheet_step,r.surface.turn);
+    } else {
         const auto field=load_array(o.output/"field/data/field.npy");
         const auto mask=load_array(o.output/"field/data/observed.npy");
         mesh=r.surface.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*r.surface.level,*r.surface.turn)
@@ -387,10 +334,13 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         grid=spiral_grid(mesh,*s.spiral);
         if (s.cut_tolerance>0) {
             mesh={};
-            const auto field=load_array(o.output/"field/data/field.npy");
-            const auto mask=load_array(o.output/"field/data/observed.npy");
-            auto added=recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
-                *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail);
+            const auto field=r.field && s.slab_cells ? r.field.path : o.output/"field/data/field.npy";
+            const auto mask=r.field && s.slab_cells ? r.mask.path : o.output/"field/data/observed.npy";
+            const auto added=s.slab_cells
+                ? recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
+                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail,s.slab_cells)
+                : recover_turn_neighbors(grid,load_array(field),load_array(mask),r.geometry,r.sheet_step,*s.level,
+                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail);
             report << R"(,"recovered_nodes":)" << added;
         }
     } else {
@@ -482,7 +432,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
                 reason=stop(o)?"stop":"iteration_limit";
                 break;
             }
-            if (name=="prepare" || name=="render" || name=="field" || r.mesh) confirm_sources(r);
+            if (name=="prepare" || name=="render" || name=="field" || r.mesh || r.surface.slab_cells) confirm_sources(r);
             require(fs::space(o.output).available >= r.resources.reserve_bytes,"disk reserve reached");
             auto receipt=R"({"stage":)" + quote_json(name) + R"(,"parent_sha256":)" + quote_json(parent)
                 + R"(,"payload_sha256":)" + quote_json(artifact_hash(data)) + R"(,"result":)" + summary + "}";
@@ -567,8 +517,9 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
     Staging txn(out.parent_path());
     auto request=prepare_predictions(config,provider,checkpoint,model,device,o,txn.path());
     const auto r=read_recipe(request,txn.path());
-    auto obs=observe(r);
-    (void)constraints_for(r,obs.mask);
+    Array map_support;
+    auto obs=observe(r,r.save_map_support()?&map_support:nullptr);
+    (void)constraints_for(r,obs.mask,&map_support);
     confirm_sources(r);
     save_json(txn.path()/"recipe.json",request.dump());
     require(!o.stop || !o.stop(),"inference interrupted");

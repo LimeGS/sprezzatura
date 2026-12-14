@@ -1,7 +1,10 @@
 #include "wf/qual.hpp"
+#include "wf/arrays.hpp"
+#include "wf/pipeline.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
@@ -23,6 +26,8 @@ void rejects(Callable action) {
 }
 
 const Geometry geo{{1.,2.,3.}, {1.,1.5,2.}};
+const Geometry coarse{{5.,8.,15.}, {4.,6.,8.}};
+const Shape crop{13,6,6};
 
 double sq(double x) { return x*x; }
 
@@ -30,7 +35,7 @@ Array fixture(std::size_t z, std::size_t y, std::size_t x) {
     return {{2,z,y,x}, std::vector<double>(2*z*y*x), "<f4"};
 }
 
-void check_rows(const QualResult& q, std::size_t rows, const Array& p) {
+void check_rows(const QualResult& q, std::size_t rows, Shape shape, const Geometry& field) {
     check(q.weights.shape == std::vector<std::size_t>{rows}, "Qual weight shape");
     check(q.nodes.shape == std::vector<std::size_t>{rows,16}, "Qual node shape");
     check(q.nodes.dtype == "<i8" && q.nodes.shape == q.coefficients.shape,
@@ -44,30 +49,40 @@ void check_rows(const QualResult& q, std::size_t rows, const Array& p) {
         for (int j = 0; j < 16; ++j) {
             const auto k = i*16+j;
             const double node = q.nodes.data[k];
-            check(node >= 0 && node < p.data.size()/2 && node == std::trunc(node),
+            check(node >= 0 && node < shape[0]*shape[1]*shape[2] && node == std::trunc(node),
                   "Qual stencil node");
             const auto w = q.coefficients.data[k];
             check(j < 8 ? w >= 0 : w <= 0, "Qual corner sign");
             partition[j/8] += w;
             auto idx = static_cast<std::size_t>(node);
             for (int d = 0; d < 3; ++d) {
-                const auto n = p.shape[3-d];
-                delta[d] += w * (idx%n) * geo.spacing[d];
+                const auto n = shape[2-d];
+                delta[d] += w * (idx%n) * field.spacing[d];
                 idx /= n;
             }
         }
         check(partition[0] == 1 && partition[1] == -1, "Qual exact constant nullspace");
         const double length = std::hypot(delta[0],delta[1],delta[2]);
-        check(length > 0 && length <= 1.+1.e-11, "Qual physical sampling step");
+        const auto step = *std::min_element(field.spacing.begin(), field.spacing.end());
+        check(length > 0 && length <= step+1.e-11, "Qual physical sampling step");
     }
+}
+
+void check_rows(const QualResult& q, std::size_t rows, const Array& p) {
+    check_rows(q, rows, {p.shape[1],p.shape[2],p.shape[3]}, geo);
+}
+
+Array straight_probability() {
+    auto p = fixture(64,32,32);
+    for (int i = 0; i < 64*32*32; ++i)
+        p.data[i] = std::exp(-(sq(i%32-14.5)+sq(i/32%32-14.5))/10.);
+    return p;
 }
 
 void straight() {
     // A single z-directed fibre. Each trilinear sample is centred in X and Y.
     // All seed, curve and row counts use a frozen reference run.
-    auto p = fixture(64,32,32);
-    for (int i = 0; i < 64*32*32; ++i)
-        p.data[i] = std::exp(-(sq(i%32-14.5)+sq(i/32%32-14.5))/10.);
+    const auto p = straight_probability();
     const auto q = qual_constraints(p, geo, 2.5);
     check(q.seeds == 15 && q.curves == 1, "straight fibre coverage");
     check_rows(q, 152, p);
@@ -81,6 +96,33 @@ void straight() {
         chord -= q.coefficients.data[i] * (node/1024);
     }
     check(std::abs(chord-60) < 1.e-10, "straight fibre support");
+
+    // A factor-four smaller field must still receive the original fibre.
+    // Its physical centre (15.5,23.75) maps to (2.625,2.625) on the field.
+    const auto r = qual_constraints(p, geo, crop, coarse, 2.5);
+    check(r.seeds == q.seeds && r.curves == q.curves, "trace changed at solver resolution");
+    check_rows(r, 32, crop, coarse);
+    check(r.nodes.data.front() == 14 && r.nodes.data.back() == 453, "clipped field extent");
+    double previous = 0;
+    for (std::size_t i = 0; i < r.nodes.data.size(); i+=8) {
+        Vec xyz{};
+        for (int k=0; k<8; ++k) {
+            auto node = static_cast<std::size_t>(r.nodes.data[i+k]);
+            const double w = std::abs(r.coefficients.data[i+k]);
+            for (int d=0; d<3; ++d) {
+                xyz[d] += w*(node%crop[2-d]);
+                node /= crop[2-d];
+            }
+        }
+        check(std::abs(xyz[0]-2.625)<1e-12 && std::abs(xyz[1]-2.625)<1e-12,
+              "Qual field centre drifted during transfer");
+        check(i%16 ? xyz[2]>previous : xyz[2]==previous, "Qual field endpoints disconnected");
+        previous = xyz[2];
+    }
+    check(previous == 12, "Qual field must include the upper boundary");
+    const auto outside = qual_constraints(p, geo, {16,12,3}, {{1,2,3},{.8,3,8}}, 2.5);
+    check(outside.seeds == 15 && outside.curves == 1, "field crop altered original seeds");
+    check_rows(outside, 0, {16,12,3}, {{1,2,3},{.8,3,8}});
     // An extreme anisotropy would exceed the explicit row budget.
     auto stretched = geo;
     stretched.spacing[2] = 1.e9;
@@ -104,9 +146,27 @@ void crossing() {
     check_rows(q, 184, p);
     check(q.nodes.data[0] == 2814 && q.nodes.data.back() == 44586, "curve endpoints");
     check(std::abs(q.coefficients.data[0]-.41827561) < 1.e-7, "curved stencil");
-    const auto again = qual_constraints(p, geo, 2.5, 2);
+    const auto again = qual_constraints(p, geo, {65,33,35}, geo, 2.5, 2);
     check(q.coefficients.data == again.coefficients.data && q.nodes.data == again.nodes.data,
           "deterministic global seed order");
+
+    // Frozen NumPy/CLI results for a non-integer phase shift and pitch.
+    const Shape dims{21,6,6};
+    const Geometry shifted{{7.12,14.1,18.7},{2.8,4.1,4.7}};
+    const auto r = qual_constraints(p, geo, dims, shifted, 2.5);
+    check_rows(r, 68, dims, shifted);
+    check(r.seeds == 45 && r.curves == 2 && r.nodes.data.front() == 8 &&
+          r.nodes.data.back() == 497, "curved fibre transfer");
+    check(std::abs(r.coefficients.data.front()-.027551383078996072)<1e-12,
+          "fractional field origin");
+
+    for (int c=0; c<2; ++c)
+        std::fill_n(p.data.begin()+c*cells+30*33*35, 5*33*35, 0.);
+    const auto interrupted = qual_constraints(p, geo, dims, shifted, 2.5);
+    check_rows(interrupted, 62, dims, shifted);
+    check(interrupted.seeds == 41 && interrupted.curves == 3 &&
+          interrupted.nodes.data.front() == 410 && interrupted.nodes.data.back() == 497,
+          "masked native fibre split");
 }
 
 void factor_four() {
@@ -117,9 +177,62 @@ void factor_four() {
     check(q.seeds == 15 && q.curves == 1, "quarter-resolution trace");
     check_rows(q, 266, p);
     check(q.nodes.data[0] == 7745, "factor-four centre offset");
+    const auto r = qual_constraints(p, geo, crop, coarse, 2.5, 4);
+    check_rows(r, 31, crop, coarse);
+    check(r.nodes.data.front() == 21 && r.nodes.data.back() == 460 &&
+          r.coefficients.data.front() == .390625, "factor-four solver transfer");
+}
+
+// Frozen reference from bounded_qual.QualFields with 32/16-cell tiles,
+// native global tracing and finish_curves. Each curved fibre crosses
+// pooling and tensor boundaries and leaves an incomplete native fringe.
+void long_fibre(int factor, int axis, int family, std::size_t seeds,
+                std::size_t rows, Vec expected_sum) {
+    const auto side = std::size_t(10*factor-1);
+    Shape shape{side,side,side};
+    shape[axis] = 162*factor-1;
+    auto input = fixture(shape[0],shape[1],shape[2]);
+    const auto cells = input.data.size()/2;
+    for (std::size_t i=0; i<cells; ++i) {
+        auto flat = i;
+        Vec q{};
+        for (int d=2; d>=0; --d) {
+            q[d] = (flat%shape[d]-(factor-1)*.5)/factor;
+            flat /= shape[d];
+        }
+        const double a = q[axis], b = q[(axis+1)%3], c = q[(axis+2)%3];
+        input.data[family*cells+i] =
+            std::exp(-(sq(b-3.7+.6*std::sin(a*.055))+sq(c-3.1-.75*std::cos(a*.07)))/2.5);
+    }
+    const Geometry unit;
+    const auto trace = qual_constraints(input,unit,2.5,factor);
+    check(trace.seeds==seeds && trace.curves==1,"long Qual seed or curve mismatch");
+    check_rows(trace,rows,shape,unit);
+    // Recover both trilinear sample locations for every row. Summing
+    // absolute corner weights checks the interior as well as the endpoints.
+    Vec sum{};
+    for (std::size_t i=0; i<trace.nodes.data.size(); ++i) {
+        auto flat = static_cast<std::size_t>(trace.nodes.data[i]);
+        for (int d=0; d<3; ++d) {
+            sum[d] += (flat%shape[2-d])*std::abs(trace.coefficients.data[i]);
+            flat /= shape[2-d];
+        }
+    }
+    for (int d=0; d<3; ++d)
+        check(std::abs(sum[d]-expected_sum[d])<1e-7,"long Qual reference mismatch");
 }
 
 void validation() {
+    check(qual_grid_supported({256,256,256},2) &&
+          qual_grid_supported({4,4,1048576},2) &&
+          qual_grid_supported({8,262144,8},4),"Qual capacity rejected");
+    check(!qual_grid_supported({257,256,256},2) &&
+          !qual_grid_supported({4,4,1048577},2) &&
+          !qual_grid_supported({8,8,7},4) &&
+          !qual_grid_supported({4,4,4},3) &&
+          !qual_grid_supported({0,4,4},2) &&
+          !qual_grid_supported({4,4,std::numeric_limits<std::size_t>::max()},2),
+          "invalid Qual capacity accepted");
     auto p = fixture(5,4,6);
     const auto empty = qual_constraints(p, geo);
     check_rows(empty, 0, p);
@@ -129,6 +242,12 @@ void validation() {
     rejects([&] { qual_constraints(p, geo, 1, 4); });
     rejects([&] { qual_constraints(p, {{0,0,0},{1,0,1}}); });
     rejects([&] { qual_constraints({{2,257,4,4},{}}, geo); });
+    rejects([&] { qual_constraints(p, geo, {1,2,2}, geo); });
+    rejects([&] { qual_constraints(p, geo, {5,4,7}, geo); });
+    rejects([&] { qual_constraints(p, geo, {5,4,6}, {{.99,2,3},{1,1,1}}); });
+    rejects([&] { qual_constraints(p, geo, {5,4,6}, {{1,2,3},{0,1,1}}); });
+    rejects([&] { qual_constraints(p, geo, {5,4,std::numeric_limits<std::size_t>::max()}, geo); });
+    rejects([&] { qual_constraints({}, geo, crop, coarse); });
     p.data.back() = std::numeric_limits<double>::quiet_NaN();
     rejects([&] { qual_constraints(p, geo); });
     p.data.back() = 1.001;
@@ -139,6 +258,106 @@ void validation() {
     rejects([&] { qual_constraints(p, geo); });
 }
 
+struct Scratch {
+    Path dir;
+    Scratch() {
+        auto name = (std::filesystem::temp_directory_path()/"qual-grid-XXXXXX").string();
+        check(mkdtemp(name.data()), "cannot create Qual fixture directory");
+        dir = name;
+    }
+    ~Scratch() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+};
+
+void pipeline() {
+    const Scratch scratch;
+    const auto& base = scratch.dir;
+    constexpr std::size_t n = 64*32*32;
+    auto p = straight_probability();
+    Array last{{64,32,32,2}, std::vector<double>(2*n)};
+    Array normal{{64,32,32,3}, std::vector<double>(3*n)};
+    Array phase{{64,32,32}, std::vector<double>(n)};
+    Array sparse = phase, all = phase;
+    save_array(base/"empty.npy", all, "|b1");
+    for (std::size_t i=0; i<n; ++i) {
+        const auto z=i/1024, y=i/32%32, x=i%32;
+        last.data[2*i] = p.data[i];
+        normal.data[3*i+2] = 1;
+        phase.data[i] = z/4.;
+        all.data[i] = 1;
+        // Every solver node is observed, even though all other map nodes
+        // are missing. Masking after decimation would lose this distinction.
+        sparse.data[i] = z>=6 && z<=54 && z%4==2 && y>=4 && y<=24 && y%4==0 &&
+                         x>=4 && x<=24 && x%4==0;
+    }
+    save_array(base/"qual.npy", p, "<f4");
+    save_array(base/"last.npy", last, "<f4");
+    save_array(base/"normal.npy", normal, "<f4");
+    save_array(base/"phase.npy", phase, "<f4");
+    save_array(base/"all.npy", all, "|b1");
+    save_array(base/"dense.npy", all, "<f4");
+    save_array(base/"sparse.npy", sparse, "<f4");
+    auto hole = sparse;
+    hole.data[(30*32+12)*32+12] = 0;
+    save_array(base/"hole.npy", hole, "<f4");
+    save_array(base/"coarse.npy", {{13,6,6},std::vector<double>(468,1)}, "|b1");
+
+    auto request = [&](const std::string& probability, const std::string& support) {
+        auto doc = parse_json(R"({"schema":"sprezzatura-native-v1","frame":"synthetic/qual",
+            "calibration":"Winding and Qual","sheet_step":1,
+            "grid":{"shape_zyx":[13,6,6],"origin_xyz":[5,8,15],"spacing_xyz":[4,6,8]},
+            "map_grid":{"shape_zyx":[64,32,32],"origin_xyz":[1,2,3],"spacing_xyz":[1,1.5,2]}
+        })").object();
+        doc["winding"] = Json(Json::Object{{"probability",Json(probability)},
+            {"normal",Json(std::string("normal.npy"))}, {"phase",Json(std::string("phase.npy"))}});
+        doc["fibres"] = support.empty() ? parse_json(R"({"qual":"qual.npy","weight":2.5})") :
+            parse_json(R"({"qual":"last.npy","layout":"ZYX2","weight":2.5,"support":)"+
+                       quote_json(support)+"}");
+        return Json(std::move(doc));
+    };
+    auto solve_case = [&](const std::string& probability, const std::string& support,
+                          const Array* saved, std::size_t observed, std::size_t rows, double chord) {
+        const auto recipe = read_recipe(request(probability,support), base);
+        RunOptions options;
+        options.output = base/("result-"+probability+support);
+        options.binary_sha256 = std::string(64,'b');
+        options.until = "prepare";
+        const auto paused = parse_json(run(recipe, options));
+        check(paused.at("status").str()=="PAUSED", "Qual stage limit");
+        const auto& summary = paused.at("result");
+        check(summary.at("observed").size_value()==observed, "Qual field support");
+        check(summary.at("stencil_rows").size_value()==rows, "Qual pipeline row count");
+        const auto mask = options.output/"prepare/data/map_support.npy";
+        check(std::filesystem::exists(mask)==bool(saved), "unexpected saved Qual mask");
+        if (saved) {
+            const auto stored = load_array(mask);
+            check(stored.dtype.ends_with("b1") && stored.shape==saved->shape &&
+                  stored.data==saved->data, "original Qual support lost at preparation");
+        }
+        options.until.clear();
+        const auto result = parse_json(resume(options));
+        check(result.at("status").str()=="COMPLETE", "Qual solve did not resume");
+        check(parse_json(verify(options)).at("receipt_sha256").str()==result.at("receipt_sha256").str(),
+              "Qual verification changed the receipt");
+        const auto field = load_array(options.output/"field/data/field.npy");
+        check(field.shape==std::vector<std::size_t>{13,6,6}, "Qual field shape");
+        // The surface gradient alone gives 12 turns over the field. The
+        // vertical equality rows oppose it, so omitting them changes the solve.
+        check(std::abs(field.data[12*36+21]-field.data[21]-chord)<1e-6, "Qual field chord");
+    };
+    solve_case("dense.npy", "", &all, 468, 32, 11.46831046);
+    solve_case("sparse.npy", "", &sparse, 468, 0, 12.);
+    solve_case("hole.npy", "all.npy", nullptr, 467, 32, 11.45242286);
+    solve_case("dense.npy", "empty.npy", nullptr, 468, 0, 12.);
+
+    for (const auto bad : {"coarse.npy", "dense.npy"}) {
+        const auto recipe = read_recipe(request("dense.npy",bad), base);
+        rejects([&] { constraints_for(recipe, load_array(base/"coarse.npy")); });
+    }
+    auto bad = request("dense.npy","").object();
+    bad["grid"] = parse_json(R"({"shape_zyx":[13,6,6],"origin_xyz":[0,8,15],"spacing_xyz":[4,6,8]})");
+    rejects([&] { read_recipe(Json(bad), base); });
+}
+
 } // namespace
 
 int main() {
@@ -146,4 +365,8 @@ int main() {
     straight();
     crossing();
     factor_four();
+    long_fibre(2,0,0,163,398,{5220.630797386169,6096.398676872253,128079.11188149452});
+    long_fibre(2,1,1,162,398,{6100.431319236755,128117.27253890038,5221.075345993042});
+    long_fibre(4,2,1,162,796,{511755.1411848068,21691.035194396973,25205.56623840332});
+    pipeline();
 }

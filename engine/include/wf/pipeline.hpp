@@ -3,6 +3,7 @@
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
 #include "wf/turn.hpp"
+#include "wf/resample.hpp"
 
 #include <functional>
 #include <optional>
@@ -46,6 +47,7 @@ struct SurfaceRecipe {
     std::optional<TurnOptions> turn;
     double cut_tolerance=0;
     bool recover_head=false, recover_tail=false;
+    std::size_t slab_cells=0;
 };
 struct Recipe {
     Shape shape{};
@@ -83,6 +85,13 @@ struct Recipe {
     Path cuda_library;
     std::string frame, calibration, requested, digest;
     Path base;
+    std::optional<Shape> map_shape;
+    Geometry map_geometry;
+    std::optional<LasagnaSampling> lasagna_sampling;
+    Source lasagna_presence, qual_support;
+    bool save_map_support() const { return map_shape && qual && !qual_support; }
+    const Shape& source_shape() const { return map_shape ? *map_shape : shape; }
+    const Geometry& source_geometry() const { return map_shape ? map_geometry : geometry; }
     bool needs_solve() const { return !field && !mesh && !tifxyz && tiles.empty(); }
 };
 
@@ -99,8 +108,8 @@ std::string file_hash(const Path&);
 std::string artifact_hash(const Path&);
 void confirm_sources(const Recipe&);
 std::string plan(const Recipe&);
-Observations observe(const Recipe&);
-Constraints constraints_for(const Recipe&, const Array& support);
+Observations observe(const Recipe&, Array* map_support=nullptr);
+Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr);
 std::string run(const Recipe&, const RunOptions&);
 std::string resume(const RunOptions&);
 std::string verify(const RunOptions&, std::size_t chunk = 0);

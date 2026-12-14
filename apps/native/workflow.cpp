@@ -7,6 +7,11 @@
 #include "wf/sweeps.hpp"
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
+#include "wf/infer_tiles.hpp"
+#include "wf/volume.hpp"
+#include "wf/prepare_grid.hpp"
+#include "worker.hpp"
+#include "worker_queue.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +39,8 @@ void signal_stop(int sig) { stopped.store(sig,std::memory_order_relaxed); }
 constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura doctor
   sprezzatura mcp --root DIRECTORY
+  sprezzatura worker --root DIRECTORY --assignment JOB.json
+  sprezzatura worker --root DIRECTORY --queue SUBDIR [--once]
   sprezzatura sheets --config RECIPE.json --output DIR [--iterations N]
   sprezzatura demo --output NEW_DIR
   sprezzatura plan --config RECIPE.json
@@ -45,9 +52,11 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
   sprezzatura [prepared] verify --output DIR [--chunk N]
   sprezzatura status --output DIR
-  sprezzatura infer --config RECIPE.json --provider ABS_PATH --checkpoint FILE
+  sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
   sprezzatura scroll plan --config FILE
+  sprezzatura scroll prepare --config FILE --output DIR
+  sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
   sprezzatura scroll solve --config FILE --output DIR [--sweeps N]
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
@@ -84,7 +93,7 @@ struct Args {
     Args(int argc,char** argv,int start) {
         for (int i=start; i<argc; ++i) {
             std::string key=argv[i], value;
-            if (key=="--online") value="true";
+            if (key=="--online" || key=="--once") value="true";
             else {
                 if (!key.starts_with("--") || ++i>=argc || std::string_view(argv[i]).starts_with("--"))
                     throw Error("expected --key value, got "+key);
@@ -208,13 +217,30 @@ int main(int argc,char** argv) try {
     }
     if (std::signal(SIGINT,signal_stop)==SIG_ERR || std::signal(SIGTERM,signal_stop)==SIG_ERR)
         throw std::runtime_error("cannot configure cancellation");
+    if (command=="worker") {
+        Args args(argc,argv,2);
+        const auto root=args.take("--root");
+        if (args.has("--queue")) {
+            const auto queue=args.take("--queue");
+            const bool once=args.has("--once");
+            if (once) args.take("--once");
+            args.check();
+            auto [body,code]=workflow_queue(root,queue,once,binary_hash(),[]{return stopped.load()!=0;});
+            return emit(body,code);
+        }
+        const auto job=args.take("--assignment");
+        args.check();
+        auto [result,code]=workflow_worker(root,job,binary_hash(),[]{return stopped.load()!=0;});
+        return emit(result,code);
+    }
     bool prepared=command=="prepared";
     bool scroll=command=="scroll";
     if (prepared || scroll) {
         if (argc<3) throw Error("missing subcommand");
         command=argv[2];
-        if (scroll && command!="merge" && command!="plan" && command!="tiles" && command!="verify" && command!="solve")
-            throw Error("expected scroll plan, tiles, solve, verify or merge");
+        static const std::set<std::string> scroll_commands{"plan","prepare","solve","run","tiles","verify","merge"};
+        if (scroll && !scroll_commands.contains(command))
+            throw Error("expected scroll plan, prepare, solve, run, tiles, verify or merge");
         if (prepared && command!="build" && command!="verify" && command!="resume" &&
             command!="mesh" && command!="render" && command!="surfaces")
             throw Error("unsupported prepared command");
@@ -260,18 +286,24 @@ int main(int argc,char** argv) try {
     }
     o.binary_sha256=binary_hash();
     o.stop=[] { return stopped.load()!=0; };
-    if (scroll && command=="solve") {
+    if (scroll && command=="prepare") {
+        auto config=args.take("--config");
+        args.check();
+        return emit(scroll_prepare(config,o));
+    }
+    if (scroll && (command=="solve" || command=="run")) {
         auto config=args.take("--config");
         if (args.has("--sweeps")) o.iterations=parse_json(args.take("--sweeps")).size_value();
         args.check();
-        return emit(scroll_solve(config,o));
+        return emit(command=="solve" ? scroll_solve(config,o) : scroll_run(config,o));
     }
-    if (command=="infer") {
+    if (command=="infer" || command=="infer-tiles") {
         const auto provider=args.take("--provider"), config=args.take("--config");
         const auto weights=args.take("--checkpoint"), model=args.take("--model");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(infer(config,provider,weights,model,device,o));
+        auto execute=command=="infer" ? infer : infer_tiles;
+        return emit(execute(config,provider,weights,model,device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");

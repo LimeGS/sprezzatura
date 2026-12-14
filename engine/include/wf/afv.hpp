@@ -26,6 +26,8 @@ struct AfvOptions {
     std::span<const AfvTile> winding{};
     double cut_phase_turns = 0.45, cut_min_cosine = 0.25;
     std::size_t* cuts = nullptr; // optional output, written only on success
+    Shape winding_shape{};
+    const Geometry* winding_grid = nullptr; // separate calibrated map grid
 };
 
 // Read an AFV v1 database without modifying it. Each consecutive pair in a

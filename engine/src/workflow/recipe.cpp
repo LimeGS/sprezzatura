@@ -1,4 +1,5 @@
 #include "wf/pipeline.hpp"
+#include "projection.hpp"
 #include "wf/arrays.hpp"
 #include "arrays_detail.hpp"
 #include "wf/afv.hpp"
@@ -241,9 +242,19 @@ void parse_solve(Recipe& r, const Json& input) {
     }
 }
 void parse_surface(Recipe& r, const Json& j) {
-    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","iterations","rtol","cudss","spiral","turn","recover_cut"});
+    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
+    if (j.has("slab_cells")) {
+        s.slab_cells=j.at("slab_cells").size_value();
+        if (!s.level || !s.slab_cells || s.slab_cells>r.shape[0]-1 || r.mesh || r.tifxyz)
+            throw Error("slab_cells must be in 1..Z-1 for a field surface");
+        if (r.field && (!r.field.key.empty() || !r.field.lo.empty() ||
+                        !r.mask.key.empty() || !r.mask.lo.empty()))
+            throw Error("slabs require standalone field and mask arrays");
+        if (r.shape[2]>arrays::max_values/(s.slab_cells+1)/r.shape[1])
+            throw Error("slab exceeds input limits");
+    }
     if (j.has("turn")) {
         if (r.tifxyz || r.mesh || !s.level) throw Error("turn extraction requires a field and integer level");
         s.turn=parse_turn(j.at("turn"));
@@ -406,6 +417,42 @@ Array Source::read() const {
     return load_array(path);
 }
 
+Recipe projection::preview(const Json& source,const Json& volume,const Path& ct,bool shared) {
+    Recipe r;
+    const auto& grid=source.at("grid");
+    keys(grid,{"shape_zyx","origin_xyz","spacing_xyz"});
+    if (!grid.has("origin_xyz") || !grid.has("spacing_xyz")) throw Error("explicit field geometry required");
+    r.frame=source.at("frame").str();
+    r.sheet_step=positive(source.at("sheet_step").number());
+    r.geometry=geometry(grid);
+    r.shape=dimensions(grid.at("shape_zyx"));
+    for (const auto n:r.shape) if (n<2) throw Error("invalid field dimension");
+    r.ct.path=ct;
+    const auto dims=array_shape(ct);
+    if (dims.size()!=3) throw Error("expected a three-dimensional rendering CT");
+    if (!volume.has("ct_grid") && !std::equal(dims.begin(),dims.end(),r.shape.begin()))
+        throw Error("rendering CT has different extents, supply its original ct_grid");
+    r.ct_geometry=r.geometry;
+    if (volume.has("ct_grid")) {
+        const auto& cg=volume.at("ct_grid");
+        keys(cg,{"origin_xyz","spacing_xyz"});
+        if (!cg.has("origin_xyz") || !cg.has("spacing_xyz")) throw Error("explicit CT geometry required");
+        r.ct_geometry=geometry(cg);
+        if (shared && (r.ct_geometry.origin!=r.geometry.origin || r.ct_geometry.spacing!=r.geometry.spacing))
+            throw Error("same CT cannot have different calibrations");
+    }
+    auto surface=volume.at("surface").object();
+    if (surface.contains("levels")) {
+        const auto& levels=volume.at("surface").at("levels").array();
+        validate_levels(levels);
+        surface.erase("levels");
+        surface["level"]=levels.front();
+        parse_surface(r,Json(std::move(surface)));
+        (void)validate_stitch(r,volume,levels);
+    } else parse_surface(r,Json(std::move(surface)));
+    return r;
+}
+
 Recipe read_recipe(const Json& input, const Path& base) {
     Recipe r;
     r.base = fs::canonical(base);
@@ -419,7 +466,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
         if (input.has("source_identity")) (void)input.at("source_identity").object();
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
-        keys(input,{"schema","frame","grid","ct","ct_grid","sheet_step","calibration","observations",
+        keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
                     "threshold","winding","winding_tiles","winding_manifest","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
@@ -447,13 +494,37 @@ Recipe read_recipe(const Json& input, const Path& base) {
     keys(g,{"origin_xyz","spacing_xyz","shape_zyx"});
     r.geometry = geometry(g);
     r.shape = dimensions(g.at("shape_zyx"));
-    validate_shape(r.shape, !input.has("merge") && !r.mesh && !r.tifxyz && !r.field);
+    const bool direct_slabs=r.field && input.has("surface") && input.at("surface").has("slab_cells");
+    if (direct_slabs) {
+        for (auto n:r.shape) if (n<2 || n>std::numeric_limits<std::size_t>::max()/8)
+            throw Error("invalid field dimension");
+        const auto dims=std::vector<std::size_t>(r.shape.begin(),r.shape.end());
+        if (array_shape(r.field.path)!=dims || (r.mask && array_shape(r.mask.path)!=dims))
+            throw Error("slab source shape differs from grid");
+    } else validate_shape(r.shape, !input.has("merge") && !r.mesh && !r.tifxyz && !r.field);
+    if (input.has("map_grid")) {
+        if (!r.needs_solve() || input.has("merge") || input.has("observations"))
+            throw Error("map_grid requires CT or predictions");
+        const auto& m=input.at("map_grid");
+        keys(m,{"origin_xyz","spacing_xyz","shape_zyx"});
+        if (!m.has("origin_xyz") || !m.has("spacing_xyz") ||
+            !g.has("origin_xyz") || !g.has("spacing_xyz")) throw Error("supply both calibrated grids");
+        r.map_shape=dimensions(m.at("shape_zyx"));
+        r.map_geometry=geometry(m);
+        validate_shape(*r.map_shape,true);
+        for (std::size_t a=0;a<3;++a) {
+            const auto lo=(r.geometry.origin[a]-r.map_geometry.origin[a])/r.map_geometry.spacing[a];
+            const auto hi=lo+(r.shape[2-a]-1)*r.geometry.spacing[a]/r.map_geometry.spacing[a];
+            if (!std::isfinite(lo) || !std::isfinite(hi) || lo < -1e-8 || hi > (*r.map_shape)[2-a]-1+1e-8)
+                throw Error("solver grid outside map_grid");
+        }
+    }
     if (r.legacy && (!g.has("origin_xyz") || !g.has("spacing_xyz"))) throw Error("missing prepared geometry");
     if (input.has("ct_grid")) {
         if (!r.ct || !routes) throw Error("ct_grid requires CT sampling separate from observation preparation");
         keys(input.at("ct_grid"),{"origin_xyz","spacing_xyz"});
         r.ct_geometry = geometry(input.at("ct_grid"));
-    } else r.ct_geometry = r.geometry;
+    } else r.ct_geometry = r.source_geometry();
     if (input.has("threshold")) r.threshold=input.at("threshold").number();
     if (input.has("merge")) parse_tiles(r,input);
     if (input.has("observations")) {
@@ -478,7 +549,11 @@ Recipe read_recipe(const Json& input, const Path& base) {
     }
     if (input.has("lasagna")) {
         const auto& p=input.at("lasagna");
-        keys(p,{"grad_mag","nx","ny","cos","validity","encode_scale","grad_mag_factor"});
+        keys(p,{"grad_mag","nx","ny","cos","validity","encode_scale","grad_mag_factor","sampling","presence"});
+        if (p.has("sampling")) r.lasagna_sampling=parse_lasagna_sampling(p.at("sampling"));
+        r.lasagna_presence=source(r,p,"presence");
+        if (bool(r.lasagna_presence)!=bool(r.lasagna_sampling && r.lasagna_sampling->presence))
+            throw Error("Lasagna presence requires a matching sampling scale");
         r.grad_mag=source(r,p,"grad_mag");
         r.nx=source(r,p,"nx");
         r.ny=source(r,p,"ny");
@@ -501,7 +576,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
         const auto receipt=read_json(source(r,input,"prediction_receipt",false).path);
         if (receipt.at("schema").str()!="sprezzatura-predictions-v1" ||
             receipt.at("frame").str()!=r.frame || receipt.at("calibration").str()!=r.calibration ||
-            receipt.at("sheet_step").number()!=r.sheet_step || receipt.at("grid").dump()!=g.dump())
+            receipt.at("sheet_step").number()!=r.sheet_step || receipt.at("grid").dump()!=(r.map_shape?input.at("map_grid"):g).dump())
             throw Error("prediction receipt geometry mismatch");
         for (auto key:{"provider_sha256","checkpoint_sha256","source_recipe_sha256","ct_sha256"}) {
             const auto& digest=receipt.at(key).str();
@@ -560,10 +635,11 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 r.afv_source=string(f,"source","");
                 r.max_pairs=count(f,"max_pairs",1U<<20);
             } else {
-                keys(f,{"qual","weight","downsample","layout"});
+                keys(f,{"qual","weight","downsample","layout","support"});
                 r.qual_layout=string(f,"layout","2ZYX");
                 if (r.qual_layout!="2ZYX" && r.qual_layout!="ZYX2") throw Error("invalid Qual layout");
                 r.qual=source(r,f,"qual");
+                r.qual_support=source(r,f,"support");
                 auto factor=count(f,"downsample",2);
                 if (!r.qual || (factor!=2 && factor!=4)) throw Error("expected Qual and downsample 2 or 4");
                 r.downsample=static_cast<int>(factor);
@@ -599,9 +675,11 @@ Recipe read_recipe(const Json& input, const Path& base) {
     return r;
 }
 
-Observations observe(const Recipe& r) {
+Observations observe(const Recipe& r, Array* map_support) {
     if (!r.needs_solve()) throw Error("observation stage not applicable");
     Observations obs;
+    const auto& m=r.source_geometry();
+    const auto& shape=r.source_shape();
     if (r.target) {
         obs={r.target.read(),r.weights.read(),r.mask.read()};
         if (r.legacy) {
@@ -612,10 +690,14 @@ Observations observe(const Recipe& r) {
             if (!obs.mask.dtype.ends_with("b1")) throw Error("expected boolean observation mask");
         }
     } else if (r.presence) {
-        obs=from_presence(r.presence.read(),r.geometry,r.sheet_step,r.validity.read());
+        obs=from_presence(r.presence.read(),m,r.sheet_step,r.validity.read());
     } else if (r.grad_mag) {
-        obs=lasagna(r.grad_mag.read(),r.nx.read(),r.ny.read(),r.cosine.read(),r.validity.read(),
-                    r.geometry,r.sheet_step,r.encode_scale,r.grad_mag_factor);
+        if (r.lasagna_sampling)
+            obs=sample_lasagna(r.grad_mag.read(),r.nx.read(),r.ny.read(),r.cosine.read(),r.validity.read(),
+                               *r.lasagna_sampling,shape,m,r.sheet_step,r.encode_scale,r.grad_mag_factor,
+                               r.lasagna_presence.read());
+        else obs=lasagna(r.grad_mag.read(),r.nx.read(),r.ny.read(),r.cosine.read(),r.validity.read(),
+                         m,r.sheet_step,r.encode_scale,r.grad_mag_factor);
     } else if (!r.predictions.empty()) {
         std::vector<std::array<Array,3>> held;
         std::vector<WindingTile> views;
@@ -627,13 +709,20 @@ Observations observe(const Recipe& r) {
         }
         if (views.size()==1 && views.front().offset_zyx==Shape{}) {
             const auto& v = views.front();
-            obs=winding(v.probability,v.normal,v.phase,r.geometry,r.sheet_step,r.sign);
-        } else obs=winding_tiles(views,r.shape,r.geometry,r.sheet_step);
+            obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign);
+        } else obs=winding_tiles(views,shape,m,r.sheet_step);
     } else {
         auto ct=r.ct.read();
-        require_shape(ct,r.shape);
-        obs = r.threshold ? classical(ct,r.geometry,r.sheet_step,*r.threshold) :
-                            classical(ct,r.geometry,r.sheet_step);
+        require_shape(ct,shape);
+        obs = r.threshold ? classical(ct,m,r.sheet_step,*r.threshold) :
+                            classical(ct,m,r.sheet_step);
+    }
+    if (r.map_shape) {
+        require_shape(obs.weights,shape);
+        require_shape(obs.target,shape,true);
+        require_shape(obs.mask,shape);
+        if (map_support) *map_support=obs.mask;
+        obs=resample_observations(std::move(obs),m,r.shape,r.geometry);
     }
     require_shape(obs.weights,r.shape);
     require_shape(obs.target,r.shape,true);
@@ -644,7 +733,7 @@ Observations observe(const Recipe& r) {
     return obs;
 }
 
-Constraints constraints_for(const Recipe& r, const Array& support) {
+Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support) {
     Constraints c;
     if (r.afv) {
         AfvOptions options;
@@ -666,6 +755,10 @@ Constraints constraints_for(const Recipe& r, const Array& support) {
                 if (archived) tiles.back().embedding_at=winding_embedding(tile.embedding);
             }
             options.winding=tiles;
+            if (r.map_shape) {
+                options.winding_shape=*r.map_shape;
+                options.winding_grid=&r.map_geometry;
+            }
             options.cut_phase_turns=r.cut_phase_turns;
             options.cut_min_cosine=r.cut_min_cosine;
         }
@@ -674,22 +767,36 @@ Constraints constraints_for(const Recipe& r, const Array& support) {
     if (r.qual) {
         auto probabilities=qual_channels(r.qual.read(),r.qual_layout);
         require_shape(support,r.shape);
-        if (probabilities.shape != std::vector<std::size_t>{2,r.shape[0],r.shape[1],r.shape[2]})
+        const auto& dims=r.source_shape();
+        if (probabilities.shape!=std::vector<std::size_t>{2,dims[0],dims[1],dims[2]})
             throw Error("Qual prediction grid mismatch");
-        const auto n=support.data.size();
+        Array held;
+        if (r.qual_support) {
+            held=r.qual_support.read();
+            if (!held.dtype.ends_with("b1")) throw Error("expected boolean Qual support");
+            map_support=&held;
+        } else if (!r.map_shape) map_support=&support;
+        else if (!map_support) {
+            (void)observe(r,&held);
+            map_support=&held;
+        }
+        require_shape(*map_support,dims);
+        const auto n=map_support->data.size();
         if (!n || probabilities.data.size()!=2*n) throw Error("Qual support size mismatch");
         for (std::size_t i=0;i<2*n;++i) {
             auto& v=probabilities.data[i];
             if (!(v>=0 && v<=1)) throw Error("invalid Qual probability");
-            if (!support.data[i%n]) v=0;
+            if (!map_support->data[i%n]) v=0;
         }
-        auto result=qual_constraints(probabilities,r.geometry,r.fibre_weight,r.downsample);
+        auto result=qual_constraints(probabilities,r.source_geometry(),r.shape,r.geometry,
+                                     r.fibre_weight,r.downsample);
         // Interpolation at a support boundary may still include unobserved
-        // corners. Keep only pairs with both complete trilinear stencils.
+        // corners. The legacy single-grid path requires complete support.
+        // Mixed grids use the physical clipping of source-supported fibres.
         std::size_t rows=0;
         for (std::size_t i=0;i<result.weights.data.size();++i) {
             bool keep=true;
-            for (std::size_t k=16*i;k<16*i+16;++k)
+            for (std::size_t k=16*i;!r.map_shape && k<16*i+16;++k)
                 if (result.coefficients.data[k] && !support.data.at(static_cast<std::size_t>(result.nodes.data[k])))
                     keep=false;
             if (!keep) continue;

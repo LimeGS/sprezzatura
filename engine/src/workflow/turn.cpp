@@ -1,4 +1,5 @@
-#include "wf/turn.hpp"
+#include "wf/slabs.hpp"
+#include "slabs_detail.hpp"
 #include "wf/mesh.hpp"
 #include "wf/spiral.hpp"
 
@@ -64,23 +65,14 @@ struct Envelope {
     }
 };
 
-void guard_cut(const Mesh& mesh, const Geometry& g, std::size_t nz, const TurnOptions& o) {
+} // namespace
+
+void slabs::guard_cut(const Mesh& mesh, const Geometry& g, std::size_t nz, const TurnOptions& o) {
+    // Cache the most recent envelope only. Face order normally follows
+    // ascending Z, but an exact endpoint may select a neighbouring slab.
     const auto& axis = o.umbilicus;
-    std::vector<Envelope> cuts;
-    cuts.reserve(nz-1);
-    auto it = axis.begin();
-    for (std::size_t i = 1; i < nz; ++i) {
-        const double lo = g.origin[2] + (i-1)*g.spacing[2];
-        const double hi = g.origin[2] + i*g.spacing[2];
-        const auto a = centre(axis,lo);
-        Envelope bounds{a[0],a[1],a[1]};
-        bounds.include(centre(axis,hi));
-        while (it != axis.end() && (*it)[2] <= hi) {
-            if ((*it)[2] >= lo) bounds.include(*it);
-            ++it;
-        }
-        cuts.push_back(bounds);
-    }
+    Envelope e{};
+    std::size_t previous = nz;
     for (const auto& f : mesh.faces) {
         const auto& a = mesh.vertices[f[0]];
         const auto& b = mesh.vertices[f[1]];
@@ -89,28 +81,50 @@ void guard_cut(const Mesh& mesh, const Geometry& g, std::size_t nz, const TurnOp
         const double high = std::max({a[2], b[2], c[2]});
         const double slab = std::floor(((low - g.origin[2]) + (high-low)/2) / g.spacing[2]);
         check(std::isfinite(slab) && slab >= 0 && slab < nz, "unresolved slab");
-        const auto& e = cuts[std::min(static_cast<std::size_t>(slab), nz-2)];
+        const auto index = std::min(static_cast<std::size_t>(slab), nz-2);
+        if (index != previous) {
+            const double lo = g.origin[2] + index*g.spacing[2];
+            const double hi = g.origin[2] + (index+1)*g.spacing[2];
+            const auto p = centre(axis,lo);
+            e = {p[0],p[1],p[1]};
+            e.include(centre(axis,hi));
+            auto it = std::upper_bound(axis.begin(),axis.end(),lo,
+                                       [](double v,const Vec& a){return v<a[2];});
+            while (it != axis.end() && (*it)[2] <= hi) e.include(*it++);
+            previous = index;
+        }
         check(std::max({a[0],b[0],c[0]}) < e.x_min ||
               std::min({a[1],b[1],c[1]}) > e.y_max ||
               std::max({a[1],b[1],c[1]}) < e.y_min,
               "ambiguous branch cut inside extraction cell");
     }
 }
-void validate_field(const Array& field,const Array& mask,const Geometry& g) {
-    check(field.shape.size() == 3, "expected a ZYX field");
-    std::size_t size = 1;
-    for (std::size_t i = 0; i < 3; ++i) {
-        const auto n = field.shape[2-i];
-        check(n >= 2 && n <= field.data.size()/size, "invalid field dimensions");
-        size *= n;
-        const auto start = g.origin[i], delta = g.spacing[i];
-        const double end = start + (n-1)*delta;
-        check(delta > 0 && std::isfinite(delta) && std::isfinite(start) && std::isfinite(end)
-              && start + delta > start && end > start + (n-2)*delta, "invalid lattice geometry");
+namespace {
+void validate_lattice(const Shape& shape,const Geometry& g,std::size_t first_z=0) {
+    for (std::size_t i=0;i<3;++i) {
+        const auto n=shape[2-i];
+        check(n>=2,"invalid field dimensions");
+        const auto start=g.origin[i],delta=g.spacing[i];
+        const auto offset=i==2 ? first_z : 0;
+        const double end=start+(offset+n-1)*delta;
+        check(delta>0 && std::isfinite(delta) && std::isfinite(start) && std::isfinite(end) &&
+              start+delta>start && end>start+(offset+n-2)*delta,"invalid lattice geometry");
     }
-    check(size == field.data.size(), "invalid field size");
+}
+
+Shape validate_field(const Array& field,const Array& mask,const Geometry& g,std::size_t first_z=0) {
+    check(field.shape.size()==3,"expected a ZYX field");
+    const Shape shape{field.shape[0],field.shape[1],field.shape[2]};
+    validate_lattice(shape,g,first_z);
+    std::size_t size=1;
+    for (auto n:shape) {
+        check(n<=field.data.size()/size,"invalid field dimensions");
+        size*=n;
+    }
+    check(size==field.data.size(),"invalid field size");
     check((mask.shape.empty() && mask.data.empty()) ||
-          (mask.shape == field.shape && mask.data.size() == size), "support does not match field");
+          (mask.shape==field.shape && mask.data.size()==size),"support does not match field");
+    return shape;
 }
 } // namespace
 
@@ -148,9 +162,14 @@ double turn_level(double k, const TurnOptions& o) {
 
 TurnField derive_turn_field(Array field, Array mask, const Geometry& g, double step,
                             const TurnOptions& o) {
+    return slabs::derive(std::move(field),std::move(mask),g,step,o,0);
+}
+
+TurnField slabs::derive(Array field, Array mask, const Geometry& g, double step,
+                        const TurnOptions& o, std::size_t first_z) {
     validate(o);
     check(step > 0 && std::isfinite(step), "sheet_step must be finite and positive");
-    validate_field(field,mask,g);
+    validate_field(field,mask,g,first_z);
     if (mask.data.empty()) mask = {field.shape,std::vector<double>(field.data.size(),1)};
     field.dtype = "<f8";
     mask.dtype = "|b1";
@@ -159,7 +178,7 @@ TurnField derive_turn_field(Array field, Array mask, const Geometry& g, double s
     constexpr double tau = 2 * std::numbers::pi;
     std::size_t i = 0;
     for (std::size_t iz = 0; iz < field.shape[0]; ++iz) {
-        const double z = g.origin[2] + iz*dz;
+        const double z = g.origin[2] + (first_z+iz)*dz;
         const Vec a = centre(o.umbilicus,z - dz/2);
         const Vec b = centre(o.umbilicus,z);
         const Vec c = centre(o.umbilicus,z + dz/2);
@@ -198,7 +217,7 @@ Mesh extract_turn(const Array& field, const Array& mask, const Geometry& g,
     const auto level = turn_level(k,o);
     auto source = derive_turn_field(field,mask,g,step,o);
     auto mesh = extract_mesh(source.field,source.mask,g,level);
-    guard_cut(mesh,g,field.shape[0],o);
+    slabs::guard_cut(mesh,g,field.shape[0],o);
     return mesh;
 }
 namespace {
@@ -222,7 +241,7 @@ struct Plane {
     double theta(const Vec& p) const { return std::atan2(p[1]-axis[1], p[0]-axis[0]); }
 
     Plane(const Array& f,const Array& mask,const Geometry& g,std::size_t iz,
-          double step,double level,const TurnOptions& o,double max_angle)
+          double step,double level,const TurnOptions& o,double max_angle,std::size_t local_z)
         : nx(f.shape[2]), ny(f.shape[1]), origin(g.origin), delta(g.spacing),
           axis(centre(o.umbilicus,origin[2]+iz*delta[2])), values(nx*ny,NAN) {
         axis[2]=origin[2]+iz*delta[2];
@@ -231,7 +250,7 @@ struct Plane {
         if (first==nx) { blocked=true; return; }
         for (std::size_t j=0;j<ny;++j) {
             for (std::size_t i=first;i<nx;++i) {
-                const auto n=(iz*ny+j)*nx+i;
+                const auto n=(local_z*ny+j)*nx+i;
                 if (!mask.data.empty() && !mask.data[n]) continue;
                 const auto s=f.data[n]/step-o.h*theta({x(i),y(j),axis[2]})/circle-level;
                 check(std::isfinite(s),"invalid signed chart");
@@ -244,7 +263,7 @@ struct Plane {
                 double lo=INFINITY, hi=-INFINITY;
                 bool observed=true;
                 for (auto a:{j-1,j}) for (auto b:{first-1,first}) {
-                    const auto n=(iz*ny+a)*nx+b;
+                    const auto n=(local_z*ny+a)*nx+b;
                     if (!mask.data.empty() && !mask.data[n]) observed=false;
                     const double v=f.data[n]/step-level;
                     lo=std::min(lo,v);
@@ -411,22 +430,26 @@ void validate_cut_geometry(const Shape& shape,const Geometry& g,const TurnOption
           g.origin[2]+first*g.spacing[2]==p.z_start,"expected consecutive native Z planes");
 }
 
-std::size_t recover_turn_cut(Grid& tail,Grid& head,const Array& field,const Array& mask,
-                             const Geometry& g,double step,double head_k,const TurnOptions& o,
-                             const SpiralOptions& p,double tolerance_um) {
+namespace {
+void validate_samples(const Array& field,const Array& mask) {
+    for (std::size_t i=0;i<field.data.size();++i) {
+        const double valid=mask.data.empty()?1:mask.data[i];
+        check(valid==0 || (valid==1 && std::isfinite(field.data[i])),"invalid support or observed value");
+    }
+}
+
+template<class Read>
+std::size_t recover(Grid& tail,Grid& head,const Shape& shape,
+                    const Geometry& g,double step,double head_k,const TurnOptions& o,
+                    const SpiralOptions& p,double tolerance_um,Read read) {
     const auto level=turn_level(head_k,o);
     check(&tail!=&head,"expected distinct turns");
     check(std::isfinite(tolerance_um) && tolerance_um>0,"invalid cut tolerance");
     check(step>0 && std::isfinite(step),"invalid sheet step");
     validate_grid(tail,p);
     validate_grid(head,p);
-    validate_field(field,mask,g);
-    for (std::size_t i=0;i<field.data.size();++i) {
-        const double valid=mask.data.empty()?1:mask.data[i];
-        check(valid==0 || (valid==1 && std::isfinite(field.data[i])),"invalid support or observed value");
-    }
     const auto first_z=std::round((p.z_start-g.origin[2])/g.spacing[2]);
-    validate_cut_geometry({field.shape[0],field.shape[1],field.shape[2]},g,o,p);
+    validate_cut_geometry(shape,g,o,p);
     const auto first=static_cast<std::size_t>(first_z);
     const auto width=std::min(p.columns/4,std::max<std::size_t>(24,(24*p.columns+6399)/6400));
     if (width<4) return 0;
@@ -450,7 +473,7 @@ std::size_t recover_turn_cut(Grid& tail,Grid& head,const Array& field,const Arra
                 check(std::isfinite(row[i].point[d]),"invalid native point");
             }
         }
-        Plane current(field,mask,g,first+r,step,level,o,max_angle);
+        auto current=read(first+r,level,max_angle);
         recover_row(row,current,p,tolerance_um);
         if (prev) {
             bool a=false,b=false;
@@ -478,6 +501,34 @@ std::size_t recover_turn_cut(Grid& tail,Grid& head,const Array& field,const Arra
         }
     }
     return added;
+}
+
+} // namespace
+
+std::size_t recover_turn_cut(Grid& tail,Grid& head,const Array& field,const Array& mask,
+                             const Geometry& g,double step,double head_k,const TurnOptions& o,
+                             const SpiralOptions& p,double tolerance_um) {
+    const auto shape=validate_field(field,mask,g);
+    validate_samples(field,mask);
+    return recover(tail,head,shape,g,step,head_k,o,p,tolerance_um,
+        [&](std::size_t iz,double level,double angle) {
+            return Plane(field,mask,g,iz,step,level,o,angle,iz);
+        });
+}
+
+std::size_t recover_turn_cut(Grid& tail,Grid& head,const Path& field,const Path& mask,
+                             const Geometry& g,double step,double head_k,const TurnOptions& o,
+                             const SpiralOptions& p,double tolerance_um) {
+    const slabs::Volume volume(field,mask);
+    validate_lattice(volume.size,g);
+    return recover(tail,head,volume.size,g,step,head_k,o,p,tolerance_um,
+        [&](std::size_t iz,double level,double angle) {
+            auto row=volume.read(iz,iz+1);
+            validate_samples(row.field,row.mask);
+            // The local slice has index zero. Use the original global plane
+            // index for the physical coordinates and interpolated umbilicus.
+            return Plane(row.field,row.mask,g,iz,step,level,o,angle,0);
+        });
 }
 
 std::size_t recover_turn_neighbors(Grid& grid,const Array& field,const Array& mask,const Geometry& g,

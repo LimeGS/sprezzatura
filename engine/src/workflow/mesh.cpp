@@ -1,4 +1,5 @@
 #include "wf/mesh.hpp"
+#include "slabs_detail.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -149,8 +150,10 @@ struct Intersection {
 
 class Extractor {
 public:
-    Extractor(const Array& field, const Geometry& geometry, double value)
-        : data(field.data), g(geometry), level(value) {}
+    Extractor(const Array& field, const Geometry& geometry, double value,
+              slabs::Builder& builder, Index offset)
+        : data(field.data), g(geometry), level(value), base_id(offset),
+          mesh(builder.mesh), points(builder.points) {}
 
     void cell(const std::array<Index, 8>& ids, Index x, Index y, Index z) {
         // Freudenthal decomposition. Opposite cell faces have the same
@@ -173,7 +176,8 @@ public:
             if (!nl || !nh) continue;
             auto cut = [&](unsigned l, unsigned h) {
                 const unsigned a = low[l], b = high[h];
-                if (data[ids[a]] == level) return Intersection{{ids[a],ids[a]},pos[a]};
+                const auto first = base_id + ids[a];
+                if (data[ids[a]] == level) return Intersection{{first,first},pos[a]};
                 // Always interpolate from the low endpoint. This also fixes
                 // the order of rounding on each shared edge.
                 const long double base = data[ids[a]];
@@ -182,7 +186,7 @@ public:
                 Vec p{};
                 for (Index k = 0; k < 3; ++k) p[k] = std::lerp(pos[a][k], pos[b][k], t);
                 require(p != pos[a] && p != pos[b], "level crossing rounded to a lattice endpoint");
-                return Intersection{edge(ids[a],ids[b]),p};
+                return Intersection{edge(first,base_id+ids[b]),p};
             };
             const Vec uphill = diff(pos[high[0]],pos[low[0]]);
             if (nl == 1) add(cut(0,0),cut(0,1),cut(0,2),uphill);
@@ -200,7 +204,6 @@ public:
         }
     }
 
-    Mesh mesh;
 private:
     Index vertex(const Intersection& p) {
         auto [it, inserted] = points.emplace(p.key,mesh.vertices.size());
@@ -223,11 +226,14 @@ private:
     const std::vector<double>& data;
     const Geometry& g;
     double level;
-    std::map<Edge, Index> points;
+    Index base_id;
+    Mesh& mesh;
+    std::map<Edge, Index>& points;
 };
 } // namespace
 
-Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometry, double level) {
+void slabs::Builder::append(const Array& field, const Array& mask, const Geometry& geometry,
+                            double level, Index first_z) {
     const auto& s = field.shape;
     require(s.size() == 3 && std::isfinite(level), "expected a ZYX field and a finite level");
     require(finite(geometry.origin) && finite(geometry.spacing), "nonfinite field geometry");
@@ -244,8 +250,9 @@ Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometr
         if (!full) require(mask.data[i] == 0 || mask.data[i] == 1, "invalid support bit");
         if (full || mask.data[i]) require(std::isfinite(field.data[i]), "nonfinite supported field");
     }
-    Extractor out(field, geometry, level);
     const Index plane = s[1]*s[2];
+    require(first_z <= (absent - nodes)/plane, "slab address overflow");
+    Extractor out(field, geometry, level, *this, first_z*plane);
     for (Index z = 0; z+1 < s[0]; ++z)
         for (Index y = 0; y+1 < s[1]; ++y)
             for (Index x = 0; x+1 < s[2]; ++x) {
@@ -257,11 +264,25 @@ Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometr
                     if (field.data[id] <= level) low = true;
                     else high = true;
                 }
-                if (valid && low && high) out.cell(ids,x,y,z);
+                if (valid && low && high) out.cell(ids,x,y,first_z+z);
             }
-    require(!out.mesh.faces.empty(), "level has no supported crossings");
-    topology(out.mesh);
-    return std::move(out.mesh);
+    // Earlier planes are sealed. Retain exact edge and endpoint IDs on
+    // the upper plane for the next batch, including endpoints at the level.
+    const Index boundary = (first_z+s[0]-1)*plane;
+    points.erase(points.begin(),points.lower_bound({boundary,0}));
+}
+
+Mesh slabs::Builder::finish() {
+    require(!mesh.faces.empty(), "level has no supported crossings");
+    points.clear();
+    topology(mesh);
+    return std::move(mesh);
+}
+
+Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometry, double level) {
+    slabs::Builder builder;
+    builder.append(field,mask,geometry,level,0);
+    return builder.finish();
 }
 
 namespace {

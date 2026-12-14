@@ -60,3 +60,28 @@ Archive paths and checksum entries are sorted. Owner and group IDs are
 zero. Timestamps use `SOURCE_DATE_EPOCH` in seconds or zero by default.
 These settings stabilize the archive for identical input files. Different
 compilers, flags or build paths can still change binary contents.
+
+## Standalone CPU container
+
+Build from a fresh unpacked source archive or its distribution branch.
+The Dockerfile compiles the native sources, runs CTest, installs the
+CLI and verifies a synthetic reconstruction as an unprivileged user.
+The final stage runs without Python. It includes CPU linear algebra,
+SQLite, Blosc and Zstandard. Optional model providers, HTTPS staging
+and CUDA are outside this profile.
+
+```sh
+docker build --build-arg JOBS=2 -t sprezzatura-cpu .
+docker run --rm --network none sprezzatura-cpu doctor
+mkdir -p jobs
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/jobs:/data" sprezzatura-cpu demo --output /data/scan
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/jobs:/data" sprezzatura-cpu verify --output /data/scan/run
+```
+
+Keep the same mount paths across restarts. For a local worker, follow
+the [queue protocol](native-worker.md) within its private writable mount.
+The base image and Debian package updates must be pinned by the deployment
+operator for reproducible image promotion. This development image is
+independent of the integrated application's pinned worker image.

@@ -3,6 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## CUDA cell rows · 14 December 2026
+
+The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for
+resident solves. A fibre row is described as the difference of two cell
+stencils. Array sizes give 44 bytes per point and 16 bytes per row in FP32.
+The CSR form needs 24 bytes per row and 32 bytes per nonzero entry.
+The host packing, its checks and the kernel arithmetic passed on a CPU.
+NVCC 12.0 compiled and linked the library for compute capability 7.5.
+A manual run at revision 7cf0d75 passed the hardware check on one GTX 1660
+with NVCC 13.5. CSR and cell rows took 56 iterations in FP64 and 40 in FP32.
+The largest field difference was 1.0e-15 in FP64 and 4.8e-7 in FP32.
+This fixture has 210 nodes. Device memory and solve time on a production
+grid remain unmeasured. The workflow keeps CSR rows unless
+`WF_CUDA_CELL_ROWS=1` selects cell rows.
+The native GPU profile now runs the hardware check after a merge to main.
+
 ## Public entry review and product exchange · 14 December 2026
 
 All 1,369 public-name definition sites in the three selected Python trees

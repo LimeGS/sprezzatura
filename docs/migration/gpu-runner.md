@@ -179,6 +179,8 @@ and pause other clients before you select `multi_gpu`. The
 clients. It sets `CUDA_VISIBLE_DEVICES` by UUID for the launcher only.
 The check cannot prevent another process from starting later.
 A single-device pass leaves the multi-GPU check open.
+The native and extended profiles also run the [cell row check](../field-cuda.md#cell-rows)
+on the first selected card and keep `cell-rows.jsonl`.
 
 For full qualification, review both [campaigns](qualification.md#hardware-and-services). Require a
 passing job, two matching candidate SHAs, valid `SHA256` files and both

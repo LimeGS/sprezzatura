@@ -1,0 +1,72 @@
+# Native observations
+
+[The C++20 API](../engine/include/wf/observations.hpp) transforms an in-memory
+CT volume or frozen winding-surface predictions into the target, weights and
+mask used by the field solver. It uses only the C++ standard library. Supply
+a regular ZYX lattice with at least two samples on each axis. Geometry is in
+XYZ micrometres. Set `sheet_step` to raw field units per turn, normally one.
+The three interleaved target channels are X, Y, Z in raw field units per
+micrometre. An observed node has weight 1. Other nodes have zero target, mask
+zero and the binary32 background weight 0.001. Empty support is an error.
+
+## Classical CT
+
+`classical_threshold(ct)` computes an Otsu threshold on up to 27 evenly
+placed 16³ patches, counting overlap. Integer intensities use their actual
+bins. Floating types use 256 bins. Pass an explicit threshold as the fourth
+argument to `classical` to use a prior calibration. Samples must be finite.
+Handle invalid-value sentinels separately before selecting a valid crop.
+
+The predictor thresholds strictly above the cutoff. It uses first Gaussian
+derivatives at sigma 1, a structure tensor at sigma 2 and symmetric fractional
+crossings on either side of the principal axis. Coherence requires occupancy
+above 0.02 and anisotropy above 0.3. Density and coherence are filtered with
+sigma 6. A supported sample requires filtered coherence above 0.2 and a
+resolved physical director and density. Intermediate arrays use at most a
+64³ core with a 40-voxel halo on every face and edge repetition at the CT
+boundary. The input and output remain resident. Plan for about 126 MiB of
+scratch in addition to the input and result.
+
+A dominant orientation concentration above 0.65 selects the planar rule.
+Otherwise the sign follows the outward XY direction from the supported
+centroid. The absolute alignment must exceed 0.15. This path implements
+the field observations. Fibre tangents, model inference and optional prior
+gradient supervision are separate operations.
+
+## Winding-surface predictions
+
+`winding(probability, normal, phase, geometry, sheet_step)` takes ZYX
+probability in [0, 1], ZYX × 3 raw XYZ normals and ZYX phase in turns.
+The optional final sign defaults to +1. Finite differences use physical
+spacing, centred interior samples and first-order boundary differences.
+A nearest-edge Gaussian with sigma 1 smooths derivatives for orientation.
+Low-confidence signs use the probability-weighted vote over the tile.
+The original derivative is blended with its nonnegative projection on the
+signed director. Support requires probability at least 0.2 and derivative
+magnitude above 1e-7 turns per micrometre.
+
+For `winding_tiles`, pass nonnegative offsets in ZYX nodes. All inputs must
+align with the same lattice and cover the complete output. The caller owns
+the arrays throughout the call. Intersections use feathered directional
+agreement and centred phase correlation. A maximum spanning forest sets
+the first tile of each component positive. Frustrated components also use
+64 shifted spectral iterations and deterministic one-sign optimization.
+The CPU reference uses a dense eigensolver for small frustrated components.
+Those choices can differ. Inspect the returned signs and connect components
+with overlap when a common orientation is necessary. The output does not
+establish a physical gauge. Preparation keeps the tile gradients and
+directors resident. It checks candidate overlaps in quadratic tile count.
+Resampling between lattices, centerline anchoring and learned constraints
+are outside this API.
+
+## Checks
+
+[The native tests](../tests/native/observations.cpp) exercise planar and
+radial calibration, support thresholds, normal flips, anisotropic spacing,
+sheet scaling, tile synchronization, incomplete coverage and malformed arrays.
+A separate development comparison against installed Core and CLI 2.1.1 used
+five synthetic CT volumes and frozen prediction arrays. Masks and weights
+matched. Maximum absolute target differences were 8.95e-8 or less for CT and
+zero on one and three aligned prediction tiles. FP32 filter accumulation,
+analytic eigenvectors and interpolation can change results near thresholds.
+These small cases leave real-volume parity and physical review open.

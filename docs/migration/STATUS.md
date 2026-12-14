@@ -3,6 +3,72 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Standalone C++20 workflow · 2026-12-13
+
+[PR 19](https://github.com/LimeGS/sprezzatura/pull/19) adds a
+[native product](../native-workflow.md) at
+[5266bd8](https://github.com/LimeGS/sprezzatura/commit/5266bd89eb85b07353873875a8ec6dcf194a26df).
+The [private source snapshot](https://github.com/LimeGS/sprezzatura/tree/2d543e16dad0be62333044ce6800929af7c2623f)
+contains 152 files, zero Python files and zero notebooks. Its Git tree is
+`388b87a07df4793e9a6ebc9a8a0f00f068ce3b78`. All file IDs and modes matched
+the [source archive](../native-package.md). A shallow checkout retrieves
+only that snapshot. Never merge the export branch back into main.
+
+```sh
+git clone --depth 1 --single-branch --branch distribution/cpp-5266bd8 \
+  https://github.com/LimeGS/sprezzatura.git sprezzatura-cpp
+cd sprezzatura-cpp
+cmake -S . -B build -DWF_WORKFLOW=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure --no-tests=error
+build/sprezzatura demo --output scan
+build/sprezzatura verify --output scan/run
+```
+
+### Local evidence
+
+* GCC 14.2, C++20 and CMake 4.5 built the extracted sources on Linux
+  x86-64 in a minimal filesystem with no Python executable or libpython.
+  All 25 CTests passed. The fixture required Linux UAPI headers, flock
+  and mkfifo in that environment. The offline binary used no HTTP backend.
+  A separate Release build with libcurl and warnings as errors passed
+  24 CTests and the prepared test through `make verify-pilot`. The
+  installed CLI completed the scan and verification with an empty PATH.
+* The 16 workflow tests passed under ASan and UBSan. The first CLI test
+  discarded the sanitizer settings and hit the environment's LeakSanitizer
+  restriction. Its targeted repeat passed after propagating the options.
+  Leak detection remains untested. The 18,432-triangle CPU regression,
+  300 seeded solves, CLI restart, corrupted history, MCP boundaries and
+  multi-level checks are included.
+* The CPU demo prepared 1,536 observations, solved the field and rendered
+  three CT layers. A separate 64³ synthetic prepared recipe with half the
+  nodes fixed in a checkerboard pattern paused at zero iterations, resumed
+  from paged rows and produced the exact linear field with zero residual.
+  This case checks serialization and grounding. It is not a performance
+  benchmark. The [TIFXYZ](../native-render.md), [AFV](../native-afv.md),
+  [tile](../native-tile-merge.md), [observation](../native-observations.md)
+  and [Qual](../native-qual-workflow.md) notes describe module boundaries.
+* `make check-fast` (152 unit tests), `make verify-pilot`,
+  `make test-packages`, isolated product installs and `make test-profiles`
+  passed. Both CPU and CUDA image contexts were staged. The separate
+  `BARE_RUNTIME=1` comparison requires Docker, unavailable here.
+  `make qualify PLAN=1` produced the plan only.
+* [Migration checks](https://github.com/LimeGS/sprezzatura/actions/runs/49192276577)
+  and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49192276581)
+  failed on the code revision with zero assigned runners and zero steps.
+  The two log requests for the C++ and Lean jobs returned 404. No CI
+  success is claimed.
+
+### Open work
+
+The full integration repository has 907 tracked Python files and three
+notebooks. Its Python application, model inference and service backends
+remain in use. The native product handles calibrated subsets and frozen
+predictions. Large-volume orchestration, full model and application parity,
+automatic turn separation, topology differences from Lewiner, Docker,
+Lean, live downloads, device qualification and real CT review remain open.
+No previous acceptance gate is closed by this development evidence.
+
 ## CPU integration and GPU handoff · 2026-12-13
 
 [PR 18](https://github.com/LimeGS/sprezzatura/pull/18) builds on

@@ -1,0 +1,173 @@
+#include "wf/arrays.hpp"
+#include "wf/json.hpp"
+#include "wf/render.hpp"
+
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <unistd.h>
+#include <zlib.h>
+
+using namespace wf::flow;
+namespace fs = std::filesystem;
+
+namespace {
+void check(bool condition) {
+    if (!condition) throw std::runtime_error("native render check failed");
+}
+
+template <class F>
+void reject(F call) {
+    try {
+        call();
+    } catch (const std::exception&) {
+        return;
+    }
+    throw std::runtime_error("native render accepted invalid data");
+}
+
+std::string bytes(const Path& p) {
+    std::ifstream input(p, std::ios::binary);
+    check(static_cast<bool>(input));
+    return {std::istreambuf_iterator<char>(input), {}};
+}
+
+void replace(const Path& p, const std::string& data) {
+    std::ofstream output(p, std::ios::binary);
+    output << data;
+    output.close();
+    check(static_cast<bool>(output));
+}
+
+// A separate tiny decoder for the one-tile texture and XYZ fixtures.
+std::vector<float> tile(const Path& p) {
+    auto b = bytes(p);
+    check(b.size() > 148 && b.substr(0, 4) == std::string("II*\0", 4));
+    std::vector<unsigned char> raw(256*256*4);
+    uLong n = raw.size();
+    check(uncompress(raw.data(), &n, reinterpret_cast<const Bytef*>(b.data() + 148),
+                     b.size() - 148) == Z_OK && n == raw.size());
+    std::vector<float> values;
+    for (std::size_t i = 0; i < n; i += 4) {
+        auto bits = std::uint32_t(raw[i]) | (std::uint32_t(raw[i+1]) << 8)
+                 | (std::uint32_t(raw[i+2]) << 16) | (std::uint32_t(raw[i+3]) << 24);
+        values.push_back(std::bit_cast<float>(bits));
+    }
+    return values;
+}
+
+void run(const Path& root) {
+    Geometry geometry{{10, 12, 14}, {2, 3, 4}};
+    Array ct{{2, 3, 4}, {}};
+    for (int z = 0; z < 2; ++z)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 4; ++x)
+                ct.data.push_back(100*z + 10*y + x);
+    Grid grid;
+    grid.xyz = {{2,2,3}, {11,13.5,16, 13,13.5,16, 11,16.5,16, 0,0,0}};
+    grid.normals = {{2,2,3}, {0,0,1, 0,0,1, 0,0,1, 0,0,0}};
+    grid.mask = {{2,2}, {1,1,1,0}};
+    auto out = root / "segment";
+    const std::vector<double> offsets{-2,0,2,3};
+    export_tifxyz(out, grid, geometry, ct, offsets);
+    auto decoded = read_tifxyz(out);
+    check(decoded.mask.data == grid.mask.data && std::isnan(decoded.xyz.data[9]));
+    for (std::size_t i = 0; i < 9; ++i) {
+        check(decoded.xyz.data[i] == grid.xyz.data[i]);
+        check(decoded.normals.data[i] == grid.normals.data[i]);
+    }
+    auto metadata = read_json(out / "meta.json");
+    check(metadata.at("voxel_um").number() == 2 && !metadata.at("physical_acceptance").boolean());
+    check(metadata.at("ct_pixels").dump() == "[3,3,3,0]");
+    check(tile(out / "x.tif")[0] == 0.5f && tile(out / "y.tif")[0] == 0.75f
+          && tile(out / "z.tif")[0] == 1.0f);
+    check(tile(out / "z.tif")[257] == -1 && tile(out / "z.tif")[258] == -1);
+    auto middle = tile(out / "layers/0001.tif");
+    check(middle[0] == 55.5f && middle[1] == 56.5f && middle[256] == 65.5f && std::isnan(middle[257]));
+    check(tile(out / "layers/0000.tif")[0] == 5.5f && tile(out / "layers/0002.tif")[0] == 105.5f);
+    check(std::isnan(tile(out / "layers/0003.tif")[0]));
+
+    save_array(root / "volume.npy", ct);
+    export_tifxyz(root / "crop", decoded, geometry, root / "volume.npy", offsets);
+    verify_tifxyz(root / "crop");
+    check(bytes(out / "VERIFIED.json") == bytes(root / "crop/VERIFIED.json"));
+
+    // A crossing stencil touches both Zarr chunks. The publication must
+    // match the resident result, and a missing chunk must not become zeros.
+    const auto zarr = root / "ct.zarr";
+    check(fs::create_directory(zarr));
+    replace(zarr / ".zarray", R"({"zarr_format":2,"shape":[2,3,4],"chunks":[1,3,4],)"
+            R"("dtype":"|u1","order":"C","compressor":null,"filters":null,"fill_value":0})");
+    std::string raw;
+    for (double value : ct.data) raw.push_back(static_cast<char>(value));
+    replace(zarr / "0.0.0", raw.substr(0,12));
+    replace(zarr / "1.0.0", raw.substr(12));
+    export_tifxyz(root / "chunked", grid, geometry, zarr, offsets);
+    check(bytes(out / "VERIFIED.json") == bytes(root / "chunked/VERIFIED.json"));
+    fs::remove(zarr / "1.0.0");
+    reject([&]{ export_tifxyz(root / "missing", grid, geometry, zarr, offsets); });
+    check(!fs::exists(root / "missing/VERIFIED.json"));
+
+    // Two tiles on a row, exercising offset tables, a partial tile and an
+    // unobserved CT source corner. The geometry mask must not change.
+    Grid wide;
+    wide.xyz.shape = wide.normals.shape = {2, 257, 3};
+    wide.mask.shape = {2,257};
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x <= 256; ++x) {
+            wide.xyz.data.insert(wide.xyz.data.end(), {10+x/64., 12+3.*y, 14});
+            wide.normals.data.insert(wide.normals.data.end(), {0,0,1});
+            wide.mask.data.push_back(1);
+        }
+    }
+    ct.data[0] = std::numeric_limits<double>::quiet_NaN();
+    export_tifxyz(root / "wide", wide, geometry, ct, {0});
+    auto recovered = read_tifxyz(root / "wide");
+    check(recovered.xyz.data == wide.xyz.data && recovered.mask.data == wide.mask.data);
+    check(read_json(root / "wide/meta.json").at("ct_pixels").array()[0].size_value() == 386);
+
+    for (const char* name : {"x.tif", "layers/0000-mask.tif", "layers/0002.tif",
+                             "normal-z.tif", "meta.json", "VERIFIED.json"}) {
+        const auto original = bytes(out / name);
+        auto changed = original;
+        changed[changed.size()/2] ^= 1;
+        replace(out / name, changed);
+        reject([&]{ verify_tifxyz(out); });
+        replace(out / name, original);
+    }
+    fs::create_symlink("mask.tif", out / "extra");
+    reject([&]{ verify_tifxyz(out); });
+    fs::remove(out / "extra");
+    reject([&]{ export_tifxyz(out, grid, geometry, ct, offsets); });
+    verify_tifxyz(out);
+    reject([&]{ export_tifxyz(root / "empty", grid, geometry, ct, {}); });
+    reject([&]{ export_tifxyz(root / "uncovered", grid, geometry, ct, {4}); });
+    check(!fs::exists(root / "uncovered/VERIFIED.json"));
+    grid.normals.data[2] = 2;
+    reject([&]{ export_tifxyz(root / "invalid", grid, geometry, ct, offsets); });
+    grid.normals.data[2] = 1;
+    grid.mask.data[0] = 0.4;
+    reject([&]{ export_tifxyz(root / "invalid", grid, geometry, ct, offsets); });
+    grid.mask.data[0] = 1;
+    ct.shape[0] = std::numeric_limits<std::size_t>::max();
+    reject([&]{ export_tifxyz(root / "invalid", grid, geometry, ct, offsets); });
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        auto root = argc == 2 ? Path(argv[1])
+                              : fs::temp_directory_path() / ("wf-render-" + std::to_string(::getpid()));
+        check(fs::create_directory(root));
+        run(root);
+        if (argc != 2) fs::remove_all(root);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

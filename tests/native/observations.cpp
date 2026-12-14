@@ -1,0 +1,151 @@
+#include "wf/observations.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+using namespace wf::flow;
+
+void check(bool result, const char* message) {
+    if (!result) throw std::runtime_error(message);
+}
+
+void close(double actual, double expected, double tolerance = 1.e-7) {
+    check(std::abs(actual - expected) <= tolerance, "unexpected physical target");
+}
+
+template<class Callable>
+void invalid(Callable op) {
+    try {
+        op();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid observations accepted");
+}
+
+Array volume(Shape shape, double initial = 0.) {
+    return {{shape[0], shape[1], shape[2]},
+            std::vector<double>(shape[0]*shape[1]*shape[2], initial)};
+}
+
+void planar_ct() {
+    // Frozen CLI probe. threshold_otsu over uint8 patches returns zero.
+    // Torch density_normals sees the edge-repeated input halo, then the CLI
+    // transforms directors to XYZ, calibrates and orients in physical units.
+    auto ct = volume({6,8,32});
+    ct.dtype = "|u1";
+    for (std::size_t i = 0; i < ct.data.size(); ++i) ct.data[i] = i%4 < 2 ? 255 : 0;
+    const Geometry geo{{2,3,4}, {1.5,2.75,3.75}};
+    check(classical_threshold(ct) == 0, "calibration threshold changed");
+    const auto result = classical(ct, geo, 1.);
+    check(result.mask.shape == ct.shape && result.weights.shape == ct.shape &&
+          result.target.shape == std::vector<std::size_t>{6,8,32,3}, "CT shape");
+    for (std::size_t i = 0; i < ct.data.size(); ++i) {
+        check(result.mask.data[i] == 1 && result.weights.data[i] == 1, "CT support changed");
+        check(result.target.data[3*i] > 0, "planar sign flipped");
+        close(result.target.data[3*i+1], 0);
+        close(result.target.data[3*i+2], 0);
+    }
+    const double expected[]{0.07779224961996078, 0.08887448161840439,
+                            0.09980382770299911, 0.1102871522307396};
+    for (std::size_t x = 0; x < 4; ++x)
+        close(result.target.data[3*((2*8+3)*32+x)], expected[x], 3.e-7);
+    ct.dtype = "<f8";
+    close(classical_threshold(ct), 255. / 512.);
+    invalid([&] { classical(ct, geo, 1., 255.); });
+    std::fill(ct.data.begin(), ct.data.end(), 7.);
+    invalid([&] { classical(ct, geo, 1.); });
+    ct.data[11] = std::numeric_limits<double>::infinity();
+    invalid([&] { classical(ct, geo, 1., 3.); });
+}
+
+void radial_ct() {
+    const Geometry geo{{2,3,4}, {1.5,1.5,3.75}};
+    auto ct = volume({4,22,22});
+    for (std::size_t i = 0; i < ct.data.size(); ++i) {
+        const auto radius = std::hypot(double(i%22)-10.5, double((i/22)%22)-10.5);
+        ct.data[i] = std::fmod(radius, 6.) < 2. ? 255 : 0;
+    }
+    const auto o = classical(ct, geo, 2., 127.);
+    auto at = [&](int y, int x, int d) { return o.target.data[3*((2*22+y)*22+x)+d]; };
+    close(at(10,3,0), -2*0.077263810, 6.e-7);
+    close(at(10,18,0), 2*0.077263787, 6.e-7);
+    close(at(4,10,1), -2*0.079665378, 6.e-7);
+    close(at(17,10,1), 2*0.079665355, 6.e-7);
+    check(std::count(o.mask.data.begin(), o.mask.data.end(), 1.) == 1888, "radial support");
+}
+
+void winding_phase() {
+    const Geometry geo{{-10,1,3}, {1.5,2.,4.}};
+    auto p = volume({3,4,5}, 0.5);
+    auto phase = p;
+    Array n{{3,4,5,3}, std::vector<double>(phase.data.size()*3)};
+    for (std::size_t i = 0; i < p.data.size(); ++i) {
+        phase.data[i] = 6. + 3.*(i%5) + (i/5)%4 - 4.*(i/20);
+        n.data[3*i] = i%2 ? 2 : -5;
+    }
+    p.data[3] = 0.199;
+    p.data[4] = 0.2;
+    p.data[5] = 1;
+    auto obs = winding(p, n, phase, geo, 2., -1);
+    for (std::size_t i = 0; i < p.data.size(); ++i) {
+        const bool supported = i != 3;
+        check(obs.mask.data[i] == double(supported), "winding threshold");
+        check(obs.weights.data[i] == (supported ? 1. : 1.e-3f), "winding confidence");
+        close(obs.target.data[3*i], supported ? -4. : 0., 5.e-7);
+        close(obs.target.data[3*i+1], supported ? -(1 - p.data[i]) : 0.);
+        close(obs.target.data[3*i+2], supported ? 2.*(1 - p.data[i]) : 0., 2.e-7);
+    }
+    invalid([&] { winding(p, n, phase, geo, 1., 0); });
+    invalid([&] { winding(p, n, phase, geo, 0.); });
+    invalid([&] { winding(p, n, phase, Geometry{{}, {1,0,1}}, 1.); });
+    invalid([&] { winding(p, n, volume({3,4,5}), geo, 1.); });
+    invalid([&] { winding(p, n, volume({1,4,5}), geo, 1.); });
+    invalid([&] { winding(p, p, phase, geo, 1.); });
+    p.data[0] = 1.1;
+    invalid([&] { winding(p, n, phase, geo, 1.); });
+    p.data[0] = std::numeric_limits<double>::quiet_NaN();
+    invalid([&] { winding(p, n, phase, geo, 1.); });
+    p.data[0] = 1.;
+    n.data.pop_back();
+    invalid([&] { winding(p, n, phase, geo, 1.); });
+}
+
+void winding_overlap() {
+    const Geometry geo{{2.,3.,4.}, {2.,3.,4.}};
+    auto prob = volume({2,3,6}, 1.), a = prob, b = prob;
+    Array n{{2,3,6,3}, std::vector<double>(prob.data.size()*3)};
+    for (std::size_t i = 0; i < prob.data.size(); ++i) {
+        a.data[i] = i%6;
+        b.data[i] = 17. - i%6;
+        n.data[3*i] = i%2 ? 2 : -2;
+    }
+    const WindingTile tiles[]{{prob,n,a,{}}, {prob,n,b,{0,0,3}}, {prob,n,a,{0,0,6}}};
+    std::vector<int> signs;
+    const auto obs = winding_tiles(tiles, {2,3,12}, geo, 1., &signs);
+    check(signs == std::vector<int>{1,-1,1}, "winding tile synchronization");
+    for (std::size_t i = 0; i < 72; ++i) {
+        check(obs.mask.data[i] && obs.weights.data[i] == 1., "tile support");
+        close(obs.target.data[3*i], 0.5);
+        close(obs.target.data[3*i+1], 0.);
+        close(obs.target.data[3*i+2], 0.);
+    }
+    invalid([&] { winding_tiles(tiles, {2,3,13}, geo, 1., &signs); });
+    invalid([&] { winding_tiles(tiles, {2,3,11}, geo, 1., &signs); });
+    invalid([&] { winding_tiles({}, {2,3,12}, geo, 1., &signs); });
+    check(signs == std::vector<int>{1,-1,1}, "partially returned signs on failure");
+    const WindingTile outside[]{{prob,n,a,{0,0,std::numeric_limits<std::size_t>::max()}}};
+    invalid([&] { winding_tiles(outside, {2,3,12}, geo, 1.); });
+}
+
+} // namespace
+
+int main() {
+    winding_phase();
+    winding_overlap();
+    planar_ct();
+    radial_ct();
+}

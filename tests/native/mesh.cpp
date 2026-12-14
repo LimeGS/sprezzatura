@@ -1,0 +1,259 @@
+#include "wf/mesh.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+
+using namespace wf::flow;
+
+namespace {
+constexpr auto nan_value = std::numeric_limits<double>::quiet_NaN();
+
+void check(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+void near(double actual, double expected, double tol = 1e-8) {
+    check(std::isfinite(actual) && std::abs(actual-expected) <= tol, "coordinate mismatch");
+}
+
+template <typename F>
+void rejects(F f) {
+    try {
+        f();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid mesh or raster request accepted");
+}
+
+Mesh square() {
+    return {{{0,0,0},{2,0,0},{2,2,0},{0,2,0}},{{0,1,2},{0,2,3}},{{0,0},{2,0},{2,2},{0,2}}};
+}
+
+double distance(const Vec& a, const Vec& b) {
+    return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+}
+
+void check_lengths(const Mesh& m) {
+    check(m.vertices.size() == m.uv.size(),"missing UVs");
+    for (const auto& f : m.faces) {
+        for (int i = 0; i < 3; ++i) {
+            const auto a = f[i], b = f[(i+1)%3];
+            near(std::hypot(m.uv[a][0]-m.uv[b][0],m.uv[a][1]-m.uv[b][1]),
+                 distance(m.vertices[a],m.vertices[b]));
+        }
+    }
+}
+
+void planes() {
+    const Geometry geometry{{10,-20,32},{2,3,4}};
+    Array field{{4,5,3},{}};
+    for (int z = 0; z < 4; ++z)
+        for (int y = 0; y < 5; ++y)
+            for (int x = 0; x < 3; ++x) field.data.push_back(x);
+    for (double level : {0.0,0.25,1.0,1.5}) {
+        Mesh m = extract_mesh(field,{},geometry,level);
+        double area = 0;
+        for (const auto& p : m.vertices) near(p[0],10+2*level);
+        for (const auto& f : m.faces) {
+            const auto &a = m.vertices[f[0]], &b = m.vertices[f[1]], &c = m.vertices[f[2]];
+            const double signed_area = (b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]);
+            check(signed_area > 0,"plane points downhill");
+            area += signed_area/2;
+        }
+        near(area,144);
+        flatten(m);
+        check_lengths(m);
+        const Grid g = rasterize(m,13,13);
+        check(g.mask.data.size() == 169,"canvas dimensions");
+        for (std::size_t i = 0; i < g.mask.data.size(); ++i) {
+            near(g.mask.data[i],1);
+            near(g.xyz.data[3*i],10+2*level);
+            near(g.xyz.data[3*i+1],-20.0+static_cast<double>(i%13));
+            near(g.xyz.data[3*i+2],32.0+static_cast<double>(i/13));
+            near(g.normals.data[3*i],1);
+        }
+    }
+    for (std::size_t i = 0; i < field.data.size(); ++i)
+        field.data[i] = 0.25*(i%3) + 0.125*((i/3)%5) - 0.5*(i/15);
+    const auto oblique = extract_mesh(field,{},geometry,-0.179);
+    for (const auto& p : oblique.vertices)
+        near((p[0]-10)/8+(p[1]+20)/24-(p[2]-32)/8,-0.179);
+    auto copy = oblique;
+    flatten(copy);
+    check_lengths(copy);
+
+    Array mask{field.shape,std::vector<double>(field.data.size(),1)};
+    for (std::size_t i = 0; i < field.data.size(); ++i) {
+        field.data[i] = i%3;
+        if ((i/3)%5 == 2) {
+            mask.data[i] = 0;
+            field.data[i] = nan_value;
+        }
+    }
+    auto split = extract_mesh(field,mask,geometry,0.5);
+    for (const auto& p : split.vertices)
+        check(p[1] <= -17 || p[1] >= -11, "unsupported cell filled");
+    flatten(split);
+    check_lengths(split);
+    rejects([&]{ extract_mesh(field,{},geometry,0.5); });
+    rejects([&]{ extract_mesh(field,mask,geometry,5); });
+    rejects([&]{ extract_mesh(field,mask,geometry,nan_value); });
+    rejects([&]{ extract_mesh(field,mask,{{0,0,0},{1,0,1}},0.5); });
+    mask.data[0] = 2;
+    rejects([&]{ extract_mesh(field,mask,geometry,0.5); });
+    mask.data.pop_back();
+    rejects([&]{ extract_mesh(field,mask,geometry,0.5); });
+    field.shape[2] = std::numeric_limits<std::size_t>::max();
+    rejects([&]{ extract_mesh(field,{},geometry,0.5); });
+}
+
+void cylinder() {
+    // A flat projection of this open half cylinder cannot recover width.
+    Mesh m;
+    for (unsigned i = 0; i <= 24; ++i) {
+        const double angle = std::acos(-1.0)*i/24;
+        for (unsigned j = 0; j <= 5; ++j) {
+            m.vertices.push_back({3*std::cos(angle),3*std::sin(angle),j*0.7});
+            if (!i || !j) continue;
+            const auto k = m.vertices.size()-1;
+            m.faces.push_back({k-7,k-1,k});
+            m.faces.push_back({k-7,k,k-6});
+        }
+    }
+    flatten(m);
+    check_lengths(m);
+    const auto a = m.uv[0], b = m.uv[144];
+    near(std::hypot(a[0]-b[0],a[1]-b[1]),24*6*std::sin(std::acos(-1.0)/48));
+    const auto g = rasterize(m,0.25);
+    check(std::count(g.mask.data.begin(),g.mask.data.end(),1.0) > 450,"cylinder support lost");
+    for (std::size_t i = 0; i < g.mask.data.size(); ++i) {
+        if (!g.mask.data[i]) continue;
+        const double x = g.xyz.data[3*i], y = g.xyz.data[3*i+1];
+        const auto& n = g.normals.data;
+        near(std::hypot(n[3*i],n[3*i+1],n[3*i+2]),1);
+        check(x*n[3*i] + y*n[3*i+1] > 2.95,"incorrect cylinder normals");
+    }
+    const auto old = m.uv;
+    flatten(m);
+    check(m.uv == old,"unstable UV mapping");
+}
+
+void rasters() {
+    auto m = square();
+    const auto grid = rasterize(m,1.0);
+    check(grid.xyz.shape == std::vector<std::size_t>{3,3,3},"wrong XYZ pitch");
+    for (std::size_t i = 0; i < 9; ++i) {
+        near(grid.xyz.data[3*i],i%3);
+        near(grid.xyz.data[3*i+1],i/3);
+        near(grid.normals.data[3*i+2],1);
+    }
+    const auto sparse = rasterize(m,3,4);
+    for (std::size_t i = 9; i < 12; ++i) {
+        near(sparse.mask.data[i],0);
+        check(std::isnan(sparse.xyz.data[3*i]) && std::isnan(sparse.normals.data[3*i+1]),
+              "hole filled");
+    }
+    rejects([&]{ rasterize(m,-1.0); });
+    rejects([&]{ rasterize(m,nan_value); });
+    rejects([&]{ rasterize(m,1,3); });
+    rejects([&]{ rasterize(m,100'000,100'000); });
+    m.uv[3] = {1,0};
+    rejects([&]{ rasterize(m,5,5); });
+    m = square();
+    m.uv[3] = {0,4};
+    rejects([&]{ rasterize(m,5,5); });
+    m = square();
+    m.uv[1][1] = nan_value;
+    rejects([&]{ rasterize(m,5,5); });
+    m.uv.clear();
+    rejects([&]{ rasterize(m,5,5); });
+
+    // A nonlocal overlap lies between sampled pixels. Continuous tests
+    // must detect it independently of the selected pitch.
+    m = square();
+    m.vertices.insert(m.vertices.end(),{{0.1,0.2,3},{0.2,0.2,3},{0.1,0.3,3}});
+    m.uv.insert(m.uv.end(),{{0.1,0.2},{0.2,0.2},{0.1,0.3}});
+    m.faces.push_back({4,5,6});
+    rejects([&]{ rasterize(m,2,2); });
+    m.uv[4] = {2,2};
+    m.uv[5] = {2.1,2};
+    m.uv[6] = {2,2.1};
+    rejects([&]{ rasterize(m,2,2); });
+}
+
+void bad_topology() {
+    auto m = square();
+    std::swap(m.faces[0][0],m.faces[0][1]);
+    const auto saved = m.uv;
+    rejects([&]{ flatten(m); });
+    check(m.uv == saved, "failed flatten modified input");
+    m = square();
+    m.faces[0][1] = 42;
+    rejects([&]{ flatten(m); });
+    m = square();
+    m.vertices[2] = m.vertices[0];
+    rejects([&]{ flatten(m); });
+    m = square();
+    m.vertices.push_back({1,1,3});
+    m.faces.push_back({0,2,4});
+    rejects([&]{ flatten(m); });
+    m = square();
+    m.vertices.insert(m.vertices.end(),{{0,-1,0},{-1,0,0}});
+    m.faces.push_back({0,5,4});
+    rejects([&]{ flatten(m); });
+    Mesh tetra{{{0,0,0},{1,0,0},{0,1,0},{0,0,1}},{{0,1,2},{0,3,1},{0,2,3},{1,3,2}},{}};
+    rejects([&]{ flatten(tetra); });
+}
+
+void objects(const Path& root) {
+    auto m = square();
+    m.vertices[0][0] = 0.012345678901234567;
+    const Path file = root/"sheet.obj";
+    write_obj(file,m);
+    rejects([&]{ write_obj(file,square()); });
+    const auto loaded = read_obj(file);
+    check(loaded.vertices == m.vertices && loaded.faces == m.faces && loaded.uv == m.uv,
+          "OBJ roundtrip changed mesh");
+    const Path fixture = root/"fixture.obj";
+    auto save_face = [&](const std::string& face) {
+        std::ofstream out(fixture);
+        out << "o triangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\n"
+               "vt 0 0\nvt 1 0\nvt 0 1\nf " << face;
+    };
+    save_face("-3/1/1 -2/2/1 -1/3/1 # ok");
+    check(read_obj(fixture).uv.size() == 3, "relative OBJ indexing");
+    save_face("1//1 2//1 3//1");
+    check(read_obj(fixture).uv.empty(), "normal-only OBJ");
+    for (const auto* bad : {"1 2", "1 2 3 1","1 0 3","-1 -2 -4","1 2 4","1 2 3/1",
+                            "1/1 2/2 3/9","1//1 2//1 3//0","1/1 2/2 3/3/","1 2 3/","a b c"}) {
+        save_face(bad);
+        rejects([&]{ read_obj(fixture); });
+    }
+}
+} // namespace
+
+int main() {
+    char temporary[] = "mesh-test-XXXXXX";
+    if (!mkdtemp(temporary)) return 2;
+    int result = 0;
+    try {
+        planes();
+        cylinder();
+        rasters();
+        bad_topology();
+        objects(temporary);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        result = 1;
+    }
+    std::filesystem::remove_all(temporary);
+    return result;
+}

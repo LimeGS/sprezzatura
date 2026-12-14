@@ -10,6 +10,37 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  cpp:
+    name: Standalone C++ source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install CPU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev libblosc1 libzstd1 liblapack3 libsqlite3-0 libcurl4-openssl-dev
+      - name: Build the archived sources and run native tests
+        run: |
+          root="$RUNNER_TEMP/cpp"
+          mkdir "$root"
+          bash tools/package-cpp.sh --output "$root/source"
+          (cd "$root/source" && sha256sum -c SHA256SUMS)
+          tar -xzf "$root/source/sprezzatura-cpp-source.tar.gz" -C "$root"
+          cmake -S "$root/sprezzatura-cpp-source" -B "$root/build" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=ON
+          cmake --build "$root/build" --parallel 2
+          ctest --test-dir "$root/build" --output-on-failure --no-tests=error -j2
+          bash tools/package-cpp.sh --output "$root/dist" --build "$root/build"
+          (cd "$root/dist" && sha256sum -c SHA256SUMS)
+          cmp "$root/source/sprezzatura-cpp-source.tar.gz" "$root/dist/sprezzatura-cpp-source.tar.gz"
+          tar -xzf "$root/dist/sprezzatura-cpp.tar.gz" -C "$root"
+          test -z "$(find "$root"/sprezzatura-cpp* \( -name '*.py' -o -name '*.pyc' -o -name '*.ipynb' -o -name 'libpython*' \) -print -quit)"
+          exe="$root/sprezzatura-cpp/bin/sprezzatura"
+          ldd "$exe" > "$root/libraries"
+          if grep -i libpython "$root/libraries"; then exit 1; fi
+          env -i PATH=/nonexistent "$exe" demo --output "$root/demo"
+          env -i PATH=/nonexistent "$exe" verify --output "$root/demo/run"
   pilot:
     runs-on: ubuntu-latest
     steps:

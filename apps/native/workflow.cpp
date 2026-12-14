@@ -1,0 +1,282 @@
+#include "wf/pipeline.hpp"
+#include "wf/arrays.hpp"
+#include "wf/fetch.hpp"
+#include "wf/render.hpp"
+#include "wf/sheets.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <csignal>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+int prepared_main(int, char**);
+namespace wf::flow {
+int workflow_mcp(const std::filesystem::path&,const std::string&);
+}
+namespace {
+using namespace wf::flow;
+namespace fs=std::filesystem;
+std::atomic<int> stopped{0};
+static_assert(std::atomic<int>::is_always_lock_free);
+void signal_stop(int sig) { stopped.store(sig,std::memory_order_relaxed); }
+
+constexpr auto help=R"(Sprezzatura | native scientific workflows
+  sprezzatura doctor
+  sprezzatura mcp --root DIRECTORY
+  sprezzatura sheets --config RECIPE.json --output DIR [--iterations N]
+  sprezzatura demo --output NEW_DIR
+  sprezzatura plan --config RECIPE.json
+  sprezzatura run --config RECIPE.json --output NEW_DIR [--until STAGE] [--iterations N]
+  sprezzatura run --source CT --voxel-um X --frame NAME --sheet-step X --calibration TEXT
+                  --output NEW_DIR [--level X] [--pitch-um X] [--fibres AFV] [--fibres-geometry JSON]
+  sprezzatura prepare|field|mesh|flatten|render --config RECIPE.json --output NEW_DIR
+  sprezzatura prepared build --config RECIPE.json --output NEW_DIR [--native-iterations N]
+  sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
+  sprezzatura [prepared] verify --output DIR
+  sprezzatura status --output DIR
+  sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
+  sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
+  sprezzatura verify-tifxyz --source TIFXYZ_DIR
+  sprezzatura fetch-zarr --config MANIFEST.json --output CACHE [--online]
+  sprezzatura inspect --source ARRAY
+  sprezzatura hash --source FILE_OR_DIR
+  sprezzatura wfrows --help
+
+All inputs are local unless explicit fetch is enabled. A run never falls back
+to another numerical backend. Prepared session budgets are absolute. Exit 3
+from verify means paused. Physical review always requires separate evidence.
+)";
+
+std::string binary_hash() {
+#ifdef __linux__
+    return file_hash(fs::canonical("/proc/self/exe"));
+#elif defined(__APPLE__)
+    std::uint32_t n=0;
+    _NSGetExecutablePath(nullptr,&n);
+    std::string path(n,'\0');
+    if (_NSGetExecutablePath(path.data(),&n)!=0) throw std::runtime_error("cannot locate binary");
+    return file_hash(fs::canonical(path.c_str()));
+#else
+    throw std::runtime_error("cannot bind executable on this platform");
+#endif
+}
+
+using Error=std::invalid_argument;
+struct Args {
+    std::map<std::string,std::string> values;
+    Args(int argc,char** argv,int start) {
+        for (int i=start; i<argc; ++i) {
+            std::string key=argv[i], value;
+            if (key=="--online") value="true";
+            else {
+                if (!key.starts_with("--") || ++i>=argc || std::string_view(argv[i]).starts_with("--"))
+                    throw Error("expected --key value, got "+key);
+                value=argv[i];
+            }
+            if (key=="--native-iterations") key="--iterations";
+            if (value.empty() || !values.emplace(key,value).second) throw Error("invalid or duplicate "+key);
+        }
+    }
+    bool has(const std::string& k) const { return values.contains(k); }
+    std::string take(const std::string& k) {
+        auto item=values.extract(k);
+        if (!item) throw Error("missing "+k);
+        return item.mapped();
+    }
+    void check() const {
+        if (!values.empty()) throw Error("unsupported option: "+values.begin()->first);
+    }
+};
+
+std::string inspect(const Path& path) {
+    const auto shape=array_shape(path);
+    std::string result=R"({"shape":[)";
+    for (std::size_t i=0; i<shape.size();++i) {
+        if (i) result+=',';
+        result+=std::to_string(shape[i]);
+    }
+    return result+"]}";
+}
+
+Recipe recipe(Args& args) {
+    if (args.has("--config")) {
+        Path path=fs::canonical(args.take("--config"));
+        return read_recipe(read_json(path),path.parent_path());
+    }
+    auto ct=fs::canonical(args.take("--source"));
+    auto shape=array_shape(ct);
+    if (shape.size()!=3) throw Error("expected a rank-3 ZYX CT");
+    auto voxel=parse_json(args.take("--voxel-um"));
+    Json::Object grid;
+    grid.emplace("shape_zyx",parse_json(inspect(ct)).at("shape"));
+    grid.emplace("spacing_xyz",Json(Json::List{voxel,voxel,voxel}));
+    Json::Object data;
+    data.emplace("schema",Json(std::string("sprezzatura-native-v1")));
+    data.emplace("frame",Json(args.take("--frame")));
+    data.emplace("calibration",Json(args.take("--calibration")));
+    data.emplace("ct",Json(ct.string()));
+    data.emplace("grid",Json(std::move(grid)));
+    data.emplace("sheet_step",parse_json(args.take("--sheet-step")));
+    if (args.has("--threshold")) data.emplace("threshold",parse_json(args.take("--threshold")));
+    if (args.has("--level")) {
+        Json::Object surface;
+        surface.emplace("level",parse_json(args.take("--level")));
+        if (args.has("--pitch-um")) surface.emplace("pitch_um",parse_json(args.take("--pitch-um")));
+        if (args.has("--flattening")) surface.emplace("flattening",Json(args.take("--flattening")));
+        data.emplace("surface",Json(std::move(surface)));
+    }
+    if (args.has("--fibres")) {
+        Json::Object fibres;
+        fibres.emplace("afv",Json(args.take("--fibres")));
+        if (args.has("--fibres-geometry")) fibres.emplace("geometry",Json(args.take("--fibres-geometry")));
+        data.emplace("fibres",Json(std::move(fibres)));
+    }
+    Json::Object solver;
+    for (std::string k:{"device","preconditioner","dtype","method","mode"})
+        if (args.has("--"+k)) solver.emplace(k,Json(args.take("--"+k)));
+    for (std::string k:{"rtol","maxiter","workers","chunk","halo","block-size","coarse-factor","reserve-bytes"})
+        if (args.has("--"+k)) {
+            auto value=parse_json(args.take("--"+k));
+            std::replace(k.begin(),k.end(),'-','_');
+            solver.emplace(k,std::move(value));
+        }
+    data.emplace("solver",Json(std::move(solver)));
+    return read_recipe(Json(std::move(data)),fs::current_path());
+}
+
+std::string demo(const Path& path) {
+    if (!fs::create_directory(path)) throw Error("demo directory already exists");
+    Array ct{{6,8,32},std::vector<double>(6*8*32)};
+    for (std::size_t i=0;i<ct.data.size();++i) ct.data[i]=i%4<2?255:0;
+    save_array(path/"ct.npy",ct,"|u1");
+    auto request=R"({
+  "schema": "sprezzatura-native-v1", "frame": "synthetic/planar",
+  "calibration": "Two bright and two dark samples per period", "sheet_step": 1,
+  "grid": {"shape_zyx":[6,8,32],"spacing_xyz":[1.5,2.75,3.75]},
+  "ct":"ct.npy", "solver":{"mode":"session","maxiter":1000},
+  "surface":{"level":2.15,"pitch_um":1.0,"offsets_um":[-1.5,0,1.5]}
+})";
+    std::ofstream file(path/"recipe.json");
+    file.exceptions(std::ios::badbit|std::ios::failbit);
+    file << request << '\n';
+    file.close();
+    RunOptions o;
+    o.output=path/"run";
+    o.binary_sha256=binary_hash();
+    o.stop=[] { return stopped.load()!=0; };
+    auto result=run(read_recipe(parse_json(request),path),o);
+    if (parse_json(result).at("status").str()!="COMPLETE") return result;
+    return verify(o);
+}
+
+int emit(const std::string& json,int code=0) {
+    std::cout << json << '\n' << std::flush;
+    if (!std::cout) throw std::runtime_error("cannot write result");
+    return stopped.load()?128+stopped.load():code;
+}
+} // namespace
+
+int main(int argc,char** argv) try {
+    if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
+        std::cout << help;
+        return 0;
+    }
+    std::string command=argv[1];
+    if (command=="wfrows") return prepared_main(argc-1,argv+1);
+    if (command=="mcp") {
+        Args args(argc,argv,2);
+        const Path root=args.take("--root");
+        args.check();
+        return wf::flow::workflow_mcp(root,binary_hash());
+    }
+    if (std::signal(SIGINT,signal_stop)==SIG_ERR || std::signal(SIGTERM,signal_stop)==SIG_ERR)
+        throw std::runtime_error("cannot configure cancellation");
+    bool prepared=command=="prepared";
+    bool scroll=command=="scroll";
+    if (prepared || scroll) {
+        if (argc<3) throw Error("missing subcommand");
+        command=argv[2];
+        if (scroll && command!="merge") throw Error("expected scroll merge");
+        if (prepared && command!="build" && command!="verify" && command!="resume" &&
+            command!="mesh" && command!="render" && command!="surfaces")
+            throw Error("unsupported prepared command");
+    }
+    Args args(argc,argv,prepared||scroll?3:2);
+    if (command=="doctor") {
+        args.check();
+        return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
+                    +quote_json(binary_hash())+"}");
+    }
+    if (command=="hash" || command=="inspect" || command=="verify-tifxyz") {
+        auto path=fs::canonical(args.take("--source"));
+        args.check();
+        if (command=="hash") return emit(R"({"sha256":)" +quote_json(artifact_hash(path))+"}");
+        if (command=="inspect") return emit(inspect(path));
+        verify_tifxyz(path);
+        return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+    }
+    if (command=="plan") {
+        auto r=recipe(args);
+        args.check();
+        return emit(plan(r));
+    }
+    RunOptions o;
+    const Path requested=fs::absolute(args.take("--output"));
+    if (requested.filename()=="." || requested.filename()==".." || !requested.has_filename())
+        throw Error("expected a named output directory");
+    o.output=fs::canonical(requested.parent_path())/requested.filename();
+    if (command=="demo") { args.check(); return emit(demo(o.output)); }
+    if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }
+    if (command=="fetch-zarr") {
+        auto manifest=args.take("--config");
+        bool online=args.has("--online");
+        if (online) args.take("--online");
+        args.check();
+        fetch_zarr(manifest,o.output,online);
+        return emit(R"({"status":"PASS","source":"pinned-zarr"})");
+    }
+    o.binary_sha256=binary_hash();
+    o.stop=[] { return stopped.load()!=0; };
+    if (command=="sheets") {
+        auto config=args.take("--config");
+        if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();
+        args.check();
+        return emit(run_sheets(config,o));
+    }
+    if (command=="verify") {
+        args.check();
+        auto result=verify(o);
+        return emit(result,parse_json(result).at("status").str()=="COMPLETE"?0:3);
+    }
+    if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();
+    if (args.has("--until")) o.until=args.take("--until");
+    if (command=="resume") {
+        args.check();
+        return emit(resume(o));
+    }
+    static const std::set<std::string> supported{"run","field","prepare","mesh","flatten","render","export-sheets"};
+    if (!prepared && !scroll && !supported.contains(command)) throw Error("unknown command: "+command);
+    if (prepared && args.has("--engine") && args.take("--engine")!="native")
+        throw Error("the C++ executable supports only the native engine");
+    auto r=recipe(args);
+    args.check();
+    if (scroll && r.tiles.empty()) throw Error("scroll merge requires a merge recipe");
+    if (prepared && command=="build" && !r.target) throw Error("prepared build requires observations");
+    if (command!="run") {
+        if (!o.until.empty()) throw Error("use run for explicit stage limits");
+        if (command=="merge" || command=="build") o.until="field";
+        else if (command=="export-sheets" || command=="surfaces") o.until=r.ct?"render":"flatten";
+        else o.until=command;
+    }
+    return emit(run(r,o));
+} catch (const std::exception& e) {
+    std::cerr << "sprezzatura: " << e.what() << '\n';
+    return 1;
+}

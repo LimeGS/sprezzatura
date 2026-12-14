@@ -1,0 +1,51 @@
+# Self-contained scientific product. Neither the CLI nor CTest invokes an
+# interpreter. Keep the small WFROWS1 target available without zlib or a GPU.
+find_package(ZLIB REQUIRED)
+option(WF_CURL "Allow explicit HTTPS staging of pinned public Zarr chunks" OFF)
+if(WF_CURL)
+  find_package(CURL REQUIRED)
+endif()
+
+get_target_property(field_sources wf_solver SOURCES)
+list(TRANSFORM field_sources PREPEND "${PROJECT_SOURCE_DIR}/")
+add_library(wf_workflow STATIC
+  ${field_sources}
+  ../sampling/ct.cpp
+  ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
+  json.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
+  afv.cpp qual.cpp mesh.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
+target_link_libraries(wf_workflow PUBLIC wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
+if(WF_CURL)
+  target_compile_definitions(wf_workflow PRIVATE WF_CURL=1)
+  target_link_libraries(wf_workflow PRIVATE CURL::libcurl)
+endif()
+wf_flags(wf_workflow)
+
+add_executable(sprezzatura
+  ${PROJECT_SOURCE_DIR}/apps/native/workflow.cpp
+  ${PROJECT_SOURCE_DIR}/apps/native/mcp.cpp
+  ${PROJECT_SOURCE_DIR}/apps/native/main.cpp)
+target_compile_definitions(sprezzatura PRIVATE WF_EMBED_PREPARED=1)
+target_link_libraries(sprezzatura PRIVATE wf_workflow)
+wf_flags(sprezzatura)
+set_target_properties(sprezzatura PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+install(TARGETS sprezzatura RUNTIME DESTINATION bin COMPONENT cpp)
+install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include COMPONENT cpp-sdk)
+
+if(BUILD_TESTING)
+  foreach(unit IN ITEMS arrays fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow)
+    add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
+    target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
+    wf_flags(workflow_${unit}_test)
+    add_test(NAME workflow-${unit} COMMAND workflow_${unit}_test)
+  endforeach()
+  add_test(NAME workflow-rolled COMMAND workflow_slim_cpu_test --rolled)
+  add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-mcp.sh
+           $<TARGET_FILE:sprezzatura>)
+  add_test(NAME workflow-sheets COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-sheets.sh
+           $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME workflow-cli COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-workflow.sh
+           $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
+endif()

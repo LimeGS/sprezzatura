@@ -1,0 +1,553 @@
+#include "wf/pipeline.hpp"
+#include "wf/arrays.hpp"
+#include "wf/mesh.hpp"
+#include "wf/render.hpp"
+#include "wf/session.hpp"
+#include "wf/slim_cpu.hpp"
+#include "wf/tile_merge.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cerrno>
+#include <fcntl.h>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace wf::flow {
+namespace fs = std::filesystem;
+
+namespace {
+using Failure = std::runtime_error;
+using Stages = std::vector<std::string>;
+using Text = std::ostringstream;
+
+void require(bool ok, std::string_view message) {
+    if (!ok) throw Failure(std::string(message));
+}
+
+Stages stages(const Recipe& r) {
+    Stages steps;
+    if (r.needs_solve()) steps.push_back("prepare");
+    if (!r.mesh && !r.tifxyz) steps.push_back("field");
+    if (r.mesh || r.surface.level) {
+        steps.push_back("mesh");
+        steps.push_back("flatten");
+        if (r.ct) steps.push_back("render");
+    } else if (r.tifxyz) steps.push_back("render");
+    return steps;
+}
+
+template <class Range> std::string numbers(const Range& list) {
+    Text s;
+    s << '[' << std::setprecision(17);
+    bool first = true;
+    for (const auto& value : list) {
+        require(std::isfinite(value),"invalid nonfinite metric");
+        if (!first) s << ',';
+        first = false;
+        s << value;
+    }
+    s << ']';
+    return s.str();
+}
+
+void sync_path(const Path& path) {
+    const int fd = open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    require(fd>=0,"cannot open for synchronization");
+    int synced=fsync(fd);
+    int closed=close(fd);
+    require(!synced && !closed,"cannot sync workflow transaction");
+}
+
+void save_json(const Path& path, const std::string& json) {
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::failbit|std::ios::badbit);
+    file << parse_json(json).dump() << '\n';
+    file.close();
+    sync_path(path);
+}
+
+struct Lease {
+    int fd;
+    Lease(const Path& path,bool reader) : fd(open(path.c_str(),O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW)) {
+        if (fd<0) throw Failure("cannot open workflow directory");
+        if (flock(fd,(reader?LOCK_SH:LOCK_EX)|LOCK_NB)) {
+            close(fd);
+            throw Failure("workflow is busy");
+        }
+    }
+    ~Lease() { close(fd); }
+    Lease(const Lease&)=delete;
+    Lease& operator=(const Lease&)=delete;
+};
+
+// A receipt and all payloads become visible together via a single directory
+// rename. A stopped writer may leave a hidden temporary directory, never a
+// partially accepted stage. Use only private local POSIX workspaces.
+class Staging {
+    Path path_;
+public:
+    explicit Staging(const Path& parent) {
+        std::string name=(parent/".flow-XXXXXX").string();
+        if (!::mkdtemp(name.data())) throw Failure("cannot stage workflow");
+        path_=name;
+    }
+    ~Staging() {
+        std::error_code ec;
+        if (!path_.empty()) fs::remove_all(path_,ec);
+    }
+    Staging(const Staging&)=delete;
+    Staging& operator=(const Staging&)=delete;
+    const Path& path() const { return path_; }
+    void publish(const Path& final_path) {
+        std::vector<Path> dirs{path_};
+        for (const auto& v:fs::recursive_directory_iterator(path_)) {
+            require(!v.is_symlink(),"invalid staged link");
+            if (v.is_directory()) dirs.push_back(v.path());
+            else {
+                require(v.is_regular_file(),"invalid staged file");
+                sync_path(v.path());
+            }
+        }
+        for (auto i=dirs.rbegin();i!=dirs.rend();++i) sync_path(*i);
+#ifdef __linux__
+        require(renameat2(AT_FDCWD,path_.c_str(),AT_FDCWD,final_path.c_str(),RENAME_NOREPLACE)==0,
+                "cannot publish workflow directory without replacing existing data");
+#elif defined(__APPLE__)
+        require(renamex_np(path_.c_str(),final_path.c_str(),RENAME_EXCL)==0,"cannot publish workflow directory");
+#else
+        throw Failure("atomic no-replace directory publication unavailable");
+#endif
+        path_.clear();
+        sync_path(final_path.parent_path());
+    }
+};
+
+std::string metadata(const Recipe& r,const RunOptions& options,const Path& plan_path) {
+    require(options.binary_sha256.size()==64 &&
+            options.binary_sha256.find_first_not_of("0123456789abcdef")==std::string::npos,
+            "missing executable identity");
+    return R"({"schema":"sprezzatura-workspace-v1","recipe":)" + r.requested
+        + R"(,"base":)" + quote_json(r.base.string()) + R"(,"recipe_sha256":)" + quote_json(r.digest)
+        + R"(,"plan_sha256":)" + quote_json(file_hash(plan_path))
+        + R"(,"executable_sha256":)" + quote_json(options.binary_sha256) + "}";
+}
+
+Recipe recover(const RunOptions& options) {
+    const auto path=options.output/"RUN.json";
+    require(!fs::is_symlink(path),"invalid workspace metadata link");
+    const auto manifest=read_json(path);
+    const auto r=read_recipe(manifest.at("recipe"),manifest.at("base").str());
+    const auto plan_path=options.output/"PLAN.json";
+    require(manifest.dump()==parse_json(metadata(r,options,plan_path)).dump(),"input or executable identity changed");
+    require(read_json(plan_path).dump()==parse_json(plan(r)).dump(),"plan changed");
+    return r;
+}
+
+std::string identity(const Path& path, std::string_view step, std::string_view previous) {
+    require(fs::is_directory(fs::symlink_status(path)) &&
+        fs::is_directory(fs::symlink_status(path/"data")) && !fs::is_symlink(path/"receipt.json"),
+        "invalid stage directory");
+    const auto hash=file_hash(path/"receipt.json");
+    require(fs::is_regular_file(fs::symlink_status(path/"COMMITTED")) &&
+            read_json(path/"COMMITTED").str()==hash,"damaged receipt");
+    auto receipt=read_json(path/"receipt.json");
+    require(receipt.at("stage").str()==step && receipt.at("parent_sha256").str()==previous &&
+            receipt.at("payload_sha256").str()==artifact_hash(path/"data"),"damaged or stale stage");
+    return hash;
+}
+
+Observations saved_observations(const Path& dir) {
+    return {load_array(dir/"target.npy"),load_array(dir/"weights.npy"),load_array(dir/"observed.npy")};
+}
+
+std::string prepare(const Recipe& r,const Path& dir) {
+    auto obs=observe(r);
+    const auto c=constraints_for(r,obs.mask);
+    if (r.persistent) prepare_rows(dir/"problem.rows",obs,r.geometry,c,r.resources.spill_rows);
+    save_array(dir/"target.npy",obs.target);
+    save_array(dir/"weights.npy",obs.weights);
+    save_array(dir/"observed.npy",obs.mask,"|b1");
+    std::string kind=r.target ? "prepared" : r.predictions.empty() ? "classical" : "winding-surface";
+    return R"({"source":)" + quote_json(kind) + R"(,"observed":)"
+        + std::to_string(std::count(obs.mask.data.begin(),obs.mask.data.end(),1.0))
+        + R"(,"stencil_rows":)" + std::to_string(c.nodes.shape.empty()?0:c.nodes.shape[0]) + "}";
+}
+
+void check_grid(const Recipe& r, const Array& a) {
+    require(a.shape.size()==3 && std::equal(a.shape.begin(),a.shape.end(),r.shape.begin()),"inconsistent grid");
+}
+std::string external_field(const Recipe& r,const Path& dir) {
+    Array field,mask;
+    Text result;
+    result << std::setprecision(17);
+    if (r.field) {
+        field=r.field.read();
+        check_grid(r,field);
+        mask=r.mask ? r.mask.read() : Array{field.shape,std::vector<double>(field.data.size(),1.0)};
+        result << R"({"method":"import","converged":null)";
+    } else {
+        std::vector<Tile> tiles;
+        for (const auto& t:r.tiles) tiles.push_back({t.lo,t.field.read(),t.mask.read()});
+        auto phase=r.phase_weights.read();
+        MergeOptions settings{r.join,r.align_signs,r.coarse_sigma_mm,r.prior_geometry,
+                              r.phase_weights ? &phase : nullptr};
+        // Seam statistics and circular phase are defined in turns. The
+        // published array and requested surface levels use raw field units.
+        auto prior=r.prior.read();
+        for (auto& t:tiles) for (double& x:t.field.data) x/=r.sheet_step;
+        for (double& x:prior.data) x/=r.sheet_step;
+        auto merged=merge_tiles(tiles,r.shape,r.geometry,prior,r.overlap,settings);
+        for (auto& x:merged.field.data) x*=r.sheet_step;
+        for (auto& x:merged.levels) x*=r.sheet_step;
+        field=std::move(merged.field);
+        mask=std::move(merged.mask);
+        result << R"({"method":"tile-merge","converged":null,"statistics_unit":"turns","signs":)" << numbers(merged.signs)
+               << R"(,"pairs":)" << merged.pairs << R"(,"frustrated":)" << merged.frustrated
+               << R"(,"components":)" << merged.components << R"(,"stored":)" << merged.stored
+               << R"(,"worst_p95_abs_dW":)" << merged.worst_p95_abs_dW
+               << R"(,"concentration":)" << merged.concentration << R"(,"levels":)" << numbers(merged.levels)
+               << R"(,"affine":[)";
+        for (std::size_t k=0;k<merged.affine.size();++k)
+            result << (k?",":"") << numbers(merged.affine[k]);
+        result << ']';
+        if (merged.phase_offset) result << R"(,"phase_offset":)" << *merged.phase_offset;
+    }
+    check_grid(r,field);
+    check_grid(r,mask);
+    for (std::size_t i=0;i<field.data.size();++i)
+        require(mask.data[i]==0 || (mask.data[i]==1 && std::isfinite(field.data[i])),"invalid observed field");
+    save_array(dir/"field.npy",field);
+    save_array(dir/"observed.npy",mask,"|b1");
+    result << R"(,"observed":)" << std::count(mask.data.begin(),mask.data.end(),1.0) << '}';
+    return result.str();
+}
+
+bool stop(const RunOptions& options) {
+    return (options.stop && options.stop()) || fs::exists(options.output/"STOP");
+}
+
+wf::Problem problem(const Recipe& r,const RunOptions& options) {
+    auto p=wf::Problem::load_file((options.output/"prepare/data/problem.rows").c_str(),r.resources.spill_rows);
+    if (r.solver.preconditioner=="amg") p.use_amg();
+    if (r.resources.block_size) p.partition(r.resources.block_size,r.resources.workers,r.resources.coarse_factor);
+    return p;
+}
+
+// The native solver owns the cursor. Initial publication and resume use the
+// same lease for the complete advance, including the final readback.
+Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
+    auto p=problem(r,o);
+    auto home=o.output/"state";
+    const auto budget=o.iterations.value_or(r.solver.maxiter);
+    require(budget<=wf::iteration_limit,"iteration limit exceeded");
+    bool fresh=!fs::exists(fs::symlink_status(home));
+    require(fresh || fs::is_directory(fs::symlink_status(home)),"invalid session path");
+    wf::Session session(home.c_str(),fresh,false);
+    std::size_t last=0;
+    auto execute=[&](auto state,auto reload) {
+        require(budget>=state.iterations,"cannot rewind committed cursor");
+        last=state.iterations;
+        if (fresh) session.publish(p,state);
+        auto remaining=budget-last;
+        state=p.advance_until(std::move(state),remaining,[&](const auto& step) {
+            const auto checkpoint=stop(o);
+            if (step.iterations!=last && (p.block_size() || checkpoint || step.iterations%32==0)) {
+                session.publish(p,step);
+                last=step.iterations;
+            }
+            return checkpoint;
+        });
+        if (state.iterations!=last) session.publish(p,state);
+        auto saved=reload();
+        auto report=p.verify(saved);
+        Solution answer;
+        answer.iterations=saved.iterations;
+        answer.converged=report.converged;
+        answer.field.shape.assign(r.shape.begin(),r.shape.end());
+        answer.field.data.resize(p.nodes());
+        for (std::size_t i=0;i<p.nodes();++i) answer.field.data[i]=saved.field[i];
+        return answer;
+    };
+    if (r.resources.spill_rows)
+        return execute(fresh?p.initial_paged():session.load_paged(p),
+                       [&]{return session.load_paged(p,&generation);});
+    return execute(fresh?p.initial():session.load(p),[&]{return session.load(p,&generation);});
+}
+
+std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool& paused) {
+    auto obs=saved_observations(o.output/"prepare/data");
+    auto c=constraints_for(r,obs.mask);
+    std::string generation;
+    if (!r.cuda_library.empty()) {
+        const auto* lib=std::getenv("WF_CUDA_LIBRARY");
+        require(lib && r.cuda_library==Path(lib) && file_hash(r.cuda_library)==r.inputs.at(r.cuda_library),
+                "CUDA field library changed");
+    }
+    auto solution=r.persistent ? advance(r,o,generation) : solve(obs,r.geometry,r.solver,c);
+    const auto check=verify_field(obs,r.geometry,solution.field,r.solver,c);
+    const bool ok=solution.converged && check.converged &&
+                  (!r.legacy || check.rhs_norm>0 || check.residual==0);
+    Text result;
+    result << std::setprecision(17) << std::boolalpha
+           << R"({"method":)" << quote_json(r.resources.block_size?"multiplicative-schwarz":r.solver.method)
+           << R"(,"mode":)" << quote_json(r.persistent?"session":"resident")
+           << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner)
+           << R"(,"device":)" << quote_json(r.solver.device)
+           << R"(,"verification_rtol":)" << r.solver.rtol
+          << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
+          << R"(,"dtype":)" << quote_json(r.solver.dtype)
+           << R"(,"iterations":)" << solution.iterations << R"(,"converged":)" << ok
+           << R"(,"residual":)" << check.residual << R"(,"scale":)" << check.scale
+           << R"(,"max_anchor_error":)" << check.max_anchor_error;
+    if (r.persistent) result << R"(,"generation_sha256":)" << quote_json(generation);
+    if (std::isfinite(check.field_error_bound))
+        result << R"(,"field_error_bound":)" << check.field_error_bound;
+    result << '}';
+    if (!ok) {
+        if (!r.persistent || solution.converged)
+            throw Failure("field failed convergence or independent verification: " + result.str());
+        paused=true;
+        return result.str();
+    }
+    save_array(dir/"field.npy",solution.field);
+    save_array(dir/"observed.npy",obs.mask,"|b1");
+    return result.str();
+}
+
+void verify_solve(const Recipe& r,const RunOptions& o,const Path& dir) {
+    auto obs=saved_observations(o.output/"prepare/data");
+    auto c=constraints_for(r,obs.mask);
+    auto field=load_array(dir/"data/field.npy");
+    require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
+    const auto check=verify_field(obs,r.geometry,field,r.solver,c);
+    require(check.converged && (!r.legacy || check.rhs_norm>0 || check.residual==0),
+            "decoded field failed verification");
+    if (r.persistent) {
+        auto p=problem(r,o);
+        wf::Session stored((o.output/"state").c_str(),false,true);
+        std::string hash;
+        auto compare=[&](const auto& state) {
+            require(p.verify(state).converged,"unconverged checkpoint");
+            for (std::size_t n=0;n<p.nodes();++n) require(state.field[n]==field.data[n],"checkpoint mismatch");
+        };
+        if (r.resources.spill_rows) compare(stored.load_paged(p,&hash));
+        else compare(stored.load(p,&hash));
+        require(hash==read_json(dir/"receipt.json").at("result").at("generation_sha256").str(),
+                "checkpoint generation changed");
+    }
+}
+
+std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
+    auto mesh = r.mesh ? read_obj(r.mesh.path) :
+        extract_mesh(load_array(o.output/"field/data/field.npy"),load_array(o.output/"field/data/observed.npy"),
+                     r.geometry,*r.surface.level);
+    write_obj(dir/"mesh.obj",mesh);
+    return R"({"vertices":)" + std::to_string(mesh.vertices.size())
+        + R"(,"faces":)" + std::to_string(mesh.faces.size()) + "}";
+}
+std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
+    auto mesh=read_obj(o.output/"mesh/data/mesh.obj");
+    Grid grid;
+    const auto& s=r.surface;
+    Text report;
+    report << std::setprecision(17) << std::boolalpha << R"({"projection":)" << quote_json(s.flattening);
+    if (s.spiral) {
+        grid=spiral_grid(mesh,*s.spiral);
+    } else {
+        if (s.flattening=="slim" || s.flattening=="cuda-slim") {
+            seed_lscm(mesh);
+            if (!s.cudss.empty())
+                require(file_hash(s.cudss)==r.inputs.at(s.cudss),"cuDSS library changed");
+            auto metrics=s.cudss.empty()?refine_slim(mesh,s.iterations,s.rtol):
+                                           refine_cudss(mesh,s.iterations,s.rtol,s.cudss);
+            report << R"(,"iterations":)" << metrics.iterations << R"(,"energy":)" << metrics.final_energy
+                   << R"(,"initial_energy":)" << metrics.initial_energy
+                   << R"(,"converged":)" << metrics.converged;
+        } else if (s.flattening!="existing") flatten(mesh);
+        double pitch=s.pitch_um>0 ? s.pitch_um : *std::min_element(r.ct_geometry.spacing.begin(),
+                                                                  r.ct_geometry.spacing.end());
+        grid=s.width ? rasterize(mesh,s.width,s.height) : rasterize(mesh,pitch);
+        write_obj(dir/"uv.obj",mesh);
+    }
+    save_array(dir/"xyz.npy",grid.xyz);
+    save_array(dir/"normals.npy",grid.normals);
+    save_array(dir/"mask.npy",grid.mask,"|b1");
+    report << R"(,"shape":)" << numbers(grid.mask.shape) << R"(,"covered":)"
+           << std::count(grid.mask.data.begin(),grid.mask.data.end(),1.0) << '}';
+    return report.str();
+}
+
+std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
+    auto base=o.output/"flatten/data";
+    auto grid = r.tifxyz ? read_tifxyz(r.tifxyz.path) :
+        Grid{load_array(base/"xyz.npy"),load_array(base/"normals.npy"),load_array(base/"mask.npy")};
+    auto target=dir/"tifxyz";
+    if (r.ct.key.empty() && r.ct.lo.empty())
+        export_tifxyz(target,grid,r.ct_geometry,r.ct.path,r.surface.offsets_um);
+    else export_tifxyz(target,grid,r.ct_geometry,r.ct.read(),r.surface.offsets_um);
+    verify_tifxyz(target);
+    return R"({"offsets_um":)" + numbers(r.surface.offsets_um) + R"(,"shape":)" + numbers(grid.mask.shape)+"}";
+}
+
+std::string process(const Recipe& r,const RunOptions& o,bool read_only) {
+    auto list=stages(r);
+    auto parent=file_hash(o.output/"RUN.json");
+    std::string latest,summary="null",status="COMPLETE",reason="finished";
+    // Validate a contiguous history before creating anything. A gap must
+    // never be silently repaired, even when it would reproduce the old bytes.
+    bool gap=false;
+    for (const auto& name:list) {
+        const bool present=fs::exists(fs::symlink_status(o.output/name));
+        require(!gap || !present,"stage present without its predecessor");
+        gap=!present;
+    }
+    const auto state=o.output/"state";
+    const auto has_state=fs::exists(fs::symlink_status(state));
+    if (has_state)
+        require(r.persistent && fs::is_directory(fs::symlink_status(state)) &&
+                fs::is_directory(fs::symlink_status(o.output/"prepare")),"orphan checkpoint");
+    const auto limit=std::find(list.begin(),list.end(),o.until);
+    for (auto it=list.begin();it!=list.end();++it) {
+        const auto& name=*it;
+        auto dir=o.output/name;
+        const bool present=fs::exists(fs::symlink_status(dir));
+        if (!present) {
+            const bool stopped=!read_only && stop(o);
+            if (read_only || stopped || it>limit) {
+                if (name=="field" && has_state) {
+                    auto p=problem(r,o);
+                    wf::Session stored(state.c_str(),false,true);
+                    if (r.resources.spill_rows) (void)p.verify(stored.load_paged(p));
+                    else (void)p.verify(stored.load(p));
+                }
+                status="PAUSED";
+                reason=read_only?"incomplete":stopped?"stop":"stage_limit";
+                break;
+            }
+            require(fs::space(o.output).available >= r.resources.reserve_bytes,"disk reserve reached");
+            Staging txn(o.output);
+            auto data=txn.path()/"data";
+            fs::create_directory(data);
+            bool paused=false;
+            if (name=="prepare") summary=prepare(r,data);
+            else if (name=="field") summary=r.needs_solve() ? solve_stage(r,o,data,paused) : external_field(r,data);
+            else if (name=="mesh") summary=mesh_stage(r,o,data);
+            else if (name=="flatten") summary=flatten_stage(r,o,data);
+            else if (name=="render") summary=render_stage(r,o,data);
+            if (paused) {
+                status="PAUSED";
+                reason=stop(o)?"stop":"iteration_limit";
+                break;
+            }
+            if (name=="prepare" || name=="render" || name=="field" || r.mesh) confirm_sources(r);
+            require(fs::space(o.output).available >= r.resources.reserve_bytes,"disk reserve reached");
+            auto receipt=R"({"stage":)" + quote_json(name) + R"(,"parent_sha256":)" + quote_json(parent)
+                + R"(,"payload_sha256":)" + quote_json(artifact_hash(data)) + R"(,"result":)" + summary + "}";
+            save_json(txn.path()/"receipt.json",receipt);
+            save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
+            txn.publish(dir);
+        }
+        parent=identity(dir,name,parent);
+        if (present) {
+            if (name=="field" && r.needs_solve()) verify_solve(r,o,dir);
+            if (name=="render") verify_tifxyz(dir/"data/tifxyz");
+            summary=read_json(dir/"receipt.json").at("result").dump();
+        }
+        latest=name;
+    }
+    return R"({"status":)" + quote_json(status) + R"(,"last_stage":)" + quote_json(latest)
+        + R"(,"reason":)" + quote_json(reason) + R"(,"result":)" + summary
+        + R"(,"physical_review":"unassessed","receipt_sha256":)" + quote_json(parent) + "}";
+}
+
+void validate_request(const Recipe& r,const RunOptions& o) {
+    const auto selected=stages(r);
+    if (!o.until.empty())
+        require(std::find(selected.begin(),selected.end(),o.until)!=selected.end(),"stage is not in selected route");
+    if (o.iterations) require(r.persistent && *o.iterations<=wf::iteration_limit,
+                              "absolute iteration budget requires CPU session");
+}
+} // namespace
+
+std::string plan(const Recipe& r) {
+    Text s;
+    s << R"({"status":"PLANNED","recipe_sha256":)" << quote_json(r.digest)
+      << R"(,"shape_zyx":)" << numbers(r.shape) << R"(,"frame":)" << quote_json(r.frame)
+      << R"(,"inputs":)" << r.inputs.size() << R"(,"stages":[)";
+    bool first=true;
+    for (const auto& step:stages(r)) {
+        if (!first) s << ',';
+        first=false;
+        s << quote_json(step);
+    }
+    s << R"(],"solver":)";
+    if (r.needs_solve())
+        s << R"({"mode":)" << quote_json(r.persistent?"session":"resident")
+          << R"(,"device":)" << quote_json(r.solver.device)
+          << R"(,"rtol":)" << std::setprecision(17) << (r.persistent?wf::tolerance:r.solver.rtol)
+          << R"(,"verification_rtol":)" << r.solver.rtol
+          << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
+          << R"(,"dtype":)" << quote_json(r.solver.dtype)
+          << R"(,"method":)" << quote_json(r.resources.block_size?"multiplicative-schwarz":r.solver.method)
+          << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner) << '}';
+    else s << "null";
+    s << R"(,"physical_review":"unassessed"})";
+    return s.str();
+}
+
+std::string run(const Recipe& r,const RunOptions& o) {
+    validate_request(r,o);
+    require(!o.output.empty() && o.output.has_filename(),"choose a new workflow directory");
+    const auto output=fs::weakly_canonical(o.output);
+    for (const auto& [path,hash]:r.inputs) {
+        auto rel=output.lexically_relative(path);
+        require(rel.empty() || *rel.begin()=="..","output inside an input");
+    }
+    require(!fs::exists(fs::symlink_status(o.output)),"workflow exists, use resume");
+    Staging txn(output.parent_path());
+    save_json(txn.path()/"PLAN.json",plan(r));
+    save_json(txn.path()/"RUN.json",metadata(r,o,txn.path()/"PLAN.json"));
+    txn.publish(output);
+    Lease lease(output,false);
+    return process(r,o,false);
+}
+std::string resume(const RunOptions& o) {
+    Lease lease(o.output,false);
+    auto r=recover(o);
+    validate_request(r,o);
+    return process(r,o,false);
+}
+std::string verify(const RunOptions& o) {
+    Lease lease(o.output,true);
+    auto r=recover(o);
+    return process(r,o,true);
+}
+std::string status(const Path& output) {
+    Lease lease(output,true);
+    auto hash=file_hash(output/"RUN.json");
+    require(read_json(output/"RUN.json").at("plan_sha256").str()==file_hash(output/"PLAN.json"),"plan changed");
+    const auto p=read_json(output/"PLAN.json");
+    std::string last;
+    bool missing=false;
+    for (const auto& stage:p.at("stages").array()) {
+        auto name=stage.str();
+        require(name=="prepare" || name=="field" || name=="mesh" || name=="flatten" || name=="render",
+                "unknown stage");
+        if (fs::exists(fs::symlink_status(output/name))) {
+            require(!missing,"incomplete stage history");
+            hash=identity(output/name,name,hash);
+            last=name;
+        } else missing=true;
+    }
+    return R"({"status":)" + quote_json(missing?"PAUSED":"COMPLETE")
+          + R"(,"last_stage":)" + quote_json(last)
+          + R"(,"physical_review":"unassessed","numerical_recheck":false,"receipt_sha256":)" + quote_json(hash) + "}";
+}
+} // namespace wf::flow

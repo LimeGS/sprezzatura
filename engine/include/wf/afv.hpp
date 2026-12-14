@@ -1,0 +1,34 @@
+#pragma once
+
+#include "wf/solve.hpp"
+
+namespace wf::flow {
+
+// Aligned prediction tile for detecting sheet changes. Scalars are ZYX,
+// embedding channels are last. Feather defaults to 1 everywhere.
+struct AfvTile {
+    const Array& probability;
+    const Array& phase;
+    Shape offset_zyx{};
+    const Array* embedding = nullptr;
+    const Array* feather = nullptr;
+};
+
+struct AfvOptions {
+    Path geometry_path{};    // JSON source and XYZ voxel frame, required if absent in AFV
+    std::string source{};    // expected source URI when known
+    const Array* support = nullptr; // optional binary ZYX mask on the destination grid
+    std::size_t max_pairs = 1U << 20;
+    std::span<const AfvTile> winding{};
+    double cut_phase_turns = 0.45, cut_min_cosine = 0.25;
+    std::size_t* cuts = nullptr; // optional output, written only on success
+};
+
+// Read an AFV v1 database without modifying it. Each consecutive pair in a
+// supported, sampled curve adds one equal-value constraint with 16 slots.
+// The grid origin and spacing are XYZ micrometres. An empty set of supported
+// pairs yields empty arrays, as for an unconstrained grid.
+Constraints afv_constraints(const Path& file, Shape shape, const Geometry& grid,
+                            double weight = 1.0, const AfvOptions& options = {});
+
+} // namespace wf::flow

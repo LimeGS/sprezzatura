@@ -29,7 +29,7 @@ std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit
 }
 }  // namespace
 
-int main(int argc, char** argv) try {
+static int run_prepared(int argc, char** argv) try {
     std::size_t width = 0, workers = 0, factor = 0;
     bool spill = false, events = false, amg = false;
     while (argc > 2) {
@@ -186,3 +186,9 @@ int main(int argc, char** argv) try {
     std::cerr << error.what() << '\n';
     return 1;
 }
+
+#ifdef WF_EMBED_PREPARED
+int prepared_main(int argc, char** argv) { return run_prepared(argc, argv); }
+#else
+int main(int argc, char** argv) { return run_prepared(argc, argv); }
+#endif

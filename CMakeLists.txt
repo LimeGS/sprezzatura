@@ -131,3 +131,15 @@ if(WF_CUDA)
   enable_language(CUDA)
   add_subdirectory(engine/backends/cuda)
 endif()
+
+# A full checkout and the C++ source archive build the workflow by default.
+# The small WFROWS1 container stages only engine/ and apps/native/.
+set(_workflow_default OFF)
+if(EXISTS "${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp")
+  set(_workflow_default ON)
+endif()
+option(WF_WORKFLOW "Build the standalone C++ scientific CLI and SDK" ${_workflow_default})
+if(WF_WORKFLOW)
+  add_subdirectory(engine/src/workflow)
+endif()
+include(engine/backends/cuda/slim/standalone.cmake)

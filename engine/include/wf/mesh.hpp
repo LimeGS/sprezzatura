@@ -1,0 +1,30 @@
+#pragma once
+
+#include "wf/workflow.hpp"
+
+namespace wf::flow {
+// Linear interpolation on six conforming tetrahedra per supported ZYX cell.
+// The default constructed mask denotes full support. Normals point uphill.
+Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometry, double level);
+
+// Indexed triangles only. Texture coordinates, if present, must be per vertex.
+// The writer publishes a new file without replacing an existing artifact.
+Mesh read_obj(const Path& path);
+void write_obj(const Path& path, const Mesh& mesh);
+
+// Two-pin least squares conformal maps. Closed components need a prior cut.
+// Replaces UVs only once all charts pass orientation, scale and overlap checks.
+void flatten(Mesh& mesh);
+
+// SLIM seeds require the same topology and contact checks but can still
+// have metric distortion. The final raster enforces the full UV gate.
+void seed_lscm(Mesh& mesh);
+// Returns the metric gate result. Invalid geometry or contacts always throw.
+bool check_chart(const Mesh& mesh, bool enforce_distortion = true);
+
+// Physical UV units, grid nodes at uv_min + (column,row) * pitch.
+// The fixed canvas uses the smallest isotropic pitch fitting the entire chart.
+// Unsupported nodes retain NaN XYZ and normal values.
+Grid rasterize(const Mesh& mesh, std::size_t width, std::size_t height);
+Grid rasterize(const Mesh& mesh, double pitch);
+} // namespace wf::flow

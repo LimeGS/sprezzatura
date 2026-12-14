@@ -1,0 +1,22 @@
+#pragma once
+
+#include "wf/workflow.hpp"
+
+#include <limits>
+
+namespace wf::flow {
+
+// One angular sweep on an existing indexed sheet. Positions and distances
+// are in micrometres. The seam is measured in radians from +X towards +Y.
+struct SpiralOptions {
+    std::vector<Vec> umbilicus;
+    std::size_t columns = 6400, rows = 0;
+    double z_start = 0, z_step = 1, seam_radians = 0;
+    double min_radius = 0, max_radius = std::numeric_limits<double>::infinity();
+    double min_area_mm2 = 0, smoothing_um = 1000;
+};
+
+void validate_spiral(const SpiralOptions& options);
+Grid spiral_grid(const Mesh& mesh, const SpiralOptions& options);
+
+} // namespace wf::flow

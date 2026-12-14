@@ -1,4 +1,16 @@
 {
+  "linux_cpu_replay": {
+    "date": "2026-12-14",
+    "base": "cfcf87713ff9bd362565db00c290286215a64456",
+    "preflight_run": 49292033234,
+    "preflight": "PASS",
+    "diagnostic_job": 151664123838,
+    "openblas": "Haswell",
+    "matching_products_across_trees": 9,
+    "historical_mismatches": 3,
+    "portable_check": "PASS",
+    "historical_replay_on_gpu_1": "FAIL"
+  },
   "private_ci": {
     "date": "2026-12-14",
     "base": "56cfe070f6cea4ec94e611ee89a4c605874427f4",

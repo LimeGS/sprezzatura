@@ -73,9 +73,11 @@ The CPU notebook job runs the same form inputs with the native CPU solver
 and compares spiral products against the installed command.
 
 The full CPU suite records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
-under `portable-cpu/`. The migration workflow separately requires both
-the exact reference replay and native comparison. It also checks
-[isolated installs](isolated-products.md) on the same PR. Qualification
+under `portable-cpu/`. The migration workflow requires the
+[exact CPU profile](golden-cpu.md#private-linux-ci), the portable comparison and
+[isolated installs](isolated-products.md) on the same revision.
+Release qualification also requires the separate historical `--recorded` replay.
+Qualification
 receipts include both source lock hashes. Keep historical A/B records
 separate from the active A1/B1 campaign.
 

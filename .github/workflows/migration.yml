@@ -333,12 +333,12 @@ jobs:
           uv pip check --python "$py"
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"
-      - name: Compare the nine CPU products with both frozen references
+      - name: Compare all nine products with both frozen sources and the exact CPU profile
         id: golden
         run: |
           python -c 'from tools.golden_cpu import replay_profile; print(replay_profile())'
           "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
-          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/golden-cpu"
+          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --ci --output "$RUNNER_TEMP/golden-cpu"
           test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
           test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
       - name: Keep a failed comparison available during the remaining checks

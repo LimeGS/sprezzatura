@@ -162,7 +162,7 @@ The [fast checks](../../.github/workflows/ci-fast.yml) run on each pull request 
 They start only for branches of this repository. A pull request from a fork never reaches the runner.
 The persistent runner must never execute untrusted pull request code.
 The nightly schedule starts the Linux suites on `main` at 06:00 UTC.
-A push to `main` starts the Lean suite only for the paths in its workflow. It also runs nightly.
+After the fast checks pass, a push to `main` that changes Core or the native solvers starts the Lean suite. It also runs nightly.
 Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
 
 The automatic Linux workflows share one queue. Manual GPU jobs have a separate

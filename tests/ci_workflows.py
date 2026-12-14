@@ -23,11 +23,11 @@ WORKFLOWS = {
     },
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
-    "ci-fast": {"fast", "core", "cli"},
+    "ci-fast": {"fast", "core", "cli", "lean"},
 }
 EVENTS = {
     "migration": {"schedule", "workflow_dispatch"},
-    "lean-pilot": {"push", "schedule", "workflow_dispatch"},
+    "lean-pilot": {"workflow_call", "schedule", "workflow_dispatch"},
     "gpu-qualification": {"workflow_dispatch"},
     "ci-fast": {"pull_request", "push", "workflow_dispatch"},
 }
@@ -56,12 +56,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(set(workflow["on"]), EVENTS[path.stem])
             if "push" in workflow["on"]:
                 self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
-            if path.stem == "lean-pilot":
-                # Lean runs on main only for the proofs, bridged core and certified solvers.
-                paths = workflow["on"]["push"]["paths"]
-                self.assertTrue(
-                    {"components/core/**", "engine/src/solvers/**"} <= set(paths)
-                )
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             concurrency = workflow["concurrency"]
             self.assertIn("sprezzatura-gpu-1", concurrency["group"])
@@ -84,6 +78,13 @@ class WorkflowTests(unittest.TestCase):
                     self.check_job(name, job)
 
     def check_job(self, name: str, job: dict) -> None:
+        if name == "lean":
+            # Lean starts only after the fast job passes on a push to main.
+            self.assertEqual(job["uses"], "./.github/workflows/lean-pilot.yml")
+            self.assertEqual(job["needs"], "fast")
+            self.assertIn("github.event_name == 'push'", job["if"])
+            self.assertIn("'lean'", job["if"])
+            return
         self.assertGreater(int(job["timeout-minutes"]), 0)
         predicate = job["if"]
         clauses = [

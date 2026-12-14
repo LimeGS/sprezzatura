@@ -329,7 +329,7 @@ Each change passes through four tiers on `gpu-1` after activation:
 |---|---|---|---|
 | Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
 | Fast | Pull request, push to `main` | `check-fast`, engine build, CTest, `verify-pilot`; Core and CLI suites for changed components | 5 minutes without Core |
-| Lean | Push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
+| Lean | After the fast checks pass on a push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
 
 `tools/check.py affected` selects the fast checks from the changed paths.

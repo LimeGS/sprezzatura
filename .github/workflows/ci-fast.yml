@@ -101,6 +101,13 @@ jobs:
           mypy
           python -m pytest -q --durations=25
 
+  lean:
+    needs: fast
+    if: >-
+      github.event_name == 'push' &&
+      contains(fromJSON(needs.fast.outputs.suites), 'lean')
+    uses: ./.github/workflows/lean-pilot.yml
+
   cli:
     needs: fast
     if: >-

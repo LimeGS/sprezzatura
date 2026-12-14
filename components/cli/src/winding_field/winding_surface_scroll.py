@@ -403,6 +403,41 @@ def _ct_sha(ct):
 # --- publication -----------------------------------------------------------------------
 
 
+def _orient_outward(entries, signs):
+    """Turn the whole grid so phase increases away from the scroll axis (merge's radial_xy).
+
+    The merge anchors each component with the radial flux of its field gradient; giving
+    the manifest the same gauge means a scroll-mode merge has no tiles left to flip.
+    """
+    stats = []
+    total_w, total_pos = 0.0, np.zeros(2)
+    for entry in entries:
+        with np.load(entry["path"]) as data:
+            prob = np.asarray(data["surface_prob"], np.float64)
+            grad = np.asarray(data["grad_phi_xyz"], np.float64)
+        zyx = np.argwhere(prob > 0.0)
+        if len(zyx) == 0:
+            stats.append(None)
+            continue
+        w = prob[tuple(zyx.T)]
+        g = grad[tuple(zyx.T)][:, :2]
+        xy = zyx[:, ::-1][:, :2] * np.asarray(entry["spacing_xyz"][:2]) + entry["origin_xyz"][:2]
+        stats.append((float(w.sum()), (w[:, None] * g).sum(0), float((w[:, None] * g * xy).sum())))
+        total_w += float(w.sum())
+        total_pos += (w[:, None] * xy).sum(0)
+    if total_w <= 0.0:
+        return signs, dict(applied=False, reason="no surface")
+    center = total_pos / total_w
+    flux = sum(
+        s * (st[2] - float(np.dot(center, st[1]))) for s, st in zip(signs, stats) if st is not None
+    )
+    flip = -1 if flux < 0.0 else 1
+    signs = [int(flip * s) for s in signs]
+    return signs, dict(
+        applied=True, center_xy=center.tolist(), flux_xy=float(flux), flipped=flip < 0
+    )
+
+
 def finalize(root):
     """Check every window, synchronise signs over the whole grid and publish the manifest."""
     from .models import WINDING_SURFACE_MODEL_SHA
@@ -435,6 +470,7 @@ def finalize(root):
         rel.append(f"tiles/{w['id']}.npz")
     signs, audit = _synchronize_store(entries)
     audit = {k: v for k, v in audit.items() if k != "tile_signs"}
+    signs, audit["outward"] = _orient_outward(entries, signs)
     manifest = dict(
         schema="winding-tiles-v1",
         frame=section["frame"],

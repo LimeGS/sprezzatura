@@ -58,7 +58,7 @@ A stage record names its `stage`.
 | `heartbeat` | `progress_age_s`, memory, disk and `gpus` counters when available | The process is alive. The age measures time since the last progress or stage change. |
 | `warning` | `kind`, `message`, `action` | The watchdog found a condition. `action` is `none` or `stop`. |
 | `recovered` | `kind` | The condition of an earlier warning ended. |
-| `error` | `message` | The command failed. The message is complete. |
+| `error` | `message`, optional `class` | The command failed. The message is complete. |
 | `crash` | `signal` | A fatal signal arrived. The stack trace goes to standard error. |
 | `run.end` | `status`, `result`, `exit_code`, `seconds` | The invocation ended. |
 
@@ -80,6 +80,7 @@ The watchdog records one warning per episode. A later progress record ends a `st
 | `residual_rising` | The residual of one stage rose for the configured number of consecutive reports. |
 | `disk_low` | The free fraction of the output filesystem is below the limit. |
 | `memory_high` | The used fraction of host memory is above the limit. |
+| `stale_staging` | A resumed command removed a staging copy that a killed attempt left. |
 | `gpu_idle` | Every visible GPU stayed below 5 % utilization for the idle limit. |
 
 A `recovered` record ends the episode of `stall`, `residual_rising`, `disk_low`, `memory_high` or `gpu_idle`.
@@ -139,3 +140,24 @@ The CUDA plugin and the cuDSS library still limit their own error text to their 
 The imported Python command and Studio do not write or read this format.
 A reused process identifier on the same host can hide a `lost` attempt.
 A log that cannot open is reported on standard error. The work continues without a log.
+
+## Classify a failure
+
+The `error` record and standard error name the class of a failure.
+Standard error reads `sprezzatura: CLASS error: MESSAGE`. The exit code stays 1.
+
+| Class | Meaning | Action |
+| --- | --- | --- |
+| `resource` | Out of memory, disk space, quota or file descriptors | Free the resource, then resume. |
+| `io` | Another system or file error, with errno text and the path when known | Check the path and the device. |
+| `input` | A rejected argument, recipe or input | Correct the input. |
+| `failure` | Any other failure | Read the message. |
+
+`monitor` and `report` repeat the class as `error_class`.
+
+## Interrupt a command
+
+The first SIGINT or SIGTERM asks a command with checkpoints to pause at the next one.
+A second signal ends the process at once. Staged work is never published, so committed checkpoints stay valid.
+Commands without checkpoints, such as `extract-range`, `export-uvw` and `calibrate-spiral`, end at the first signal.
+A CUDA solve cannot pause inside one window. Use the second signal to end it.

@@ -27,7 +27,11 @@
 #include <charconv>
 #include <chrono>
 #include <thread>
+#include <cerrno>
 #include <csignal>
+#include <cstring>
+#include <system_error>
+#include <unistd.h>
 #include <fstream>
 #include <map>
 #include <iostream>
@@ -46,7 +50,47 @@ using namespace wf::flow;
 namespace fs=std::filesystem;
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
-void signal_stop(int sig) { stopped.store(sig,std::memory_order_relaxed); }
+// The first SIGINT or SIGTERM requests a pause at the next checkpoint. A
+// second one ends the process at once: staged work is never published, so
+// committed checkpoints stay valid.
+void signal_stop(int sig) {
+    if (stopped.exchange(sig,std::memory_order_relaxed)) {
+        std::signal(sig,SIG_DFL);
+        std::raise(sig);
+        return;
+    }
+    static constexpr char note[]=
+        "sprezzatura: stopping at the next checkpoint; send the signal again to exit now\n";
+    [[maybe_unused]] auto n=::write(2,note,sizeof(note)-1);
+}
+
+// Classify a failure for the event log and stderr. The exit code stays 1.
+// resource: out of memory, disk or descriptors; free them and resume.
+// io: another system or file error. input: a rejected argument or input.
+std::string error_class(const std::exception& e) {
+    if (dynamic_cast<const std::bad_alloc*>(&e)) return "resource";
+    if (dynamic_cast<const std::ios_base::failure*>(&e)) return "io";
+    if (const auto* s=dynamic_cast<const std::system_error*>(&e)) {
+        const auto& c=s->code();
+        if (c.category()==std::generic_category() || c.category()==std::system_category())
+            switch (c.value()) {
+                case ENOSPC: case EDQUOT: case ENOMEM: case EMFILE: case ENFILE: return "resource";
+                default: break;
+            }
+        return "io";
+    }
+    if (dynamic_cast<const std::invalid_argument*>(&e)) return "input";
+    return "failure";
+}
+
+std::string error_text(const std::exception& e) {
+    std::string text=e.what();
+    if (dynamic_cast<const std::bad_alloc*>(&e)) text="out of memory ("+text+")";
+    // A stream reports only "iostream error". Add the last system error.
+    if (dynamic_cast<const std::ios_base::failure*>(&e) && errno)
+        text+=" (last system error: "+std::string(std::strerror(errno))+")";
+    return text;
+}
 
 constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura doctor
@@ -71,7 +115,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
-  sprezzatura scroll solve --config FILE --output DIR [--sweeps N]
+  sprezzatura scroll solve --config FILE --output DIR [--sweeps N] [--keep-sweeps K]
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
@@ -251,9 +295,15 @@ int main(int argc,char** argv) {
         events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
         return code;
     } catch (const std::exception& e) {
-        events::error(e.what());
+        const auto kind=error_class(e), text=error_text(e);
+        events::error(text,kind);
         events::close("error",1,reported);
-        std::cerr << "sprezzatura: " << e.what() << '\n';
+        std::cerr << "sprezzatura: " << kind << " error: " << text << '\n';
+        return 1;
+    } catch (...) {
+        events::error("unknown failure","failure");
+        events::close("error",1,reported);
+        std::cerr << "sprezzatura: failure error: unknown failure\n";
         return 1;
     }
 }
@@ -303,6 +353,15 @@ int dispatch(int argc,char** argv) {
             throw Error("unsupported prepared command");
     }
     Args args(argc,argv,prepared||scroll?3:2);
+    // These commands have no checkpoint to pause at. Keep the default
+    // signal action so an interrupt ends them at once.
+    static const std::set<std::string> no_checkpoint{"calibrate-spiral","correct-field",
+        "export-spiral-crossings","export-uvw","spiral-quality","audit-surface","extract-range",
+        "join-ranges","cut-range","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
+        "doctor","plan","status"};
+    if (!scroll && !prepared && no_checkpoint.contains(command) &&
+        (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
+        throw std::runtime_error("cannot configure cancellation");
     if (command=="doctor") {
         args.check();
         return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
@@ -406,6 +465,11 @@ int dispatch(int argc,char** argv) {
     if (scroll && (command=="solve" || command=="run")) {
         auto config=args.take("--config");
         if (args.has("--sweeps")) o.iterations=parse_json(args.take("--sweeps")).size_value();
+        if (args.has("--keep-sweeps")) {
+            if (command!="solve") throw Error("--keep-sweeps applies to scroll solve");
+            o.keep_sweeps=parse_json(args.take("--keep-sweeps")).size_value();
+            if (!*o.keep_sweeps) throw Error("--keep-sweeps must keep at least one sweep");
+        }
         args.check();
         return emit(command=="solve" ? scroll_solve(config,o) : scroll_run(config,o));
     }

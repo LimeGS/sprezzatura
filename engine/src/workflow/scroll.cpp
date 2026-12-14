@@ -1,4 +1,5 @@
 #include "wf/scroll.hpp"
+#include "system_error.hpp"
 #include "wf/arrays.hpp"
 #include "wf/session.hpp"
 
@@ -175,7 +176,7 @@ bool exists_entry(const Path& path) {
 struct Lock {
     int fd;
     Lock(const Path& dir,bool shared):fd(open(dir.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)) {
-        require(fd>=0,"invalid output directory");
+        wf::sys::require_io(fd>=0,"invalid output directory");
         if (flock(fd,(shared ? LOCK_SH : LOCK_EX)|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("scroll is busy");
@@ -187,9 +188,9 @@ struct Lock {
 };
 void sync_entry(const Path& path) {
     int fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-    require(fd>=0,"cannot open for synchronization");
+    wf::sys::require_io(fd>=0,"cannot open for synchronization",path);
     int rc=fsync(fd);
-    require(!close(fd) && !rc,"cannot synchronize");
+    wf::sys::require_io(!close(fd) && !rc,"cannot synchronize",path);
 }
 
 Json record(const Path& path) {
@@ -202,7 +203,7 @@ Json record(const Path& path) {
 template<class Fill>
 void stage_directory(const Path& dir,const std::string& name,Fill fill) {
     auto temp=(dir.parent_path()/".scroll-XXXXXX").string();
-    require(mkdtemp(temp.data()),"cannot stage scroll manifest");
+    wf::sys::require_io(mkdtemp(temp.data()),"cannot stage scroll manifest");
     Path stage=temp;
     try {
         const auto content=fill(stage);
@@ -214,10 +215,10 @@ void stage_directory(const Path& dir,const std::string& name,Fill fill) {
         sync_entry(stage/name);
         sync_entry(stage);
 #ifdef __linux__
-        require(!renameat2(AT_FDCWD,stage.c_str(),AT_FDCWD,dir.c_str(),RENAME_NOREPLACE),
+        wf::sys::require_io(!renameat2(AT_FDCWD,stage.c_str(),AT_FDCWD,dir.c_str(),RENAME_NOREPLACE),
                 "cannot publish scroll directory");
 #elif defined(__APPLE__)
-        require(!renamex_np(stage.c_str(),dir.c_str(),RENAME_EXCL),"cannot publish scroll directory");
+        wf::sys::require_io(!renamex_np(stage.c_str(),dir.c_str(),RENAME_EXCL),"cannot publish scroll directory");
 #else
         throw std::runtime_error("no atomic directory publication");
 #endif

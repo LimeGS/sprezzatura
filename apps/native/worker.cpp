@@ -1,4 +1,5 @@
 #include "wf/events.hpp"
+#include "system_error.hpp"
 #include <iostream>
 #include "worker.hpp"
 #include "wf/pipeline.hpp"
@@ -186,7 +187,7 @@ std::string manifest(const Path& output) {
 std::string request_stop(const Path& output) {
     const auto file=output/"STOP";
     const int fd=::open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-    if (fd>=0) require(!::close(fd),"cannot close STOP");
+    if (fd>=0) wf::sys::require_io(!::close(fd),"cannot close STOP");
     else {
         require(errno==EEXIST,"cannot request stop");
         regular(file);

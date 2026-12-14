@@ -472,10 +472,12 @@ void warning(std::string_view kind, std::string_view message) {
          true);
 }
 
-void error(std::string_view message) {
+void error(std::string_view message, std::string_view kind) {
     if (!state) return;
     std::lock_guard lock(state->mutex);
-    emit(*state, "error", state->stage, Fields{}.str("message", message), true);
+    auto fields = Fields{}.str("message", message);
+    if (!kind.empty()) fields.str("class", kind);
+    emit(*state, "error", state->stage, std::move(fields), true);
 }
 
 void close(std::string_view status, int exit_code, std::string_view result) {

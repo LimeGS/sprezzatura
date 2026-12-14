@@ -1,4 +1,5 @@
 #include "arrays_detail.hpp"
+#include "system_error.hpp"
 
 #include <array>
 #include <bit>
@@ -314,7 +315,7 @@ public:
         require(path.native().find('\0') == std::string::npos, "invalid output path");
         std::string location = filename.string();
         fd = ::mkstemp(location.data());
-        require(fd >= 0, "cannot stage NPY output");
+        wf::sys::require_io(fd >= 0, "cannot stage NPY output");
         filename = location;
     }
     ~Output() {
@@ -328,16 +329,16 @@ public:
         while (size) {
             const auto n = ::write(fd, p, size);
             if (n < 0 && errno == EINTR) continue;
-            require(n > 0, "cannot write NPY output");
+            wf::sys::require_io(n > 0, "cannot write NPY output");
             size -= static_cast<std::size_t>(n);
             p += n;
         }
     }
     void publish(const Path& path) {
-        require(::fsync(fd) == 0, "cannot synchronize NPY file");
+        wf::sys::require_io(::fsync(fd) == 0, "cannot synchronize NPY file");
         const auto rc = ::close(fd);
         fd = -1;
-        require(rc == 0, "cannot close NPY file");
+        wf::sys::require_io(rc == 0, "cannot close NPY file");
         require(::link(filename.c_str(), path.c_str()) == 0, "cannot publish NPY file without replacement");
     }
 };

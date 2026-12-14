@@ -1,4 +1,5 @@
 #include "wf/mesh.hpp"
+#include "system_error.hpp"
 #include "slabs_detail.hpp"
 
 #include <algorithm>
@@ -312,7 +313,7 @@ struct File {
     std::FILE* handle = nullptr;
     explicit File(const Path& path) : name(path.string()+".XXXXXX") {
         const int fd = mkstemp(name.data());
-        require(fd >= 0, "cannot stage OBJ");
+        wf::sys::require_io(fd >= 0, "cannot stage OBJ");
         handle = fdopen(fd,"w");
         if (!handle) {
             close(fd);
@@ -327,7 +328,7 @@ struct File {
         unlink(name.c_str());
     }
     void publish(const Path& path) {
-        require(!std::ferror(handle) && std::fflush(handle) == 0 && fsync(fileno(handle)) == 0,
+        wf::sys::require_io(!std::ferror(handle) && std::fflush(handle) == 0 && fsync(fileno(handle)) == 0,
                 "failed to flush OBJ");
         const int code = std::fclose(handle);
         handle = nullptr;
@@ -412,7 +413,7 @@ void write_obj(const Path& path, const Mesh& mesh) {
     line.precision(std::numeric_limits<double>::max_digits10);
     auto flush = [&] {
         const auto bytes = line.view();
-        require(std::fwrite(bytes.data(),1,bytes.size(),output.handle) == bytes.size(),
+        wf::sys::require_io(std::fwrite(bytes.data(),1,bytes.size(),output.handle) == bytes.size(),
                 "could not write OBJ");
         line.str("");
     };

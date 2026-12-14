@@ -56,7 +56,8 @@ from 0 to 1,000,000 and `local_maxiter` from 1 to 1,000,000. Both
 The solver stops early when the saved solution passes. A `PAUSED` receipt
 indicates an incomplete solve. Increase the target to continue. A local
 preconditioned conjugate gradient (PCG) failure aborts the current sweep
-without publishing it. A file named
+without publishing it. Its message names the window origin and the CPU or
+CUDA lane. A file named
 `STOP` under the output directory requests a pause between blocks. Remove
 it to continue from the last complete sweep.
 
@@ -210,8 +211,20 @@ generation zero, plus receipts and filesystem overhead. A new sweep
 temporarily needs another generation. The writer locks the workspace
 and synchronizes the data and receipt before publishing each directory
 atomically. A process killed before publication can leave a private
-staging directory. Recovery ignores that unfinished work. Each repeat
-hashes all retained fields, so long histories can involve significant I/O.
+`.sweep-*` staging directory. The next invocation removes it under the
+workspace lock and records a `stale_staging` warning in the event log.
+
+Before each sweep the solver checks that the output filesystem has room
+for one more generation and fails at once otherwise, naming the bytes
+needed and free. On Linux it reserves every block of the new field with
+`posix_fallocate`, so a full disk cannot interrupt a sweep that has started.
+
+`--keep-sweeps K` keeps the field of only the latest K sweeps. For each
+older sweep the solver writes a `PRUNED` marker, then removes its
+`field.npy`. The receipt chain still binds every field digest, and the
+latest field always stays. A missing field without a marker is damage.
+Each repeat hashes all retained fields, so long histories can involve
+significant I/O.
 
 ## Optional capacity probes
 

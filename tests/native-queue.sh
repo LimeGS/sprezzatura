@@ -53,7 +53,7 @@ check_result() {
 binary=$(hash "$exe")
 config=$(hash "$job/recipe.json")
 once 0 IDLE
-for d in "$queue" "$queue"/{claimed,inbox,events,results}; do test "$(stat -c %a "$d")" = 700; done
+for d in "$queue" "$queue"/{claimed,inbox,events,results,rejected}; do test "$(stat -c %a "$d")" = 700; done
 if "${clean[@]}" worker --root "$root" --queue ../escape --once 2>/dev/null; then exit 1; fi
 if "${clean[@]}" worker --root "$root" --queue . --once 2>/dev/null; then exit 1; fi
 chmod 0755 "$queue/inbox"
@@ -68,18 +68,35 @@ chmod 0700 "$queue/inbox"
 echo partial > "$queue/inbox/.unpublished"
 once 0 IDLE
 
-# Linked and overly permissive files never enter claimed/.
+# Linked, overly permissive and misnamed files never enter claimed/.
+# Each one moves to rejected/ with its reason and the queue keeps going.
+rejected() {
+    local dir=$queue/rejected/$1
+    test "$(stat -c %a "$dir")" = 700
+    test "$(stat -c %a "$dir/event.json")" = 600
+    grep -Fq '"status":"REJECTED"' "$dir/event.json"
+    grep -Fq "$2" "$dir/event.json"
+}
+test "$(stat -c %a "$queue/rejected")" = 700
 submit a product
 ln -s a.json "$queue/inbox/0.json"
-once 1
-rm "$queue/inbox/0.json"
+once 6 REJECTED
+test -L "$queue/rejected/0/entry"
+rejected 0 'owned 0600'
+test -f "$queue/inbox/a.json"
 ln "$queue/inbox/a.json" "$root/alias"
-once 1
+once 6 REJECTED
+rejected a 'without links'
 rm "$root/alias"
+submit a product
 chmod 0644 "$queue/inbox/a.json"
-once 1
-chmod 0600 "$queue/inbox/a.json"
+once 6 REJECTED
+rejected a-1 'owned 0600'
+echo '{}' > "$queue/inbox/editor.json~"
+once 6 REJECTED
+rejected editor_json_ 'invalid assignment filename'
 test ! -e "$job/product"
+submit a product
 touch "$queue/STOP"
 once 0 STOPPED
 test -f "$queue/inbox/a.json"
@@ -93,9 +110,9 @@ manifest=$(hash "$job/product/RUN.json")
 
 # A duplicate cannot replace an earlier result or trigger another mutation.
 submit a unexpected
-once 1
-grep -Fq 'duplicate' "$root/err"
-rm "$queue/inbox/a.json"
+once 6 REJECTED
+rejected a-2 'duplicate'
+test ! -e "$queue/inbox/a.json"
 test ! -e "$job/unexpected"
 check_result a PAUSED
 

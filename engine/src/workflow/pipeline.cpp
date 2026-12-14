@@ -535,6 +535,9 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
 
 std::string resume(const RunOptions& o) {
     Lease lease(o.output,false);
+    // A stage killed before publication leaves only a hidden staging copy.
+    if (const auto n=transaction::remove_stale(o.output,".flow-"))
+        events::warning("stale_staging","removed "+std::to_string(n)+" unpublished stage copies");
     auto r=recover(o);
     validate_request(r,o);
     return process(r,o,false);

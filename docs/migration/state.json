@@ -1,4 +1,14 @@
 {
+  "failure_handling": {
+    "date": "2026-12-14",
+    "contract": "C-OPS-018",
+    "requirements": ["OPS-087", "OPS-088", "OPS-089", "OPS-090", "OPS-091", "OPS-092", "CLI-053"],
+    "ctest_cases": 54,
+    "studio_tree_pin": "updated",
+    "real_scroll": "pending",
+    "full_disk": "untested",
+    "studio_redeploy": "untested"
+  },
   "concurrent_recovery": {
     "date": "2026-12-14",
     "contract": "OPS-072",

@@ -3,6 +3,19 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Local event log · 14 December 2026
+
+The standalone command writes a [local event log](../native-events.md) beside each output path.
+A watchdog thread records heartbeats and warnings for stalls, residuals, disk and memory.
+[Contract C-OPS-015](../specs/operations.md#c-ops-015-local-event-log-and-watchdog) adds 11 requirements.
+
+A clean Linux x86-64 Release build passed 48 CTest cases, including the two new cases.
+The writer test also passed under ASan, UBSan and TSan in a separate single-test build.
+`make check-fast` passed. No real scan, GPU or long run exercised the log.
+The log has no GPU counters. The C interface still limits solver error text to 255 bytes.
+The imported Python command, Studio and the worker do not write this format yet.
+The `monitor`, `status` and `report` readers remain open.
+
 ## Field workflows and recovery · 14 December 2026
 
 The [native CLI and SDK](../native-workflow.md#work-with-an-existing-field)

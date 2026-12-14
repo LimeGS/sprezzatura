@@ -38,6 +38,7 @@
     "C-OPS-012": "80cebb1df00c88486f0f24a2b56bf33175a0ec47f1c6fe7d3846d8e2a6a638ef",
     "C-OPS-013": "246e605bf379da95356a4294de1a52eaaeb121e297eff432496b34418296b665",
     "C-OPS-014": "5566b16c9edc6ffcadd72a5258c4e6c6f4994150a3ace5b5e46a086edc61d0f1",
+    "C-OPS-015": "51a48cf2b8e85a615cf9fc40ae3cf894f92a06c715bc32db577f2c8c65008ced",
     "C-SDK-001": "7aff5e802e79cb2b41eec32f98ec10a617dc10b700dcab3e016c9434ff7dd623",
     "C-SDK-002": "ee8445b1fae09e0b1d1cc8aa4ae473aca253c22c8698c35851b4ed583db8fbfb",
     "C-SDK-003": "1373a5ed2b071d813cb1c5c9eab4bf196a470ffef90960a4bdf229ddaf4147f3",
@@ -767,6 +768,50 @@
     "OPS-062": [
       "MUST",
       "c784e141a04d41946f85a9d11959bd6c7df5c08ac9d2d191a19a7836ccb266d7"
+    ],
+    "OPS-063": [
+      "MUST",
+      "ad2db39f2094477462e9cdde43df469ba3f77fbd5afe476dfb7ad8c2dfe3d894"
+    ],
+    "OPS-064": [
+      "MUST",
+      "d8c986db1996c4cc6868525b9a09e708777efa81f963ba2d061052e9a389a7f5"
+    ],
+    "OPS-065": [
+      "MUST",
+      "e372a419639d8a8b4f969e8c94e93d14d963452738ad12ba54021f415500b418"
+    ],
+    "OPS-066": [
+      "MUST",
+      "0f7a8ed3fbb3b57570486df3185242b73399c23b6e9ac2c6dab262543484d66e"
+    ],
+    "OPS-067": [
+      "MUST",
+      "ad0782efa6c0e3b8b2745fa7637ac4315193d81514e0bc158d05d005a69073d3"
+    ],
+    "OPS-068": [
+      "MUST",
+      "6a18152556b362432ef34b3c8f6e87e70a6687ddb886cf9cbde0d92c9637bd96"
+    ],
+    "OPS-069": [
+      "MUST",
+      "5cea41d493e52d1eb1dbb0360b67009816d75209291acdb4b53c77dbc5b0f821"
+    ],
+    "OPS-070": [
+      "MUST",
+      "8e14b088a382046b1ff0319d1f0dab7365b295945b155032a0f65e327a88751b"
+    ],
+    "OPS-071": [
+      "MUST NOT",
+      "cf161b9761efe6a180b2c3fed555fc2bd062d9161ef22a4592c9f050484dbac4"
+    ],
+    "OPS-072": [
+      "MUST",
+      "9dab70cb5003bc1180dabb0410116f9560f5f22b3837caf89d9564c76b3b33b9"
+    ],
+    "OPS-073": [
+      "MUST",
+      "05d89ad995de7ac74b8e2a3492f2f35578c96383b3300db4321c1d75333a5608"
     ],
     "SDK-001": [
       "MUST",

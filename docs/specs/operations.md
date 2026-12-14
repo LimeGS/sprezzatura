@@ -359,3 +359,35 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-060 | `docs/migration/image.md` | The Studio capture MUST reject a CPU image. | Use the CPU variant with the historical capture and verify that snapshot creation reports the CUDA requirement. | TEST | `studio/tests/unit/test_candidate_identity.py` |
 | OPS-061 | `studio/docs/RUNBOOK.md` | The Studio capture MUST reject unversioned image references. | Request capture from `cli:latest` and verify an image selection error before Docker access. | TEST | `studio/tests/unit/test_candidate_identity.py` |
 | OPS-062 | `studio/docs/RUNBOOK.md` | The Studio contract loader MUST reject a conflicting runtime lock. | Supply a valid contract digest and a different adjacent runtime identity. Check that loading raises a lock error. | TEST | `studio/tests/unit/test_candidate_identity.py` |
+
+## C-OPS-015 Local event log and watchdog
+
+**Scope** The standalone command records each working invocation for an operator on the same host. See the [event log guide](../native-events.md) for records, limits and exclusions.
+
+**Inputs** Supply `--output` to a command that can change it. Seven [environment variables](../native-events.md#find-the-log) select the file, the policy and the limits.
+
+**Preconditions** The parent of the output path accepts a new private file. Read-only commands, `worker` and `mcp` are outside this contract.
+
+**Postconditions** The sibling log holds one complete JSON object per line. Each attempt starts with `run.start`. A normal exit ends with `run.end`.
+
+**Invariants** The log stays outside the workflow directory. Its presence changes no receipt, hash or verification result. A record never changes after publication.
+
+**Failures** An invalid limit stops the command before work starts. A log that cannot open or accept a record is reported on standard error. The work continues.
+
+**Effects** The command appends to one local file and starts one watchdog thread. It opens no network connection. Under the `stop` policy, a warning requests a cooperative pause.
+
+**Implementation** `engine/include/wf/events.hpp`, `engine/src/workflow/events.cpp`, `apps/native/workflow.cpp`, `schemas/events.json`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| OPS-063 | `docs/native-events.md` | WHEN a working command starts, the command MUST append a `run.start` record to the sibling event log. | Run the demo in a new directory. Check the schema name and command in the first line of `scan.events.jsonl`. | TEST | `tests/native-events.sh` |
+| OPS-064 | `docs/native-events.md` | WHEN a pipeline stage ends, the engine MUST append a `stage.end` record with the final status. | Run the demo. Count one `stage.start` and one `stage.end` with status `ok` for each of five stages. | TEST | `tests/native-events.sh` |
+| OPS-065 | `docs/native-events.md` | IF a command fails, THEN the command MUST record the complete error message before `run.end`. | Repeat the demo on its existing directory. Check the `error` record and the `run.end` record with exit code 1. | TEST | `tests/native-events.sh` |
+| OPS-066 | `docs/native-events.md` | The event writer MUST preserve an error message of 5000 bytes without truncation. | Record a 5000-byte message. Compare the parsed `message` member with the original text. | TEST | `tests/native/events.cpp` |
+| OPS-067 | `docs/native-events.md` | IF the process receives SIGKILL, THEN the event log MUST contain only complete JSON lines. | Kill a child that writes progress and heartbeats. Parse every line and confirm the absence of `run.end`. | TEST | `tests/native/events.cpp` |
+| OPS-068 | `docs/native-events.md` | IF no progress occurs within the stall limit, THEN the watchdog MUST record one `stall` warning. | Set a 0.1 s limit and wait without progress. Report progress and wait again. Count two warnings for two episodes. | TEST | `tests/native/events.cpp` |
+| OPS-069 | `docs/native-events.md` | WHILE the policy is `stop`, the watchdog MUST request a pause for each warning. | Select the stop policy and exceed the stall limit. Check that `stop_requested` changes from false to true. | TEST | `tests/native/events.cpp` |
+| OPS-070 | `docs/native-events.md` | IF a reported residual is not finite, THEN the event writer MUST record a `residual_nonfinite` warning. | Report a NaN residual. Check one warning and a `null` residual in the progress record. | TEST | `tests/native/events.cpp` |
+| OPS-071 | `docs/native-events.md` | The `verify` and `status` commands MUST NOT create an event log. | Run `verify` and `status` on a completed demo. Confirm that no log exists beside the workflow directory. | TEST | `tests/native-events.sh` |
+| OPS-072 | `docs/native-events.md` | WHEN an attempt resumes a workflow, the command MUST append to the existing log with the next attempt number. | Pause a run at the field stage and resume it. Check attempt 2 in the last record and five stage starts in total. | TEST | `tests/native-events.sh` |
+| OPS-073 | `docs/native-events.md` | IF a fatal signal arrives, THEN the engine MUST append a `crash` record with the signal number. | Raise SIGSEGV in a child with an open log. Check one `crash` record with signal 11. | TEST | `tests/native/events.cpp` |

@@ -1,5 +1,6 @@
 #include "transactions.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/events.hpp"
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
@@ -197,6 +198,7 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
         auto remaining=budget-last;
         state=p.advance_until(std::move(state),remaining,[&](const auto& step) {
             const auto checkpoint=stop(o);
+            if (step.iterations!=last) events::progress("field",step.iterations,budget);
             if (step.iterations!=last && (p.block_size() || checkpoint || step.iterations%32==0)) {
                 session.publish(p,step);
                 last=step.iterations;
@@ -422,12 +424,14 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             auto data=txn.path()/"data";
             fs::create_directory(data);
             bool paused=false;
+            events::Stage watched(name);
             if (name=="prepare") summary=prepare(r,data);
             else if (name=="field") summary=r.needs_solve() ? solve_stage(r,o,data,paused) : external_field(r,data);
             else if (name=="mesh") summary=mesh_stage(r,o,data);
             else if (name=="flatten") summary=flatten_stage(r,o,data);
             else if (name=="render") summary=render_stage(r,o,data);
             if (paused) {
+                watched.done("paused");
                 status="PAUSED";
                 reason=stop(o)?"stop":"iteration_limit";
                 break;
@@ -439,6 +443,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             save_json(txn.path()/"receipt.json",receipt);
             save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
             txn.publish(dir);
+            watched.done();
         }
         parent=identity(dir,name,parent);
         if (present) {

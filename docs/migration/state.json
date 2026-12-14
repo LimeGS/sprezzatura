@@ -1,4 +1,15 @@
 {
+  "local_event_log": {
+    "date": "2026-12-14",
+    "guide": "docs/native-events.md",
+    "contract": "C-OPS-015",
+    "schema": "schemas/events.json",
+    "ctest_cases": 48,
+    "sanitizers": "ASan, UBSan and TSan on the event writer test only",
+    "real_scroll": "pending",
+    "gpu_counters": "absent",
+    "c_interface_error_limit_bytes": 255
+  },
   "field_workflows": {
     "date": "2026-12-14",
     "commands": ["calibrate-spiral", "correct-field", "export-spiral-crossings", "export-uvw"],

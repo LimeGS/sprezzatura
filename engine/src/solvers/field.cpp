@@ -5,6 +5,7 @@
 #include "accuracy.hpp"
 #include "field_preconditioners.hpp"
 #include "field_fp32.hpp"
+#include "field_replay.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -69,8 +70,9 @@ double ratio(Product a, Product b) {
     return result;
 }
 
-Vector residual(const FieldSystem& system, std::span<const double> x) {
-    auto r = system.matvec(x);
+Vector residual(const FieldSystem& system, std::span<const double> x,
+                const detail::FieldReplay* extra=nullptr) {
+    auto r = extra ? extra->apply(system,x) : system.matvec(x);
     for (std::size_t i = 0; i < r.size(); ++i) r[i] = checked(system.rhs[i] - r[i]);
     return r;
 }
@@ -153,13 +155,14 @@ wf_field_report_v1 solve(const wf_field_input_v1& input, double* output, int pol
 }
 }  // namespace
 
-wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& system,
-                                   const Cycle& precondition, double* output, double tolerance) {
+static wf_field_report_v1 iterate(const wf_field_input_v1& input, FieldSystem& system,
+                                  const detail::Cycle& precondition, double* output, double tolerance,
+                                  const detail::FieldReplay* extra) {
     auto x = std::move(system.initial);
     const double rhs_norm = norm2(system.rhs);
     const double scale = rhs_norm ? rhs_norm : 1;
     const double threshold = std::min(input.rtol * scale, tolerance);
-    auto r = residual(system, x);
+    auto r = residual(system, x,extra);
     double length = norm2(r);
     std::size_t iterations = 0;
     Vector z(input.nodes), p;
@@ -180,7 +183,7 @@ wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& 
                 p[i] = checked(multiply(beta, p[i]) + z[i]);
         }
         previous = rz;
-        const auto ap = system.matvec(p);
+        const auto ap = extra ? extra->apply(system,p) : system.matvec(p);
         const double alpha = ratio(rz, positive_dot(p, ap));
         for (std::size_t i = 0; i < x.size(); ++i) {
             x[i] = checked(x[i] + multiply(alpha, p[i]));
@@ -192,7 +195,7 @@ wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& 
         // including on the last allowed iteration. Restart if it fails.
         restart = length <= threshold || iterations == input.maxiter;
         if (restart) {
-            r = residual(system, x);
+            r = residual(system, x,extra);
             length = norm2(r);
         }
     }
@@ -200,6 +203,18 @@ wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& 
     for (std::size_t i = 0; i < x.size(); ++i)
         output[i] = system.fixed[i] ? system.fixed_values[i] : x[i];
     return {iterations, length, scale, length <= threshold};
+}
+
+wf_field_report_v1 detail::run_pcg(const wf_field_input_v1& input, FieldSystem& system,
+                                   const Cycle& precondition, double* output, double tolerance) {
+    return iterate(input,system,precondition,output,tolerance,nullptr);
+}
+
+wf_field_report_v1 detail::replay_solve(const wf_field_input_v1& input,double* output,
+                                         const FieldReplay& extra) {
+    require(input.device==-1 && output,"row replay requires CPU");
+    auto system=extra.prepare(input);
+    return iterate(input,system,{},output,std::numeric_limits<double>::infinity(),&extra);
 }
 }  // namespace wf
 

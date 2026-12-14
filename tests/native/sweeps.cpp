@@ -389,6 +389,22 @@ void constrained(const Path& dir,int mode) {
     auto result=run();
     compare(result,true);
     check(result.dump()==run().dump(),"reopening constrained solve changed it");
+    if (mode==1 || mode==3 || mode==5) {
+        auto d=read_json(file).object();
+        auto solver=d.at("solver").object();
+        solver["spill_rows"]=Json(true);
+        d["solver"]=Json(solver);
+        write(file,Json(d).dump());
+        auto expected=load_array(options.output/result.at("field").str());
+        options.output=dir/"replay";
+        if (mode==5) reject(run);
+        else {
+            auto paged=run();
+            compare(paged,true);
+            check(load_array(options.output/paged.at("field").str()).data==expected.data,
+                  "replay changed multiplicative sweep");
+        }
+    }
     if (mode==0) {
         options.output=dir/"continuous";
         check(result.dump()==run().dump(),"constrained restart changed field");
@@ -461,6 +477,17 @@ void fibres(const Path& dir) {
         const auto solved=load_array(o.output/result.at("field").str());
         for (std::size_t i=0;i<count;++i)
             check(std::abs(reference.field.data[i]-solved.data[i])<1e-7,"Qual field mismatch");
+        if (active) {
+            auto request=read_json(file).object();
+            auto replay=request.at("solver").object();
+            replay["spill_rows"]=Json(true);
+            request["solver"]=Json(replay);
+            write(file,Json(request).dump());
+            o.output=dir/(std::string(name)+"-replay");
+            auto paged=run();
+            check(paged.at("field_sha256").str()==result.at("field_sha256").str() &&
+                  paged.at("residual").number()==result.at("residual").number(),"Qual row replay");
+        }
         return result.at("field_sha256").str();
     };
     const auto standard=parse_json(R"({"qual":"channels.npy"})");
@@ -523,6 +550,41 @@ void fibres(const Path& dir) {
 
 // A dense table exceeds the former 65,536-row cap in a tiny window.
 // The same exact dyadic penalty appears as a single row in the oracle.
+void row_replay(const Path& dir,std::size_t n,bool capacity=false) {
+    const auto file=fixture(dir);
+    auto data=read_json(file).object();
+    {
+        Array pairs{{n,2},std::vector<double>(2*n)};
+        for (std::size_t i=0;i<n;++i) {
+            pairs.data[2*i]=i%15;
+            pairs.data[2*i+1]=15+(i*7)%15;
+        }
+        save_array(dir/"pairs.npy",pairs,"<i8");
+    }
+    data["pairs"]=Json(std::string("pairs.npy"));
+    data["pair_weight"]=parse_json("0.000123");
+    data["reference"]=Json(std::string("w.npy"));
+    data["reference_weight"]=Json(std::string("w.npy"));
+    auto run=[&](bool spill) {
+        auto solver=data.at("solver").object();
+        solver["spill_rows"]=Json(spill);
+        solver["chunk"]=parse_json("5");
+        data["solver"]=Json(solver);
+        write(file,Json(data).dump());
+        RunOptions options;
+        options.binary_sha256=std::string(64,'f');
+        options.output=dir/(spill?"paged":"resident");
+        auto report=parse_json(scroll_solve(file,options));
+        check(report.at("global_converged").boolean() && report.at("sweeps").size_value()==1 &&
+              report.at("pair_rows").size_value()==n,"row replay failed to converge");
+        return std::make_pair(load_array(options.output/report.at("field").str()).data,
+                              report.at("residual").number());
+    };
+    auto actual=run(true);
+    if (capacity) return;
+    check(actual==run(false),"paged PCG differs from resident field or residual");
+}
+
 void dense_pairs(const Path& dir) {
     const auto file=fixture(dir,1);
     auto data=read_json(file).object();
@@ -883,6 +945,11 @@ void exercise(const Path& base) {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if (argc==2 && std::string(argv[1])=="--row-capacity") {
+        Scratch tmp;
+        row_replay(tmp.dir/"replay",524288,true);
+        return 0;
+    }
     if (argc==3 && std::string(argv[1])=="--benchmark-devices") {
         Scratch tmp;
         const std::string count=argv[2];
@@ -909,6 +976,7 @@ int main(int argc,char** argv) try {
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");
     dense_pairs(tmp.dir/"dense");
+    row_replay(tmp.dir/"replay",16385);
     malformed(tmp.dir/"invalid");
     return 0;
 } catch (const std::exception& e) {

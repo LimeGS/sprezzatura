@@ -130,6 +130,15 @@ void paged_solve(const Fixture& f) {
     auto audit=parse_json(verify_streamed(resident,f.folder,1));
     check(std::abs(audit.at("residual").number()-end.at("residual").number())<1e-10,
           "AFV streamed audit");
+    auto solver=doc.at("solver").object();
+    solver["spill_rows"]=Json(true);
+    doc["solver"]=Json(solver);
+    std::ofstream(file)<<Json(doc).dump();
+    o.output=f.folder/"replay";
+    const auto replay=run();
+    check(replay.at("spill_rows").boolean() &&
+          replay.at("field_sha256").str()==end.at("field_sha256").str() &&
+          replay.at("residual").number()==end.at("residual").number(),"AFV row replay");
     mask.data[3]=0;
     std::filesystem::remove(f.folder/"m.npy");
     save_array(f.folder/"m.npy",mask,"|b1");

@@ -117,7 +117,7 @@ Discard all pages if the function throws. Each supported run for long
 pairs can contain up to 1,048,576 vertices. Disk sweeps cache a support
 region of at most 32 nodes per axis and write private stencil pages.
 A window can use a row through either endpoint. The solver reads the far
-endpoint from the global iterate. The local matrix must still fit in RAM.
+endpoint from the global iterate. For dense CPU windows, use `solver.spill_rows` to page the local matrix.
 Sweeps rebuild the pages on restart. They accept AFV v1 directly and do
 not read historical Python pair catalogs. Use a resident recipe for
 prediction-based winding cuts.

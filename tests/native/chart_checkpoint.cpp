@@ -50,5 +50,35 @@ int main() {
     fs::remove(obj);
     fs::rename(base/"external",obj);
     std::ofstream(obj,std::ios::app)<<"# tamper\n";
-    return reject()?0:4;
+    if (!reject()) return 4;
+    auto level=old/"level";
+    std::string name="tile-000000000-000000000";
+    auto dir=level/"render"/name;
+    fs::create_directories(dir);
+    std::ofstream(level/"map.npz")<<"map";
+    std::ofstream(identity)<<R"({"ct":{"backend":"vc_reader-zarr-v2-checked-v1",
+        "sampler":"vc_reader-float64-support-v1","native_runtime":"test",
+        "sampler_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"export_tifxyz":false})";
+    auto canvas=parse_json(R"({"pitch":1,"width":32,"height":16,"row_offset":0,"column_offset":0,
+        "u0":10,"v_top":30,"global_u0":10,"global_v_top":30})");
+    Json::Object files;
+    for (auto file:{"image.png","mask.png","mapping.npz"}) {
+        std::ofstream(dir/file)<<file;
+        files.emplace(file,Json(file_hash(dir/file)));
+    }
+    std::ofstream(dir/"TILE.json")<<Json(Json::Object{{"canvas",canvas},{"directory",Json(name)},
+        {"rendering",Json(Json::Object{{"canvas",canvas}})},{"tifxyz",Json(Json::Object{})},
+        {"files",Json(files)}}).dump();
+    Json tile(Json::Object{{"level_index",parse_json("0")},{"canvas",canvas},
+        {"receipt_sha256",Json(file_hash(dir/"TILE.json"))}});
+    Json recipe(Json::Object{{"schema",Json(std::string("sprezzatura-tile-recovery-v1"))},
+        {"identity_sha256",Json(file_hash(identity))},{"map_sha256",Json(file_hash(level/"map.npz"))},
+        {"levels",parse_json(R"(["old/level"])")},{"tiles",Json(Json::List{tile})}});
+    std::ofstream(config)<<recipe.dump();
+    continue_export(config,base/"tiles");
+    if (file_hash(base/"tiles/render"/name/"image.png")!=file_hash(dir/"image.png")) return 5;
+    std::ofstream(dir/"mask.png")<<"changed";
+    try {continue_export(config,base/"bad");}
+    catch (const std::invalid_argument&) {return fs::exists(base/"bad")?6:0;}
+    return 7;
 }

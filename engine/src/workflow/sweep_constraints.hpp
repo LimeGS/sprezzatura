@@ -5,6 +5,7 @@
 #include "wf/field.h"
 #include "wf/pipeline.hpp"
 #include "../solvers/restrict_page.hpp"
+#include "row_replay.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -178,9 +179,8 @@ struct Crop {
 
 // Two target vectors share a local CSR. This is essential when a pair or
 // consensus row touches a free node beyond the one-node gradient halo.
-struct Rows {
-    Dims starts{0},columns;
-    Values coefficients,weights,current,rhs;
+struct Rows : RowPage {
+    std::unique_ptr<RowReplay> replay;
     std::vector<Label> groups;
 
     void finish(double weight,double target,double origin,Label label=-1) {
@@ -188,7 +188,10 @@ struct Rows {
         weights.push_back(weight);
         current.push_back(target);
         rhs.push_back(origin);
-        groups.push_back(label);
+        if (replay) {
+            check(label==-1,"spill_rows does not support consensus groups");
+            if (weights.size()==4096 || columns.size()>=65536) replay->append(*this);
+        } else groups.push_back(label);
     }
 
     void add(Index a,double weight,double target,double origin,Index b=SIZE_MAX) {
@@ -218,7 +221,7 @@ struct Rows {
         };
         // Large tables can be sparse in this crop. Reserve only the touching
         // rows and avoid doubling seven buffers as a dense crop grows.
-        if (count>65536 && weight) {
+        if (!replay && count>65536 && weight) {
             Index rows=0,slots=0;
             scan([&](Index,Index b,Index) {
                 const Index width=b==SIZE_MAX ? 1 : 2;

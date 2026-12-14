@@ -54,7 +54,7 @@ component=components/cli/src/winding_field
 # Read regular files from the index, never a recursive copy of the checkout.
 # This excludes local caches, credentials, build trees and unstaged edits.
 git ls-files --error-unmatch --stage -z -- CMakeLists.txt apps/native engine \
-    "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
+    "$component/native/predicates.cpp" "$component/native/predicates.h" "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
     "$component/flattening/slim_cuda.cu" tests/native tests/native.sh \
     'tests/native-*.sh' fixtures/oracle/coupled.rows docs/native.md 'docs/native-*.md' \
     components/{cli,core}/LICENSE components/cli/THIRD_PARTY.md 'components/cli/licenses/*.txt' \

@@ -189,7 +189,7 @@ has a matching `complete/receipt.json`. Keep the history unchanged.
 
 The working set includes one expanded core, local PCG vectors, reader
 buffers and decoded source chunks. The solver scans pair tables in
-batches of 4,096 rows per window. For more than 65,536 pairs with
+batches of 4,096 rows per window. By default, for more than 65,536 pairs with
 positive weight, it first counts the local rows and entries. It then
 reserves space for the local matrix. Duplicate rows keep their order
 and weight. A dense window still needs RAM for each local row.
@@ -203,12 +203,26 @@ current window and the pages with other members of the same groups.
 It also checks the global gauge in batches of labels. Scattered rows
 and interleaved groups can increase disk traffic.
 
-Allow RAM for one page, the page index, and the local compressed sparse
+By default, allow RAM for one page, the page index, and the local compressed sparse
 row (CSR) matrix. The matrix includes all rows in each affected group.
 A dense window or a group that spans the full domain can still require
 substantial RAM. Keep the [NPZ limits](native-arrays.md) in mind.
 The solver removes its temporary directory on normal exit or errors.
 An interrupted process can leave a private `.constraints-*` directory.
+
+For a dense CPU window, set `"spill_rows": true` in `solver` for
+`scroll solve`. This experimental option works with independent rows.
+It accepts priors, pairs, Qual, AFV and NPZ stencils with group −1.
+It rejects CUDA and consensus groups. The default is false.
+
+Each window writes its local rows and both target vectors to a private
+file beside the workspace. On a 64-bit system, allow 32 bytes per row,
+16 bytes per term and 24 bytes per page. The solver ends a page after
+4,096 rows or when its term count reaches 65,536. A row stays intact.
+The PCG operator and global check read back the pages in source order.
+The sums continue across page boundaries. Allow RAM for the largest
+page and the crop vectors. Each matrix product reads the rows again.
+The receipt records `spill_rows` when active.
 
 Each target window can contain at most 67,108,864 scalar values.
 The largest crop on each axis is at most the
@@ -227,7 +241,7 @@ workspace lock and records a `stale_staging` warning in the event log.
 Before each sweep the solver checks that the output filesystem has room
 for one more generation and fails at once otherwise, naming the bytes
 needed and free. On Linux it reserves every block of the new field with
-`posix_fallocate`, so a full disk cannot interrupt a sweep that has started.
+`posix_fallocate`. Allow separate space for scratch files and receipts.
 
 `--keep-sweeps K` keeps the field of only the latest K sweeps. For each
 older sweep the solver writes a `PRUNED` marker, then removes its
@@ -256,7 +270,8 @@ or physical accuracy.
 
 On Linux run `bash tests/native-capacity.sh build` from the source root
 with a Release build and at least 520 MiB of free temporary space.
-The script sets a 128 MiB virtual memory limit for the CLI only. The
+The script first solves one dense window with 524,288 pair rows under a
+128 MiB virtual memory limit. The CLI probes use the same limit. The
 192³ FP64 target alone is 162 MiB. The compressed constraint archive
 adds 524,288 rows of 16 slots each. The two decoded slot tables alone
 would occupy 128 MiB. Each row links two neighbors of equal value.

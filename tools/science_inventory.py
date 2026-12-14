@@ -196,6 +196,17 @@ def summary(paths, entries):
             json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
 
+    def unclassified(prefix):
+        pending = [
+            row
+            for row in entries
+            if row.review.kind == "review" and row.source.startswith(prefix + "/")
+        ]
+        return {
+            "definitions": len(pending),
+            "public_names": sum(row.visibility == "public-name" for row in pending),
+        }
+
     return {
         "scope": "source inventory only",
         "modules": len(paths),
@@ -208,6 +219,9 @@ def summary(paths, entries):
                 row.review.kind for row in entries if row.visibility == "public-name"
             )
         ),
+        "unclassified": {
+            owner: unclassified(prefix) for owner, prefix in SOURCES.items()
+        },
         "files": {
             owner: sum(path.startswith(prefix + "/") for path in paths)
             for owner, prefix in SOURCES.items()

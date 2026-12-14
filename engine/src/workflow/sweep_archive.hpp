@@ -144,6 +144,11 @@ public:
         if (!root.empty()) std::filesystem::remove_all(root,ec);
     }
     Index size() const { return rows; }
+    bool grouped() const {
+        if (pages.empty()) return std::any_of(resident.groups.begin(),resident.groups.end(),
+                                              [](Label label){return label>=0;});
+        return std::any_of(pages.begin(),pages.end(),[](const Page& p){return p.maximum>=0;});
+    }
     bool absolute(bool fp32=false) const {
         if (pages.empty()) return resident.absolute(fp32);
         if (fp32) {

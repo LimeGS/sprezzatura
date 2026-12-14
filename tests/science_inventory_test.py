@@ -70,6 +70,10 @@ class _Private:
         self.assertEqual(
             audit.summary(paths, rows), audit.summary(*audit.inventory(self.root))
         )
+        self.assertEqual(
+            audit.summary(paths, rows)["unclassified"]["core"],
+            {"definitions": 3, "public_names": 0},
+        )
         stream = io.StringIO()
         audit.report(rows, stream)
         self.assertEqual(

@@ -9,6 +9,7 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "sweep_archive.hpp"
+#include "afv_recipe.hpp"
 #include "cuda_field.hpp"
 #include <future>
 
@@ -186,17 +187,26 @@ struct Plan {
                 // Trace once over the entire aligned map. Cropping per
                 // window would change ridge seeds and cut crossing curves.
                 const auto& f=j.at("fibres");
-                keys(f,{"qual","layout","weight","downsample","support"});
-                if (f.has("layout")) r.qual_layout=f.at("layout").str();
                 if (f.has("weight")) r.fibre_weight=f.at("weight").number();
-                const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
-                require((r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2") &&
-                        std::isfinite(r.fibre_weight) && r.fibre_weight>0 &&
-                        (factor==2 || factor==4),"invalid Qual options");
-                r.downsample=static_cast<int>(factor);
-                require(disk::qual_supported(shape,r.downsample),"invalid Qual map extent");
-                r.qual.path=pin(f.at("qual"));
-                if (f.has("support")) r.qual_support.path=pin(f.at("support"));
+                require(std::isfinite(r.fibre_weight) && r.fibre_weight>0,"invalid fibre weight");
+                if (f.has("afv")) {
+                    keys(f,{"afv","geometry","source","weight","max_pairs","lags_um","long_weight"});
+                    r.afv.path=pin(f.at("afv"));
+                    if (f.has("geometry")) r.afv_geometry.path=pin(f.at("geometry"));
+                    if (f.has("source")) r.afv_source=f.at("source").str();
+                    if (f.has("max_pairs")) r.max_pairs=f.at("max_pairs").size_value();
+                    parse_afv_lags(f,r);
+                } else {
+                    keys(f,{"qual","layout","weight","downsample","support"});
+                    if (f.has("layout")) r.qual_layout=f.at("layout").str();
+                    const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
+                    require((r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2") &&
+                            (factor==2 || factor==4),"invalid Qual options");
+                    r.downsample=static_cast<int>(factor);
+                    require(disk::qual_supported(shape,r.downsample),"invalid Qual map extent");
+                    r.qual.path=pin(f.at("qual"));
+                    if (f.has("support")) r.qual_support.path=pin(f.at("support"));
+                }
             }
             archive.read(r,mask,count,root.parent_path());
         }

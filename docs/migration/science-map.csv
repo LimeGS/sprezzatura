@@ -152,7 +152,7 @@ cli.tool_settings,*,control,,,,Tool request parsing.
 cli.util,*,control,,,,File utilities.
 cli.uvw,sample_w_gradient reference_points,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Compare reference alignment and W sampling.
 cli.uvw,transport correspondence_transport,candidate,uvw.hpp,export_uvw,native/uvw.cpp,Check trajectory transport across field levels.
-cli.uvw,uvw_to_xyz xyz_to_uvw,gap,,,,Verify bidirectional coordinate queries independently of the stack exporter.
+cli.uvw,uvw_to_xyz xyz_to_uvw,candidate,uvw_query.hpp,query_uvw,native/uvw_query.cpp,Check local branch admission and round trips with OBJ references.
 cli.uvw_intersections,trajectory_hits,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Compare plane intersections.
 cli.uvw_pipeline,export_existing,candidate,uvw.hpp,export_uvw,native/uvw.cpp,Compare reference sheet correspondence.
 cli.uvw_workers,compute_geometry,alternative,uvw.hpp,export_uvw,native/uvw.cpp,Check geometry and support across levels.
@@ -199,7 +199,7 @@ core.field_certification,*,reference,,,,Historical certificate generator and ver
 core.field_constraints,QuadraticConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Test gauge anchoring.
 core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,native_restrict.py,Verify constant mode detection.
 core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,native_restrict.py,Compare restricted row membership and terms.
-core.field_constraints,QuadraticConstraints.robust_weights,gap,,,,Compare robust reweighting and scale selection.
+core.field_constraints,QuadraticConstraints.robust_weights,candidate,relations.h,wf_robust_weights_v1,native/robust_weights.cpp,Check profiled centers and explicit centering weights separately.
 core.field_constraints,combine_constraints,alternative,restrict.h,wf_stencil_stack_v1,native_restrict.py,Compare stacked row identities.
 core.field_constraints,consensus_constraints,alternative,consensus.h,wf_consensus_create_v1,native_grid.py,Compare the grouped objective with identical samples.
 core.field_constraints,sample_matrix,alternative,grid.h,wf_grid_stencil_v1,native_grid.py,Native stencils use local terms.

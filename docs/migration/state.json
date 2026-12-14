@@ -1,4 +1,11 @@
 {
+  "native_data_routes": {
+    "date": "2026-12-14",
+    "guide": "docs/native-workflow.md",
+    "crop": "PHerc0139 CPU",
+    "physical_review": "unassessed",
+    "qualified": false
+  },
   "science_and_routes": {
     "date": "2026-12-14",
     "inventory": "docs/migration/science-map.csv",

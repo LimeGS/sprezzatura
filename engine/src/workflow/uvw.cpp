@@ -1,4 +1,5 @@
 #include "wf/uvw.hpp"
+#include "uvw_batch.hpp"
 #include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
 #include "wf/pipeline.hpp"
@@ -304,6 +305,11 @@ UV diff(UV a,UV b) {return {a[0]-b[0],a[1]-b[1]};}
 double det(UV a,UV b) {return a[0]*b[1]-a[1]*b[0];}
 double length(UV a) {return std::hypot(a[0],a[1]);}
 
+bool usable(const Mesh& m,Shape f) {
+    auto a=diff(m.uv[f[1]],m.uv[f[0]]),b=diff(m.uv[f[2]],m.uv[f[0]]);
+    return norm(normal(m,f))>1e-20 && std::abs(det(a,b))>1e-12*length(a)*length(b);
+}
+
 // Median-split AABB tree for the inverse. Distant UV islands can lie next
 // to the current point in XYZ. A triangle adjacency walk would miss them.
 struct Index {
@@ -316,11 +322,7 @@ struct Index {
         require(m.uv.size()==m.vertices.size(),"reference needs per-vertex UV");
         for(auto v:m.vertices) require(std::isfinite(norm(v)),"invalid XYZ");
         for(auto uv:m.uv) require(std::isfinite(length(uv)),"invalid UV");
-        for(auto f:m.faces) {
-            auto a=diff(m.uv[f[1]],m.uv[f[0]]),b=diff(m.uv[f[2]],m.uv[f[0]]);
-            if(norm(normal(m,f))>1e-20 && std::abs(det(a,b))>1e-12*length(a)*length(b))
-                faces.push_back(f);
-        }
+        for(auto f:m.faces) if(usable(m,f)) faces.push_back(f);
         require(!faces.empty(),"no usable reference faces");
         build(0,faces.size());
     }
@@ -370,6 +372,7 @@ struct Inverse {
     double radius=.25*field.h, epsilon=1e-9*field.h;
     bool found=false;
     unsigned work=0;
+    bool discover=false;
 
     Byte inspect(Shape f,Vec p) {
         if(norm(p-base)>radius+epsilon) return 0;
@@ -381,6 +384,7 @@ struct Inverse {
         UV q;
         for(int d=0;d<2;d++)
             q[d]=(1-s-t)*m.uv[f[0]][d]+s*m.uv[f[1]][d]+t*m.uv[f[2]][d];
+        if(discover && !found) uv=q;
         if(!(length(diff(uv,q))<=1e-6)) return 2;
         found=true;
         return 0;
@@ -456,6 +460,17 @@ struct Inverse {
     }
 };
 
+Byte align_reference(Pixel& px,const Index& index,Volume& field,UV uv,double w,Vec n) {
+    Sample s;
+    auto q=px.base;
+    if(!field.sample(q,s) || norm(s.g)<=1e-12/field.h ||
+       std::abs(s.w-w)>.25*field.h*norm(s.g) ||
+       std::abs(dot(n,s.g))<=1e-8*norm(n)*norm(s.g) ||
+       field.move(q,w,1e-10) || norm(q-px.base)>.25*field.h) return 1;
+    px.base=q;
+    return Inverse{index,field,q,uv}.verify();
+}
+
 struct Paused {};
 void check_stop(const Path& out) {if(fs::exists(out/"STOP")) throw Paused{};}
 
@@ -495,17 +510,7 @@ std::vector<Pixel> raster(const Index& index,Volume& field,Canvas canvas,double 
         if(i%256==0) check_stop(out);
         auto& px=pixels[i];
         if(px.cause) continue;
-        Sample s;
-        auto q=px.base;
-        if(!field.sample(q,s) || norm(s.g)<=1e-12/field.h ||
-           std::abs(s.w-w)>.25*field.h*norm(s.g) ||
-           std::abs(dot(normals[i],s.g))<=1e-8*norm(normals[i])*norm(s.g) ||
-           field.move(q,w,1e-10) || norm(q-px.base)>.25*field.h) {
-            px.cause=1;
-            continue;
-        }
-        px.base=q;
-        px.cause=Inverse{index,field,q,canvas.pixel(i)}.verify();
+        px.cause=align_reference(px,index,field,canvas.pixel(i),w,normals[i]);
     }
     return pixels;
 }
@@ -883,6 +888,76 @@ std::string level_name(std::size_t i) {
     return "level-"+std::to_string(10000+i).substr(1);
 }
 } // namespace
+
+// The inverse uses the same enclosed trajectory as export_uvw. Recover its
+// first UV hit, then reject any independent branch before forward replay.
+std::vector<uvw_detail::Result> uvw_detail::resolve(
+        const Path& source,const Path& mask,Geometry geometry,const Mesh& mesh,
+        double reference,UV band,bool inverse,std::span<const Vec> points) {
+    Volume field(source,geometry,mask);
+    Index index(mesh);
+    std::vector<Result> results(points.size());
+    std::vector<Vec> uvw(points.begin(),points.end());
+    std::vector<std::size_t> active;
+    std::vector<Pixel> pixels(points.size());
+    for(std::size_t i=0;i<points.size();++i) {
+        auto& row=results[i];
+        if(inverse) {
+            Sample s;
+            if(!field.sample(points[i],s)) {row.cause=names[3];continue;}
+            uvw[i][2]=s.w;
+        }
+        if(uvw[i][2]<band[0] || uvw[i][2]>band[1]) {row.cause=names[9];continue;}
+        if(inverse) {
+            Vec base=points[i];
+            if(auto code=field.move(base,reference)) {row.cause=names[code];continue;}
+            Inverse search{index,field,base,{}};
+            search.discover=true;
+            if(auto code=search.verify()) {row.cause=names[code];continue;}
+            uvw[i]={search.uv[0],search.uv[1],uvw[i][2]};
+        }
+        active.push_back(i);
+    }
+
+    // Visit faces in source order. A point on a shared edge keeps the
+    // lowest face ID. Overlapping UV with different XYZ is ambiguous.
+    auto u=[&](std::size_t i){return uvw[i][0];};
+    std::ranges::sort(active,{},u);
+    for(std::size_t id=0;id<mesh.faces.size() && !active.empty();++id) {
+        auto f=mesh.faces[id];
+        if(!usable(mesh,f)) continue;
+        auto o=mesh.uv[f[0]],a=diff(mesh.uv[f[1]],o),b=diff(mesh.uv[f[2]],o);
+        double lo=std::min({o[0],mesh.uv[f[1]][0],mesh.uv[f[2]][0]});
+        double hi=std::max({o[0],mesh.uv[f[1]][0],mesh.uv[f[2]][0]});
+        double pad=2e-9*(hi-lo);
+        auto it=std::ranges::lower_bound(active,lo-pad,{},u);
+        for(;it!=active.end() && u(*it)<=hi+pad;++it) {
+            auto i=*it;
+            auto& px=pixels[i];
+            auto delta=diff({uvw[i][0],uvw[i][1]},o);
+            double s=det(delta,b)/det(a,b),t=det(a,delta)/det(a,b);
+            if(!(std::min({s,t,1-s-t})>=-1e-9)) continue;
+            Vec q=(1-s-t)*mesh.vertices[f[0]]+s*mesh.vertices[f[1]]+t*mesh.vertices[f[2]];
+            if(px.cause==1) {
+                px.cause=0;
+                px.base=q;
+                results[i].face=id;
+                results[i].barycentric={1-s-t,s,t};
+            } else if(norm(q-px.base)>=1e-7) px.cause=2;
+        }
+    }
+    for(auto i:active) {
+        auto& row=results[i];
+        auto& px=pixels[i];
+        UV uv{uvw[i][0],uvw[i][1]};
+        if(!px.cause) px.cause=align_reference(px,index,field,uv,reference,normal(mesh,mesh.faces[row.face]));
+        if(!px.cause) px.cause=transport(px,index,field,uv,reference,uvw[i][2],Frame{{},1});
+        if(!px.cause && inverse && norm(px.xyz-points[i])>.25*field.h) px.cause=7;
+        row.cause=names[px.cause];
+        if(!px.cause) row.coordinates=inverse?uvw[i]:px.xyz;
+    }
+    return results;
+}
 
 std::string export_uvw(const Path& config,const Path& output) {
     std::map<Path,std::string> inputs;

@@ -23,6 +23,18 @@ typedef struct {
     int converged, zero_gauge;  // zero_gauge describes the last inner solve
 } wf_relation_report_v1;
 
+// Evaluate Huber row weights at a supplied field without an iterative solve.
+// Read only nodes, device (-1), and the observation CSR from field. Supply
+// nodes finite values in x and a positive delta. Pass NULL and 0 for the
+// profiled Huber centers, or supply rows nonnegative center weights to use
+// weighted means. Absolute observations (group -1) are never centered.
+// effective and factors each hold rows doubles. The shared capacity is the
+// smaller buffer length. Keep both outputs disjoint from each other and the
+// inputs. Zero on success. On failure discard both outputs.
+int wf_robust_weights_v1(const wf_field_input_v1* field, const double* x, size_t nodes,
+                         double delta, const double* center_weights, size_t center_count,
+                         double* effective, double* factors, size_t capacity, char error[256]);
+
 // CPU FP64 profiled Huber loss and squared lower-bound hinges. field supplies
 // the original quadratic rows, prescribed anchors (NaN for free) and the PCG
 // budget. Do not add an implicit anchor. The solver selects the gauge of

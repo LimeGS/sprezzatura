@@ -28,6 +28,13 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 | Surface, field and CT agreement | [audit-surface](native-surface-audit.md) | `wf/surface_audit.hpp` · `wf::flow::audit_surface` |
 | Historical solver checkpoint | [recover-field](native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
 | Disk chart | [prepare-chart](native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_disk` |
+| Chart recovery | [recover-chart](native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::import_checkpoint` |
+| Arrival field | [solve-arrival](native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
+| UVW and XYZ | [query-uvw](native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
+| Physical fibre tiles | [split-afv](native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |
+| Evaluation | [split-fibres and split-geometry](native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
+| Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
+| CT atlas | [build-atlas](native-atlas.md) | `wf/atlas.hpp` · `wf::flow::build_atlas` |
 | Adjacent turns | [splice-turns](native-splice.md) | `wf/splice.hpp` · `wf::flow::splice_turns` |
 | Radial mesh | [extract-range](native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
 | Combined mesh | [join-ranges](native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |

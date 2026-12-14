@@ -91,6 +91,8 @@ struct Recipe {
     Geometry map_geometry;
     std::optional<LasagnaSampling> lasagna_sampling;
     Source lasagna_presence, qual_support;
+    std::vector<double> lags_um{};
+    double long_weight = 1;
     bool save_map_support() const { return map_shape && qual && !qual_support; }
     const Shape& source_shape() const { return map_shape ? *map_shape : shape; }
     const Geometry& source_geometry() const { return map_shape ? map_geometry : geometry; }

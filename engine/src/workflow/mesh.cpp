@@ -768,7 +768,7 @@ Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = tr
     return box;
 }
 
-Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch) {
+Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch, Array* rows=nullptr) {
     require(w >= 2 && h >= 2 && w <= pixel_limit/h, "invalid or excessive raster shape");
     require(std::isfinite(pitch) && pitch > 0, "invalid raster pitch");
     std::vector<Vec> normals(mesh.vertices.size());
@@ -784,6 +784,7 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch)
         {{h,w,3},std::vector<double>(3*h*w,nan)},
         {{h,w},std::vector<double>(h*w),"|b1"}
     };
+    if (rows) *rows={{h,w},std::vector<double>(h*w,-1),"<i8"};
     Index covered = 0;
     for (const Face& f : mesh.faces) {
         Bounds bounds;
@@ -824,7 +825,10 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch)
                         grid.normals.data[i] = direction[k];
                     }
                 }
-                if (!grid.mask.data[p]) ++covered;
+                if (!grid.mask.data[p]) {
+                    if (rows) rows->data[p]=double(&f-mesh.faces.data());
+                    ++covered;
+                }
                 grid.mask.data[p] = 1;
             }
         }
@@ -970,7 +974,7 @@ Grid rasterize(const Mesh& mesh, std::size_t width, std::size_t height) {
     return raster(mesh,box,width,height,std::max(span[0]/(width-1),span[1]/(height-1)));
 }
 
-Grid rasterize(const Mesh& mesh, double pitch) {
+static Grid pitched(const Mesh& mesh, double pitch, Array* rows) {
     require(std::isfinite(pitch) && pitch > 0, "invalid raster pitch");
     topology(mesh);
     const auto box = validate_uv(mesh,mesh.uv);
@@ -979,7 +983,15 @@ Grid rasterize(const Mesh& mesh, double pitch) {
         require(cells >= 1 && cells < pixel_limit, "raster exceeds pixel limit");
         return static_cast<Index>(cells)+1;
     };
-    return raster(mesh,box,dim(box.span()[0]),dim(box.span()[1]),pitch);
+    return raster(mesh,box,dim(box.span()[0]),dim(box.span()[1]),pitch,rows);
+}
+
+Grid rasterize(const Mesh& mesh, double pitch) {
+    return pitched(mesh,pitch,nullptr);
+}
+
+Grid rasterize_faces(const Mesh& mesh, double pitch, Array& face_rows) {
+    return pitched(mesh,pitch,&face_rows);
 }
 
 } // namespace wf::flow

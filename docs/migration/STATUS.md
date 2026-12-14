@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native data and geometry routes · 14 December 2026
+
+The [command table](../native-workflow.md) includes physical AFV tiles,
+arrival fields, evaluation splits, UVW queries, atlas replay and mesh reduction.
+CPU comparisons covered 80 fibre and 70 spatial split manifests, 25 arrival
+fields, 128 Huber examples and 125 Deep Zoom cases. One real PHerc0139
+crop passed in CPU mode. Mesh reduction can produce different triangles.
+A historical chart restart uses the UV map and rebuilds solver state.
+These observations do not establish physical acceptance or deployed parity.
+
 ## Scientific migration and local interface checks · 14 December 2026
 
 The [definition inventory](science-inventory.md) identifies possible replacements

@@ -803,14 +803,24 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch,
             for (Index col = start(0); col <= last_x; ++col) {
                 const auto q = diff(UV{box.lo[0]+pitch*col,box.lo[1]+pitch*row},base);
                 const double u = det(q,b)/area, v = det(a,q)/area;
-                const Vec bary{1-u-v,u,v};
+                Vec bary{1-u-v,u,v};
+                require(finite(bary), "invalid barycentric weights");
                 if (*std::min_element(bary.begin(),bary.end()) < -1e-9) continue;
+                // Edge tolerance admits small negative weights. Extrapolation
+                // can move the TIFXYZ origin beyond the CT and invalidate a
+                // whole row. Interpolate in the triangle's convex hull.
+                for (auto& weight : bary) weight = std::max(0., weight);
+                const double ab = bary[0]+bary[1];
+                const double along = ab > 0 ? bary[1]/ab : 0.;
+                const double toward = bary[2]/(ab+bary[2]);
                 Vec position{}, direction{};
-                for (Index j = 0; j < 3; ++j)
-                    for (Index k = 0; k < 3; ++k) {
-                        position[k] += bary[j]*mesh.vertices[f[j]][k];
+                const auto& xyz = mesh.vertices;
+                for (Index k = 0; k < 3; ++k) {
+                    const double edge = std::lerp(xyz[f[0]][k],xyz[f[1]][k],along);
+                    position[k] = std::lerp(edge,xyz[f[2]][k],toward);
+                    for (Index j = 0; j < 3; ++j)
                         direction[k] += bary[j]*normals[f[j]][k];
-                    }
+                }
                 require(finite(position), "unrepresentable interpolated position");
                 direction = unit(direction);
                 const Index p = row*w+col;

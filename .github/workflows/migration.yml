@@ -372,6 +372,8 @@ jobs:
           status=0
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error || status=1
           "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
+          "$SCIENCE_PYTHON" -I tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
           export PATH="$RUNNER_TEMP/grid:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
           "$SCIENCE_PYTHON" -I tools/qualification.py field-sdk || status=1
@@ -380,6 +382,14 @@ jobs:
             "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
             tests/test_qual_native.py tests/test_geometry_native.py) || status=1
           exit "$status"
+      - name: Check scientific products from the installed operations
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        env:
+          SPREZZATURA_SURFACE_APP: ${{ runner.temp }}/grid/engine/src/workflow/workflow_surface_app
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          "$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile cpu \
+            --output "$RUNNER_TEMP/operation-science.json"
       - name: Compare CT masks and values with the installed scientific CLI
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: make test-ct PYTHON=python OUT="$RUNNER_TEMP/ct-check"
@@ -450,6 +460,11 @@ jobs:
             npx --no-install playwright install chromium --only-shell
           )
           studio/.venv/bin/python -I -B tools/studio_loopback.py --cli-python "$SCIENCE_PYTHON"
+      - name: Verify the worker lifecycle and published CPU artifacts with PostgreSQL
+        if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
+        timeout-minutes: 12
+        run: |
+          studio/.venv/bin/python -I -B tools/studio_loopback.py --cli-python "$SCIENCE_PYTHON" --postgres docker
       - name: Preserve the evidence for the installed CPU run
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -465,6 +480,7 @@ jobs:
             ${{ runner.temp }}/restarts/result.json
             ${{ runner.temp }}/cli-replay.xml
             ${{ runner.temp }}/operations.json
+            ${{ runner.temp }}/operation-science.json
           retention-days: 3
           if-no-files-found: error
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU

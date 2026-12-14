@@ -140,6 +140,15 @@ class WorkflowTests(unittest.TestCase):
                 '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
                 commands,
             )
+            self.assertIn("tools/operation_science.py --profile cpu", commands)
+            self.assertIn(
+                'tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
+                commands,
+            )
+            self.assertIn(
+                'tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+            )
+            self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
             self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):
                 self.assertIn(f"tools/golden_cpu.py {mode} --output", commands)

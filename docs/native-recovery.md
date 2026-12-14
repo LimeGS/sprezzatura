@@ -86,6 +86,18 @@ The old solver history, device, tolerances and search directions do not
 transfer. Check the [new solve report](native-sweeps.md) before you use
 the output.
 
+### Select restart resources
+
+With managed `inputs`, add `restart_solver` at the top level of
+`recover.json` to select the new solver resources. For example,
+`"restart_solver": {"spill_rows": true, "preconditioner": "amg", "workers": 2}`
+selects two CPU lanes and [paged rows](native-sweeps.md#page-the-local-rows).
+The accepted keys are `spill_rows`, `preconditioner`, `workers` and
+`device`. The request cannot override the source chunk size or gauge.
+The importer applies the controls during the zero-sweep check and writes
+them into `solve.json`. CUDA requires a working plugin at recovery time.
+Zero-sweep verification does not exercise local PCG or spectral masks.
+
 ## Start from an interrupted sweep or a trilinear coarse solve
 
 For a managed run, add `"committed_seed": true` to the top level of

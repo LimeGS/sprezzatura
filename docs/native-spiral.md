@@ -49,7 +49,11 @@ outward. This convention determines the sign of CT layer offsets.
 
 When several surfaces intersect one node, the radius estimate uses the
 midpoints of observed ranges narrower than 25 µm. A normalized separable
-Gaussian uses nearest-edge padding and never crosses the cut. For filtered
+Gaussian uses nearest-edge padding and never crosses the cut. The Z filter
+uses the first through last rows with accepted hits, as in the
+[reference rasterizer](../components/cli/src/winding_field/spiral_raster.py).
+Empty margins stay in the output. They do not influence sheet selection.
+An internal gap remains part of the filter domain. For filtered
 support at or below `1e-3`, the current implementation uses interpolated
 column medians, then the overall median. The smallest absolute radial
 error wins. Ties favour larger connected area, then earlier source order.
@@ -66,10 +70,76 @@ any limit below, reduce the region.
 
 The current projector estimates candidate cells by summing
 `(angular_span + 2) * (row_span + 2)` over retained faces in grid units.
-Direct Gaussian filtering limits each sigma to 1,250,000 nodes. Per axis,
-`grid_size * effective_kernel_radius` cannot exceed 4,000,000,000.
+Gaussian filtering limits each sigma to 1,250,000 nodes. A kernel of
+radius `floor(4 * sigma + 0.5)` up to 32 uses symmetric pairs, starting
+with the centre and then working inward from the two ends, in the same
+order as SciPy ndimage. For larger kernels the projector combines tails
+at each edge and limits the effective radius to the axis length minus one.
+Per axis, `grid_size * effective_kernel_radius` cannot exceed 4,000,000,000.
 
 [Native tests](../tests/native/spiral.cpp) exercise a moving axis, reversed
 winding, folds, area and radius filters, missing columns, a shifted seam,
 invalid inputs and resuming a large batch of hits. Real scan validation,
 automatic turn segmentation and seam repair are outside this projection.
+
+## Compare synthetic CPU geometry
+
+Run the [comparison](../tests/geometry_reference.py) with the installed
+[scientific packages](migration/qualification.md) and a standalone build.
+Leave `WF_GEOMETRY_LIBRARY` unset so the angular reference uses NumPy.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/geometry_reference.py build/sprezzatura
+```
+
+The harness runs each native command with an empty executable search path.
+The following synthetic comparisons use absolute differences with zero
+relative tolerance. The bounds are regression checks for these fixtures.
+
+| Input | Reference | Checked result |
+| --- | --- | --- |
+| Two overlapping cylindrical strips | `spiral_raster.rasterise` | Four output windows at each of 13 smoothing widths. Exact support and XYZ within `1e-9` µm. |
+| Three open disks | CLI Dirichlet and mean value equations, libigl element ARAP | Parent indices, boundary, faces and metric decision agree. UV error stays within `1e-9` µm. |
+| Open turn with holes | `spiral_sheets.fill_small_holes` and `grid_mesh` | Exact masks, original supported points and face order. Repaired XYZ within `1e-12` µm. |
+| Anisotropic ramp | CLI Lewiner tile, `original.make_map`, `read_turn` and `sample_ct_stack` | Exact extent and oriented area. LSCM edge lengths and decoded XYZ within `1e-8` µm. Exact layer samples and masks. |
+
+The disk test uses the numerical routines on meshes that already have a disk topology.
+It does not exercise the historical memory admission checks or cut selection.
+The ramp uses the native triangulation for both LSCM solvers.
+The two extractors can return different faces. No general topology equivalence
+or physical acceptance follows.
+
+### Unresolved symmetric folds
+
+Run the separate strict comparison for folds with nearly equal radial
+errors. The command returns a failure for any node over the same
+`1e-9` µm bound as the ordinary fold comparison.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/geometry_reference.py build/sprezzatura Geometry.probe_symmetric_folds
+```
+
+Here the 110 µm sheet spans Z from 0 to 5 and the 180 µm sheet spans Z
+from 3 to 6, in µm. At Z = 4 the smoothed estimate can land within a few
+floating point steps of the midpoint. A different winner moves the
+output by 70 µm. These are observed discrepancies on Linux x86-64 with
+NumPy 2.4.6 and SciPy 1.18.1. Counts can vary with CPU math routines.
+
+| Smoothing width (µm) | Nodes differing out of 224 |
+| --- | --- |
+| 1, 2, 3, 4, 5, 7, 8 | 0 at each width |
+| 6 | 3 |
+| 8.5 | 27 |
+| 9 | 6 |
+| 12 | 26 |
+| 16 | 24 |
+| 24 | 13 |
+
+At width 6, the two implementations differed in two normalized Z kernel
+coefficients by up to `6.94e-18`. In a diagnostic replay, using the
+reference coefficients with the same symmetric sums removed the three
+discrepancies. For widths above 8 in this sweep the reference switches
+to FFT convolution along Z. The native projector still uses direct
+convolution with combined tails. The exact radial ordering and
+component-area tiebreak remain in force. The ordinary comparisons do
+not establish parity for these near ties.

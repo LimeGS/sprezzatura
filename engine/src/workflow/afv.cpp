@@ -1,4 +1,7 @@
 #include "afv_detail.hpp"
+#include "edge_samples.hpp"
+#include "stencil_fold.hpp"
+#include "../solvers/gauge.hpp"
 #include "wf/sampling.hpp"
 #include <utility>
 
@@ -176,16 +179,6 @@ bool jump(Vec a, Vec b, const std::vector<TileView>& tiles, const AfvOptions& op
     return x > 1e-6 && y > 1e-6 && checked(ab) / x / y < options.cut_min_cosine;
 }
 
-bool same_weights(const Stencil& a, const Stencil& b) {
-    for (auto term : a) {
-        if (!term.coefficient) continue;
-        if (std::none_of(b.begin(), b.end(), [&](Term other) {
-            return term.index == other.index && term.coefficient == other.coefficient;
-        })) return false;
-    }
-    return true;
-}
-
 class Sampler {
     const PhysicalGrid& grid;
     Index available;
@@ -229,8 +222,12 @@ public:
             if (i==arc.size()) return points.back();
             if (arc[i]==t) return points[i];
             Vec p=points[i-1];
-            const double ratio=(t-arc[i-1])/(arc[i]-arc[i-1]);
-            for (Index k=0;k<3;++k) p[k]+=ratio*(points[i][k]-p[k]);
+            // The historical chain sampler computes the slope first.
+            // Reversing these operations changes quantized stencil weights.
+            for (Index k=0;k<3;++k) {
+                const double slope=(points[i][k]-p[k])/(arc[i]-arc[i-1]);
+                p[k]+=slope*(t-arc[i-1]);
+            }
             return p;
         };
         const double floor=*std::min_element(grid.spacing.begin(),grid.spacing.end());
@@ -245,21 +242,18 @@ public:
                 require(available,"AFV pair limit exceeded");
                 --available;
                 auto x=grid.constraint_stencil(a), y=grid.constraint_stencil(b);
-                require(x && y && !same_weights(*x,*y),"invalid AFV long pair");
+                require(x && y && !stencil_detail::same_weights(*x,*y),"invalid AFV long pair");
                 add(*x,*y,options.long_weight);
             }
         }
     }
 
     void segment(Vec a, Vec b) {
-        double square = 0;
-        Vec step;
         for (Index k = 0; k < 3; ++k) {
             a[k] = checked(grid.origin[k] + grid.spacing[k] * a[k]);
             b[k] = checked(grid.origin[k] + grid.spacing[k] * b[k]);
-            step[k] = checked(b[k] - a[k]);
-            square += step[k] * step[k];
         }
+        const auto square = spline_detail::squared_norm(a, b);
         if (!square) return;
         auto length = std::sqrt(checked(square));
         auto spacing = *std::min_element(grid.spacing.begin(), grid.spacing.end());
@@ -267,17 +261,15 @@ public:
         require(count <= double(available), "AFV pair limit exceeded");
         auto n = Index(count);
         available -= n;
-        for (double& s : step) s /= count;
+        const spline_detail::EdgeSamples samples(a, b, n);
         auto previous = a;
         auto stencil = grid.constraint_stencil(a);
         require(bool(stencil), "AFV point outside grid");
         for (Index i = 1; i <= n; ++i) {
-            Vec next = b;
-            if (i != n)
-                for (Index k = 0; k < 3; ++k) next[k] = a[k] + i * step[k];
+            const Vec next = samples(i);
             auto current = grid.constraint_stencil(next);
             require(bool(current), "AFV sample outside grid");
-            require(previous == next || !same_weights(*stencil, *current),
+            require(previous == next || !stencil_detail::same_weights(*stencil, *current),
                     "indistinguishable AFV interpolation weights");
             add(*stencil,*current,weight);
             previous = next;
@@ -375,6 +367,7 @@ std::vector<FibreChain> read_fibre_chains(const Path& file, const Path& geometry
 static Constraints collect(const Path& file, Shape shape, const Geometry& geometry,
                            double weight, const AfvOptions& options,
                            const std::function<void(Constraints&&)>& sink) {
+    require_constraint_arithmetic();
     require(options.lags_um.size()<=64 && options.long_weight>0 &&
             std::isfinite(options.long_weight),"invalid AFV lag options");
     for (double lag:options.lags_um)

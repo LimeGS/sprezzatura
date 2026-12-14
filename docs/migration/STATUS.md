@@ -16,6 +16,64 @@ On seven synthetic crops with known layers (outside this repository), the unlock
 With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
 The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
 
+## Scientific checks and paging · 14 December 2026
+
+**Software work remains open.** The [source inventory](science-inventory.md)
+covers 3,429 definitions. The [helper map](science-helpers.csv) now traces
+the 1,713 previously unclassified sites. Of 1,369 public sites, 302 have
+candidate counterparts and 373 have alternatives. Classification alone
+does not establish equivalence. Earlier entries below describe prior cuts.
+
+### Evidence from this Linux CPU integration
+
+- All 82 native tests passed with CT and HTTP enabled. The 18 installed
+  field and SDK suites, 40 Qual and geometry adapter checks, 12 AMG cases
+  and the five steps of the CT campaign passed. The installed Python
+  payloads matched this checkout. The local dependency versions differ
+  from the release lock. The [state record](state.json) lists the versions.
+- [Fibre assembly](../native-afv.md) matched the reference on 319 AFV pairs
+  and 1,090 stacked rows. The maximum field difference was `2.22e-16`.
+  Checks include original slots, replacement targets, spline sampling and
+  a CLI catalog built from SQLite.
+- The [ordinary fold comparison](../native-spiral.md) passed 52 windows.
+  A separate strict test failed at 6 of 13 symmetric widths. A different
+  selected sheet displaced a node by up to 70 µm. All six helical
+  [correction cases](../native-correction.md) passed. Parallel fibres
+  failed one affine case with a maximum difference of `1.716e-8` sheets
+  against a `1e-8` limit. Both diagnostics retain their original bounds.
+- The real PHerc0139 w035 CPU crop converged. The maximum projection
+  error was 0.002647 sheets against a 0.003 limit. Physical review remains
+  open. The packaged C++ executable replayed a historical field byte for
+  byte and completed the demo and verification without Python on PATH.
+
+### Scope of memory and deployment checks
+
+The [paged solver](../native-sweeps.md) and [streamed audit](../native-stream-verify.md)
+handled 524,288 pairs under a 128 MiB address-space limit. This excludes
+disk and the OS page cache. The solver supports grouped rows, with a
+resident window, group metadata and, for AMG, matrix fill and hierarchy.
+The FP64 [CUDA replay](../field-cuda.md#paged-schwarz-rows) uses Jacobi
+and host row projections. NVCC 13.0.88 built the sm_75 library. Execution
+on a device is pending. Persistent sessions and checks outside the
+quadratic, aligned-grid audit can still load the full problem.
+
+All 59 [host routes](operation-replay.md) passed contract checks.
+The separate installed CLI product campaign on synthetic data failed.
+
+| Result | Count | Scope |
+| --- | ---: | --- |
+| Passed | 45 | Products or command diagnostics checked |
+| Failed | 5 | Four memory admission failures with no visible cgroup mount and one atlas disk reserve failure |
+| Unexecuted | 5 | Setup or prerequisite failures |
+| Blocked | 4 | Pinned Qual V2 model, two operations with historical AppRun and enforced cgroup limits, original Helena tools and pins |
+
+The portable CPU matrix also failed memory admission. Resource guards
+remain active. The [local service rehearsal](studio-loopback.md) exercised
+PostgreSQL 17.12, SQLite, HTTPS, competing claims and publication of
+11 CPU demo artifacts. A separate local OIDC provider completed the
+authorization code flow with PKCE. Container and remote worker acceptance,
+production-scale performance and macOS ARM64 remain open.
+
 ## CUDA cell rows · 14 December 2026
 
 The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for
@@ -39,7 +97,7 @@ have a review category. The index includes 286 possible direct counterparts
 and 389 alternatives among those sites. Alternatives can have API, algorithm,
 format and memory differences. The remaining public categories include
 orchestration, optional AI, reference, vendor and signature rows. A total
-of 1,713 non-public or nested sites still have no individual classification.
+of 1,713 non-public or nested sites lacked a classification at that cut.
 The absence of an explicit gap row cannot establish functional parity.
 
 The integrated CPU build passed 81 native tests. A separate local comparison
@@ -58,14 +116,14 @@ review and hardware evidence separate.
 
 The [inventory](science-inventory.md) now classifies every public name in the
 selected modules. Review the [documented differences](science-map.csv) before choosing
-a migration path. Private and nested definitions still need individual review.
+a migration path. The later helper map covers private and nested definitions.
 A native alternative can change file formats, numerics or memory limits.
 
 The standalone source archive passed 71 CPU tests. The packaged binary
 replayed a historical field and 25 groups of eight competing recoveries.
 The experimental independent-row CPU path handled 524,288 pairs in one
 window with a 128 MiB address-space limit. This excludes the operating
-system page cache and scratch storage. Grouped and CUDA rows remain resident.
+system page cache and scratch storage. That test covered only independent CPU rows.
 See [coherence](../native-coherence.md), [predicates](../native-predicates.md) and
 [patch assembly](../native-patches.md) for the native library interfaces.
 

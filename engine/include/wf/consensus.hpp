@@ -23,6 +23,9 @@ public:
     Vector rhs() const;
     Vector diagonal() const;
     Vector residual(std::span<const double> field) const;
+    // Override the centering weights for this residual only. Supply one
+    // finite nonnegative value per row. Zero mass gives a zero mean.
+    Vector residual(std::span<const double> field, std::span<const double> center_weights) const;
     double energy(std::span<const double> field) const;
 
     // Retain even the exterior-only observations in the group means.
@@ -39,6 +42,7 @@ private:
     std::size_t nodes_;
     std::vector<Row> rows_;
     std::map<std::int64_t, Group> groups_;
-    Vector center(Vector values, bool weighted) const;
+    Vector center(Vector values, bool weighted, std::span<const double> center_weights = {}) const;
+    Vector differences(std::span<const double> field) const;
 };
 }  // namespace wf

@@ -5,6 +5,7 @@
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 
 using namespace wf::flow;
 
@@ -34,11 +35,12 @@ Vec point(const SpiralOptions& o, std::size_t c, double radius, double z) {
     return {0.25*z + radius*std::cos(angle), radius*std::sin(angle), z};
 }
 
-void strip(Mesh& mesh, const SpiralOptions& o, double radius, std::size_t first, std::size_t last) {
+void strip(Mesh& mesh, const SpiralOptions& o, double radius, std::size_t first, std::size_t last,
+           double bottom = 0, double top = 2) {
     for (auto c = first; c <= last; ++c) {
         const auto i = mesh.vertices.size();
-        mesh.vertices.push_back(point(o, c, radius, 0));
-        mesh.vertices.push_back(point(o, c, radius, 2));
+        mesh.vertices.push_back(point(o, c, radius, bottom));
+        mesh.vertices.push_back(point(o, c, radius, top));
         if (c == first) continue;
         mesh.faces.push_back({i-2,i,i+1});
         mesh.faces.push_back({i-2,i+1,i-1});
@@ -68,7 +70,37 @@ void verify(const SpiralOptions& o, const Grid& g, double radius, std::size_t ho
     }
 }
 
+// Height outside the observed rows cannot influence which fold wins.
+// A reference with nearest-edge padding switches to the outer sheet at Z=3.
+void folded_projection() {
+    auto o = options();
+    o.umbilicus = {{-4,0,-16},{5,0,20}};
+    o.columns = 32;
+    o.smoothing_um = 4;
+    Mesh mesh;
+    strip(mesh,o,110,0,31,0,4);
+    strip(mesh,o,180,0,31,1,6);
+    for (auto [start, height] : {std::pair{0,7}, {0,20}, {-13,20}, {-4,16}}) {
+        o.rows = height;
+        o.z_start = start;
+        const auto g = spiral_grid(mesh,o);
+        for (int r=0; r<height; ++r) for (std::size_t c=0; c<o.columns; ++c) {
+            const int z = start+r;
+            const auto i = r*o.columns+c;
+            if (z<0 || z>6) {
+                check(!g.mask.data[i] && std::isnan(g.xyz.data[3*i]), "filled empty margin");
+                continue;
+            }
+            const auto expected = point(o,c,z<3 ? 110 : 180,z);
+            check(g.mask.data[i] == 1, "missing fold sample");
+            for (int k=0; k<3; ++k)
+                check(std::abs(g.xyz.data[3*i+k]-expected[k]) < 1e-9, "wrong folded sheet");
+        }
+    }
+}
+
 void run() {
+    folded_projection();
     auto o = options();
     Mesh mesh;
     strip(mesh, o, 200, 0, 11);

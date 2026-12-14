@@ -78,6 +78,23 @@ void long_pairs(const Fixture& f) {
         total+=n;
     });
     check(total==4099,"incomplete AFV pages");
+
+    // Frozen from winding_field.long_pairs.chain_pairs and Core's
+    // constraint_stencils. Interpolating the distance ratio first loses bits.
+    f.make();
+    f.single_edge({0,1,2},{2.75,2.75,1});
+    std::ofstream(f.frame)<<
+        R"({"source":"scan","origin_xyz_um":[10,-2,4],"spacing_xyz_um":[1,2,0.5]})";
+    o.geometry_path=f.frame;
+    o.lags_um={1};
+    const auto angled=afv_constraints(f.path,{4,5,7},{{10,-2,4},{1,2,.5}},2,o);
+    const auto j=(9+4)*16+8; // Nine short rows, then the pair from 2 to 3 μm.
+    check(angled.nodes.data.at(j)==50 && angled.coefficients.data.at(j)==-0x1.6720c6e1d9e50p-4,
+          "AFV long-pair interpolation order");
+    f.single_edge({0,1,2},{2.5625,1,2});
+    const auto axis=afv_constraints(f.path,{4,5,7},{{10,-2,4},{1,2,.5}},2,{f.frame});
+    check(axis.coefficients.data.at(4*16+8)==-0x1.baaaaaaaaaaa0p-1,
+          "AFV stationary-axis interpolation order");
 }
 
 void paged_solve(const Fixture& f) {

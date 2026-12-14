@@ -41,6 +41,37 @@ area, boundary edges, nonmanifold edges, inconsistent edge directions and
 duplicate triangles. It does not finalize a historical SQLite database
 or export its components.
 
+## Sample physical fibre paths
+
+Use `curve_arclength(points, scale)` for cumulative distances. The first
+entry is zero. The function multiplies each segment length by a positive
+scale before accumulating it. The default is one. Use millimetres per
+voxel for an isotropic voxel path in a millimetre calculation.
+
+Use `spline_samples(points, low, high, pitch)` for physical XYZ paths.
+The function clips each input edge separately to the closed box. It
+retains both endpoints of each nonzero clipped edge. Use `spline_pairs`
+with the same arguments for ordered adjacent pairs. Neither function
+connects successive edges across a gap. Both accept a fifth argument
+that limits total pairs. The default is 1,048,576. A larger result fails.
+
+Use `supported_pieces(points, shape, mask)` on voxel XYZ coordinates
+before clipping. The flat mask follows ZYX order. The function samples
+every edge at intervals of at most a quarter voxel. It drops an entire
+edge when any sample lies outside the volume or a contributing corner
+lacks support. Each result is a half-open range of original point indices.
+The default budget counts up to 16,777,216 scheduled probes including
+both endpoints. Supply the fourth argument to change this limit.
+The [AFV importer](native-afv.md) uses a separate cell traversal that
+can retain parts of a single edge.
+
+The [fibre comparison](native-field-inputs.md#compare-against-installed-core)
+checks samples, pair order, arclength and supported ranges. It also reads
+a CLI pair catalog built from SQLite curves. A single-edge norm uses
+fused multiply-add in XYZ order to match the reference Linux CPU dot
+product. Cumulative arclength rounds products separately. Other BLAS
+implementations can differ in pair counts at an exact pitch boundary.
+
 ## Read pinned historical products
 
 Use a trusted manifest SHA-256 from the producer. Keep the local product

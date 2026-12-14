@@ -3,6 +3,8 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
+#include "stencil_fold.hpp"
+#include "../solvers/gauge.hpp"
 #include "transactions.hpp"
 
 #include <charconv>
@@ -601,6 +603,236 @@ Array matrix_shape(const Quadratic& q) {
     return {{2},{double(q.rows.indptr.data.size()-1),double(q.columns)},"<i8"};
 }
 } // namespace
+
+namespace {
+using RealSpan=std::span<const double>;
+using PointSpan=std::span<const Vec>;
+using Labels=std::span<const std::int64_t>;
+
+Array broadcast(RealSpan source,Index rows,double fallback) {
+    check(source.empty() || source.size()==1 || source.size()==rows,"wrong constraint vector length");
+    if (source.size()==rows) return {{rows},Values(source.begin(),source.end())};
+    return {{rows},Values(rows,source.empty()?fallback:source.front())};
+}
+
+void require_resolution(const Vec& a,const Vec& b,bool empty) {
+    check(!empty || a==b,"indistinguishable interpolation weights");
+}
+
+void append_groups(Values& out,RealSpan source,Index& next) {
+    std::map<double,Index> labels;
+    for (auto label:source) if (label>=0) labels.emplace(label,0);
+    for (auto& entry:labels) entry.second=next++;
+    for (auto label:source) out.push_back(label<0 ? -1 : double(labels.at(label)));
+}
+
+Constraints make_stencils(const PhysicalGrid& grid,PointSpan a,PointSpan b,bool pairs,
+                          Labels groups,RealSpan lengths,RealSpan weights,RealSpan targets,
+                          std::span<const bool> support) {
+    require_constraint_arithmetic();
+    const Index rows=a.size(),width=pairs?16:8;
+    check(rows<=arrays::max_values/width,"stencils exceed array limit");
+    for (Index d=0;d<3;++d)
+        check(grid.shape[2-d]>=2 && std::isfinite(grid.origin[d]) && positive(grid.spacing[d]) &&
+              std::isfinite(grid.origin[d]+(grid.shape[2-d]-1)*grid.spacing[d]),"invalid stencil grid");
+    const auto nodes=arrays::product(grid.shape,1ULL<<53);
+    check(support.empty() || support.size()==nodes,"wrong support size");
+    if (pairs) check(b.size()==rows,"pair endpoints differ");
+    else check(groups.size()==rows && (lengths.size()==rows || lengths.size()==1),
+               "wrong segment or length count");
+    Constraints c;
+    c.nodes={{rows,width},{},"<i8"};
+    c.coefficients.shape=c.nodes.shape;
+    c.nodes.data.reserve(rows*width);
+    c.coefficients.data.reserve(rows*width);
+    c.weights=broadcast(weights,rows,1);
+    c.targets=broadcast(targets,rows,0);
+    c.groups={{rows},Values(rows,-1),"<i8"};
+    auto append=[&](Vec point,double sign) {
+        const auto stencil=grid.constraint_stencil(point,support);
+        check(stencil.has_value(),"constraint outside valid support");
+        for (auto [node,value]:*stencil) {
+            c.nodes.data.push_back(node);
+            c.coefficients.data.push_back(sign*value);
+        }
+        return *stencil;
+    };
+    for (Index i=0;i<rows;++i) {
+        const auto left=append(a[i],1);
+        if (pairs) {
+            const auto right=append(b[i],-1);
+            require_resolution(a[i],b[i],stencil_detail::same_weights(left,right));
+        } else {
+            const double length=lengths[lengths.size()==1?0:i];
+            check(length>=0 && c.weights.data[i]>=0,"negative length or multiplier");
+            c.weights.data[i]*=length;
+            c.groups.data[i]=declared_float64(groups[i]);
+        }
+    }
+    validate_stencils(grid.shape,c);
+    return c;
+}
+
+void finish_csr(Quadratic& q) {
+    auto& c=q.rows;
+    for (auto a:{&c.nodes,&c.coefficients,&c.indptr,&c.groups,&c.weights,&c.targets})
+        a->shape={a->data.size()};
+    c.nodes.dtype=c.indptr.dtype=c.groups.dtype="<i8";
+    validate_csr(q);
+}
+} // namespace
+
+Quadratic sample_matrix(const PhysicalGrid& grid,PointSpan points,std::span<const bool> support) {
+    check(points.size()<=arrays::max_values/8,"sample matrix exceeds array limit");
+    const std::vector<std::int64_t> independent(points.size(),-1);
+    constexpr std::array unit{1.};
+    return quadratic_rows(grid.shape,consensus_stencils(grid,points,independent,unit,{},support));
+}
+
+void check_pair_resolution(PointSpan a,PointSpan b,std::span<const bool> empty) {
+    require_constraint_arithmetic();
+    check(a.size()==b.size() && b.size()==empty.size(),"wrong pair resolution dimensions");
+    for (Index i=0;i<a.size();++i) {
+        for (Index k=0;k<3;++k)
+            check(std::isfinite(a[i][k]) && std::isfinite(b[i][k]),"invalid pair endpoint");
+        require_resolution(a[i],b[i],empty[i]);
+    }
+}
+
+Constraints pair_stencils(const PhysicalGrid& grid,PointSpan a,PointSpan b,
+                          RealSpan weights,RealSpan targets,std::span<const bool> support) {
+    return make_stencils(grid,a,b,true,{},{},weights,targets,support);
+}
+
+Constraints consensus_stencils(const PhysicalGrid& grid,PointSpan points,Labels groups,
+                               RealSpan lengths,RealSpan weights,std::span<const bool> support) {
+    return make_stencils(grid,points,{},false,groups,lengths,weights,{},support);
+}
+
+Constraints canonical_rows(Shape shape,const Constraints& c) {
+    require_constraint_arithmetic();
+    validate_stencils(shape,c);
+    Constraints result=c;
+    auto& values=result.coefficients.data;
+    std::fill(values.begin(),values.end(),0.);
+    const auto width=c.nodes.shape[1];
+    for (Index start=0;start<values.size();start+=width)
+        stencil_detail::fold(c.nodes.data,c.coefficients.data,start,width,
+            [&](Index,Index first,double sum) { values[first]=sum; });
+    return result;
+}
+
+std::optional<Constraints> concat_stencil_constraints(std::span<const StencilBlock> blocks) {
+    require_constraint_arithmetic();
+    const StencilBlock* first=nullptr;
+    Index rows=0,width=0,active=0;
+    for (const auto& block:blocks) if (block.rows) {
+        const auto& c=*block.rows;
+        if (!first) first=&block;
+        check(block.shape==first->shape,"incompatible stencil grid shapes");
+        validate_stencils(block.shape,c);
+        check(c.nodes.shape[0]<=arrays::max_values-rows,"too many stencil rows");
+        rows+=c.nodes.shape[0];
+        width=std::max(width,c.nodes.shape[1]);
+        check(rows<=arrays::max_values/width,"padded stencils exceed array limit");
+        ++active;
+        // A raw archive can contain repeated nodes. Require an exact reduction
+        // even though the returned slots must retain the original coefficients.
+        for (Index i=0;i<c.nodes.data.size();i+=c.nodes.shape[1])
+            stencil_detail::fold(c.nodes.data,c.coefficients.data,i,c.nodes.shape[1],
+                                 [](Index,Index,double) {});
+    }
+    if (!first) return {};
+    if (active==1) return *first->rows;
+    Constraints out;
+    out.nodes={{rows,width},Values(rows*width),"<i8"};
+    out.coefficients={{rows,width},Values(rows*width)};
+    out.groups={{rows},{},"<i8"};
+    out.weights.shape=out.targets.shape={rows};
+    for (auto a:{&out.groups,&out.weights,&out.targets}) a->data.reserve(rows);
+    Index next=0,start=0;
+    for (const auto& block:blocks) if (block.rows) {
+        const auto& c=*block.rows;
+        append_groups(out.groups.data,c.groups.data,next);
+        for (auto member:{&Constraints::weights,&Constraints::targets}) {
+            auto& dst=(out.*member).data;
+            const auto& src=(c.*member).data;
+            dst.insert(dst.end(),src.begin(),src.end());
+        }
+        const Index n=c.nodes.shape[1];
+        for (Index i=0;i<c.nodes.data.size();i+=n,start+=width) {
+            std::copy_n(c.nodes.data.begin()+i,n,out.nodes.data.begin()+start);
+            std::copy_n(c.coefficients.data.begin()+i,n,out.coefficients.data.begin()+start);
+        }
+    }
+    return out;
+}
+
+Quadratic quadratic_rows(Shape shape,const Constraints& c) {
+    require_constraint_arithmetic();
+    validate_stencils(shape,c);
+    Quadratic q{arrays::product(shape,1ULL<<53),{}};
+    auto& out=q.rows;
+    out.weights=c.weights;
+    out.targets=c.targets;
+    Index next=0;
+    out.groups.data.reserve(c.groups.data.size());
+    append_groups(out.groups.data,c.groups.data,next);
+    out.indptr.data.push_back(0);
+    const auto width=c.nodes.shape[1];
+    for (Index start=0;start<c.nodes.data.size();start+=width) {
+        stencil_detail::fold(c.nodes.data,c.coefficients.data,start,width,
+            [&](Index node,Index,double sum) {
+                if (sum) {
+                    out.nodes.data.push_back(node);
+                    out.coefficients.data.push_back(sum);
+                }
+            });
+        out.indptr.data.push_back(out.nodes.data.size());
+    }
+    finish_csr(q);
+    return q;
+}
+
+std::optional<Quadratic> combine_constraints(std::span<const Quadratic> blocks) {
+    if (blocks.empty()) return {};
+    Quadratic result{blocks.front().columns,{}};
+    auto& out=result.rows;
+    out.indptr.data.push_back(0);
+    Index offset=0;
+    for (const auto& block:blocks) {
+        validate_csr(block);
+        check(block.columns==result.columns,"incompatible constraint domains");
+        const auto& c=block.rows;
+        check(c.nodes.data.size()<=arrays::max_values-out.nodes.data.size() &&
+              c.weights.data.size()<=arrays::max_values-out.indptr.data.size(),"combined rows exceed array limit");
+        Index groups=0;
+        for (Index i=0;i<c.weights.data.size();++i) {
+            out.indptr.data.push_back(out.nodes.data.size()+c.indptr.data[i+1]);
+            const auto g=c.groups.data[i];
+            out.groups.data.push_back(g<0 ? -1 : offset+g);
+            if (g>=0) groups=std::max(groups,Index(g)+1);
+        }
+        offset+=groups;
+        for (auto member:{&Constraints::nodes,&Constraints::coefficients,&Constraints::weights,&Constraints::targets}) {
+            auto& dst=(out.*member).data;
+            const auto& src=(c.*member).data;
+            dst.insert(dst.end(),src.begin(),src.end());
+        }
+    }
+    finish_csr(result);
+    return result;
+}
+
+Quadratic with_targets(Quadratic source,RealSpan targets) {
+    require_constraint_arithmetic();
+    validate_csr(source);
+    const auto rows=source.rows.weights.data.size();
+    check(targets.size()==1 || targets.size()==rows,"wrong replacement target count");
+    for (auto value:targets) check(std::isfinite(value),"invalid replacement target");
+    source.rows.targets=broadcast(targets,rows,0);
+    return source;
+}
 
 std::string quadratic_digest(const Quadratic& q) {
     validate_csr(q);

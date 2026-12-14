@@ -25,6 +25,7 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #if __has_include(<execinfo.h>)
 #include <execinfo.h>
@@ -163,6 +164,7 @@ struct State {
     std::mutex mutex;
     std::condition_variable wake;
     int fd = -1;
+    ~State() { if (fd >= 0) ::close(fd); }
     bool failed = false, closing = false;
     std::uint64_t seq = 0, attempt = 1;
     std::string run_id, stage;
@@ -302,9 +304,10 @@ double number(const char* name, double fallback, double low, double high) {
     return value;
 }
 
-// Keep the identifier of an existing log and count earlier attempts.
+// A truncated history can have gaps. Continue after its largest start number.
 void adopt(State& s, const Path& file) {
     std::ifstream in(file);
+    if (!in) throw std::runtime_error("cannot read event log history");
     std::string line;
     bool unfinished = false;
     while (std::getline(in, line)) {
@@ -312,11 +315,16 @@ void adopt(State& s, const Path& file) {
         if (line.find(R"("event":"run.start")") == std::string::npos) continue;
         try {
             const auto record = parse_json(line);
+            const auto previous = record.at("attempt").size_value();
+            if (previous == 0) continue;
             if (s.attempt == 1) s.run_id = record.at("run_id").str();
-            ++s.attempt;
+            if (previous >= s.attempt) s.attempt = static_cast<std::uint64_t>(previous) + 1;
+            if (s.attempt == 0) break;
         } catch (const std::exception&) {
         }
     }
+    if (s.attempt == 0) throw std::runtime_error("event log attempt counter exhausted");
+    if (in.bad()) throw std::runtime_error("failed to read event log history");
     // Isolate a record cut by a full disk from the first new record.
     if (unfinished) write_all(s, "\n", false);
 }
@@ -366,7 +374,6 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
     std::ostringstream id;
     for (int i = 0; i < 4; ++i) id << std::hex << std::setw(8) << std::setfill('0') << device();
     s.run_id = id.str();
-    adopt(s, file);
     char host[256]{};
     if (gethostname(host, sizeof host - 1) != 0) host[0] = '\0';
     Fields f;
@@ -378,7 +385,17 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
         .count("residual_rising", limits.residual_rising).num("gpu_idle_seconds", limits.gpu_idle_seconds);
     {
         std::lock_guard lock(s.mutex);
+        // Reserve the next attempt by publishing its start under one process lock.
+        // Bound the wait so an unrelated lock holder cannot stop a reconstruction.
+        const auto deadline = Clock::now() + std::chrono::seconds(2);
+        while (::flock(s.fd, LOCK_EX | LOCK_NB) < 0) {
+            if ((errno != EWOULDBLOCK && errno != EINTR) || Clock::now() >= deadline)
+                throw std::runtime_error("cannot reserve event log attempt");
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        adopt(s, file);
         emit(s, "run.start", {}, f, true);
+        if (::flock(s.fd, LOCK_UN) < 0) throw std::runtime_error("cannot release event log lock");
     }
     const std::string prefix = R"({"v":1,"run_id":)" + quote_json(s.run_id) + R"(,"attempt":)" +
                                std::to_string(s.attempt) + R"(,"event":"crash","signal":)";
@@ -479,7 +496,6 @@ void close(std::string_view status, int exit_code, std::string_view result) {
          Fields{}.str("status", status).str("result", result).count("exit_code", static_cast<std::uint64_t>(exit_code))
              .num("seconds", seconds_since(s->opened)),
          true);
-    ::close(s->fd);
 }
 
 Stage::Stage(std::string_view name) : name_(name) { stage_start(name_); }

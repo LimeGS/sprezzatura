@@ -463,7 +463,8 @@ struct Window {
                 " x="+std::to_string(lo[2])+" on ";
             return text+(device_id<0 ? std::string("cpu") : "cuda:"+std::to_string(device_id))+")";
         };
-        if (p.solve(&in,result.data(),result.size(),&report,error))
+        const auto status_code=p.solve(&in,result.data(),result.size(),&report,error);
+        if (status_code)
             throw std::runtime_error(wf::error_text(error)+where());
         if (!(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
               std::isfinite(report.residual_scale) && report.residual_scale>0 &&

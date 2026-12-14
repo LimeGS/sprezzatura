@@ -26,6 +26,16 @@ Its `command` member has the prefix `worker`. A refused assignment, `cancel` and
 | `SPREZZATURA_NVML` | Path of the NVIDIA management library | `libnvidia-ml.so.1` |
 
 The command rejects an invalid value before it starts work.
+Keep the log in place while a process uses it. If you retain only the end
+of a stopped log, numbering continues after the highest retained start.
+Concurrent processes share a short file lock while they assign the next
+attempt and append its start record. Other records can interleave.
+Group records by `run_id` and `attempt` before you check sequence numbers.
+The monitor shows the highest attempt number. The report keeps the
+first error in file order even when several attempts are active.
+If the lock stays busy for two seconds, the command reports a warning and
+continues without an event log. Use a local file system that supports `flock`.
+
 The log file has mode 0600. It contains host names and absolute paths. Keep it private.
 
 ## Read a record

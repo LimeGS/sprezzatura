@@ -74,8 +74,9 @@ horizontal order. Native reconstruction uses the assembled presence map
 for surface observations and the Qual maps for fibre constraints. The
 provider protocol does not export the separate tangent prediction.
 
-For Qual V2, both `complete/prepare.json` and the resident
-`complete/recipe.json` pin `fibres.qual` with layout `ZYX2`. With their default settings
+For Qual V2, `complete/prepare.json` and the resident
+`complete/recipe.json` (when available) pin `fibres.qual` with layout
+`ZYX2`. With their default settings
 the native [Qual tracer](native-qual-workflow.md) downsamples by two.
 The observation mask supplies support for both channels. An invalid CT
 sample excludes a 40-node neighbourhood along each axis, and any
@@ -85,8 +86,10 @@ discarded. A valid prediction can yield zero accepted fibres.
 Qual inference reports `qual_fibres` in its result and receipt.
 
 * `INCLUDED` means each selected axis has at least four samples and the
-  map fits the 16,777,216-node limit. Tracing runs
-  during reconstruction and uses resident memory even with a disk solver.
+  map fits the resident limit of 16,777,216 nodes.
+* `DISK_ONLY` means the map exceeds the resident limit but fits the
+  [disk tracer](native-sweeps.md). Use `complete/prepare.json` with
+  `scroll prepare`. The coordinator omits the resident recipe.
 * `AXIS_OUT_OF_RANGE` indicates a short axis. `VOLUME_OUT_OF_RANGE`
   indicates too many nodes for native fibre tracing.
   Inference still exports the probabilities and retains the fibre descriptor

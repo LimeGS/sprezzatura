@@ -109,3 +109,47 @@ Correct the cause and choose a fresh output path.
 
 This smoke test leaves physical review, production-scale memory and timing,
 full-volume reconstruction and release qualification open.
+
+## Compare complete Schwarz sweeps
+
+The [sweep test](../tests/native/sweeps.cpp) includes a separate throughput
+and equivalence check. Use a Linux Release build with `WF_WORKFLOW=ON`
+and `BUILD_TESTING=ON`. Set `build` to its absolute path. Run the CPU
+reference with a temporary directory that has 256 MiB free.
+
+```sh
+cmake --build "$build" --target workflow_sweeps_test --parallel 2
+sweeps="$build/engine/src/workflow/workflow_sweeps_test"
+"$sweeps" --benchmark-devices 0
+```
+
+To compare one GPU or two GPUs, select the idle devices in
+`CUDA_VISIBLE_DEVICES` in the required order. Use the trusted CUDA library
+built from the same sources. Set the argument to 1 for the first device,
+or 2 to compare both single and paired execution.
+
+```sh
+export WF_CUDA_LIBRARY="$(realpath -e "$build/libwf_cuda.so")"
+"$sweeps" --benchmark-devices 2 > benchmark.jsonl
+```
+
+Accept the JSON lines only if the command exits with status 0.
+The grid has 35 × 63 × 95 nodes in ZYX order. Its 12 cores have at most
+32 nodes per axis. An affine gradient, a periodic variation and two hard
+anchors define the exact field. The test constructs a reference term
+with weight 4 from the six-neighbour Laplacian. It checks the right-hand
+side and final residual independently and reopens the complete solve.
+
+- Require a relative residual of at most `1e-11`. Compare all field values
+  with the analytic solution and CPU output within `1e-8` absolute error.
+- Require identical hashes at every saved sweep across serial and parallel
+  CPU runs. For CUDA, require the same GPU trajectory on repeated runs
+  and across the two matching devices. CPU and GPU can differ in rounding.
+- Compare `seconds` and `nodes_updated_per_second` for the same grid.
+  The numerator counts free core nodes times completed sweeps. The timer
+  includes setup, solving, disk writes and global verification. It excludes
+  fixture generation and reopening the completed solve. The first GPU
+  measurement can include runtime startup costs.
+
+This check uses synthetic observations. It cannot establish speed on a
+scan, physical accuracy, Triton equivalence or cuDSS performance.

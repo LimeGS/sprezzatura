@@ -9,7 +9,7 @@ case "${2:-}" in
 esac
 
 case "${GPU_PROFILE:-science}" in
-    native)
+    native|extended)
         [[ $1 =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$1" ]]
         [[ -z $(git status --porcelain --untracked-files=all) ]]
         mkdir "${OUT:?set OUT to a fresh directory}"
@@ -23,7 +23,11 @@ case "${GPU_PROFILE:-science}" in
         # Compile the same field translation unit as wf_cuda. Avoid the
         # host CMake's dependency on version-specific nvcc verbose output.
         cmake -S . -B "$OUT/build" -DWF_WORKFLOW=ON -DWF_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
-        cmake --build "$OUT/build" --target wf_solver device_replay workflow_sweeps_test --parallel 3
+        targets=(wf_solver device_replay workflow_sweeps_test)
+        if [[ $GPU_PROFILE == extended ]]; then
+            targets+=(sprezzatura workflow_slim_cpu_test)
+        fi
+        cmake --build "$OUT/build" --target "${targets[@]}" --parallel 3
         "$compiler" -std=c++20 -arch=sm_75 -O3 -DNDEBUG --fmad=false \
           -Xcompiler=-ffp-contract=off,-fno-fast-math,-fPIC --cudart=static -shared \
           -Iengine/include engine/backends/cuda/field.cu "$OUT/build/libwf_cpu.a" \
@@ -50,7 +54,8 @@ for index in "${indices[@]}"; do
     visible="${visible:+$visible,}$uuid"
 done
 export CUDA_VISIBLE_DEVICES="$visible"
-if [[ ${GPU_PROFILE:-science} == native ]]; then
+if [[ ${GPU_PROFILE:-science} != science ]]; then
+    root=$PWD
     cd "$OUT/build"
     nvidia-smi --id="$visible" --query-gpu=uuid,name,driver_version,memory.free \
         --format=csv | tee ../receipts/hardware.csv
@@ -63,6 +68,8 @@ if [[ ${GPU_PROFILE:-science} == native ]]; then
     ./device_replay ./libwf_solver.so ./libwf_cuda.so "${#indices[@]}" | tee ../receipts/fields.jsonl
     WF_CUDA_LIBRARY="$(realpath -e libwf_cuda.so)" "$sweeps" --devices "${#indices[@]}" \
         | tee ../receipts/sweeps.jsonl
+    WF_CUDA_LIBRARY="$(realpath -e libwf_cuda.so)" "$sweeps" --benchmark-devices "${#indices[@]}" \
+        | tee ../receipts/benchmark.jsonl
     kill "$monitor"
     wait "$monitor" || [[ $? == 143 ]]
     trap - EXIT
@@ -72,6 +79,14 @@ if [[ ${GPU_PROFILE:-science} == native ]]; then
     done
     sha256sum --check ../receipts/tools.sha256
     echo NATIVE_FIELD_PASS | tee ../receipts/result
+    if [[ $GPU_PROFILE == extended ]]; then
+        cd "$root"
+        bash tools/ci_accelerators.sh "${#indices[@]}"
+    fi
     exit 0
+fi
+if command -v nvcc >/dev/null; then
+    CUDACXX=$(realpath -e -- "$(command -v nvcc)")
+    export CUDACXX
 fi
 exec bash tools/qualify_gpu.sh "$1" "${options[@]}"

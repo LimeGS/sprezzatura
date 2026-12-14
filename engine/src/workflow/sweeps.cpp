@@ -1,7 +1,7 @@
 #include "wf/sweeps.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
-#include "wf/qual.hpp"
+#include "qual_pages.hpp"
 #include "wf/field.h"
 #include "wf/global.h"
 #include "wf/session.hpp"
@@ -62,6 +62,7 @@ struct Plan {
     bool gauge=true;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
+    Json::List hardware;
     std::vector<int> devices{-1};
     std::unique_ptr<void,device::CloseLibrary> cuda;
     device::Solver solve=wf_field_solve_v1;
@@ -177,7 +178,6 @@ struct Plan {
             Recipe r;
             r.shape=shape;
             r.geometry={origin,spacing};
-            Array support;
             if (j.has("constraints")) r.constraints.path=pin(j.at("constraints"));
             else {
                 // Trace once over the entire aligned map. Cropping per
@@ -191,20 +191,11 @@ struct Plan {
                         std::isfinite(r.fibre_weight) && r.fibre_weight>0 &&
                         (factor==2 || factor==4),"invalid Qual options");
                 r.downsample=static_cast<int>(factor);
-                require(count<=arrays::max_values/2,"Qual probability map exceeds resident limit");
-                require(qual_grid_supported(shape,r.downsample),"invalid Qual map extent");
+                require(disk::qual_supported(shape,r.downsample),"invalid Qual map extent");
                 r.qual.path=pin(f.at("qual"));
-                auto axes=dims;
-                axes.insert(r.qual_layout=="2ZYX" ? axes.begin() : axes.end(),2);
-                require(array_shape(r.qual.path)==axes,"Qual map shape mismatch");
-                if (f.has("support")) {
-                    r.qual_support.path=pin(f.at("support"));
-                    require(array_shape(r.qual_support.path)==dims,"Qual support shape mismatch");
-                }
-                support=load_array(mask);
-                for (auto v:support.data) require(v==0 || v==1,"nonbinary observed mask");
+                if (f.has("support")) r.qual_support.path=pin(f.at("support"));
             }
-            archive.read(r,support,count,root.parent_path());
+            archive.read(r,mask,count,root.parent_path());
         }
 
         // A single remote prior or hard point fixes the constant mode
@@ -231,7 +222,30 @@ struct Plan {
             require(lib && Path(lib).is_absolute() && fs::canonical(lib)==Path(lib) &&
                     fs::is_regular_file(lib) && !inside(lib,root),"expected canonical WF_CUDA_LIBRARY");
             inputs[lib]=file_hash(lib);
-            for (int ordinal:devices) solve=device::cuda_solver(false,ordinal,cuda);
+            for (int ordinal:devices) {
+                solve=device::cuda_solver(false,ordinal,cuda);
+                const auto query=reinterpret_cast<decltype(&wf_cuda_get_identity_v1)>(
+                    dlsym(cuda.get(),"wf_cuda_get_identity_v1"));
+                require(query,"rebuild the CUDA plugin to enable device-bound checkpoints");
+                wf_cuda_identity_v1 card{};
+                char error[256]{};
+                require(query(ordinal,&card,error)==0,error);
+                std::string uuid;
+                for (unsigned byte:card.uuid) {
+                    constexpr char hex[]="0123456789abcdef";
+                    uuid+=hex[byte>>4];
+                    uuid+=hex[byte&15];
+                }
+                require(uuid.find_first_not_of('0')!=std::string::npos && card.major>0 &&
+                        card.minor>=0 && card.runtime_version>0 && card.driver_version>0,
+                        "incomplete CUDA identity");
+                for (const auto& seen:hardware)
+                    require(seen.at("uuid").str()!=uuid,"CUDA ordinals refer to the same device");
+                hardware.emplace_back(Object{{"uuid",Json(uuid)},{"major",number(card.major)},
+                    {"minor",number(card.minor)},{"runtime",number(card.runtime_version)},
+                    {"driver_api",number(card.driver_version)}});
+            }
+            identity+=Json(hardware).dump();
             require(inputs.at(lib)==file_hash(lib),"CUDA library changed during probe");
         }
         for (const auto& [path,hash] : inputs) identity+=quote_json(path.string())+hash;
@@ -391,7 +405,7 @@ struct Window {
         }
         if (p.pair_count || p.archive.size()) {
             const disk::Crop crop(p.shape,lo,hi,field,p.fixed ? &*p.fixed : nullptr);
-            rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight,x.size());
+            rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight);
             p.archive.restrict_to(crop,rows);
         }
         if (solve && !single) {
@@ -609,6 +623,7 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         Json::List lanes;
         for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));
         receipt["lanes"]=Json(std::move(lanes));
+        if (!p.hardware.empty()) receipt["cuda_identity"]=Json(p.hardware);
         receipt["schedule"]=Json(std::string(p.devices.size()>1 && !p.pair_count && !p.archive.size()
             ? "wavefront":"zyx"));
     }

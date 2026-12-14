@@ -72,9 +72,11 @@ The pooled index maps to the native voxel index by
 `PhysicalGrid` interpolation and exact binary64 constraint normalization.
 A request exceeding 1,048,576 pairs fails without returning a partial set.
 This local workflow keeps input, fields and results resident. Crops define
-their own checkerboard origin and coverage history. Larger acquisitions
-need global seed ordering and replay across crop boundaries. Probability
-inference and durable trace journals are outside this interface.
+their own checkerboard origin and coverage history. For larger aligned
+acquisitions, use the [disk solver](native-sweeps.md). It pools blocks
+on a common lattice, tracks coverage globally and writes constraint
+pages to scratch space. Probability inference and durable trace journals
+are outside this interface.
 
 ## Checks
 

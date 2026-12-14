@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "wf/qual.hpp"
+#include "qual_pages.hpp"
 #include "wf/grid.hpp"
 #include "arrays_detail.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <dlfcn.h>
+#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -26,6 +27,18 @@ bool qual_grid_supported(Shape shape, int downsample) noexcept {
     return true;
 }
 
+bool disk::qual_supported(Shape shape, int factor) noexcept {
+    if (factor!=2 && factor!=4) return false;
+    // The pinned kernels address each axis through a signed coordinate,
+    // and the tracer indexes three coverage channels using signed offsets.
+    std::size_t budget=std::numeric_limits<int>::max()/3;
+    for (auto n:shape) {
+        if (n>16'777'216 || n/std::size_t(factor)<2 || n/std::size_t(factor)>budget) return false;
+        budget/=n/std::size_t(factor);
+    }
+    return true;
+}
+
 namespace {
 
 using Dims = std::array<int,3>;
@@ -36,7 +49,7 @@ int volume(const Dims& shape) {
     return shape[0] * shape[1] * shape[2];
 }
 
-// All offsets fit in int under the source-node cap, including both channels.
+// Resident maps, acquisition tiles and pooled lattices fit signed offsets.
 int index(const Dims& shape, int z, int y, int x) {
     return (z*shape[1]+y)*shape[2]+x;
 }
@@ -114,11 +127,158 @@ public:
     }
 };
 
+// Each acquisition tile owns both probability channels and the observation
+// mask. The separate support mask, when present, controls tracing only.
+class Acquisition {
+    static constexpr int edge = 32;
+    struct Tile {
+        Dims start{-1,-1,-1}, size{};
+        std::vector<float> values;
+        std::vector<U8> observed;
+    };
+    const Path& path;
+    bool last;
+    bool scaled=false;
+    ArrayReader observed;
+    std::optional<ArrayReader> support;
+    // Neighbouring tiles never alias the same slot at a trilinear corner.
+    std::array<Tile,8> cache;
+
+    Tile& tile(Dims start) {
+        auto& t=cache[4*(start[0]/edge%2)+2*(start[1]/edge%2)+start[2]/edge%2];
+        if (t.start==start) return t;
+        Shape lo,hi;
+        for (int d=0;d<3;++d) {
+            t.size[d]=std::min(edge,shape[d]-start[d]);
+            lo[d]=start[d];
+            hi[d]=lo[d]+t.size[d];
+        }
+        auto mask=observed.crop(lo,hi);
+        const int n=volume(t.size);
+        t.observed.resize(n);
+        for (int i=0;i<n;++i) {
+            const auto x=mask.data[i];
+            if (x!=0 && x!=1) throw std::invalid_argument("nonbinary observed mask");
+            t.observed[i]=x!=0;
+        }
+        if (support) {
+            mask=support->crop(lo,hi);
+            if (!mask.dtype.ends_with("b1")) throw std::invalid_argument("expected boolean Qual support");
+        }
+        arrays::Dims lower(lo.begin(),lo.end()),upper(hi.begin(),hi.end());
+        lower.insert(last?lower.end():lower.begin(),0);
+        upper.insert(last?upper.end():upper.begin(),2);
+        const auto probabilities=load_crop(path,lower,upper);
+        t.values.resize(2*n);
+        for (int i=0;i<n;++i) for (int c=0;c<2;++c) {
+            const double x=probabilities.data[last ? 2*i+c : i+n*c];
+            if (!(x>=0 && x<=1)) throw std::invalid_argument("invalid Qual probability");
+            t.values[i+n*c]=mask.data[i]?float(x):0.f;
+            if (scaled) t.values[i+n*c]*=255.f;
+        }
+        t.start=start;
+        return t;
+    }
+
+    // The pinned sampler passes no context. Bind each callback only for
+    // one synchronous invocation. Preserve read failures across its C ABI.
+    struct Request {
+        Acquisition& source;
+        int channel;
+        std::exception_ptr error;
+    };
+    inline static thread_local Request* current=nullptr;
+    static const void* load(int z,int y,int x) noexcept {
+        try {
+            auto& t=current->source.tile({z,y,x});
+            return t.values.data()+current->channel*volume(t.size);
+        } catch (...) {
+            current->error=std::current_exception();
+            return nullptr;
+        }
+    }
+public:
+    Dims shape;
+    Acquisition(const Path& channels,bool trailing,const Path& mask,
+                const Path& valid,Shape dims)
+        :path(channels),last(trailing),observed(mask) {
+        arrays::Dims axes(dims.begin(),dims.end());
+        if (observed.shape()!=axes) throw std::invalid_argument("observation shape mismatch");
+        if (!valid.empty()) {
+            support.emplace(valid);
+            if (support->shape()!=axes) throw std::invalid_argument("Qual support shape mismatch");
+        }
+        axes.insert(last ? axes.end() : axes.begin(),2);
+        if (array_shape(channels)!=axes) throw std::invalid_argument("Qual map shape mismatch");
+        for (int d=0;d<3;++d) shape[d]=static_cast<int>(dims[d]);
+    }
+
+    void pool(int factor,Dims pooled_shape,std::vector<U8>& pooled) {
+        blocks(shape,edge,[&](Dims start,Dims size){
+            auto& t=tile(start);  // Check the incomplete upper fringe too.
+            Dims dest,extent,complete;
+            for (int d=0;d<3;++d) {
+                dest[d]=start[d]/factor;
+                extent[d]=size[d]/factor;
+                complete[d]=extent[d]*factor;
+                if (!complete[d]) return;
+            }
+            std::vector<float> raw(2*volume(complete));
+            std::vector<U8> output(2*volume(extent));
+            for (int c=0;c<2;++c)
+                copy_box(t.values.data()+c*volume(size),size,{},
+                         raw.data()+c*volume(complete),complete,{},complete);
+            check(wf_qual_pool(complete.data(),raw.data(),factor,output.data()),"pooling");
+            for (int c=0;c<2;++c)
+                copy_box(output.data()+c*volume(extent),extent,{},
+                         pooled.data()+c*volume(pooled_shape),pooled_shape,dest,extent);
+        });
+        // Family validation samples float32 values scaled by 255. Transform
+        // only on subsequent loads so pooling always sees probabilities.
+        for (auto& t:cache) t.start={-1,-1,-1};
+        scaled=true;
+    }
+
+    void sample(int channel,const double* points,int n,float* out) {
+        Request request{*this,channel,{}};
+        auto* previous=current;
+        current=&request;
+        const ::Source source{nullptr,load,edge};
+        const auto status=wf_qual_sample(shape.data(),&source,4,points,n,out);
+        current=previous;
+        if (request.error) std::rethrow_exception(request.error);
+        check(status,"acquisition sampling");
+    }
+
+    bool covers(const Stencil& stencil) {
+        for (const auto& term:stencil) if (term.coefficient) {
+            const auto i=term.index;
+            const Dims p{int(i/shape[2]/shape[1]),int(i/shape[2]%shape[1]),int(i%shape[2])};
+            const Dims start{p[0]/edge*edge,p[1]/edge*edge,p[2]/edge*edge};
+            const auto& t=tile(start);
+            if (!t.observed[index(t.size,p[0]-start[0],p[1]-start[1],p[2]-start[2])]) return false;
+        }
+        return true;
+    }
+};
+
 struct Fields {
+    Acquisition* disk_input=nullptr;
     Dims native{}, shape{};
     int factor, cells;
     std::vector<float> full;
     std::vector<U8> pooled, nx, ny;
+
+    Fields(Acquisition& source, int downsample)
+        : disk_input(&source), native(source.shape), factor(downsample) {
+        for (int i=0;i<3;++i) shape[i]=native[i]/factor;
+        cells=volume(shape);
+        pooled.resize(2*cells);
+        source.pool(factor,shape,pooled);
+        nx.assign(cells,128);
+        ny.assign(cells,128);
+        tensor_blocks(32);
+    }
 
     Fields(const Array& input, int downsample) : factor(downsample) {
         if (input.shape.size() != 4 || input.shape[0] != 2 ||
@@ -202,14 +362,14 @@ struct Fields {
         });
     }
 
-    void tensor_blocks() {
+    void tensor_blocks(int edge=96) {
         // The reference uses 16 pooled halo cells. The exact support is
         // 4 (preblur) + 1 (derivative) + 6 (tensor blur). Only actual grid
         // faces can contribute reflected values to an owned tensor.
         constexpr int halo = 16;
         static_assert(halo >= int(pre_blur.size()-1) + 1 + int(tensor_blur.size()-1));
         std::optional<Axes> axes;
-        blocks(shape, 128-2*halo, [&](const Dims& lo, const Dims& size) {
+        blocks(shape, edge, [&](const Dims& lo, const Dims& size) {
             Dims start, extent;
             for (int i = 0; i < 3; ++i) {
                 start[i] = std::max(0,lo[i]-halo);
@@ -257,6 +417,10 @@ struct Fields {
             if (level)
                 for (auto& x : points) x = float(x)*factor + (factor-1)*.5f;
             for (int f = 0; f < 2; ++f) {
+                if (level && disk_input) {
+                    disk_input->sample(f,points.data(),n+1,f ? h.data() : v.data());
+                    continue;
+                }
                 const void* data = level ? static_cast<const void*>(full.data()+f*volume(native))
                                          : static_cast<const void*>(pooled.data()+f*cells);
                 const ::Source source{data, nullptr, 0};
@@ -276,18 +440,23 @@ struct Pairs {
     Vec upper;
     double weight, step;
     QualResult result;
+    Acquisition* disk_input=nullptr;
+    const disk::QualSink* emit=nullptr;
 
-    Pairs(const Geometry& source, Shape shape, const Geometry& field, double w, const Array& input)
+    Pairs(const Geometry& source, Shape shape, const Geometry& field, double w,
+          const std::vector<std::size_t>& dims, Acquisition* source_tiles=nullptr,
+          const disk::QualSink* sink=nullptr)
         : map_grid(source), grid{shape, field.origin, field.spacing}, weight(w),
-          step(*std::min_element(field.spacing.begin(), field.spacing.end())) {
+          step(*std::min_element(field.spacing.begin(), field.spacing.end())),
+          disk_input(source_tiles), emit(sink) {
         if (!std::isfinite(w) || w < 0)
             throw std::invalid_argument("Qual weight must be finite and nonnegative");
-        if (input.shape.size() != 4)
+        if (dims.size() != 4)
             throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities");
         std::size_t nodes = 1;
         for (int i = 0; i < 3; ++i) {
             const auto n = shape[2-i];
-            if (n < 2 || n > arrays::max_values / 3 / nodes)
+            if (n < 2 || n > (emit ? (std::size_t{1}<<53) : arrays::max_values/3) / nodes)
                 throw std::invalid_argument("invalid or oversized Qual field grid");
             nodes *= n;
             const auto endpoint = [i](const Geometry& geo, std::size_t extent) {
@@ -298,12 +467,12 @@ struct Pairs {
                     throw std::invalid_argument("invalid or unresolved Qual physical grid");
                 return hi;
             };
-            endpoint(source, input.shape[3-i]);
+            endpoint(source, dims[3-i]);
             upper[i] = endpoint(field, n);
             const double offset = field.origin[i] - source.origin[i];
             const double first = offset / source.spacing[i];
             const double last = (offset + (n-1)*field.spacing[i]) / source.spacing[i];
-            if (!(first >= -1e-8 && last <= double(input.shape[3-i])-1+1e-8))
+            if (!(first >= -1e-8 && last <= double(dims[3-i])-1+1e-8))
                 throw std::invalid_argument("Qual field outside prediction coverage");
         }
     }
@@ -348,7 +517,9 @@ struct Pairs {
         }
         if (a == b) return;
         const double count = std::ceil(std::hypot(delta[0],delta[1],delta[2])/step);
-        if (!std::isfinite(count) || count < 1 || count > max_pairs-result.weights.data.size())
+        const auto limit=emit ? std::size_t(std::numeric_limits<int>::max()-1)
+                              : max_pairs-result.weights.data.size();
+        if (!std::isfinite(count) || count < 1 || count > limit)
             throw std::length_error("Qual exceeds local constraint row limit");
         for (double& x : delta) x /= count;
         auto left = grid.constraint_stencil(a);
@@ -365,11 +536,20 @@ struct Pairs {
                     (u.index != v.index || u.coefficient != v.coefficient)) distinct = true;
             }
             if (!distinct) throw std::runtime_error("Qual constraint below physical grid resolution");
-            append(*left, 1.);
-            append(*right, -1.);
-            result.weights.data.push_back(weight);
+            if (!disk_input || (disk_input->covers(*left) && disk_input->covers(*right))) {
+                append(*left, 1.);
+                append(*right, -1.);
+                result.weights.data.push_back(weight);
+                if (emit && result.weights.data.size()==4096) flush();
+            }
             left = right;
         }
+    }
+
+    void flush() {
+        if (result.weights.data.empty()) return;
+        (*emit)(finish());
+        result={};
     }
 
     QualResult finish() {
@@ -483,11 +663,22 @@ QualResult qual_constraints(const Array& probability, const Geometry& geometry, 
 
 QualResult qual_constraints(const Array& probability, const Geometry& map_grid, Shape field_shape,
                             const Geometry& field_grid, double weight, int downsample) {
-    Pairs out(map_grid, field_shape, field_grid, weight, probability);
+    Pairs out(map_grid, field_shape, field_grid, weight, probability.shape);
     const Fields fields(probability, downsample);
     Tracer(fields, out, 0).run();
     Tracer(fields, out, 1).run();
     return out.finish();
+}
+
+void disk::trace_qual(const Path& channels,bool last,const Path& observed,const Path& support,
+                      Shape shape,const Geometry& geometry,double weight,int factor,const QualSink& emit) {
+    if (!qual_supported(shape,factor)) throw std::invalid_argument("invalid disk Qual extent");
+    Acquisition input(channels,last,observed,support,shape);
+    Pairs rows(geometry,shape,geometry,weight,{2,shape[0],shape[1],shape[2]},&input,&emit);
+    const Fields fields(input,factor);
+    Tracer(fields,rows,0).run();
+    Tracer(fields,rows,1).run();
+    rows.flush();
 }
 
 } // namespace wf::flow

@@ -185,7 +185,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         if (pairs || archive.size()) {
             disk::Crop crop(r.shape,box.lo,box.hi,files.solved/"field.npy",fixed ? &fixed->reader : nullptr);
             if (fixed) crop.fixed_origin = fixed->origin;
-            rows.pairs(crop,r.pairs.path,pairs,count,r.pair_weight,x.size());
+            rows.pairs(crop,r.pairs.path,pairs,count,r.pair_weight);
             archive.restrict_to(crop,rows);
         }
         max_nodes = std::max(max_nodes,x.size());

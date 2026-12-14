@@ -1,5 +1,5 @@
 #include "wf/infer_tiles.hpp"
-#include "wf/qual.hpp"
+#include "qual_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "arrays_detail.hpp"
 
@@ -218,7 +218,7 @@ struct Plan {
         shape=dimensions(grid.at("shape_zyx"));
         for (auto n:shape) require(n>=2 && n<=(1ULL<<48),"invalid prediction extent");
         const auto total=arrays::product(shape,(INT64_MAX-256)/8);
-        resident=total<=arrays::max_values/3;
+        resident=total<=arrays::max_values/3 && (!qual || qual_grid_supported(shape,2));
         Object spec=request.object();
         spec.erase("inference_tiles");
         if (!resident) {
@@ -293,7 +293,7 @@ struct Plan {
                     tiles.push_back(std::move(tile));
                 }
     }
-    bool supports_fibres() const { return qual_grid_supported(shape,2); }
+    bool supports_fibres() const { return disk::qual_supported(shape,2); }
 
     Json original_ct_grid() const {
         List origin;
@@ -311,7 +311,8 @@ struct Plan {
     }
 
     Json qual_status() const {
-        if (supports_fibres()) return word("INCLUDED");
+        if (qual_grid_supported(shape,2)) return word("INCLUDED");
+        if (supports_fibres()) return word("DISK_ONLY");
         return word(*std::min_element(shape.begin(),shape.end())<4 ?
                     "AXIS_OUT_OF_RANGE" : "VOLUME_OUT_OF_RANGE");
     }

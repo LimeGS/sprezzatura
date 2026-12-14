@@ -5,6 +5,7 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
+#include "cuda_field.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -300,6 +301,7 @@ struct Plan {
             keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
                          "maxiter","local_rtol","local_maxiter"});
             check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
+            (void)device::sweep_devices(solver);
             solve["solver"]=solver;
         }
         // Bind each external term to the same canonical path and digest in

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wf/field.h"
+#include "wf/json.hpp"
 #include "../solvers/arithmetic.hpp"
 #include <algorithm>
 #include <charconv>
@@ -27,6 +28,30 @@ inline int device_ordinal(std::string_view device) {
             result.ec == std::errc{} &&
             result.ptr == end && ordinal >= 0, "invalid CUDA device ordinal");
     return ordinal;
+}
+
+inline std::vector<int> sweep_devices(const Json& s) {
+    std::vector<int> devices{-1};
+    if (s.has("device") && (!s.at("device").is_string() || s.at("device").str()!="cpu")) {
+        const auto& choice=s.at("device");
+        devices.clear();
+        auto add=[&](const Json& entry) {
+            require(entry.str().starts_with("cuda:"),"expected explicit cuda:N");
+            int id=device_ordinal(entry.str());
+            require(devices.size()<8 && std::find(devices.begin(),devices.end(),id)==devices.end(),
+                    "expected at most eight distinct CUDA devices");
+            devices.push_back(id);
+        };
+        if (choice.is_string()) add(choice);
+        else for (const auto& item:choice.array()) add(item);
+        require(!devices.empty(),"empty device list");
+    }
+    if (s.has("workers")) {
+        const auto n=s.at("workers").size_value();
+        require(n && n<=8 && devices.front()<0,"workers selects one through eight CPU lanes");
+        devices.assign(n,-1);
+    }
+    return devices;
 }
 
 using Solver = decltype(&wf_field_solve_v1);

@@ -103,25 +103,7 @@ struct Plan {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
             expect("method","schwarz");
-            if (s.has("device") && (!s.at("device").is_string() || s.at("device").str()!="cpu")) {
-                const auto& choice=s.at("device");
-                devices.clear();
-                auto add=[&](const Json& entry) {
-                    require(entry.str().starts_with("cuda:"),"expected explicit cuda:N");
-                    int id=device::device_ordinal(entry.str());
-                    require(devices.size()<8 && std::find(devices.begin(),devices.end(),id)==devices.end(),
-                            "expected at most eight distinct CUDA devices");
-                    devices.push_back(id);
-                };
-                if (choice.is_string()) add(choice);
-                else for (const auto& item:choice.array()) add(item);
-                require(!devices.empty(),"empty device list");
-            }
-            if (s.has("workers")) {
-                const auto n=s.at("workers").size_value();
-                require(n && n<=8 && devices.front()<0,"workers selects one through eight CPU lanes");
-                devices.assign(n,-1);
-            }
+            devices=device::sweep_devices(s);
             expect("dtype","float64");
             expect("preconditioner","jacobi");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
@@ -449,6 +431,10 @@ struct Window {
         require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
                 std::isfinite(report.residual_scale) && report.residual_scale>0 &&
                 report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");
+        if (device_id>=0)
+            for (Index i=0;i<result.size();++i)
+                require(std::isfinite(result[i]) && (std::isnan(fixed[i]) || fixed[i]==result[i]),
+                        "invalid CUDA field or altered fixed value");
         return result;
     }
 

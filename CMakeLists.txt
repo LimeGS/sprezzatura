@@ -129,6 +129,7 @@ if(BUILD_TESTING)
   wf_solver_test(restrict stencil-restrictions)
   wf_solver_test(coarse field-coarse)
   wf_solver_test(energy field-energy)
+  wf_solver_test(robust_weights field-robust-weights)
 endif()
 
 option(WF_CUDA "Build the optional CUDA field solver" OFF)

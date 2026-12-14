@@ -103,7 +103,7 @@ the following optional top-level entries alongside `observations`.
 | `reference`, `reference_weight` | Finite ZYX preferred values and a nonnegative penalty stored in a scalar NPY or matching ZYX array. Supply both together. |
 | `pairs`, `pair_weight` | Integer array of shape [N,2] with flat C-order ZYX node IDs and a nonnegative scalar penalty in JSON. The default penalty is 3. |
 | `constraints` | The [native constraint NPZ](native-workflow.md) containing `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets` and `groups`. Includes relative observations with an eliminated common offset per group. |
-| `fibres` | A Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
+| `fibres` | An [AFV v1 file with optional long pairs](native-afv.md) or a Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
 
 For example, add the following fields to the example recipe when
 `anchors.npy` and `fibre-pairs.npy` are available.

@@ -3,6 +3,7 @@
 #include "wf/arrays.hpp"
 #include "arrays_detail.hpp"
 #include "wf/afv.hpp"
+#include "afv_recipe.hpp"
 #include "wf/qual.hpp"
 #include "wf/prediction.hpp"
 #include "wf/winding_import.hpp"
@@ -623,7 +624,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
             const auto& f=input.at("fibres");
             if (f.has("afv")) {
                 keys(f,{"afv","geometry","weight","source","max_pairs","winding_cuts",
-                        "cut_phase_turns","cut_min_cosine"});
+                        "cut_phase_turns","cut_min_cosine","lags_um","long_weight"});
                 r.winding_cuts=f.has("winding_cuts") ? f.at("winding_cuts").boolean() : !r.predictions.empty();
                 if (f.has("cut_min_cosine") &&
                     std::none_of(r.predictions.begin(),r.predictions.end(),[](const auto& p){return bool(p.embedding);}))
@@ -637,6 +638,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 r.afv=source(r,f,"afv",false);
                 r.afv_geometry=source(r,f,"geometry",false);
                 r.afv_source=string(f,"source","");
+                parse_afv_lags(f,r);
                 r.max_pairs=count(f,"max_pairs",1U<<20);
             } else {
                 keys(f,{"qual","weight","downsample","layout","support"});
@@ -743,6 +745,8 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         AfvOptions options;
         options.geometry_path=r.afv_geometry.path;
         options.source=r.afv_source;
+        options.lags_um=r.lags_um;
+        options.long_weight=r.long_weight;
         options.max_pairs=r.max_pairs;
         options.support=&support;
         std::vector<std::array<Array,4>> held;

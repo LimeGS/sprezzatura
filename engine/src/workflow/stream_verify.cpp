@@ -111,9 +111,9 @@ struct ObservedFiles {
 
 std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chunk) {
     require(r.needs_solve(), "imported fields and tile merges have no solve to verify");
-    require(!r.lower && !r.afv && !r.qual && !r.solver.robust_delta &&
+    require(!r.lower && !r.winding_cuts && !r.qual && !r.solver.robust_delta &&
             !r.solver.field_atol && (r.solver.method == "pcg" || r.solver.method == "schwarz"),
-            "streamed verification requires a quadratic grid without generated stencils or certificates");
+            "streamed verification requires a quadratic grid without winding cuts, Qual or certificates");
     require(bool(r.reference) == bool(r.reference_weight), "incomplete streamed reference");
     require(r.fixed.key.empty() && r.reference.key.empty() && r.reference_weight.key.empty(),
             "streaming cannot decompress an NPZ member");
@@ -136,7 +136,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const auto count = r.shape[0]*r.shape[1]*r.shape[2];
     disk::StencilStore archive;
-    if (r.constraints) archive.read(r,{},count,std::filesystem::temp_directory_path());
+    if (r.constraints || r.afv) archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
     std::size_t pairs = 0;
     if (r.pairs) {
         require(r.pairs.key.empty() && r.pairs.lo.empty() && r.pairs.hi.empty(),
@@ -148,7 +148,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const bool gauge = needs_gauge(state,fixed,penalty) && !archive.absolute(r.solver.dtype=="float32");
     const bool joined = files.mode == ObservedFiles::Mode::merge;
-    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints),
+    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints && !r.afv),
             "merged audit requires an unconstrained gradient objective");
     // A join centers the tile offsets. Its global additive constant is free,
     // whereas a saved solve has to preserve its exact stored gauge.

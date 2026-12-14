@@ -9,6 +9,13 @@
 #include "wf/recovery.hpp"
 #include "wf/range.hpp"
 #include "wf/disk.hpp"
+#include "wf/chart_checkpoint.hpp"
+#include "wf/atlas.hpp"
+#include "wf/pyramid.hpp"
+#include "wf/arrival.hpp"
+#include "wf/uvw_query.hpp"
+#include "wf/split_afv.hpp"
+#include "wf/evaluation.hpp"
 #include "wf/splice.hpp"
 #include "wf/arrays.hpp"
 #include "wf/fetch.hpp"
@@ -122,6 +129,15 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
   sprezzatura prepare-chart --config FILE --output NEW_DIR
+  sprezzatura recover-chart --config FILE --output NEW_DIR
+  sprezzatura build-atlas --config FILE --output NEW_DIR
+  sprezzatura build-pyramid --component DIR --output NEW_DIR
+  sprezzatura decimate-obj --input FILE --factor N --output NEW_DIR
+  sprezzatura solve-arrival --config FILE --output NEW_DIR
+  sprezzatura query-uvw --config FILE --output NEW_DIR
+  sprezzatura split-afv --config FILE --output NEW_DIR
+  sprezzatura split-fibres --config FILE --output NEW_DIR
+  sprezzatura split-geometry --config FILE --output NEW_DIR
   sprezzatura splice-turns --config FILE --output NEW_DIR
   sprezzatura extract-range|join-ranges|cut-range --config FILE --output NEW_DIR
   sprezzatura recover-field --config FILE --output NEW_DIR
@@ -361,7 +377,7 @@ int dispatch(int argc,char** argv) {
     // signal action so an interrupt ends them at once.
     static const std::set<std::string> no_checkpoint{"calibrate-spiral","correct-field",
         "export-spiral-crossings","export-uvw","spiral-quality","audit-surface","extract-range",
-        "join-ranges","cut-range","prepare-chart","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
+        "join-ranges","cut-range","build-pyramid","decimate-obj","prepare-chart","recover-chart","build-atlas","solve-arrival","query-uvw","split-afv","split-geometry","split-fibres","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
         "doctor","plan","status"};
     if (!scroll && !prepared && no_checkpoint.contains(command) &&
         (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
@@ -437,6 +453,17 @@ int dispatch(int argc,char** argv) {
         args.check();
         return emit(recover_field(config,o.output,binary_hash()));
     }
+    if (command=="build-pyramid") {
+        const auto dir=args.take("--component");
+        args.check();
+        return emit(build_pyramid(dir,o.output));
+    }
+    if (command=="decimate-obj") {
+        const auto input=args.take("--input");
+        const auto factor=parse_json(args.take("--factor")).size_value();
+        args.check();
+        return emit(decimate_obj(input,o.output,factor));
+    }
     using Operation=std::string (*)(const Path&,const Path&);
     static const std::map<std::string,Operation> operations{
         {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
@@ -444,6 +471,13 @@ int dispatch(int argc,char** argv) {
         {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
         {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
         {"prepare-chart",prepare_chart},
+        {"recover-chart",import_checkpoint},
+        {"build-atlas",build_atlas},
+        {"solve-arrival",solve_arrival},
+        {"query-uvw",query_uvw},
+        {"split-afv",split_afv},
+        {"split-fibres",split_fibres},
+        {"split-geometry",split_geometry},
         {"splice-turns",splice_turns},
     };
     if (auto op=operations.find(command); op!=operations.end()) {

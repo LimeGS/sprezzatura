@@ -54,8 +54,9 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   Set `TMPDIR` to a directory with space for all six uncompressed members.
   Each window includes every member of a touching consensus group, even
   if a row has only exterior nodes. Allow RAM for the local sparse matrix.
-- This path supports quadratic PCG and Schwarz solves. Use the resident
-  check for AFV or Qual constraints, nonlinear relations, lower bounds
+- This path supports quadratic PCG and Schwarz solves. The verifier rebuilds
+  [AFV](native-afv.md) short and long pairs in pages from the saved mask.
+  Use the resident check for AFV winding cuts, Qual constraints, nonlinear relations, lower bounds
   or a requested field-error certificate.
   Imported fields and merged tiles lack a solve to check.
 

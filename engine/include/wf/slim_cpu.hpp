@@ -11,6 +11,9 @@ struct SlimReport {
     std::vector<double> history;
 };
 
+// Twenty element ARAP iterations on a validated disk. Returns the fixed pins.
+std::array<std::size_t,2> refine_arap(Mesh& mesh, std::span<const std::size_t> boundary);
+
 // Input UVs must already form valid oriented charts, e.g. from seed_lscm.
 // Use 1 to 10,000 iterations and finite rtol in [0,1). Zero disables early stopping.
 // Both routes preserve all input arrays on failure. Rasterization requires

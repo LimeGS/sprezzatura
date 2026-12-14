@@ -86,10 +86,29 @@ The old solver history, device, tolerances and search directions do not
 transfer. Check the [new solve report](native-sweeps.md) before you use
 the output.
 
+## Start from an interrupted sweep or a trilinear coarse solve
+
+For a managed run, add `"committed_seed": true` to the top level of
+`recover.json`. Supply the original prepared files in `inputs`. Use this
+option only for a standard sequential traversal of the full domain with
+at least one committed core.
+
+The reader keeps each committed core at its stored value. In the first
+sweep, it sets unvisited free nodes to zero and copies the prescribed
+values to fixed nodes. It takes the observation mask from the prepared
+inputs. In later sweeps, every core must exist. For a coarse solve, keep
+the operator and correction files with the snapshot. The reader checks
+their digests and discards any pending update.
+
+Check for `SEED_RECOVERED` in `RECOVERY.json`. Check `source_next_block`,
+`initialized_cores` and `discarded_pending_correction` before you start
+the fresh solve. This seed can mix values from two sweeps. Use the new
+residual to assess convergence.
+
 ## Compatibility and limits
 
-- Use a complete, full-domain sweep. Partial orders, coarse updates,
-  unfinished sweeps and unknown codec revisions fail. The reader accepts
+- By default, supply a complete full-domain sweep without coarse updates.
+  Partial-domain orders and unknown codec revisions fail. The reader accepts
   the original codec without a revision and revisions 1 and 2.
 - A restart requires prepared inputs with matching receipts and the
   standard traversal. A custom order can only transfer the field.
@@ -102,3 +121,12 @@ the output.
 
 See the [C++ entry point](../engine/include/wf/recovery.hpp) and
 [recovery tests](../tests/native/recovery.cpp).
+
+## Test a native restart after an abrupt stop
+
+On Linux, use a Release build and a C++ compiler. Run
+`tests/native-recovery-faults.sh build` as a regular user. The test
+injects a full-disk error and then a kill signal into separate test
+solves. Each solve writes to a temporary directory. The test checks
+that the previous checkpoint stayed intact and compares the restarted
+output with an uninterrupted solve. It does not fill the disk.

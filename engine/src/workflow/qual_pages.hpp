@@ -10,5 +10,6 @@ bool qual_supported(Shape shape, int factor) noexcept;
 using QualSink = std::function<void(QualResult&&)>;
 void trace_qual(const Path& channels, bool last, const Path& observed,
                 const Path& support, Shape shape, const Geometry& geometry,
-                double weight, int factor, const QualSink& emit);
+                double weight, int factor, const QualSink& emit,
+                const Path& dir=std::filesystem::temp_directory_path());
 } // namespace wf::flow::disk

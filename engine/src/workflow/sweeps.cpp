@@ -626,6 +626,27 @@ struct Stage {
     }
 };
 
+// A killed writer can leave a full-size unpublished copy. Only reclaim
+// private stage files after the caller has validated the entire workspace.
+void reclaim_stages(const Path& root) {
+    for (const auto& entry:fs::directory_iterator(root)) {
+        const auto name=entry.path().filename().string();
+        if (!name.starts_with(".sweep-") || name.size()!=13 ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",7)
+                !=std::string::npos ||
+            !fs::is_directory(entry.symlink_status())) continue;
+        const auto known=[](const fs::directory_entry& item) {
+            const auto file=item.path().filename();
+            return (file=="field.npy" || file=="receipt.json") && fs::is_regular_file(item.symlink_status());
+        };
+        if (!std::all_of(fs::directory_iterator(entry.path()),fs::directory_iterator{},known)) continue;
+        fs::remove(entry.path()/"field.npy");
+        fs::remove(entry.path()/"receipt.json");
+        fs::remove(entry.path());
+        events::warning("stale_staging","removed unpublished sweep copy "+name);
+    }
+}
+
 Path generation(const Path& root,Index sweep) {
     return root/("sweep-"+std::to_string(sweep));
 }
@@ -670,14 +691,6 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         {"config",Json(path.string())},{"config_sha256",Json(p.inputs.at(path))}});
     if (!fs::exists(fs::symlink_status(root))) Stage(root.parent_path()).publish(root,identity);
     Lock lock(root);
-    // A sweep killed before publication leaves a full-size hidden copy.
-    for (const auto& entry:fs::directory_iterator(root)) {
-        const auto name=entry.path().filename().string();
-        if (name.starts_with(".sweep-") && fs::is_directory(fs::symlink_status(entry.path()))) {
-            fs::remove_all(entry.path());
-            events::warning("stale_staging","removed unpublished sweep copy "+name);
-        }
-    }
     std::string parent=file_hash(root/"receipt.json");
     require(read_json(root/"receipt.json").dump()==identity.dump(),"changed inputs or executable");
     Index stored=0;
@@ -715,6 +728,7 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
                 read_json(seal/"receipt.json").dump()==result.dump(),"invalid completion seal");
     }
     p.confirm();
+    reclaim_stages(root);
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;
         {

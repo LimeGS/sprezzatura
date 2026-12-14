@@ -141,9 +141,19 @@ fringe. It pools only complete cells and keeps the global seed order,
 coverage and LAPACK fit. Traces can cross block boundaries. A trace
 without supported fibres contributes no rows.
 
-Allow about 11 bytes per pooled cell plus four bytes per seed for the
-global trace arrays. Also allow memory for vector capacity, temporary
-tensors, the block cache and decoded source chunks. The solver writes
+The disk tracer stores the pooled channels, directions, presence,
+centrality and coverage in private scratch files beside the constraint
+pages. Allow up to 10 bytes per pooled cell and 8 bytes per seed in
+the larger family on disk. Use a disk-backed workspace. A RAM file
+system can consume the same amount of memory as these files.
+
+Each channel caches eight 32³ tiles. A trace updates the coverage tiles
+that overlap its three-cell neighbourhood. The tracer sorts up to
+262,144 seed keys at a time. A larger family uses a merge with 128 keys
+per run in memory. The order is descending priority, descending
+centrality and ascending global ZYX index. Allow additional memory for
+temporary tensors, trace buffers, LAPACK and decoded source chunks.
+The solver writes
 up to 4,096 rows per page to private scratch files. Allow 256 bytes per
 row plus file headers and filesystem overhead. Each window loads the
 pages that can touch it. A restart regenerates the pages from the
@@ -229,7 +239,12 @@ significant I/O.
 ## Optional capacity probes
 
 On Linux run `bash tests/native-qual-capacity.sh build` with a Release
-build and 400 MiB of free temporary space. The synthetic grid has
+build and 450 MiB of free temporary space on a file system that supports
+sparse files. The first test traces a fibre through the corners of
+several tiles on a 384 × 512 × 512 grid. The old pooled arrays needed
+132 MiB before seed sorting. This test applies a 128 MiB address limit.
+
+The second synthetic grid has
 257 × 256 × 256 nodes. The FP32 probability channels alone require
 128.5 MiB. With a 128 MiB virtual memory limit the CLI must trace 12,166
 rows and verify all 576 windows. The starting field is stationary.

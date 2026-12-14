@@ -813,8 +813,18 @@ void exercise(const Path& base) {
             "initial state accepted");
     check(start.at("observed_nodes").size_value()==29 && start.at("free_nodes").size_value()==29 &&
           start.at("windows").size_value()==6,"core accounting");
+    const auto stale=o.output/".sweep-Ab12Cd",other=o.output/".sweep-cd34AB";
+    fs::create_directory(stale);
+    fs::create_directory(other);
+    write(stale/"field.npy","partial");
+    write(other/"notes","keep");
+    o.binary_sha256=std::string(64,'b');
+    reject(run);
+    check(fs::exists(stale/"field.npy"),"invalid restart removed a stage");
+    o.binary_sha256=std::string(64,'a');
     o.iterations=2;
     auto partial=run();
+    check(!fs::exists(stale) && fs::exists(other/"notes"),"unsafe sweep cleanup");
     check(partial.at("status").str()=="PAUSED" && partial.at("sweeps").size_value()==2,
           "sweep did not pause");
     check(partial.dump()==run().dump(),"checkpoint replay changed");
@@ -881,6 +891,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     if (argc==3 && std::string(argv[1])=="--multi-capacity") { multi_capacity(argv[2]); return 0; }
+    if (argc==3 && std::string(argv[1])=="--recovery-fixture") { fixture(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--check-capacity") { check_capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--devices") {

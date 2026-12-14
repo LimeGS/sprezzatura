@@ -8,6 +8,8 @@
 #include "wf/surface_audit.hpp"
 #include "wf/recovery.hpp"
 #include "wf/range.hpp"
+#include "wf/disk.hpp"
+#include "wf/splice.hpp"
 #include "wf/arrays.hpp"
 #include "wf/fetch.hpp"
 #include "wf/render.hpp"
@@ -119,6 +121,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
+  sprezzatura prepare-chart --config FILE --output NEW_DIR
+  sprezzatura splice-turns --config FILE --output NEW_DIR
   sprezzatura extract-range|join-ranges|cut-range --config FILE --output NEW_DIR
   sprezzatura recover-field --config FILE --output NEW_DIR
   sprezzatura spiral-quality|audit-surface --config FILE --output NEW_DIR
@@ -357,7 +361,7 @@ int dispatch(int argc,char** argv) {
     // signal action so an interrupt ends them at once.
     static const std::set<std::string> no_checkpoint{"calibrate-spiral","correct-field",
         "export-spiral-crossings","export-uvw","spiral-quality","audit-surface","extract-range",
-        "join-ranges","cut-range","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
+        "join-ranges","cut-range","prepare-chart","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
         "doctor","plan","status"};
     if (!scroll && !prepared && no_checkpoint.contains(command) &&
         (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
@@ -439,6 +443,8 @@ int dispatch(int argc,char** argv) {
         {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
         {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
         {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
+        {"prepare-chart",prepare_chart},
+        {"splice-turns",splice_turns},
     };
     if (auto op=operations.find(command); op!=operations.end()) {
         const auto config=args.take("--config");

@@ -3,6 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Scientific migration and local interface checks · 14 December 2026
+
+The [definition inventory](science-inventory.md) identifies possible replacements
+and missing cases. A matching symbol cannot establish numerical equivalence.
+The [operation replay](operation-replay.md) checks the installed CLI, plans
+and argument routing. The [local browser run](studio-loopback.md) checks
+sessions, worker claims and the same operation catalog over HTTPS.
+
+CPU checks covered interrupted historical restarts, bounded Qual pooling,
+[disk parameterization](../native-disk.md) and [turn splicing](../native-splice.md).
+On the local mesh comparison, Python used a fixed 64 MiB memory report.
+All 12 MVC and nine valid ARAP maps agreed within 2e-9. Three historical
+ARAP maps had boundary crossings. Native validation rejected all three.
+The candidate still needs per-operation execution, deployment checks,
+physical review and release receipts on the same revision.
+
 ## Failure handling · 14 December 2026
 
 Failures now carry a class (`resource`, `io`, `input` or `failure`) in the [event log](../native-events.md) and on standard error. System call errors carry errno text and, at file, sync and publication calls, the path.

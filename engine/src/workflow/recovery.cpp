@@ -8,6 +8,8 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <openssl/evp.h>
+#include <memory>
 #include <sys/stat.h>
 
 namespace wf::flow {
@@ -114,17 +116,30 @@ public:
 
 struct Domain {
     Shape shape{};
-    Index chunk=0,cores=1,sweep=0;
+    Index chunk=0,cores=1,sweep=0,next=0,stored=0;
+    bool coarse=false,pending_correction=false;
+    std::map<Path,std::string> auxiliary;
+
+    void confirm_auxiliary(const Path& root) const {
+        for (const auto& [name,sha]:auxiliary) {
+            const auto path=root/name;
+            check(fs::is_regular_file(fs::symlink_status(path)) && file_hash(path)==sha,
+                  "missing or changed coarse sidecar");
+        }
+    }
+
     Object geometry;
     bool implicit_gauge=false;
 
-    Domain(const Json& checkpoint,bool detached) {
+    Domain(const Json& checkpoint,bool detached,bool committed) {
         const auto& id=checkpoint.at("identity");
         const auto& source=id.at("source_identity");
         const auto& grid=source.at(detached?"geometry":"grid");
         const auto& frame=detached?grid:source;
         check(id.at("schema").str()=="winding-block-solve-v1","unknown checkpoint schema");
-        check(!id.has("order_scope") && !id.has("coarse"),"partial or coarse checkpoint");
+        check(!id.has("order_scope"),"partial-domain checkpoint");
+        coarse=id.has("coarse");
+        check(!coarse || committed,"coarse checkpoint requires committed_seed");
         const auto& boundary=id.at("boundary").str();
         implicit_gauge=boundary=="natural-zero-gauge" || boundary=="caller-fixed-auto-zero-gauge";
         check(implicit_gauge || boundary=="natural-constraint-offset" || boundary=="caller-fixed",
@@ -143,7 +158,7 @@ struct Domain {
             check(shape[d]>=2 && shape[d]<=INT64_MAX/8/cores,"unsupported grid shape");
             cores*=1+(shape[d]-1)/chunk;
         }
-        check(checkpoint.at("chunks").object().size()==cores,"incomplete core inventory");
+
         geometry["shape_zyx"]=dims;
         for (auto key:{"origin_xyz","spacing_xyz"}) {
             const auto& a=grid.at(key).array();
@@ -160,11 +175,46 @@ struct Domain {
         const auto& progress=checkpoint.at("progress");
         sweep=progress.at("sweep").size_value();
         const auto& history=progress.at("completed_sweeps").array();
-        check(sweep && sweep<=id.at("sweeps").size_value() && history.size()==sweep &&
-              progress.at("next_block").size_value()==cores &&
-              !progress.has("coarse") && !progress.has("coarse_operator"),
-              "expected a complete full-domain sweep without coarse updates");
-        for (Index i=0;i<sweep;++i) {
+        next=progress.at("next_block").size_value();
+        check(sweep && sweep<=id.at("sweeps").size_value() && next && next<=cores &&
+              history.size()==sweep-Index(next<cores),"invalid historical cursor");
+        check(next==cores || committed,"unfinished sweep requires committed_seed");
+        stored=sweep==1?next:cores;
+        check(checkpoint.at("chunks").object().size()==stored,"incomplete core inventory");
+        if (committed) {
+            check(!source.has("order") && !id.has("colours") &&
+                  id.at("sweeps").size_value()==source.at("execution").at("sweeps").size_value() &&
+                  progress.at("sweep_max_update").number()>=0,
+                  "committed seed requires standard sequential traversal");
+        }
+        if (coarse) {
+            const auto& spec=id.at("coarse");
+            const auto& state=progress.at("coarse");
+            const auto& op=progress.at("coarse_operator");
+            const auto& sha=state.at("correction_sha256").str();
+            const auto& op_sha=op.at("sha256").str();
+            // The operator can publish the next correction before the
+            // first block write advances the durable sweep cursor.
+            const auto correction_sweep=state.at("sweep").size_value();
+            const bool upcoming=next==cores && sweep<id.at("sweeps").size_value() &&
+                                correction_sweep==sweep+1;
+            pending_correction=upcoming || next<cores;
+            check(spec.at("kind").str()=="trilinear" && spec.at("revision").size_value()==2 &&
+                  spec.at("factor").size_value()>=2 && spec.at("floor").number()>=0 &&
+                  spec.at("floor").number()<1 &&
+                  (spec.at("step").str()=="energy" || spec.at("step").str()=="unit") &&
+                  state.at("stage").str()=="apply" && (correction_sweep==sweep || upcoming) &&
+                  digest(sha) && digest(op_sha),"invalid coarse state");
+            std::string name="COARSE_CORRECTION.npy";
+            if (state.has("correction_file")) {
+                name=state.at("correction_file").str();
+                check(name=="COARSE_CORRECTION."+sha+".npy","invalid correction generation");
+            }
+            auxiliary.emplace(name,sha);
+            auxiliary.emplace("COARSE_OPERATOR.npz",op_sha);
+        } else check(!progress.has("coarse") && !progress.has("coarse_operator"),
+                     "unexpected coarse state");
+        for (Index i=0;i<history.size();++i) {
             const auto& item=history[i];
             check(item.at("sweep").size_value()==i+1 && item.at("cores").size_value()==cores &&
                   item.at("max_core_update").number()>=0,"invalid sweep history");
@@ -182,6 +232,27 @@ struct Domain {
                     fn(std::to_string(z)+"-"+std::to_string(y)+"-"+std::to_string(x),lo,hi);
                 }
     }
+
+    // Historical order_sha256 hashes an Nx3 little-endian int64 matrix.
+    // Verify the entire traversal before interpreting a sparse prefix.
+    void validate_order(const std::string& sha) const {
+        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+        check(ctx && EVP_DigestInit_ex(ctx.get(),EVP_sha256(),nullptr)==1,"cannot start order hash");
+        visit([&](const auto&,Shape lo,Shape) {
+            unsigned char bytes[24];
+            for (Index d=0;d<3;++d) {
+                auto key=std::uint64_t(lo[d]/chunk);
+                for (Index k=0;k<8;++k) bytes[8*d+k]=static_cast<unsigned char>(key>>(8*k));
+            }
+            check(EVP_DigestUpdate(ctx.get(),bytes,sizeof bytes)==1,"cannot hash order");
+        });
+        unsigned char hash[32];
+        unsigned n=0;
+        check(digest(sha) && EVP_DigestFinal_ex(ctx.get(),hash,&n)==1 && n==32,"invalid traversal digest");
+        constexpr char hex[]="0123456789abcdef";
+        for (Index i=0;i<n;++i)
+            check(sha[i*2]==hex[hash[i]>>4] && sha[i*2+1]==hex[hash[i]&15],"different historical order");
+    }
 };
 
 void confirm_file(const Path& file,const Json& record) {
@@ -192,6 +263,13 @@ void confirm_file(const Path& file,const Json& record) {
 struct Core {
     Array field;
     std::vector<double> mask;
+
+    // Only unvisited cores in the first sweep use the historical zero seed.
+    // Load support and prescribed values from pinned prepared inputs below.
+    Core(Shape lo,Shape hi) {
+        field.shape={hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]};
+        field.data.resize(arrays::product(field.shape,arrays::max_values));
+    }
 
     Core(const Path& root,const Json& record,const std::string& label,Shape lo,Shape hi) {
         Dims shape{hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]};
@@ -298,7 +376,12 @@ public:
         }
     }
 
-    void verify(Shape lo,Shape hi,const Core& core) {
+    void verify(Shape lo,Shape hi,Core& core,bool written) {
+        // Unvisited windows need not have receipts yet. A coarse pass can
+        // read those windows early. Check every receipt that is present.
+        auto verify_crop=[&](const std::string& name,const Array& array,const std::string& dtype) {
+            if (written || receipts.has(name)) record(name,crop_hash(array,dtype));
+        };
         Shape a{},b{};
         for (Index i=0;i<3;++i) {
             a[i]=lo[i]-std::min(halo,lo[i]);
@@ -314,9 +397,11 @@ public:
                 return load_crop(path,Dims{min[0],min[1],min[2],0},Dims{max[0],max[1],max[2],3});
             };
             auto crop=read(a,b);
-            record(entry.at("path").str()+"#crop:"+region,crop_hash(crop,crop.dtype));
+            verify_crop(entry.at("path").str()+"#crop:"+region,crop,crop.dtype);
             if (std::string_view(key)=="observed") {
-                check(crop.dtype=="|b1" && read(lo,hi).data==core.mask,"observation support differs");
+                check(crop.dtype=="|b1","expected boolean mask");
+                if (written) check(read(lo,hi).data==core.mask,"observation support differs");
+                else core.mask=read(lo,hi).data;
             } else {
                 check(crop.dtype=="<f4" || crop.dtype=="<f8","expected floating observations");
                 // The historical loader narrows even float64 observations to float32.
@@ -330,10 +415,11 @@ public:
             // The managed workflow records an all-NaN file in its identity
             // but omits the fixed callback (and its crop receipts).
             if (boundary.starts_with("caller-fixed"))
-                record("fixed:"+bounds(a)+","+bounds(b),crop_hash(crop,"<f8"));
+                verify_crop("fixed:"+bounds(a)+","+bounds(b),crop,"<f8");
             auto pins=load_crop(path,lo,hi);
             for (Index i=0;i<pins.data.size();++i) if (!std::isnan(pins.data[i])) {
                 anchors=true;
+                if (!written) core.field.data[i]=pins.data[i];
                 check(core.field.data[i]==pins.data[i],"historical anchor drift");
             }
         }
@@ -410,7 +496,7 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     check(digest(binary),"missing binary identity");
     const auto request_hash=file_hash(config);
     const auto request=read_json(config);
-    keys(request,{"schema","source","checkpoint_sha256","run_sha256","detached_tile","inputs"});
+    keys(request,{"schema","source","checkpoint_sha256","run_sha256","detached_tile","inputs","committed_seed"});
     check(request.at("schema").str()=="sprezzatura-recover-field-v1","wrong recovery schema");
     const auto base=fs::canonical(config).parent_path();
     const auto root=local(base,request.at("source"));
@@ -424,12 +510,24 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     const auto& sha=request.at("checkpoint_sha256").str();
     check(file_hash(file)==sha,"checkpoint digest differs");
     const auto checkpoint=read_json(file);
-    Domain grid(checkpoint,detached);
+    const bool committed=request.has("committed_seed") && request.at("committed_seed").boolean();
+    check(!committed || (!detached && request.has("inputs")),"committed_seed requires managed inputs");
+    Domain grid(checkpoint,detached,committed);
+    grid.confirm_auxiliary(root);
     Object report{{"schema",Json(std::string("sprezzatura-field-recovery-v1"))},
                   {"status",Json(std::string("FIELD_RECOVERED"))},{"physical_acceptance",Json(false)},
                   {"binary_sha256",Json(binary)},{"request_sha256",Json(request_hash)},
                   {"checkpoint_sha256",Json(sha)},{"geometry",Json(grid.geometry)},
                   {"source_sweeps",checkpoint.at("progress").at("sweep")}};
+    if (committed) {
+        auto number=[](Index i){ return Json(Json::Number{std::to_string(i)}); };
+        report["status"]=Json(std::string("SEED_RECOVERED"));
+        report["source_sweeps"]=number(checkpoint.at("progress").at("completed_sweeps").array().size());
+        report["source_next_block"]=number(grid.next);
+        report["source_coarse"]=Json(grid.coarse);
+        report["initialized_cores"]=number(grid.cores-grid.stored);
+        report["discarded_pending_correction"]=Json(grid.pending_correction);
+    }
     if (detached) {
         check(!present(run) && !request.has("run_sha256") && !request.has("inputs"),
               "detached tile must be a standalone snapshot");
@@ -442,11 +540,15 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     const auto& work=stage.path();
     std::optional<Inputs> inputs;
     if (request.has("inputs")) inputs.emplace(base,work,request.at("inputs"),checkpoint,grid);
+    if (committed) grid.validate_order(checkpoint.at("identity").at("order_sha256").str());
     Volume field(work/"field.npy",grid.shape,"<f8"),observed(work/"observed.npy",grid.shape,"|b1");
     const auto& chunks=checkpoint.at("chunks");
+    Index position=0;
     grid.visit([&](const auto& label,Shape lo,Shape hi) {
-        Core core(root,chunks.at(label),label,lo,hi);
-        if (inputs) inputs->verify(lo,hi,core);
+        const bool written=position++<grid.stored;
+        check(chunks.has(label)==written,"historical core prefix differs");
+        Core core=written?Core(root,chunks.at(label),label,lo,hi):Core(lo,hi);
+        if (inputs) inputs->verify(lo,hi,core,written);
         field.store(lo,hi,core.field.data);
         observed.store(lo,hi,core.mask);
     });
@@ -460,6 +562,7 @@ std::string recover_field(const Path& config,const Path& destination,const std::
     for (const auto& [label,record]:chunks.object()) confirm_file(root/record.at("path").str(),record);
     check(file_hash(config)==request_hash && file_hash(file)==sha &&
           (detached?!present(run):file_hash(run)==request.at("run_sha256").str()),"source changed during recovery");
+    grid.confirm_auxiliary(root);
     supervisor.confirm();
     writer.confirm();
     stage.publish(output);

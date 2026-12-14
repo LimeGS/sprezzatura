@@ -5,6 +5,7 @@
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
 #include "wf/mesh.hpp"
+#include "wf/disk.hpp"
 #include "wf/slabs.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
@@ -347,7 +348,15 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
     } else {
         if (s.flattening=="slim" || s.flattening=="cuda-slim") {
-            seed_lscm(mesh);
+            if (s.seed=="lscm") seed_lscm(mesh);
+            else if (s.seed=="existing") check_chart(mesh,false);
+            else {
+                auto disk=prepare_disk(mesh,s.seed);
+                mesh=std::move(disk.mesh);
+                save_array(dir/"parent.npy",{{disk.parent.size()},
+                    std::vector<double>(disk.parent.begin(),disk.parent.end())},"<i8");
+            }
+            if (s.seed!="lscm") report << R"(,"seed":)" << quote_json(s.seed);
             if (!s.cudss.empty())
                 require(file_hash(s.cudss)==r.inputs.at(s.cudss),"cuDSS library changed");
             auto metrics=s.cudss.empty()?refine_slim(mesh,s.iterations,s.rtol):

@@ -1,0 +1,252 @@
+"""Index historical and SDK Python callables without importing either product."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import csv
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = {
+    "core": "components/core/src",
+    "cli": "components/cli/src/winding_field",
+    "sdk": "python/sprezzatura/src/sprezzatura",
+}
+MAP = "docs/migration/science-map.csv"
+ABI = re.compile(r"wf_[a-z0-9_]+_v[0-9]+")
+COLUMNS = ["module", "definitions", "kind", "header", "symbol", "test", "scope"]
+
+
+@dataclass(frozen=True)
+class Link:
+    kind: str
+    header: str = ""
+    symbol: str = ""
+    test: str = ""
+    scope: str = ""
+
+
+@dataclass(frozen=True)
+class Entry:
+    source: str
+    line: int
+    column: int
+    definition: str
+    form: str
+    visibility: str
+    abi_references: str
+    review: Link
+
+
+class Definitions(ast.NodeVisitor):
+    """Track lexical ownership. A nested call belongs to its own definition."""
+
+    def __init__(self):
+        self.path = []
+        self.items = []
+        self.current = None
+        self.depth = 0
+
+    def visit_ClassDef(self, node):
+        self.path.append(node.name)
+        self.generic_visit(node)
+        self.path.pop()
+
+    def visit_FunctionDef(self, node):
+        name = node.name if not isinstance(node, ast.Lambda) else "<lambda>"
+        if isinstance(node, ast.Lambda):
+            form = "lambda"
+        elif any(
+            (isinstance(d, ast.Name) and d.id == "overload")
+            or (isinstance(d, ast.Attribute) and d.attr == "overload")
+            for d in node.decorator_list
+        ):
+            form = "overload"
+        else:
+            form = "async" if isinstance(node, ast.AsyncFunctionDef) else "def"
+        outer = self.current
+        self.current = set()
+        self.path.append(name)
+        visibility = "nested" if self.depth else "public-name"
+        if form == "lambda" or any(part.startswith("_") for part in self.path):
+            visibility = "internal"
+        self.items.append((node, ".".join(self.path), form, visibility, self.current))
+        self.depth += 1
+        self.generic_visit(node)
+        self.depth -= 1
+        self.path.pop()
+        self.current = outer
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+    visit_Lambda = visit_FunctionDef
+
+    def visit_Attribute(self, node):
+        if self.current is not None and ABI.fullmatch(node.attr):
+            self.current.add(node.attr)
+        self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        if (
+            self.current is not None
+            and isinstance(node.value, str)
+            and ABI.fullmatch(node.value)
+        ):
+            self.current.add(node.value)
+
+
+def read_links(root):
+    links = {}
+    headers = {}
+    with (root / MAP).open(encoding="utf-8", newline="") as stream:
+        reader = csv.reader(stream)
+        if next(reader, []) != COLUMNS:
+            raise ValueError("unexpected science map columns")
+        for module, definitions, kind, header, symbol, test, scope in reader:
+            if not scope.strip() or not definitions.split():
+                raise ValueError(f"missing scope or definitions for {module}")
+            if kind in {"candidate", "alternative"}:
+                if not re.fullmatch(r"\w+\.h(?:pp)?", header):
+                    raise ValueError(f"invalid header for {module}")
+                if header not in headers:
+                    raw = (root / "engine/include/wf" / header).read_text(
+                        encoding="utf-8"
+                    )
+                    headers[header] = re.sub(
+                        r"//[^\n]*|/\*.*?\*/", "", raw, flags=re.DOTALL
+                    )
+                if not symbol.isidentifier() or not re.search(
+                    rf"\b{re.escape(symbol)}\s*\(", headers[header]
+                ):
+                    raise ValueError(f"missing declaration {header} {symbol}")
+                if (
+                    not re.fullmatch(
+                        r"(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.(?:cpp|py|sh)", test
+                    )
+                    or not (root / "tests" / test).is_file()
+                ):
+                    raise ValueError(f"missing test for {module} {symbol}")
+            elif kind not in {"gap", "ai", "reference", "control"} or any(
+                [header, symbol, test]
+            ):
+                raise ValueError(f"invalid classification for {module} {definitions}")
+            for name in definitions.split():
+                if name == "*" and kind not in {"ai", "reference", "control"}:
+                    raise ValueError(f"blanket scientific match in {module}")
+                if (module, name) in links:
+                    raise ValueError(f"duplicate mapping for {module}.{name}")
+                links[module, name] = Link(kind, header, symbol, test, scope)
+    return links
+
+
+def inventory(root):
+    links = read_links(root)
+    unused = set(links)
+    entries = []
+    paths = {}
+    for owner, prefix in SOURCES.items():
+        base = root / prefix
+        if not base.is_dir():
+            raise ValueError(f"missing source directory {prefix}")
+        for path in sorted(base.rglob("*.py")):
+            name = path.relative_to(root).as_posix()
+            source = path.read_bytes()
+            paths[name] = hashlib.sha256(source).hexdigest()
+            mod = owner + "." + ".".join(path.relative_to(base).with_suffix("").parts)
+            default = (
+                Link("vendor") if mod.startswith("cli._vendor.") else Link("review")
+            )
+            if (mod, "*") in links:
+                unused.discard((mod, "*"))
+                default = links[mod, "*"]
+            scan = Definitions()
+            scan.visit(ast.parse(source, filename=name))
+            for node, label, form, visibility, refs in scan.items:
+                if form == "overload":
+                    link = Link("signature")
+                else:
+                    unused.discard((mod, label))
+                    link = links.get((mod, label), default)
+                entries.append(
+                    Entry(
+                        name,
+                        node.lineno,
+                        node.col_offset,
+                        label,
+                        form,
+                        visibility,
+                        " ".join(sorted(refs)),
+                        link,
+                    )
+                )
+    if unused:
+        raise ValueError(f"stale science mappings {sorted(unused)}")
+    return paths, entries
+
+
+def summary(paths, entries):
+    def digest(data):
+        return hashlib.sha256(
+            json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    return {
+        "scope": "source inventory only",
+        "modules": len(paths),
+        "source_sha256": digest(paths),
+        "entries_sha256": digest([asdict(row) for row in entries]),
+        "definitions": len(entries),
+        "kinds": dict(Counter(row.review.kind for row in entries)),
+        "public_names": dict(
+            Counter(
+                row.review.kind for row in entries if row.visibility == "public-name"
+            )
+        ),
+        "files": {
+            owner: sum(path.startswith(prefix + "/") for path in paths)
+            for owner, prefix in SOURCES.items()
+        },
+    }
+
+
+def report(entries, output):
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow([f.name for f in fields(Entry) if f.name != "review"] + COLUMNS[2:])
+    for row in entries:
+        values = asdict(row)
+        details = values.pop("review")
+        writer.writerow([*values.values(), *details.values()])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--csv", action="store_true", help="print rows instead of counts"
+    )
+    parser.add_argument("--kind", choices=["gap", "review", "candidate", "alternative"])
+    parser.add_argument(
+        "--public", action="store_true", help="only non-private names outside functions"
+    )
+    args = parser.parse_args()
+    try:
+        paths, rows = inventory(ROOT)
+    except (ValueError, OSError, SyntaxError, csv.Error) as exc:
+        parser.error(str(exc))
+    if args.kind:
+        rows = [row for row in rows if row.review.kind == args.kind]
+    if args.public:
+        rows = [row for row in rows if row.visibility == "public-name"]
+    if args.csv:
+        report(rows, sys.stdout)
+    else:
+        print(json.dumps(summary(paths, rows), sort_keys=True, indent=2))
+
+
+if __name__ == "__main__":
+    main()

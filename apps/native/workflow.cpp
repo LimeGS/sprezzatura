@@ -4,6 +4,10 @@
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
 #include "wf/uvw.hpp"
+#include "wf/spiral_quality.hpp"
+#include "wf/surface_audit.hpp"
+#include "wf/recovery.hpp"
+#include "wf/range.hpp"
 #include "wf/arrays.hpp"
 #include "wf/fetch.hpp"
 #include "wf/render.hpp"
@@ -25,6 +29,7 @@
 #include <thread>
 #include <csignal>
 #include <fstream>
+#include <map>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -70,6 +75,9 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
+  sprezzatura extract-range|join-ranges|cut-range --config FILE --output NEW_DIR
+  sprezzatura recover-field --config FILE --output NEW_DIR
+  sprezzatura spiral-quality|audit-surface --config FILE --output NEW_DIR
   sprezzatura calibrate-spiral|correct-field --config FILE --output NEW_DIR
   sprezzatura export-spiral-crossings|export-uvw --config FILE --output DIR
   sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
@@ -361,14 +369,22 @@ int dispatch(int argc,char** argv) {
     // Read-only commands leave no record beside the workflow.
     if (command!="status" && command!="verify")
         start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
-    if (command=="calibrate-spiral" || command=="correct-field" ||
-        command=="export-spiral-crossings" || command=="export-uvw") {
+    if (command=="recover-field") {
         const auto config=args.take("--config");
         args.check();
-        if (command=="calibrate-spiral") return emit(calibrate_spiral(config,o.output));
-        if (command=="correct-field") return emit(correct_field(config,o.output));
-        if (command=="export-spiral-crossings") return emit(export_spiral_crossings(config,o.output));
-        return emit(export_uvw(config,o.output));
+        return emit(recover_field(config,o.output,binary_hash()));
+    }
+    using Operation=std::string (*)(const Path&,const Path&);
+    static const std::map<std::string,Operation> operations{
+        {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
+        {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
+        {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
+        {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
+    };
+    if (auto op=operations.find(command); op!=operations.end()) {
+        const auto config=args.take("--config");
+        args.check();
+        return emit(op->second(config,o.output));
     }
     if (command=="demo") { args.check(); return emit(demo(o.output)); }
     if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }

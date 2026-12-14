@@ -7,6 +7,17 @@
 extern "C" {
 #endif
 
+// Query the physical device currently bound to a visible CUDA ordinal.
+// Only libwf_cuda exports this function. On failure discard the result.
+// Runtime and driver versions use CUDA's integer encoding. The caller owns
+// the result and an optional 256-byte error buffer.
+typedef struct {
+    unsigned char uuid[16];
+    int major, minor, runtime_version, driver_version;
+} wf_cuda_identity_v1;
+
+int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result, char error[256]);
+
 // One field solve. Caller owns all contiguous host buffers until
 // return. Flatten ZYX in C order. All node arrays have nodes entries except
 // target_xyz (3 * nodes interleaved triples). fixed uses NaN for free nodes.

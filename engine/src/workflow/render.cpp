@@ -1,4 +1,5 @@
 #include "wf/render.hpp"
+#include "render_detail.hpp"
 
 #include "wf/arrays.hpp"
 #include "wf/ct.h"
@@ -590,6 +591,14 @@ Grid read_tifxyz(const Path& directory) {
             "metadata and delivered grid differ");
     to_physical(grid, origin, unit(ct));
     return grid;
+}
+
+std::vector<float> render_detail::intensity(const Path& directory, const Grid& grid, Index k) {
+    const Size s(grid.mask.shape.at(0), grid.mask.shape.at(1));
+    require(k<1024, "invalid layer index");
+    std::vector<float> plane(s.pixels());
+    decode(directory / layer(k,false), s, 0.f, [&](Index i, float v) { plane[i]=v; });
+    return plane;
 }
 
 void verify_tifxyz(const Path& directory) {

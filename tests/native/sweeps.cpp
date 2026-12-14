@@ -2,7 +2,10 @@
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -500,7 +503,7 @@ void fibres(const Path& dir) {
     o.output=dir/"long-narrow";
     check(run().at("stencil_rows").size_value()==0,"unexpected fibre in long empty input");
 
-    // Exceed the total node budget before decoding a single chunk.
+    // The larger grid is valid for disk tracing. The probability shape differs.
     grid["shape_zyx"]=parse_json("[257,256,256]");
     data["grid"]=Json(grid);
     for (bool target:{false,true}) {
@@ -515,7 +518,39 @@ void fibres(const Path& dir) {
     configure(parse_json(R"({"qual":"large.npy"})"));
     o.output=dir/"oversize";
     reject(run);
-    check(!fs::exists(o.output),"oversized Qual map created checkpoint");
+    check(!fs::exists(o.output),"mismatched Qual map created checkpoint");
+}
+
+// A dense table exceeds the former 65,536-row cap in a tiny window.
+// The same exact dyadic penalty appears as a single row in the oracle.
+void dense_pairs(const Path& dir) {
+    const auto file=fixture(dir,1);
+    auto data=read_json(file).object();
+    Array initial{{2,3,5},std::vector<double>(30)};
+    initial.data[1]=1;
+    save_array(dir/"start.npy",initial);
+    data["initial"]=Json(std::string("start.npy"));
+    RunOptions o;
+    o.iterations=0;
+    o.binary_sha256=std::string(64,'e');
+    auto run=[&](std::size_t n) {
+        Array pairs{{n,2},std::vector<double>(2*n)};
+        for (std::size_t i=0;i<n;++i) {
+            pairs.data[2*i+i%2]=1;
+            pairs.data[2*i+1-i%2]=4;
+        }
+        const auto path=std::to_string(n)+".npy";
+        save_array(dir/path,pairs,"<i8");
+        data["pairs"]=Json(path);
+        data["pair_weight"]=parse_json(std::to_string(131072/n));
+        write(file,Json(data).dump());
+        o.output=dir/std::to_string(n);
+        const auto report=parse_json(scroll_solve(file,o));
+        check(report.at("pair_rows").size_value()==n,"pair table truncated");
+        return report.at("residual").number();
+    };
+    const double expected=run(1);
+    check(expected>131072 && run(131072)==expected,"lost dense pair contributions");
 }
 
 void malformed(const Path& dir) {
@@ -563,6 +598,141 @@ void malformed(const Path& dir) {
     check(first.at("relative").is_null() && !first.at("global_converged").boolean(),"zero RHS warm start");
     o.iterations=1;
     check(run().at("residual").number()==0,"exact homogeneous solution");
+}
+
+// Manufacture an exact non-planar solution, without using a solver to
+// generate its reference. The six-neighbour Laplacian L includes only
+// physical edges. For affine gradient a and perturbation d, prior u*+Ld/4
+// makes (L+4I)u* the RHS. No periodic wrap or homogeneous outer faces.
+struct ReplayGrid {
+    static constexpr std::size_t nz=35, ny=63, nx=95, n=nz*ny*nx;
+    using Values=std::vector<double>;
+    Values exact=Values(n);
+    const std::string binary_hash;
+    double rhs_norm=0;
+
+    static double laplacian(const Values& v,std::size_t i) {
+        double value=0;
+        auto axis=[&](std::size_t coordinate,std::size_t end,std::size_t stride) {
+            if (coordinate) value+=v[i]-v[i-stride];
+            if (coordinate+1<end) value+=v[i]-v[i+stride];
+        };
+        axis(i%nx,nx,1);
+        axis((i/nx)%ny,ny,nx);
+        axis(i/(nx*ny),nz,nx*ny);
+        return value;
+    }
+
+    ReplayGrid(const Path& dir,const Path& binary):binary_hash(file_hash(binary)) {
+        Array gradient{{nz,ny,nx,3},Values(3*n)},prior{{nz,ny,nx},Values(n)};
+        Array fixed{{nz,ny,nx},Values(n,NAN)},weight{{nz,ny,nx},Values(n,1)};
+        Values delta(n);
+        for (std::size_t i=0;i<n;++i) {
+            const auto x=i%nx,y=(i/nx)%ny,z=i/(nx*ny);
+            delta[i]=double((x*y+3*z)%13)/64;
+            exact[i]=1+(x+2.*y-3.*z)/128+delta[i];
+            gradient.data[3*i]=1./128;
+            gradient.data[3*i+1]=2./128;
+            gradient.data[3*i+2]=-3./128;
+        }
+        fixed.data[0]=exact[0];
+        fixed.data[n-1]=exact.back();
+        for (std::size_t i=0;i<n;++i) prior.data[i]=exact[i]+laplacian(delta,i)/4;
+        save_array(dir/"g.npy",gradient);
+        save_array(dir/"w.npy",weight);
+        save_array(dir/"m.npy",weight,"|b1");
+        save_array(dir/"prior.npy",prior);
+        save_array(dir/"anchors.npy",fixed);
+        save_array(dir/"penalty.npy",Array{{},{4}});
+        auto free=exact;
+        free.front()=free.back()=0;
+        for (std::size_t i=1;i+1<n;++i) {
+            const auto b=laplacian(free,i)+4*free[i];
+            rhs_norm+=b*b;
+        }
+        rhs_norm=std::sqrt(rhs_norm);
+    }
+
+    struct Measurement {
+        Values field;
+        std::vector<std::string> trajectory;
+    };
+
+    Measurement run(const Path& dir,const std::string& name,const std::string& settings,
+                    const Measurement* cpu=nullptr,const Measurement* repeat=nullptr) const {
+        const auto config=dir/(name+".json");
+        write(config,R"({"schema":"sprezzatura-native-v1","frame":"test/device",
+          "sheet_step":1,"calibration":"analytic","grid":{"origin_xyz":[0,0,0],
+          "spacing_xyz":[1,1,1],"shape_zyx":[35,63,95]},
+          "observations":{"target":"g.npy","weights":"w.npy","observed":"m.npy"},
+          "fixed":"anchors.npy","reference":"prior.npy","reference_weight":"penalty.npy",
+          "solver":{"method":"schwarz","chunk":32,"local_rtol":1e-12,"rtol":1e-11,
+          "maxiter":24,)"+settings+"}}");
+        RunOptions op;
+        op.output=dir/name;
+        op.binary_sha256=binary_hash;
+        using Clock=std::chrono::steady_clock;
+        const auto start=Clock::now();
+        const auto result=parse_json(scroll_solve(config,op));
+        const auto seconds=std::chrono::duration<double>(Clock::now()-start).count();
+        const auto count=result.at("sweeps").size_value();
+        check(seconds>0 && count>1 && result.at("global_converged").boolean() &&
+              result.at("windows").size_value()==12 && result.at("free_nodes").size_value()==n-2 &&
+              result.at("relative").number()<=1e-11,"invalid benchmark convergence");
+        check(result.dump()==parse_json(scroll_solve(config,op)).dump(),"benchmark reopen differs");
+        auto output=load_array(op.output/result.at("field").str());
+        check(output.shape==std::vector<std::size_t>{nz,ny,nx} && output.data.size()==n,
+              "benchmark field shape");
+        Measurement measurement{std::move(output.data),{}};
+        for (std::size_t i=0;i<=count;++i)
+            measurement.trajectory.push_back(file_hash(op.output/("sweep-"+std::to_string(i))/"field.npy"));
+        check(measurement.trajectory.back()==result.at("field_sha256").str(),"invalid final digest");
+        if (repeat) check(measurement.trajectory==repeat->trajectory,"device trajectory mismatch");
+        const auto& field=measurement.field;
+        check(field.front()==exact.front() && field.back()==exact.back(),"anchor mismatch");
+        Values error(n);
+        double maximum=0,cpu_delta=0;
+        for (std::size_t i=0;i<n;++i) {
+            check(std::isfinite(field[i]),"nonfinite benchmark field");
+            error[i]=field[i]-exact[i];
+            maximum=std::max(maximum,std::abs(error[i]));
+            if (cpu) cpu_delta=std::max(cpu_delta,std::abs(field[i]-cpu->field[i]));
+        }
+        double squared=0;
+        for (std::size_t i=1;i+1<n;++i) {
+            const auto r=laplacian(error,i)+4*error[i];
+            squared+=r*r;
+        }
+        const double residual=std::sqrt(squared);
+        check(maximum<=1e-8 && cpu_delta<=1e-8,"field differs from CPU or analytic solution");
+        check(std::abs(rhs_norm-result.at("rhs_norm").number())<=1e-12*rhs_norm &&
+              residual<=1e-11*rhs_norm &&
+              std::abs(residual-result.at("residual").number())<1e-10,"fresh residual mismatch");
+        Json::List hashes;
+        for (const auto& digest:measurement.trajectory) hashes.emplace_back(digest);
+        std::cout<<std::setprecision(17)<<R"({"profile":)"<<quote_json(name)
+                 <<R"(,"trajectory_sha256":)"<<Json(std::move(hashes)).dump()
+                 <<R"(,"nodes":)"<<n<<R"(,"seconds":)"<<seconds
+                 <<R"(,"nodes_updated_per_second":)"<<(n-2)*count/seconds
+                 <<R"(,"max_abs_exact":)"<<maximum<<R"(,"max_abs_cpu":)"<<cpu_delta
+                 <<R"(,"fresh_residual":)"<<residual<<R"(,"receipt":)"<<result.dump()<<"}\n";
+        return measurement;
+    }
+};
+
+void benchmark_devices(const Path& dir,int devices,const Path& executable) {
+    ReplayGrid grid(dir,executable);
+    auto cpu=grid.run(dir,"cpu",R"("device":"cpu")");
+    grid.run(dir,"cpu-parallel",R"("workers":2)",&cpu,&cpu);
+    if (!devices) return;
+    const auto single=R"("device":"cuda:0")";
+    auto gpu=grid.run(dir,"gpu",single,&cpu);
+    grid.run(dir,"gpu-repeat",single,&cpu,&gpu);
+    if (devices==2) {
+        const auto multi=R"("device":["cuda:0","cuda:1"])";
+        grid.run(dir,"dual",multi,&cpu,&gpu);
+        grid.run(dir,"dual-repeat",multi,&cpu,&gpu);
+    }
 }
 
 void parallel_replay(const Path& dir,int devices,int chunk) {
@@ -703,6 +873,13 @@ void exercise(const Path& base) {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if (argc==3 && std::string(argv[1])=="--benchmark-devices") {
+        Scratch tmp;
+        const std::string count=argv[2];
+        check(count=="0" || count=="1" || count=="2","expected 0, 1 or 2 devices");
+        benchmark_devices(tmp.dir,count[0]-'0',fs::canonical(argv[0]));
+        return 0;
+    }
     if (argc==3 && std::string(argv[1])=="--multi-capacity") { multi_capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--check-capacity") { check_capacity(argv[2]); return 0; }
@@ -720,6 +897,7 @@ int main(int argc,char** argv) try {
     paged(tmp.dir/"paged");
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");
+    dense_pairs(tmp.dir/"dense");
     malformed(tmp.dir/"invalid");
     return 0;
 } catch (const std::exception& e) {

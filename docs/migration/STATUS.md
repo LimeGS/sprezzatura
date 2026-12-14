@@ -3,6 +3,33 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Scientific workflows and device replay · 14 December 2026
+
+* P04. Use [spiral-quality](../native-spiral-quality.md) to check turn continuity.
+  The native diagnostic matched 25 historical test cases.
+  [Range extraction](../native-range.md) matched roots and coordinates
+  in 36 comparisons with the historical implementation.
+* P05. [recover-field](../native-recovery.md) restored a stopped historical
+  field and observation mask exactly. A fresh native solve converged in 24
+  sweeps. Recovery does not reproduce an interrupted inner iteration.
+* P07. The [Qual probe](../native-sweeps.md#optional-capacity-probes)
+  checked 16,842,752 observed nodes and 12,166 generated rows across 576
+  windows under 128 MiB. This stationary case exercises acquisition and
+  residual evaluation. The separate 192³ case exercises an update.
+* P08. [Attempt 2](https://github.com/LimeGS/sprezzatura/actions/runs/49315164114/attempts/2)
+  passed on two GTX 1660 cards at `a863975`. The one-card and two-card
+  hashes matched across three repeats in each precision. The three-sweep
+  check tested replay without convergence. Repeat the
+  [extended profile](ci-runner.md#extended-gpu-checks) for the new code.
+* P09. The [PHerc0139 crop](../native-real-crop.md) converged on CPU.
+  [audit-surface](../native-surface-audit.md) checked 4,800 vertices and
+  9,188 triangle centers. One center lacked full observed support. The
+  crop permits one exception. The default permits none. All 2,730
+  nonlocal candidate pairs were disjoint.
+
+These results cover bounded numerical cases. Full scans need a larger host.
+Review physical sheet identity on the original scan. The release remains open.
+
 ## Local event log · 14 December 2026
 
 The standalone command and the worker write a [local event log](../native-events.md) beside each output path.
@@ -30,9 +57,8 @@ CPU fixtures covered historical prepared formats, concurrent writers,
 two complete synthetic grids under 128 MiB and a 245-layer stack under
 64 MiB. The [first device job](https://github.com/LimeGS/sprezzatura/actions/runs/49313120804)
 failed during toolkit discovery. The native job now invokes the resolved
-compiler directly. Verify it on hardware before accepting any GPU result.
-Real scans, historical application imports and full release qualification
-remain open.
+compiler directly. See the later two-card result above. Full-volume scans,
+historical application imports and full release qualification remain open.
 
 ## Native device replay · 14 December 2026
 
@@ -114,7 +140,7 @@ tests/native-gpu.sh --build build --output /tmp/native-smoke --cpu-only
 
 | Path | Available in this revision | Remaining boundary |
 | --- | --- | --- |
-| [Preparation](../native-prepare-grid.md) and [global solve](../native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Each archive, sparse rows and Qual have resident limits |
+| [Preparation](../native-prepare-grid.md) and [global solve](../native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Budget for the pooled Qual grid, seed order and the local matrix in each active window |
 | [Calibrated maps](../native-resample.md) | Mixed Lasagna scales, physical map-to-grid interpolation and source-lattice Qual tracing | Axis-aligned inputs in one reference frame. Qual supports up to 16,777,216 input nodes |
 | [Volume](../native-volume.md) and [slabs](../native-slabs.md) | Restart, residual verification, direct slab extraction, single and multiple levels, cut recovery, stitching and TIFXYZ | Final mesh, raster and depth stack still use RAM. Real scroll topology needs review |
 | [Tiled inference](../native-infer-tiles.md) | Reusable external AI provider for SD2, Qual and Winding. Frozen inputs use the C++ executable alone | Validate trained checkpoints, edges and preprocessing on real scans |

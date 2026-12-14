@@ -40,6 +40,8 @@ detects changes to individual files. Authenticate the enclosing run separately.
   masks and normals and recomputes geometry and support statistics. It
   does not replay inference, prove mesh quality, run the historic
   direct-field projection audit or establish physical acceptance.
+  Use [audit-surface](native-surface-audit.md) to check the delivered
+  grid against the field and the CT at every recorded layer.
 
 The grid needs covered neighbours in both directions. Each dimension is
 between 2 and 65,536. A raster admits up to 16,777,216 pixels and a depth

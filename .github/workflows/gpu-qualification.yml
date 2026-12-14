@@ -8,10 +8,10 @@ on:
         type: string
         required: true
       profile:
-        description: Native field replay or the full installed science campaign
+        description: Native replay, extended GPU tests with a CT crop, or installed science
         type: choice
         default: science
-        options: [science, native]
+        options: [science, native, extended]
       multi_gpu:
         description: Run both campaigns on GPU 0 and GPU 1 only during a reserved maintenance window
         type: boolean
@@ -52,6 +52,8 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/runner-guard
+        with:
+          python-version: ${{ inputs.profile == 'extended' && '3.12' || '' }}
       - name: Check selected GPUs and qualify the installed candidate
         shell: bash
         env:

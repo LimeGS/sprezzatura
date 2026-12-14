@@ -21,6 +21,24 @@ invoke wfrows --help >"$temp/help"
 invoke demo --output "$temp/demo" | grep -q '"status":"COMPLETE"'
 d=$temp/demo
 original=$d/run
+cat >"$d/audit.json" <<'JSON'
+{
+  "schema":"sprezzatura-surface-audit-v1",
+  "tifxyz":"run/render/data/tifxyz",
+  "ct":"ct.npy",
+  "field":"run/field/data/field.npy",
+  "mask":"run/field/data/observed.npy",
+  "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+  "level":2.15,"sheet_step":1,"pitch_um":1,
+  "max_error_sheets":0.001,"max_stretch":1.01
+}
+JSON
+invoke audit-surface --config "$d/audit.json" --output "$d/audit" >"$temp/audit"
+test -s "$temp/audit"
+for operation in spiral-quality audit-surface recover-field extract-range join-ranges cut-range; do
+    reject "$operation" --config "$d/audit.json" --output "$d/rejected" --unknown
+    test ! -e "$d/rejected"
+done
 
 # Exercise the public field interfaces with an empty PATH. The explicit
 # axis tests the configuration and turn handoff on a small planar volume.

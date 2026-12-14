@@ -67,8 +67,11 @@ in parallel on CPU, set `solver.workers` to an integer from 1 through 8.
 For CUDA, set `WF_CUDA_LIBRARY` to the canonical absolute path of the
 trusted solver library. Omit `workers`. Set `solver.device` to `"cuda:0"`
 or a list such as `["cuda:0","cuda:1"]`. Use at most eight distinct visible
-ordinals. The engine tests each device and binds the library hash to the
-run. A failed probe or solve stops the run. Global verification uses CPU FP64.
+ordinals. The engine probes each device. It binds the library hash, ordered device
+UUIDs, compute capabilities, CUDA runtime and driver API versions to the
+run. The driver API version identifies compatibility, not a driver patch.
+Use a matching build of the CUDA library with `wf_cuda_get_identity_v1`.
+A changed device assignment requires a new workspace. A failed probe or solve stops the run. Global verification uses CPU FP64.
 
 With several lanes and local observations, the coordinator groups cores
 by `4*z + 2*y + x` in chunk coordinates. The one-node halos of cores in
@@ -126,13 +129,24 @@ uses an explicit boolean ZYX mask for tracing. By default the trace uses
 `observations.observed`. In both cases every nonzero interpolation corner
 must lie on an observed node. The default layout is `2ZYX`. The optional
 positive `weight` defaults to 3 and `downsample` accepts 2 (default) or 4.
-Each axis must contain at least twice the downsample factor. The map
-can have up to 16,777,216 nodes. Tracing uses the same LAPACK
-implementation as the resident solver. It loads the full probability map
-and support masks in memory,
-then retains the sparse equal-value rows across all windows. A trace
-without supported fibres contributes no rows. The solver rejects oversized
-maps.
+Each axis must contain at least twice the downsample factor and at most
+16,777,216 nodes. Divide each axis length by the factor and round down.
+The product of those three lengths must be at most 715,827,882 pooled
+cells. The signed kernel offsets include three coverage channels.
+
+The solver reads probabilities and masks in blocks of up to 32³ nodes.
+It checks both channels even on masked nodes and the incomplete upper
+fringe. It pools only complete cells and keeps the global seed order,
+coverage and LAPACK fit. Traces can cross block boundaries. A trace
+without supported fibres contributes no rows.
+
+Allow about 11 bytes per pooled cell plus four bytes per seed for the
+global trace arrays. Also allow memory for vector capacity, temporary
+tensors, the block cache and decoded source chunks. The solver writes
+up to 4,096 rows per page to private scratch files. Allow 256 bytes per
+row plus file headers and filesystem overhead. Each window loads the
+pages that can touch it. A restart regenerates the pages from the
+verified inputs.
 
 This route consumes prepared gradients directly. Raw CT, model inputs,
 nonquadratic objectives, lower bounds and surface generation require
@@ -164,8 +178,10 @@ has a matching `complete/receipt.json`. Keep the history unchanged.
 
 The working set includes one expanded core, local PCG vectors, reader
 buffers and decoded source chunks. The solver scans pair tables in
-batches of 4,096 rows per window. Each window permits up to the larger of
-65,536 pairs or eight times its expanded node count.
+batches of 4,096 rows per window. For more than 65,536 pairs with
+positive weight, it first counts the local rows and entries. It then
+reserves space for the local matrix. Duplicate rows keep their order
+and weight. A dense window still needs RAM for each local row.
 
 For explicit stencils, allow temporary disk space for all six uncompressed
 NPY members beside the workspace. The solver checks the size and checksum
@@ -197,7 +213,18 @@ atomically. A process killed before publication can leave a private
 staging directory. Recovery ignores that unfinished work. Each repeat
 hashes all retained fields, so long histories can involve significant I/O.
 
-## Optional capacity probe
+## Optional capacity probes
+
+On Linux run `bash tests/native-qual-capacity.sh build` with a Release
+build and 400 MiB of free temporary space. The synthetic grid has
+257 × 256 × 256 nodes. The FP32 probability channels alone require
+128.5 MiB. With a 128 MiB virtual memory limit the CLI must trace 12,166
+rows and verify all 576 windows. The starting field is stationary.
+A separate trace increases the Z spacing to generate more than 1,048,576
+rows under the same memory limit. It counts the rows without storing them.
+The probe compares both receipts after replay. It tests the global
+check and scratch regeneration. It does not measure iterative throughput
+or physical accuracy.
 
 On Linux run `bash tests/native-capacity.sh build` from the source root
 with a Release build and at least 520 MiB of free temporary space.

@@ -1,6 +1,6 @@
 #include "wf/prepare_grid.hpp"
 #include "wf/arrays.hpp"
-#include "wf/qual.hpp"
+#include "qual_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
@@ -244,7 +244,7 @@ struct Plan {
             keys(f,{"qual","layout","weight","downsample","support"});
             const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
             check(factor==2 || factor==4,"expected Qual downsample 2 or 4");
-            check(qual_grid_supported(shape,static_cast<int>(factor)),"grid outside Qual tracing limits");
+            check(disk::qual_supported(shape,static_cast<int>(factor)),"grid outside Qual tracing limits");
             const auto layout=f.has("layout") ? f.at("layout").str() : "2ZYX";
             check(layout=="2ZYX" || layout=="ZYX2","invalid Qual layout");
             check(!f.has("weight") || f.at("weight").number()>0,"expected positive Qual weight");

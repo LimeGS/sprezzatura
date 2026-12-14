@@ -1,4 +1,11 @@
 {
+  "public_entry_review": {
+    "date": "2026-12-14",
+    "inventory": "docs/migration/science-map.csv",
+    "definitions": 3429,
+    "public_names_unclassified": 0,
+    "qualified": false
+  },
   "native_data_routes": {
     "date": "2026-12-14",
     "guide": "docs/native-workflow.md",

@@ -12,17 +12,23 @@ add_library(wf_workflow STATIC
   ${field_sources}
   ../sampling/ct.cpp
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
+  ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/predicates.cpp
   json.cpp events.cpp events_read.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
   volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp
   inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   calibration.cpp correction.cpp crossings.cpp uvw.cpp spiral_quality.cpp surface_audit.cpp recovery.cpp range.cpp
-  afv.cpp qual.cpp mesh.cpp splice.cpp evaluation.cpp split_afv.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp chart_checkpoint.cpp disk.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
+  afv.cpp qual.cpp mesh.cpp splice.cpp evaluation.cpp split_afv.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp chart_checkpoint.cpp handles.cpp coherence.cpp surface_charts.cpp topology.cpp patches.cpp guide.cpp disk.cpp slim_cpu.cpp spiral.cpp render.cpp recipe.cpp pipeline.cpp sheets.cpp)
 target_link_libraries(wf_workflow PUBLIC wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 if(WF_CURL)
   target_compile_definitions(wf_workflow PRIVATE WF_CURL=1)
   target_link_libraries(wf_workflow PRIVATE CURL::libcurl)
 endif()
 wf_flags(wf_workflow)
+# The imported exact predicate uses the GNU and Clang 128-bit integer extension.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  set_source_files_properties(${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/predicates.cpp
+    PROPERTIES COMPILE_OPTIONS "-Wno-pedantic")
+endif()
 
 add_executable(sprezzatura
   ${PROJECT_SOURCE_DIR}/apps/native/workflow.cpp
@@ -41,7 +47,7 @@ install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/wf DESTINATION include COMPONENT cpp-sdk)
 
 if(BUILD_TESTING)
-  foreach(unit IN ITEMS disk chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation splice spiral_quality surface_audit recovery range arrays events error_text fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
+  foreach(unit IN ITEMS disk guide patches predicates topology surface_charts coherence handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation splice spiral_quality surface_audit recovery range arrays events error_text fetch observations solve tile_merge afv qual mesh slim_cpu spiral render workflow
                         prediction winding_import scroll sweeps stream_verify turn stitch
                         prepare_grid slabs resample infer_tiles calibration correction crossings uvw)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)

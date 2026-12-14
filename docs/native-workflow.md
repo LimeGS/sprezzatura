@@ -29,6 +29,11 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 | Historical solver checkpoint | [recover-field](native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
 | Disk chart | [prepare-chart](native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_disk` |
 | Chart recovery | [recover-chart](native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::import_checkpoint` |
+| Tile recovery | [recover-tiles](native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::continue_export` |
+| Chart partition | [split-charts](native-surface-charts.md) | `wf/surface_charts.hpp` · `wf::flow::split_charts` |
+| Handle removal | [cut-handles](native-handles.md) | `wf/handles.hpp` · `wf::flow::prepare_handles` |
+| Transverse hypotheses | [field-topology](native-topology.md) | `wf/topology.hpp` · `wf::flow::field_topology` |
+| Guided surface | [tifxyz-guide](native-guide.md) | `wf/guide.hpp` · `wf::flow::project_guide` |
 | Arrival field | [solve-arrival](native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
 | UVW and XYZ | [query-uvw](native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
 | Physical fibre tiles | [split-afv](native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |

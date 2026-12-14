@@ -3,6 +3,21 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native coverage and limits · 14 December 2026
+
+The [inventory](science-inventory.md) now classifies every public name in the
+selected modules. Review the [mapped gaps](science-map.csv) before choosing
+a migration path. Private and nested definitions still need individual review.
+A native alternative can change file formats, numerics or memory limits.
+
+The standalone source archive passed 71 CPU tests. The packaged binary
+replayed a historical field and 25 groups of eight competing recoveries.
+The experimental independent-row CPU path handled 524,288 pairs in one
+window with a 128 MiB address-space limit. This excludes the operating
+system page cache and scratch storage. Grouped and CUDA rows remain resident.
+See [coherence](../native-coherence.md), [predicates](../native-predicates.md) and
+[patch assembly](../native-patches.md) for the native library interfaces.
+
 ## Native data and geometry routes · 14 December 2026
 
 The [command table](../native-workflow.md) includes physical AFV tiles,

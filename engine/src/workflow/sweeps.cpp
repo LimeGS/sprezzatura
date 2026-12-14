@@ -61,9 +61,10 @@ struct Plan {
     Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
     double rtol=1e-8, local_rtol=1e-12;
     Path target,weights,mask,pairs;
+    Path scratch;
     Index pair_count=0,hard_count=0;
     double pair_weight=3;
-    bool gauge=true;
+    bool gauge=true,spill_rows=false;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
     Json::List hardware;
@@ -78,6 +79,7 @@ struct Plan {
         require(binary.size()==64 && binary.find_first_not_of("0123456789abcdef")==std::string::npos,
                 "invalid binary identity");
         require(!inside(config,root),"configuration in workspace");
+        scratch=root.parent_path();
         inputs[config]=file_hash(config);
         const auto j=read_json(config);
         keys(j,{"schema","frame","calibration","sheet_step","grid","observations","solver",
@@ -104,12 +106,14 @@ struct Plan {
         if (j.has("solver")) {
             const auto& s=j.at("solver");
             keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
-                    "rtol","maxiter","local_rtol","local_maxiter"});
+                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows"});
             auto expect=[&](const char* key,const char* value) {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
             expect("method","schwarz");
             devices=device::sweep_devices(s);
+            if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
+            require(!spill_rows || devices.front()<0,"spill_rows requires CPU");
             expect("dtype","float64");
             expect("preconditioner","jacobi");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
@@ -209,6 +213,7 @@ struct Plan {
                 }
             }
             archive.read(r,mask,count,root.parent_path());
+            require(!spill_rows || !archive.grouped(),"spill_rows requires independent stencil rows");
         }
 
         // A single remote prior or hard point fixes the constant mode
@@ -420,6 +425,7 @@ struct Window {
         }
         if (p.fixed) fixed=p.fixed->crop(lo,hi).data;
         else fixed.assign(x.size(),std::numeric_limits<double>::quiet_NaN());
+        if (p.spill_rows) rows.replay=std::make_unique<disk::RowReplay>(p.scratch,x.size());
         if (p.reference) {
             const auto prior=p.reference->crop(lo,hi);
             auto lambda=p.penalty ? p.penalty->crop(lo,hi).data : Values(x.size(),*p.scalar_penalty);
@@ -433,6 +439,7 @@ struct Window {
             rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight);
             p.archive.restrict_to(crop,rows);
         }
+        if (rows.replay) rows.replay->append(rows);
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
             // neighbour whose outer face lies on the physical boundary.
@@ -473,8 +480,8 @@ struct Window {
                 " x="+std::to_string(lo[2])+" on ";
             return text+(device_id<0 ? std::string("cpu") : "cuda:"+std::to_string(device_id))+")";
         };
-        const auto status_code=p.solve(&in,result.data(),result.size(),&report,error);
-        if (status_code)
+        if (rows.replay) report=wf::detail::replay_solve(in,result.data(),*rows.replay);
+        else if (p.solve(&in,result.data(),result.size(),&report,error))
             throw std::runtime_error(wf::error_text(error)+where());
         if (!(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
               std::isfinite(report.residual_scale) && report.residual_scale>0 &&
@@ -573,7 +580,9 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
         auto rhs=in;
         zone.rows.bind(rhs,true);
         wf_global_norm_v1 region{};
-        require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
+        if (zone.rows.replay)
+            wf::detail::replay_global(state,in,zone.support.data(),zone.support.size(),region,*zone.rows.replay);
+        else require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
     }
     require(state.fixed_error==0 && state.total.free_nodes==p.count-p.hard_count-Index(p.gauge),
             "invalid global anchors");
@@ -675,6 +684,7 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"observed_nodes",number(state.total.observed_nodes)},{"rtol",number(p.rtol)},
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
+    if (p.spill_rows) receipt["spill_rows"]=Json(true);
     if (p.devices.front()>=0 || p.devices.size()>1) {
         Json::List lanes;
         for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));

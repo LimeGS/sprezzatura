@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "sweep_scratch.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -15,45 +16,6 @@
 
 namespace wf::flow::disk::qual {
 
-// The scratch directory belongs to this solve. Unlink immediately so that
-// a stopped process cannot leave an incomplete lattice for a later run.
-class Scratch {
-    int fd;
-public:
-    explicit Scratch(const std::filesystem::path& dir) {
-        auto name=(dir/"qual-XXXXXX").string();
-#if defined(__linux__)
-        fd=::mkostemp(name.data(),O_CLOEXEC);
-#else
-        fd=::mkstemp(name.data());
-#endif
-        if (fd<0) throw std::system_error(errno,std::generic_category(),"create Qual scratch");
-        if (::unlink(name.c_str())) {
-            const int code=errno;
-            ::close(fd);
-            throw std::system_error(code,std::generic_category(),"unlink Qual scratch");
-        }
-    }
-    Scratch(const Scratch&)=delete;
-    Scratch& operator=(const Scratch&)=delete;
-    ~Scratch() { ::close(fd); }
-
-    void size(off_t n) {
-        if (::ftruncate(fd,n)) throw std::system_error(errno,std::generic_category(),"size Qual scratch");
-    }
-    void transfer(bool write, off_t offset, void* data, std::size_t bytes) {
-        auto p=static_cast<char*>(data);
-        while (bytes) {
-            const auto n=write ? ::pwrite(fd,p,bytes,offset) : ::pread(fd,p,bytes,offset);
-            if (n<0 && errno==EINTR) continue;
-            if (n<=0) throw std::system_error(n<0?errno:EIO,std::generic_category(),
-                                              write?"write Qual scratch":"read Qual scratch");
-            bytes-=n;
-            p+=n;
-            offset+=n;
-        }
-    }
-};
 
 using Coord=std::array<int,3>;
 constexpr int edge=32;

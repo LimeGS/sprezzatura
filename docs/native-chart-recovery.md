@@ -25,3 +25,33 @@ Use `recovered/mesh.obj` in a [new SLIM recipe](native-disk.md) with
 UV coordinates. It reconstructs its internal state. Verify metric quality
 and sample the CT again. This import does not authorize reuse of old PNG
 tiles or validate a historical binary. The native OBJ limits apply.
+
+## Recover completed historical PNG tiles
+
+Run `sprezzatura recover-tiles --config tiles.json --output saved` on
+offline copies. Place the output outside all source project directories.
+Each source level must have `map.npz`, a `render` subdirectory and
+an `IDENTITY.json` file in its parent directory.
+
+```json
+{
+  "schema":"sprezzatura-tile-recovery-v1",
+  "levels":["previous/level-0"],
+  "identity_sha256":"replace with the IDENTITY.json digest",
+  "map_sha256":"replace with the map.npz digest",
+  "tiles":[{
+    "level_index":0,
+    "receipt_sha256":"replace with the TILE.json digest",
+    "canvas":{"width":512,"height":512,"pitch":1,"global_u0":0,"global_v_top":511,
+              "column_offset":0,"row_offset":0,"u0":0,"v_top":511}
+  }]
+}
+```
+
+Use trusted digests and the exact recorded canvas for each tile. The method
+requires a common CT identity, mapping, grid and historical sampler identity.
+It accepts up to 64 levels and 65,536 tiles. The command checks receipt and
+payload hashes. It copies completed PNG, mask and mapping files to a new
+directory. It does not decode images, infer missing tiles or run the historical
+sampler. A successful copy leaves `coverage_verified` false. For new pixels,
+render the entire chart with one supported native configuration.

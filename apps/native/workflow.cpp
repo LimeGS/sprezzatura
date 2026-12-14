@@ -9,6 +9,10 @@
 #include "wf/recovery.hpp"
 #include "wf/range.hpp"
 #include "wf/disk.hpp"
+#include "wf/guide.hpp"
+#include "wf/topology.hpp"
+#include "wf/surface_charts.hpp"
+#include "wf/handles.hpp"
 #include "wf/chart_checkpoint.hpp"
 #include "wf/atlas.hpp"
 #include "wf/pyramid.hpp"
@@ -129,7 +133,12 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
   sprezzatura prepare-chart --config FILE --output NEW_DIR
+  sprezzatura tifxyz-guide --config FILE --output NEW_DIR
+  sprezzatura field-topology --config FILE --output NEW_DIR
+  sprezzatura split-charts --config FILE --output NEW_DIR
+  sprezzatura cut-handles --input FILE --output NEW_DIR [--collar F]
   sprezzatura recover-chart --config FILE --output NEW_DIR
+  sprezzatura recover-tiles --config FILE --output NEW_DIR
   sprezzatura build-atlas --config FILE --output NEW_DIR
   sprezzatura build-pyramid --component DIR --output NEW_DIR
   sprezzatura decimate-obj --input FILE --factor N --output NEW_DIR
@@ -377,7 +386,7 @@ int dispatch(int argc,char** argv) {
     // signal action so an interrupt ends them at once.
     static const std::set<std::string> no_checkpoint{"calibrate-spiral","correct-field",
         "export-spiral-crossings","export-uvw","spiral-quality","audit-surface","extract-range",
-        "join-ranges","cut-range","build-pyramid","decimate-obj","prepare-chart","recover-chart","build-atlas","solve-arrival","query-uvw","split-afv","split-geometry","split-fibres","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
+        "join-ranges","cut-range","build-pyramid","decimate-obj","cut-handles","prepare-chart","tifxyz-guide","field-topology","split-charts","recover-tiles","recover-chart","build-atlas","solve-arrival","query-uvw","split-afv","split-geometry","split-fibres","splice-turns","recover-field","fetch-zarr","hash","inspect","verify-tifxyz",
         "doctor","plan","status"};
     if (!scroll && !prepared && no_checkpoint.contains(command) &&
         (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
@@ -464,6 +473,12 @@ int dispatch(int argc,char** argv) {
         args.check();
         return emit(decimate_obj(input,o.output,factor));
     }
+    if (command=="cut-handles") {
+        const auto input=args.take("--input");
+        const double width=args.has("--collar")?parse_json(args.take("--collar")).number():0.25;
+        args.check();
+        return emit(prepare_handles(input,o.output,width));
+    }
     using Operation=std::string (*)(const Path&,const Path&);
     static const std::map<std::string,Operation> operations{
         {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
@@ -471,7 +486,11 @@ int dispatch(int argc,char** argv) {
         {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
         {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
         {"prepare-chart",prepare_chart},
+        {"tifxyz-guide",project_guide},
+        {"field-topology",field_topology},
+        {"split-charts",split_charts},
         {"recover-chart",import_checkpoint},
+        {"recover-tiles",continue_export},
         {"build-atlas",build_atlas},
         {"solve-arrival",solve_arrival},
         {"query-uvw",query_uvw},

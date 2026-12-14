@@ -2,9 +2,9 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
-    "core": "bd785fdc3ed1986cb7041b253986537ac439345e",
+    "core": "8cb8a06b39195005009e66d7d05da8f1778491e1",
     "cli": "78f07fcf32b1e91efdbb9979d85f9f28db5add62",
-    "studio": "ea0e768b0573c423581b2bd44f2a5a780b3037e5"
+    "studio": "b158d2f68db38c3be131688fb4999dd895c66c36"
   },
   "adaptations": {
     "studio": [

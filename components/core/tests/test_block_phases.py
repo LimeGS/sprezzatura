@@ -65,3 +65,59 @@ def test_workspace_never_reuses_changed_mass_or_borrows_provider_buffers():
     assert cache.stats["retained_bytes"] == cache.stats["peak_bytes"] == cost
     cache.clear()
     assert cache.stats["retained_bytes"] == 0 and cache.stats["peak_bytes"] == cost
+
+
+@pytest.mark.parametrize("failure", ["enter", "rows"])
+def test_worker_restores_device_and_stream_after_setup_error(monkeypatch, failure):
+    import threading
+
+    import torch
+
+    from field_block_local import _LocalSolver
+
+    trace = []
+
+    class Switch:
+        def __init__(self, name):
+            self.name = name
+
+        def __enter__(self):
+            if self.name == "stream" and failure == "enter":
+                raise RuntimeError("enter")
+            trace.append("+" + self.name)
+
+        def __exit__(self, *_):
+            trace.append("-" + self.name)
+
+    def load_rows(*_):
+        raise RuntimeError("rows")
+
+    monkeypatch.setattr(torch.cuda, "Stream", lambda device: object())
+    monkeypatch.setattr(torch.cuda, "device", lambda device: Switch("device"))
+    monkeypatch.setattr(torch.cuda, "stream", lambda stream: Switch("stream"))
+    worker = _LocalSolver(
+        device="cuda:0",
+        local_devices=None,
+        local_workers=2,
+        worker_state=threading.local(),
+        local_rows=load_rows,
+        dtype="float64",
+        preconditioner="jacobi",
+        maxiter=2,
+        rtol=1e-6,
+        kernel="eager",
+        native_solver=None,
+        shape=(1, 1, 2),
+        spacing=np.ones(3),
+        halo=1,
+        solve_native=None,
+        solve_field=pytest.fail,
+        to_numpy=np.asarray,
+        native_device=str,
+        residual=pytest.fail,
+        upper=pytest.fail,
+    )
+    job = dict(rows=None, rows_reader=lambda *_: None, lo=(0, 0, 0), hi=(1, 1, 2))
+    with pytest.raises(RuntimeError, match=failure):
+        worker.solve(job, 0, corrected=False, observe=False, guarded=False)
+    assert trace == (["+device", "-device"] if failure == "enter" else ["+device", "+stream", "-stream", "-device"])

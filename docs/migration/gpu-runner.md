@@ -88,6 +88,13 @@ directories. The full CPU and release campaigns remain separate.
 
 ## Solver checks
 
+The `cuda-notebook` job runs the integrated notebook on analytical CT,
+AFV and phase inputs. It checks the native CUDA field kernel and the digest
+of the library built for this run. The SDK then exports a turn with resident
+FP64 SLIM, checks the TIFXYZ product and resumes the export. Compare the
+per-turn receipt hashes in the same workspace. The published notebook
+export remains a separate case in `cuda-cli`.
+
 `test-cuda` includes the production CuPy SLIM checks and a separate
 [iterative C++ cuDSS comparison](slim-direct.md). The latter builds a
 temporary library against the installed CUDA 12 headers and libraries.

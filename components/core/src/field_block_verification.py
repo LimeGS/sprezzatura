@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import operator
 from collections.abc import Callable
 from fractions import Fraction
 from types import MethodType
@@ -78,12 +79,14 @@ def _check_provider(
     source = _declared_stencil(provider)
     if type(source) is not StencilConstraints or source.shape != stencil.shape or source.digest != stencil.digest:
         raise ValueError("provider verification stencil changed")
+    # Both restriction adapters accept integer sequences. Reject fractional crop bounds.
+    start, stop = tuple(map(operator.index, lo)), tuple(map(operator.index, hi))
     if native and type(rows) is not QuadraticConstraints and callable(getattr(provider, "native", None)):
         from sprezzatura.restrict import restrict
 
-        expected: Any = restrict(stencil, lo, hi, read)
+        expected: Any = restrict(stencil, start, stop, read)
     else:
-        expected = stencil.restrict(lo, hi, read)
+        expected = stencil.restrict(start, stop, read)
     if rows is None and expected is None:
         return
     if (

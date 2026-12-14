@@ -121,19 +121,22 @@ class _LocalSolver:
         """
         selected = self.local_device(slot)
         where = self.native_device(selected) if self.native_solver is not None else torch.device(selected)
-        context = contextlib.ExitStack()
-        if isinstance(where, torch.device) and where.type == "cuda" and (self.local_workers > 1 or self.local_devices):
-            streams = getattr(self.worker_state, "streams", None)
-            if streams is None:
-                streams = self.worker_state.streams = {}
-            if where not in streams:
-                streams[where] = torch.cuda.Stream(where)
-            context.enter_context(torch.cuda.device(where))
-            context.enter_context(torch.cuda.stream(streams[where]))
-        rows = job["rows"]
-        if job["rows_reader"] is not None:
-            rows = self.local_rows(job["lo"], job["hi"], job["rows_reader"])
-        with context:
+        with contextlib.ExitStack() as context:
+            if (
+                isinstance(where, torch.device)
+                and where.type == "cuda"
+                and (self.local_workers > 1 or self.local_devices)
+            ):
+                streams = getattr(self.worker_state, "streams", None)
+                if streams is None:
+                    streams = self.worker_state.streams = {}
+                if where not in streams:
+                    streams[where] = torch.cuda.Stream(where)
+                context.enter_context(torch.cuda.device(where))
+                context.enter_context(torch.cuda.stream(streams[where]))
+            rows = job["rows"]
+            if job["rows_reader"] is not None:
+                rows = self.local_rows(job["lo"], job["hi"], job["rows_reader"])
             arguments = dict(
                 constraints=rows,
                 fixed=job["fixed_values"],

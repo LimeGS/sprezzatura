@@ -282,3 +282,12 @@ def test_missing_owned_chunk_never_counts_as_a_decoded_zero(tmp_path):
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="owned cores"):
         block_solver.solve_blocks(root, **options, resume=True)
+
+
+def test_provider_rejects_fractional_bounds_before_restriction():
+    from field_block_verification import _check_provider
+
+    witness = _stencil()
+    provider = _Provider(witness)
+    with pytest.raises(TypeError):
+        _check_provider(provider, witness, np.array([0, 0, 0.5]), np.array(SHAPE), np.zeros, None, False)

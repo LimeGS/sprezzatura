@@ -90,6 +90,7 @@ class Qualification(unittest.TestCase):
                 "browser",
                 "cuda-slim",
                 "cuda-cudss-direct",
+                "cuda-notebook",
                 "cuda-eager",
                 "cuda-fused",
                 "multigpu",
@@ -234,7 +235,12 @@ class Qualification(unittest.TestCase):
                 q.subprocess, "run", return_value=SimpleNamespace(returncode=0)
             ) as run,
         ):
-            for name in (*q.FIELD_SUITES, "cuda-field", "cuda-field-multi"):
+            for name in (
+                *q.FIELD_SUITES,
+                "cuda-field",
+                "cuda-field-multi",
+                "cuda-notebook",
+            ):
                 job = jobs[name]
                 prior = {dep: {"status": "PASS"} for dep in job.requires}
                 self.assertEqual(
@@ -244,6 +250,18 @@ class Qualification(unittest.TestCase):
                 self.assertEqual(
                     run.call_args.kwargs["env"]["WF_SOLVER_LIBRARY"], str(expected)
                 )
+
+                if name == "cuda-notebook":
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(
+                        env["WF_CUDA_LIBRARY"],
+                        str(self.root / "field-cuda/libwf_cuda.so"),
+                    )
+                    self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
+                    self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
+                    self.assertEqual(
+                        job.argv[1:], ("-I", "tests/sdk_notebook.py", "--cuda-export")
+                    )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (

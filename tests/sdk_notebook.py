@@ -106,6 +106,8 @@ def fixture(root: Path, scope: dict) -> None:
 
 
 class InstalledNotebook(unittest.TestCase):
+    cuda_export = False
+
     def test_shared_defaults(self):
         from sprezzatura import scroll
         from winding_field.scroll import _parser
@@ -158,7 +160,14 @@ class InstalledNotebook(unittest.TestCase):
             self.assertIsNone(scope["scroll_sdk"])
 
     def test_integrated(self):
-        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        if self.cuda_export:
+            import torch
+
+            self.assertTrue(
+                torch.cuda.is_available(), "CUDA notebook requires a real device"
+            )
+        else:
+            os.environ["CUDA_VISIBLE_DEVICES"] = ""
         os.environ["MPLBACKEND"] = "Agg"
         revision = subprocess.check_output(
             ["git", "-C", ROOT, "rev-parse", "HEAD"], text=True
@@ -180,6 +189,7 @@ class InstalledNotebook(unittest.TestCase):
                 AFV_SOURCE="custom",
                 FIELD_SPACING_UM=48.0,
                 TILE_KERNEL="native",
+                RUN_EXPORT_SHEETS=self.cuda_export,
                 PILOT_SLAB_MM=0.8,
                 HAND="1",
                 TURN_MIN="-4",
@@ -191,7 +201,21 @@ class InstalledNotebook(unittest.TestCase):
                 stage(number, scope)
             self.assertEqual(scope["tiles_res"]["status"], "TILES_DONE")
             self.assertEqual(scope["plan_inputs"]["revision"], revision)
-            self.assertIn("library_sha256", scope["plan_inputs"]["native_solver"])
+            identity = scope["plan_inputs"]["native_solver"]
+            kernel = "native-cuda-v1" if self.cuda_export else "native-cpu-v1"
+            self.assertEqual(identity["kernel"], kernel)
+            library = Path(
+                os.environ[
+                    "WF_CUDA_LIBRARY" if self.cuda_export else "WF_SOLVER_LIBRARY"
+                ]
+            )
+            self.assertEqual(
+                identity["library_sha256"],
+                hashlib.sha256(library.read_bytes()).hexdigest(),
+            )
+            if self.cuda_export:
+                self.check_export(scope)
+
             self.assertTrue(scope["plotted_turn"])
             self.assertGreater(scope["spiral_meta"]["turns_written"], 0)
             # Repeat extraction through the installed command. Compare the geometry
@@ -241,6 +265,23 @@ class InstalledNotebook(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mask.tif"):
                 stage(7, scope)
 
+    def check_export(self, scope: dict) -> None:
+        """Check the actual integrated exporter, then resume the same committed turn."""
+        self.assertTrue(scope["rendered_levels"])
+        before = dict(scope["rendered_levels"])
+        for level in before:
+            turn = scope["EXPORTS_DIR"] / level
+            identity = json.loads((turn / "IDENTITY.json").read_bytes())
+            self.assertEqual(
+                identity["settings"]["parameterizer"]["recipe"], "cuda-resident-fp64-v1"
+            )
+            self.assertTrue(list(turn.rglob("tifxyz/x.tif")))
+        stage(9, scope)
+        self.assertEqual(before, scope["rendered_levels"])
+
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--cuda-export"]:
+        InstalledNotebook.cuda_export = True
+        sys.argv[1:] = ["InstalledNotebook.test_integrated"]
     unittest.main()

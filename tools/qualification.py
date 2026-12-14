@@ -521,6 +521,15 @@ def plan(action: str, out: Path) -> list[Check]:
             backend="cuda",
             requires=("installed-identity",),
         )
+        add(
+            "cuda-notebook",
+            science,
+            "-I",
+            "tests/sdk_notebook.py",
+            "--cuda-export",
+            backend="cuda",
+            requires=("cuda-field", "installed-identity"),
+        )
         tests(
             "cuda-cli",
             science,
@@ -1089,6 +1098,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         COVERAGE_FILE=str(out / ".coverage"),
     )
     for variable in (
+        "WF_CUDA_LIBRARY",
         "WF_GEOMETRY_LIBRARY",
         "WF_QUAL_LIBRARY",
         "PYTEST_ADDOPTS",
@@ -1111,8 +1121,9 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     if check.name == "profiles" or check.name in FIELD_SUITES:
         lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
         env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
-    elif check.name in ("cuda-field", "cuda-field-multi"):
+    elif check.name in ("cuda-field", "cuda-field-multi", "cuda-notebook"):
         env["WF_SOLVER_LIBRARY"] = str(out / "field-cuda/libwf_solver.so")
+        env["WF_CUDA_LIBRARY"] = str(out / "field-cuda/libwf_cuda.so")
     if check.name == "cli-cpu":
         env.pop("WINDING_REQUIRE_CUDA", None)
         if Path("/opt/vc3d/AppRun").is_file():
@@ -1129,6 +1140,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         "cli-reference",
         "cuda-slim",
         "cuda-cudss-direct",
+        "cuda-notebook",
         "cuda-cli",
     ):
         env["PATH"] = os.pathsep.join(
@@ -1137,7 +1149,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     env["PATH"] = os.pathsep.join([str(out / "native"), env["PATH"]])
     if check.backend == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
-    if check.name == "cuda-cli":
+    if check.name in ("cuda-cli", "cuda-notebook"):
         env["WINDING_REQUIRE_CUDA"] = "1"
     start = time.monotonic()
     try:

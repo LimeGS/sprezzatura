@@ -17,13 +17,15 @@
   "local_event_log": {
     "date": "2026-12-14",
     "guide": "docs/native-events.md",
-    "contract": "C-OPS-015",
+    "contracts": ["C-OPS-015", "C-OPS-016", "C-OPS-017"],
     "schema": "schemas/events.json",
-    "ctest_cases": 48,
-    "sanitizers": "ASan, UBSan and TSan on the event writer test only",
+    "readers": ["monitor", "report"],
+    "writers": ["standalone command", "worker"],
+    "ctest_cases": 50,
+    "sanitizers": "ASan, UBSan and TSan on the event writer and reader test only",
     "real_scroll": "pending",
-    "gpu_counters": "absent",
-    "c_interface_error_limit_bytes": 255
+    "gpu_counters": "stand-in library only, no hardware",
+    "cuda_plugin_error_limit_bytes": 255
   },
   "field_workflows": {
     "date": "2026-12-14",

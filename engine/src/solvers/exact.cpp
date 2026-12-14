@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/exact.h"
 
 #include "arithmetic.hpp"
@@ -301,9 +302,9 @@ extern "C" int wf_exact_verify_v1(const wf_exact_input_v1* input, wf_exact_repor
         *report = verify(*input);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown exact verification failure");
+        wf::detail::fail(error, "unknown exact verification failure");
     }
     return 1;
 }

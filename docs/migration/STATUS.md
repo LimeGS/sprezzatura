@@ -32,16 +32,17 @@ Review physical sheet identity on the original scan. The release remains open.
 
 ## Local event log · 14 December 2026
 
-The standalone command writes a [local event log](../native-events.md) beside each output path.
-A watchdog thread records heartbeats and warnings for stalls, residuals, disk and memory.
-[Contract C-OPS-015](../specs/operations.md#c-ops-015-local-event-log-and-watchdog) adds 11 requirements.
+The standalone command and the worker write a [local event log](../native-events.md) beside each output path.
+A watchdog thread records heartbeats and warnings for stalls, residuals, disk, memory and idle GPUs.
+The `monitor` and `report` commands read that log alone. `wf_last_error_v1` returns complete solver error text.
+Contracts C-OPS-015 to C-OPS-017 in the [operations register](../specs/operations.md) add 24 requirements.
 
-A clean Linux x86-64 Release build passed 48 CTest cases, including the two new cases.
-The writer test also passed under ASan, UBSan and TSan in a separate single-test build.
-`make check-fast` passed. No real scan, GPU or long run exercised the log.
-The log has no GPU counters. The C interface still limits solver error text to 255 bytes.
-The imported Python command, Studio and the worker do not write this format yet.
-The `monitor`, `status` and `report` readers remain open.
+A clean Linux x86-64 Release build passed 50 CTest cases, including five new cases.
+The event test also passed under ASan, UBSan and TSan in a separate single-test build.
+`make check-fast` and `make verify-pilot` passed. No real scan, GPU or long run exercised the log.
+A stand-in library supplied the GPU counters. No NVIDIA driver was present.
+The CUDA plugin and cuDSS keep their bounded error text. No CUDA toolkit was available to rebuild them.
+The imported Python command and Studio do not use this format. Their sources are pinned imports.
 
 ## Field workflows and recovery · 14 December 2026
 

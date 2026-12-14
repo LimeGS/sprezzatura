@@ -1,3 +1,4 @@
+#include "wf/error.h"
 #include "wf/solve.hpp"
 
 #include "wf/field.hpp"
@@ -215,7 +216,7 @@ struct Input {
         char error[256]{};
         if (gauge(request.rows, 0, data.size(), ptr.data(), data.data(), weights.data(),
                   groups.data(), &anchored, error))
-            throw std::invalid_argument(error);
+            throw std::invalid_argument(wf::error_text(error));
         return anchored != 0;
     }
 
@@ -695,7 +696,7 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             profile.policy, options.restricted, options.reuse_local};
         wf_schwarz_report_v1 report{};
         if (wf_schwarz_solve_v1(&in.request, &settings, x, n, &report, nullptr, nullptr, error))
-            throw std::runtime_error(error);
+            throw std::runtime_error(wf::error_text(error));
         result.iterations = report.iterations;
         result.residual = report.residual_norm;
         result.scale = report.residual_scale;
@@ -712,7 +713,7 @@ Solution solve(const Observations& observations, const Geometry& geometry,
                                   options.robust_delta, options.field_atol, options.outer_iterations,
                                   profile.policy, x, n, factors.data(), factors.size(),
                                   history.data(), history.size(), &report, error))
-            throw std::runtime_error(error);
+            throw std::runtime_error(wf::error_text(error));
         result.iterations = report.iterations;
         result.residual = report.norm;
         result.scale = report.scale;
@@ -726,15 +727,15 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             std::unique_ptr<void, CloseLibrary> library;
             const auto run = profile.device >= 0 ? cuda_solver(profile.fp32, profile.device, library) :
                                                    wf_field_solve_fp32_v1;
-            if (run(&in.request, x, n, &report, error)) throw std::runtime_error(error);
+            if (run(&in.request, x, n, &report, error)) throw std::runtime_error(wf::error_text(error));
         } else if (options.field_atol) {
             if (wf_field_solve_certified_v1(&in.request, profile.policy, options.field_atol, x, n,
                                             &report, &metadata, &accuracy, error))
-                throw std::runtime_error(error);
+                throw std::runtime_error(wf::error_text(error));
             result.field_error_bound = accuracy.error_upper;
         } else if (wf_field_solve_preconditioned_v1(&in.request, profile.policy, x, n,
                                                     &report, &metadata, error)) {
-            throw std::runtime_error(error);
+            throw std::runtime_error(wf::error_text(error));
         }
         const auto threshold = options.field_atol ? accuracy.threshold :
                                multiply(options.rtol, report.residual_scale);

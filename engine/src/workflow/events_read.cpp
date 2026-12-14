@@ -1,0 +1,402 @@
+#include "wf/events.hpp"
+#include "wf/json.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+#include <unistd.h>
+
+namespace wf::flow::events {
+namespace {
+using Object = Json::Object;
+
+Json text(std::string_view v) { return Json(std::string(v)); }
+Json real(double v) {
+    if (!std::isfinite(v)) return Json{};
+    std::ostringstream s;
+    s.precision(17);
+    s << v;
+    return Json(Json::Number{s.str()});
+}
+// Durations come from millisecond stamps.
+Json secs(double v) {
+    char out[40];
+    std::snprintf(out, sizeof out, "%.3f", v);
+    return Json(Json::Number{out});
+}
+Json whole(std::uint64_t v) { return Json(Json::Number{std::to_string(v)}); }
+
+// Seconds since the epoch for the fixed UTC format of the writer.
+double epoch(const std::string& stamp) {
+    std::tm utc{};
+    int ms = 0;
+    if (stamp.size() != 24 ||
+        std::sscanf(stamp.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d.%3dZ", &utc.tm_year, &utc.tm_mon, &utc.tm_mday,
+                    &utc.tm_hour, &utc.tm_min, &utc.tm_sec, &ms) != 7)
+        throw std::invalid_argument("invalid event time");
+    utc.tm_year -= 1900;
+    utc.tm_mon -= 1;
+    return static_cast<double>(timegm(&utc)) + ms / 1000.0;
+}
+
+double now() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+struct StageRun {
+    std::string name, status;
+    double start = 0, seconds = -1;
+};
+
+struct Attempt {
+    std::uint64_t number = 0, pid = 0;
+    std::string command, host, start_time, last_time, watchdog;
+    double start = 0, last = 0, heartbeat_seconds = 30, stall_seconds = 0;
+    bool ended = false, crashed = false;
+    std::string status, result, error;
+    std::int64_t exit_code = -1, signal = 0;
+    double seconds = -1;
+    std::vector<StageRun> stages;
+    std::string stage;
+    // Latest progress and the first sample of the same stage.
+    std::string progress_stage;
+    std::uint64_t done = 0, total = 0, first_done = 0;
+    double progress_time = 0, first_progress_time = 0;
+    bool has_progress = false, has_residual = false;
+    double residual = 0;
+    double activity = 0;
+    Json heartbeat;
+    std::map<std::string, std::uint64_t> warnings;
+    std::set<std::string> active;
+    Object last_warning;
+    std::uint64_t peak_rss = 0, min_disk = UINT64_MAX, min_memory = UINT64_MAX;
+    double peak_gpu = -1;
+};
+
+struct History {
+    std::string run_id;
+    std::vector<Attempt> attempts;
+    std::uint64_t skipped = 0;
+};
+
+std::uint64_t member(const Json& r, const char* key, std::uint64_t fallback) {
+    return r.has(key) && r.at(key).is_number() ? r.at(key).size_value() : fallback;
+}
+
+void feed(History& h, const Json& r) {
+    const auto& event = r.at("event").str();
+    const auto number = r.at("attempt").size_value();
+    if (h.run_id.empty()) h.run_id = r.at("run_id").str();
+    if (event == "run.start" || h.attempts.empty() || h.attempts.back().number != number) {
+        auto& fresh = h.attempts.emplace_back();
+        fresh.number = number;
+    }
+    auto& a = h.attempts.back();
+    if (event == "crash") {
+        a.crashed = true;
+        a.signal = r.at("signal").integer();
+        return;
+    }
+    a.last_time = r.at("time").str();
+    a.last = epoch(a.last_time);
+    if (event == "run.start") {
+        a.start_time = a.last_time;
+        a.start = a.activity = a.last;
+        a.command = r.at("command").str();
+        a.host = r.at("host").str();
+        a.pid = r.at("pid").size_value();
+        a.watchdog = r.at("watchdog").str();
+        a.heartbeat_seconds = r.at("heartbeat_seconds").number();
+        a.stall_seconds = r.at("stall_seconds").number();
+    } else if (event == "stage.start") {
+        a.stage = r.at("stage").str();
+        a.activity = a.last;
+        a.stages.push_back({a.stage, "running", a.last, -1});
+    } else if (event == "stage.end") {
+        const auto& name = r.at("stage").str();
+        a.activity = a.last;
+        for (auto it = a.stages.rbegin(); it != a.stages.rend(); ++it)
+            if (it->name == name && it->seconds < 0) {
+                it->seconds = a.last - it->start;
+                it->status = r.at("status").str();
+                break;
+            }
+        if (a.stage == name) a.stage.clear();
+    } else if (event == "progress") {
+        const auto& name = r.at("stage").str();
+        const auto done = r.at("done").size_value();
+        if (!a.has_progress || a.progress_stage != name || done < a.done) {
+            a.first_done = done;
+            a.first_progress_time = a.last;
+        }
+        a.has_progress = true;
+        a.progress_stage = name;
+        a.done = done;
+        a.total = r.at("total").size_value();
+        a.progress_time = a.activity = a.last;
+        if (r.has("residual")) {
+            a.has_residual = true;
+            a.residual = r.at("residual").is_null() ? std::nan("") : r.at("residual").number();
+        }
+        a.active.erase("stall");
+    } else if (event == "heartbeat") {
+        a.heartbeat = r;
+        a.peak_rss = std::max(a.peak_rss, member(r, "rss_bytes", 0));
+        a.min_disk = std::min(a.min_disk, member(r, "disk_free_bytes", UINT64_MAX));
+        a.min_memory = std::min(a.min_memory, member(r, "memory_available_bytes", UINT64_MAX));
+        if (r.has("gpus"))
+            for (const auto& g : r.at("gpus").array()) a.peak_gpu = std::max(a.peak_gpu, g.at("utilization").number());
+    } else if (event == "warning") {
+        const auto& kind = r.at("kind").str();
+        ++a.warnings[kind];
+        a.active.insert(kind);
+        a.last_warning = Object{{"kind", text(kind)}, {"message", r.at("message")}, {"time", r.at("time")}};
+    } else if (event == "recovered") {
+        a.active.erase(r.at("kind").str());
+    } else if (event == "error") {
+        if (a.error.empty()) a.error = r.at("message").str();
+    } else if (event == "run.end") {
+        a.ended = true;
+        a.status = r.at("status").str();
+        a.result = r.at("result").str();
+        a.exit_code = r.at("exit_code").integer();
+        a.seconds = r.at("seconds").number();
+    }
+}
+
+History read(const Path& log) {
+    std::ifstream in(log);
+    if (!in) throw std::runtime_error("cannot read event log " + log.string());
+    History h;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        try {
+            if (in.eof()) throw std::invalid_argument("unterminated");
+            const auto record = parse_json(line);
+            if (record.at("v").integer() != 1) throw std::invalid_argument("version");
+            feed(h, record);
+        } catch (const std::exception&) {
+            ++h.skipped;
+        }
+    }
+    if (h.attempts.empty()) throw std::runtime_error("event log has no complete record: " + log.string());
+    return h;
+}
+
+// The process identity is checked on its own host only. Elsewhere the
+// age of the last record decides.
+std::string state(const Attempt& a, double at) {
+    if (a.crashed) return "crashed";
+    if (a.ended) {
+        if (a.status == "ok") return a.result == "PAUSED" ? "paused" : "ok";
+        return a.status == "signal" ? "interrupted" : a.status == "error" ? "error" : "incomplete";
+    }
+    char host[256]{};
+    const bool local = gethostname(host, sizeof host - 1) == 0 && a.host == host && a.pid;
+    if (local) {
+        if (::kill(static_cast<pid_t>(a.pid), 0) != 0 && errno == ESRCH) return "lost";
+    } else if (a.watchdog == "off") {
+        return "unknown";
+    } else if (at - a.last > std::max(3 * a.heartbeat_seconds, 120.0)) {
+        return "lost";
+    }
+    return a.active.empty() ? "running" : "warning";
+}
+
+Json stages(const Attempt& a, double at, bool open) {
+    Json::List list;
+    for (const auto& s : a.stages)
+        list.emplace_back(Object{{"stage", text(s.name)},
+                                 {"status", text(s.seconds < 0 && !open ? "interrupted" : s.status)},
+                                 {"seconds", secs(s.seconds < 0 ? (open ? at : a.last) - s.start : s.seconds)}});
+    return Json(std::move(list));
+}
+
+Object progress(const Attempt& a) {
+    Object p{{"stage", text(a.progress_stage)}, {"done", whole(a.done)}, {"total", whole(a.total)}};
+    if (a.has_residual) p["residual"] = real(a.residual);
+    return p;
+}
+
+std::string clock(double seconds) {
+    const auto s = static_cast<std::uint64_t>(std::max(0.0, seconds));
+    char out[32];
+    std::snprintf(out, sizeof out, "%02llu:%02llu:%02llu", static_cast<unsigned long long>(s / 3600),
+                  static_cast<unsigned long long>(s / 60 % 60), static_cast<unsigned long long>(s % 60));
+    return out;
+}
+
+std::string bytes(double n) {
+    const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    int u = 0;
+    for (; n >= 1024 && u < 4; ++u) n /= 1024;
+    char out[32];
+    std::snprintf(out, sizeof out, "%.1f %s", n, units[u]);
+    return out;
+}
+}  // namespace
+
+std::string snapshot(const Path& log) {
+    const auto h = read(log);
+    const auto& a = h.attempts.back();
+    const double at = now();
+    const auto current = state(a, at);
+    const bool open = current == "running" || current == "warning" || current == "unknown";
+    Object o{{"schema", text("sprezzatura-monitor-v1")},
+             {"log", text(log.string())},
+             {"state", text(current)},
+             {"run_id", text(h.run_id)},
+             {"attempt", whole(a.number)},
+             {"command", text(a.command)},
+             {"host", text(a.host)},
+             {"pid", whole(a.pid)},
+             {"started", text(a.start_time)},
+             {"last_record", text(a.last_time)},
+             {"elapsed_s", secs((open ? at : a.last) - a.start)},
+             {"stage", a.stage.empty() ? Json{} : text(a.stage)},
+             {"stages", stages(a, at, open)},
+             {"warnings", whole([&] {
+                  std::uint64_t n = 0;
+                  for (const auto& [kind, count] : a.warnings) n += count;
+                  return n;
+              }())},
+             {"skipped_lines", whole(h.skipped)}};
+    Json::List active;
+    for (const auto& kind : a.active) active.push_back(text(kind));
+    o["active_warnings"] = Json(std::move(active));
+    if (!a.last_warning.empty()) o["last_warning"] = Json(a.last_warning);
+    if (open) o["progress_age_s"] = secs(at - a.activity);
+    if (a.has_progress) {
+        auto p = progress(a);
+        if (a.total) p["fraction"] = real(static_cast<double>(a.done) / static_cast<double>(a.total));
+        if (open && a.total > a.done && a.done > a.first_done && a.progress_time > a.first_progress_time)
+            p["eta_s"] = secs(static_cast<double>(a.total - a.done) * (a.progress_time - a.first_progress_time) /
+                              static_cast<double>(a.done - a.first_done));
+        o["progress"] = Json(std::move(p));
+    }
+    if (a.heartbeat.is_object()) {
+        Object r;
+        for (const char* key : {"rss_bytes", "memory_total_bytes", "memory_available_bytes", "disk_total_bytes",
+                                "disk_free_bytes", "gpus"})
+            if (a.heartbeat.has(key)) r[key] = a.heartbeat.at(key);
+        o["resources"] = Json(std::move(r));
+    }
+    if (!a.error.empty()) o["error"] = text(a.error);
+    if (a.crashed) o["signal"] = whole(static_cast<std::uint64_t>(a.signal));
+    if (a.ended) {
+        o["exit_code"] = whole(static_cast<std::uint64_t>(a.exit_code));
+        o["result"] = text(a.result);
+    }
+    return Json(std::move(o)).dump();
+}
+
+int exit_code(const std::string& snapshot_json) {
+    const auto s = parse_json(snapshot_json).at("state").str();
+    if (s == "ok" || s == "running" || s == "unknown") return 0;
+    if (s == "paused") return 3;
+    return s == "warning" ? 5 : 6;
+}
+
+std::string describe(const std::string& snapshot_json) {
+    const auto s = parse_json(snapshot_json);
+    std::ostringstream out;
+    out << s.at("last_record").str().substr(11, 8) << "Z " << s.at("state").str() << " attempt "
+        << s.at("attempt").size_value() << " elapsed " << clock(s.at("elapsed_s").number());
+    if (!s.at("stage").is_null()) out << " stage " << s.at("stage").str();
+    if (s.has("progress")) {
+        const auto& p = s.at("progress");
+        out << ' ' << p.at("stage").str() << ' ' << p.at("done").size_value();
+        if (p.at("total").size_value()) out << '/' << p.at("total").size_value();
+        if (p.has("fraction")) {
+            char pct[16];
+            std::snprintf(pct, sizeof pct, " %.1f%%", 100 * p.at("fraction").number());
+            out << pct;
+        }
+        if (p.has("eta_s")) out << " eta " << clock(p.at("eta_s").number());
+        if (p.has("residual")) {
+            if (p.at("residual").is_null()) out << " residual nonfinite";
+            else {
+                char r[32];
+                std::snprintf(r, sizeof r, " residual %.3e", p.at("residual").number());
+                out << r;
+            }
+        }
+    }
+    if (s.has("progress_age_s")) out << " idle " << clock(s.at("progress_age_s").number());
+    if (s.has("resources")) {
+        const auto& r = s.at("resources");
+        if (r.has("rss_bytes")) out << " rss " << bytes(r.at("rss_bytes").number());
+        if (r.has("disk_free_bytes")) out << " disk free " << bytes(r.at("disk_free_bytes").number());
+        if (r.has("gpus"))
+            for (const auto& g : r.at("gpus").array()) {
+                char u[32];
+                std::snprintf(u, sizeof u, " gpu%llu %.0f%%", static_cast<unsigned long long>(g.at("index").size_value()),
+                              100 * g.at("utilization").number());
+                out << u;
+            }
+    }
+    for (const auto& kind : s.at("active_warnings").array()) out << " WARNING " << kind.str();
+    if (s.has("signal")) out << " SIGNAL " << s.at("signal").size_value();
+    if (s.has("error")) out << " ERROR " << s.at("error").str();
+    return out.str();
+}
+
+std::string report(const Path& log) {
+    const auto h = read(log);
+    const double at = now();
+    Json::List attempts;
+    double total = 0;
+    Json first_error;
+    std::map<std::string, std::uint64_t> warnings;
+    for (const auto& a : h.attempts) {
+        const bool last = &a == &h.attempts.back();
+        const auto current = last ? state(a, at) : a.crashed ? "crashed" : a.ended ? state(a, at) : "lost";
+        const bool open = current == "running" || current == "warning" || current == "unknown";
+        const double seconds = (open ? at : a.last) - a.start;
+        total += seconds;
+        Object kinds;
+        for (const auto& [kind, count] : a.warnings) {
+            kinds[kind] = whole(count);
+            warnings[kind] += count;
+        }
+        Object o{{"attempt", whole(a.number)}, {"command", text(a.command)}, {"host", text(a.host)},
+                 {"started", text(a.start_time)}, {"last_record", text(a.last_time)},
+                 {"seconds", secs(seconds)}, {"state", text(current)},
+                 {"stages", stages(a, at, open)}, {"warnings", Json(std::move(kinds))}};
+        if (a.ended) {
+            o["exit_code"] = whole(static_cast<std::uint64_t>(a.exit_code));
+            o["result"] = text(a.result);
+        }
+        if (!a.error.empty()) {
+            o["error"] = text(a.error);
+            if (first_error.is_null())
+                first_error = Json(Object{{"attempt", whole(a.number)}, {"message", text(a.error)}});
+        }
+        if (a.crashed) o["signal"] = whole(static_cast<std::uint64_t>(a.signal));
+        if (a.has_progress) o["last_progress"] = Json(progress(a));
+        if (a.peak_rss) o["peak_rss_bytes"] = whole(a.peak_rss);
+        if (a.min_disk != UINT64_MAX) o["min_disk_free_bytes"] = whole(a.min_disk);
+        if (a.min_memory != UINT64_MAX) o["min_memory_available_bytes"] = whole(a.min_memory);
+        if (a.peak_gpu >= 0) o["peak_gpu_utilization"] = real(a.peak_gpu);
+        attempts.emplace_back(std::move(o));
+    }
+    Object totals;
+    for (const auto& [kind, count] : warnings) totals[kind] = whole(count);
+    Object o{{"schema", text("sprezzatura-report-v1")}, {"log", text(log.string())}, {"run_id", text(h.run_id)},
+             {"state", attempts.back().at("state")}, {"attempts", Json(std::move(attempts))},
+             {"total_seconds", secs(total)}, {"warnings", Json(std::move(totals))},
+             {"first_error", first_error}, {"skipped_lines", whole(h.skipped)}};
+    return Json(std::move(o)).dump();
+}
+
+}  // namespace wf::flow::events

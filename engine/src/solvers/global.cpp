@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/global.h"
 #include "wf/field.hpp"
 
@@ -17,9 +18,9 @@ template<class F> int checked(char* error, F operation) noexcept {
     try {
         return operation();
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "global residual calculation failed");
+        wf::detail::fail(error, "global residual calculation failed");
     }
     return 1;
 }

@@ -1,6 +1,7 @@
 #include "wf/events.hpp"
 #include "wf/json.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <charconv>
@@ -15,12 +16,14 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 #if __has_include(<execinfo.h>)
@@ -95,6 +98,63 @@ std::optional<std::uint64_t> meminfo(std::string_view) { return std::nullopt; }
 std::optional<std::uint64_t> resident() { return std::nullopt; }
 #endif
 
+
+// Optional NVIDIA counters through the management library of the driver.
+// The library is absent on a CPU host. A failed call disables the counters.
+struct Nvml {
+    struct Utilization { unsigned gpu, memory; };
+    struct Memory { unsigned long long total, free, used; };
+    void* library = nullptr;
+    int (*shutdown)() = nullptr;
+    int (*device)(unsigned, void**) = nullptr;
+    int (*utilization)(void*, Utilization*) = nullptr;
+    int (*memory)(void*, Memory*) = nullptr;
+    unsigned count = 0;
+
+    static std::unique_ptr<Nvml> load() {
+        const char* chosen = std::getenv("SPREZZATURA_NVML");
+        auto n = std::make_unique<Nvml>();
+        n->library = dlopen(chosen ? chosen : "libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!n->library) return nullptr;
+        auto symbol = [&](const char* name) { return dlsym(n->library, name); };
+        const auto init = reinterpret_cast<int (*)()>(symbol("nvmlInit_v2"));
+        const auto total = reinterpret_cast<int (*)(unsigned*)>(symbol("nvmlDeviceGetCount_v2"));
+        n->shutdown = reinterpret_cast<int (*)()>(symbol("nvmlShutdown"));
+        n->device = reinterpret_cast<int (*)(unsigned, void**)>(symbol("nvmlDeviceGetHandleByIndex_v2"));
+        n->utilization = reinterpret_cast<int (*)(void*, Utilization*)>(symbol("nvmlDeviceGetUtilizationRates"));
+        n->memory = reinterpret_cast<int (*)(void*, Memory*)>(symbol("nvmlDeviceGetMemoryInfo"));
+        if (!init || !total || !n->shutdown || !n->device || !n->utilization || !n->memory || init() != 0) {
+            n->shutdown = nullptr;
+            return nullptr;
+        }
+        if (total(&n->count) != 0 || !n->count) return nullptr;
+        return n;
+    }
+    // Append the "gpus" member. Return the largest utilization, or -1.
+    double sample(Fields& f) const {
+        std::string list = "[";
+        double busiest = -1;
+        for (unsigned i = 0; i < count; ++i) {
+            void* handle = nullptr;
+            Utilization u{};
+            Memory m{};
+            if (device(i, &handle) != 0 || utilization(handle, &u) != 0 || memory(handle, &m) != 0) return -1;
+            const double use = u.gpu / 100.0;
+            busiest = std::max(busiest, use);
+            if (i) list += ',';
+            list += R"({"index":)" + std::to_string(i) + R"(,"utilization":)" + real(use) +
+                    R"(,"memory_used_bytes":)" + std::to_string(m.used) + R"(,"memory_total_bytes":)" +
+                    std::to_string(m.total) + "}";
+        }
+        f.raw("gpus", list + "]");
+        return busiest;
+    }
+    ~Nvml() {
+        if (shutdown) shutdown();
+        if (library) dlclose(library);
+    }
+};
+
 struct Episode {
     bool active = false;
 };
@@ -110,7 +170,10 @@ struct State {
     Limits limits;
     Clock::time_point opened, activity;
     std::thread watchdog;
-    Episode stall, disk, memory;
+    Episode stall, disk, memory, gpu;
+    Clock::time_point gpu_busy;
+    std::unique_ptr<Nvml> nvml;
+    bool nvml_tried = false;
     struct Trend { double last = 0; std::size_t rises = 0; bool seen = false, warned = false; };
     std::map<std::string, Trend, std::less<>> trends;
 };
@@ -144,15 +207,21 @@ void emit(State& s, std::string_view event, std::string_view stage, const Fields
     write_all(s, line, sync);
 }
 
-void raise_warning(State& s, std::string_view kind, std::string_view message) {
-    const bool stop = s.limits.policy == Policy::stop;
+void raise_warning(State& s, std::string_view kind, std::string_view message, bool may_stop = true) {
+    const bool stop = may_stop && s.limits.policy == Policy::stop;
     emit(s, "warning", s.stage,
          Fields{}.str("kind", kind).str("message", message).str("action", stop ? "stop" : "none"), true);
     if (stop) stop_flag.store(true);
 }
 
-void check(State& s, Episode& episode, bool bad, std::string_view kind, const std::string& message) {
-    if (bad && !episode.active) raise_warning(s, kind, message);
+void recover(State& s, std::string_view kind) {
+    emit(s, "recovered", s.stage, Fields{}.str("kind", kind), true);
+}
+
+void check(State& s, Episode& episode, bool bad, std::string_view kind, const std::string& message,
+           bool may_stop = true) {
+    if (bad && !episode.active) raise_warning(s, kind, message, may_stop);
+    if (!bad && episode.active) recover(s, kind);
     episode.active = bad;
 }
 
@@ -166,8 +235,20 @@ void heartbeat(State& s) {
     std::error_code ec;
     const auto space = fs::space(s.output.empty() ? Path(".") : s.output.parent_path(), ec);
     if (!ec) f.count("disk_total_bytes", space.capacity).count("disk_free_bytes", space.available);
+    if (!s.nvml_tried) {
+        s.nvml_tried = true;
+        s.nvml = Nvml::load();
+        s.gpu_busy = Clock::now();
+    }
+    const double busiest = s.nvml ? s.nvml->sample(f) : -1;
     emit(s, "heartbeat", s.stage, f);
     const auto& l = s.limits;
+    if (busiest >= 0 && l.gpu_idle_seconds > 0) {
+        if (busiest >= l.gpu_idle_max) s.gpu_busy = Clock::now();
+        const double idle = seconds_since(s.gpu_busy);
+        // An idle device is a cost signal. It never stops the work.
+        check(s, s.gpu, idle > l.gpu_idle_seconds, "gpu_idle", "every GPU idle for " + real(idle) + " s", false);
+    }
     check(s, s.stall, l.stall_seconds > 0 && age > l.stall_seconds, "stall",
           "no progress for " + real(age) + " s");
     if (!ec && space.capacity && l.disk_free_min > 0) {
@@ -253,6 +334,7 @@ Limits limits_from_environment() {
     l.stall_seconds = number("SPREZZATURA_STALL_SECONDS", l.stall_seconds, 0, 31536000);
     l.disk_free_min = number("SPREZZATURA_DISK_FREE_MIN", l.disk_free_min, 0, 1);
     l.memory_used_max = number("SPREZZATURA_MEMORY_USED_MAX", l.memory_used_max, 0, 1);
+    l.gpu_idle_seconds = number("SPREZZATURA_GPU_IDLE_SECONDS", l.gpu_idle_seconds, 0, 31536000);
     l.residual_rising = static_cast<std::size_t>(
         number("SPREZZATURA_RESIDUAL_RISING", static_cast<double>(l.residual_rising), 0, 1e6));
     return l;
@@ -293,7 +375,7 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
         .str("watchdog", !limits.watchdog ? "off" : limits.policy == Policy::stop ? "stop" : "warn")
         .num("heartbeat_seconds", limits.heartbeat_seconds).num("stall_seconds", limits.stall_seconds)
         .num("disk_free_min", limits.disk_free_min).num("memory_used_max", limits.memory_used_max)
-        .count("residual_rising", limits.residual_rising);
+        .count("residual_rising", limits.residual_rising).num("gpu_idle_seconds", limits.gpu_idle_seconds);
     {
         std::lock_guard lock(s.mutex);
         emit(s, "run.start", {}, f, true);
@@ -339,11 +421,13 @@ void progress(std::string_view stage, std::uint64_t done, std::uint64_t total, s
     auto& s = *state;
     std::lock_guard lock(s.mutex);
     s.activity = Clock::now();
+    const bool stalled = s.stall.active;
     s.stall.active = false;
     Fields f;
     f.count("done", done).count("total", total);
     if (residual) f.num("residual", *residual);
     emit(s, "progress", stage, f);
+    if (stalled) recover(s, "stall");
     if (!residual) return;
     auto& trend = s.trends[std::string(stage)];
     if (!std::isfinite(*residual)) {
@@ -351,7 +435,10 @@ void progress(std::string_view stage, std::uint64_t done, std::uint64_t total, s
         return;
     }
     trend.rises = trend.seen && *residual > trend.last ? trend.rises + 1 : 0;
-    if (!trend.rises) trend.warned = false;
+    if (!trend.rises && trend.warned) {
+        trend.warned = false;
+        recover(s, "residual_rising");
+    }
     trend.last = *residual;
     trend.seen = true;
     if (s.limits.residual_rising && trend.rises >= s.limits.residual_rising && !trend.warned) {

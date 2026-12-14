@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
+#include <thread>
 #include <csignal>
 #include <fstream>
 #include <map>
@@ -62,6 +64,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
   sprezzatura [prepared] verify --output DIR [--chunk N]
   sprezzatura status --output DIR
+  sprezzatura monitor --output DIR | --log FILE [--once] [--interval SECONDS]
+  sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
   sprezzatura scroll plan --config FILE
@@ -84,7 +88,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura wfrows --help
 
 All inputs are local unless explicit fetch is enabled. A run never falls back
-to another numerical backend. Prepared session budgets are absolute. Exit 3
+to another numerical backend. monitor and report read the local event log only.
+Exit 5 from monitor means an active warning and exit 6 a failed or lost run. Prepared session budgets are absolute. Exit 3
 from verify means paused. Exit 4 from scroll verify means the field failed the global tolerance. Physical review always requires separate evidence.
 )";
 
@@ -310,6 +315,41 @@ int dispatch(int argc,char** argv) {
         if (command=="inspect") return emit(inspect(path));
         verify_tifxyz(path);
         return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+    }
+    if (command=="monitor" || command=="report") {
+        if (args.has("--log")==args.has("--output")) throw Error("expected exactly one of --output and --log");
+        Path log;
+        if (args.has("--log")) log=fs::absolute(args.take("--log"));
+        else {
+            const Path requested=fs::absolute(args.take("--output"));
+            log=events::log_path(fs::weakly_canonical(requested.parent_path())/requested.filename());
+            if (log.empty()) throw Error("the event log is disabled, use --log");
+        }
+        if (command=="report") {
+            args.check();
+            return emit(events::report(log));
+        }
+        const bool once=args.has("--once");
+        if (once) args.take("--once");
+        double interval=5;
+        if (args.has("--interval")) {
+            interval=parse_json(args.take("--interval")).number();
+            if (!(interval>=0.05 && interval<=3600)) throw Error("expected interval in 0.05..3600 seconds");
+        }
+        args.check();
+        for (;;) {
+            const auto view=events::snapshot(log);
+            const int code=events::exit_code(view);
+            const auto state=parse_json(view).at("state").str();
+            const bool open=state=="running" || state=="warning" || state=="unknown";
+            if (once) return emit(view,code);
+            std::cout << events::describe(view) << '\n' << std::flush;
+            if (!std::cout) throw std::runtime_error("cannot write result");
+            if (!open) return code;
+            for (double waited=0; waited<interval && !stopped.load(); waited+=0.05)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (stopped.load()) return 128+stopped.load();
+        }
     }
     if (scroll && command=="plan") {
         auto config=args.take("--config");

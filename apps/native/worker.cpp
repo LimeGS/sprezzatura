@@ -1,3 +1,5 @@
+#include "wf/events.hpp"
+#include <iostream>
 #include "worker.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/prepare_grid.hpp"
@@ -295,6 +297,41 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     };
     check();
     std::string response;
+    // One attempt of a working job appends to the log beside its output.
+    struct Record {
+        bool open=false;
+        std::string result;
+        Record(bool wanted,const std::string& command,const RunOptions& options) {
+            if (!wanted) return;
+            try {
+                const auto log=events::log_path(options.output);
+                if (log.empty()) return;
+                events::open(log,command,options.binary_sha256,options.output,events::limits_from_environment());
+                open=true;
+            } catch (const std::invalid_argument&) {
+                throw;
+            } catch (const std::exception& e) {
+                std::cerr << "sprezzatura: " << e.what() << '\n';
+            }
+        }
+        void fail(const char* message) {
+            if (!open) return;
+            events::error(message);
+            events::close("error",1);
+            open=false;
+        }
+        void finish(const std::string& status,int code) {
+            if (!open) return;
+            events::close(code==0?"ok":"incomplete",code,status);
+            open=false;
+        }
+        ~Record() { if (open) events::close("error",1); }
+    } record(op!="cancel" && !verify_job && op!="scroll verify","worker "+op,o);
+    if (record.open) {
+        const auto inner=o.stop;
+        o.stop=[inner]{return inner() || events::stop_requested();};
+    }
+    try {
     if (op=="cancel") response=request_stop(o.output);
     else if (build) {
         auto r=read_recipe(request,config.parent_path());
@@ -316,9 +353,14 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     else if (verify_job) response=verify(o,chunk);
     else response=resume(o);
     check();
+    } catch (const std::exception& e) {
+        record.fail(e.what());
+        throw;
+    }
     const auto result=parse_json(response);
     const bool paused=result.has("status") && result.at("status").str()=="PAUSED";
     const auto code=paused ? 3 : op=="scroll verify" && !result.at("global_converged").boolean() ? 4 : 0;
+    record.finish(result.has("status") && result.at("status").is_string() ? result.at("status").str() : "",code);
     const auto key=manifest(o.output);
     Object completion{{"schema",Json(std::string("sprezzatura-completion-v1"))},
                       {"attempt_id",Json(id)},{"assignment_sha256",Json(digest)},

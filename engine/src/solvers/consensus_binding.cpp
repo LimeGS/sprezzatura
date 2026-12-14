@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/consensus.h"
 #include "wf/consensus.hpp"
 
@@ -20,9 +21,9 @@ template<class T, class F> T guarded(char* error, T failure, F operation) noexce
     try {
         return operation();
     } catch (const std::exception& ex) {
-        std::snprintf(error, 256, "%s", ex.what());
+        wf::detail::fail(error, ex.what());
     } catch (...) {
-        std::snprintf(error, 256, "unknown consensus failure");
+        wf::detail::fail(error, "unknown consensus failure");
     }
     return failure;
 }

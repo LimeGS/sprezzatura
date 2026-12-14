@@ -38,7 +38,9 @@
     "C-OPS-012": "80cebb1df00c88486f0f24a2b56bf33175a0ec47f1c6fe7d3846d8e2a6a638ef",
     "C-OPS-013": "246e605bf379da95356a4294de1a52eaaeb121e297eff432496b34418296b665",
     "C-OPS-014": "5566b16c9edc6ffcadd72a5258c4e6c6f4994150a3ace5b5e46a086edc61d0f1",
-    "C-OPS-015": "51a48cf2b8e85a615cf9fc40ae3cf894f92a06c715bc32db577f2c8c65008ced",
+    "C-OPS-015": "dc87797b36540b3737827dcb23a3a028f4f13cc8f4373b68f55b448409367f4c",
+    "C-OPS-016": "aa8eb18142f903813040fd5dd99426f15cf386052e1df88a8af649bd083c0047",
+    "C-OPS-017": "132af4de476617e277ca3e5c653dda5d13ebac814fd1b5ec4ca46db54b1a03ec",
     "C-SDK-001": "7aff5e802e79cb2b41eec32f98ec10a617dc10b700dcab3e016c9434ff7dd623",
     "C-SDK-002": "ee8445b1fae09e0b1d1cc8aa4ae473aca253c22c8698c35851b4ed583db8fbfb",
     "C-SDK-003": "1373a5ed2b071d813cb1c5c9eab4bf196a470ffef90960a4bdf229ddaf4147f3",
@@ -812,6 +814,58 @@
     "OPS-073": [
       "MUST",
       "05d89ad995de7ac74b8e2a3492f2f35578c96383b3300db4321c1d75333a5608"
+    ],
+    "OPS-074": [
+      "MUST",
+      "8be8d28e98083b33e2f37758bd8f5478b72aa76834fa225e23ed30341d22aa50"
+    ],
+    "OPS-075": [
+      "MUST",
+      "05bc2882719290c2cfe32c693b207d7d4cccd1d752273055f9d68cdeba28dda2"
+    ],
+    "OPS-076": [
+      "MUST NOT",
+      "e5ef2431df0527173fbfad6a9d1a580d8e799a6d154c8b7e49af3cd559ecf166"
+    ],
+    "OPS-077": [
+      "MUST",
+      "8c99363ca71e7a98dd947ec52dd1b20aa80e4d7e5c6af072402ee625eba0e155"
+    ],
+    "OPS-078": [
+      "MUST NOT",
+      "b1eaba723fce507874c7ab7794b932f6941fb1f23e46fbceb239e8990e5ad283"
+    ],
+    "OPS-079": [
+      "MUST",
+      "91ffa709581cd32995f2e290b1c5944a466593955224b05fd955683b255ec85c"
+    ],
+    "OPS-080": [
+      "MUST",
+      "a2e6cf72c586ccabcb54522a611e112976137c7c46ec8f4f984afd5e27887b18"
+    ],
+    "OPS-081": [
+      "MUST",
+      "7115a68513e48270e0230b12491ab487f2fe6f095ff02cae72a759687c071046"
+    ],
+    "OPS-082": [
+      "MUST",
+      "d70385d22bf9567d86435c77c39b3994d30fe8d77ee28f618dd3b4bea94ba376"
+    ],
+    "OPS-083": [
+      "MUST",
+      "83f87bcf34929cf48cb1d51782329f34871ad22f7bef33a4ef54d5bb70bb74e7"
+    ],
+    "OPS-084": [
+      "MUST",
+      "5fca62a23ae19e66dc6319e52589da73f756cd94c02a92c3ff4f0fdceec3c107"
+    ],
+    "OPS-085": [
+      "MUST",
+      "bf877321eac413ef638d0175b423c9a7e29daaaae4485484605ae19a58403c11"
+    ],
+    "OPS-086": [
+      "MUST",
+      "a623c802cc0b62b1cf78e192a983e6491a5faa2ea4db7059b9eaf590e0e99c01"
     ],
     "SDK-001": [
       "MUST",

@@ -3,6 +3,78 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native CT-to-sheet pipeline · PR 21
+
+[PR 21](https://github.com/LimeGS/sprezzatura/pull/21) integrates the
+[scientific workflow](../native-volume.md) from
+[81e8241](https://github.com/LimeGS/sprezzatura/commit/81e8241e9541f99b9e731c7594393de0215c73fd).
+The optional provider formatting change at
+[db5a2a6](https://github.com/LimeGS/sprezzatura/commit/db5a2a6a051da20626fe7bb48032a2125a86f7a9)
+preserves its Python syntax tree. The
+[standalone export](https://github.com/LimeGS/sprezzatura/tree/6331bdb251ee912b82f07a0fa04cbfc546e362c8)
+matches all 223 files and modes of the indexed source archive. It has
+no Python or notebooks. Keep this distribution branch separate from main.
+
+```sh
+git clone --depth 1 --single-branch --branch distribution/cpp-81e8241 \
+  https://github.com/LimeGS/sprezzatura.git sprezzatura-cpp
+cd sprezzatura-cpp
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure --no-tests=error
+bash tests/native-capacity.sh build
+tests/native-gpu.sh --build build --output /tmp/native-smoke --cpu-only
+```
+
+### Implementation and limits
+
+| Path | Available in this revision | Remaining boundary |
+| --- | --- | --- |
+| [Preparation](../native-prepare-grid.md) and [global solve](../native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Each archive, sparse rows and Qual have resident limits |
+| [Calibrated maps](../native-resample.md) | Mixed Lasagna scales, physical map-to-grid interpolation and source-lattice Qual tracing | Axis-aligned inputs in one reference frame. Qual supports up to 16,777,216 input nodes |
+| [Volume](../native-volume.md) and [slabs](../native-slabs.md) | Restart, residual verification, direct slab extraction, single and multiple levels, cut recovery, stitching and TIFXYZ | Final mesh, raster and depth stack still use RAM. Real scroll topology needs review |
+| [Tiled inference](../native-infer-tiles.md) | Reusable external AI provider for SD2, Qual and Winding. Frozen inputs use the C++ executable alone | Validate trained checkpoints, edges and preprocessing on real scans |
+| [Worker](../native-worker.md) | Pinned local CPU attempts, durable claims, STOP, cancellation and recovery | Remote Web UI claims, fencing, heartbeat and publication remain on the existing services |
+| [GPU smoke](../native-gpu.md) | Single-device native field comparison and optional cuDSS check | Hardware, multi-GPU qualification and physical review remain open |
+
+### Evidence for this cut
+
+* The release build with warnings as errors and HTTPS support passed 40
+  CTests plus the prepared pilot. A separate rebuild with no Python or
+  libpython passed 41/41 CTests, installed CLI and MCP verification.
+  That filesystem used the host network namespace and disabled HTTPS.
+* ASan and UBSan covered 32 distinct workflow tests across runs.
+  An initial compilation exceeded available memory. A serial build
+  completed. Three evolving CLI tests hit older binaries or argument
+  lists. All eight affected checks passed after rebuilding, as did the
+  separate rolled-sheet case. LeakSanitizer was unavailable under ptrace.
+* With a 128 MiB virtual address limit per process, the analytic
+  192³ field reached a relative residual of 8.83e-13 in 216 windows.
+  A separate 16,385 × 64 × 64 Zarr fixture produced 31,752 triangles.
+* The resident and disk routes were independently checked against
+  historical CPU 2.1.1 on three synthetic scans. Each matched nine
+  masks and 3,609 of 3,610 CT samples exactly. The largest sample
+  difference was 7.63e-6 and the largest field difference was 4.80e-7.
+  The triangulations differ. Geometry checks used surface bounds,
+  interpolated coordinates and area.
+* The two-window Qual fixture preserved 152 constraints through the
+  global solve and produced two verified sheets. Five CPU PyTorch tests
+  passed with synthetic checkpoints. The calibrated transfer checks
+  covered 20 grid cases and three elongated maps up to 647 samples.
+* `make check-fast`, `make verify-pilot`, `make test-packages`,
+  installed-product isolation, 37 SDK checks and CPU/CUDA context staging
+  passed. `make qualify PLAN=1` inspected the campaign only. The host
+  had no Docker engine to execute the image builds.
+* CUDA 13.0.88 compiled the field plugin for SM 75, 80, 89 and 90.
+  The CPU smoke and crop template passed. The explicit CUDA probe
+  failed at the driver check and never reported success. The cuDSS
+  route needs its separate supported CUDA 12 toolchain and hardware.
+* [Migration checks](https://github.com/LimeGS/sprezzatura/actions/runs/49260306538)
+  and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49260306721)
+  failed on the code revision. All nine jobs had runner ID zero and
+  zero steps. The job log endpoint returned HTTP 404. Review the current
+  revision on a functioning runner before treating CI as passed.
+
 ## Scientific workflow and optional inference · PR 20
 
 [PR 20](https://github.com/LimeGS/sprezzatura/pull/20) extends the

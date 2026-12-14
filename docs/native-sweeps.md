@@ -1,7 +1,7 @@
 # Global sweeps over a prepared grid
 
 Use `sprezzatura scroll solve` when a prepared gradient field spans more
-nodes than one resident solve can hold. This CPU route solves one global
+nodes than one resident solve can hold. The solver minimizes one global
 quadratic objective by multiplicative Schwarz sweeps in ZYX order. Every
 sweep reopens the saved FP64 field and measures the global residual.
 
@@ -59,6 +59,25 @@ preconditioned conjugate gradient (PCG) failure aborts the current sweep
 without publishing it. A file named
 `STOP` under the output directory requests a pause between blocks. Remove
 it to continue from the last complete sweep.
+
+## Parallel windows and CUDA
+
+Keep `solver.device` at `"cpu"` for the default. To run independent windows
+in parallel on CPU, set `solver.workers` to an integer from 1 through 8.
+For CUDA, set `WF_CUDA_LIBRARY` to the canonical absolute path of the
+trusted solver library. Omit `workers`. Set `solver.device` to `"cuda:0"`
+or a list such as `["cuda:0","cuda:1"]`. Use at most eight distinct visible
+ordinals. The engine tests each device and binds the library hash to the
+run. A failed probe or solve stops the run. Global verification uses CPU FP64.
+
+With several lanes and local observations, the coordinator groups cores
+by `4*z + 2*y + x` in chunk coordinates. The one-node halos of cores in
+one group cannot read a core that another lane writes in the same group.
+Earlier ZYX neighbours have smaller group numbers. The coordinator publishes
+each batch in a fixed order. Allow one solver workspace per lane. Pairs
+or sparse rows can cross the halo. They select serial ZYX updates and rotate
+through the selected devices. The receipt records the lanes and schedule
+for a multi-lane run or a CUDA run. A small grid can leave devices idle.
 
 ## Objective and limits
 
@@ -146,10 +165,24 @@ has a matching `complete/receipt.json`. Keep the history unchanged.
 The working set includes one expanded core, local PCG vectors, reader
 buffers and decoded source chunks. The solver scans pair tables in
 batches of 4,096 rows per window. Each window permits up to the larger of
-65,536 pairs or eight times its expanded node count. The solver decodes
-a six-member NPZ as a resident sparse archive. Budget separately for its
-slots, complete affected groups and restricted CSR rows. Sparse archive
-size and repeated pair scans can dominate an otherwise bounded solve.
+65,536 pairs or eight times its expanded node count.
+
+For explicit stencils, allow temporary disk space for all six uncompressed
+NPY members beside the workspace. The solver checks the size and checksum
+of each member. It reads pages of up to 4,096 rows and 65,536 slots.
+If a row is wider, the page contains one complete row. The solver keeps
+a small index of page bounds. It reads the pages that can touch the
+current window and the pages with other members of the same groups.
+It also checks the global gauge in batches of labels. Scattered rows
+and interleaved groups can increase disk traffic.
+
+Allow RAM for one page, the page index, and the local compressed sparse
+row (CSR) matrix. The matrix includes all rows in each affected group.
+A dense window or a group that spans the full domain can still require
+substantial RAM. Keep the [NPZ limits](native-arrays.md) in mind.
+The solver removes its temporary directory on normal exit or errors.
+An interrupted process can leave a private `.constraints-*` directory.
+
 Each target window can contain at most 67,108,864 scalar values.
 The largest crop on each axis is at most the
 smaller of that axis and `chunk + 2`. The limit applies independently
@@ -167,11 +200,21 @@ hashes all retained fields, so long histories can involve significant I/O.
 ## Optional capacity probe
 
 On Linux run `bash tests/native-capacity.sh build` from the source root
-with a Release build and at least 340 MiB of free temporary space.
+with a Release build and at least 520 MiB of free temporary space.
 The script sets a 128 MiB virtual memory limit for the CLI only. The
-192³ FP64 target alone is 162 MiB. The solver writes the initial sweep,
-resumes, checks 216 windows, then reopens the sealed result. The fixture
+192³ FP64 target alone is 162 MiB. The compressed constraint archive
+adds 524,288 rows of 16 slots each. The two decoded slot tables alone
+would occupy 128 MiB. Each row links two neighbors of equal value.
+The solver writes the initial sweep, resumes, checks 216 windows, then
+reopens the sealed result. The fixture
 helper runs separately to generate the inputs and compare every output
 voxel to the analytic unit cube. The gradient is localized to eight
-nodes. This test exercises the memory boundary and durable I/O. Dense
-production convergence and runtime require separate measurements.
+nodes.
+
+The second run uses an 8,192 × 16 × 48 grid and a 144 MiB target.
+The initial field equals the Z coordinate. The test requires zero global
+residual and checks the entire saved field. It checks the height of every
+mesh vertex at levels 123.25 and 8,000.75, the mesh boundaries and face
+counts, and both TIFXYZ products. It then compares the reports on replay.
+These synthetic checks cover the memory limit and durable I/O.
+Production convergence and runtime require separate measurements.

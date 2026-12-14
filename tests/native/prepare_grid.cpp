@@ -328,6 +328,8 @@ void exercise(const Path& root) {
     check(pinned.at("path").str()==fs::canonical(root/"phase.npy").string() &&
           pinned.at("sha256").str()==file_hash(root/"phase.npy"),"external term changed");
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
+                           R"(,"solver":{"device":["cuda:1","cuda:1"]})",
+                           R"(,"solver":{"workers":0})",R"(,"solver":{"device":"cuda:0","workers":2})",
                            R"(,"pair_weight":3)",R"(,"reference":"phase.npy")"}) {
         op.output=root/"rejected";
         auto path=recipe(root,"bad",spec+extra);

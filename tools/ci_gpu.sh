@@ -15,11 +15,19 @@ case "${GPU_PROFILE:-science}" in
         mkdir "${OUT:?set OUT to a fresh directory}"
         mkdir "$OUT/receipts"
         printf '%s\n' "$1" > "$OUT/receipts/revision"
-        nvcc --version | tee "$OUT/receipts/compiler.txt"
-        # Compile first. Check for compute clients immediately before running.
-        cmake -S . -B "$OUT/build" -DWF_WORKFLOW=OFF -DWF_CUDA=ON \
-          -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_BUILD_TYPE=Release
-        cmake --build "$OUT/build" --target wf_solver wf_cuda device_replay --parallel 3
+        # nvcc derives its toolkit root from argv[0]. A symlink in
+        # /usr/local/bin otherwise points discovery at /usr/local.
+        compiler=$(realpath -e -- "$(command -v nvcc)")
+        printf '%s\n' "$compiler" | tee "$OUT/receipts/compiler.txt"
+        "$compiler" --version | tee -a "$OUT/receipts/compiler.txt"
+        # Compile the same field translation unit as wf_cuda. Avoid the
+        # host CMake's dependency on version-specific nvcc verbose output.
+        cmake -S . -B "$OUT/build" -DWF_WORKFLOW=ON -DWF_CUDA=OFF -DCMAKE_BUILD_TYPE=Release
+        cmake --build "$OUT/build" --target wf_solver device_replay workflow_sweeps_test --parallel 3
+        "$compiler" -std=c++20 -arch=sm_75 -O3 -DNDEBUG --fmad=false \
+          -Xcompiler=-ffp-contract=off,-fno-fast-math,-fPIC --cudart=static -shared \
+          -Iengine/include engine/backends/cuda/field.cu "$OUT/build/libwf_cpu.a" \
+          -lcrypto -o "$OUT/build/libwf_cuda.so"
         ;;
     science) ;;
     *) echo 'Unknown GPU profile' >&2; exit 1 ;;
@@ -46,12 +54,22 @@ if [[ ${GPU_PROFILE:-science} == native ]]; then
     cd "$OUT/build"
     nvidia-smi --id="$visible" --query-gpu=uuid,name,driver_version,memory.free \
         --format=csv | tee ../receipts/hardware.csv
-    sha256sum device_replay libwf_solver.so libwf_cuda.so > ../receipts/tools.sha256
-    nvidia-smi --id="$visible" --query-gpu=timestamp,uuid,memory.used,utilization.gpu \
-        --format=csv -lms 100 > ../receipts/samples.csv &
+    sweeps=engine/src/workflow/workflow_sweeps_test
+    sha256sum device_replay libwf_solver.so libwf_cuda.so "$sweeps" > ../receipts/tools.sha256
+    stdbuf -oL nvidia-smi --id="$visible" --query-gpu=timestamp,uuid,memory.used,utilization.gpu \
+        --format=csv,noheader,nounits -lms 100 > ../receipts/samples.csv &
     monitor=$!
     trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" || true' EXIT
     ./device_replay ./libwf_solver.so ./libwf_cuda.so "${#indices[@]}" | tee ../receipts/fields.jsonl
+    WF_CUDA_LIBRARY="$(realpath -e libwf_cuda.so)" "$sweeps" --devices "${#indices[@]}" \
+        | tee ../receipts/sweeps.jsonl
+    kill "$monitor"
+    wait "$monitor" || [[ $? == 143 ]]
+    trap - EXIT
+    for uuid in ${visible//,/ }; do
+        grep -Eq ",[[:space:]]*$uuid,[[:space:]]*[0-9]+,[[:space:]]*[0-9]+[[:space:]]*$" ../receipts/samples.csv ||
+            { echo 'Missing numeric GPU telemetry' >&2; exit 1; }
+    done
     sha256sum --check ../receipts/tools.sha256
     echo NATIVE_FIELD_PASS | tee ../receipts/result
     exit 0

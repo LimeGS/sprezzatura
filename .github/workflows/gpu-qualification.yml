@@ -29,7 +29,9 @@ env:
   MKL_NUM_THREADS: '1'
 
 concurrency:
-  group: sprezzatura-gpu-1
+  # The dedicated runner executes one job at a time. Only serialize
+  # manual reservations here so CPU campaigns cannot queue whole workflows ahead.
+  group: sprezzatura-gpu-1-hardware
   queue: max
   cancel-in-progress: false
 

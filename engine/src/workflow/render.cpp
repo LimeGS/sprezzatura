@@ -33,7 +33,7 @@ struct Closer { void operator()(FILE* f) const { std::fclose(f); } };
 using File = std::unique_ptr<FILE, Closer>;
 using Index = std::size_t;
 constexpr Index side = 256, tile_pixels = side * side;
-constexpr Index max_pixels = 16'777'216, max_samples = 64'000'000;
+constexpr Index max_pixels = 16'777'216;
 constexpr auto hole = std::numeric_limits<double>::quiet_NaN();
 
 void require(bool condition, const char* message) {
@@ -231,8 +231,8 @@ void validate_ct(const Geometry& ct, const std::vector<Index>& dims) {
     }
 }
 
-void validate_offsets(Size s, const std::vector<double>& offsets) {
-    require(!offsets.empty() && offsets.size() <= 1024 && offsets.size() <= max_samples / s.pixels(),
+void validate_offsets(const std::vector<double>& offsets) {
+    require(!offsets.empty() && offsets.size() <= 1024,
             "empty or oversized depth stack");
     for (double d : offsets) require(std::isfinite(d), "invalid depth offset");
 }
@@ -305,10 +305,22 @@ std::string receipt(const Path& dir, Index layers) {
          + Json(std::move(files)).dump() + "}\n";
 }
 
+// The writer verifies every encoded component by reading its TIFF back.
+// Reconstruct exactly those float32 values in bounded batches for sampling.
+Vec encoded_xyz(const Grid& grid, Index i, const Vec& origin, double step) {
+    Vec value{};
+    for (Index k=0; k<3; ++k) value[k]=as_float((grid.xyz.data[3*i+k]-origin[k])/step);
+    return value;
+}
+
 std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origin,
                      const Geometry& ct, const std::vector<Index>& dims,
-                     const std::vector<double>& offsets, const std::vector<Index>& kept) {
-    // XYZ is already rounded to the delivered float32 voxel coordinates here.
+                     const std::vector<double>& offsets, const std::vector<Index>& kept,
+                     bool physical = false) {
+    auto coordinates = [&](Index i) -> Vec {
+        if (physical) return encoded_xyz(grid, i, origin, unit(ct));
+        return {grid.xyz.data[3*i],grid.xyz.data[3*i+1],grid.xyz.data[3*i+2]};
+    };
     Vec hi{}, lo{};
     lo.fill(std::numeric_limits<double>::infinity());
     Index count = 0;
@@ -317,7 +329,7 @@ std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origi
     for (Index i = 0; i < s.pixels(); ++i) {
         if (!grid.mask.data[i]) continue;
         ++count;
-        const auto* p = &grid.xyz.data[3*i];
+        const auto p = coordinates(i);
         for (Index k = 0; k < 3; ++k) {
             lo[k] = std::min(lo[k], p[k]);
             hi[k] = std::max(hi[k], p[k]);
@@ -326,7 +338,7 @@ std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origi
             if (axis == 0 ? i % s.w == 0 : i < s.w) continue;
             auto j = i - (axis == 0 ? 1 : s.w);
             if (!grid.mask.data[j]) continue;
-            const auto* q = &grid.xyz.data[3*j];
+            const auto q = coordinates(j);
             const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
             require(d > 0, "float32 output collapses neighbouring nodes");
             distance[axis] += d;
@@ -445,7 +457,7 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
             const std::vector<Index>& dims, const std::vector<double>& offsets, Sample sample) {
     require(grid.mask.shape.size() == 2, "expected H x W mask");
     const Size s(grid.mask.shape[0], grid.mask.shape[1]);
-    validate_offsets(s, offsets);
+    validate_offsets(offsets);
     const auto origin = validate_grid(s, grid, ct_geometry);
     const auto step = unit(ct_geometry);
     fs::create_directories(directory);
@@ -463,15 +475,31 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
         });
     }
 
-    // Sample only after reloading the published grid precision. Reusing this
-    // grid cannot silently choose different subvoxel points at layer edges.
-    auto decoded = decode_grid(directory, s);
+    // Keep only one intensity plane and its support mask. The rounded
+    // coordinates never need a second full-resolution double-precision grid.
+    Grid decoded;
     std::vector<Index> kept(offsets.size());
-    to_physical(decoded, origin, step);
     std::vector<float> values(s.pixels());
     std::vector<std::uint8_t> valid(s.pixels());
     for (Index k = 0; k < offsets.size(); ++k) {
-        sample(decoded, offsets[k], values.data(), valid.data());
+        for (Index base = 0; base < s.pixels(); base += tile_pixels) {
+            const Index count = std::min(tile_pixels, s.pixels() - base);
+            decoded.xyz.data.resize(3*count);
+            decoded.normals.data.resize(3*count);
+            decoded.mask.data.resize(count);
+            for (Index i=0; i<count; ++i) {
+                const bool covered = grid.mask.data[base+i] != 0;
+                decoded.mask.data[i] = covered;
+                const auto point = covered ? encoded_xyz(grid,base+i,origin,step) : Vec{hole,hole,hole};
+                for (Index d=0; d<3; ++d) {
+                    decoded.xyz.data[3*i+d] = point[d];
+                    decoded.normals.data[3*i+d] = covered ?
+                        as_float(grid.normals.data[3*(base+i)+d]) : hole;
+                }
+            }
+            to_physical(decoded, origin, step);
+            sample(decoded, offsets[k], values.data()+base, valid.data()+base);
+        }
         kept[k] = std::count(valid.begin(), valid.end(), 1);
         plane(directory / layer(k, false), s, 0.f, [&](Index i) { return values[i]; });
         plane(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i) {
@@ -480,9 +508,7 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
     }
     require(std::any_of(kept.begin(), kept.end(), [](Index n) { return n > 0; }),
             "no CT samples on the requested layers");
-    decoded = Grid{};
-    const auto encoded = decode_grid(directory, s);
-    const auto meta = metadata(directory, encoded, s, origin, ct_geometry, dims, offsets, kept);
+    const auto meta = metadata(directory, grid, s, origin, ct_geometry, dims, offsets, kept, true);
     write_text(directory / "meta.json", meta);
     write_text(directory / "VERIFIED.json", receipt(directory, offsets.size()));
 }
@@ -535,7 +561,7 @@ Grid read_tifxyz(const Path& directory) {
     const Size s(dims[0].size_value(), dims[1].size_value());
     std::vector<double> offsets;
     for (const auto& offset : meta.at("depth_offsets_um").array()) offsets.push_back(offset.number());
-    validate_offsets(s, offsets);
+    validate_offsets(offsets);
     check_files(directory, offsets.size());
     const auto recorded = read_json(directory / "VERIFIED.json");
     require(recorded.dump() == parse_json(receipt(directory, offsets.size())).dump(),

@@ -423,6 +423,7 @@ void admit(const fs::path& root, int dir, uint64_t additional, const uint64_t* c
 }  // namespace
 
 struct wf_checkpoint_writer_v1 {
+    const pid_t owner = getpid();
     fs::path root;
     File directory;
     File lease;
@@ -442,7 +443,12 @@ struct wf_checkpoint_writer_v1 {
         }
     }
 
+    void check_process() const {
+        if (owner != getpid()) throw std::runtime_error("inherited checkpoint writer");
+    }
+
     void check() const {
+        check_process();
         if (!directory.owns(AT_FDCWD, root.c_str()) || !lease.owns(directory.fd, ".writer.lock")) {
             throw std::runtime_error("field store ownership changed");
         }
@@ -458,6 +464,7 @@ struct wf_checkpoint_writer_v1 {
     }
 
     void publish(Bytes raw, const char* name, Bytes chunk) {
+        check_process();
         std::lock_guard lock(publication);
         check();
         const auto hash = wf::sha256(raw);
@@ -502,6 +509,7 @@ int wf_checkpoint_admit_v1(Writer* w, uint64_t additional, const uint64_t* cap,
                            uint64_t reserve, char error[256]) {
     return invoke(error, [&] {
         require(w, "no checkpoint writer");
+        w->check_process();
         std::lock_guard lock(w->publication);
         w->check();
         admit(w->root, w->directory.fd, additional, cap, reserve);
@@ -534,6 +542,7 @@ int wf_checkpoint_write_v1(Writer* w, const char* name, const void* data, size_t
         const bool immutable = generation(name);
         require(immutable || Bytes(name) == "COARSE_OPERATOR.npz" || Bytes(name) == "STATUS.json",
                 "invalid checkpoint write target");
+        w->check_process();
         std::lock_guard lock(w->publication);
         w->check();
         publish_file(w->directory.fd, name, {static_cast<const char*>(data), size}, immutable);
@@ -546,6 +555,7 @@ int wf_checkpoint_correction_v1(Writer* w, const void* data, size_t size, char d
         const Bytes raw(static_cast<const char*>(data), size);
         const auto hash = wf::sha256(raw);
         const auto name = "COARSE_CORRECTION." + hash + ".npy";
+        w->check_process();
         std::lock_guard lock(w->publication);
         w->check();
         struct stat st{};
@@ -572,6 +582,7 @@ int wf_checkpoint_publish_v1(Writer* w, const void* manifest, size_t length, con
 int wf_checkpoint_retire_v1(Writer* w, const char* name, const char* digest, size_t size, char error[256]) {
     return invoke(error, [&] {
         require(w && name && generation(name), "invalid retired generation");
+        w->check_process();
         std::lock_guard lock(w->publication);
         w->check();
         verified(w->directory.fd, name, digest, &size);

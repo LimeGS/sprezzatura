@@ -1,4 +1,12 @@
 {
+  "field_workflows": {
+    "date": "2026-12-14",
+    "commands": ["calibrate-spiral", "correct-field", "export-spiral-crossings", "export-uvw"],
+    "restart": ["WFPCG1", "WFAMG1", "WFSCHWARZ1", "WFSCHWARZ2"],
+    "synthetic_volume_nodes": [7077888, 6291456],
+    "real_scroll": "pending",
+    "first_cuda_build_failure": 49313120804
+  },
   "native_device_replay": {
     "date": "2026-12-14",
     "profile": "native",

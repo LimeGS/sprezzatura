@@ -36,6 +36,11 @@ The tested procedure restored a paused CURRENT on a copy of a completed
 session, verified the paused field, resumed it and compared CURRENT and the
 published result with the original. A checksum cannot authenticate an untrusted writer.
 
+To start a separate prepared trajectory from a saved generation, use
+[native restart](../native.md#start-a-new-session-from-a-saved-generation).
+The new build verifies the selected field and resets the solver cursor.
+Retain the original directory and its executable for exact rollback.
+
 For Studio, retain database, managed files, receipt versions and image digests
 together. Run the original backup and restore-test in an isolated deployment
 before attempting an upgrade. Do not auto-relaunch lost attempts. Production

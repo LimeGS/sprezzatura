@@ -1,4 +1,8 @@
 #include "wf/pipeline.hpp"
+#include "wf/calibration.hpp"
+#include "wf/correction.hpp"
+#include "wf/crossings.hpp"
+#include "wf/uvw.hpp"
 #include "wf/arrays.hpp"
 #include "wf/fetch.hpp"
 #include "wf/render.hpp"
@@ -61,6 +65,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
+  sprezzatura calibrate-spiral|correct-field --config FILE --output NEW_DIR
+  sprezzatura export-spiral-crossings|export-uvw --config FILE --output DIR
   sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
   sprezzatura verify-tifxyz --source TIFXYZ_DIR
   sprezzatura fetch-zarr --config MANIFEST.json --output CACHE [--online]
@@ -274,6 +280,15 @@ int main(int argc,char** argv) try {
     if (requested.filename()=="." || requested.filename()==".." || !requested.has_filename())
         throw Error("expected a named output directory");
     o.output=fs::canonical(requested.parent_path())/requested.filename();
+    if (command=="calibrate-spiral" || command=="correct-field" ||
+        command=="export-spiral-crossings" || command=="export-uvw") {
+        const auto config=args.take("--config");
+        args.check();
+        if (command=="calibrate-spiral") return emit(calibrate_spiral(config,o.output));
+        if (command=="correct-field") return emit(correct_field(config,o.output));
+        if (command=="export-spiral-crossings") return emit(export_spiral_crossings(config,o.output));
+        return emit(export_uvw(config,o.output));
+    }
     if (command=="demo") { args.check(); return emit(demo(o.output)); }
     if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }
     if (command=="fetch-zarr") {

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <charconv>
 #include <csignal>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -64,6 +65,7 @@ static int run_prepared(int argc, char** argv) try {
         "Optional --events publishes each PCG iteration or Schwarz sweep and logs to stderr.\n"
         "sprezzatura-native solve|resume|resume-to INPUT DIRECTORY ITERATIONS\n"
         "sprezzatura-native seed INPUT DIRECTORY WFSEED1\n"
+        "sprezzatura-native restart INPUT SOURCE GENERATION NEW_DIRECTORY\n"
         "sprezzatura-native verify|snapshot INPUT DIRECTORY\n";
     const std::string_view op = argc > 1 ? argv[1] : "";
     if (op == "--help") {
@@ -73,12 +75,14 @@ static int run_prepared(int argc, char** argv) try {
     const bool info = op == "schedule" || op == "inspect" || op == "plan" || op == "canonical";
     const bool verify = op == "verify";
     const bool seed = op == "seed";
+    const bool restart = op == "restart";
+    const bool transfer = seed || restart;
     const bool read_only = verify || op == "snapshot";
-    if ((!info && !read_only && !seed && op != "solve" && op != "resume" && op != "resume-to")
-        || argc != (info ? 3 : read_only ? 4 : 5)) throw std::invalid_argument(usage);
-    if (events && (info || read_only || seed))
+    if ((!info && !read_only && !transfer && op != "solve" && op != "resume" && op != "resume-to")
+        || argc != (info ? 3 : read_only ? 4 : restart ? 6 : 5)) throw std::invalid_argument(usage);
+    if (events && (info || read_only || transfer))
         throw std::invalid_argument("--events requires solve or resume");
-    if (!info && !read_only && !seed) {
+    if (!info && !read_only && !transfer) {
         if (std::signal(SIGINT, request_stop) == SIG_ERR
             || std::signal(SIGTERM, request_stop) == SIG_ERR
             || (events && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR))
@@ -116,15 +120,32 @@ static int run_prepared(int argc, char** argv) try {
         std::cout << "}\n";
         return finish();
     }
-    auto budget = read_only || seed ? 0 : count(argv[4]);
-    wf::Session session(argv[3], op == "solve" || seed, read_only);
+    auto budget = read_only || transfer ? 0 : count(argv[4]);
+    std::unique_ptr<wf::Session> source;
+    std::size_t previous = 0;
+    if (restart) {
+        namespace fs = std::filesystem;
+        source = std::make_unique<wf::Session>(argv[3], false, true);
+        auto target = fs::absolute(argv[5]);
+        if (!target.has_filename()) target = target.parent_path();
+        auto parent = fs::canonical(target.parent_path());
+        for (;;) {
+            if (fs::equivalent(parent, argv[3]))
+                throw std::invalid_argument("restart destination inside source");
+            if (parent == parent.root_path()) break;
+            parent = parent.parent_path();
+        }
+    }
+    wf::Session session(restart ? argv[5] : argv[3], op == "solve" || transfer, read_only);
     auto execute = [&]<class S>() {
         if (!read_only) {
             auto s = [&]() {
                 if constexpr (std::is_same_v<S, wf::PagedState>) {
+                    if (restart) return source->restart_paged(problem, argv[4], previous);
                     if (seed) return problem.seed_paged(argv[4]);
                     return op == "solve" ? problem.initial_paged() : session.load_paged(problem);
                 } else {
+                    if (restart) return source->restart(problem, argv[4], previous);
                     if (seed) return problem.seed(argv[4]);
                     return op == "solve" ? problem.initial() : session.load(problem);
                 }
@@ -139,7 +160,7 @@ static int run_prepared(int argc, char** argv) try {
             // ordinary PCG. Never emit an event for the starting cursor.
             const bool journal = width || events;
             auto published = s.iterations;
-            if (op == "solve" || seed) session.publish(problem, s);
+            if (op == "solve" || transfer) session.publish(problem, s);
             auto commit = [&](const S& state) {
                 if (state.iterations == published) return;
                 const auto generation = session.publish(problem, state);
@@ -166,7 +187,9 @@ static int run_prepared(int argc, char** argv) try {
         }();
         const auto report = problem.verify(state);
         header();
-        if (op == "snapshot") std::cout << R"(,"generation_sha256":")" << generation << '"';
+        if (restart) std::cout << R"(,"source_generation_sha256":")" << argv[4]
+                               << R"(","source_iterations":)" << previous;
+        if (restart || op == "snapshot") std::cout << R"(,"generation_sha256":")" << generation << '"';
         std::cout << R"(,"iterations":)" << state.iterations
                   << R"(,"residual_norm":)" << report.residual_norm
                   << R"(,"relative_residual":)" << report.relative_residual

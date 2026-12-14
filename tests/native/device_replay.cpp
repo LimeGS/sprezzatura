@@ -72,7 +72,9 @@ Result solve(Solver solver, int device, bool single, int block) {
     auto& r = result.report;
     char error[256]{};
     check(solver(&in,u.data(),n,&r,error)==0, error);
-    check(r.converged && r.iterations && std::isfinite(r.residual_scale) &&
+    check(r.converged==1 && r.iterations && r.iterations<=in.maxiter &&
+          std::isfinite(r.residual_scale) && r.residual_scale>0 &&
+          std::isfinite(r.residual_norm) && r.residual_norm>=0 &&
           r.residual_norm <= in.rtol*r.residual_scale, "invalid convergence report");
     double sum = 0, rhs = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -90,6 +92,8 @@ Result solve(Solver solver, int device, bool single, int block) {
         sum += residual*residual;
         rhs += b*b;
     }
+    check(std::abs(std::sqrt(rhs)-r.residual_scale)<=1e-12*std::sqrt(rhs),
+          "right-hand side norm mismatch");
     check(std::sqrt(sum) <= in.rtol*std::sqrt(rhs), "independent residual exceeds tolerance");
     check(result.max_error <= (single ? 1.58e-4 : 1e-9), "analytic error exceeds tolerance");
     return result;

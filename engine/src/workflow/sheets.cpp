@@ -178,8 +178,6 @@ double projection::validate_stitch(const Recipe& checked,const Json& input,const
         validate_cut_geometry(checked.shape,checked.geometry,*s.turn,p);
         require(p.columns>=20 && p.rows>=2 && p.columns<=65536/levels.size() &&
                 p.rows<=16777216/(levels.size()*p.columns),"unsupported joined raster size");
-        require(s.offsets_um.size()<=64000000/(levels.size()*p.columns*p.rows),
-                "joined depth stack too large");
     }
     return tolerance;
 }

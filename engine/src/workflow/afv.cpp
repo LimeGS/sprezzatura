@@ -1,4 +1,5 @@
 #include "wf/afv.hpp"
+#include "wf/sampling.hpp"
 
 #include "wf/grid.hpp"
 #include "wf/json.hpp"
@@ -182,6 +183,7 @@ public:
         require(api().column_type(stmt(), column) == 1, "expected AFV integer");
         return api().column_int64(stmt(), column);
     }
+    bool null(int column) const { return api().column_type(stmt(), column) == 5; }
     std::string text(int column) const {
         require(api().column_type(stmt(), column) == 3, "expected AFV text");
         auto value = api().column_text(stmt(), column);
@@ -312,9 +314,9 @@ Vec to_local(Vec p, const Geometry& src, const PhysicalGrid& grid) {
 
 // Traverse both inventories in key order so a missing fibre, orphan block
 // or repeated segment fails even when the affected edge is outside the ROI.
-template<class Edge>
+template<class Edge, class Start>
 void read_blocks(sqlite3* db, const Json& h, const Geometry& src,
-                 const PhysicalGrid& grid, Edge&& emit) {
+                 const PhysicalGrid& grid, Edge&& emit, Start&& start_fibre) {
     auto remaining_fibres = h.at("fiber_count").size_value();
     auto remaining_points = h.at("point_count").size_value();
     auto remaining_blocks = h.at("block_count").size_value();
@@ -331,6 +333,7 @@ void read_blocks(sqlite3* db, const Json& h, const Geometry& src,
         --remaining_fibres;
         remaining_points -= Index(count);
         parse_json(fibres.text(2));
+        start_fibre(id);
         std::optional<Vec> tail;
         Vec previous{};
         Index cursor = 0;
@@ -602,7 +605,78 @@ public:
         return std::move(result);
     }
 };
+
+
+std::optional<std::string> fibre_family(const Query& q) {
+    if (!q.null(1)) return q.text(1);
+    if (q.null(2)) return {};
+    auto note = parse_json(q.text(2));
+    if (note.is_object() && note.has("hv_classification")) {
+        const auto& hv = note.at("hv_classification");
+        if (hv.is_object() && hv.has("manual_tag") && !hv.at("manual_tag").is_null())
+            return hv.at("manual_tag").str();
+    }
+    return {};
+}
+
 } // namespace
+
+std::vector<FibreChain> read_fibre_chains(const Path& file, const Path& geometry,
+        const std::string& family, Index max_fibres, std::uint64_t seed) {
+    require(family=="all" || family=="HV" || family=="H" || family=="V","unknown AFV family");
+    require(max_fibres>0,"expected a positive fibre budget");
+    require(file.native().find(char(0))==std::string::npos &&
+            geometry.native().find(char(0))==std::string::npos,"invalid AFV path");
+    auto path=std::filesystem::canonical(file);
+    checkpointed(path);
+    auto hash=digest(path);
+    std::optional<Digest> descriptor;
+    if (!geometry.empty()) {
+        require(std::filesystem::file_size(geometry)<=65536,"oversized AFV geometry");
+        descriptor=digest(geometry);
+    }
+    auto db=open_database(path);
+    auto h=header(db.get());
+    AfvOptions options;
+    options.geometry_path=geometry;
+    const auto source=calibration(h,options);
+    bool tagged=Query(db.get(),"SELECT 1 FROM pragma_table_info('fibers') WHERE name='family'").next();
+    auto scan=[&](auto visit) {
+        Query q(db.get(),tagged?"SELECT id,family,annotation FROM fibers ORDER BY id":
+                                "SELECT id,NULL,annotation FROM fibers ORDER BY id");
+        Index n=0;
+        while (q.next()) {
+            auto tag=fibre_family(q);
+            if (family=="all" || (family=="HV" ? tag=="H" || tag=="V" : !tag || tag==family))
+                visit(n++,q.integer(0),tag.value_or(""));
+        }
+        return n;
+    };
+    Index n=scan([](auto,auto,const auto&){});
+    require(n<=h.at("fiber_count").size_value(),"invalid AFV fibre count");
+    auto picked=sample_ranks(n,max_fibres,seed);
+    std::vector<FibreChain> chains;
+    scan([&](Index rank, std::int64_t id, const std::string& tag) {
+        if (n<=max_fibres || (chains.size()<picked.size() && picked[chains.size()]==rank))
+            chains.push_back({id,tag,{}});
+    });
+    require(chains.size()==std::min(n,max_fibres),"AFV selection changed");
+    Index cursor=0;
+    FibreChain* active=nullptr;
+    const PhysicalGrid world{{1,1,1},{0,0,0},{1,1,1}};
+    read_blocks(db.get(),h,source,world,[&](Vec a, Vec b) {
+        if (!active) return;
+        if (active->points.empty()) active->points.push_back(a);
+        active->points.push_back(b);
+    },[&](std::int64_t id) {
+        active=cursor<chains.size() && chains[cursor].id==id ? &chains[cursor++] : nullptr;
+    });
+    db.reset();
+    require(cursor==chains.size() && hash==digest(path) && (!descriptor || *descriptor==digest(geometry)),
+            "AFV input changed during selection");
+    checkpointed(path);
+    return chains;
+}
 
 Constraints afv_constraints(const Path& file, Shape shape, const Geometry& geometry,
                             double weight, const AfvOptions& options) {
@@ -666,7 +740,7 @@ Constraints afv_constraints(const Path& file, Shape shape, const Geometry& geome
             if (!tiles.empty() && jump(map_point(left), map_point(right), tiles, options)) ++cuts;
             else sampler.segment(left, right);
         });
-    });
+    }, [](auto) {});
     db.reset();
     require(hash == digest(path) && (!descriptor || *descriptor == digest(options.geometry_path)),
             "AFV input changed during import");

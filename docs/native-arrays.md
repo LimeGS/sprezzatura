@@ -38,8 +38,11 @@ unchanged while the workflow runs.
   The ZIP32 directory limit is 4,096 members and 1 MiB. Streaming ZIP
   descriptors, multi-disk files, comments on the archive and encryption
   are unsupported. Each selected member must fit a 512 MiB payload plus
-  header before conversion. Account for both compressed and expanded
-  buffers in addition to the output array.
+  header before conversion. The reader uses 64 KiB blocks for input
+  and decompression. For `load_npz`, allow RAM for the expanded member
+  and the output array. [Global sweeps](native-sweeps.md) and
+  [streamed verification](native-stream-verify.md) expand explicit
+  constraint members to temporary files and read rows in pages.
 * Zarr v2 permits C or Fortran order, dot or slash chunk keys and a
   1 MiB metadata file. A chunk must decode to its full padded extent
   within 256 MiB. A missing chunk is an error even if metadata declares

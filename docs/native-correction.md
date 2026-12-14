@@ -1,0 +1,133 @@
+# Correct a winding field
+
+Use `correct-field` to estimate slow drift in a scalar winding field.
+The command fits an additive correction on fibre chains or verified surface
+patches. It measures the change on separate chains. A gain in this test
+does not establish the physical accuracy of a scroll reconstruction.
+
+## Run the fit
+
+Save the following JSON as `fit.json`. Replace the files, grid, handedness,
+sheet step and axis with values for the scan. All coordinates and lengths
+use micrometres. Array axes are Z, Y, X. Point coordinates are X, Y, Z.
+
+```json
+{
+  "field": "field.npy",
+  "mask": "support.npy",
+  "origin_xyz_um": [0, 0, 0],
+  "spacing_xyz_um": [20, 20, 20],
+  "umbilicus": [[5000, 5000, 0], [5010, 5010, 10000]],
+  "h": 1,
+  "sheet_step": 1,
+  "chains": "chains.npy",
+  "settings": {
+    "model": "affine",
+    "fibre_step_um": 100,
+    "fibre_r_min_um": 1000,
+    "decision_lag_um": 2000,
+    "seed": 0
+  },
+  "apply": true
+}
+```
+
+```sh
+sprezzatura correct-field --config fit.json --output fit
+```
+
+Use a fresh output directory outside all inputs. Keep the inputs immutable.
+Relative paths start at the configuration directory. A path can also be
+an object with `path` and `sha256`. The command checks the supplied digest
+before use. It rechecks the input digests before it publishes the directory.
+
+- Supply a local scalar NPY or Zarr v2 `field`. Each axis needs at least two
+  samples. The optional binary `mask` must have the same shape.
+- Set `h` to 1 or -1. Set `sheet_step` to the positive field increment per
+  sheet. Give at least two `umbilicus` points in strictly increasing Z order.
+  The command interpolates the axis between those points.
+- Supply an array of `chains` with one row per point. Columns are chain ID,
+  X, Y, Z and an optional family code. Use integer IDs that are exact in
+  binary64. Keep the points of each chain in traversal order. Family codes
+  are 0 for unknown, 1 for H and 2 for V.
+- To read AFV v1, replace `chains` with `fibres_afv`. Add `fibres_geometry`
+  if the database lacks its grid. The optional `family` filter accepts
+  `all` (default), `H`, `V` or `HV`.
+- You can also supply `verified_patches`, a list of native verified TIFXYZ
+  directories. Patches can be the only training source. The score always
+  needs held-out chains to establish a gain.
+
+## Interpret the result
+
+With `apply` omitted or false, the command publishes a diagnostic fit and
+score for either status. With `apply: true`, it also writes `corrected.npy`
+on the original field grid. This file contains the original field plus
+`sheet_step` times the fitted correction at each finite node. Keep the
+original support mask for all subsequent work. A fit with status `NO_GAIN`
+and `apply: true` fails before publication unless `allow_no_gain: true`
+explicitly permits a diagnostic field.
+
+| Output | Contents |
+| --- | --- |
+| `CORRECTION.json` | Model, input identities, fit diagnostics, score, payload hashes and manifest digest |
+| `SATISFACTION.json` | Held-out spans and lag statistics, patch statistics when supplied, decision and physical acceptance flag |
+| `c.npy`, `support.npy` | Lattice coefficients and support in **XYZ** order, for the lattice model only |
+| `corrected.npy` | Optional float64 field in **ZYX** order for calibration or extraction |
+
+The command splits chains by ID. Even IDs train the model. Odd IDs
+measure the effect. Each sample needs eight valid field corners and a
+valid axis centre. A gap or a turn greater than a quarter revolution
+breaks a chain. Each remaining piece needs at least two samples.
+
+The fit reduces variation of `W / sheet_step - h * theta / (2 * pi)`
+along a piece. It unwraps the angle `theta` before fitting. A separate
+constant for each piece removes the need for absolute sheet labels.
+Verified patches use four-connected components. The command rejects a
+component if two paths to a point give inconsistent unwrapped angles.
+
+At each lag, the score compares median absolute changes before and after
+correction. Each bootstrap draw resamples entire held-out chains.
+`GAIN` requires at least 30 held-out chains with a pair at the decision lag,
+a lower median and a 95% interval for the difference strictly below zero.
+Every result records `physical_acceptance` as false.
+
+## Adjust the fit
+
+Put optional parameters in `settings`. A parameter can also appear at the
+top level. Duplicate and unknown parameters cause an error.
+
+| Parameter | Default | Effect |
+| --- | --- | --- |
+| `model` | `lattice` | Fit a trilinear lattice or a single `affine` gradient |
+| `lattice_spacing_um`, `smoothness`, `support_weight` | 2000, 1, 18 | Set node spacing, neighbour penalty and minimum node support |
+| `max_lattice_nodes` | 20000 | Limit the lattice size. Increase spacing if the grid is too large |
+| `delta`, `gradient_cap` | 0.3, 0.2 | Set the Huber threshold in sheets and the slope limit as a fraction of median field sheet density |
+| `fibre_step_um`, `fibre_r_min_um` | 100, 1000 | Set arclength spacing and minimum distance from the axis |
+| `max_fibres`, `seed` | 60000, 0 | Limit selected chains and seed sampling |
+| `lags_um`, `decision_lag_um` | [1000, 2000, 4000], 2000 | Select scoring distances. The score always includes the decision lag |
+| `bootstrap` | 1000 | Set the number of chain bootstrap draws |
+| `patch_step_um`, `patch_erosion_cells`, `patch_weight` | 200, 2, 4 | Set patch sample spacing, erosion passes and weight per sample |
+| `hv_offset_um` | null | Set a signed V offset or use `"auto"` for an estimate on even H and V chains |
+| `hv_pair_radius_um`, `min_hv_pairs` | 200, 12 | Set the radius and minimum pair count for the automatic estimate |
+
+The lattice needs a cell with eight supported corners. The model extends
+unsupported nodes from the nearest supported node. The slope bound covers
+fully supported cells. The affine model clips coordinates to the training
+box. Extrapolated values need separate physical validation.
+
+## Scope and regression checks
+
+The CPU fit uses matrix-free conjugate gradients inside Huber iteration.
+It retains the training samples and fit rows in memory. The hard limits
+are 8,388,608 resampled fibre points, 8,388,608 combined retained samples,
+20,000 lattice nodes, 256 distinct lags and 100,000 bootstrap draws.
+Field sampling reads blocks of at most 65 nodes per axis. Application
+writes bounded row blocks. Use a little-endian host for field output.
+
+Run `ctest --test-dir build -R '^workflow-correction$' --output-on-failure`
+after the [native build](native-workflow.md). The test checks known affine
+drift, a lattice with an outlier, chain bootstrap intervals, patch-only
+training, replay, invalid inputs, diagnostic handling and publication.
+The pinned scientific reference supplied the expected robust fit and
+interval values in `tests/native/correction.cpp`. Floating-point results
+can differ between the iterative and direct solvers.

@@ -1,4 +1,8 @@
 #include "wf/checkpoint.h"
+#include "wf/session.hpp"
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <array>
 #include <cmath>
@@ -9,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 namespace fs = std::filesystem;
@@ -43,6 +48,106 @@ std::string manifest(Writer* writer) {
     return {static_cast<char*>(bytes), size};
 }
 
+template<class F> void child_checks(F test) {
+    auto pid = fork();
+    check(pid >= 0, "fork");
+    if (!pid) _exit(test() ? 0 : 1);
+    int status;
+    check(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status),
+          "inherited handle accepted");
+}
+
+template<class F> bool refused(F operation) {
+    try { operation(); }
+    catch (const std::exception&) { return true; }
+    return false;
+}
+
+void session_lease() {
+    const Directory temp;
+    const fs::path root = fs::path(temp.path) / "prepared";
+    const auto p = wf::Problem::parse("WFROWS1 1 1 2 1 1 0 2 1 1 2 0 -1 1 1");
+    const auto zero = p.initial();
+    const auto one = p.advance(zero, 1);
+    std::string initial, next;
+    {
+        wf::Session writer(root.c_str(), true, false);
+        check(refused([&] { writer.load(p); }), "load before initial publication");
+        check(refused([&] { writer.publish(p, one); }), "first cursor must be zero");
+        child_checks([&] { return refused([&] { writer.publish(p, zero); }); });
+#if defined(__APPLE__) || defined(__linux__)
+        // Two private staging directories can coexist before either publishes.
+        wf::Session contender(root.c_str(), true, false);
+#endif
+        initial = writer.publish(p, zero);
+#if defined(__APPLE__) || defined(__linux__)
+        check(refused([&] { contender.publish(p, zero); }), "second creator replaced winner");
+#endif
+        check(!fs::exists(root / ".stage"), "stage left after initial install");
+        check(refused([&] { wf::Session reader(root.c_str(), false, true); }), "reader during write");
+    }
+    {
+        wf::Session writer(root.c_str(), false, false);
+        check(refused([&] { writer.publish(p, one); }), "publish before load");
+        check(writer.load(p).field == zero.field, "load failed");
+        child_checks([&] { return refused([&] { writer.publish(p, one); }); });
+        auto other = wf::Problem::parse("WFROWS1 1 1 2 1 1 0 2 1 7 2 0 -1 1 1");
+        check(refused([&] { writer.publish(other, other.advance(other.initial(), 1)); }), "changed problem");
+        other = p;
+        other.partition(1);
+        check(refused([&] { writer.publish(other, other.advance(other.initial(), 1)); }), "changed solver");
+        auto conflict = zero;
+        ++conflict.field[1];
+        check(refused([&] { writer.publish(p, conflict); }), "same cursor conflict");
+        check(writer.publish(p, zero) == initial, "idempotent publication");
+        check(!fs::exists(root / ".stage"), "same cursor modified staging");
+        // Calls through one shared handle must not race on .stage.
+        std::string concurrent;
+        std::thread peer([&] { concurrent = writer.publish(p, one); });
+        next = writer.publish(p, one);
+        peer.join();
+        check(concurrent == next && next != initial, "publication race");
+        check(refused([&] { writer.publish(p, zero); }), "cursor regression");
+        std::ofstream(root / "CURRENT") << initial;
+        check(refused([&] { writer.publish(p, one); }), "pointer changed");
+        check(refused([&] { writer.load(p); }), "read through stale handle");
+        std::ofstream(root / "CURRENT") << next;
+        fs::rename(root / next, root / "intact");
+        std::ofstream(root / next) << "broken";
+        check(refused([&] { writer.publish(p, one); }), "corruption on repeat publication");
+        fs::rename(root / "intact", root / next);
+        fs::rename(root, root.parent_path() / "moved");
+        fs::create_directory(root);
+        check(refused([&] { writer.publish(p, one); }), "replaced directory");
+        check(fs::is_empty(root), "modified foreign workspace");
+    }
+    const auto moved = root.parent_path() / "moved";
+    wf::Session first(moved.c_str(), false, true);
+    wf::Session second(moved.c_str(), false, true);
+    check(refused([&] { wf::Session writer(moved.c_str(), false, false); }), "writer during reads");
+    check(first.load(p).field == one.field && second.load(p).field == one.field, "reader mismatch");
+}
+
+void reject_incompatible_history() {
+    const Directory temp;
+    auto p = wf::Problem::parse("WFROWS1 1 1 2 1 1 0 2 1 1 2 0 -1 1 1");
+    auto reject = [&](const std::string& bytes) {
+        // A valid digest alone does not establish the format or field semantics.
+        const auto pin = wf::sha256(bytes);
+        std::ofstream(fs::path(temp.path) / pin) << bytes;
+        wf::Session source(temp.path.c_str(), false, true);
+        std::size_t previous = 42;
+        check(refused([&] { source.restart(p, pin, previous); }), "invalid historical state");
+        check(previous == 42, "reported cursor from failed restart");
+    };
+    reject("WFPCG1 " + p.digest() + " 1\n3 3 \n0 0 \n0 0 \n");  // Changed anchor.
+    reject("WFPCG2 " + p.digest() + " 1\n2 3 \n0 0 \n0 0 \n");  // Unknown format.
+    p.partition(1);
+    const auto head = "WFSCHWARZ1 1 " + p.digest() + " 1\n2 3 \n";
+    reject(head + "0 1 \n0 0 \n");
+    reject(head + "0 0 \n0 1 \n");
+}
+
 void generation_commit() {
     const Directory temp;
     const fs::path root = fs::path(temp.path) / "field";
@@ -54,6 +159,12 @@ void generation_commit() {
     check(wf_checkpoint_admit_v1(w, 1, nullptr, UINT64_MAX, error) == 2, "reserve overflow");
     check(!wf_checkpoint_publish_v1(w, "{}", 2, nullptr, nullptr, 0, error), error);
     check(manifest(w) == "{}", "initial manifest");
+    child_checks([&] {
+        return wf_checkpoint_check_v1(w, error) == 3
+            && wf_checkpoint_publish_v1(w, "[]", 2, nullptr, nullptr, 0, error) == 3
+            && wf_checkpoint_write_v1(w, "STATUS.json", "{}", 2, error) == 3;
+    });
+    check(manifest(w) == "{}" && !fs::exists(root / "STATUS.json"), "child modified workspace");
     const char name[] = "1-2-3.gbade.npz";
     constexpr char next[] = R"({"next":1})";
     const char payload[] = "abc";
@@ -115,6 +226,8 @@ void codec() {
 }  // namespace
 
 int main() {
+    session_lease();
+    reject_incompatible_history();
     codec();
     generation_commit();
 }

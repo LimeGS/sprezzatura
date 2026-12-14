@@ -1,0 +1,206 @@
+#pragma once
+
+#include "arrays_detail.hpp"
+#include "sweep_constraints.hpp"
+#include "../solvers/gauge.hpp"
+
+#include <cstdlib>
+
+namespace wf::flow::disk {
+
+// Keep the validated NPY members on disk. A page synopsis lets each crop
+// skip distant rows without assuming that input nodes or labels are sorted.
+class StencilStore {
+    struct Page {
+        Index first,end;
+        Shape lo{SIZE_MAX,SIZE_MAX,SIZE_MAX},hi{};
+        Label minimum=INT64_MAX,maximum=-1;
+
+        bool intersects(const Crop& crop) const {
+            for (Index d=0;d<3;++d)
+                if (lo[d]>=crop.hi[d] || hi[d]<=crop.lo[d]) return false;
+            return true;
+        }
+        bool contains(const wf::StencilLabels& groups) const {
+            const auto it=groups.lower_bound(minimum);
+            return it!=groups.end() && it->first<=maximum;
+        }
+    };
+
+    Path root;
+    Archive resident;
+    std::vector<Page> pages;
+    Index nodes=0,rows=0,width=0;
+    bool weight_scalar=false,target_scalar=false;
+
+    Archive load(const Page& page) const {
+        const Dims start{page.first},end{page.end};
+        const Dims lower{page.first,0},upper{page.end,width};
+        Constraints c;
+        c.nodes=load_crop(root/"nodes.npy",lower,upper);
+        c.coefficients=load_crop(root/"coefficients.npy",lower,upper);
+        c.groups=load_crop(root/"groups.npy",start,end);
+        c.weights=weight_scalar ? load_array(root/"weights.npy") : load_crop(root/"weights.npy",start,end);
+        c.targets=target_scalar ? load_array(root/"targets.npy") : load_crop(root/"targets.npy",start,end);
+        for (auto a:{&c.nodes,&c.groups})
+            check(a->dtype.find_first_of("iu")!=std::string::npos,"constraint indices must use integer dtypes");
+        for (auto a:{&c.weights,&c.coefficients,&c.targets})
+            check(!a->dtype.ends_with("b1"),"expected numeric constraint values");
+        Archive a;
+        a.decode(std::move(c),false,nodes);
+        return a;
+    }
+
+    // Match the resident two-stage test: seek a resolved absolute witness
+    // before requiring exact shift invariance. A label can recur in any page.
+    // If too many groups are live, retry disjoint label ranges in file order.
+    template<class Precision> bool scan_gauge(bool exact) const {
+        std::vector<std::pair<Label,Label>> ranges{{-1,1LL<<53}};
+        const Index limit=std::max<Index>(1,std::min<Index>(4096,65536/width));
+        while (!ranges.empty()) {
+            const auto [low,high]=ranges.back();
+            ranges.pop_back();
+            wf::AbsoluteWitness<Precision> witness;
+            std::map<Label,Values> first;
+            Label smallest=INT64_MAX,largest=-1;
+            bool split=false;
+            for (const auto& page:pages) {
+                if (page.maximum<low || (low>=0 && page.minimum>high)) continue;
+                const auto a=load(page);
+                const auto ordered=a.gauge_values();
+                for (Index i=0;i<a.groups.size();++i) {
+                    const auto label=a.groups[i];
+                    if (!a.weights[i] || label<low || label>high) continue;
+                    const auto row=std::span(ordered).subspan(i*width,width);
+                    if (exact) {
+                        std::span<const double> reference;
+                        if (label>=0) {
+                            const auto [it,added]=first.try_emplace(label,row.begin(),row.end());
+                            if (!added) reference=it->second;
+                        }
+                        check((label>=0 && reference.empty()) || wf::exact_same(row,reference),
+                              "the absolute constraint gauge is not representable reliably in the selected dtype");
+                    } else if (witness.observe(a.weights[i],label,row,true)) return true;
+                    if (label<0) continue;
+                    smallest=std::min(smallest,label);
+                    largest=std::max(largest,label);
+                    if (first.size()+witness.group_count()>limit) {
+                        const auto middle=smallest+(largest-smallest)/2;
+                        ranges.emplace_back(middle+1,high);
+                        ranges.emplace_back(low,middle);
+                        split=true;
+                        break;
+                    }
+                }
+                if (split) break;
+            }
+            if (!split && witness.group_anchor()) return true;
+        }
+        return false;
+    }
+
+public:
+    StencilStore()=default;
+    StencilStore(const StencilStore&)=delete;
+    StencilStore& operator=(const StencilStore&)=delete;
+    ~StencilStore() {
+        std::error_code ec;
+        if (!root.empty()) std::filesystem::remove_all(root,ec);
+    }
+    Index size() const { return rows; }
+    bool absolute(bool fp32=false) const {
+        if (pages.empty()) return resident.absolute(fp32);
+        if (fp32) {
+            // Validate every row before accepting an early absolute witness.
+            for (const auto& page:pages) {
+                const auto a=load(page);
+                for (auto v:a.weights) check(wf::gauge_fp32_range(v),"gauge weight outside normal FP32 range");
+                for (auto v:a.coefficients)
+                    check(wf::gauge_fp32_range(v),"gauge coefficient outside normal FP32 range");
+            }
+            if (scan_gauge<float>(false)) return true;
+        } else if (scan_gauge<double>(false)) return true;
+        scan_gauge<double>(true);
+        return false;
+    }
+
+    void read(const Recipe& r,const Array& support,Index count,const Path& parent) {
+        if (r.qual) {
+            resident.decode(constraints_for(r,support),true,count);
+            rows=resident.groups.size();
+            return;
+        }
+        auto name=(parent/".constraints-XXXXXX").string();
+        check(::mkdtemp(name.data()),"cannot create scratch directory");
+        root=name;
+        arrays::unpack_npz(r.constraints.path,root,
+                           {"nodes","coefficients","groups","weights","targets","shape_zyx"});
+        check(array_shape(root/"shape_zyx.npy")==Dims{3},"invalid constraint grid");
+        const auto dims=load_array(root/"shape_zyx.npy");
+        check(dims.dtype.find_first_of("iu")!=std::string::npos &&
+              std::equal(dims.data.begin(),dims.data.end(),r.shape.begin()),"constraint grid differs");
+        const auto extent=array_shape(root/"nodes.npy");
+        check(extent.size()==2 && extent[1] && array_shape(root/"coefficients.npy")==extent,
+              "expected [rows,slots] node and coefficient arrays");
+        rows=extent[0];
+        width=extent[1];
+        nodes=count;
+        check(array_shape(root/"groups.npy")==Dims{rows},"invalid group shape");
+        auto scalar=[&](const Path& path) {
+            const auto shape=array_shape(path);
+            if (shape.empty() || shape==Dims{1}) return true;
+            check(shape==Dims{rows},"expected scalar or one value per row");
+            return false;
+        };
+        weight_scalar=scalar(root/"weights.npy");
+        target_scalar=scalar(root/"targets.npy");
+        const Index batch=std::max<Index>(1,std::min<Index>(4096,65536/width));
+        if (rows<=batch) {
+            resident=load(Page{0,rows});
+            return;
+        }
+        for (Index start=0;start<rows;start+=batch) {
+            Page page{start,std::min(rows,start+batch)};
+            const auto a=load(page);  // Validate even rows outside every crop.
+            for (auto group:a.groups) if (group>=0) {
+                page.minimum=std::min(page.minimum,group);
+                page.maximum=std::max(page.maximum,group);
+            }
+            for (Index i=0;i<a.nodes.size();++i) if (a.original[i]) {
+                Index n=a.nodes[i];
+                for (Index d=3;d--;) {
+                    const auto x=n%r.shape[d];
+                    n/=r.shape[d];
+                    page.lo[d]=std::min(page.lo[d],x);
+                    page.hi[d]=std::max(page.hi[d],x+1);
+                }
+            }
+            pages.push_back(page);
+        }
+    }
+
+    void restrict_to(const Crop& crop,Rows& output) const {
+        if (pages.empty()) return output.stencils(crop,resident);
+        auto touches=[&](const Archive& a,Index i) {
+            for (Index j=i*width;j<(i+1)*width;++j)
+                if (a.original[j] && crop.local(a.nodes[j])!=SIZE_MAX) return true;
+            return false;
+        };
+        // Determine one dense mapping for the whole window. This also keeps
+        // exterior-only members on pages with no overlap with the crop.
+        wf::StencilLabels groups;
+        for (const auto& page:pages) if (page.maximum>=0 && page.intersects(crop)) {
+            const auto a=load(page);
+            for (Index i=0;i<a.groups.size();++i)
+                if (a.groups[i]>=0 && touches(a,i)) groups.emplace(a.groups[i],0);
+        }
+        Label next=0;
+        for (auto& entry:groups) entry.second=next++;
+        // Append directly to the local CSR in source order. Never accumulate
+        // the original fixed-width rows or exterior buffers across pages.
+        for (const auto& page:pages) if (page.intersects(crop) || page.contains(groups))
+            output.stencils(crop,load(page),&groups);
+    }
+};
+
+} // namespace wf::flow::disk

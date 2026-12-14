@@ -1,5 +1,6 @@
 #include "wf/sweeps.hpp"
 #include "wf/arrays.hpp"
+#include "wf/stream_verify.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -65,6 +66,7 @@ Path fixture(const Path& dir,int variant=0) {
 // Optional capacity probe. The CLI runs separately under an address-space
 // limit. A unit field on a single interior 2x2x2 cube has an analytic gradient
 // whose edge means are exactly +1, 0 and -1 on the three affected edges.
+void capacity_archive(const Path& dir);
 void capacity(const Path& dir) {
     check(fs::create_directory(dir),"choose a new fixture directory");
     constexpr std::size_t side=192,n=side*side*side;
@@ -81,11 +83,37 @@ void capacity(const Path& dir) {
     Array ones{{side,side,side},std::vector<double>(n,1)};
     save_array(dir/"weights.npy",ones);
     save_array(dir/"observed.npy",ones,"|b1");
+    capacity_archive(dir);
     write(dir/"grid.json",R"({"schema":"sprezzatura-native-v1","frame":"test/large",
+      "constraints":"rows.npz",
       "calibration":"unit spacing","sheet_step":1,"grid":{"origin_xyz":[0,0,0],
       "spacing_xyz":[1,1,1],"shape_zyx":[192,192,192]},
       "observations":{"target":"target.npy","weights":"weights.npy","observed":"observed.npy"},
       "solver":{"method":"schwarz","chunk":32,"local_rtol":1e-12,"maxiter":3,"rtol":1e-8}})");
+}
+
+// An exact Z ramp lets us verify both unknown field values and the
+// absolute height of every surface vertex near opposite ends of the scan.
+void multi_capacity(const Path& dir) {
+    check(fs::create_directory(dir),"choose a new volume fixture directory");
+    constexpr std::size_t n=8192*16*48;
+    {
+        Array g{{8192,16,48,3},std::vector<double>(n*3)};
+        for (std::size_t i=0;i<n;++i) g.data[3*i+2]=1;
+        save_array(dir/"target.npy",g);
+    }
+    Array a{{8192,16,48},std::vector<double>(n,1)};
+    save_array(dir/"weights.npy",a);
+    save_array(dir/"observed.npy",a,"|b1");
+    for (std::size_t i=0;i<n;++i) a.data[i]=i/(16*48);
+    save_array(dir/"initial.npy",a);
+    write(dir/"grid.json",R"({"schema":"sprezzatura-native-v1","frame":"test/multiple",
+      "calibration":"unit spacing","sheet_step":1,"grid":{"origin_xyz":[0,0,0],
+      "spacing_xyz":[1,1,1],"shape_zyx":[8192,16,48]},"initial":"initial.npy",
+      "observations":{"target":"target.npy","weights":"weights.npy","observed":"observed.npy"},
+      "solver":{"method":"schwarz","chunk":32,"local_rtol":1e-12,"maxiter":3,"rtol":1e-8}})");
+    write(dir/"volume.json",R"({"schema":"sprezzatura-volume-v1","source":"grid.json","ct":"initial.npy",
+      "surface":{"slab_cells":16,"levels":[123.25,8000.75],"pitch_um":1,"offsets_um":[-1,0,1]}})");
 }
 
 void check_capacity(const Path& file) {
@@ -102,7 +130,7 @@ void check_capacity(const Path& file) {
     std::cout<<"max_absolute_error="<<maximum<<'\n';
 }
 
-// Tiny six-member stored ZIP to exercise the same NPZ contract accepted
+// Six-member stored or deflated ZIP to exercise the same NPZ contract accepted
 // by the resident solver, including a group spanning disjoint windows.
 std::string little(std::uint64_t n,int bytes) {
     std::string out;
@@ -112,29 +140,179 @@ std::string little(std::uint64_t n,int bytes) {
     }
     return out;
 }
-void archive(const Path& dir,bool absolute) {
+template<class F> void archive_file(const Path& dir,bool compressed,F members) {
     std::string local,central;
     auto add=[&](const std::string& key,const Array& member,bool integer) {
         auto filename=key+".npy";
-        const auto tmp=dir/filename;
+        const auto tmp=dir/("member-"+filename);
         save_array(tmp,member,integer ? "<i8" : "<f8");
         std::ifstream stream(tmp,std::ios::binary);
         std::string data(std::istreambuf_iterator<char>(stream),{});
         fs::remove(tmp);
         auto crc=crc32(0,reinterpret_cast<const Bytef*>(data.data()),static_cast<uInt>(data.size()));
-        auto fields=little(20,2)+little(0,8)+little(crc,4)+little(data.size(),4)+little(data.size(),4)
+        const auto original=data.size();
+        if (compressed) {
+            std::string payload(compressBound(original),0);
+            uLongf bytes=payload.size();
+            check(compress2(reinterpret_cast<Bytef*>(payload.data()),&bytes,
+                            reinterpret_cast<const Bytef*>(data.data()),original,1)==Z_OK,"deflate fixture");
+            data=payload.substr(2,bytes-6); // ZIP stores raw DEFLATE without zlib header and Adler checksum.
+        }
+        auto fields=little(20,2)+little(0,2)+little(compressed?8:0,2)+little(0,4)
+                   +little(crc,4)+little(data.size(),4)+little(original,4)
                    +little(filename.size(),2)+little(0,2);
         central+=little(0x02014b50,4)+little(20,2)+fields+little(0,10)+little(local.size(),4)+filename;
         local+=little(0x04034b50,4)+fields+filename+data;
     };
-    add("nodes",{{4,3},{0,0,1,29,29,15,12,9,7,28,28,28}},true);
-    add("coefficients",{{4,3},{.25,.25,.5, .5,.5,0, .5,.5,-1, 1,-1,1}},false);
-    add("shape_zyx",{{3},{2,3,5}},true);
-    add("targets",{{4},{-1,3,2,1}},false);
-    add("weights",{{4},{2,5,1.5,7}},false);
-    add("groups",{{4},{6,6,-1,absolute ? -1. : 6.}},true);
+    members(add);
     write(dir/"rows.npz",local+central+little(0x06054b50,4)+little(0,4)+little(6,2)+little(6,2)
                          +little(central.size(),4)+little(local.size(),4)+little(0,2));
+}
+
+// A pair difference in each row uses two of 16 slots. Each page touches
+// one small region, disjoint from the analytic cube. The two slot tables
+// alone require 128 MiB after decoding. Both scalar shapes are intentional.
+void capacity_archive(const Path& dir) {
+    archive_file(dir,true,[](auto add) {
+        constexpr std::size_t n=524288,width=16;
+        Array a{{n,width},std::vector<double>(n*width)};
+        for (std::size_t i=0;i<n;++i) {
+            const auto k=i/4096;
+            const auto node=((16+k/30*32)*192+16+k/5%6*32)*192+16+k%5*32;
+            a.data[i*width]=node;
+            a.data[i*width+1]=node+1;
+        }
+        add("nodes",a,true);
+        for (std::size_t i=0;i<n;++i) {
+            a.data[i*width]=1;
+            a.data[i*width+1]=-1;
+        }
+        add("coefficients",a,false);
+        add("shape_zyx",{{3},{192,192,192}},true);
+        add("weights",{{},{1}},false);
+        add("targets",{{1},{0}},false);
+        add("groups",{{n},std::vector<double>(n,-1)},true);
+    });
+}
+
+void archive(const Path& dir,bool absolute) {
+    archive_file(dir,false,[&](auto add) {
+        add("nodes",{{4,3},{0,0,1,29,29,15,12,9,7,28,28,28}},true);
+        add("coefficients",{{4,3},{.25,.25,.5, .5,.5,0, .5,.5,-1, 1,-1,1}},false);
+        add("shape_zyx",{{3},{2,3,5}},true);
+        add("targets",{{4},{-1,3,2,1}},false);
+        add("weights",{{4},{2,5,1.5,7}},false);
+        add("groups",{{4},{6,6,-1,absolute ? -1. : 6.}},true);
+    });
+}
+
+void paged(const Path& dir) {
+    const auto config=fixture(dir,2);
+    auto data=read_json(config).object();
+    data["constraints"]=Json(std::string("rows.npz"));
+    write(config,Json(data).dump());
+    data.erase("solver");
+    const auto path=dir/"rows.npz";
+    const auto generate=[&](double last,double last_node) {
+        fs::remove(path);
+        archive_file(dir,true,[&](auto add) {
+            constexpr std::size_t n=8193;
+            Array table{{n,2},std::vector<double>(2*n)};
+            table.data[0]=0;
+            table.data[2*n-2]=last_node;
+            add("nodes",table,true);
+            table.data[0]=1;
+            table.data[2*n-2]=last;
+            add("coefficients",table,false);
+            add("shape_zyx",{{3},{2,3,5}},true);
+            Array vector{{n},std::vector<double>(n)};
+            vector.data.back()=3;
+            add("targets",vector,false);
+            add("weights",{{},{2}},false);
+            // The only multirow group spans the first and last pages.
+            // Singleton labels exercise the bounded gauge range fallback.
+            for (std::size_t i=0;i<n;++i) vector.data[i]=i;
+            vector.data.back()=0;
+            add("groups",vector,true);
+        });
+    };
+    RunOptions options;
+    options.binary_sha256=std::string(64,'a');
+    options.output=dir/"sweep";
+    options.iterations=1;
+    auto run=[&](){return parse_json(scroll_solve(config,options));};
+    generate(1,30);
+    reject(run);
+    generate(std::nextafter(1.,2.),29);
+    reject(run);
+    generate(1,29);
+    {
+        std::fstream file(path,std::ios::binary|std::ios::in|std::ios::out);
+        file.seekg(48);
+        const auto original=file.get();
+        check(original!=EOF,"missing DEFLATE data");
+        file.seekp(48);
+        file.put(static_cast<char>(original^1));
+    }
+    reject(run);
+    check(!fs::exists(options.output),"invalid rows left a workspace");
+    for (double last:{1.,2.}) {
+        generate(last,29);
+        options.output=dir/(last==1?"relative":"absolute");
+        const auto r=read_recipe(Json(data),dir);
+        const auto observed=observe(r);
+        const auto c=constraints_for(r,observed.mask);
+        const auto result=run();
+        check(result.at("implicit_gauge").boolean()==(last==1),"cross-page gauge mismatch");
+        check(result.at("stencil_rows").size_value()==8193,"paged row count mismatch");
+        const auto field=load_array(options.output/result.at("field").str());
+        const auto reference=verify_field(observed,r.geometry,field,r.solver,c);
+        check(std::abs(result.at("residual").number()-reference.residual)<1e-11 &&
+              std::abs(result.at("rhs_norm").number()-reference.rhs_norm)<1e-11,
+              "cross-page restriction differs from resident");
+        check(result.dump()==run().dump(),"paged restart differs");
+        const auto solution=solve(observed,r.geometry,r.solver,c);
+        check(solution.converged,"paged oracle did not converge");
+        const auto prep=options.output/"prepare/data",saved=options.output/"field/data";
+        fs::create_directories(prep);
+        fs::create_directories(saved);
+        save_array(prep/"target.npy",observed.target);
+        save_array(prep/"weights.npy",observed.weights);
+        save_array(prep/"observed.npy",observed.mask,"|b1");
+        save_array(saved/"observed.npy",observed.mask,"|b1");
+        save_array(saved/"field.npy",solution.field);
+        const auto audit=parse_json(verify_streamed(r,options.output,1));
+        check(audit.at("implicit_gauge").boolean()==(last==1) &&
+              std::abs(audit.at("rhs_norm").number()-reference.rhs_norm)<1e-11,
+              "streamed audit differs from resident");
+    }
+    // FP64 resolves this group offset. The FP32 gauge envelope cannot.
+    generate(1.+1e-10,29);
+    auto fp32=read_recipe(Json(data),dir);
+    fp32.solver.dtype="float32";
+    bool rejected=false;
+    try { (void)verify_streamed(fp32,options.output,1); }
+    catch (const std::exception& e) {
+        rejected=std::string(e.what()).find("absolute constraint gauge")!=std::string::npos;
+    }
+    check(rejected,"streamed verification ignored FP32 gauge ambiguity");
+
+    // The slot order loses half a unit, whereas sorted CSR columns yield
+    // 22.5. Only the latter is above the binary64 summation envelope.
+    fs::remove(path);
+    archive_file(dir,true,[](auto add) {
+        add("nodes",{{1,3},{0,2,1}},true);
+        add("coefficients",{{1,3},{1e16,22.5,-1e16}},false);
+        add("shape_zyx",{{3},{2,3,5}},true);
+        add("targets",{{},{0}},false);
+        add("weights",{{},{1}},false);
+        add("groups",{{1},{-1}},true);
+    });
+    options.output=dir/"order";
+    options.iterations=0;
+    check(!run().at("implicit_gauge").boolean(),"unsorted stencil changed gauge");
+    for (const auto& item:fs::directory_iterator(dir))
+        check(!item.path().filename().string().starts_with(".constraints-"),"retained constraint scratch");
 }
 
 void constrained(const Path& dir,int mode) {
@@ -387,6 +565,72 @@ void malformed(const Path& dir) {
     check(run().at("residual").number()==0,"exact homogeneous solution");
 }
 
+void parallel_replay(const Path& dir,int devices,int chunk) {
+    auto config=fixture(dir,2);
+    auto original=read_json(config).object();
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    o.iterations=3;
+    auto run=[&](std::string name,const std::string& settings) {
+        auto recipe=original;
+        recipe["solver"]=parse_json(R"({"method":"schwarz","chunk":)" + std::to_string(chunk) +
+            R"(,"local_rtol":1e-10,)" + settings + "}");
+        write(config,Json(std::move(recipe)).dump());
+        o.output=dir/name;
+        auto result=parse_json(scroll_solve(config,o));
+        check(result.at("sweeps").size_value()==3 && result.at("windows").size_value()==(chunk==1?30U:6U) &&
+              result.at("residual").number()>0,"trivial sweep");
+        check(result.dump()==parse_json(scroll_solve(config,o)).dump(),"changed on resume");
+        if (devices) std::cout << result.dump() << '\n';
+        return result;
+    };
+    auto reference=run("serial",R"("device":"cpu")");
+    for (auto workers : {2,3,8}) {
+        auto result=run("cpu"+std::to_string(workers),"\"workers\":"+std::to_string(workers));
+        check(result.at("schedule").str()=="wavefront" &&
+              result.at("field_sha256").str()==reference.at("field_sha256").str() &&
+              result.at("residual").number()==reference.at("residual").number(),"changed dependency order");
+    }
+    if (!devices) {
+        // Interrupt between dispatching the first and second independent
+        // windows on the third wave. Only the initial checkpoint may exist.
+        o.output=dir/"stopped";
+        int calls=0;
+        o.stop=[&]{return ++calls==5;};
+        auto stopped=parse_json(scroll_solve(config,o));
+        check(!fs::exists(o.output/"sweep-1") && stopped.at("sweeps").size_value()==0,"torn sweep");
+        o.stop={};
+        check(parse_json(scroll_solve(config,o)).at("field_sha256").str()==reference.at("field_sha256").str(),
+              "restart after wave cancellation");
+    }
+    for (auto invalid:{R"("workers":0)",R"("workers":9)",R"("device":[])",R"("device":"cuda:00")",
+            R"("device":["cuda:0","cuda:0"])",R"("device":["cpu","cuda:0"])"}) {
+        reject([&]{run("invalid",invalid);});
+        check(!fs::exists(dir/"invalid"),"invalid device created workspace");
+    }
+    if (!devices) {
+        unsetenv("WF_CUDA_LIBRARY");
+        reject([&]{run("unavailable",R"("device":"cuda:0")");});
+        check(!fs::exists(dir/"unavailable"),"unexpected CPU fallback");
+        return;
+    }
+    auto gpu=run("single",R"("device":"cuda:0")");
+    auto compare=[&](const Json& result) {
+        auto cpu=load_array(dir/"serial"/reference.at("field").str());
+        auto actual=load_array(o.output/result.at("field").str());
+        check(cpu.shape==actual.shape,"device shape");
+        for (std::size_t i=0;i<cpu.data.size();++i)
+            check(std::abs(cpu.data[i]-actual.data[i])<=1e-9,"CPU/CUDA sweep mismatch");
+        check(gpu.at("field_sha256").str()==result.at("field_sha256").str(),"GPU sweep hashes differ");
+    };
+    compare(gpu);
+    compare(run("single-repeat",R"("device":"cuda:0")"));
+    if (devices==2) {
+        compare(run("multi",R"("device":["cuda:0","cuda:1"])"));
+        compare(run("multi-repeat",R"("device":["cuda:0","cuda:1"])"));
+    }
+}
+
 void exercise(const Path& base) {
     auto config=fixture(base);
     RunOptions o;
@@ -459,11 +703,21 @@ void exercise(const Path& base) {
 } // namespace
 
 int main(int argc,char** argv) try {
+    if (argc==3 && std::string(argv[1])=="--multi-capacity") { multi_capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--check-capacity") { check_capacity(argv[2]); return 0; }
+    if (argc==3 && std::string(argv[1])=="--devices") {
+        Scratch tmp;
+        check(std::string(argv[2])=="1" || std::string(argv[2])=="2","expected one or two devices");
+        parallel_replay(tmp.dir/"devices",argv[2][0]-'0',2);
+        return 0;
+    }
     check(argc==1,"invalid fixture command");
     Scratch tmp;
+    parallel_replay(tmp.dir/"parallel",0,1);
+    parallel_replay(tmp.dir/"ragged",0,2);
     exercise(tmp.dir);
+    paged(tmp.dir/"paged");
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");
     malformed(tmp.dir/"invalid");

@@ -117,6 +117,16 @@ esac
         )
         return result, env
 
+    def test_native_resolves_nvcc_before_invoking_it(self):
+        self.script("compiler", 'echo "$0" > "$OUT/compiler-path"\nexit 17\n')
+        (self.path / "nvcc").symlink_to("compiler")
+        result, _ = self.dispatch("false", GPU_PROFILE="native")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual(
+            (self.out / "compiler-path").read_text().strip(),
+            str(self.path / "compiler"),
+        )
+
     def test_ci_single_allows_other_card_in_use(self):
         result, env = self.dispatch("false")
         self.assertEqual(result.returncode, 0, result.stderr)

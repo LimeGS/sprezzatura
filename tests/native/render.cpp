@@ -43,14 +43,22 @@ void replace(const Path& p, const std::string& data) {
     check(static_cast<bool>(output));
 }
 
-// A separate tiny decoder for the one-tile texture and XYZ fixtures.
-std::vector<float> tile(const Path& p) {
+// A separate tiny decoder for the texture and XYZ fixtures.
+std::vector<float> tile(const Path& p, std::size_t index=0, std::size_t count=1) {
     auto b = bytes(p);
     check(b.size() > 148 && b.substr(0, 4) == std::string("II*\0", 4));
     std::vector<unsigned char> raw(256*256*4);
     uLong n = raw.size();
-    check(uncompress(raw.data(), &n, reinterpret_cast<const Bytef*>(b.data() + 148),
-                     b.size() - 148) == Z_OK && n == raw.size());
+    std::size_t offset = 148;
+    if (count>1) {
+        check(index<count && b.size()>=148+8*count);
+        offset=0;
+        for (unsigned k=0;k<4;++k)
+            offset |= std::size_t(static_cast<unsigned char>(b.at(148+4*index+k))) << (8*k);
+    }
+    check(offset<b.size());
+    check(uncompress(raw.data(), &n, reinterpret_cast<const Bytef*>(b.data() + offset),
+                     b.size() - offset) == Z_OK && n == raw.size());
     std::vector<float> values;
     for (std::size_t i = 0; i < n; i += 4) {
         auto bits = std::uint32_t(raw[i]) | (std::uint32_t(raw[i+1]) << 8)
@@ -58,6 +66,39 @@ std::vector<float> tile(const Path& p) {
         values.push_back(std::bit_cast<float>(bits));
     }
     return values;
+}
+
+void deep_stack(const Path& root) {
+    // 64,225,280 samples. Cross the former stack limit and three batch boundaries.
+    constexpr std::size_t side = 512, n = side*side, layers = 245;
+    Grid g;
+    g.xyz.shape = g.normals.shape = {side,side,3};
+    g.mask.shape = {side,side};
+    g.mask.data.assign(n,1);
+    g.xyz.data.resize(n*3);
+    g.normals.data.resize(n*3);
+    for (std::size_t i=0;i<n;++i) {
+        g.xyz.data[3*i] = double(i%side)/side;
+        g.xyz.data[3*i+1] = double(i/side)/side;
+        g.normals.data[3*i+2] = 1;
+    }
+    for (std::size_t i=65536;i<n;i+=65536) g.mask.data[i]=0;
+    Array ct;
+    ct.shape={2,2,2};
+    ct.data={0,1,2,3,4,5,6,7};
+    std::vector<double> offsets(layers);
+    for (std::size_t k=0;k<layers;++k) offsets[k]=double(k)/layers;
+    const auto out = root / "deep";
+    export_tifxyz(out,g,Geometry{{0,0,0},{1,1,1}},ct,offsets);
+    const auto meta=read_json(out / "meta.json");
+    const auto& counts=meta.at("ct_pixels").array();
+    check(counts.size()==layers);
+    for (const auto& count:counts) check(count.size_value()==n-3);
+    const auto last=tile(out/"layers/0244.tif",3,4);
+    const double expected=3.0*(side-1)/side+4.0*(layers-1)/layers;
+    check(last.back()==static_cast<float>(expected));
+    g=Grid{};
+    verify_tifxyz(out);
 }
 
 void run(const Path& root) {
@@ -160,10 +201,11 @@ void run(const Path& root) {
 
 int main(int argc, char** argv) {
     try {
-        auto root = argc == 2 ? Path(argv[1])
+        auto root = argc >= 2 ? Path(argv[argc-1])
                               : fs::temp_directory_path() / ("wf-render-" + std::to_string(::getpid()));
         check(fs::create_directory(root));
-        run(root);
+        if (argc==3 && std::string(argv[1])=="--deep") deep_stack(root);
+        else run(root);
         if (argc != 2) fs::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

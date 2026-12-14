@@ -146,6 +146,75 @@ reject resume "$ramp" "$tmp/run" 3
 grep -q 'checksum mismatch' "$tmp/error"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 
+# Frozen output of 2c2ffb93de5cb84082484c918c9b223471b0877d. Each case ran
+# solve tests/native/ramp.rows SESSION 1 with the options below (resident).
+# Retain the original trailing spaces and generation names across upgrades.
+old=$tmp/history
+mkdir "$old"
+pcg=f46644a74867331e25ef4c75dfbd78ae9be8a80088e99454ab188b64d76ee6fe
+schwarz=f6a1a160ea1f22951cd7c451f8bc9b958531d29655bf9c6992a3605951e823a4
+twolevel=a3d6a84ac49a22e2a65ec8168010bca33215fdae1c730ca50e7ef1800e226ddc
+amg=6a6f4a97c78b3bdaaf442573949bdcd39e8a2077e6c16d64b2cf9f9ee7c36084
+printf '%s\n' "WFPCG1 $problem 1" '2 1 0 1 ' '0 0 2 0 ' \
+    '0 0.66666666666666663 1 0.66666666666666663 ' > "$old/$pcg"
+printf '%s\n' "WFSCHWARZ1 1 $problem 1" '2 1 0.5 1.5 ' '0 0.5 1.5 0 ' '0 0.25 0.75 0 ' > "$old/$schwarz"
+printf '%s\n' "WFSCHWARZ2 1 2 $problem 1" '2 3 4 5 ' '0 0 0 0 ' '0 0 0 0 ' > "$old/$twolevel"
+printf '%s\n' "WFAMG1 $problem 1" '2 2.9999999999999996 4.0000000000000009 5.0000000000000009 ' \
+    '0 1.9984014443252818e-15 -1.7763568394002503e-15 1.1102230246251565e-16 ' \
+    '0 3 4.0000000000000018 5.0000000000000018 ' > "$old/$amg"
+# A pin can recover a generation if CURRENT is missing, broken or points elsewhere.
+reject resume "$ramp" "$old" 1
+"$exe" restart "$ramp" "$old" "$pcg" "$tmp/restart" > "$tmp/receipt"
+test ! -e "$old/CURRENT"
+grep -Fq "\"source_generation_sha256\":\"$pcg\",\"source_iterations\":1" "$tmp/receipt"
+grep -Fq '"iterations":0,"residual_norm":2,' "$tmp/receipt"
+grep -Fq '"energy":8,"converged":false' "$tmp/receipt"
+grep -Fq '"field":[2,1,0,1]' "$tmp/receipt"
+new=$(cat "$tmp/restart/CURRENT")
+grep -Fq "\"generation_sha256\":\"$new\"" "$tmp/receipt"
+# Jacobi direction is now D^-1 r. It differs from the historical PCG direction.
+test "$(sed -n '4p' "$tmp/restart/$new")" = '0 0 1 0 '
+printf 'broken' > "$old/CURRENT"
+reject resume "$ramp" "$old" 1
+"$exe" --spill-rows restart "$ramp" "$old" "$pcg" "$tmp/paged-restart" | cmp "$tmp/receipt" -
+test "$(cat "$old/CURRENT")" = broken
+"$exe" resume-to "$ramp" "$tmp/restart" 8 > "$tmp/recovered"
+"$exe" --spill-rows resume-to "$ramp" "$tmp/paged-restart" 8 | cmp "$tmp/recovered" -
+grep -Fq '"field":[2,3,4,5]' "$tmp/recovered"
+printf '%s' "$pcg" > "$old/CURRENT"
+"$exe" --spill-rows --block-size 1 restart "$ramp" "$old" "$schwarz" "$tmp/one-level" > "$tmp/result"
+grep -Fq '"field":[2,1,0.5,1.5]' "$tmp/result"
+"$exe" --block-size 1 resume-to "$ramp" "$tmp/one-level" 256 > "$tmp/result"
+grep -Fq '"converged":true' "$tmp/result"
+"$exe" --block-size 1 --coarse-factor 2 restart "$ramp" "$old" "$twolevel" "$tmp/two-level" > "$tmp/result"
+grep -Fq '"iterations":0,"residual_norm":0,' "$tmp/result"
+"$exe" --amg restart "$ramp" "$old" "$amg" "$tmp/restart-amg" > "$tmp/result"
+grep -Fq '"converged":true' "$tmp/result"
+reject --block-size 2 restart "$ramp" "$old" "$schwarz" "$tmp/reject"
+reject --block-size 1 restart "$ramp" "$old" "$twolevel" "$tmp/reject"
+reject restart "$ramp" "$old" "$amg" "$tmp/reject"
+reject restart "$tmp/other" "$old" "$pcg" "$tmp/reject"
+reject restart "$ramp" "$old" ../CURRENT "$tmp/reject"
+reject restart "$ramp" "$old" "$pcg" "$old"
+reject restart "$ramp" "$old" "$pcg" "$tmp/restart"
+ln -s "$old" "$tmp/alias"
+reject restart "$ramp" "$old" "$pcg" "$tmp/alias/new"
+test ! -e "$old/new"
+reject --events restart "$ramp" "$old" "$pcg" "$tmp/reject"
+if [[ $(uname) = Linux ]]; then
+    ( exec 9<"$old"; flock -x 9; reject restart "$ramp" "$old" "$pcg" "$tmp/reject" )
+    grep -q 'session lock' "$tmp/error"
+fi
+test "$(cat "$old/CURRENT")" = "$pcg"
+mv "$old/$pcg" "$tmp/intact"
+ln -s "$tmp/intact" "$old/$pcg"
+reject restart "$ramp" "$old" "$pcg" "$tmp/reject"
+rm "$old/$pcg"
+printf 'damaged' > "$old/$pcg"
+reject restart "$ramp" "$old" "$pcg" "$tmp/reject"
+grep -q 'checksum mismatch' "$tmp/error"
+test ! -e "$tmp/reject"
+
 # Even a generation carrying its own correct digest must have bounded
 # tokens, a valid cursor and exactly three complete canonical vectors.
 mkdir "$tmp/invalid-session"
@@ -162,6 +231,8 @@ for edit in '1s/ 0$/ 1000001/' '1s/ 0$/ 0000000000000000000000000000000000000000
     printf '%s' "$digest" > "$tmp/invalid-session/CURRENT"
     reject --spill-rows resume "$ramp" "$tmp/invalid-session" 1
     grep -Eq 'invalid checkpoint|trailing checkpoint' "$tmp/error"
+    reject restart "$ramp" "$tmp/invalid-session" "$digest" "$tmp/reject"
+    test ! -e "$tmp/reject"
     test "$digest" = "$(cat "$tmp/invalid-session/CURRENT")"
 done
 

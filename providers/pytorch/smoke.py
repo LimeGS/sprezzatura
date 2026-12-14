@@ -32,7 +32,9 @@ class ProviderTest(unittest.TestCase):
         self.stage = self.root / "predictions"
         self.stage.mkdir()
         self.weights = self.root / "synthetic.pt"
-        self.enterContext(patch.object(models, "urlopen", side_effect=AssertionError("download")))
+        self.enterContext(
+            patch.object(models, "urlopen", side_effect=AssertionError("download"))
+        )
 
     def invoke(self, name):
         args = [str(PROVIDER), name, "cpu", str(self.weights), str(self.stage)]
@@ -47,9 +49,12 @@ class ProviderTest(unittest.TestCase):
         with patch.object(models, pin, models.file_sha(self.weights)):
             self.invoke(name)
         self.assertEqual(
-            {p.name for p in self.stage.iterdir()}, {"ct.npy", *(k + ".npy" for k in outputs)}
+            {p.name for p in self.stage.iterdir()},
+            {"ct.npy", *(k + ".npy" for k in outputs)},
         )
-        np.testing.assert_array_equal(np.load(self.stage / "ct.npy", allow_pickle=False), ct)
+        np.testing.assert_array_equal(
+            np.load(self.stage / "ct.npy", allow_pickle=False), ct
+        )
         result = {}
         for key, axes in outputs.items():
             data = np.load(self.stage / (key + ".npy"), allow_pickle=False)
@@ -71,7 +76,10 @@ class ProviderTest(unittest.TestCase):
                 self.assertEqual(list(self.stage.iterdir()), [])
 
     def test_sd2(self):
-        config = {"model_3d": {"features_per_stage": [4, 8, 16]}, "patch_shape_zyx": [32] * 3}
+        config = {
+            "model_3d": {"features_per_stage": [4, 8, 16]},
+            "patch_shape_zyx": [32] * 3,
+        }
         net = build_fiber_trace_3d_model(config)
         with torch.no_grad():
             head = net.net.decoder.final_seg_layer
@@ -79,15 +87,20 @@ class ProviderTest(unittest.TestCase):
             head.bias.copy_(torch.arange(7) - 4)
         torch.save({"config": config, "model": net.state_dict()}, self.weights)
         maps = self.predict("sd2", "MODEL_SHA", (9, 12, 15), {"presence": ()})
-        np.testing.assert_allclose(maps["presence"], torch.sigmoid(torch.tensor(2.)).item())
+        np.testing.assert_allclose(
+            maps["presence"], torch.sigmoid(torch.tensor(2.0)).item()
+        )
 
     def test_sd2_session(self):
-        config = {"model_3d": {"features_per_stage": [4, 8, 16]}, "patch_shape_zyx": [32] * 3}
+        config = {
+            "model_3d": {"features_per_stage": [4, 8, 16]},
+            "patch_shape_zyx": [32] * 3,
+        }
         net = build_fiber_trace_3d_model(config)
         with torch.no_grad():
             head = net.net.decoder.final_seg_layer
             head.weight.zero_()
-            head.bias.fill_(1.)
+            head.bias.fill_(1.0)
         torch.save({"config": config, "model": net.state_dict()}, self.weights)
         # Trust only this test fixture in the isolated child process.
         child_code = """
@@ -97,8 +110,19 @@ sys.argv.pop(0)
 models.MODEL_SHA = sys.argv.pop()
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-        args = [sys.executable, "-I", "-c", child_code, str(PROVIDER), "sd2", "cpu",
-                str(self.weights), str(self.stage), "--tiles", models.file_sha(self.weights)]
+        args = [
+            sys.executable,
+            "-I",
+            "-c",
+            child_code,
+            str(PROVIDER),
+            "sd2",
+            "cpu",
+            str(self.weights),
+            str(self.stage),
+            "--tiles",
+            models.file_sha(self.weights),
+        ]
         with contextlib.ExitStack() as stack:
             host, provider = socket.socketpair()
             stack.enter_context(host)
@@ -115,7 +139,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                         path = self.stage / "presence.npy"
                         result = np.load(path, allow_pickle=False)
                         self.assertEqual(result.shape, ct.shape)
-                        np.testing.assert_allclose(result, torch.sigmoid(torch.tensor(1.)).item())
+                        np.testing.assert_allclose(
+                            result, torch.sigmoid(torch.tensor(1.0)).item()
+                        )
                         path.unlink()
                         # A second load would fail after the checkpoint is removed.
                         self.weights.unlink(missing_ok=True)
@@ -127,38 +153,55 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
     def test_qual(self):
         # Keep the 128-cubed CT and all seven stages, narrowing only the test model.
-        plans = json.loads(Path(qual_model.__file__).with_name("qual_plans.json").read_bytes())
+        plans = json.loads(
+            Path(qual_model.__file__).with_name("qual_plans.json").read_bytes()
+        )
         cfg = plans["configurations"]["3d_fullres"]["architecture"]["arch_kwargs"]
         cfg["features_per_stage"] = [2] * cfg["n_stages"]
         cfg["n_blocks_per_stage"] = [1] * cfg["n_stages"]
         detector = qual_model.FiberDetector
         net = detector(plans)
-        logits = torch.tensor([0., 1., 2., 3.])
+        logits = torch.tensor([0.0, 1.0, 2.0, 3.0])
         with torch.no_grad():
             head = net.backbone.decoder.seg_layers[-1]
             head.weight.zero_()
             head.bias.copy_(logits)
-        extra = {k: v for k, v in net.state_dict().items() if not k.startswith("backbone.")}
-        torch.save({"network_weights": net.backbone.state_dict(), "auxiliary_weights": extra},
-                   self.weights)
+        extra = {
+            k: v for k, v in net.state_dict().items() if not k.startswith("backbone.")
+        }
+        torch.save(
+            {"network_weights": net.backbone.state_dict(), "auxiliary_weights": extra},
+            self.weights,
+        )
         with patch.object(qual_model, "FiberDetector", lambda _: detector(plans)):
-            maps = self.predict("qual-v2", "QUAL_MODEL_SHA", (128,) * 3,
-                                {"presence": (), "qual": (2,)})
+            maps = self.predict(
+                "qual-v2", "QUAL_MODEL_SHA", (128,) * 3, {"presence": (), "qual": (2,)}
+            )
         probs = logits.softmax(0).numpy()
         np.testing.assert_allclose(maps["presence"], 1 - probs[0])
         for i in range(2):
             np.testing.assert_allclose(maps["qual"][..., i], probs[i + 1])
 
     def test_winding(self):
-        net = AtlasWindingModel(embed_dim=4, pretrained=False, half_res_winding_heads=True)
+        net = AtlasWindingModel(
+            embed_dim=4, pretrained=False, half_res_winding_heads=True
+        )
         cfg = {"embed_dim": 4, "half_res_winding_heads": True}
         torch.save({"model": net.state_dict(), "cfg": cfg}, self.weights)
         del net
-        maps = self.predict("winding-surface", "WINDING_SURFACE_MODEL_SHA", (13, 14, 15),
-                            {"surface_prob": (), "phase": (), "normal_xyz": (3,)})
-        self.assertTrue(((maps["surface_prob"] >= 0) & (maps["surface_prob"] <= 1)).all())
-        np.testing.assert_allclose(np.linalg.norm(maps["normal_xyz"], axis=-1), 1., atol=1e-6)
-        self.assertGreater(np.ptp(maps["phase"]), 0.)
+        maps = self.predict(
+            "winding-surface",
+            "WINDING_SURFACE_MODEL_SHA",
+            (13, 14, 15),
+            {"surface_prob": (), "phase": (), "normal_xyz": (3,)},
+        )
+        self.assertTrue(
+            ((maps["surface_prob"] >= 0) & (maps["surface_prob"] <= 1)).all()
+        )
+        np.testing.assert_allclose(
+            np.linalg.norm(maps["normal_xyz"], axis=-1), 1.0, atol=1e-6
+        )
+        self.assertGreater(np.ptp(maps["phase"]), 0.0)
 
 
 if __name__ == "__main__":

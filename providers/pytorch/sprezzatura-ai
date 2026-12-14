@@ -22,7 +22,9 @@ def predict(network, name, output, tiled):
     for key, data in maps.items():
         dtype = np.float16 if key == "embedding" else np.float32
         with (output / (key + ".npy")).open("xb") as handle:
-            np.save(handle, np.asarray(data, dtype=dtype, order="C"), allow_pickle=False)
+            np.save(
+                handle, np.asarray(data, dtype=dtype, order="C"), allow_pickle=False
+            )
 
 
 def main(name, device, checkpoint, output, *options):

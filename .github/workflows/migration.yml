@@ -236,13 +236,18 @@ jobs:
       - name: Compare native field solves and grid operators with installed Core
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
-          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_QUAL=ON -DWF_GEOMETRY=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 2
           status=0
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error || status=1
           "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
+          export PATH="$RUNNER_TEMP/grid:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
           "$SCIENCE_PYTHON" -I tools/qualification.py field-sdk || status=1
+          (cd components/cli && WF_QUAL_LIBRARY="$RUNNER_TEMP/grid/libwf_qual.so" \
+            WF_GEOMETRY_LIBRARY="$RUNNER_TEMP/grid/libwf_geometry.so" \
+            "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
+            tests/test_qual_native.py tests/test_geometry_native.py) || status=1
           exit "$status"
       - name: Compare CT masks and values with the installed scientific CLI
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}

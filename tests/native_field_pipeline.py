@@ -445,5 +445,320 @@ class FieldPipeline(unittest.TestCase):
                 self.assertFalse((run / "CHECKPOINT.json").exists())
 
 
+class CheckpointMigration(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.recipe, self.truth, self.mask = fixture(self.root)
+        self.old = self.root / "legacy"
+        self.new = self.root / "replacement"
+        self.checkpoint = self.old / "CHECKPOINT.json"
+        self.config = read(self.recipe)
+        self.config["solver"]["kernel"] = "eager"
+        self.config["execution"]["sweeps"] = 1
+
+    def legacy(self) -> dict:
+        self.recipe.write_text(json.dumps(self.config))
+        run_field(self.recipe, self.old)
+        return read(self.checkpoint)
+
+    def command(self, *args) -> dict:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "from sprezzatura.cli import main; raise SystemExit(main())",
+                *args,
+            ],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_native_blocks_resume_and_independent_restore(self):
+        from sprezzatura.migration import migrate, rollback
+
+        legacy = self.legacy()
+        before = {p.name: digest(p) for p in self.old.iterdir()}
+        sha = before["CHECKPOINT.json"]
+        report = self.command(
+            "migrate", self.recipe, self.old, self.new, "--checkpoint-sha256", sha
+        )
+        self.assertEqual(report, read(self.new / "MIGRATION.json"))
+        self.assertEqual(report["source"]["sweeps_completed"], 1)
+        self.assertEqual(report["destination"]["sweeps_completed"], 0)
+        recipe, field = self.new / "recipe.json", self.new / "field"
+        current = read(field / "CHECKPOINT.json")
+        self.assertEqual(current["identity"]["kernel"], "native")
+        self.assertEqual(current["progress"]["next_block"], 0)
+        self.assertEqual(current["progress"]["completed_sweeps"], [])
+        self.assertEqual(read(field / "RUN.json")["config_path"], str(recipe))
+        self.assertEqual(
+            read(field / "STATUS.json")["checkpoint"], str(field / "CHECKPOINT.json")
+        )
+        self.assertEqual(
+            read(recipe)["source_identity"]["warm_start"]["checkpoint_sha256"], sha
+        )
+        np.testing.assert_array_equal(decoded(field)[0], decoded(self.old)[0])
+        np.testing.assert_array_equal(decoded(field)[1], self.mask)
+        self.assertEqual(
+            verify_field(recipe, field), report["destination"]["verification"]
+        )
+        with self.assertRaises(FileExistsError):
+            migrate(self.recipe, self.old, self.new)
+        status = run_field(recipe, field, resume=True)
+        self.assertEqual(len(status["completed_sweeps"]), 1)
+        self.assertLess(
+            verify_field(recipe, field)["residual_l2"],
+            report["source"]["verification"]["residual_l2"],
+        )
+        self.assertEqual({p.name: digest(p) for p in self.old.iterdir()}, before)
+
+        restored = self.root / "restored"
+        with self.assertRaises(ValueError):
+            rollback(self.new, restored, checkpoint_sha256="0" * 64)
+        self.assertFalse(restored.exists())
+        self.command("rollback", self.new, restored, "--checkpoint-sha256", sha)
+        self.assertEqual(read(restored / "CHECKPOINT.json"), legacy)
+        for path in restored.iterdir():
+            self.assertEqual(digest(path), before[path.name])
+            self.assertFalse(path.samefile(self.old / path.name))
+        self.assertEqual(
+            run_field(self.recipe, restored, resume=True)["status"],
+            "SWEEP_BUDGET_REACHED",
+        )
+        # The rollback generation is private and pinned even after advancement.
+        entry = legacy["chunks"]["0-0-0"]
+        (self.new / "rollback" / entry["path"]).write_bytes(b"damaged")
+        with self.assertRaises(ValueError):
+            rollback(self.new, self.root / "damaged", checkpoint_sha256=sha)
+        self.assertFalse((self.root / "damaged").exists())
+        self.assertEqual(digest(self.old / entry["path"]), entry["sha256"])
+
+    def test_prepared_fresh_pcg_and_paged_schwarz(self):
+        from sprezzatura import Session
+        from sprezzatura.migration import migrate
+        from sprezzatura.prepared import PreparedRun
+
+        self.legacy()
+        field, _ = decoded(self.old)
+        for name, controls in (
+            ("pcg", {}),
+            ("schwarz", {"spill_rows": True, "block_size": 9, "workers": 2}),
+        ):
+            with self.subTest(name=name):
+                root = self.root / name
+                report = migrate(
+                    self.recipe, self.old, root, target="prepared", **controls
+                )
+                generation = report["destination"]
+                self.assertEqual(generation["iterations"], 0)
+                self.assertEqual(
+                    generation["problem_file_sha256"], digest(root / "problem.rows")
+                )
+                raw = Session(
+                    root / "problem.rows",
+                    root / "field/state",
+                    backend="cpu",
+                    **controls,
+                )
+                np.testing.assert_array_equal(raw.snapshot().field, field.ravel())
+                self.assertEqual(
+                    raw.snapshot().generation_sha256, generation["generation_sha256"]
+                )
+                runner = PreparedRun(root / "recipe.json", root / "field", **controls)
+                self.assertEqual(
+                    runner.execute("verify")["verification"], generation["verification"]
+                )
+                later = runner.execute("resume", 5)
+                self.assertEqual(later["iterations"], 5)
+                self.assertLess(later["residual_norm"], generation["residual_norm"])
+                self.assertEqual(later, runner.execute("resume", 5))
+                # The original rollback remains intact even if a native file is damaged.
+                state = root / "field/state" / later["generation_sha256"]
+                state.write_bytes(b"bad")
+                from sprezzatura import EngineError
+
+                with self.assertRaises(EngineError):
+                    runner.execute("verify")
+                self.assertEqual(
+                    digest(root / "rollback/CHECKPOINT.json"), digest(self.checkpoint)
+                )
+
+    def test_converged_natural_gauge_publishes_verified_products(self):
+        from sprezzatura.migration import migrate
+        from sprezzatura.prepared import PreparedRun
+
+        self.config.pop("fixed")
+        self.config.pop("constraints")
+        target = self.root / "target.npy"
+        np.save(target, np.zeros((*self.mask.shape, 3), "f4"))
+        self.config["observations"]["target"]["sha256"] = digest(target)
+        self.legacy()
+        report = migrate(self.recipe, self.old, self.new, target="prepared")
+        self.assertTrue(report["destination"]["converged"])
+        result = PreparedRun(self.new / "recipe.json", self.new / "field").execute(
+            "verify"
+        )
+        np.testing.assert_array_equal(
+            np.load(result["field"]["path"]), np.zeros_like(self.truth)
+        )
+        np.testing.assert_array_equal(
+            np.load(result["field"]["mask"]["path"]), self.mask
+        )
+
+    def test_history_budget_and_older_implementation_are_retained(self):
+        from field_store import BlockStore, effective_budget
+        from sprezzatura.migration import migrate
+
+        legacy = self.legacy()
+        # Simulate a prior build with its own module set in both authentic
+        # copies. Ordinary resume must continue to reject implementation drift.
+        old = legacy["identity"]["source_identity"]
+        old["library_sha256"].pop("field_prefetch.py")
+        run = read(self.old / "RUN.json")
+        run["identity"] = old
+        self.checkpoint.write_text(json.dumps(legacy))
+        (self.old / "RUN.json").write_text(json.dumps(run))
+        with self.assertRaises(ValueError):
+            run_field(self.recipe, self.old, resume=True)
+        with BlockStore(
+            self.old, legacy["shape"], legacy["chunk"], legacy["identity"], resume=True
+        ) as store:
+            self.assertEqual(store.extend_budget(3, 1), 3)
+        report = migrate(self.recipe, self.old, self.new)
+        self.assertEqual(report["source"]["sweeps_budget"], 3)
+        self.assertEqual(report["destination"]["sweeps_budget"], 1)
+        self.assertEqual(effective_budget(self.new / "rollback", 1), 3)
+        self.assertEqual(read(self.new / "rollback/RUN.json"), run)
+        self.assertNotEqual(
+            read(self.new / "field/RUN.json")["identity"]["library_sha256"],
+            old["library_sha256"],
+        )
+
+    def test_refuse_corruption_partial_sweep_or_wrong_problem(self):
+        from sprezzatura.migration import migrate
+
+        original = self.legacy()
+        for section, name, value in (
+            ("identity", "boundary", "natural-zero-gauge"),
+            ("identity", "order_sha256", "0" * 64),
+            ("identity", "constraints", "0" * 64),
+            ("identity", "sweeps", 2),
+            ("identity", "checkpoint_codec_revision", 42),
+            ("progress", "next_block", 1),
+            ("progress", "source_receipts", {}),
+            ("progress", "completed_sweeps", []),
+            (
+                "progress",
+                "completed_sweeps",
+                [{"sweep": True, "cores": 2, "max_core_update": 0}],
+            ),
+            (
+                "progress",
+                "completed_sweeps",
+                [{"sweep": 1, "cores": 2.0, "max_core_update": 0}],
+            ),
+            ("progress", "coarse", {}),
+            ("chunks", "0-0-0", {"path": "../outside", "bytes": 1, "sha256": "a" * 64}),
+        ):
+            with self.subTest(name=name):
+                changed = json.loads(json.dumps(original))
+                changed[section][name] = value
+                self.checkpoint.write_text(json.dumps(changed))
+                with self.assertRaises(ValueError):
+                    migrate(self.recipe, self.old, self.new)
+                self.assertFalse(self.new.exists())
+        self.checkpoint.write_text(json.dumps(original))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            migrate(self.recipe, self.old, self.new, checkpoint_sha256="0" * 64)
+        run_path = self.old / "RUN.json"
+        pristine = run_path.read_bytes()
+        bad = read(run_path)
+        bad["identity"]["execution"]["sweeps"] = True
+        run_path.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(ValueError, "saved run"):
+            migrate(self.recipe, self.old, self.new)
+        run_path.write_bytes(pristine)
+        payload = self.old / original["chunks"]["0-0-0"]["path"]
+        payload.write_bytes(b"x" * payload.stat().st_size)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            migrate(self.recipe, self.old, self.new)
+        self.assertFalse(self.new.exists())
+
+    def test_rehashed_bad_anchor_or_mask_is_rejected(self):
+        from field_store import BlockStore
+        from sprezzatura.migration import migrate
+
+        manifest = self.legacy()
+        field, mask = decoded(self.old)
+        for name in ("mask", "anchor"):
+            invalid = field[:, :, :3].copy()
+            support = mask[:, :, :3].copy()
+            if name == "mask":
+                support[0, 0, 0] = False
+            else:
+                invalid[0, 0, 0] += 0.5
+            with BlockStore(
+                self.old,
+                manifest["shape"],
+                manifest["chunk"],
+                manifest["identity"],
+                resume=True,
+            ) as store:
+                store.commit(
+                    (0, 0, 0),
+                    invalid,
+                    manifest["progress"],
+                    support,
+                    exact_mask=np.ones_like(support),
+                )
+            with self.assertRaisesRegex(ValueError, "support|anchors"):
+                migrate(self.recipe, self.old, self.new)
+            self.assertFalse(self.new.exists())
+
+    def test_exclusion_source_change_and_failed_publish(self):
+        import fcntl
+        from unittest.mock import patch
+
+        from sprezzatura import migration
+
+        self.legacy()
+        with (self.old / ".writer.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "in use"):
+                migration.migrate(self.recipe, self.old, self.new)
+        with self.assertRaises(ValueError):
+            migration.migrate(self.recipe, self.old, self.old / "nested")
+        self.assertFalse((self.old / "nested").exists())
+        with (
+            patch(
+                "sprezzatura.sweeps._publish", side_effect=OSError("injected failure")
+            ),
+            self.assertRaisesRegex(OSError, "injected"),
+        ):
+            migration.migrate(self.recipe, self.old, self.new)
+        self.assertFalse(self.new.exists())
+        original = self.checkpoint.read_bytes()
+        compare = migration._compare
+
+        def disturb(*args):
+            compare(*args)
+            self.checkpoint.write_bytes(original + b"\n")
+
+        with (
+            patch.object(migration, "_compare", side_effect=disturb),
+            self.assertRaisesRegex(ValueError, "changed|digest"),
+        ):
+            migration.migrate(self.recipe, self.old, self.new)
+        self.assertFalse(self.new.exists())
+        self.assertFalse(list(self.root.glob(".migration-*")))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import block_solver as core
+import field_block_verification as verification
 import numpy as np
 from constraint_templates import StencilConstraints
 from field_store import BlockStore
@@ -157,17 +158,27 @@ class IntegratedBlocks(unittest.TestCase):
             for name in (
                 "solve_field",
                 "CoarseSpace",
-                "_FieldOperator",
                 "_current_residual",
                 "decoded_energy_change_upper",
-                "_exact_residual_squared",
-                "flux_norm_bounds",
             ):
                 stack.enter_context(
                     patch.object(
                         core,
                         name,
                         side_effect=AssertionError(f"reference path: {name}"),
+                    )
+                )
+            for name in (
+                "_FieldOperator",
+                "_current_residual",
+                "_exact_residual_squared",
+                "flux_norm_bounds",
+            ):
+                stack.enter_context(
+                    patch.object(
+                        verification,
+                        name,
+                        side_effect=AssertionError(f"reference verification: {name}"),
                     )
                 )
             stack.enter_context(
@@ -247,12 +258,80 @@ class IntegratedBlocks(unittest.TestCase):
         self.assertEqual(data["identity"]["spacing_xyz"], [1, 1, 1])
         np.testing.assert_array_equal(field.ravel(), [0, 1])
 
+    def test_partial_provider_uses_original_group_and_remote_boundary(self):
+        from sprezzatura.restrict import restrict
+
+        shape = (1, 1, 8)
+        fixed = np.full(shape, np.nan)
+        fixed.flat[2:] = [2, 3, 4, 5, 6, 7]
+
+        class Provider:
+            verification_stencil = StencilConstraints(
+                [[1], [7]], [[1], [1]], shape, targets=[1, 7], groups=[3, 3]
+            )
+            altered = False
+
+            def __call__(self, *args):
+                raise AssertionError("expected native provider")
+
+            def native(self, lo, hi, read_nodes):
+                rows = restrict(self.verification_stencil, lo, hi, read_nodes)
+                return rows.with_targets(rows.targets + 1) if self.altered else rows
+
+        provider = Provider()
+        options = {
+            "shape": shape,
+            "chunk": 2,
+            "identity": {"test": "partial-boundary"},
+            "order": [[0, 0, 0]],
+            "partial_order": True,
+            "origin_xyz": (0, 0, 0),
+            "spacing_xyz": (1, 1, 1),
+            "fixed": lambda lo, hi: fixed[tuple(map(slice, lo, hi))],
+            "constraints": provider,
+            "load_observations": lambda lo, hi: (
+                np.broadcast_to(np.array([1, 0, 0], "f4"), (*tuple(hi - lo), 3)),
+                np.ones(tuple(hi - lo), "f4"),
+                np.ones(tuple(hi - lo), bool),
+                {},
+            ),
+            "kernel": "native",
+            "verify_final_residual": True,
+        }
+        root = self.root / "partial"
+        with (
+            patch.object(
+                verification, "_FieldOperator", side_effect=AssertionError("PyTorch")
+            ),
+            patch.object(
+                verification,
+                "_exact_residual_squared",
+                side_effect=AssertionError("Python"),
+            ),
+        ):
+            for limit in (4096, 0):
+                with patch.object(core, "_EXACT_VERIFY_NODES", limit):
+                    status = core.solve_blocks(root, **options, resume=not limit)
+                check = status["final_residual"]
+                self.assertFalse(status["global_converged"])
+                self.assertTrue(check["converged"])
+                self.assertEqual(check["scope"], "saved_owned_free_node_equations")
+                self.assertEqual(check["anchors"], 0)
+                # b-A*x0 = [-1, 2 + 1/2], with x0=0 only at the owned nodes.
+                self.assertAlmostEqual(check["reference_norm"], np.sqrt(7.25))
+                self.assertLess(check["residual_norm"], 1e-8)
+            provider.altered = True
+            with self.assertRaisesRegex(ValueError, "verification stencil"):
+                core.solve_blocks(root, **options, resume=True)
+
     def test_measured_large_grid_never_uses_pytorch(self):
         options, truth, _, _ = problem((16, 17, 17), 9)
         options.update(sweeps=1, preconditioner="amg")
         root = self.root / "interval"
         with patch.object(
-            core, "_FieldOperator", side_effect=AssertionError("PyTorch residual")
+            verification,
+            "_FieldOperator",
+            side_effect=AssertionError("PyTorch residual"),
         ):
             status = core.solve_blocks(root, **options)
         check = status["final_residual"]

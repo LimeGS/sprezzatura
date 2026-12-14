@@ -47,7 +47,7 @@ run_campaigns() {
                 cp "$output/multigpu.json" "$destination/"
             fi
             if [[ $failed == 0 ]]; then
-                for log in installed-identity cuda-slim cuda-cudss-direct cuda-field cuda-field-multi cuda-eager cuda-fused multigpu; do
+                for log in installed-identity cuda-slim cuda-cudss-direct cuda-notebook cuda-field cuda-field-multi cuda-eager cuda-fused multigpu; do
                     if [[ -f "$output/$log.log" ]]; then
                         cp "$output/$log.log" "$destination/"
                     fi

@@ -53,6 +53,13 @@ used Jacobi. The requested sweep count is part of that identity.
 Pass the original budget on resume. Cache sizes and worker counts can change
 within the supported execution mode.
 
+For a custom provider with a `verification_stencil` attribute or a bound
+`StencilConstraints.restrict` method, the checkpoint now pins the digest of
+the original stencil. Use a fresh run when switching from an older checkpoint
+that recorded only the caller-bound provider. A change of the declared
+stencil fails the identity check on resume. Providers that cannot expose
+a complete static stencil can continue to solve without a residual claim.
+
 For two-level block solves, keep the original `coarse_direct_limit` when
 reproducing a run. This threshold is absent from the checkpoint identity.
 Its default fell from 200,000 to 20,000 active coarse unknowns. At or below

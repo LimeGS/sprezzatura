@@ -342,6 +342,18 @@ uses its own solver controls, including optional AMG, a coarse correction
 and local devices. Check the published numerical status separately. A
 completed atlas alone gives no global convergence guarantee.
 
+### Import a stopped block checkpoint
+
+The [checkpoint migration guide](checkpoint-migration.md) covers the supported
+CPU inputs, required receipts, independent residual comparison and rollback.
+Use a fresh destination for a warm start. Keep the original generation and
+its matching environment for any continuation of the old trajectory.
+
+The [bounded Qual kernels](../components/cli/docs/NATIVE_QUAL.md) and
+[surface and spiral kernels](../components/cli/docs/NATIVE_GEOMETRY.md)
+each accept an explicit library path. Keep the same binaries across a
+restart. The reference implementations remain available.
+
 ### Existing AFV and surface observations
 
 Supply the original CT, an AFV file with its coordinate frame, and a complete
@@ -406,3 +418,42 @@ to avoid a second UV solve. A readable memory limit and sufficient disk
 reserve are required for that path. Run `python -I tests/scientific_sdk.py`
 for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
+
+## Whole-scroll reconstruction in Colab or Jupyter
+
+The [scroll notebook](../components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
+uses the installed scientific SDK by default. In a fresh kernel with the matching
+Core, CLI and SDK wheels, set `CHECKOUT` to an absolute path to a clean, trusted
+monorepo checkout. Alternatively, export `SPREZZATURA_CHECKOUT` before launching
+the kernel. Keep `WORK_DIRECTORY` outside the checkout. You can set
+`EXPECTED_REVISION` to the reviewed 40-character Git commit. With that pin and
+no path, the notebook locates the Git root from the current working directory.
+
+Stage 2 verifies the active kernel and isolated worker against the checkout.
+The resolved revision enters the plan identity. Changing the active native field
+library creates a different plan. Restart the kernel after changing wheels or
+native libraries. A successful merge describes the observed overlaps and still
+requires physical review.
+
+For hosted Colab without a private checkout, choose `RUNTIME="published"` before
+running the cells. This separate historical route installs the pinned public CLI
+and Core v2.1.1. It keeps the public model and AFV digest checks. Use a fresh
+runtime to change profiles.
+
+The classes in `sprezzatura.scroll` are the same request classes the CLI executes.
+`ScrollPlan`, `ScrollTiles` and `ScrollMerge` each expose `execute()`. A
+`SpiralRecipe` loads a field descriptor or the calibrated recipe with relative
+paths resolved against the source file. The notebook uses `calibrate()`,
+`correct()` and `extract()` on that object, then `sprezzatura.surfaces.export_sheets`
+when CUDA export is selected. Tile workers still use separate Python processes.
+
+To exercise all nine cells without downloading CT or model weights, use the
+installed CPU science environment and set `WF_SOLVER_LIBRARY` to the matching
+C++ library. The test writes a synthetic ring CT, registered AFV and analytical
+`winding-tiles-v1` predictions into a temporary directory. It compares turn
+coordinates and masks with the installed CLI, checks restart and rejects a
+damaged turn. The optional CUDA export remains disabled for this CPU check.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/sdk_notebook.py
+```

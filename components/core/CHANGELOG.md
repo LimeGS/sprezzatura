@@ -6,6 +6,10 @@ versions follow the GitHub releases.
 ## [Unreleased]
 
 ### Added
+- `solve_blocks(verify_final_residual=True)` can check owned equations in
+  partial orders with explicit exterior values. Custom providers can declare
+  their complete immutable `verification_stencil`. See the
+  [checkpoint identity change](docs/MIGRATION.md#resuming-a-block-checkpoint).
 - `StencilConstraints.canonical_rows()` exposes immutable validated arrays.
   `canonical_gauge()` checks complete row groups in bounded windows.
   See [file-backed preparation](../../docs/prepared-spill.md).

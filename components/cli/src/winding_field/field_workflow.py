@@ -258,8 +258,11 @@ def validate_run_config(mapping: dict, *, base: Path) -> dict[str, Any]:
 
 
 def _code_sources():
+    from block_solver import BLOCK_PHASE_MODULES
+
     names = (
         "block_solver",
+        *BLOCK_PHASE_MODULES,
         "field_store",
         "field_solver",
         "field_constraints",
@@ -391,6 +394,11 @@ def _prepare_run(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
         # Execution choice, not checkpoint identity: STATUS fsyncs only at checkpoints.
         options["status_policy"] = execution["status_policy"]
     return options, metadata, sources
+
+
+def prepare_run(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Bind a normalized run recipe to its observations and current implementation."""
+    return _prepare_run(config)
 
 
 def run_field(

@@ -115,6 +115,23 @@ def main() -> int:
         help="inspect local distribution metadata without loading runtimes "
         "(repeatable, solver and prepared also run the CPU probe)",
     )
+    migration = commands.add_parser(
+        "migrate", help="warm-start a new native run from a stopped prepared CPU sweep"
+    )
+    migration.add_argument("recipe", type=Path)
+    migration.add_argument("source", type=Path)
+    migration.add_argument("destination", type=Path)
+    migration.add_argument("--target", choices=("blocks", "prepared"), default="blocks")
+    migration.add_argument(
+        "--checkpoint-sha256", help="pin the original CHECKPOINT.json"
+    )
+    restore = commands.add_parser(
+        "rollback",
+        help="restore the original scientific generation into a fresh directory",
+    )
+    restore.add_argument("source", type=Path)
+    restore.add_argument("destination", type=Path)
+    restore.add_argument("--checkpoint-sha256", required=True)
     for name in (
         "inspect",
         "plan",
@@ -148,6 +165,40 @@ def main() -> int:
         parser.error("duplicate --coarse-factor")
     factor = args.coarse_factor[0] if args.coarse_factor else None
     try:
+        if args.command in ("migrate", "rollback"):
+            from .migration import migrate, rollback
+
+            if args.amg:
+                raise ValueError("checkpoint migration uses the recipe preconditioner")
+            if args.command == "rollback":
+                if (
+                    args.executable != "sprezzatura-native"
+                    or args.block_size is not None
+                    or args.workers != 1
+                    or factor is not None
+                    or args.spill_rows
+                ):
+                    raise ValueError("rollback takes no solver controls")
+                receipt = rollback(
+                    args.source,
+                    args.destination,
+                    checkpoint_sha256=args.checkpoint_sha256,
+                )
+            else:
+                receipt = migrate(
+                    args.recipe,
+                    args.source,
+                    args.destination,
+                    target=args.target,
+                    checkpoint_sha256=args.checkpoint_sha256,
+                    executable=args.executable,
+                    block_size=args.block_size,
+                    workers=args.workers,
+                    coarse_factor=factor,
+                    spill_rows=args.spill_rows,
+                )
+            print(json.dumps(receipt, allow_nan=False))
+            return 0
         if args.command in ("inspect", "plan"):
             result = inspect(
                 args.problem,

@@ -63,6 +63,7 @@ int main(int argc, char** argv) try {
         "sprezzatura-native inspect|plan|canonical INPUT\n"
         "Optional --events publishes each PCG iteration or Schwarz sweep and logs to stderr.\n"
         "sprezzatura-native solve|resume|resume-to INPUT DIRECTORY ITERATIONS\n"
+        "sprezzatura-native seed INPUT DIRECTORY WFSEED1\n"
         "sprezzatura-native verify|snapshot INPUT DIRECTORY\n";
     const std::string_view op = argc > 1 ? argv[1] : "";
     if (op == "--help") {
@@ -71,12 +72,13 @@ int main(int argc, char** argv) try {
     }
     const bool info = op == "schedule" || op == "inspect" || op == "plan" || op == "canonical";
     const bool verify = op == "verify";
+    const bool seed = op == "seed";
     const bool read_only = verify || op == "snapshot";
-    if ((!info && !read_only && op != "solve" && op != "resume" && op != "resume-to")
+    if ((!info && !read_only && !seed && op != "solve" && op != "resume" && op != "resume-to")
         || argc != (info ? 3 : read_only ? 4 : 5)) throw std::invalid_argument(usage);
-    if (events && (info || read_only))
+    if (events && (info || read_only || seed))
         throw std::invalid_argument("--events requires solve or resume");
-    if (!info && !read_only) {
+    if (!info && !read_only && !seed) {
         if (std::signal(SIGINT, request_stop) == SIG_ERR
             || std::signal(SIGTERM, request_stop) == SIG_ERR
             || (events && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR))
@@ -114,14 +116,18 @@ int main(int argc, char** argv) try {
         std::cout << "}\n";
         return finish();
     }
-    auto budget = read_only ? 0 : count(argv[4]);
-    wf::Session session(argv[3], op == "solve", read_only);
+    auto budget = read_only || seed ? 0 : count(argv[4]);
+    wf::Session session(argv[3], op == "solve" || seed, read_only);
     auto execute = [&]<class S>() {
         if (!read_only) {
             auto s = [&]() {
-                if constexpr (std::is_same_v<S, wf::PagedState>)
+                if constexpr (std::is_same_v<S, wf::PagedState>) {
+                    if (seed) return problem.seed_paged(argv[4]);
                     return op == "solve" ? problem.initial_paged() : session.load_paged(problem);
-                else return op == "solve" ? problem.initial() : session.load(problem);
+                } else {
+                    if (seed) return problem.seed(argv[4]);
+                    return op == "solve" ? problem.initial() : session.load(problem);
+                }
             }();
             if (op == "resume-to") {
                 if (budget < s.iterations) throw std::invalid_argument("target precedes committed cursor");
@@ -133,7 +139,7 @@ int main(int argc, char** argv) try {
             // ordinary PCG. Never emit an event for the starting cursor.
             const bool journal = width || events;
             auto published = s.iterations;
-            if (op == "solve") session.publish(problem, s);
+            if (op == "solve" || seed) session.publish(problem, s);
             auto commit = [&](const S& state) {
                 if (state.iterations == published) return;
                 const auto generation = session.publish(problem, state);

@@ -16,6 +16,9 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "notebooks/scroll_winding_surfa
 
 
 def stage(number, scope, **params):
+    if number == 1:
+        # Standalone CLI wheels can exercise the published profile without the private SDK.
+        params.setdefault("RUNTIME", "published")
     cell = json.loads(NOTEBOOK.read_text())["cells"][2 * number]
     source = "".join(cell["source"])
     # Override only form defaults, leaving validation and the cell body intact.

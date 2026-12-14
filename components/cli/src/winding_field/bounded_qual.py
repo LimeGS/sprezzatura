@@ -148,6 +148,8 @@ class QualFields:
             or np.any(native > 1)
         ):
             raise ValueError("native Qual reader must supply finite float32 V/H probabilities")
+        if self.engine is not None:
+            return self.engine.pool(native, factor)
         pooled = np.zeros((2, *tuple(hi - lo)), "f4")
         for z, y, x in itertools.product(range(factor), repeat=3):
             pooled += native[:, z::factor, y::factor, x::factor]
@@ -157,7 +159,7 @@ class QualFields:
         if self.engine is None:
             from avf_spline_generator.prepare import tensor_axes
         else:
-            from .qual_native import tensor_axes
+            tensor_axes = self.engine.tensor_axes
 
         start = np.maximum(0, lo - 16)
         end = np.minimum(self.shape, hi + 16)

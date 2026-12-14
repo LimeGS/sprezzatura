@@ -1,19 +1,22 @@
-// Isolated one-step comparison. Compile the same pinned kernels with NVRTC,
-// launch without CuPy and solve through the installed cuDSS C++ headers.
+// Isolated GPU implementation. The driver embeds the verified kernels
+// before compiling this library. It passes only typed numerical buffers.
 #include "factor.hpp"
+#include "solver.hpp"
+#include "wf_slim_kernels.h"
 
 #include <cuda.h>
 #include <cuda_runtime_api.h>
 #include <nvrtc.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstdio>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+namespace wf::slim_probe {
 namespace {
 void check(cudaError_t code) {
     if (code != cudaSuccess) throw std::runtime_error(cudaGetErrorString(code));
@@ -25,17 +28,42 @@ void check(nvrtcResult code) {
     if (code != NVRTC_SUCCESS) throw std::runtime_error(nvrtcGetErrorString(code));
 }
 
+unsigned blocks(unsigned size) { return (size + 255u) / 256u; }
+
+struct Memory {
+    wf_slim_output_v1& result;
+    size_t initial, total;
+    explicit Memory(wf_slim_output_v1& result) : result(result) {
+        check(cudaMemGetInfo(&initial, &total));
+    }
+    void sample() {
+        size_t free = 0;
+        check(cudaMemGetInfo(&free, &total));
+        if (free < initial)
+            result.sampled_device_delta_bytes =
+                std::max<uint64_t>(result.sampled_device_delta_bytes, initial - free);
+    }
+};
+
 template<class T> struct Buffer {
+    Memory& memory;
     T* ptr = nullptr;
     const size_t bytes;
-    explicit Buffer(size_t n) : bytes(n * sizeof(T)) {
+    Buffer(Memory& memory, size_t n) : memory(memory), bytes(n * sizeof(T)) {
         check(cudaMalloc(reinterpret_cast<void**>(&ptr), bytes));
+        memory.result.array_bytes += bytes;
     }
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;
     ~Buffer() { cudaFree(ptr); }
-    void upload(const T* src) { check(cudaMemcpy(ptr, src, bytes, cudaMemcpyHostToDevice)); }
-    void download(T* dst) { check(cudaMemcpy(dst, ptr, bytes, cudaMemcpyDeviceToHost)); }
+    void upload(const T* src) {
+        check(cudaMemcpy(ptr, src, bytes, cudaMemcpyHostToDevice));
+        memory.result.upload_bytes += bytes;
+    }
+    void download(T* dst) {
+        check(cudaMemcpy(dst, ptr, bytes, cudaMemcpyDeviceToHost));
+        memory.result.download_bytes += bytes;
+    }
 };
 
 struct Module {
@@ -75,76 +103,123 @@ struct Module {
         CUfunction kernel;
         check(cuModuleGetFunction(&kernel, code, name));
         void* parameters[] = {&count, &args...};
-        // Even the largest launch in this fixed chart uses at most 32 lanes.
-        check(cuLaunchKernel(kernel, 1, 1, 1, 256, 1, 1, 0, nullptr, parameters, nullptr));
+        check(cuLaunchKernel(kernel, blocks(count), 1, 1, 256, 1, 1, 0, nullptr, parameters, nullptr));
+    }
+
+    // Each vertex has two scalar threads but the kernel expects the vertex count.
+    template<class... Args> void pairs(const char* name, int n, Args... args) {
+        CUfunction kernel;
+        check(cuModuleGetFunction(&kernel, code, name));
+        void* parameters[] = {&n, &args...};
+        check(cuLaunchKernel(kernel, blocks(2 * n), 1, 1, 256, 1, 1, 0, nullptr, parameters, nullptr));
     }
 };
 
-// This private probe is restricted to the fixed two-triangle test chart.
-// The driver validates every array shape, range and CSR entry before use.
-constexpr int vertices = 4, faces = 2, nodes = 2 * vertices, nnz = 32;
-static_assert(sizeof(int) == 4 && sizeof(double) == 8);
-
-struct Chart {
-    const int* indices;
-    const double *uv, *grad, *area;
-    const int *offsets, *refs, *rows, *cols, *ptr, *rhs_offsets, *rhs_refs;
-    double *values, *rhs, *solution, *trial, *energies;
-};
-
-void step(const char* source, const Chart& chart) {
-    Buffer<int> indices(3 * faces), offsets(nnz + 1), refs(21 * faces + nodes);
-    Buffer<int> rows(nnz), cols(nnz), ptr(nodes + 1), rhs_offsets(vertices + 1), rhs_refs(3 * faces);
-    Buffer<double> uv(nodes), grad(6 * faces), area(faces), terms(7 * faces);
-    Buffer<double> values(nnz), rhs(nodes), solution(nodes), steps(faces), trial(nodes), energies(faces);
-    indices.upload(chart.indices);
-    uv.upload(chart.uv);
-    grad.upload(chart.grad);
-    area.upload(chart.area);
-    offsets.upload(chart.offsets);
-    refs.upload(chart.refs);
-    rows.upload(chart.rows);
-    cols.upload(chart.cols);
-    ptr.upload(chart.ptr);
-    rhs_offsets.upload(chart.rhs_offsets);
-    rhs_refs.upload(chart.rhs_refs);
+class Device {
+    const int n, nf, nnz;
+    Memory memory;
     Module module;
-    module.compile(source);
-    module.call("local_step", faces, indices.ptr, grad.ptr, uv.ptr, terms.ptr);
-    module.call("assemble_matrix", nnz, offsets.ptr, refs.ptr, rows.ptr, cols.ptr, grad.ptr,
-                area.ptr, terms.ptr, values.ptr);
-    module.call("assemble_rhs", vertices, rhs_offsets.ptr, rhs_refs.ptr, grad.ptr,
-                area.ptr, terms.ptr, uv.ptr, rhs.ptr);
-    values.download(chart.values);
-    rhs.download(chart.rhs);
-    wf::slim_probe::solve(nodes, nnz, ptr.ptr, cols.ptr, values.ptr, rhs.ptr, solution.ptr);
-    solution.download(chart.solution);
-    module.call("flip_step", faces, indices.ptr, uv.ptr, solution.ptr, steps.ptr);
-    std::array<double, faces> bounds;
-    steps.download(bounds.data());
-    for (double limit : bounds)
-        if (!(limit > 0 && limit <= 1)) throw std::runtime_error("invalid SLIM step");
-    // This fixture must accept the first trial. The driver checks the
-    // independent objective, orientation and agreement with the reference.
-    const double fraction = *std::min_element(bounds.begin(), bounds.end());
-    module.call("trial_uv", vertices, uv.ptr, solution.ptr, fraction, trial.ptr);
-    module.call("energy_faces", faces, indices.ptr, grad.ptr, area.ptr, trial.ptr, energies.ptr);
-    trial.download(chart.trial);
-    energies.download(chart.energies);
-}
+    Buffer<int> indices, offsets, refs, rows, cols, ptr, rhs_offsets, rhs_refs;
+    Buffer<double> uv, grad, area, terms, values, rhs, solution, steps, candidate, energies;
+    Buffer<double> first, second;
+    std::unique_ptr<Factor> factor;
+
+    double reduce(double* input, int minimum) {
+        double *output = first.ptr;
+        int count = nf;
+        while (count > 1) {
+            module.call("wf_reduce", count, input, output, minimum);
+            count = static_cast<int>(blocks(count));
+            input = output;
+            output = (input == first.ptr) ? second.ptr : first.ptr;
+        }
+        double scalar = 0;
+        check(cudaMemcpy(&scalar, input, sizeof(scalar), cudaMemcpyDeviceToHost));
+        memory.result.download_bytes += sizeof(scalar);
+        return scalar;
+    }
+
+    double energy(double* current) {
+        module.call("energy_faces", nf, indices.ptr, grad.ptr, area.ptr, current, energies.ptr);
+        return reduce(energies.ptr, 0);
+    }
+
+public:
+    Device(const wf_slim_input_v1& input, const Mesh& mesh, wf_slim_output_v1& result)
+        : n(mesh.n), nf(mesh.nf), nnz(result.nnz), memory(result),
+          indices(memory, 3 * nf), offsets(memory, nnz + 1), refs(memory, mesh.refs.size()),
+          rows(memory, nnz), cols(memory, nnz), ptr(memory, 2 * n + 1),
+          rhs_offsets(memory, n + 1), rhs_refs(memory, 3 * nf),
+          uv(memory, 2 * n), grad(memory, 6 * nf), area(memory, nf), terms(memory, 7 * nf),
+          values(memory, nnz), rhs(memory, 2 * n), solution(memory, 2 * n), steps(memory, nf),
+          candidate(memory, 2 * n), energies(memory, nf),
+          first(memory, blocks(nf)), second(memory, blocks(nf)) {
+        indices.upload(input.faces);
+        uv.upload(input.seed);
+        grad.upload(mesh.grad.data());
+        area.upload(mesh.area.data());
+        offsets.upload(mesh.offsets.data());
+        refs.upload(mesh.refs.data());
+        rows.upload(mesh.rows.data());
+        cols.upload(mesh.cols.data());
+        ptr.upload(mesh.csr.data());
+        rhs_offsets.upload(mesh.rhs_offsets.data());
+        rhs_refs.upload(mesh.rhs_refs.data());
+        const auto start = Clock::now();
+        module.compile(wf_slim_kernels);
+        result.compile_s = elapsed(start);
+        memory.sample();
+    }
+
+    double initial_energy() { return energy(uv.ptr); }
+
+    void assemble() {
+        module.call("local_step", nf, indices.ptr, grad.ptr, uv.ptr, terms.ptr);
+        module.call("assemble_matrix", nnz, offsets.ptr, refs.ptr, rows.ptr, cols.ptr, grad.ptr,
+                    area.ptr, terms.ptr, values.ptr);
+        module.pairs("assemble_rhs", n, rhs_offsets.ptr, rhs_refs.ptr, grad.ptr,
+                     area.ptr, terms.ptr, uv.ptr, rhs.ptr);
+        if (auto* trace = memory.result.trace) {
+            values.download(trace);
+            rhs.download(trace + nnz);
+        }
+        check(cudaStreamSynchronize(nullptr));
+    }
+
+    void analyze() {
+        factor = std::make_unique<Factor>(2 * n, nnz, ptr.ptr, cols.ptr, values.ptr, rhs.ptr, solution.ptr);
+        memory.sample();
+    }
+
+    void solve() {
+        factor->solve();
+        memory.sample();
+        if (auto* trace = memory.result.trace) solution.download(trace + nnz + 2 * n);
+    }
+
+    double bound() {
+        module.call("flip_step", nf, indices.ptr, uv.ptr, solution.ptr, steps.ptr);
+        return reduce(steps.ptr, 1);
+    }
+
+    double trial(double step) {
+        module.pairs("trial_uv", n, uv.ptr, solution.ptr, step, candidate.ptr);
+        const double total = energy(candidate.ptr);
+        if (auto* trace = memory.result.trace) {
+            candidate.download(trace + nnz + 4ULL * n);
+            energies.download(trace + nnz + 6ULL * n);
+        }
+        return total;
+    }
+
+    void accept() { std::swap(uv.ptr, candidate.ptr); }
+    void finish() { uv.download(memory.result.uv); }
+};
 }  // namespace
 
-extern "C" int wf_slim_step(const char* source, const Chart* input, char error[512]) {
-    if (!error) return 1;
-    error[0] = '\0';
-    try {
-        if (!source || !input) throw std::invalid_argument("missing direct cuDSS input");
-        step(source, *input);
-        return 0;
-    } catch (const std::exception& e) {
-        std::snprintf(error, 512, "%s", e.what());
-    } catch (...) {
-        std::snprintf(error, 512, "unknown direct cuDSS failure");
-    }
-    return 1;
+void solve_device(const wf_slim_input_v1& input, const Mesh& mesh, wf_slim_output_v1& result,
+                  Clock::time_point start) {
+    Device device(input, mesh, result);
+    iterate(input, mesh, result, start, device);
 }
+}  // namespace wf::slim_probe

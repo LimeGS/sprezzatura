@@ -11,6 +11,7 @@ import time
 import numpy as np
 
 
+from . import geometry_native
 from .range_surface import _CorrectedSource
 from .spiral_cut import seam_mask
 from .surface_mesh import _format_lattice_keys, _prepare_tile, _tile_mesh_packed
@@ -396,6 +397,7 @@ def _level(recipe, k):
 
 def run_job(field, geometry, recipe, job, output, correction=None, base_source=None):
     """Extract one slab x turn-group 3D mesh job; idempotent through its done marker."""
+    geometry_native.for_recipe(recipe)
     output = Path(output)
     done = output / "jobs" / (_job_id(job) + ".json")
     if done.exists():

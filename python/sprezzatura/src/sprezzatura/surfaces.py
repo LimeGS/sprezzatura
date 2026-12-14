@@ -110,19 +110,16 @@ class Spiral:
         settings: dict[str, Any] | None = None,
     ) -> Receipt:
         """Publish a separate AFV correction. The solver's field stays unchanged."""
-        from winding_field.correction_workflow import correct_field
+        from .scroll import SpiralRecipe
 
         if family not in ("H", "V", "HV", "all"):
             raise ValueError("invalid fibre family")
         target = _target(run, output)
-        return correct_field(
-            self._request(run),
+        return SpiralRecipe(self._request(run)).correct(
             target,
-            fibres=(
-                str(fibres),
-                str(geometry) if geometry is not None else None,
-                family,
-            ),
+            fibres=str(fibres),
+            geometry=str(geometry) if geometry is not None else None,
+            family=family,
             settings=settings,
         )
 
@@ -135,26 +132,27 @@ class Spiral:
         correction: PathLike | None = None,
         resume: bool = False,
         workers: int = 1,
-        phase: float = 0.5,
-        nth: int = 6400,
-        min_area_mm2: float = 1.0,
-        smoothing_um: float = 1000.0,
+        phase: float | None = None,
+        nth: int | None = None,
+        min_area_mm2: float | None = None,
+        smoothing_um: float | None = None,
     ) -> Receipt:
-        """Write cylindrical grids for an inclusive turn interval."""
-        from winding_field.correction_workflow import load_correction
-        from winding_field.spiral_grid import extract_spiral
+        """Write an inclusive interval using the same defaults as extract-spiral."""
+        from .scroll import SpiralRecipe
 
         target = _target(run, output)
-        request = dict(
-            self._request(run),
-            phase=phase,
-            nth=nth,
-            min_area_mm2=min_area_mm2,
-            smoothing_um=smoothing_um,
+        request = self._request(run)
+        options = {
+            "phase": phase,
+            "nth": nth,
+            "min_area_mm2": min_area_mm2,
+            "smoothing_um": smoothing_um,
+        }
+        request.update(
+            {key: value for key, value in options.items() if value is not None}
         )
-        sidecar = None if correction is None else load_correction(correction, request)
-        return extract_spiral(
-            request, turns, target, workers=workers, resume=resume, correction=sidecar
+        return SpiralRecipe(request).extract(
+            target, turns=turns, workers=workers, resume=resume, correction=correction
         )
 
 

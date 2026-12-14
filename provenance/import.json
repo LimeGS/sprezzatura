@@ -2,9 +2,9 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
-    "core": "2571c5ed6e3ecd7e75db5223a5b4211f187cf3f2",
-    "cli": "073b10300e829a5f175deab2b79653c88e215eca",
-    "studio": "ea0e768b0573c423581b2bd44f2a5a780b3037e5"
+    "core": "8cb8a06b39195005009e66d7d05da8f1778491e1",
+    "cli": "78f07fcf32b1e91efdbb9979d85f9f28db5add62",
+    "studio": "b158d2f68db38c3be131688fb4999dd895c66c36"
   },
   "adaptations": {
     "studio": [
@@ -145,6 +145,7 @@
       "components/cli/docs/FIELD-CONVERGENCE.md",
       "components/cli/docs/FLATTENING-BENCHMARK.md",
       "components/cli/docs/FLATTENING.md",
+      "components/cli/docs/NATIVE_GEOMETRY.md",
       "components/cli/docs/NATIVE_QUAL.md",
       "components/cli/docs/PREPARED.md",
       "components/cli/docs/SCROLL.md",
@@ -164,6 +165,7 @@
       "components/cli/src/winding_field/command_options.py",
       "components/cli/src/winding_field/compat.py",
       "components/cli/src/winding_field/config.py",
+      "components/cli/src/winding_field/export_settings.py",
       "components/cli/src/winding_field/field.py",
       "components/cli/src/winding_field/field_advice.py",
       "components/cli/src/winding_field/field_budget.py",
@@ -185,8 +187,10 @@
       "components/cli/src/winding_field/flattening/selection.py",
       "components/cli/src/winding_field/flattening/slim_cuda.py",
       "components/cli/src/winding_field/flattening/turn_pipeline.py",
+      "components/cli/src/winding_field/geometry_native.py",
       "components/cli/src/winding_field/global_pairs.py",
       "components/cli/src/winding_field/global_residual.py",
+      "components/cli/src/winding_field/native/geometry.cpp",
       "components/cli/src/winding_field/native/qual_spline.cpp",
       "components/cli/src/winding_field/native_mesh.py",
       "components/cli/src/winding_field/native_pipeline.py",
@@ -207,6 +211,7 @@
       "components/cli/src/winding_field/spiral_recipe.py",
       "components/cli/src/winding_field/spiral_slabs.py",
       "components/cli/src/winding_field/spiral_turns.py",
+      "components/cli/src/winding_field/spiral_workflow.py",
       "components/cli/src/winding_field/splines.py",
       "components/cli/src/winding_field/surface_atlas.py",
       "components/cli/src/winding_field/surface_mesh.py",
@@ -227,6 +232,7 @@
       "components/cli/tests/test_field_convergence.py",
       "components/cli/tests/test_field_cpu.py",
       "components/cli/tests/test_field_extension.py",
+      "components/cli/tests/test_geometry_native.py",
       "components/cli/tests/test_global_residual.py",
       "components/cli/tests/test_install_script.py",
       "components/cli/tests/test_minimal_profiles.py",
@@ -257,6 +263,7 @@
       "components/core/CHANGELOG.md",
       "components/core/CITATION.cff",
       "components/core/README.md",
+      "components/core/docs/MIGRATION.md",
       "components/core/lean-verification/README.md",
       "components/core/lean-verification/bridge/test_declared_field.py",
       "components/core/lean-verification/scripts/certificate_chunks.py",
@@ -265,6 +272,14 @@
       "components/core/src/block_solver.py",
       "components/core/src/constraint_templates.py",
       "components/core/src/dataset_config.py",
+      "components/core/src/field_block_batches.py",
+      "components/core/src/field_block_layout.py",
+      "components/core/src/field_block_level.py",
+      "components/core/src/field_block_local.py",
+      "components/core/src/field_block_prepare.py",
+      "components/core/src/field_block_progress.py",
+      "components/core/src/field_block_verification.py",
+      "components/core/src/field_block_workspace.py",
       "components/core/src/field_constraints.py",
       "components/core/src/field_runtime.py",
       "components/core/src/field_schwarz.py",
@@ -272,7 +287,9 @@
       "components/core/src/field_store.py",
       "components/core/src/winding_surface_observations.py",
       "components/core/tests/test_advisory_observer.py",
+      "components/core/tests/test_block_phases.py",
       "components/core/tests/test_block_solver.py",
+      "components/core/tests/test_block_verification.py",
       "components/core/tests/test_constraint_templates.py",
       "components/core/tests/test_field_store.py",
       "components/core/tests/test_native_block_solver.py",
@@ -280,8 +297,8 @@
     ]
   },
   "active_file_counts": {
-    "core": 203,
-    "cli": 559,
+    "core": 213,
+    "cli": 564,
     "studio": 417
   }
 }

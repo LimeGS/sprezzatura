@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import block_solver
+import field_block_verification as verification
 import numpy as np
 from constraint_templates import StencilConstraints
 from field_block_coarse import _current_residual, _exact_residual_squared
@@ -263,7 +264,8 @@ class Energy(unittest.TestCase):
             tempfile.TemporaryDirectory() as work,
             patch.object(block_solver, "_EXACT_VERIFY_NODES", 0),
             patch.object(block_solver, "_current_residual", side_effect=AssertionError),
-            patch.object(block_solver, "flux_norm_bounds", side_effect=AssertionError),
+            patch.object(verification, "_current_residual", side_effect=AssertionError),
+            patch.object(verification, "flux_norm_bounds", side_effect=AssertionError),
             patch.object(
                 block_solver, "decoded_energy_change_upper", side_effect=AssertionError
             ),

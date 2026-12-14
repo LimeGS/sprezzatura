@@ -39,9 +39,11 @@ The upstream `test_installed_core_matches_frozen_source` requires the
 original standalone Core commit, so `cli-frozen-core` runs that exact test
 with `ACTIVE_REFERENCE_PYTHON`. It remains mandatory in all CPU campaigns.
 The candidate CLI suite uses `SCIENCE_PYTHON`. Both jobs retain their own
-JUnit reports and require candidate installation identity. Colab's real
-native export and resume is required in `cuda-cli` on a CUDA runner.
-Its input, AFV and spiral restart cases run on CPU.
+JUnit reports and require candidate installation identity. The published Colab export and restart run in `cuda-cli`.
+The `cuda-notebook` job exercises the integrated SDK, checks the native CUDA
+library digest, exports the extracted turn and rechecks its receipts on resume.
+The CPU notebook job runs the same form inputs with the native CPU solver
+and compares spiral products against the installed command.
 
 Each CPU campaign now records the [portable comparison](golden-cpu.md#portable-numerical-comparison)
 under `portable-cpu/`. The migration workflow separately requires both
@@ -58,6 +60,9 @@ installed [prepared workflow](../sdk.md). Verification also compares a
 
 CPU campaigns build the C++ field library and run the native test,
 [SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
+They build the optional Qual and geometry targets. The `native-crops` job
+pins the two CMake libraries for the installed tests. Ordinary CLI jobs
+clear the opt-in selectors before launching reference cases.
 The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
 Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU

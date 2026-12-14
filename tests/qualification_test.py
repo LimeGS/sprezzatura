@@ -90,6 +90,7 @@ class Qualification(unittest.TestCase):
                 "browser",
                 "cuda-slim",
                 "cuda-cudss-direct",
+                "cuda-notebook",
                 "cuda-eager",
                 "cuda-fused",
                 "multigpu",
@@ -121,6 +122,14 @@ class Qualification(unittest.TestCase):
             self.assertNotIn("--recorded", jobs["portable-cpu"].argv)
             self.assertIn("grid_test", jobs["ct-build"].argv)
             self.assertIn("wf_solver", jobs["ct-build"].argv)
+            crops = jobs["native-crops"]
+            self.assertEqual(crops.requires, ("ct-build", "installed-identity"))
+            self.assertIn("-I", crops.argv)
+            self.assertIn("pythonpath=", crops.argv)
+            for kernel in ("geometry", "qual"):
+                self.assertIn(f"-DWF_{kernel.upper()}=ON", jobs["ct-configure"].argv)
+                self.assertIn(f"wf_{kernel}", jobs["ct-build"].argv)
+                self.assertIn(f"tests/test_{kernel}_native.py", crops.argv)
             self.assertIn("field_test", jobs["ct-build"].argv)
             self.assertEqual(jobs["field-native"].requires, ("ct-build",))
             self.assertIn("--no-tests=error", jobs["field-native"].argv)
@@ -129,7 +138,9 @@ class Qualification(unittest.TestCase):
                 self.assertRegex(test, jobs["field-native"].argv[-1])
             for name, script in q.FIELD_SUITES.items():
                 self.assertEqual(
-                    jobs[name].requires, ("field-native", "installed-identity")
+                    jobs[name].requires,
+                    ("field-native", "installed-identity")
+                    + (("native",) if name == "field-pipeline" else ()),
                 )
                 expected = ("-I", script)
                 if name == "scientific-sdk":
@@ -169,6 +180,7 @@ class Qualification(unittest.TestCase):
         self.assertEqual(
             q.FIELD_SUITES["field-pipeline"], "tests/native_field_pipeline.py"
         )
+        self.assertEqual(q.FIELD_SUITES["sdk-notebook"], "tests/sdk_notebook.py")
         self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/scientific_sdk.py")
         self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/cudss_direct.py")
         self.assertFalse(scripts - separate - suites)
@@ -223,7 +235,12 @@ class Qualification(unittest.TestCase):
                 q.subprocess, "run", return_value=SimpleNamespace(returncode=0)
             ) as run,
         ):
-            for name in (*q.FIELD_SUITES, "cuda-field", "cuda-field-multi"):
+            for name in (
+                *q.FIELD_SUITES,
+                "cuda-field",
+                "cuda-field-multi",
+                "cuda-notebook",
+            ):
                 job = jobs[name]
                 prior = {dep: {"status": "PASS"} for dep in job.requires}
                 self.assertEqual(
@@ -233,6 +250,18 @@ class Qualification(unittest.TestCase):
                 self.assertEqual(
                     run.call_args.kwargs["env"]["WF_SOLVER_LIBRARY"], str(expected)
                 )
+
+                if name == "cuda-notebook":
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(
+                        env["WF_CUDA_LIBRARY"],
+                        str(self.root / "field-cuda/libwf_cuda.so"),
+                    )
+                    self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
+                    self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
+                    self.assertEqual(
+                        job.argv[1:], ("-I", "tests/sdk_notebook.py", "--cuda-export")
+                    )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (

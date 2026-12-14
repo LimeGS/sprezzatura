@@ -277,6 +277,7 @@ def current_trees():
         # Reconstruct the upstream release inputs from A. Never include the
         # candidate's optional dependencies or build comments in the A1 export.
         for manifest, substitutions in (
+            ("components/core/pyproject.toml", (("core", "version"),)),
             (
                 "components/cli/pyproject.toml",
                 (("cli", "version"), ("cli_core", "commit")),

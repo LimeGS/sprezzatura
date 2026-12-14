@@ -13,7 +13,11 @@ Defaults: Lasagna surface observations, Qual V2 fibres/splines and native surfac
 flattened with resident FP64 CUDA SLIM on the native GPU route. Saved stages let you stop and continue later.
 
 The [GPU pilot notebook](notebooks/scroll_winding_surface_to_spiral.ipynb) uses native CUDA SLIM.
-It pins the CLI and core to v2.1.1. Choose `AFV_SOURCE` in Stage 1.
+Choose `RUNTIME` and `AFV_SOURCE` in Stage 1. The integrated profile uses a trusted
+Sprezzatura checkout and matching installed Core, CLI and SDK wheels. Set
+`CHECKOUT` to its absolute path and optionally pin `EXPECTED_REVISION`. For a fresh
+hosted Colab session without that checkout, choose `published` to install the
+historical CLI and Core at their exact v2.1.1 revisions.
 
 - `public` selects the registered CT and downloads the full published AFV (4.95 GiB for PHerc0175A), even for a 4 mm pilot slab.
 - `custom` reads `CUSTOM_AFV_PATH` from Colab or Drive. For unregistered files, provide `CUSTOM_GEOMETRY_PATH` or confirm that the points use the selected CT's level-0 voxels.

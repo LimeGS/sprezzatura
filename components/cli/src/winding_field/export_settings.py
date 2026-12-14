@@ -140,37 +140,45 @@ def flattening_request(args, default=None):
     return merge_explicit(request, overrides)
 
 
+def _field_file(path):
+    """Normalize only known local paths, including masks nested in the field."""
+    from .tifxyz_field import read_metadata
+
+    path = Path(path).expanduser().resolve()
+    request, record = read_metadata(path)
+    descriptor = request.get("field")
+    if isinstance(descriptor, dict):
+        if "path" in descriptor:
+            descriptor["path"] = str((path.parent / descriptor["path"]).resolve())
+        if isinstance(descriptor.get("mask"), dict) and "path" in descriptor["mask"]:
+            descriptor["mask"]["path"] = str((path.parent / descriptor["mask"]["path"]).resolve())
+    return request, record
+
+
+def _require_field(request):
+    if not all(isinstance(request.get(key), dict) for key in ("field", "geometry")):
+        raise ValueError("descriptor requires field and geometry objects")
+    return request
+
+
 def field_request(args):
-    """Normalize only known local paths; never treat arbitrary provenance as paths."""
     if hasattr(args, "resolved_field"):
         return deepcopy(args.resolved_field)
     request = {}
-    path = getattr(args, "field_config", None)
-    if path:
-        from .tifxyz_field import read_metadata
-
-        path = Path(path).expanduser().resolve()
-        request, record = read_metadata(path)
-        args.field_config_record = record
-        descriptor = request.get("field")
-        if isinstance(descriptor, dict):
-            if "path" in descriptor:
-                descriptor["path"] = str((path.parent / descriptor["path"]).resolve())
-            if isinstance(descriptor.get("mask"), dict) and "path" in descriptor["mask"]:
-                descriptor["mask"]["path"] = str(
-                    (path.parent / descriptor["mask"]["path"]).resolve()
-                )
+    if path := getattr(args, "field_config", None):
+        request, args.field_config_record = _field_file(path)
     request = merge_explicit(request, field_overrides(args))
-    if request and not all(isinstance(request.get(key), dict) for key in ("field", "geometry")):
-        raise ValueError("descriptor requires field and geometry objects")
-    return request or None
+    return _require_field(request) if request else None
+
+
+def read_recipe(path):
+    """Load one bounded JSON descriptor for the CLI and SDK."""
+    request, _ = _field_file(path)
+    return _require_field(request)
 
 
 def range_request(args):
-    request = read_settings(args.config) if args.config else {}
-    if args.config:
-        descriptor = field_request(argparse.Namespace(field_config=args.config))
-        request.update({k: descriptor[k] for k in ("field", "geometry") if k in descriptor})
+    request = read_recipe(args.config) if args.config else {}
     request = merge_explicit(request, field_overrides(args))
     for flag, key in (
         ("umbilicus_point", "umbilicus"),

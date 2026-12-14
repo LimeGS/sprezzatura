@@ -482,15 +482,23 @@ template<class V> V Problem::precondition(const V& r) const {
 State Problem::initial() const {
     Vector x(nodes());
     for (std::size_t i = 0; i < nodes(); ++i) x[i] = anchors_[i];
+    return from_field(std::move(x));
+}
+
+State Problem::from_field(Vector x) const {
     Vector r = evaluate(x, false);
     auto z = precondition(r);
     return {0, std::move(x), std::move(r), std::move(z)};
 }
 
 PagedState Problem::initial_paged() const {
-    auto r = evaluate(anchors_, false);
+    return from_field(anchors_);
+}
+
+PagedState Problem::from_field(PagedVector x) const {
+    auto r = evaluate(x, false);
     auto z = precondition(r);
-    return {0, anchors_, std::move(r), std::move(z)};
+    return {0, std::move(x), std::move(r), std::move(z)};
 }
 
 Report Problem::verify(const State& s) const { return verify_state(s); }

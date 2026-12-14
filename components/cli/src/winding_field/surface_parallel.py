@@ -18,6 +18,7 @@ import uuid
 from field_runtime import ResourceUnavailable, check_resources
 from field_store import atomic_json
 
+from . import geometry_native
 from .surface_mesh import MeshReader, sha
 from .surface_sources import FieldSource
 from .surface_workflow import _invalid, _object, load_surface_config, run_surfaces
@@ -206,6 +207,7 @@ def _mesh_identity(identity, level, tile):
         tile=tile,
         total_tiles=math.prod((n - 2) // tile + 1 for n in identity["geometry"]["shape_zyx"]),
         algorithm="lewiner-shifted-f32-adaptive-global-edges-v2+batched-store-v1",
+        **geometry_native.identity(),
         numpy=native.np.__version__,
         skimage=native.version("scikit-image"),
         storage_sha256=sha(native.__file__),
@@ -290,6 +292,7 @@ def run_parallel_levels(
     binding = dict(
         config_sha256=config["config_sha256"],
         config_path=config["config_path"],
+        **geometry_native.identity(),
         render=render,
         source=identity,
         code={

@@ -118,9 +118,30 @@ resumes from the last complete sweep, discarding unpublished work.
 
 `progress.solver` describes the last local solve before storage encoding.
 Use `verify_final_residual=True` to check the decoded field after the sweep
-budget. It requires the full domain and either built-in `StencilConstraints`
-or no constraints. Partial domains and custom providers report the check
-as unavailable.
+budget. The verifier reads each saved core, compares the decoded anchors to
+their declarations, and evaluates the free equations with the original grid
+observations and complete stencil groups. The reference field keeps prescribed
+values and sets every free node to zero. A zero reference requires zero residual.
+
+With `partial_order=True`, inspect `final_residual.converged` for the
+`saved_owned_free_node_equations` scope. Only a full-domain check can set
+`global_converged`. A proper subdomain needs a positive halo. The fixed provider
+must supply consistent finite values on unowned halos and the unowned endpoints
+of active rows or groups that reach an owned node. The verifier uses these
+boundary values in both fields, even when the endpoint is outside all crops.
+Missing data produce `missing_exterior_values`. A missing halo or an opaque
+partial provider leaves the check unavailable with `partial_domain`.
+
+A custom provider can expose the entire objective as a `verification_stencil`
+attribute of type `StencilConstraints`. The bound `stencil.restrict` method
+also qualifies. The solver snapshots those rows, binds their digest to the
+checkpoint and checks the provider's matrix, weights, groups and conditional
+targets against the snapshot on each call. A mismatch fails the run.
+Verifying a resumed checkpoint repeats these comparisons for the physical
+and reference exterior values. The convergence test uses the original rows
+before exterior subtraction. Other callbacks can still solve, with verification
+unavailable. This opt-in declaration costs memory proportional to the complete
+stencil inventory.
 
 With at most 4,096 nodes and 8,192 stencil slots, C++ compares the residual
 using exact arithmetic on the binary inputs. Larger problems use outward

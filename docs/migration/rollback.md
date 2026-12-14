@@ -10,7 +10,10 @@ Verify each imported tree with `git rev-parse HEAD:components/core`,
 Compare against provenance/sources.lock.json. The original software and its
 historical pins remain available in that checkout. This recovers source only.
 
-The pilot writes a different format. Never open an original run with the pilot.
+For a complete prepared CPU block sweep, use the
+[verified checkpoint migration](../checkpoint-migration.md) to start a
+new native trajectory and preserve a byte-exact rollback generation. Never
+point a standalone solver directly at a historical scientific directory.
 For a trusted, stopped pilot run make a private copy, retain the known-good
 generation ID and exact binary, and follow [native recovery](../native.md).
 The tested procedure restored a paused CURRENT on a copy of a completed
@@ -20,7 +23,7 @@ published result with the original. A checksum cannot authenticate an untrusted 
 For Studio, retain database, managed files, receipt versions and image digests
 together. Run the original backup and restore-test in an isolated deployment
 before attempting an upgrade. Do not auto-relaunch lost attempts. Production
-recovery, old CT checkpoints and multi-block migration remain unqualified.
+recovery, old CT checkpoints and real-volume migration remain unqualified.
 
 ## Disposable database recovery
 

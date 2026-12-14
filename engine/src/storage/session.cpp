@@ -9,7 +9,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <bit>
 #include <cerrno>
+#include <cstdint>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +78,28 @@ public:
     std::string checksum();
 };
 
+// WFSEED1 transfers only the field. Its header binds the exact canonical
+// problem and the fixed-size payload is little-endian IEEE binary64 in C order.
+template<class V> V read_seed(const Problem& p, const char* path) {
+    const auto expected = "WFSEED1 " + p.digest() + "\n";
+    InputBuffer input(AT_FDCWD, path, expected.size() + p.nodes() * sizeof(double));
+    std::string header(expected.size(), '\0');
+    if (input.sgetn(header.data(), header.size()) != static_cast<std::streamsize>(header.size())
+        || header != expected) throw std::invalid_argument("seed problem mismatch");
+    V x(p.nodes());
+    for (std::size_t i = 0; i < p.nodes(); ++i) {
+        std::array<unsigned char, 8> bytes{};
+        if (input.sgetn(reinterpret_cast<char*>(bytes.data()), 8) != 8)
+            throw std::invalid_argument("short seed field");
+        std::uint64_t bits = 0;
+        for (std::size_t j = 0; j < 8; ++j) bits |= std::uint64_t(bytes[j]) << (j * 8);
+        x[i] = std::bit_cast<double>(bits);
+    }
+    if (input.sgetc() != std::char_traits<char>::eof())
+        throw std::invalid_argument("unexpected seed data");
+    return x;
+}
+
 void write_all(int fd, std::string_view bytes) {
     while (!bytes.empty()) {
         const auto n = write(fd, bytes.data(), bytes.size());
@@ -119,6 +143,18 @@ std::string read_problem(const char* path) {
 Problem Problem::load_file(const char* path, bool spill) {
     InputBuffer in(AT_FDCWD, path, spill ? spill_byte_limit : problem_byte_limit);
     return parse_input(in, spill);
+}
+
+State Problem::seed(const char* path) const {
+    auto s = from_field(read_seed<Vector>(*this, path));
+    verify(s);
+    return s;
+}
+
+PagedState Problem::seed_paged(const char* path) const {
+    auto s = from_field(read_seed<PagedVector>(*this, path));
+    verify(s);
+    return s;
 }
 
 namespace {

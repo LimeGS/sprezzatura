@@ -25,6 +25,7 @@ from winding_surface_observations import (
     load_tile_arrays,
     load_winding_tiles_manifest,
     orient_tile_normals_to_phase,
+    reduced_tile_fields,
     synchronize_tile_signs,
     tile_feather_weights,
 )
@@ -131,8 +132,13 @@ def _load_tile_arrays(entry: dict, *, include_embedding: bool = True) -> Winding
         if phase.shape != shape:
             raise ValueError(f"tile {entry.get('id', path)} phase shape mismatch")
         raw_normals = _canonical_normals_last(np.asarray(data[norm_key], dtype=np.float64), shape)
+        reduced = reduced_tile_fields(data, files, shape, entry)
     prob = np.clip(prob, 0.0, 1.0)
-    aligned_n, grad_phi = orient_tile_normals_to_phase(raw_normals, phase, prob, spacing)
+    if reduced is not None:
+        aligned_n, grad_phi, feather = raw_normals.astype(np.float32), reduced[0], reduced[1]
+    else:
+        aligned_n, grad_phi = orient_tile_normals_to_phase(raw_normals, phase, prob, spacing)
+        feather = tile_feather_weights(shape)
     return WindingTile(
         tile_id=str(entry["id"]),
         origin_xyz=origin,
@@ -142,7 +148,7 @@ def _load_tile_arrays(entry: dict, *, include_embedding: bool = True) -> Winding
         normal_xyz=aligned_n,
         phase=phase,
         embedding=None,
-        feather=tile_feather_weights(shape),
+        feather=feather,
         grad_phi_xyz=grad_phi,
         sha256=entry.get("sha256"),
     )
@@ -374,14 +380,31 @@ def tile_plan(shape_zyx, config):
     return dict(tile_size=size, tile_stride=stride, tiles=tiles)
 
 
+def _manifest(path, sha256=None, box=None):
+    """A verified manifest; ``box`` ([lo_xyz, hi_xyz]) keeps only the tiles that touch it."""
+    source = {"path": str(path)}
+    if sha256 is not None:
+        source["sha256"] = sha256
+    return load_winding_tiles_manifest(source, box_xyz=None if box is None else tuple(box))
+
+
+def _globally_synced(path):
+    try:
+        return "tile_signs" in json.loads(Path(path).read_bytes())
+    except (OSError, ValueError):
+        return False
+
+
 def source_identity(manifest_path, volume_identity, observations):
-    manifest = load_winding_tiles_manifest(
-        {"path": str(Path(manifest_path).expanduser().resolve())}
-    )
     lo = np.asarray(observations["origin_xyz"], dtype=np.float64)
     spacing = np.asarray(observations["spacing_xyz"], dtype=np.float64)
     shape = np.asarray(observations["shape_zyx"], dtype=np.int64)
     hi = lo + (shape[::-1].astype(np.float64) - 1.0) * spacing
+    path = Path(manifest_path).expanduser().resolve()
+    # Only a globally synchronised scroll manifest is cut to the observation box: older
+    # manifests keep their full inventory, so retained runs resume with the same identity.
+    box = [lo.tolist(), hi.tolist()] if _globally_synced(path) else None
+    manifest = _manifest(path, box=box)
     cov_lo = np.full(3, np.inf, dtype=np.float64)
     cov_hi = np.full(3, -np.inf, dtype=np.float64)
     for entry in manifest["tiles"]:
@@ -393,7 +416,7 @@ def source_identity(manifest_path, volume_identity, observations):
         cov_hi = np.maximum(cov_hi, t_hi)
     if (cov_lo > lo + 1e-6).any() or (cov_hi < hi - 1e-6).any():
         raise ValueError("winding tiles do not cover requested ROI bounding box")
-    return dict(
+    identity = dict(
         manifest_path=manifest["manifest_path"],
         manifest_sha256=manifest["manifest_sha256"],
         frame=manifest["frame"],
@@ -403,6 +426,9 @@ def source_identity(manifest_path, volume_identity, observations):
         ct_frame=observations["frame"],
         ct_source=volume_identity,
     )
+    if box is not None:
+        identity["box_xyz"] = box
+    return identity
 
 
 def _write_npz_tile(path: Path, arrays: dict[str, np.ndarray]) -> str:
@@ -798,14 +824,16 @@ def _prepare_imported(volume, run: Path, config: dict, geometry: dict, verified_
         manifest_frame=src_info["frame"],
         tile_hashes=src_info["tile_hashes"],
     )
+    if src_info.get("box_xyz") is not None:
+        identity["box_xyz"] = src_info["box_xyz"]
     id_path = root / "IDENTITY.json"
     if id_path.exists():
         if json.loads(id_path.read_bytes()) != identity:
             raise ValueError("imported winding tiles identity changed; use a new output")
     else:
         atomic_json(id_path, identity)
-    manifest = load_winding_tiles_manifest(
-        {"path": src_info["manifest_path"], "sha256": src_info["manifest_sha256"]}
+    manifest = _manifest(
+        src_info["manifest_path"], src_info["manifest_sha256"], src_info.get("box_xyz")
     )
     return dict(
         mode="imported",
@@ -815,6 +843,9 @@ def _prepare_imported(volume, run: Path, config: dict, geometry: dict, verified_
         tile_hashes={t["id"]: t["sha256"] for t in manifest["tiles"]},
         manifest_tiles=manifest["tiles"],
         model_sha256=manifest.get("checkpoint_sha256"),
+        box_xyz=src_info.get("box_xyz"),
+        tile_signs=manifest["tile_signs"],
+        sync=manifest["sync"],
     )
 
 
@@ -828,7 +859,19 @@ def prepare(volume, run, config, geometry, stop=None, *, verified_source=None):
         if staged is None:
             return dict(status="PAUSED")
 
-    signs, sync_audit = _synchronize_store(staged["manifest_tiles"])
+    if staged.get("tile_signs") is not None:
+        # One Z2 synchronisation of the whole scroll's window grid: every field tile uses
+        # the same signs, so neighbouring tiles agree on orientation by construction.
+        signs = np.asarray(staged["tile_signs"], dtype=np.int8)
+        sync_audit = dict(
+            mode="global_manifest",
+            tile_count=len(signs),
+            global_gauge_authority=(staged.get("sync") or {}).get(
+                "global_gauge_authority", "global_manifest"
+            ),
+        )
+    else:
+        signs, sync_audit = _synchronize_store(staged["manifest_tiles"])
     receipt = dict(
         status="READY",
         mode=staged["mode"],
@@ -842,6 +885,8 @@ def prepare(volume, run, config, geometry, stop=None, *, verified_source=None):
         sync=sync_audit,
         identity=staged["identity"],
     )
+    if staged.get("box_xyz") is not None:
+        receipt["manifest_box_xyz"] = staged["box_xyz"]
     if receipt_path.exists():
         existing = json.loads(receipt_path.read_bytes())
         if existing != receipt:
@@ -865,8 +910,8 @@ def load_tile_store(run) -> WindingTileStore:
             _STORE_CACHE.move_to_end(key)
             return cached
     receipt = json.loads(receipt_path.read_bytes())
-    manifest = load_winding_tiles_manifest(
-        {"path": receipt["manifest_path"], "sha256": receipt["manifest_sha256"]}
+    manifest = _manifest(
+        receipt["manifest_path"], receipt["manifest_sha256"], receipt.get("manifest_box_xyz")
     )
     if {t["id"]: t["sha256"] for t in manifest["tiles"]} != receipt["tile_hashes"]:
         raise ValueError("winding-surface tile inventory changed")
@@ -1133,8 +1178,8 @@ def validate_retained(run, config, *, volume=None):
         if not import_root.exists():
             raise ValueError("winding-surface-import missing for configured --winding-tiles")
         identity = json.loads((import_root / "IDENTITY.json").read_bytes())
-        manifest = load_winding_tiles_manifest(
-            {"path": identity["manifest_path"], "sha256": identity["manifest_sha256"]}
+        manifest = _manifest(
+            identity["manifest_path"], identity["manifest_sha256"], identity.get("box_xyz")
         )
         if {t["id"]: t["sha256"] for t in manifest["tiles"]} != identity["tile_hashes"]:
             raise ValueError("imported winding tile hashes changed")
@@ -1172,6 +1217,6 @@ def validate_retained(run, config, *, volume=None):
                     raise ValueError("winding-surface tile inventory changed")
     if receipt_path.exists():
         receipt = json.loads(receipt_path.read_bytes())
-        load_winding_tiles_manifest(
-            {"path": receipt["manifest_path"], "sha256": receipt["manifest_sha256"]}
+        _manifest(
+            receipt["manifest_path"], receipt["manifest_sha256"], receipt.get("manifest_box_xyz")
         )

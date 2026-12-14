@@ -2,8 +2,8 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
-    "core": "8cb8a06b39195005009e66d7d05da8f1778491e1",
-    "cli": "78f07fcf32b1e91efdbb9979d85f9f28db5add62",
+    "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
+    "cli": "6e29b2b20c3973520d2f783bdf13391bbd96dd8c",
     "studio": "b158d2f68db38c3be131688fb4999dd895c66c36"
   },
   "adaptations": {
@@ -190,6 +190,7 @@
       "components/cli/src/winding_field/geometry_native.py",
       "components/cli/src/winding_field/global_pairs.py",
       "components/cli/src/winding_field/global_residual.py",
+      "components/cli/src/winding_field/models.py",
       "components/cli/src/winding_field/native/geometry.cpp",
       "components/cli/src/winding_field/native/qual_spline.cpp",
       "components/cli/src/winding_field/native_mesh.py",
@@ -219,6 +220,7 @@
       "components/cli/src/winding_field/surface_sources.py",
       "components/cli/src/winding_field/tool_settings.py",
       "components/cli/src/winding_field/winding_surface.py",
+      "components/cli/src/winding_field/winding_surface_scroll.py",
       "components/cli/src/winding_field/workflow.py",
       "components/cli/src/winding_field/workflow_plan.py",
       "components/cli/src/winding_field/workflow_products.py",
@@ -252,6 +254,8 @@
       "components/cli/tests/test_surface_sources.py",
       "components/cli/tests/test_verify_tool.py",
       "components/cli/tests/test_wf_wrapper.py",
+      "components/cli/tests/test_winding_surface_cli.py",
+      "components/cli/tests/test_winding_surface_scroll.py",
       "components/cli/tools/bench_solver.py",
       "components/cli/tools/flatboi-recovery/slim-cuda.md",
       "components/cli/tools/install-runtime.sh",
@@ -298,7 +302,7 @@
   },
   "active_file_counts": {
     "core": 213,
-    "cli": 564,
+    "cli": 566,
     "studio": 417
   }
 }

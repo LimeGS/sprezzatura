@@ -3,6 +3,100 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## CPU integration and GPU handoff · 2026-12-13
+
+[PR 18](https://github.com/LimeGS/sprezzatura/pull/18) builds on
+[the previous merge](https://github.com/LimeGS/sprezzatura/commit/cb3afa6112cf8ceda05dd1a1e5cda881fa013178).
+The [code revision](https://github.com/LimeGS/sprezzatura/commit/e896b4ce032d81ef4ca728137dfbafed1b049329)
+has tree `6461732abbaf1fdb4a0ec90af6b67badf2198f9c`. The handoff records
+the active trees and installed payload digests in [state.json](state.json).
+The evidence below is for development. Release qualification remains open.
+
+The Linux checks used cached scientific dependencies, including Matplotlib
+3.10.8. Repeat the CPU replay in an isolated environment with the pinned
+versions, including Matplotlib 3.11.2.
+
+### What changed
+
+* The [integrated scroll notebook](../sdk.md) uses the installed SDK, checks
+  the checkout and replays local predictions. The published profile still
+  uses the released pins. Each has a separate CUDA export check.
+* The [block coordinator](../field-dispatch.md) separates planning, crop
+  loading, workspace retention, coarse reduction, local guards, ordered
+  commits and recovery. The identity covers each phase. Verification can
+  measure the owned equations with known exterior values and independently
+  check custom providers that declare their original stencil. A subdomain
+  result cannot certify global convergence. An opaque objective remains
+  unverifiable. Worker errors now unwind the CUDA stream before the device.
+* [Checkpoint migration](../checkpoint-migration.md) imports complete stopped
+  CPU sweeps into a new native session. It compares decoded values and
+  residuals and preserves a rollback generation. Restarting a partial sweep
+  still requires its original matching runtime.
+* [Qual](../../components/cli/docs/NATIVE_QUAL.md) adds bounded C++20 tensor
+  preparation and retains the reference LAPACK eigensolve. The optional
+  [geometry library](../../components/cli/docs/NATIVE_GEOMETRY.md) handles
+  surface lattice recovery and spiral rasterization. The [iterative cuDSS
+  comparison](slim-direct.md) leaves the resident CuPy production path intact.
+  Python remains in the SDK, orchestration, data adapters and reference paths.
+  The standalone executable consumes prepared inputs.
+
+### Local evidence
+
+* Source reconstruction, catalog and history checks, 152 root unit cases,
+  `make verify-pilot`, isolated packages and all 314 installed files passed.
+  The final Core verifier passed review, API, golden, end-to-end and
+  cross-version checks. Ruff and mypy passed. The full Core run passed
+  1,717 cases with 92.01% coverage before the final bound and stream fixes.
+  All 97 affected cases passed after those fixes, including three new tests.
+* Release and ASan/UBSan passed nine CTests each with leak detection disabled
+  in the latter. The installed `field-sdk` suite passed 126 cases across
+  17 scripts. The dedicated CMake Qual and geometry checks passed 40 cases
+  and two publication and restart checks. Both `make test-ct` and
+  `make test-resume` passed all five checks. The installed notebook produced
+  the same X, Y, Z and mask TIFF bytes as the command.
+* The [certificate preflight](../certificate.md) exercised ten sessions,
+  21 committed states, five exact-model translations and 32 malformed inputs.
+  Lean and Lake were unavailable. The 280 declarations were counted statically.
+  The formal build and axiom audit still require execution.
+* CLI workflow checks passed 466 cases. Spiral, surface and Colab checks
+  passed 164 with two historical Flatboi skips and one CUDA skip.
+  TIFXYZ checks passed 82 with 1 skipped.
+  Installation and container-layout checks passed 71 with one skip.
+* The Web UI passed the frontend build, formatting, 989 backend tests and
+  88 installed API checks. The host capture matched 59 operations across
+  39 roots. The frozen 55-operation comparison stays intact. Chromium 158
+  covered 173 distinct cases across runs, with 148 using fixtures and 25
+  using local services and the candidate contract. Seven remain open, two
+  for public S3, four for the Docker worker and one for an authorized Paris4 OBJ.
+* CUDA compiled for SM 75, 80, 86, 89 and 90. The cuDSS loop passed its
+  host tests with a CPU linear solver. The integrated CUDA notebook refused
+  a missing device. No local check establishes physical GPU behavior.
+
+### Open checks and recovery
+
+The CLI verifier passed flag, demo and cross-version checks. It warned
+about the missing CuPy runtime and refused the same three products as the
+baseline in the golden comparison. The portable comparison also refused
+LSCM patches, the LSCM sheet and the native mean-value map. This host
+reports a cgroup without a readable controller and has less free scratch
+space than the default reserve. The installed historical replay passed
+14 cases and failed 228 with the same case outcomes as both earlier local
+captures. We traced 203 rejections to memory accounting, 22 to CPU slots and three
+to disk space. Each of the 228 cases passed separately with simulated
+controller or disk telemetry in disposable diagnostic environments. This
+is diagnostic evidence only. Keep these cases open until the real
+[CPU replay and GPU campaigns](gpu-runner.md) run on a suitable host.
+
+The initial [migration](https://github.com/LimeGS/sprezzatura/actions/runs/49182117267)
+and [Lean](https://github.com/LimeGS/sprezzatura/actions/runs/49182117296)
+jobs had no assigned runner and executed zero steps. Check the latest SHA
+independently. Docker was unavailable. CPU and CUDA image contexts staged
+successfully, but the CPU archive gate refused packaging without a passing
+bare-runtime result. Run the remaining [qualification campaign](qualification.md)
+including deployed identity, database restore, macOS arm64, real CT, independent
+physical review, performance and final release checks. Use the previous
+matching checkout and a stopped data copy for [rollback](rollback.md).
+
 ## Pre-GPU integration · 2026-12-13
 
 Base [PR 16](https://github.com/LimeGS/sprezzatura/pull/16) merged at

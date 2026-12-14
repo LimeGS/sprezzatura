@@ -27,7 +27,10 @@ Install [the Ubuntu development packages](../../components/cli/tools/ubuntu-pack
 `libssl-dev`, `ca-certificates` and `uv`. The runtime wheels alone do not
 provide the full CUDA compiler. Keep a writable, executable temporary
 directory available for the direct cuDSS probe. Set `TMPDIR` if needed.
-Make sure the process can read its cgroup memory limits and usage.
+Ensure the process can read its cgroup memory limits, usage and CPU quota.
+Provide at least one worker slot beyond the parent thread. Keep more than
+the 8 GiB default reserve free on the temporary output filesystem, in
+addition to space for the worktree, environments, data and build products.
 Two matching physical cards, such as two L4s or two A100s, are recommended
 for the exact cross-device comparisons. MIG slices cannot establish two
 independent physical devices.
@@ -67,9 +70,11 @@ the operator supplies it. It rejects checkout changes during the run.
 
 ## Remaining CPU checks on a host with memory accounting
 
-These focused checks cover the cases refused on a host with no visible
-memory controller. Keep the installed environment and use fresh output
-directories. The full CPU and release campaigns remain separate.
+Repeat the installed 242-case CLI replay, the SDK sheet export and the
+portable comparison with the actual controllers mounted. Use fresh output
+directories and an isolated CPU installation of the same revision for
+CPU-only evidence. Keep the GPU runtime separate for the hardware jobs.
+The full CPU and release campaigns have additional gates.
 
 ```bash
 (
@@ -78,9 +83,16 @@ directories. The full CPU and release campaigns remain separate.
   cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
   cmake --build "$WORK/cpu" --target wf_solver --parallel 2
   export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"
-  "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
-    components/cli/tests/test_field_cpu.py \
-    components/cli/tests/test_cli_flags_end_to_end.py::test_prepared_mesh_to_whole_sheet_lscm_ct_xyz_without_user_json
+  export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
+  (
+    cd components/cli
+    "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short \
+      @../../tests/cli-regressions.txt \
+      tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls \
+      tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary \
+      tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory \
+      --junitxml="$WORK/cli-replay.xml"
+  )
   "$SCIENCE_PYTHON" -I tests/scientific_sdk.py --sheets
   "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$WORK/portable"
 )
@@ -91,8 +103,7 @@ directories. The full CPU and release campaigns remain separate.
 The `cuda-notebook` job runs the integrated notebook on analytical CT,
 AFV and phase inputs. It checks the native CUDA field kernel and the digest
 of the library built for this run. The SDK then exports a turn with resident
-FP64 SLIM, checks the TIFXYZ product and resumes the export. Compare the
-per-turn receipt hashes in the same workspace. The published notebook
+FP64 SLIM, checks the TIFXYZ product and resumes the export. It compares per-turn receipt hashes in the same workspace. The published notebook
 export remains a separate case in `cuda-cli`.
 
 `test-cuda` includes the production CuPy SLIM checks and a separate

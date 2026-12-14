@@ -1,4 +1,155 @@
 {
+  "cpu_integration": {
+    "branch": "integration/finish-cpu",
+    "pr": 18,
+    "base": "cb3afa6112cf8ceda05dd1a1e5cda881fa013178",
+    "code_revision": "e896b4ce032d81ef4ca728137dfbafed1b049329",
+    "code_tree": "6461732abbaf1fdb4a0ec90af6b67badf2198f9c",
+    "component_trees": {
+      "core": "8cb8a06b39195005009e66d7d05da8f1778491e1",
+      "cli": "78f07fcf32b1e91efdbb9979d85f9f28db5add62",
+      "studio": "b158d2f68db38c3be131688fb4999dd895c66c36"
+    },
+    "installed": [
+      {
+        "name": "winding-field",
+        "version": "2.1.1",
+        "files": 83,
+        "payload_sha256": "5a93cc9816223a82fcabdc8e5eaa765e83ffa7b9caa74adba029fc4a3fcbc8d3"
+      },
+      {
+        "name": "winding-field-cli",
+        "version": "2.1.1",
+        "files": 202,
+        "payload_sha256": "e0869a7fbd5cd827ab8629e2f3f8c145ff0d74345026bf67c88d884ac0f0c1a6"
+      },
+      {
+        "name": "sprezzatura",
+        "version": "0.0.1.dev0",
+        "files": 29,
+        "payload_sha256": "0e6434a5907fda0f2ed11340bf0671129f5a08bbdde23a1463ab44f68507e9eb"
+      }
+    ],
+    "qualified": false,
+    "scope": "Local development checks. The campaign remains open. See STATUS.md for the input revisions and limitations.",
+    "checks": {
+      "unit": 152,
+      "core_verifier": "PASS",
+      "cli_verifier": "FAIL",
+      "core_before_final_bound_and_stream_checks": {
+        "passed": 1717,
+        "tests": 1717,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "core_coverage_percent_before_final_bound_and_stream_checks": 92.01,
+      "affected_core_after_fixes": 97,
+      "ctest_release": 9,
+      "ctest_asan_ubsan": 9,
+      "leak_detection": false,
+      "cuda_build_sm": [
+        75,
+        80,
+        86,
+        89,
+        90
+      ],
+      "installed_suites": 17,
+      "installed_cases": 126,
+      "ct": {
+        "PASS": 5
+      },
+      "restarts": {
+        "PASS": 5
+      },
+      "native_crops": 40,
+      "native_afv": 2,
+      "exact_preflight": {
+        "sessions": 10,
+        "states": 21,
+        "negative_cases": 32,
+        "lean_kernel": "NOT_RUN"
+      },
+      "cli_replay": {
+        "passed": 14,
+        "tests": 242,
+        "failures": 228,
+        "errors": 0,
+        "skipped": 0
+      },
+      "cli_replay_diagnostics": {
+        "memory": 203,
+        "cpu_slots": 22,
+        "disk": 3,
+        "simulated_pass": 228,
+        "qualification": false
+      },
+      "cli_workflow": {
+        "passed": 466,
+        "tests": 466,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "cli_spiral": {
+        "passed": 164,
+        "tests": 167,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 3
+      },
+      "cli_tifxyz": {
+        "passed": 82,
+        "tests": 83,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 1
+      },
+      "web_backend": {
+        "passed": 989,
+        "tests": 989,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "web_host_api": 88,
+      "browser": {
+        "collected": 180,
+        "fixture": 148,
+        "host_services": 25,
+        "s3": 2,
+        "docker": 4,
+        "asset": 1
+      },
+      "host_contract": {
+        "operations": 59,
+        "roots": 39,
+        "digest": "45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8"
+      }
+    },
+    "initial_pr_ci": {
+      "head": "b4e419a2155467aa80ac5f086e5994caf8875f7f",
+      "runs": [
+        49182117267,
+        49182117296
+      ],
+      "jobs": 8,
+      "assigned": 0,
+      "steps": 0
+    },
+    "pending": [
+      "CPU replay with readable memory and CPU controllers and scratch disk reserve",
+      "Lean and installed proofs",
+      "container runtime and images",
+      "external browser and production identity flows",
+      "macOS arm64",
+      "CUDA and multi-GPU",
+      "physical CT and performance",
+      "release freeze and deployment rollback"
+    ],
+    "rollback": "Use the stopped workspace with matching binaries and wheels. Read docs/checkpoint-migration.md before importing an eligible CPU sweep."
+  },
   "pre_gpu_review": {
     "base": "b10bc2464ebd735863370d861927b5e0a409e07a",
     "component_trees": {

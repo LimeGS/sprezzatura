@@ -4,6 +4,7 @@
 #include "../../src/solvers/arithmetic.hpp"
 #include "../../src/solvers/field_cells.hpp"
 #include "../../src/solvers/gauge.hpp"
+#include "../../src/solvers/field_replay_cuda.hpp"
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
@@ -242,7 +243,7 @@ struct Operator {
     const double *weights, *reference;
     const uint8_t* fixed;
     const size_t *pair_ptr, *neighbor, *col_ptr, *row;
-    const double *coefficient, *values;
+    const double *coefficient, *values, *replayed;
     double lambda;
 };
 
@@ -280,6 +281,7 @@ __global__ void apply(Operator a, wf::cells::View<Real> cells, const Real* x, do
                                                             Math(a.values[a.row[k]])));
             sum = valid(sum + contribution);
         }
+        if (a.replayed) sum = valid(sum + Math(a.replayed[i]));
         if (cells.cell_ptr)
             sum = valid(sum + Math(wf::cells::gather(cells, i, low[0], low[1], low[2])));
         if (a.reference) sum = valid(sum + product(operand<Math>(a.reference[i]), xi));
@@ -355,7 +357,8 @@ __global__ void residual(size_t n, const double* rhs, const Real* inverse,
 // keeps every original row for the right-hand side and the fresh residual.
 template<class Real>
 wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells_v1* described,
-                         const wf::FieldSystem& host, double* out) {
+                         const wf::FieldSystem& host, double* out,
+                         const wf::detail::FieldReplay* replay = nullptr) {
     using wf::arithmetic::checked;
     using wf::arithmetic::divide;
     const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(original, host);
@@ -374,7 +377,8 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
     Buffer<double> mass(sparse.mass), coefficient(sparse.coefficient);
     Buffer<float> mass32(sparse.mass32);
     Buffer<double> grid(n, a.weights), reference(host.reference_weight);
-    Buffer<double> rhs(host.rhs), ap(n);
+    Buffer<double> rhs(host.rhs), ap(n), replayed(replay ? n : 0);
+    wf::Vector replay_input(replay ? n : 0);
     auto inverse = upload<Real>(host.inverse);
     auto x = upload<Real>(host.initial);
     Buffer<Real> r(n), p(n);
@@ -405,7 +409,7 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
                                       cell_values.get()};
     const Operator op{n, {a.shape_zyx[0], a.shape_zyx[1], a.shape_zyx[2]},
                       grid.get(), reference.get(), fixed.get(), pair_ptr.get(), neighbor.get(),
-                      col_ptr.get(), row.get(), coefficient.get(), values.get(), a.pair_weight};
+                      col_ptr.get(), row.get(), coefficient.get(), values.get(), replayed.get(), a.pair_weight};
 
     auto matvec = [&](const Real* input, auto group_mass) {
         using Math = std::remove_pointer_t<decltype(group_mass)>;
@@ -424,6 +428,15 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
             // Cell rows use the iteration precision. The fresh residual never takes this path.
             project_cells<<<blocks(cell_rows), threads>>>(cell_rows, cells, input);
             check(cudaGetLastError());
+        }
+        // The grid, reduction and Krylov vectors stay on device. Transfer
+        // one crop and its centered row product, independent of row count.
+        if constexpr (std::is_same_v<Real, double>) {
+            if (replay) {
+                check(cudaMemcpy(replay_input.data(), input, n * sizeof(double), cudaMemcpyDeviceToHost));
+                const auto result = replay->matvec(replay_input);
+                check(cudaMemcpy(replayed.get(), result.data(), n * sizeof(double), cudaMemcpyHostToDevice));
+            }
         }
         apply<Math><<<count, threads>>>(op, cells, input, ap.get());
         check(cudaGetLastError());
@@ -567,4 +580,23 @@ extern "C" int wf_field_solve_cells_fp32_v1(const wf_field_input_v1* input, cons
                                             double* output, size_t capacity, wf_field_report_v1* report,
                                             char error[256]) {
     return dispatch<float>(input, output, capacity, report, error, cells, true);
+}
+
+extern "C" int wf_field_solve_replay_v1(const wf_field_input_v1* input, const void* source,
+                                        wf_replay_visit_v1 visit, double* output, size_t capacity,
+                                        wf_field_report_v1* report, char error[256]) {
+    if (error) error[0] = 0;
+    try {
+        require(input && output && report && capacity >= input->nodes, "invalid CUDA replay buffers");
+        require(input->device >= 0 && !input->rows && !input->nnz, "expected CUDA with external rows");
+        const wf::detail::PluginReplay replay(source, visit, input->nodes);
+        Device selected(input->device);
+        *report = solve<double>(*input, nullptr, replay.prepare(*input), output, &replay);
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown CUDA replay failure");
+    }
+    return 1;
 }

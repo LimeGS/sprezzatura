@@ -189,6 +189,24 @@ void rasters() {
     rejects([&]{ rasterize(m,2,2); });
 }
 
+void boundary_samples() {
+    auto m = square();
+    m.faces = {{0,1,3},{1,2,3}};
+    for (auto& v : m.vertices) {
+        v[0] += 10;
+        v[1] -= 20;
+        v[2] = 32;
+    }
+    // The chart accepts a rounding-level contact. It must not extrapolate
+    // past the corner, which would shift the origin of the TIFXYZ frame.
+    m.uv[0][1] = 1e-12;
+    const auto g = rasterize(m,3,3);
+    check(g.mask.data[0] == 1 && g.xyz.data[0] == 10 && g.xyz.data[1] == -20 &&
+          g.xyz.data[2] == 32, "edge extrapolation outside the physical mesh");
+    m.uv[0][1] = 1e-6;
+    check(rasterize(m,3,3).mask.data[0] == 0, "filled outer margin");
+}
+
 void bad_topology() {
     auto m = square();
     std::swap(m.faces[0][0],m.faces[0][1]);
@@ -248,6 +266,7 @@ int main() {
         planes();
         cylinder();
         rasters();
+        boundary_samples();
         bad_topology();
         objects(temporary);
     } catch (const std::exception& e) {

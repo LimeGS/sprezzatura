@@ -407,3 +407,28 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-060 | `docs/native-volume.md` | IF a shared CT receives conflicting geometry, THEN the volume planner MUST reject the recipe. | Override the demo CT spacing with `[1,1,1]`. Require CLI exit code 1 and no output workspace. | TEST | `tests/native-volume.sh` |
 | VOL-061 | `docs/native-volume.md` | WHEN the volume workflow completes, the receipt MUST report global convergence. | Resume the demo without the zero budget. Require `global_converged=true`, successful TIFXYZ verification and an unchanged report on replay. | TEST | `tests/native-volume.sh` |
 | VOL-062 | `docs/native-volume.md` | The volume workflow MUST leave physical review unassessed. | Inspect the terminal report construction. Require `physical_review` to equal `unassessed` for single and multiple levels. | INSPECTION | `engine/src/workflow/volume.cpp` |
+
+## C-VOL-017 Paged local constraints and managed restart
+
+**Scope** This extension to C-VOL-005 covers grouped rows, additional CPU preconditioners and the explicit CUDA replay path.
+
+**Inputs** The [sweep profile](../native-sweeps.md) supplies the FP64 grid, support, constraints, solver configuration and restart identities.
+
+**Preconditions** Each lane needs space for its halo crop and group metadata. CPU supports Jacobi, AMG and eligible spectral masks. CUDA requires Jacobi and a compatible plugin.
+
+**Postconditions** The convergence and publication criteria of C-VOL-005 apply to each profile. A managed recovery writes a new recipe.
+
+**Invariants** The solver retains group membership and the order of sparse rows. A CUDA request keeps the grid operator and PCG iteration on the device.
+
+**Failures** Unsupported configurations, incomplete page reads and backend errors prevent publication of the affected sweep.
+
+**Effects** Each lane reads local rows from private scratch files. CUDA transfers crop vectors to apply the row operator on the host.
+
+**Implementation** `engine/src/workflow/sweeps.cpp`, `engine/src/workflow/sweep_constraints.hpp`, `engine/src/workflow/row_replay.hpp`, `engine/src/solvers/field_replay_cuda.hpp`, `engine/backends/cuda/field.cu`, `engine/src/workflow/recovery.cpp`, `engine/src/workflow/prepare_grid.cpp`, `engine/src/solvers/field_preconditioners.cpp`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| VOL-063 | `docs/native-sweeps.md` | WHEN a window pages grouped rows, the solver MUST retain the weighted group projection across page boundaries. | Compare both right-hand sides, the diagonal and the matrix product exactly with the resident operator on 4,103 groups. | TEST | `tests/native/sweeps.cpp` |
+| VOL-064 | `docs/native-sweeps.md` | WHEN a CPU window pages rows, the solver MUST use the selected local preconditioner. | For AMG and spectral fixtures compare the field digest, sweep count and residual exactly with the corresponding resident run. Reject a partial spectral mask. | TEST | `tests/native/sweeps.cpp` |
+| VOL-065 | `docs/field-cuda.md` | WHEN a CUDA window pages rows, the solver MUST include the host row product in each local operator evaluation. | Run --devices on one or two matching GPUs. Require identical continuous and resumed fields. Compare with CPU and resident CUDA within 1e-9 per node. | TEST | `tests/native/sweeps.cpp` |
+| VOL-066 | `docs/native-recovery.md` | WHEN a managed restart specifies solver resources, the importer MUST preserve those settings in the new recipe. | Recover the interrupted seed with row paging, AMG and two CPU lanes. Verify all three settings after convergence. Reject chunk overrides. | TEST | `tests/native/recovery.cpp` |

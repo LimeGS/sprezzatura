@@ -65,6 +65,10 @@ invalid block sizes, discontinuous segments and mismatched repeated endpoints.
    endpoints through physical coordinates before testing for cuts.
 4. The reader samples each retained edge uniformly in physical space,
    including both endpoints. The step never exceeds the minimum grid pitch.
+   The [short-edge sampler](native-product-inputs.md#sample-physical-fibre-paths)
+   divides the sample index by the interval count before scaling the
+   displacement when any coordinate has a zero step. This can change the
+   last bits of older short-pair weights. Rebuild cached rows after upgrading.
    Each pair yields one 16-slot row. The first eight slots hold the first
    endpoint's weights. The remaining slots negate the second endpoint's
    weights. Binary64 stencil normalization preserves the constant-field
@@ -109,6 +113,10 @@ order. It restarts the distance at each support gap, grid exit or winding
 cut. AFV blocks of one fibre must share an exact endpoint. For each lag in
 request order, a pair starts at zero and then at steps of half the lag.
 The other endpoint is one lag farther along the piecewise linear curve.
+Interpolation computes the segment slope before multiplying by the
+distance from the segment start. Reversing this order changed the
+binary64 weights on an angled [comparison fibre](../tests/native_fibres.py).
+Regenerate long-pair rows when comparing against an older executable.
 Both endpoints must fit on the run. Their straight-line distance must reach
 the minimum grid pitch. Long pairs are experimental.
 
@@ -117,7 +125,8 @@ Discard all pages if the function throws. Each supported run for long
 pairs can contain up to 1,048,576 vertices. Disk sweeps cache a support
 region of at most 32 nodes per axis and write private stencil pages.
 A window can use a row through either endpoint. The solver reads the far
-endpoint from the global iterate. For dense CPU windows, use `solver.spill_rows` to page the local matrix.
+endpoint from the global iterate. For dense CPU or CUDA windows, use
+[`solver.spill_rows`](native-sweeps.md#page-the-local-rows) to page the local matrix.
 Sweeps rebuild the pages on restart. They accept AFV v1 directly and do
 not read historical Python pair catalogs. Use a resident recipe for
 prediction-based winding cuts.

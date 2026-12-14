@@ -111,9 +111,17 @@ struct ObservedFiles {
 
 std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chunk) {
     require(r.needs_solve(), "imported fields and tile merges have no solve to verify");
-    require(!r.lower && !r.winding_cuts && !r.qual && !r.solver.robust_delta &&
+    require(!r.lower && !r.winding_cuts && !r.solver.robust_delta &&
             !r.solver.field_atol && (r.solver.method == "pcg" || r.solver.method == "schwarz"),
-            "streamed verification requires a quadratic grid without winding cuts, Qual or certificates");
+            "streamed verification requires a quadratic grid without winding cuts or certificates");
+    if (r.qual) {
+        // Mixed-grid fibres use source-space support and physical clipping.
+        // The paged tracer checks observed corners on the solve grid.
+        auto whole=[](const Source& s){return s.key.empty() && s.lo.empty() && s.hi.empty();};
+        require(!r.map_shape && !r.constraints && !r.afv && whole(r.qual) && whole(r.qual_support) &&
+                (r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2"),
+                "streamed Qual requires whole single-grid channels and support");
+    }
     require(bool(r.reference) == bool(r.reference_weight), "incomplete streamed reference");
     require(r.fixed.key.empty() && r.reference.key.empty() && r.reference_weight.key.empty(),
             "streaming cannot decompress an NPZ member");
@@ -136,7 +144,8 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const auto count = r.shape[0]*r.shape[1]*r.shape[2];
     disk::StencilStore archive;
-    if (r.constraints || r.afv) archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
+    if (r.constraints || r.afv || r.qual)
+        archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
     std::size_t pairs = 0;
     if (r.pairs) {
         require(r.pairs.key.empty() && r.pairs.lo.empty() && r.pairs.hi.empty(),
@@ -148,13 +157,13 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const bool gauge = needs_gauge(state,fixed,penalty) && !archive.absolute(r.solver.dtype=="float32");
     const bool joined = files.mode == ObservedFiles::Mode::merge;
-    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints && !r.afv),
+    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints && !r.afv && !r.qual),
             "merged audit requires an unconstrained gradient objective");
     // A join centers the tile offsets. Its global additive constant is free,
     // whereas a saved solve has to preserve its exact stored gauge.
     const double offset = joined ? field.sample({}) : 0;
     require(std::isfinite(offset), "nonfinite merge gauge");
-    std::size_t max_nodes = 0;
+    std::size_t max_nodes = 0, paged_windows = 0;
     do {
         auto mask = observed.read(box);
         require(mask == saved.read(box), "streamed support changed");
@@ -176,6 +185,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         const auto target = load_crop(files.target,
             Dims{box.lo[0],box.lo[1],box.lo[2],0}, Dims{box.hi[0],box.hi[1],box.hi[2],3});
         disk::Rows rows;
+        rows.stream_audit(x.size(),r.resources.spill_rows);
         if (reference) {
             const auto prior = reference->read(box), lambda = penalty->read(box);
             for (std::size_t i = 0; i < x.size(); ++i) {
@@ -203,13 +213,19 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
         input.initial = x.data();
         input.device = -1;
         input.rtol = r.solver.rtol;
-        rows.bind(input,false);
-        auto rhs = input;
-        rows.bind(rhs,true);
         wf_global_norm_v1 region{};
-        char error[256]{};
-        const auto status_code=wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error);
-        require(!status_code,wf::error_text(error).c_str());
+        if (rows.replay) {
+            rows.replay->append(rows);
+            wf::detail::replay_global(state,input,flags.data(),flags.size(),region,*rows.replay);
+            ++paged_windows;
+        } else {
+            rows.bind(input,false);
+            auto rhs = input;
+            rows.bind(rhs,true);
+            char error[256]{};
+            const auto status_code=wf_global_add_v1(&state,&input,&rhs,flags.data(),flags.size(),&region,error);
+            require(!status_code,wf::error_text(error).c_str());
+        }
     } while (next(state,box));
 
     require(state.fixed_error == 0, "streamed field changed a fixed anchor");
@@ -223,6 +239,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
          << R"(,"gauge_offset":)" << offset
          << R"(,"chunk":)" << chunk
          << R"(,"windows":)" << state.completed
+         << R"(,"paged_windows":)" << paged_windows
          << R"(,"max_window_nodes":)" << max_nodes
          << R"(,"free_nodes":)" << state.total.free_nodes
          << R"(,"observed_nodes":)" << state.total.observed_nodes

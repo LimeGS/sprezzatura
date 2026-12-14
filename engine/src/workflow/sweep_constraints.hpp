@@ -6,6 +6,7 @@
 #include "wf/pipeline.hpp"
 #include "../solvers/restrict_page.hpp"
 #include "row_replay.hpp"
+#include "stencil_fold.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,33 +31,6 @@ inline Index node(double value,Index count) {
     check(value>=0 && value<=0x1p53 && std::trunc(value)==value &&
           static_cast<Index>(value)<count,"node outside grid");
     return static_cast<Index>(value);
-}
-
-// Match the resident solver's exact coalescing contract before deciding
-// whether any absolute term constrains a uniform shift.
-inline double exact_sum(std::span<const double> terms) {
-    Values parts;
-    for (double x:terms) {
-        Index keep=0;
-        for (double y:parts) {
-            if (std::abs(x)<std::abs(y)) std::swap(x,y);
-            const double sum=x+y;
-            check(std::isfinite(sum),"coefficient overflow");
-            if (const auto low=y-(sum-x)) parts[keep++]=low;
-            x=sum;
-        }
-        parts.resize(keep);
-        if (x) parts.push_back(x);
-    }
-    double sum=0;
-    for (auto i=parts.rbegin();i!=parts.rend();++i) {
-        double y=*i;
-        if (std::abs(y)>std::abs(sum)) std::swap(y,sum);
-        const auto next=sum+y;
-        check(std::isfinite(next) && y==next-sum,"inexact repeated coefficient");
-        sum=next;
-    }
-    return sum;
 }
 
 // One page, or one restriction. Keep original support and reduced coefficients for
@@ -93,18 +67,8 @@ struct Archive {
             check(std::isfinite(weights[i]) && weights[i]>=0 && std::isfinite(targets[i]),
                   "invalid stencil weight or target");
             groups.push_back(static_cast<Label>(label));
-            std::map<Label,std::pair<Index,Values>> slots;
-            for (Index j=i*width;j<(i+1)*width;++j) {
-                check(std::isfinite(original[j]),"invalid coefficient");
-                if (!original[j]) continue;
-                auto& [first,values]=slots[nodes[j]];
-                if (values.empty()) first=j;
-                values.push_back(original[j]);
-            }
-            for (const auto& entry:slots) {
-                const auto& [first,values]=entry.second;
-                coefficients[first]=values.size()==1 ? values.front() : exact_sum(values);
-            }
+            stencil_detail::fold(nodes,original,i*width,width,
+                [&](Index,Index first,double sum) { coefficients[first]=sum; });
         }
     }
 
@@ -181,17 +145,24 @@ struct Crop {
 // consensus row touches a free node beyond the one-node gradient halo.
 struct Rows : RowPage {
     std::unique_ptr<RowReplay> replay;
-    std::vector<Label> groups;
+    // A streamed audit can start in memory. Allocate scratch only when
+    // the first page fills or the recipe explicitly requires row replay.
+    Index audit_nodes=0;
+    void stream_audit(Index nodes,bool force) {
+        audit_nodes=nodes;
+        if (force) replay=std::make_unique<RowReplay>(std::filesystem::temp_directory_path(),nodes);
+    }
 
     void finish(double weight,double target,double origin,Label label=-1) {
         starts.push_back(columns.size());
         weights.push_back(weight);
         current.push_back(target);
         rhs.push_back(origin);
-        if (replay) {
-            check(label==-1,"spill_rows does not support consensus groups");
-            if (weights.size()==4096 || columns.size()>=65536) replay->append(*this);
-        } else groups.push_back(label);
+        groups.push_back(label);
+        if ((replay || audit_nodes) && (weights.size()==4096 || columns.size()>=65536)) {
+            if (!replay) stream_audit(audit_nodes,true);
+            replay->append(*this);
+        }
     }
 
     void add(Index a,double weight,double target,double origin,Index b=SIZE_MAX) {
@@ -221,7 +192,7 @@ struct Rows : RowPage {
         };
         // Large tables can be sparse in this crop. Reserve only the touching
         // rows and avoid doubling seven buffers as a dense crop grows.
-        if (!replay && count>65536 && weight) {
+        if (!replay && !audit_nodes && count>65536 && weight) {
             Index rows=0,slots=0;
             scan([&](Index,Index b,Index) {
                 const Index width=b==SIZE_MAX ? 1 : 2;

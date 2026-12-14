@@ -299,7 +299,8 @@ struct Plan {
         if (j.has("solver")) {
             const auto& solver=j.at("solver");
             keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
-                         "maxiter","local_rtol","local_maxiter"});
+                         "maxiter","local_rtol","local_maxiter","spill_rows"});
+            if (solver.has("spill_rows")) (void)solver.at("spill_rows").boolean();
             check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
             (void)device::sweep_devices(solver);
             solve["solver"]=solver;

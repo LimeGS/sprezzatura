@@ -1,6 +1,7 @@
 #include "wf/spiral.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -178,9 +179,8 @@ double median(Values& values) {
     return mid;
 }
 
-// Nearest-edge Gaussian filtering without wrap-around. Collapse all taps
-// beyond each endpoint into two tail weights, including when sigma exceeds
-// the length of the axis. Values and their supports use identical taps.
+// Nearest-edge Gaussian filtering without wrap-around. Values and their
+// supports use identical taps.
 struct Weighted {
     double value = 0, support = 0;
     Weighted& add(double weight, Weighted x) {
@@ -190,37 +190,75 @@ struct Weighted {
     }
 };
 
+// The reference uses a direct symmetric convolution up to radius 32.
+// Match the eight-lane pairwise reduction of the complete NumPy kernel:
+// 1 + 2*sum(side) can move an equidistant fold to a different sheet.
+Values direct_kernel(Size radius, double sigma) {
+    Values kernel(radius+1);
+    const double factor = -0.5 / (sigma*sigma);
+    for (Size i = 0; i <= radius; ++i) kernel[i] = std::exp(factor * (i*i));
+    const auto tap = [&](Size i) { return kernel[i < radius ? radius-i : i-radius]; };
+    std::array<double,8> lanes{};
+    const Size count = 2*radius+1;
+    Size i = 0;
+    for (; i+8 <= count; i += 8)
+        for (Size k = 0; k < 8; ++k) lanes[k] += tap(i+k);
+    double total = ((lanes[0]+lanes[1]) + (lanes[2]+lanes[3]))
+                 + ((lanes[4]+lanes[5]) + (lanes[6]+lanes[7]));
+    for (; i < count; ++i) total += tap(i);
+    for (auto& k : kernel) k /= total;
+    return kernel;
+}
+
 void smooth(std::vector<Weighted>& samples, Size length, Size stride, double sigma) {
     check(sigma <= 1'250'000, "smoothing exceeds kernel budget");
     const auto radius = static_cast<Size>(sigma * 4 + 0.5);
     if (!radius) return;
-    const auto m = std::min(radius, length - 1);
+    const bool direct = radius <= 32;
+    const auto m = direct ? radius : std::min(radius, length - 1);
     check(m <= 4'000'000'000ULL / samples.size(), "smoothing exceeds work budget");
-    Values kernel(m+1), tail(m+2);
-    double sum = 0;
-    for (Size j = radius; j; --j) {
-        const double d = j / sigma;
-        const double weight = std::exp(-0.5 * d * d);
-        sum += weight;
-        if (j <= m) kernel[j] = weight;
-        if (j <= m+1) tail[j] = sum;
+    Values kernel, tail;
+    if (direct) kernel = direct_kernel(radius, sigma);
+    else {
+        // Collapse the tails for large kernels, including when sigma
+        // exceeds the length of the axis.
+        kernel.resize(m+1);
+        tail.resize(m+2);
+        double sum = 0;
+        for (Size j = radius; j; --j) {
+            const double d = j / sigma;
+            const double weight = std::exp(-0.5 * d * d);
+            sum += weight;
+            if (j <= m) kernel[j] = weight;
+            if (j <= m+1) tail[j] = sum;
+        }
+        const auto total = 1 + 2*sum;
+        kernel[0] = 1;
+        for (auto& k : kernel) k /= total;
+        for (auto& k : tail) k /= total;
     }
-    const auto total = 1 + 2*sum;
-    kernel[0] = 1;
-    for (auto& k : kernel) k /= total;
-    for (auto& k : tail) k /= total;
     std::vector<Weighted> line(length);
     for (Size start = 0; start < samples.size(); start += length * stride) {
         for (Size k = 0; k < stride; ++k) {
             for (Size i = 0; i < length; ++i) line[i] = samples[start + k + i*stride];
             for (Size i = 0; i < length; ++i) {
-                const auto left = std::min(i, m), right = std::min(length-1-i, m);
                 Weighted output;
                 output.add(kernel[0], line[i]);
-                if (left < radius) output.add(tail[left+1], line.front());
-                if (right < radius) output.add(tail[right+1], line.back());
-                for (Size j = 1; j <= left; ++j) output.add(kernel[j], line[i-j]);
-                for (Size j = 1; j <= right; ++j) output.add(kernel[j], line[i+j]);
+                if (direct) {
+                    // Add symmetric pairs from the outermost taps inward,
+                    // preserving the reference order even at a padded edge.
+                    for (Size j = radius; j; --j) {
+                        const auto& a = line[j > i ? 0 : i-j];
+                        const auto& b = line[std::min(length-1,i+j)];
+                        output.add(kernel[j], {a.value+b.value, a.support+b.support});
+                    }
+                } else {
+                    const auto left = std::min(i, m), right = std::min(length-1-i, m);
+                    if (left < radius) output.add(tail[left+1], line.front());
+                    if (right < radius) output.add(tail[right+1], line.back());
+                    for (Size j = 1; j <= left; ++j) output.add(kernel[j], line[i-j]);
+                    for (Size j = 1; j <= right; ++j) output.add(kernel[j], line[i+j]);
+                }
                 samples[start + k + i*stride] = output;
             }
         }
@@ -251,10 +289,13 @@ Values resolve_reference(const Projection& projection) {
     const auto& o = projection.o;
     const auto cells = o.rows * o.columns;
     Values low(cells, inf), high(cells, 0), radii;
+    Size first = cells, end = 0;
     bool different = false;
     projection.each_hit([&](Size i, const Vec&, double r, double, const Vec&) {
         check(radii.size() < 32'000'000, "too many triangle hits for one sheet");
         radii.push_back(r);
+        first = std::min(first, i);
+        end = std::max(end, i+1);
         low[i] = std::min(low[i], r);
         high[i] = std::max(high[i], r);
         if (low[i] != high[i]) different = true;
@@ -263,16 +304,21 @@ Values resolve_reference(const Projection& projection) {
     if (!different) return low;
     const double mid = median(radii);
     Values{}.swap(radii);
-    std::vector<Weighted> field(cells);
-    for (Size i = 0; i < cells; ++i)
+    // Match spiral_raster.rasterise: nearest-edge padding starts at the
+    // first and last hit rows. Extra empty output rows must not change
+    // which sheet wins a fold. Keep interior gaps and all angular columns.
+    first -= first % o.columns;
+    end = ((end-1) / o.columns + 1) * o.columns;
+    std::vector<Weighted> field(end-first);
+    for (Size i = first; i < end; ++i)
         if (high[i] > 0 && high[i]-low[i] < 25.0)
-            field[i] = {0.5 * (low[i]+high[i]), 1};
+            field[i-first] = {0.5 * (low[i]+high[i]), 1};
     Values{}.swap(high);
     auto fallback = profile(o, field, mid);
-    smooth(field, o.rows, o.columns, o.smoothing_um / o.z_step);
+    smooth(field, field.size() / o.columns, o.columns, o.smoothing_um / o.z_step);
     smooth(field, o.columns, 1, o.smoothing_um / std::max(tau*mid/o.columns, 1e-12));
-    for (Size i = 0; i < cells; ++i)
-        low[i] = field[i].support > 1e-3 ? field[i].value / field[i].support : fallback[i%o.columns];
+    for (Size i = 0; i < field.size(); ++i)
+        low[first+i] = field[i].support > 1e-3 ? field[i].value / field[i].support : fallback[i%o.columns];
     return low;
 }
 } // namespace

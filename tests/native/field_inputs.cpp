@@ -1,7 +1,14 @@
+#include "wf/afv.hpp"
+#include "wf/arrays.hpp"
+#include "wf/consensus.hpp"
 #include "wf/field_inputs.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/product_inputs.hpp"
 #include "wf/session.hpp"
+#include "wf/split_afv.hpp"
 
+#include <algorithm>
+#include <cfenv>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -170,9 +177,236 @@ void archive(const Path& dir) {
     reject([&] { save_stencils(dir/"invalid.npz",{1,2,2},c); });
     expect(!fs::exists(dir/"invalid.npz"));
 }
+void direct() {
+    const PhysicalGrid grid{{2,3,4},{},{1,1,1}};
+    const Vec a[]={{.25,0,0},{1,0,0},{3,2,1}},b[]={{.5,0,0},{1,0,0},{0,0,0}};
+    const double w[]={.125,2,1},targets[]={.5};
+    const std::int64_t g[]={29,7,-1};
+    check_pair_resolution(a,b,std::array{false,true,false});
+    reject([&] { check_pair_resolution(a,b,std::array{false,true,true}); });
+    reject([&] { check_pair_resolution(a,b,std::array{false}); });
+    reject([&] { check_pair_resolution(a,{},std::array{false,true,false}); });
+    const auto pairs=pair_stencils(grid,a,b,w,targets);
+    auto canonical=canonical_rows(grid.shape,pairs);
+    expect(pairs.coefficients.data[0]==.75 && canonical.coefficients.data[0]==.25);
+    expect(canonical.coefficients.data[4]==-.25 && canonical.coefficients.data[8]==0);
+    const auto difference=quadratic_rows(grid.shape,pairs);
+    const int mode=std::fegetround();
+    expect(mode!=-1 && !std::fesetround(FE_UPWARD));
+    reject([&] { pair_stencils(grid,a,b); });
+    reject([&] { canonical_rows(grid.shape,pairs); });
+    reject([&] { quadratic_rows(grid.shape,pairs); });
+    reject([&] { check_pair_resolution(a,b,std::array{false,true,false}); });
+    reject([&] { concat_stencil_constraints(std::array{StencilBlock{grid.shape,&pairs}}); });
+    reject([&] { with_targets(difference,w); });
+    expect(!std::fesetround(mode));
+    expect(difference.rows.indptr.data==wf::Vector{0,2,2,4});
+    expect(difference.rows.nodes.data==wf::Vector{0,1,0,23});
+    expect(difference.rows.targets.data==wf::Vector{.5,.5,.5});
+    const auto matrix=sample_matrix(grid,a);
+    expect(matrix.rows.nodes.data==wf::Vector{0,1,1,23});
+    expect(matrix.rows.coefficients.data==wf::Vector{.75,.25,1,1});
+    const auto samples=consensus_stencils(grid,a,g,w,targets);
+    expect(samples.groups.data==wf::Vector{29,7,-1});
+    expect(samples.weights.data==wf::Vector{.0625,1,.5});
+    const auto q=quadratic_rows(grid.shape,samples);
+    expect(q.rows.groups.data==wf::Vector{1,0,-1});
+    const auto stack=combine_constraints(std::array{q,difference,q});
+    expect(stack && stack->rows.groups.data==wf::Vector{1,0,-1,-1,-1,-1,3,2,-1});
+    expect(!combine_constraints({}));
+    const StencilBlock grouped{grid.shape,&samples},plain{grid.shape,&pairs},none{};
+    expect(!concat_stencil_constraints(std::array{none}));
+    auto one=concat_stencil_constraints(std::array{none,grouped});
+    expect(one && one->groups.data==samples.groups.data);
+    auto joined=concat_stencil_constraints(std::array{grouped,none,plain,grouped});
+    expect(joined && joined->groups.data==stack->rows.groups.data);
+    expect(joined->nodes.shape==std::vector<std::size_t>{9,16});
+    expect(joined->nodes.data[15]==0 && joined->coefficients.data[15]==0);
+    expect(joined->coefficients.data[48]==.75 && joined->coefficients.data[56]==-.5);
+    expect(quadratic_digest(quadratic_rows(grid.shape,*joined))==quadratic_digest(*stack));
+    reject([&] { concat_stencil_constraints(std::array{plain,StencilBlock{{4,3,2},&samples}}); });
+    auto revised=with_targets(q,targets);
+    expect(revised.rows.targets.data==wf::Vector{.5,.5,.5} && q.rows.targets.data==wf::Vector{0,0,0});
+    auto moved=with_targets(std::move(revised),w);
+    expect(moved.rows.targets.data==wf::Vector{.125,2,1});
+    reject([&] { with_targets(q,{}); });
+    reject([&] { with_targets(q,std::array{1.,2.}); });
+    reject([&] { with_targets(q,std::array{0.,1.,std::numeric_limits<double>::infinity()}); });
+    const auto empty=quadratic_rows(grid.shape,pair_stencils(grid,{},{}));
+    expect(empty.rows.indptr.data==wf::Vector{0} && empty.columns==24);
+    auto bad=q;
+    bad.columns=25;
+    reject([&] { combine_constraints(std::array{q,bad}); });
+    reject([&] { pair_stencils(grid,a,{}); });
+    reject([&] { pair_stencils(grid,a,b,w,std::array{1.,2.}); });
+    reject([&] { pair_stencils(grid,a,b,std::array{-1.}); });
+    reject([&] { consensus_stencils(grid,a,g,std::array{1.},std::array<double,1>{INFINITY}); });
+    reject([&] { consensus_stencils(grid,a,g,{}); });
+    reject([&] { consensus_stencils(grid,a,g,std::array{-1.},std::array{-1.}); });
+    reject([&] { consensus_stencils(grid,a,std::array<std::int64_t,3>{0,-2,0},w); });
+    reject([&] { consensus_stencils(grid,a,std::array<std::int64_t,3>{0,9007199254740993LL,0},w); });
+    std::array<bool,24> mask;
+    mask.fill(true);
+    mask[2]=false;
+    expect(pair_stencils(grid,a,b,{}, {},mask).weights.data.size()==3);
+    mask[1]=false;
+    reject([&] { pair_stencils(grid,a,b,{}, {},mask); });
+    reject([&] { sample_matrix(grid,a,mask); });
+    const Vec near[]={{0x1p-60,0,0}},nearer[]={{0x1p-61,0,0}};
+    reject([&] { pair_stencils(grid,near,nearer); });
+    auto repeated=samples;
+    repeated.nodes.data[0]=repeated.nodes.data[1]=repeated.nodes.data[2]=0;
+    repeated.coefficients.data[0]=0x1p54;
+    repeated.coefficients.data[1]=1;
+    repeated.coefficients.data[2]=-0x1p54;
+    expect(canonical_rows(grid.shape,repeated).coefficients.data[0]==1);
+    repeated.coefficients.data[2]=0;
+    reject([&] { canonical_rows(grid.shape,repeated); });
+    reject([&] { quadratic_rows(grid.shape,repeated); });
+    reject([&] { concat_stencil_constraints(std::array{StencilBlock{grid.shape,&repeated}}); });
+
+    const std::array<wf::Row,3> rows{{{0,0,{{0,1}}},{0,0,{{1,1}}},{1,1,{{2,1}}}}};
+    const wf::ConsensusOperator op(3,rows,std::array<std::int64_t,3>{17,17,-1});
+    const wf::Vector field{2,6,10};
+    expect(op.residual(field,wf::Vector{1,3,0})==wf::Vector{-3,1,9});
+    expect(op.residual(field)==wf::Vector{2,6,9});
+    reject([&] { op.residual(field,wf::Vector{1,2}); });
+    reject([&] { op.residual(field,wf::Vector{1,-1,2}); });
+    reject([&] { op.residual(field,wf::Vector{1,NAN,2}); });
+}
+
+// The installed Core test supplies physical endpoints and a synthetic AFV recipe.
+// Read the original and folded members separately to catch lost slot identity.
+void exchange(const Path& dir) {
+    const PhysicalGrid grid{{4,5,7},{10,-2,4},{1,2,.5}};
+    auto data=[&](const std::string& name) { return load_array(dir/(name+".npy")); };
+    auto points=[&](const std::string& name) {
+        const auto p=data(name);
+        expect(p.shape.size()==2 && p.shape[1]==3);
+        std::vector<Vec> result(p.shape[0]);
+        for (std::size_t i=0;i<result.size();++i)
+            std::copy_n(p.data.begin()+3*i,3,result[i].begin());
+        return result;
+    };
+    const auto spline=points("spline");
+    auto save_points=[&](const std::string& name,const auto& sequences) {
+        Array coords,offsets{{},{0}};
+        for (const auto& segment:sequences) {
+            for (auto p:segment) coords.data.insert(coords.data.end(),p.begin(),p.end());
+            offsets.data.push_back(coords.data.size()/3);
+        }
+        coords.shape={coords.data.size()/3,3};
+        offsets.shape={offsets.data.size()};
+        save_array(dir/(name+".npy"),coords);
+        save_array(dir/(name+"-offsets.npy"),offsets,"<i8");
+    };
+    for (auto pitch:{.125,1.,172.8}) {
+        const auto key=std::to_string(int(pitch));
+        Vec low{.1,-.2,.3},high{2,3,4};
+        save_points("segments"+key,spline_samples(spline,low,high,pitch));
+        save_points("short"+key,spline_pairs(spline,low,high,pitch));
+    }
+    for (auto scale:{1.,.00864}) {
+        const auto arc=curve_arclength(spline,scale);
+        save_array(dir/(scale==1?"arc.npy":"arc-mm.npy"),{{arc.size()},arc});
+    }
+    const auto source=points("trace");
+    const auto support=data("support");
+    std::array<bool,210> mask;
+    expect(support.data.size()==mask.size());
+    std::copy(support.data.begin(),support.data.end(),mask.begin());
+    std::vector<std::span<const Vec>> pieces;
+    for (auto [lo,hi]:supported_pieces(source,{5,6,7},mask))
+        pieces.push_back(std::span(source).subspan(lo,hi-lo));
+    save_points("pieces",pieces);
+    const auto catalog_root=dir/"historical";
+    const LongPairs catalog(catalog_root,grid,file_hash(catalog_root/"PAIRS.json"));
+    const auto pair_ids=catalog.candidates({0,0,0},grid.shape);
+    save_points("long",catalog.read(pair_ids));
+    const auto a=points("a"),b=points("b");
+    const auto labels=data("groups");
+    const std::vector<std::int64_t> groups(labels.data.begin(),labels.data.end());
+    const auto weights=data("weights"),targets=data("targets"),lengths=data("lengths");
+    const auto empty=data("empty");
+    std::array<bool,257> flags;
+    expect(empty.data.size()==flags.size());
+    std::copy(empty.data.begin(),empty.data.end(),flags.begin());
+    check_pair_resolution(a,b,flags);
+    flags[1]=true;
+    reject([&] { check_pair_resolution(a,b,flags); });
+    const auto pairs=pair_stencils(grid,a,b,weights.data,targets.data);
+    const auto samples=consensus_stencils(grid,a,groups,lengths.data,weights.data);
+    save_quadratic(dir/"matrix.npz",sample_matrix(grid,a));
+    export_afv(dir/"recipe.json",dir/"export");
+    const auto afv=dir/"export"/"fibres.afv";
+    const Geometry geometry{grid.origin,grid.spacing};
+    AfvOptions options;
+    options.lags_um={1,2.25};
+    options.long_weight=.75;
+    const auto fibres=afv_constraints(afv,grid.shape,geometry,2,options);
+    // Compare the direct, pre-filtered chain API with the physical samples
+    // in the AFV. Keep the 64-bit IDs separate from double-valued positions.
+    const auto curves=read_fibre_chains(afv,{},"all",2,42);
+    expect(curves.size()==2 && curves.front().id==7 && curves.back().id==9007199254740993LL);
+    Array endpoints;
+    for (const auto& curve:curves) for (auto lag:options.lags_um)
+        for (auto pair:chain_pairs(curve.points,lag)) for (auto p:pair)
+            endpoints.data.insert(endpoints.data.end(),p.begin(),p.end());
+    endpoints.shape={endpoints.data.size()/6,2,3};
+    save_array(dir/"endpoints.npy",endpoints);
+    auto compare=[&](std::string name,const Constraints& c) {
+        save_stencils(dir/(name+".npz"),grid.shape,c);
+        save_stencils(dir/(name+"-folded.npz"),grid.shape,canonical_rows(grid.shape,c));
+        const auto historical=load_stencils(dir/(name+"-core.npz"),grid.shape);
+        const auto q=quadratic_rows(grid.shape,c);
+        if (quadratic_digest(quadratic_rows(grid.shape,historical))!=quadratic_digest(q))
+            throw std::runtime_error(name+" CSR differs from the installed Core stencil");
+        save_quadratic(dir/(name+"-csr.npz"),q);
+        return q;
+    };
+    auto combined=combine_constraints(std::array{compare("pairs",pairs),compare("samples",samples),
+                                                 compare("afv",fibres),compare("second",samples)});
+    expect(combined.has_value());
+    std::cout<<quadratic_digest(*combined)<<'\n';
+    save_quadratic(dir/"combined.npz",*combined);
+    const StencilBlock direct{grid.shape,&pairs},grouped{grid.shape,&samples},physical{grid.shape,&fibres};
+    const auto slots=concat_stencil_constraints(std::array{direct,grouped,StencilBlock{},physical,grouped});
+    expect(slots && quadratic_digest(quadratic_rows(grid.shape,*slots))==quadratic_digest(*combined));
+    save_stencils(dir/"joined.npz",grid.shape,*slots);
+    save_quadratic(dir/"revised.npz",with_targets(*combined,data("replacement").data));
+    save_quadratic(dir/"scalar.npz",with_targets(*combined,std::array{-1.25}));
+    const auto reference=load_quadratic(dir/"combined-core.npz");
+    expect(quadratic_digest(reference)==quadratic_digest(*combined));
+    auto& c=combined->rows;
+    c.fixed=data("fixed");
+    const Observations obs{data("target"),data("confidence"),data("mask")};
+    SolveOptions options_cpu;
+    options_cpu.rtol=1e-12;
+    auto result=solve(obs,geometry,options_cpu,c);
+    expect(result.converged && verify_field(obs,geometry,result.field,options_cpu,c).converged);
+    save_array(dir/"solution.npy",result.field);
+    std::vector<wf::Row> rows;
+    for (std::size_t i=0;i<c.weights.data.size();++i) {
+        wf::Row row{c.weights.data[i],c.targets.data[i],{}};
+        for (std::size_t j=c.indptr.data[i];j<c.indptr.data[i+1];++j)
+            row.terms.push_back({std::size_t(c.nodes.data[j]),c.coefficients.data[j]});
+        rows.push_back(std::move(row));
+    }
+    const std::vector<std::int64_t> ids(c.groups.data.begin(),c.groups.data.end());
+    const wf::ConsensusOperator op(combined->columns,rows,ids);
+    const auto centers=data("centers");
+    save_array(dir/"centered.npy",{{rows.size()},op.residual(result.field.data,centers.data)});
+    save_array(dir/"residual.npy",{{rows.size()},op.residual(result.field.data)});
+}
 } // namespace
 
-int main() try {
+int main(int argc,char** argv) try {
+    if (argc==3 && std::string(argv[1])=="--exchange") {
+        exchange(argv[2]);
+        return 0;
+    }
+    expect(argc==1);
+    direct();
     grids();
     probability();
     auto tmp=(fs::temp_directory_path()/"wf-inputs-XXXXXX").string();

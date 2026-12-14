@@ -45,3 +45,48 @@ contract checks and requires the matching `runtime.lock.json` beside the snapsho
 The tests do not verify a deployed login provider, reverse proxy, production
 database, container image or execution of a scientific job on a worker.
 Keep the [deployment checks](qualification.md#release-evidence) separate.
+
+## Rehearse PostgreSQL and CPU job publication
+
+Use the installed environments above. Run this check separately from the
+SQLite check. The PostgreSQL mode adds a subprocess for the preview service.
+It applies the Studio migrations to a disposable database before starting the API.
+No deployment URLs, sessions or database credentials are needed.
+
+For a native Linux PostgreSQL installation, put `initdb`, `postgres` and
+`pg_isready` on PATH. The server uses loopback TCP and a new SCRAM password.
+
+```sh
+studio/.venv/bin/python -I -B tools/studio_loopback.py \
+  --cli-python "$SCIENCE_PYTHON" --postgres local
+```
+
+On the [private Linux runner](ci-runner.md), select `--postgres docker`.
+This mode starts only the database service from the isolated Compose restore
+fixture. It uses a private Unix socket and publishes no ports.
+
+By default, two worker clients compete for one CPU demo. The test requires
+one assignment and rejects a heartbeat from the other worker. The owner
+reports a heartbeat, executes the installed CLI in a test process and submits
+the result twice. The second completion must be idempotent. This host test
+leaves the production worker launcher unchanged.
+
+To run the production worker process, set `CLI_IMAGE_ID` to the
+`local_image_id` from the [verified CPU image build](image.md#build-an-integrated-image)
+for the current commit. Use a dedicated local rootless daemon.
+
+```sh
+studio/.venv/bin/python -I -B tools/studio_loopback.py \
+  --cli-python "$SCIENCE_PYTHON" --postgres docker --worker-image "$CLI_IMAGE_ID"
+```
+
+The worker mode checks the image ID and revision label before dispatch.
+The worker launches the demo without a network. Container UID 0 maps to
+the unprivileged runner account on the rootless daemon. Image errors fail
+the test. The worker mode requires the attempt to record its container and image.
+
+Both modes execute a scheduler tick and check one successful attempt.
+They compare the field receipt with the run manifest, checkpoint, API
+observation and verified PostgreSQL artifact. Physical review remains
+`UNVALIDATED`. The local identity adapter, host preview and test database
+leave deployment authentication, cross-host mounts and remote workers open.

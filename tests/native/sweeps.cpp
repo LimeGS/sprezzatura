@@ -1,4 +1,6 @@
 #include "wf/sweeps.hpp"
+#include "../../engine/src/workflow/row_replay.hpp"
+#include "../../engine/src/solvers/field_replay_cuda.hpp"
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 
@@ -284,7 +286,11 @@ void paged(const Path& dir) {
         save_array(prep/"observed.npy",observed.mask,"|b1");
         save_array(saved/"observed.npy",observed.mask,"|b1");
         save_array(saved/"field.npy",solution.field);
-        const auto audit=parse_json(verify_streamed(r,options.output,1));
+        auto streamed=r;
+        streamed.resources.spill_rows=true;
+        const auto audit=parse_json(verify_streamed(streamed,options.output,1));
+        check(audit.at("paged_windows").size_value()==audit.at("windows").size_value(),
+              "grouped verification ignored spill_rows");
         check(audit.at("implicit_gauge").boolean()==(last==1) &&
               std::abs(audit.at("rhs_norm").number()-reference.rhs_norm)<1e-11,
               "streamed audit differs from resident");
@@ -389,7 +395,7 @@ void constrained(const Path& dir,int mode) {
     auto result=run();
     compare(result,true);
     check(result.dump()==run().dump(),"reopening constrained solve changed it");
-    if (mode==1 || mode==3 || mode==5) {
+    {
         auto d=read_json(file).object();
         auto solver=d.at("solver").object();
         solver["spill_rows"]=Json(true);
@@ -397,13 +403,26 @@ void constrained(const Path& dir,int mode) {
         write(file,Json(d).dump());
         auto expected=load_array(options.output/result.at("field").str());
         options.output=dir/"replay";
-        if (mode==5) reject(run);
-        else {
-            auto paged=run();
-            compare(paged,true);
-            check(load_array(options.output/paged.at("field").str()).data==expected.data,
-                  "replay changed multiplicative sweep");
-        }
+        options.iterations=2;
+        auto paused=run();
+        compare(paused,false);
+        options.iterations.reset();
+        int calls=0;
+        options.stop=[&]{return ++calls==4;};
+        check(run().dump()==paused.dump() && !fs::exists(options.output/"sweep-3"),
+              "published incomplete replay");
+        options.stop={};
+        auto paged=run();
+        compare(paged,true);
+        check(load_array(options.output/paged.at("field").str()).data==expected.data &&
+              paged.at("residual").number()==result.at("residual").number() &&
+              paged.at("rhs_norm").number()==result.at("rhs_norm").number() &&
+              paged.at("sweeps").size_value()==result.at("sweeps").size_value() &&
+              paged.dump()==run().dump(),"replay changed multiplicative sweep");
+        d=read_json(file).object();
+        solver.erase("spill_rows");
+        d["solver"]=Json(solver);
+        write(file,Json(d).dump());
     }
     if (mode==0) {
         options.output=dir/"continuous";
@@ -477,7 +496,32 @@ void fibres(const Path& dir) {
         const auto solved=load_array(o.output/result.at("field").str());
         for (std::size_t i=0;i<count;++i)
             check(std::abs(reference.field.data[i]-solved.data[i])<1e-7,"Qual field mismatch");
+        const auto prep=o.output/"prepare/data",saved=o.output/"field/data";
+        fs::create_directories(prep);
+        fs::create_directories(saved);
+        save_array(prep/"target.npy",obs.target);
+        save_array(prep/"weights.npy",obs.weights);
+        save_array(prep/"observed.npy",obs.mask,"|b1");
+        save_array(saved/"observed.npy",obs.mask,"|b1");
+        save_array(saved/"field.npy",solved);
+        const auto audit=parse_json(verify_streamed(resident,o.output,16));
+        check(audit.at("paged_windows").size_value()==2 &&
+              audit.at("rhs_norm").number()==result.at("rhs_norm").number() &&
+              audit.at("residual").number()==result.at("residual").number(),
+              "streamed Qual differs from sweep verification");
         if (active) {
+            auto mixed=resident;
+            mixed.map_shape=mixed.shape;
+            reject([&]{(void)verify_streamed(mixed,o.output,16);});
+            auto cropped=resident;
+            cropped.qual.lo={0,0,0,0};
+            cropped.qual.hi=channels.shape;
+            reject([&]{(void)verify_streamed(cropped,o.output,16);});
+            if (resident.qual_support) {
+                auto member=resident;
+                member.qual_support.key="unused";
+                reject([&]{(void)verify_streamed(member,o.output,16);});
+            }
             auto request=read_json(file).object();
             auto replay=request.at("solver").object();
             replay["spill_rows"]=Json(true);
@@ -581,8 +625,176 @@ void row_replay(const Path& dir,std::size_t n,bool capacity=false) {
                               report.at("residual").number());
     };
     auto actual=run(true);
-    if (capacity) return;
-    check(actual==run(false),"paged PCG differs from resident field or residual");
+    if (!capacity) check(actual==run(false),"paged PCG differs from resident field or residual");
+    // verify --chunk can be requested even when the original recipe did
+    // not opt into a paged solver. Replaying must also bound dense crops.
+    data.erase("solver");
+    const auto recipe=read_recipe(Json(data),dir);
+    const auto prep=dir/"prepare/data",saved=dir/"field/data";
+    fs::create_directories(prep);
+    fs::create_directories(saved);
+    fs::copy_file(dir/"g.npy",prep/"target.npy");
+    fs::copy_file(dir/"w.npy",prep/"weights.npy");
+    fs::copy_file(dir/"m.npy",prep/"observed.npy");
+    fs::copy_file(dir/"m.npy",saved/"observed.npy");
+    save_array(saved/"field.npy",{{2,3,5},actual.first});
+    const auto audit=parse_json(verify_streamed(recipe,dir,5));
+    check(audit.at("paged_windows").size_value()==1 &&
+          audit.at("residual").number()==actual.second,"dense pair audit differs from solver");
+}
+
+// Three visits per label span several disk pages. Shared columns and an
+// empty exterior row test the rank-one diagonal and both target vectors.
+void grouped_replay(const Path& dir) {
+    using namespace wf;
+    constexpr std::size_t n=18,labels=4103;
+    Vector x(n);
+    for (std::size_t i=0;i<n;++i) x[i]=.3*(i+1);
+    disk::RowReplay paged(dir,n);
+    disk::RowPage page;
+    std::vector<Row> rows;
+    std::vector<std::int64_t> ids;
+    for (std::size_t i=0;i<3*labels;++i) {
+        const auto label=i%labels;
+        const double weight=label ? .3*(1+i%5) : 0;
+        auto& row=rows.emplace_back(Row{weight,.7*(i%9),{}});
+        ids.push_back(label);
+        for (std::size_t j=0;i%19 && j<n;++j) {
+            const double c=(j%2 ? -.3 : .4)*(i%7+1);
+            row.terms.push_back({j,c});
+            page.columns.push_back(j);
+            page.coefficients.push_back(c);
+        }
+        page.starts.push_back(page.columns.size());
+        page.weights.push_back(weight);
+        page.groups.push_back(label);
+        page.current.push_back(row.target);
+        page.rhs.push_back(-.17*(i%11));
+        if (page.weights.size()==4096 || page.columns.size()>=65536) paged.append(page);
+    }
+    paged.append(page);
+    const ConsensusOperator reference(n,rows,ids);
+    const detail::ReplaySource source{paged,n};
+    const detail::PluginReplay bridge(&source,detail::ReplaySource::visit,n);
+    check(bridge.anchor() && bridge.diagonal()==reference.diagonal() &&
+          bridge.rhs(false)==reference.rhs() && bridge.matvec(x)==reference.matvec(x),
+          "grouped replay disagrees with resident operator");
+    for (std::size_t i=0;i<rows.size();++i) rows[i].target=-.17*(i%11);
+    check(paged.rhs(true)==ConsensusOperator(n,rows,ids).rhs(),"grouped fixed RHS changed");
+    reject([&]{ (void)bridge.rhs(true); });
+    reject([&]{ (void)detail::PluginReplay(&source,detail::ReplaySource::visit,n+1).diagonal(); });
+    reject([&]{ (void)detail::PluginReplay(&source,nullptr,n); });
+}
+
+// One group spans all pages. Half its rows are exterior-only, so the
+// expected scalar diagonal is n/2 - (n/2)^2/n and the mean target is one.
+void group_capacity(const Path& dir) {
+    constexpr std::size_t n=524288;
+    disk::RowReplay replay(dir,1);
+    disk::RowPage page;
+    for (std::size_t i=0;i<n;++i) {
+        if (i<n/2) {
+            page.columns.push_back(0);
+            page.coefficients.push_back(1);
+        }
+        page.starts.push_back(page.columns.size());
+        page.weights.push_back(1);
+        page.current.push_back(i<n/2 ? 2 : 0);
+        page.rhs.push_back(i<n/2 ? 0 : 2);
+        page.groups.push_back(0);
+        if (page.weights.size()==4096) replay.append(page);
+    }
+    replay.append(page);
+    check(replay.anchor() && replay.diagonal()==wf::Vector{n/4.} &&
+          replay.matvec(wf::Vector{4})==wf::Vector{double(n)} &&
+          replay.rhs(false)==wf::Vector{n/2.} && replay.rhs(true)==wf::Vector{-double(n)/2},
+          "lost wide consensus group");
+}
+
+void preconditioned(const Path& dir) {
+    const auto config=fixture(dir,2);
+    archive(dir,false);
+    auto data=read_json(config).object();
+    data["constraints"]=Json(std::string("rows.npz"));
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    auto run=[&](std::string name,std::string policy,bool spill,int chunk) {
+        auto solver=data.at("solver").object();
+        solver["preconditioner"]=Json(policy);
+        solver["spill_rows"]=Json(spill);
+        solver["chunk"]=parse_json(std::to_string(chunk));
+        data["solver"]=Json(solver);
+        write(config,Json(data).dump());
+        o.output=dir/name;
+        auto advance=[&]{return parse_json(scroll_solve(config,o));};
+        o.iterations=0;
+        check(!advance().at("global_converged").boolean(),"trivial preconditioner test");
+        o.iterations.reset();
+        auto result=advance();
+        check(result.at("preconditioner").str()==policy && result.at("global_converged").boolean() &&
+              advance().dump()==result.dump(),"local preconditioner replay mismatch");
+        return result;
+    };
+    for (const std::string policy:{"amg","spectral"}) {
+        const auto chunk=policy=="amg" ? 2 : 5;
+        const auto resident=run(policy,policy,false,chunk);
+        const auto paged=run(policy+"-paged",policy,true,chunk);
+        check(resident.at("field_sha256").str()==paged.at("field_sha256").str() &&
+              resident.at("residual").number()==paged.at("residual").number() &&
+              resident.at("sweeps").size_value()==paged.at("sweeps").size_value(),
+              "paging changed preconditioned solve");
+    }
+    reject([&]{run("partial-face","spectral",true,2);});
+    check(fs::exists(o.output/"sweep-0") && !fs::exists(o.output/"sweep-1"),
+          "invalid spectral mask advanced checkpoint");
+    reject([&]{run("invalid","unknown",true,2);});
+    check(!fs::exists(o.output),"unknown preconditioner created a checkpoint");
+}
+
+// Invoked on real devices only. Force nonlocal, centered rows so a plugin
+// that drops the callback or its shifted targets cannot pass the comparison.
+void cuda_replay(const Path& dir,int devices) {
+    const auto config=fixture(dir,2);
+    archive(dir,false);
+    auto data=read_json(config).object();
+    data["constraints"]=Json(std::string("rows.npz"));
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    auto run=[&](std::string name,const std::string& device,bool spill,bool resume) {
+        auto solver=data.at("solver").object();
+        solver["device"]=parse_json(device);
+        solver["spill_rows"]=Json(spill);
+        data["solver"]=Json(solver);
+        write(config,Json(data).dump());
+        o.output=dir/name;
+        auto advance=[&]{return parse_json(scroll_solve(config,o));};
+        if (resume) {
+            o.iterations=1;
+            check(!advance().at("global_converged").boolean(),"trivial grouped GPU test");
+        }
+        o.iterations=3;
+        const auto result=advance();
+        check(result.at("sweeps").size_value()==3 && result.dump()==advance().dump(),
+              "CUDA replay restart mismatch");
+        if (name!="cpu" && spill) {
+            check(result.at("row_operator").str()=="host-paged-fp64" &&
+                  result.at("schedule").str()=="zyx" && result.at("stencil_rows").size_value()==4,
+                  "missing CUDA replay identity");
+            std::cout<<result.dump()<<'\n';
+        }
+        return load_array(o.output/result.at("field").str()).data;
+    };
+    const auto cpu=run("cpu",R"("cpu")",false,false);
+    for (int count=1;count<=devices;++count) {
+        const std::string d=count==1 ? R"("cuda:0")" : R"(["cuda:0","cuda:1"])";
+        const auto tag=std::to_string(count);
+        const auto resident=run("resident"+tag,d,false,false);
+        const auto paged=run("paged"+tag,d,true,true);
+        check(paged==run("continuous"+tag,d,true,false),"paged GPU checkpoint altered solve");
+        for (std::size_t i=0;i<cpu.size();++i)
+            check(std::abs(cpu[i]-paged[i])<=1e-9 && std::abs(resident[i]-paged[i])<=1e-9,
+                  "paged GPU field differs from resident reference");
+    }
 }
 
 void dense_pairs(const Path& dir) {
@@ -844,6 +1056,8 @@ void parallel_replay(const Path& dir,int devices,int chunk) {
         unsetenv("WF_CUDA_LIBRARY");
         reject([&]{run("unavailable",R"("device":"cuda:0")");});
         check(!fs::exists(dir/"unavailable"),"unexpected CPU fallback");
+        reject([&]{run("no-replay",R"("device":"cuda:0","spill_rows":true)");});
+        check(!fs::exists(dir/"no-replay"),"unexpected CPU fallback for paged rows");
         return;
     }
     auto gpu=run("single",R"("device":"cuda:0")");
@@ -948,6 +1162,7 @@ int main(int argc,char** argv) try {
     if (argc==2 && std::string(argv[1])=="--row-capacity") {
         Scratch tmp;
         row_replay(tmp.dir/"replay",524288,true);
+        group_capacity(tmp.dir);
         return 0;
     }
     if (argc==3 && std::string(argv[1])=="--benchmark-devices") {
@@ -965,6 +1180,7 @@ int main(int argc,char** argv) try {
         Scratch tmp;
         check(std::string(argv[2])=="1" || std::string(argv[2])=="2","expected one or two devices");
         parallel_replay(tmp.dir/"devices",argv[2][0]-'0',2);
+        cuda_replay(tmp.dir/"cuda-replay",argv[2][0]-'0');
         return 0;
     }
     check(argc==1,"invalid fixture command");
@@ -976,6 +1192,8 @@ int main(int argc,char** argv) try {
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");
     dense_pairs(tmp.dir/"dense");
+    grouped_replay(tmp.dir);
+    preconditioned(tmp.dir/"policies");
     row_replay(tmp.dir/"replay",16385);
     malformed(tmp.dir/"invalid");
     return 0;

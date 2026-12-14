@@ -272,6 +272,9 @@ void exercise() {
     write(f.base/"target.npy","stale source");
     f.reject();
     f.request.erase("inputs");
+    f.request["restart_solver"]=parse_json(R"({"spill_rows":true})");
+    f.reject();
+    f.request.erase("restart_solver");
     auto report=f.call(f.base/"field-only");
     check(!report.has("restart") && !fs::exists(f.base/"field-only/solve.json"),"inferred restart");
 }
@@ -319,6 +322,30 @@ void committed_seed() {
     options.binary_sha256=f.sha;
     auto replay=parse_json(scroll_solve(out/"solve.json",options));
     check(replay.at("global_converged").boolean(),"restart from partial sweep did not converge");
+
+    for (const auto* invalid:{R"({"chunk":1})",R"({"spill_rows":"true"})",
+                              R"({"device":"cuda:0","preconditioner":"amg"})"}) {
+        f.request["restart_solver"]=parse_json(invalid);
+        f.reject();
+    }
+    f.request["restart_solver"]=parse_json(R"({"spill_rows":true,"preconditioner":"amg","workers":2})");
+    auto paged=f.base/"paged";
+    const auto recovered=f.call(paged);
+    check(recovered.at("field_sha256").str()==receipt.at("field_sha256").str() &&
+          recovered.at("restart").at("residual").number()==receipt.at("restart").at("residual").number(),
+          "paging altered the zero-sweep check");
+    options.output=f.base/"paged-solve";
+    options.iterations=0;
+    check(!parse_json(scroll_solve(paged/"solve.json",options)).at("global_converged").boolean(),
+          "incomplete seed passed the zero-sweep check");
+    options.iterations.reset();
+    const auto solved=parse_json(scroll_solve(paged/"solve.json",options));
+    check(solved.at("spill_rows").boolean() && solved.at("preconditioner").str()=="amg" &&
+          solved.at("global_converged").boolean() && solved.at("lanes").array().size()==2 &&
+          solved.at("chunk").size_value()==2 && solved.at("sweeps").size_value()==1 &&
+          solved.dump()==scroll_solve(paged/"solve.json",options),
+          "paged recovery did not preserve controls");
+    f.request.erase("restart_solver");
 
     // A pending trilinear step is not applied twice. Names and digests
     // are checked even though the new recurrence never loads the operator.

@@ -11,6 +11,7 @@
 #include "sweep_archive.hpp"
 #include "afv_recipe.hpp"
 #include "cuda_field.hpp"
+#include "../solvers/field_replay_cuda.hpp"
 #include <future>
 
 #include <algorithm>
@@ -65,12 +66,14 @@ struct Plan {
     Index pair_count=0,hard_count=0;
     double pair_weight=3;
     bool gauge=true,spill_rows=false;
+    int policy=WF_FIELD_JACOBI;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
     Json::List hardware;
     std::vector<int> devices{-1};
     std::unique_ptr<void,device::CloseLibrary> cuda;
     device::Solver solve=wf_field_solve_v1;
+    decltype(&wf_field_solve_replay_v1) cuda_replay=nullptr;
     disk::StencilStore archive;
     std::map<Path,std::string> inputs;
     std::string digest;
@@ -113,9 +116,14 @@ struct Plan {
             expect("method","schwarz");
             devices=device::sweep_devices(s);
             if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
-            require(!spill_rows || devices.front()<0,"spill_rows requires CPU");
             expect("dtype","float64");
-            expect("preconditioner","jacobi");
+            if (s.has("preconditioner")) {
+                const auto& name=s.at("preconditioner").str();
+                if (name=="amg") policy=WF_FIELD_AMG;
+                else if (name=="spectral") policy=WF_FIELD_SPECTRAL;
+                else require(name=="jacobi","unknown local preconditioner");
+            }
+            require(devices.front()<0 || policy==WF_FIELD_JACOBI,"CUDA windows require Jacobi");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
             if (s.has("chunk")) chunk=s.at("chunk").size_value();
             if (s.has("maxiter")) maxiter=s.at("maxiter").size_value();
@@ -213,7 +221,6 @@ struct Plan {
                 }
             }
             archive.read(r,mask,count,root.parent_path());
-            require(!spill_rows || !archive.grouped(),"spill_rows requires independent stencil rows");
         }
 
         // A single remote prior or hard point fixes the constant mode
@@ -262,6 +269,10 @@ struct Plan {
                 hardware.emplace_back(Object{{"uuid",Json(uuid)},{"major",number(card.major)},
                     {"minor",number(card.minor)},{"runtime",number(card.runtime_version)},
                     {"driver_api",number(card.driver_version)}});
+            }
+            if (spill_rows) {
+                cuda_replay=reinterpret_cast<decltype(cuda_replay)>(dlsym(cuda.get(),"wf_field_solve_replay_v1"));
+                require(cuda_replay,"CUDA plugin lacks FP64 row replay");
             }
             identity+=Json(hardware).dump();
             require(inputs.at(lib)==file_hash(lib),"CUDA library changed during probe");
@@ -480,9 +491,27 @@ struct Window {
                 " x="+std::to_string(lo[2])+" on ";
             return text+(device_id<0 ? std::string("cpu") : "cuda:"+std::to_string(device_id))+")";
         };
-        if (rows.replay) report=wf::detail::replay_solve(in,result.data(),*rows.replay);
-        else if (p.solve(&in,result.data(),result.size(),&report,error))
-            throw std::runtime_error(wf::error_text(error)+where());
+        auto failed=[&] {
+            error[sizeof(error)-1]=0;
+            return std::runtime_error((device_id<0 ? wf::error_text(error) : std::string(error))+where());
+        };
+        if (rows.replay && device_id>=0) {
+            const wf::detail::ReplaySource source{*rows.replay,in.nodes};
+            require(p.cuda_replay,"missing CUDA replay solver");
+            if (p.cuda_replay(&in,&source,wf::detail::ReplaySource::visit,result.data(),
+                              result.size(),&report,error))
+                throw failed();
+        } else if (rows.replay) {
+            try {
+                report=wf::detail::replay_solve(in,result.data(),*rows.replay,p.policy,
+                    [&](const auto& visit) { rows.replay->visit_rows(visit); });
+            } catch (const std::exception& e) { throw std::runtime_error(std::string(e.what())+where()); }
+        } else if (p.policy!=WF_FIELD_JACOBI) {
+            wf_field_preconditioner_v1 metadata{};
+            if (wf_field_solve_preconditioned_v1(&in,p.policy,result.data(),result.size(),&report,&metadata,error))
+                throw failed();
+        } else if (p.solve(&in,result.data(),result.size(),&report,error))
+            throw failed();
         if (!(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
               std::isfinite(report.residual_scale) && report.residual_scale>0 &&
               report.residual_norm<=in.rtol*report.residual_scale))
@@ -685,6 +714,9 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
     if (p.spill_rows) receipt["spill_rows"]=Json(true);
+    if (p.policy!=WF_FIELD_JACOBI)
+        receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" : "spectral"));
+    if (p.cuda_replay) receipt["row_operator"]=Json(std::string("host-paged-fp64"));
     if (p.devices.front()>=0 || p.devices.size()>1) {
         Json::List lanes;
         for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));

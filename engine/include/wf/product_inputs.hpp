@@ -32,6 +32,18 @@ struct MeshSummary {
 MeshSummary summarize_mesh(const Mesh& level);
 
 using EndpointPair=std::array<Vec,2>;
+// Cumulative length starts at zero. Scale each edge before accumulation.
+std::vector<double> curve_arclength(std::span<const Vec> points,double scale=1);
+// Closed bounds and pitch use the input XYZ units. Keep one series per
+// retained edge, or return its ordered adjacent pairs without bridging gaps.
+std::vector<std::vector<Vec>> spline_samples(std::span<const Vec> points,Vec low,Vec high,
+                                             double pitch,std::size_t max_pairs=1U<<20);
+std::vector<EndpointPair> spline_pairs(std::span<const Vec> points,Vec low,Vec high,
+                                       double pitch,std::size_t max_pairs=1U<<20);
+// Historical spline support uses voxel XYZ on a flat ZYX mask. Return
+// half-open ranges of original points after dropping unsupported edges.
+std::vector<NodePair> supported_pieces(std::span<const Vec> points,Shape shape,
+                                       std::span<const bool> support,std::size_t max_probes=1U<<24);
 // Input is one ordered polyline. Lag is arclength in the same units as XYZ.
 std::vector<EndpointPair> chain_pairs(std::span<const Vec> points,double lag,double stride_fraction=.5);
 

@@ -10,7 +10,9 @@ They use only the standard library. They parse the source without loading a prod
 python -I tools/science_inventory.py
 python -I tools/science_inventory.py --csv > /tmp/science.csv
 python -I tools/science_inventory.py --csv --kind gap
-python -I tools/science_inventory.py --csv --kind review --public
+python -I tools/science_inventory.py --csv --kind review
+python -I tools/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
+python -I tools/science_inventory.py --csv --role constraints
 python -m unittest discover -s tests -p science_inventory_test.py
 ```
 
@@ -32,8 +34,9 @@ An indirect call can have an empty column. A reference can occur without a call.
 | Kind | Meaning |
 | --- | --- |
 | candidate | A named native entry covers the stated use case by inspection. Compare outputs before claiming parity. |
-| alternative | A related path changes the algorithm, format or scope. Check the difference in the last column. |
+| alternative | A related path changes the algorithm, format or scope. Check the difference in `scope`. |
 | gap | The review found no direct entry for this operation. Investigate the stated task. |
+| helper | An internal or nested implementation detail with a role and a public comparison target. |
 | review | This definition has no classification yet. It can be a private helper or an existing binding. |
 | ai, control, reference | Optional AI, orchestration or reference code identified by review. |
 | vendor, signature | Vendored code or an overload declaration. |
@@ -41,12 +44,50 @@ An indirect call can have an empty column. A reference can occur without a call.
 Definition counts cannot measure feature completion. Several functions can share a kernel.
 For command compatibility, see [compatibility.csv](compatibility.csv) and the [catalog](catalog.md).
 
+## Trace a helper
+
+The [helper map](science-helpers.csv) assigns 1,713 previously unclassified sites across 164 modules.
+The initial review covered 365 Core sites, 1,144 CLI sites and 204 SDK sites.
+Keep the existing direct mappings, module policies, vendor code and overload declarations separate.
+
+1. Find the helper in the CSV by path, qualified name, line and column.
+2. Read its primary role. A helper can contribute to several operations.
+3. Follow `comparison` to the public name in the [science map](science-map.csv).
+4. Read `comparison_kind` and `comparison_scope` before selecting a test.
+5. Compare outputs and any relevant limits on the target revision.
+
+For example, `core.block_solver:solve_blocks.verify_checkpoint` contributes to verification.
+Its enclosing operation is `core.block_solver:solve_blocks`.
+The comparison symbol and test apply to that operation. The direct symbol and test columns stay empty for the helper.
+The route can omit historical checkpoint behavior. Verify interrupted runs independently.
+
+| Role | Inspect |
+| --- | --- |
+| numerics, constraints | Arithmetic, solver updates, row construction and gauge handling |
+| geometry, sampling | Coordinates, topology, interpolation and support |
+| verification, validation | Output checks and bounds, or input and state checks |
+| storage, encoding, identity | Persistence, representation and provenance |
+| checkpoint, resources | Restart state, leases, cache ownership and budgets |
+| dispatch, control | Device or worker selection, scheduling and workflow decisions |
+| binding, inference | Foreign interfaces and prediction handling |
+
+Each helper has an explicit name in one row. Group names only when they share a role and comparison.
+Use `module:qualified.name` for the public comparison. A nested helper follows the enclosing public function when available.
+For a shared helper, select one relevant operation. This selection is a review judgment. The index does not establish runtime reachability.
+
+Use the `site` column to distinguish repeated names. For example, two lambdas can share a line.
+Repeated labels have one-based suffixes such as `#1` and `#2` in syntax tree traversal order.
+Blank lines leave the keys unchanged. Recheck the assignments after moving or replacing a definition.
+The tool rejects stale or duplicate keys, unknown roles, missing public targets and mismatched enclosing operations.
+The repository test reports unclassified sites. A zero count records inventory coverage only.
+Neither the role nor the comparison target establishes a native implementation or equivalent results.
+
 ## Prioritize comparisons
 
 1. Check evaluation splits for disjoint fibre IDs and reproducible selection.
 2. Compare topology profiles, chart offsets and constraints across disconnected segments.
 3. Check decimation, atlas queries and seam welding on fixtures with holes and overlapping charts.
-4. Review the public names without a classification. Identify which operations need a standalone entry.
+4. Inspect the helpers associated with each alternative. Check input validation, resource usage and recovery.
 
 Edit [science-map.csv](science-map.csv) when you review a function.
 Use a dotted module with prefix `core`, `cli` or `sdk`, then space-separated qualified names.

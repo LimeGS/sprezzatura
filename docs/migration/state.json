@@ -1,4 +1,116 @@
 {
+  "cpu_integration_and_paging": {
+    "date": "2026-12-14",
+    "scope": "Local Linux x86-64 CPU integration. Synthetic scientific operations and one real CT crop. No release or deployed acceptance.",
+    "source_inventory": {
+      "definitions": 3429,
+      "unclassified": 0,
+      "helpers": 1713,
+      "public_names": {
+        "ai": 17,
+        "alternative": 373,
+        "candidate": 302,
+        "control": 408,
+        "reference": 111,
+        "signature": 5,
+        "vendor": 153
+      },
+      "entries_sha256": "4c522aff498df412fb9015cd74a331445c484b625f98e33caeee9b2120a56f74",
+      "source_sha256": "8df60774fb04b4c630014e8555abc39ce3c9d054bb8ec2290e48a4ad91c943f4"
+    },
+    "cpu": {
+      "native_tests": 82,
+      "field_sdk_suites": 18,
+      "qual_geometry_adapter_tests": 40,
+      "amg_comparisons": 12,
+      "max_fibre_field_difference": 2.22e-16,
+      "correction_helical_cases": 6,
+      "ordinary_fold_windows": 52,
+      "address_space_MiB": 128,
+      "spill_pairs": 524288,
+      "real_crop": "PHerc0139-w035-rectified",
+      "crop_max_error_sheets": 0.002646745530829886,
+      "crop_acceptance": "numerical only"
+    },
+    "toolkit": {
+      "sm": 75,
+      "nvcc": "13.0.88",
+      "device_replay": "compiled",
+      "hardware_validation": false
+    },
+    "operations": {
+      "routes_checked": 59,
+      "scientific_profile": "all",
+      "counts": {
+        "BLOCKED": 4,
+        "FAIL": 5,
+        "NOT_RUN": 5,
+        "PASS": 45
+      },
+      "profile_checks_passed": false,
+      "matrix_sha256": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+      "runner_sha256": "2df4da79f48aae23e874a2632e0fe5e0856d02ad65c31e2c4d2e7b6108596cc9",
+      "identity": {
+        "cli_python_sha256": "a2c002a2cb5fb4e76acc2abc5b2f21d8221641b959cb2d670bde0c8e29846fb9",
+        "core_python_sha256": "a006be0d6031a3933e75ec14d939acc5c4f5091f2ce2c43cc4423e208fb9160e",
+        "fixtures_sha256": "04b7aa3e6436a41e7a991dbf6df993956441ce5b50788c4ec36a4db60b98e3ef",
+        "python": "3.12.16",
+        "research_sha256": "3dcc77245e1a828dfa11466651cad00d0a99eeabb11872db508f7bb87d69790a",
+        "versions": {
+          "Pillow": "13.0.0",
+          "libigl": "2.6.3",
+          "matplotlib": "3.10.8",
+          "numpy": "2.4.6",
+          "scipy": "1.18.1",
+          "tifffile": "2026.10.15",
+          "torch": "2.10.0+cpu",
+          "winding-field": "2.1.1",
+          "winding-field-cli": "2.1.1"
+        }
+      },
+      "open": {
+        "FAIL": [
+          "constant-sheet prepare",
+          "export-sheets",
+          "sheet-atlas verify",
+          "surface-probe",
+          "tifxyz"
+        ],
+        "NOT_RUN": [
+          "constant-sheet render",
+          "constant-sheet validate",
+          "winding_field.flattening.patch_continue",
+          "surface-atlas",
+          "verify-tifxyz"
+        ],
+        "BLOCKED": [
+          "constant-sheet flatten",
+          "constant-sheet import-native",
+          "models",
+          "surface-geometry-check"
+        ]
+      }
+    },
+    "loopback": {
+      "postgresql": "17.12",
+      "cli_demo_artifacts": 11,
+      "auth": "local OIDC authorization code with PKCE",
+      "browser_cases_per_database": 4,
+      "docker": false,
+      "remote_worker": false
+    },
+    "open": [
+      "373 alternatives and wider reference comparisons",
+      "Symmetric fold selection failed at six of thirteen widths",
+      "Parallel affine fit failed at 58 chains and seed zero",
+      "Portable CPU matrix and installed operation evidence incomplete",
+      "Resident AMG hierarchy, full-crop memory and verification outside supported paging profiles",
+      "Deployed image and remote worker checks",
+      "Physical review, CUDA device tests, representative scale and macOS ARM64"
+    ],
+    "qualified": false,
+    "only_hardware_remaining": false
+  },
   "cuda_cell_rows": {
     "date": "2026-12-14",
     "scope": "Optional cell row entry points of the CUDA field library for resident solves. Host packing, CSR comparison and kernel arithmetic on a CPU. NVCC 12.0 compile and link for compute capability 7.5.",

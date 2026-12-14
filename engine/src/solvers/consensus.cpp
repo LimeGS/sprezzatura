@@ -102,20 +102,27 @@ Vector ConsensusOperator::adjoint(std::span<const double> values) const {
     return out;
 }
 
-Vector ConsensusOperator::center(Vector values, bool weighted) const {
+Vector ConsensusOperator::center(Vector values, bool weighted,
+                                 std::span<const double> center_weights) const {
     // Keep Core's order: weight first, then subtract the weighted mean
     // contribution. Unweighted residuals instead subtract the mean directly.
     if (weighted)
         for (std::size_t i = 0; i < rows(); ++i)
             values[i] = multiply(rows_[i].weight, values[i]);
     for (const auto& [id, group] : groups_) {
-        if (group.mass == 0) continue;
+        double mass = group.mass;
+        if (!center_weights.empty()) {
+            mass = 0;
+            for (auto i : group.members) mass = checked(mass + center_weights[i]);
+        }
+        if (mass == 0) continue;
         double total = 0;
         for (auto i : group.members) {
-            const auto v = weighted ? values[i] : multiply(rows_[i].weight, values[i]);
+            const auto w = center_weights.empty() ? rows_[i].weight : center_weights[i];
+            const auto v = weighted ? values[i] : multiply(w, values[i]);
             total = checked(total + v);
         }
-        const auto mean = divide(total, group.mass);
+        const auto mean = divide(total, mass);
         for (auto i : group.members) {
             const auto delta = weighted ? multiply(rows_[i].weight, mean) : mean;
             values[i] = checked(values[i] - delta);
@@ -171,10 +178,21 @@ Vector ConsensusOperator::diagonal() const {
     return out;
 }
 
-Vector ConsensusOperator::residual(std::span<const double> field) const {
+Vector ConsensusOperator::differences(std::span<const double> field) const {
     auto r = apply(field);
     for (std::size_t i = 0; i < rows(); ++i) r[i] = checked(r[i] - rows_[i].target);
-    return center(std::move(r), false);
+    return r;
+}
+
+Vector ConsensusOperator::residual(std::span<const double> field) const {
+    return center(differences(field), false);
+}
+
+Vector ConsensusOperator::residual(std::span<const double> field,
+                                   std::span<const double> center_weights) const {
+    validate(center_weights, rows());
+    for (const auto w : center_weights) require(w >= 0, "negative center weight");
+    return center(differences(field), false, center_weights);
 }
 
 double ConsensusOperator::energy(std::span<const double> field) const {

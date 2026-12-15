@@ -1,4 +1,6 @@
 #include "transactions.hpp"
+#include "session_grid.hpp"
+#include <type_traits>
 #include "wf/pipeline.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
@@ -187,7 +189,7 @@ wf::Problem problem(const Recipe& r,const RunOptions& options,std::size_t chunk=
 
 // The native solver owns the cursor. Initial publication and resume use the
 // same lease for the complete advance, including the final readback.
-Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
+Solution advance(const Recipe& r,const RunOptions& o,std::string& generation,wf::PagedVector* pending) {
     auto p=problem(r,o);
     auto home=o.output/"state";
     const auto budget=o.iterations.value_or(r.solver.maxiter);
@@ -216,6 +218,12 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
         Solution answer;
         answer.iterations=saved.iterations;
         answer.converged=report.converged;
+        if constexpr (std::is_same_v<decltype(saved.field),wf::PagedVector>) {
+            if (pending) {
+                *pending=std::move(saved.field);
+                return answer;
+            }
+        }
         answer.field.shape.assign(r.shape.begin(),r.shape.end());
         answer.field.data.resize(p.nodes());
         for (std::size_t i=0;i<p.nodes();++i) answer.field.data[i]=saved.field[i];
@@ -233,17 +241,32 @@ Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask)
     return constraints_for(r,mask,&source_mask);
 }
 
+bool plain_paged_grid(const Recipe& r) {
+    // All other profiles still require the full independent constraint check.
+    return r.persistent && r.resources.spill_rows && !r.fixed && !r.reference &&
+           !r.reference_weight && !r.pairs && !r.constraints && !r.lower && !r.afv &&
+           !r.qual && !r.initial && !r.winding_cuts && !r.solver.robust_delta && !r.solver.field_atol;
+}
+
 std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool& paused) {
-    auto obs=saved_observations(o.output/"prepare/data");
-    auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
+    const auto prepared=o.output/"prepare/data";
+    const bool paged=plain_paged_grid(r);
+    Observations obs;
+    Constraints c;
+    wf::PagedVector pending;
+    if (!paged) {
+        obs=saved_observations(prepared);
+        c=saved_constraints(r,prepared,obs.mask);
+    }
     std::string generation;
     if (!r.cuda_library.empty()) {
         const auto* lib=std::getenv("WF_CUDA_LIBRARY");
         require(lib && r.cuda_library==Path(lib) && file_hash(r.cuda_library)==r.inputs.at(r.cuda_library),
                 "CUDA field library changed");
     }
-    auto solution=r.persistent ? advance(r,o,generation) : solve(obs,r.geometry,r.solver,c);
-    const auto check=verify_field(obs,r.geometry,solution.field,r.solver,c);
+    auto solution=r.persistent ? advance(r,o,generation,paged ? &pending : nullptr) : solve(obs,r.geometry,r.solver,c);
+    const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending)
+                           : verify_field(obs,r.geometry,solution.field,r.solver,c);
     const bool ok=solution.converged && check.converged &&
                   (!r.legacy || check.rhs_norm>0 || check.residual==0);
     Text result;
@@ -268,8 +291,13 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
         paused=true;
         return result.str();
     }
-    save_array(dir/"field.npy",solution.field);
-    save_array(dir/"observed.npy",obs.mask,"|b1");
+    if (paged) {
+        session_grid::save_field(dir/"field.npy",r.shape,pending);
+        fs::copy_file(prepared/"observed.npy",dir/"observed.npy");
+    } else {
+        save_array(dir/"field.npy",solution.field);
+        save_array(dir/"observed.npy",obs.mask,"|b1");
+    }
     return result.str();
 }
 
@@ -279,11 +307,17 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
     if (chunk) {
         report=verify_streamed(r,o.output,chunk);
     } else {
-        auto obs=saved_observations(o.output/"prepare/data");
-        auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
-        auto field=load_array(stored_field);
-        require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
-        const auto check=verify_field(obs,r.geometry,field,r.solver,c);
+        const auto prepared=o.output/"prepare/data";
+        Verification check;
+        if (plain_paged_grid(r)) {
+            check=session_grid::verify(prepared,dir/"data",r.shape,r.geometry,r.solver);
+        } else {
+            auto obs=saved_observations(prepared);
+            auto c=saved_constraints(r,prepared,obs.mask);
+            auto field=load_array(stored_field);
+            require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
+            check=verify_field(obs,r.geometry,field,r.solver,c);
+        }
         require(check.converged && (!r.legacy || check.rhs_norm>0 || check.residual==0),
                 "decoded field failed verification");
     }

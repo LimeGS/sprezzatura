@@ -1,5 +1,7 @@
 #include "wf/error.h"
 #include "wf/solve.hpp"
+#include "wf/arrays.hpp"
+#include "session_grid.hpp"
 
 #include "wf/field.hpp"
 #include "wf/prepared.hpp"
@@ -386,16 +388,8 @@ long double profile_group(const Input& in, const std::vector<Index>& members, Wi
     return median + offset;
 }
 
-// Recompute b-Ax from the unexpanded equations, including full group
-// offsets. A second pass sets every free node to zero for the RHS norm.
-// Neither pass uses the solver's products, preconditioner or recurrence.
-double independent_norm(const Input& in, const Input& lower, const Array* field, long double delta,
-                        Wide* centers = nullptr) {
-    const auto& p = in.request;
-    const auto value = [&](Index index) -> long double {
-        if (field) return field->data[index];
-        return std::isnan(in.fixed[index]) ? 0.0 : in.fixed[index];
-    };
+template<class Value>
+Wide grid_residual(const wf_field_input_v1& p, Value value) {
     std::vector<long double> residual(p.nodes);
     for (Index axis = 0, stride = 1; axis < 3; ++axis) {
         const Index size = p.shape_zyx[2 - axis];
@@ -410,6 +404,34 @@ double independent_norm(const Input& in, const Input& lower, const Array* field,
         }
         stride *= size;
     }
+    return residual;
+}
+
+double finish_norm(long double norm) {
+    require(norm <= std::numeric_limits<double>::max(), "verification norm overflow");
+    const auto converted = checked(static_cast<double>(norm));
+    require(norm == 0 || converted > 0, "verification norm underflow");
+    return converted;
+}
+
+Verification assessment(double error, double residual, double rhs, double rtol) {
+    const auto scale = rhs ? rhs : 1;
+    Verification result{residual, scale, error, !error && residual <= multiply(rtol, scale)};
+    result.rhs_norm=rhs;
+    return result;
+}
+
+// Recompute b-Ax from the unexpanded equations, including full group
+// offsets. A second pass sets every free node to zero for the RHS norm.
+// Neither pass uses the solver's products, preconditioner or recurrence.
+double independent_norm(const Input& in, const Input& lower, const Array* field, long double delta,
+                        Wide* centers = nullptr) {
+    const auto& p = in.request;
+    const auto value = [&](Index index) -> long double {
+        if (field) return field->data[index];
+        return std::isnan(in.fixed[index]) ? 0.0 : in.fixed[index];
+    };
+    auto residual = grid_residual(p, value);
     for (Index i = 0; i < p.pair_count; ++i) {
         const auto a = in.pairs[i * 2], b = in.pairs[i * 2 + 1];
         const auto score = p.pair_weight * (value(b) - value(a));
@@ -447,10 +469,7 @@ double independent_norm(const Input& in, const Input& lower, const Array* field,
         require(std::isfinite(residual[i]), "nonfinite free equation");
         norm = std::hypot(norm, residual[i]);
     }
-    require(norm <= std::numeric_limits<double>::max(), "verification norm overflow");
-    const auto converted = checked(static_cast<double>(norm));
-    require(norm == 0 || converted > 0, "verification norm underflow");
-    return converted;
+    return finish_norm(norm);
 }
 
 // Enclose the additional nonlinear forces at the saved field, then use
@@ -816,15 +835,86 @@ Verification verify_field(const Observations& observations, const Geometry& geom
     const auto residual = independent_norm(in, lower, &field, options.robust_delta,
                                            centers.empty() ? nullptr : &centers);
     const auto rhs = independent_norm(in, lower, nullptr, options.robust_delta);
-    const auto scale = rhs ? rhs : 1;
-    Verification result{residual, scale, error, !error && residual <= multiply(options.rtol, scale)};
-    result.rhs_norm=rhs;
+    auto result = assessment(error, residual, rhs, options.rtol);
     if (options.field_atol) {
         result.field_error_bound = error ? infinity :
             field_bound(in, lower, field, options.robust_delta, centers);
         result.converged &= result.field_error_bound <= options.field_atol;
     }
     return result;
+}
+
+Verification session_grid::verify(const Path& prepared, const Path& solved, Shape shape,
+                                  const Geometry& geometry, const SolveOptions& options,
+                                  const PagedVector* pending) {
+    const Profile profile(options, {});
+    require(!profile.fp32 && profile.device < 0 && options.method == "pcg" &&
+            !options.field_atol && !options.robust_delta, "unsupported paged session verification");
+    const std::vector<Index> dims(shape.begin(), shape.end());
+    const auto count = size_of(dims);
+    const auto [nz, ny, nx] = shape;
+    const auto target = prepared / "target.npy";
+    ArrayReader weights(prepared / "weights.npy"), mask(prepared / "observed.npy");
+    require(count && weights.shape() == dims && mask.shape() == dims &&
+            array_shape(target) == std::vector<Index>{nz, ny, nx, 3}, "prepared grid shape mismatch");
+    std::optional<ArrayReader> field, support;
+    if (pending) require(pending->size() == count, "checkpoint/grid shape mismatch");
+    else {
+        field.emplace(solved / "field.npy");
+        support.emplace(solved / "observed.npy");
+        require(field->shape() == dims && support->shape() == dims, "saved field/grid mismatch");
+    }
+
+    // Strips span multiple rows only when all X fit, and multiple planes only
+    // when all YX fit. A one-node halo includes both incident edges per axis.
+    constexpr Index strip = 8192;
+    const Shape step{std::max<Index>(1, strip / (ny * nx)), std::max<Index>(1, strip / nx), strip};
+    long double norm = 0, rhs = 0;
+    double error = 0;
+    auto scan = [&](Shape start) {
+        Shape end, lo, hi;
+        for (Index d = 0; d < 3; ++d) {
+            end[d] = std::min(shape[d], start[d] + step[d]);
+            lo[d] = start[d] ? start[d] - 1 : 0;
+            hi[d] = std::min(shape[d], end[d] + 1);
+        }
+        Observations obs{load_crop(target, std::array{lo[0],lo[1],lo[2],Index{0}},
+                                           std::array{hi[0],hi[1],hi[2],Index{3}}),
+                         weights.crop(lo, hi), mask.crop(lo, hi)};
+        // The global gauge belongs to the first strip only.
+        Input in(obs, geometry, {}, false, start == Shape{});
+        Array values;
+        if (pending) {
+            values.shape = obs.weights.shape;
+            values.data.reserve(in.request.nodes);
+            for (Index z = lo[0]; z < hi[0]; ++z)
+                for (Index y = lo[1]; y < hi[1]; ++y)
+                    for (Index x = lo[2]; x < hi[2]; ++x)
+                        values.data.push_back((*pending)[(z * ny + y) * nx + x]);
+        } else {
+            values = field->crop(lo, hi);
+            require(support->crop(lo, hi).data == obs.mask.data, "support changed");
+        }
+        error = std::max(error, anchor_error(in, values));
+        const auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
+        const auto source = grid_residual(in.request, [](Index) { return 0.0L; });
+        // Exclude the halo from both reductions. Keep the resident verifier's
+        // ZYX traversal and long-double summation order on the interior.
+        for (Index z = start[0]; z < end[0]; ++z)
+            for (Index y = start[1]; y < end[1]; ++y)
+                for (Index x = start[2]; x < end[2]; ++x) {
+                    const auto i = ((z-lo[0]) * values.shape[1] + (y-lo[1])) * values.shape[2] + (x-lo[2]);
+                    if (!std::isnan(in.fixed[i])) continue;
+                    require(std::isfinite(residual[i]) && std::isfinite(source[i]), "nonfinite free equation");
+                    norm = std::hypot(norm, residual[i]);
+                    rhs = std::hypot(rhs, source[i]);
+                }
+    };
+    for (Index z = 0; z < nz; z += step[0])
+        for (Index y = 0; y < ny; y += step[1])
+            for (Index x = 0; x < nx; x += step[2])
+                scan({z, y, x});
+    return assessment(error, finish_norm(norm), finish_norm(rhs), options.rtol);
 }
 
 void prepare_rows(const Path& output, const Observations& observations, const Geometry& geometry,

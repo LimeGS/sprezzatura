@@ -3,6 +3,9 @@
 #include "stencil_fold.hpp"
 #include "../solvers/gauge.hpp"
 #include "wf/sampling.hpp"
+#include <atomic>
+#include <exception>
+#include <thread>
 #include <utility>
 
 namespace wf::flow {
@@ -185,12 +188,79 @@ class Sampler {
     Constraints result;
     const std::function<void(Constraints&&)>& sink;
     double weight;
+    struct Job { Vec a, b; Index count; };
+    struct Term { double node, coefficient; };
+    std::vector<Job> queue;
+    Index queued = 0;
 
     void add(const Stencil& a, const Stencil& b, double strength) {
         append(a,1);
         append(b,-1);
         result.weights.data.push_back(strength);
-        if (sink && result.weights.data.size()==4096) sink(finish());
+        if (sink && result.weights.data.size()==4096) sink(take());
+    }
+
+    // The rows of one segment depend on that segment alone. Threads compute
+    // them, and one thread appends them in segment order.
+    std::vector<Term> rows(const Job& job) const {
+        std::vector<Term> out;
+        out.reserve(job.count*16);
+        auto put=[&](const Stencil& s, double sign) {
+            for (const auto& term : s) out.push_back({double(term.index),sign*term.coefficient});
+        };
+        const spline_detail::EdgeSamples samples(job.a, job.b, job.count);
+        auto previous = job.a;
+        auto stencil = grid.constraint_stencil(job.a);
+        require(bool(stencil), "AFV point outside grid");
+        for (Index i = 1; i <= job.count; ++i) {
+            const Vec next = samples(i);
+            auto current = grid.constraint_stencil(next);
+            require(bool(current), "AFV sample outside grid");
+            require(previous == next || !stencil_detail::same_weights(*stencil, *current),
+                    "indistinguishable AFV interpolation weights");
+            put(*stencil,1);
+            put(*current,-1);
+            previous = next;
+            stencil = current;
+        }
+        require(out.size()==job.count*16,"invalid AFV stencil width");
+        return out;
+    }
+
+    void drain() {
+        std::vector<std::vector<Term>> done(queue.size());
+        std::vector<std::exception_ptr> failed(queue.size());
+        const auto workers=std::min<std::size_t>({8,std::max(1U,std::thread::hardware_concurrency()),
+                                                  queue.size()/64+1});
+        std::atomic<std::size_t> cursor{0};
+        auto work=[&] {
+            for (;;) {
+                const auto begin=cursor.fetch_add(64);
+                if (begin>=queue.size()) return;
+                for (auto i=begin;i<std::min(queue.size(),begin+64);++i) {
+                    try { done[i]=rows(queue[i]); }
+                    catch (...) { failed[i]=std::current_exception(); }
+                }
+            }
+        };
+        {
+            std::vector<std::jthread> pool;
+            for (std::size_t i=1;i<workers;++i) pool.emplace_back(work);
+            work();
+        }
+        queue.clear();
+        queued=0;
+        for (std::size_t i=0;i<done.size();++i) {
+            if (failed[i]) std::rethrow_exception(failed[i]);
+            for (std::size_t row=0;row<done[i].size();row+=16) {
+                for (std::size_t k=row;k<row+16;++k) {
+                    result.nodes.data.push_back(done[i][k].node);
+                    result.coefficients.data.push_back(done[i][k].coefficient);
+                }
+                result.weights.data.push_back(weight);
+                if (sink && result.weights.data.size()==4096) sink(take());
+            }
+        }
     }
 
     void append(const Stencil& s, double sign) {
@@ -207,6 +277,7 @@ public:
     // a winding cut, a mask gap or the boundary between two fibres.
     void long_pairs(const std::vector<Vec>& points, const AfvOptions& options) {
         if (points.size()<2) return;
+        drain();
         auto length=[](Vec a, Vec b) {
             double sum=0;
             for (Index k=0;k<3;++k) sum+=(a[k]-b[k])*(a[k]-b[k]);
@@ -261,23 +332,18 @@ public:
         require(count <= double(available), "AFV pair limit exceeded");
         auto n = Index(count);
         available -= n;
-        const spline_detail::EdgeSamples samples(a, b, n);
-        auto previous = a;
-        auto stencil = grid.constraint_stencil(a);
-        require(bool(stencil), "AFV point outside grid");
-        for (Index i = 1; i <= n; ++i) {
-            const Vec next = samples(i);
-            auto current = grid.constraint_stencil(next);
-            require(bool(current), "AFV sample outside grid");
-            require(previous == next || !stencil_detail::same_weights(*stencil, *current),
-                    "indistinguishable AFV interpolation weights");
-            add(*stencil,*current,weight);
-            previous = next;
-            stencil = current;
-        }
+        queue.push_back({a,b,n});
+        queued += n;
+        if (queued >= 65536) drain();
     }
 
     Constraints finish() {
+        drain();
+        return take();
+    }
+
+private:
+    Constraints take() {
         auto rows = result.nodes.data.size() / 16;
         if (rows) {
             result.nodes.shape = result.coefficients.shape = {rows, 16};

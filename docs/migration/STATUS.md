@@ -167,7 +167,8 @@ hashes files on up to eight threads, and
 [reuses the rows of preparation](../native-workflow.md#recover-a-workflow) in
 the field stage of the same invocation. Fields are equal with and without
 the reuse. The gain on that slab and on a production grid is unmeasured.
-AFV parsing and stencil building still run on one thread.
+The importer builds segment rows on up to eight threads in file order.
+AFV reading and long pairs still run on one thread.
 
 ## CUDA cell rows · 14 December 2026
 

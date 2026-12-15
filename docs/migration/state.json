@@ -2433,10 +2433,10 @@
   },
   "preparation_speed": {
     "date": "2026-12-15",
-    "scope": "The workflow hashes the AFV at admission and confirmation only, hashes files on up to eight threads and reuses preparation rows in the field stage of the same invocation.",
+    "scope": "The workflow hashes the AFV at admission and confirmation only, hashes files on up to eight threads and reuses preparation rows in the field stage of the same invocation. The AFV importer builds segment rows on up to eight threads.",
     "requirements": ["SDK-095", "CLI-054", "CLI-055"],
     "cpu": "PASS",
     "checks": ["workflow-afv", "workflow-qual"],
-    "limits": "Timing gain unmeasured. AFV parsing and stencil building run on one thread."
+    "limits": "Timing gain unmeasured. AFV reading and long pairs run on one thread."
   }
 }

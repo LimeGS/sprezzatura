@@ -46,7 +46,9 @@ using the engine's OpenSSL dependency. A caller that already holds the
 digest sets `caller_confirms` in the options. The reader then computes no
 digest, and the caller compares the file again after the import. The
 workflow does this, so each run reads a large AFV for hashing at admission
-and at confirmation only.
+and at confirmation only. The importer computes the rows of the fibre
+segments on up to eight threads and appends them in file order, so the
+rows do not depend on the thread count.
 
 The reader validates the application ID, schema version, integrity result,
 header, calibration, inventory and JSON annotations. Each block holds

@@ -46,6 +46,36 @@ build use `bash tests/scripts/native.sh build/direct`. For ASan and UBSan config
 a separate Debug build with `-DWF_SANITIZE=ON`. Tests use Bash, standard
 file utilities, sha256sum or shasum and, on Linux, flock from util-linux.
 
+## Run a coupled case and resume it
+
+From the repository root, use the build directory from the [CPU demo](../tutorials/quick-start.md). Use a fresh directory for each session.
+
+```sh
+cmake --build build/cpp --target sprezzatura-native --parallel 2
+solver="$PWD/build/cpp/sprezzatura-native"
+casefile=tests/fixtures/oracle/coupled.rows
+sessions=$(mktemp -d)
+"$solver" plan "$casefile"
+"$solver" solve "$casefile" "$sessions/session" 1
+"$solver" resume "$casefile" "$sessions/session" 99
+"$solver" verify "$casefile" "$sessions/session"
+```
+
+The first solve stops after one iteration. The next command allows 99 more iterations.
+Only the native executable writes the session. Keep the input, architecture, binary and arithmetic settings fixed.
+
+For ordered Schwarz sweeps, run these commands in the same shell.
+
+```sh
+"$solver" --block-size 4 solve "$casefile" "$sessions/blocked" 2
+"$solver" --block-size 4 snapshot "$casefile" "$sessions/blocked"
+"$solver" --block-size 4 --workers 3 --spill-rows --events resume-to "$casefile" "$sessions/blocked" 128
+"$solver" --block-size 4 verify "$casefile" "$sessions/blocked"
+```
+
+The fixtures have full support and explicit anchors. They test synthetic cases only.
+See [managed recovery](../explanation/recovery.md), [the CPU oracle](../explanation/oracle.md) and [remote CPU checks](../guides/operations/remote-cpu.md).
+
 ## Run without Python in the image
 
 On an Ubuntu x86-64 host with Docker, the root packaging environment and

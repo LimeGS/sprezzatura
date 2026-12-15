@@ -339,7 +339,15 @@
     "cli_tree": "6af52a627a1b5831d66e57b4cb02f7ab94652d78",
     "module_sha256": "957a671a1e6a24b281b71c397dc3484c069c3b704b490624f4e2c08bdb6ff602",
     "platform": "Linux x86-64, Python 3.12.16, NumPy 2.4.6, SciPy 1.18.1",
-    "comparison": "tests/correction_reference.py",
+    "comparison": "tests/integration/correction_reference.py",
+    "synthetic_drift": {
+      "revision": "84326c988fd036377ed957be0eeb34dad5f78ca8",
+      "guide": "docs/guides/field/native-correction.md#drift-on-synthetic-fibres",
+      "decision_lag_um": 1,
+      "gain": 8,
+      "insufficient_held_out_chains": 4,
+      "physical_acceptance": false
+    },
     "native_bound_sheets": 1e-08,
     "scalar_bound_sheets": 1e-12,
     "historical_58_chain_incompatible_nodes": 714,

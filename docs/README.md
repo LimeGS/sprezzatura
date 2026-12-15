@@ -1,7 +1,7 @@
 # Documentation map
 
 The documents follow the [Diátaxis](https://diataxis.fr/) structure.
-Start with the [quick start](../README.md#quick-start) in the root guide.
+Start with the [installation and CPU demo](tutorials/quick-start.md).
 Then choose the section that matches your task.
 The same guides are published at <https://limegs.github.io/sprezzatura/>.
 
@@ -17,6 +17,7 @@ The same guides are published at <https://limegs.github.io/sprezzatura/>.
 
 Learning paths. Each one runs from start to finish on data that the repository provides.
 
+- [Install Sprezzatura and reconstruct a sheet on CPU](tutorials/quick-start.md)
 - [From a calibrated CT to a verified sheet](tutorials/native-volume.md)
 - [Standalone scientific workflow](tutorials/native-workflow.md)
 - [Native single-GPU smoke test](tutorials/native-gpu.md)

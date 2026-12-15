@@ -229,7 +229,9 @@ Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and t
 ## Parallel affine correction in the integrated CLI · 15 December 2026
 
 The [installed comparison](../guides/field/native-correction.md) now runs both
-helical and parallel cases by default. All twelve passed on Linux x86-64.
+helical and parallel cases by default. All twelve matched the integrated reference on Linux x86-64.
+The [drift scores](../guides/field/native-correction.md#drift-on-synthetic-fibres) answer a separate question.
+Eight synthetic cases met the gain criteria. Four had fewer than 30 held-out chains.
 At 58 parallel chains and seed zero, the maximum difference from the
 native result was 1.67e-16 sheets. The independent scalar check passed.
 The original CLI still differs at 714 nodes. Its source pin and the

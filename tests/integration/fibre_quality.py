@@ -1,3 +1,5 @@
+"""Fibre quality benchmark checks; they need numpy and scipy from the science environment."""
+
 import json
 import sqlite3
 import sys

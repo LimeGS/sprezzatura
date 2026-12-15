@@ -21,6 +21,48 @@ void expect_row(const Constraints& c, Index row, Index start) {
     }
 }
 
+// Cross a 65,536-row batch boundary, including a final partial page.
+// Alternate Y to detect misplaced segments even when page sizes agree.
+void page_capacity(const Fixture& f) {
+    f.make(true);
+    f.exec(R"(
+        DELETE FROM blocks;
+        DELETE FROM fibers;
+        WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<4097)
+            INSERT INTO fibers SELECT i,2,'{}' FROM ids;
+        INSERT INTO blocks SELECT id,id,0,CASE WHEN id%2=1 THEN )" +
+        Fixture::blob({{1,2,3},{17,2,3}}) + " ELSE " +
+        Fixture::blob({{1,4,3},{17,4,3}}) + R"( END FROM fibers;
+        UPDATE metadata SET value='4097' WHERE key IN ('fiber_count','block_count');
+        UPDATE metadata SET value='8194' WHERE key='point_count';)");
+    Index total=0;
+    afv_pages(f.path,shape,grid,3,{},[&](Constraints&& page) {
+        const auto n=page.weights.data.size();
+        check(n==(total<65536 ? 4096 : 16),"wrong AFV page size");
+        for (Index i=0;i<n;++i,++total) {
+            const Index y=(total/16)%2 ? 4 : 2;
+            expect_row(page,i,(3*8+y)*24+1+total%16);
+            check(page.weights.data[i]==3,"wrong AFV page weight");
+        }
+    });
+    check(total==65552,"lost AFV page tail");
+
+    // A single edge can exceed the batch budget. Its queued predecessor
+    // must still be first, and the edge must retain one interpolation grid.
+    f.make(true);
+    constexpr double step=1./8192;
+    f.exec("UPDATE blocks SET points="+Fixture::blob({{1,2,3},{1+step,2,3}})+" WHERE id=1;"
+           "UPDATE blocks SET points="+Fixture::blob({{1+step,2,3},{17+step,2,3}})+" WHERE id=2;");
+    total=0;
+    constexpr Index width=150000;
+    afv_pages(f.path,{8,8,width},{{100,200,300},{9*step,9,9}},3,{},[&](Constraints&& page) {
+        const auto n=page.weights.data.size();
+        check(n==(total<131072 ? 4096 : 1),"wrong long-edge page size");
+        for (Index i=0;i<n;++i,++total) expect_row(page,i,(3*8+2)*width+8192+total);
+    });
+    check(total==131073,"lost long-edge rows");
+}
+
 void long_pairs(const Fixture& f) {
     f.make(true);
     AfvOptions o;
@@ -411,8 +453,10 @@ void bad_inputs(const Fixture& f) {
 }
 } // namespace
 
-int main() {
+int main(int argc,char** argv) {
     Fixture f;
+    page_capacity(f);
+    if (argc==2 && std::string_view(argv[1])=="--pages") return 0;
     chain_selection(f);
     long_pairs(f);
     paged_solve(f);

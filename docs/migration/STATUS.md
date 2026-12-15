@@ -3,6 +3,19 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Bounded AFV pages · 15 December 2026
+
+On Linux x86-64 the parallel importer on 11f66833 aborted at 44 MiB.
+The [page tests](../guides/field/native-afv.md#evidence) now check every
+row across a batch boundary and across a single oversized segment.
+Both passed at 44 MiB and without that limit. A separate synthetic
+262,272-row AFV reproduced the initial disk sweep receipt on replay at
+44, 64, 96 and 128 MiB. This zero-sweep check was paused by design.
+For a 77,250-row resident case, direct and resumed solves each took 56
+iterations and matched the original field bytes. Recovery after ENOSPC
+and SIGKILL passed. These CPU checks do not qualify other layouts,
+production performance, broader scientific parity or deployment.
+
 ## Repository layout reorganization · 15 December 2026
 
 The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),

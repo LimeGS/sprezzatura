@@ -3,6 +3,7 @@
 #include "stencil_fold.hpp"
 #include "../solvers/gauge.hpp"
 #include "wf/sampling.hpp"
+#include <sys/resource.h>
 #include <atomic>
 #include <exception>
 #include <thread>
@@ -190,8 +191,19 @@ class Sampler {
     double weight;
     struct Job { Vec a, b; Index count; };
     struct Term { double node, coefficient; };
+    static constexpr Index batch_rows = 65536;
+    const bool direct;
     std::vector<Job> queue;
     Index queued = 0;
+
+    static bool constrained(bool paged) {
+        struct rlimit limit{};
+        if (getrlimit(RLIMIT_AS,&limit)!=0) return true;
+        // A page sink can already hold a solver and mapped files. Under
+        // a fixed address budget, never assume room for a second batch
+        // or worker stacks. Small resident runs share the hash pool limit.
+        return (paged && limit.rlim_cur!=RLIM_INFINITY) || limit.rlim_cur<=(128U<<20);
+    }
 
     void add(const Stencil& a, const Stencil& b, double strength) {
         append(a,1);
@@ -200,14 +212,9 @@ class Sampler {
         if (sink && result.weights.data.size()==4096) sink(take());
     }
 
-    // The rows of one segment depend on that segment alone. Threads compute
-    // them, and one thread appends them in segment order.
-    std::vector<Term> rows(const Job& job) const {
-        std::vector<Term> out;
-        out.reserve(job.count*16);
-        auto put=[&](const Stencil& s, double sign) {
-            for (const auto& term : s) out.push_back({double(term.index),sign*term.coefficient});
-        };
+    // Both paths sample the original edge, even across page boundaries.
+    template<class Emit>
+    void sample(const Job& job, Emit emit) const {
         const spline_detail::EdgeSamples samples(job.a, job.b, job.count);
         auto previous = job.a;
         auto stencil = grid.constraint_stencil(job.a);
@@ -218,16 +225,28 @@ class Sampler {
             require(bool(current), "AFV sample outside grid");
             require(previous == next || !stencil_detail::same_weights(*stencil, *current),
                     "indistinguishable AFV interpolation weights");
-            put(*stencil,1);
-            put(*current,-1);
+            emit(*stencil,*current);
             previous = next;
             stencil = current;
         }
+    }
+
+    std::vector<Term> rows(const Job& job) const {
+        std::vector<Term> out;
+        out.reserve(job.count*16);
+        auto put=[&](const Stencil& s, double sign) {
+            for (const auto& term : s) out.push_back({double(term.index),sign*term.coefficient});
+        };
+        sample(job,[&](const Stencil& a,const Stencil& b) {
+            put(a,1);
+            put(b,-1);
+        });
         require(out.size()==job.count*16,"invalid AFV stencil width");
         return out;
     }
 
     void drain() {
+        if (queue.empty()) return;
         std::vector<std::vector<Term>> done(queue.size());
         std::vector<std::exception_ptr> failed(queue.size());
         const auto workers=std::min<std::size_t>({8,std::max(1U,std::thread::hardware_concurrency()),
@@ -271,7 +290,8 @@ class Sampler {
     }
 public:
     Sampler(const PhysicalGrid& g, Index limit, const std::function<void(Constraints&&)>& emit,
-            double strength) : grid(g), available(limit), sink(emit), weight(strength) {}
+            double strength) : grid(g), available(limit), sink(emit), weight(strength),
+                               direct(constrained(bool(emit))) {}
 
     // Each supported run has its own arclength origin. A lag never bridges
     // a winding cut, a mask gap or the boundary between two fibres.
@@ -332,9 +352,15 @@ public:
         require(count <= double(available), "AFV pair limit exceeded");
         auto n = Index(count);
         available -= n;
+        if (direct || n>=batch_rows) {
+            drain();
+            sample({a,b,n},[&](const Stencil& x,const Stencil& y) { add(x,y,weight); });
+            return;
+        }
+        if (n>batch_rows-queued) drain();
         queue.push_back({a,b,n});
         queued += n;
-        if (queued >= 65536) drain();
+        if (queued==batch_rows) drain();
     }
 
     Constraints finish() {

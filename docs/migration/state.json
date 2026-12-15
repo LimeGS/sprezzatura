@@ -1,4 +1,18 @@
 {
+  "recovery_index": {
+    "date": "2026-12-15",
+    "base": "a6806d6ec90287a3007fdfaebdd8e84108d30daa",
+    "tool_sha256": "895da12050359e22fd1066c934702edd1c7c94639addb38c4b26b98062726a3a",
+    "receipt_sha256": "cd6c8d5bc7190aeae1eb5efe0165d7a2b4d1b082e162956212a972fea9f01653",
+    "api_artifacts_matched": 11,
+    "api_verified_count": 10,
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "qualified": false,
+    "software_open": true,
+    "deployed": false
+  },
   "continuity_43": {
     "date": "2026-12-15",
     "tested_commit": "0bc5efe7bca974b6cbc57950ea65ed6a3a8586f6",

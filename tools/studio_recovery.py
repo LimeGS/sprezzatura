@@ -297,14 +297,41 @@ def restored_artifacts(client, path, data, files, expected):
         len(artifacts) == len({item["id"] for item in artifacts}) == expected,
         "Artifact count differs",
     )
+    paths = set()
+    identities = []
     for item in artifacts:
-        key = (output / item["relative_path"]).relative_to(data).as_posix()
+        name = item["relative_path"]
+        relative = Path(name)
+        require(
+            relative.parts
+            and not relative.is_absolute()
+            and ".." not in relative.parts
+            and relative.as_posix() == name
+            and name not in paths,
+            "Aliased or invalid artifact path",
+        )
+        paths.add(name)
+        key = (output / relative).relative_to(data).as_posix()
         require(
             item["run_id"] == run_id
+            and type(item["bytes"]) is int
+            and type(item["verified"]) is bool
             and files.get(key) == (item["bytes"], item["sha256"]),
             "Restored artifact differs",
         )
-    (field,) = [a for a in artifacts if a["kind"] == "field_receipt"]
+        identities.append(
+            (
+                name,
+                item["id"],
+                item["kind"],
+                item["bytes"],
+                item["sha256"],
+                item["verified"],
+            )
+        )
+    fields = [a for a in artifacts if a["kind"] == "field_receipt"]
+    require(len(fields) == 1, "Expected one field receipt")
+    field = fields[0]
     require(
         field["verified"] and field["sha256"] == digest, "Unverified restored field"
     )
@@ -312,6 +339,13 @@ def restored_artifacts(client, path, data, files, expected):
         "field_sha256": digest,
         "checkpoint_sha256": checkpoint,
         "artifacts": len(artifacts),
+        "artifact_index_sha256": hashlib.sha256(
+            json.dumps(sorted(identities), separators=(",", ":")).encode()
+        ).hexdigest(),
+        "api_verified_count": sum(a["verified"] for a in artifacts),
+        "api_unverified_kinds": sorted(
+            a["kind"] for a in artifacts if not a["verified"]
+        ),
     }
 
 
@@ -343,6 +377,12 @@ def run(root, cli):
             with api(pem, private, bearer) as (origin, client):
                 negative = missing_image(root, client, pem)
                 positive = check_demo(root, origin, pem, bearer, cli, None)
+                files = index_payload(data)
+                records = ledger(os.environ["STUDIO_DATABASE_URL"])
+                published = restored_artifacts(
+                    client, positive, data, files, records["artifacts"][0]
+                )
+            # Take the database and filesystem snapshots only after API shutdown.
             records = ledger(os.environ["STUDIO_DATABASE_URL"])
             files = index_payload(data)
             archive = backup(root)
@@ -359,6 +399,10 @@ def run(root, cli):
                 refusal(client, negative)
                 products = restored_artifacts(
                     client, positive, data, files, records["artifacts"][0]
+                )
+                require(
+                    products == published,
+                    "Restored artifact index differs from original",
                 )
     return {
         "backup_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),

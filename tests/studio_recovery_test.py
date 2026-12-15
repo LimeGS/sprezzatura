@@ -105,3 +105,68 @@ class RestoreTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "archive member"):
                         unpack(root, archive)
             self.assertEqual(list(root.iterdir()), [archive])
+
+
+class RestoredProductsTest(unittest.TestCase):
+    def test_artifacts_cannot_alias_or_change_after_restart(self):
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+
+        from tools.studio_recovery import restored_artifacts
+
+        field = {
+            "run_id": "job",
+            "id": "1",
+            "kind": "field_receipt",
+            "verified": True,
+            "relative_path": "field.json",
+            "bytes": 6,
+            "sha256": "a" * 64,
+        }
+        mesh = dict(
+            field, id="2", kind="mesh", relative_path="mesh.obj", sha256="b" * 64
+        )
+        files = {
+            "workspaces/job/cli-output/" + a["relative_path"]: (a["bytes"], a["sha256"])
+            for a in (field, mesh)
+        }
+        client = Mock()
+        response = client.get.return_value.raise_for_status.return_value
+
+        def replay(items):
+            response.json.return_value = {"artifacts": items}
+            with patch(
+                "tools.studio_recovery.verify_receipts",
+                return_value=(field["sha256"], "c" * 64),
+            ):
+                return restored_artifacts(
+                    client, "/project/runs/job", Path("/fixture"), files, 2
+                )
+
+        baseline = replay([field, mesh])
+        self.assertEqual(replay([mesh, field]), baseline)
+        for changed in (
+            dict(mesh, id="3"),
+            dict(mesh, kind="chart"),
+            dict(mesh, verified=False),
+        ):
+            with self.subTest(changed=changed):
+                result = replay([field, changed])
+                self.assertNotEqual(
+                    result["artifact_index_sha256"], baseline["artifact_index_sha256"]
+                )
+        self.assertEqual(result["api_unverified_kinds"], ["mesh"])
+        self.assertEqual(result["api_verified_count"], 1)
+        for forged in (
+            [field, dict(field, id="2", kind="mesh")],
+            [field, dict(mesh, relative_path="./mesh.obj")],
+            [
+                field,
+                dict(mesh, relative_path="/fixture/workspaces/job/cli-output/mesh.obj"),
+            ],
+            [dict(field, verified="false"), mesh],
+            [field, dict(mesh, bytes=5)],
+            [field, dict(mesh, id="1")],
+        ):
+            with self.subTest(forged=forged), self.assertRaises(RuntimeError):
+                replay(forged)

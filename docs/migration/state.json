@@ -1,4 +1,373 @@
 {
+  "paged_observation_preparation": {
+    "date": "2026-12-15",
+    "base": "881b0483c76406511961a5fd12e2d9e00c58caa9",
+    "test": "tests/session_capacity.py",
+    "profile": "CPU spill session, full NPY observations, optional anchors, scalar or nodal reference penalties",
+    "baseline_preparation": "std::bad_alloc with nodal reference at 44 MiB",
+    "prepare_resume_verify_limit_mib": 44,
+    "nodes_per_case": 228004,
+    "windows_per_case": 891,
+    "cases": {
+      "last_node_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "5dcb7a4fd57b73aab206c8d9d0c5eff409dc4fae08586fe5693ee86643f4bceb",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9973821953649,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "scalar_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "465a055b5076234dafa9c025c4159adc929f8d7009e37369a2f2e5e7f2844218",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 1432.4901395821194,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "fixed": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "9ee17ca8901f7b4a15872bb35a761edb29df2d823c7125fa1b726bb6b6451655",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "gauge": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      }
+    },
+    "penalty_limit_scope": "prepare, resume and verify",
+    "subnormal_target_and_weight": "rejected before prepare commit",
+    "native_tests_passed": 85,
+    "recovery_faults": [
+      "ENOSPC",
+      "SIGKILL"
+    ],
+    "qualified": false,
+    "software_open": true,
+    "canonical_reference_cases": 30
+  },
+  "winding_stream": {
+    "date": "2026-12-15",
+    "contract": "C-SDK-021",
+    "requirements": ["SDK-087", "SDK-088", "SDK-089", "SDK-090", "SDK-091", "SDK-092", "SDK-093", "SDK-094"],
+    "command": "sprezzatura winding",
+    "python_route": "scroll plan --winding-inference scroll (default)",
+    "ctest_cases": 85,
+    "gpu": "GTX 1660: native tiles bit-identical to the Python route, 0.67 windows/s",
+    "real_scroll": "175A box of 4 field tiles: native field mean |dW| 2.3e-5 vs Python",
+    "native_import": "resident grids; disk workflow refuses reduced tiles",
+    "qualified": false
+  },
+  "ridge_tracer": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-020",
+    "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082", "SDK-083", "SDK-084", "SDK-085", "SDK-086"],
+    "block_joins": "ridge fibres cross trace blocks",
+    "pair_output": "pairs.bin with link confidence; no solver reads it",
+    "default_tracer": "ridge",
+    "ctest_cases": 83,
+    "provider_smoke": "node case passed on CPU",
+    "synthetic_crops": "7, no sheet change; rules tuned on these crops",
+    "gpu": "untested",
+    "real_scroll": "pending",
+    "qualified": false
+  },
+  "integrated_affine_correction": {
+    "date": "2026-12-15",
+    "base": "516fb3b3f804e265d241d067efd98a7cb91c840c",
+    "cli_tree": "6af52a627a1b5831d66e57b4cb02f7ab94652d78",
+    "module_sha256": "957a671a1e6a24b281b71c397dc3484c069c3b704b490624f4e2c08bdb6ff602",
+    "platform": "Linux x86-64, Python 3.12.16, NumPy 2.4.6, SciPy 1.18.1",
+    "comparison": "tests/correction_reference.py",
+    "native_bound_sheets": 1e-08,
+    "scalar_bound_sheets": 1e-12,
+    "historical_58_chain_incompatible_nodes": 714,
+    "integrated_results": [
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 5.412337245047638e-16
+      },
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 4.440892098500626e-16
+      },
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 5.828670879282072e-16
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 3.6983610618435137e-13
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 5.899010663626414e-13
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 3.3602981508451535e-13
+      },
+      {
+        "chains": 58,
+        "axial_scalar_max_abs_sheets": 1.1102230246251565e-16,
+        "reference_scalar_max_abs_sheets": 5.551115123125783e-17,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 1.6653345369377348e-16
+      },
+      {
+        "chains": 60,
+        "axial_scalar_max_abs_sheets": 0.0,
+        "reference_scalar_max_abs_sheets": 4.440892098500626e-16,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 4.440892098500626e-16
+      },
+      {
+        "chains": 80,
+        "axial_scalar_max_abs_sheets": 5.551115123125783e-17,
+        "reference_scalar_max_abs_sheets": 2.7755575615628914e-16,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 2.220446049250313e-16
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 4.750089210858732e-13
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 5.810650786959993e-13
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 9.751221097947793e-13
+      }
+    ],
+    "correction_tests_passed": 29,
+    "symmetric_windows_passed": 69,
+    "ordinary_windows_passed": 52,
+    "cli_verification": {
+      "core_matches_pin": true,
+      "status": "FAIL",
+      "review": "PASS",
+      "flags": "PASS",
+      "golden": "FAIL",
+      "e2e-demo": "PASS",
+      "cross-version": "WARN",
+      "limitations": [
+        "Missing Numba metadata for historical CLI",
+        "Memory admission without visible cgroup limits"
+      ]
+    },
+    "qualified": false,
+    "software_open": true
+  },
+  "fibre_stream": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-019",
+    "requirements": ["SDK-064", "SDK-065", "SDK-066", "SDK-067", "SDK-068", "SDK-069", "SDK-070", "SDK-071", "SDK-072", "SDK-073", "SDK-074", "SDK-075"],
+    "command": "sprezzatura fibres",
+    "logic_review": "mirrored borders, last window moved back, family check on unpooled probabilities",
+    "synthetic_crops": "7, no sheet change, one block within 0.1 percent of the resident length",
+    "ctest_cases": 82,
+    "thread_sanitizer": "no report on the stream test",
+    "provider_smoke": "two Qual cases passed on CPU",
+    "end_to_end": "CPU, narrow synthetic network, FP32 and BF16 autocast",
+    "gpu": "untested",
+    "real_scroll": "pending",
+    "one_hour_target": "unmeasured",
+    "resume": "unsupported",
+    "afv_export": "unsupported",
+    "qualified": false
+  },
+  "qual_sheet_lock": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-015",
+    "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061", "SDK-062", "SDK-063"],
+    "ctest_cases": 81,
+    "worker_result": "independent of the worker count",
+    "thread_sanitizer": "no report on the Qual test",
+    "timing": "shared cloud host, not a production measurement",
+    "default": "unchanged",
+    "synthetic_crops": 7,
+    "synthetic_sheet_changes_locked": 0,
+    "paged_grid": "unsupported",
+    "real_scroll": "pending",
+    "gpu": "untested",
+    "qualified": false
+  },
+  "paged_reference_penalties": {
+    "date": "2026-12-15",
+    "base": "2f842cdc26cf843cabd9efee543bfb772384ed0d",
+    "test": "tests/session_capacity.py",
+    "baseline_reference_resume": "std::bad_alloc",
+    "resume_verify_limit_mib": 44,
+    "preparation_limited": false,
+    "separate_preparation_at_44_mib": "failed",
+    "nodes_per_case": 228004,
+    "windows_per_case": 891,
+    "native_tests_passed": 82,
+    "cases": {
+      "last_node_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "5dcb7a4fd57b73aab206c8d9d0c5eff409dc4fae08586fe5693ee86643f4bceb",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9973821953649,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "scalar_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "465a055b5076234dafa9c025c4159adc929f8d7009e37369a2f2e5e7f2844218",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 1432.4901395821194,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "fixed_npy": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "9ee17ca8901f7b4a15872bb35a761edb29df2d823c7125fa1b726bb6b6451655",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "implicit_gauge": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      }
+    },
+    "qualified": false,
+    "software_open": true
+  },
   "paged_hard_anchors": {
     "date": "2026-12-15",
     "base": "79f79fd4cb8d10ddcd56eb94b210b9ffaf7d74f6",

@@ -279,6 +279,8 @@ struct Plan {
             metadata.geometry=geo;
             index_winding(metadata,source);
             check(metadata.predictions.size()<=65536,"too many winding tiles");
+            for (const auto& p:metadata.predictions)
+                check(!p.gradient,"reduced whole-scroll winding tiles need the resident workflow");
             blobs=std::move(metadata.predictions);
             for (const auto& [path,digest]:metadata.inputs) {
                 check(!inside(path,root),"tile inside output workspace");

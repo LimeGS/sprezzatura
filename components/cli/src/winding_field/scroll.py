@@ -36,7 +36,8 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .util import atomic_json
+from . import winding_surface_scroll
+from .util import atomic_json, digest
 
 from .scroll_afv import (
     _afv_geometry_and_bounds as _afv_geometry_and_bounds,
@@ -330,6 +331,11 @@ class ScrollPlan:
     embedding_min_cosine: float | None = None
     afv_cut_phase_turns: float | None = None
     afv_cut_min_cosine: float | None = None
+    winding_inference: Literal["scroll", "tile"] = "scroll"
+    winding_overlap: int | None = None
+    winding_batch: int | None = None
+    winding_air_max: float | None = None
+    winding_compile: bool = False
     sweeps: int = 8
     device: str = "cuda"
     threads: int = 2
@@ -403,6 +409,8 @@ def plan(args):
         if winding_set:
             raise ValueError("--surface-model lasagna conflicts with winding-surface options")
     else:
+        if getattr(args, "winding_inference", "scroll") not in ("scroll", "tile"):
+            raise ValueError("--winding-inference must be scroll or tile")
         if getattr(args, "lasagna_input", None):
             raise ValueError("--surface-model winding-surface conflicts with --lasagna-input")
         if getattr(args, "winding_tiles", None) and any(
@@ -429,11 +437,22 @@ def plan(args):
         if not np.allclose(spacing, spacing[0], rtol=1e-9, atol=0):
             raise ValueError("scroll tiles require isotropic CT spacing")
         ratio = _integer_ratio(args.field_spacing_um, float(spacing[0]))
+        # The per-tile winding path infers on its own CT-resolution grid; the scroll path
+        # imports field-node windows, so its tiles prepare observations at the field ratio.
+        scroll_winding = (
+            surface_model == "winding-surface"
+            and getattr(args, "winding_inference", "scroll") == "scroll"
+            and not getattr(args, "winding_tiles", None)
+        )
         stride = (
             args.stride
             if args.stride is not None
-            else (1 if surface_model == "winding-surface" else ratio)
+            else (1 if surface_model == "winding-surface" and not scroll_winding else ratio)
         )
+        if scroll_winding and stride != ratio:
+            raise ValueError("--winding-inference scroll prepares tiles at the field ratio")
+        frame = digest(volume.identity)
+        volume_origin = list(volume.origin_xyz)
         if ratio % stride:
             raise ValueError("--stride must divide the field/CT spacing ratio")
         shape = list(volume.shape)
@@ -620,9 +639,13 @@ def plan(args):
                 "--field-scope", "supported",
                 "--field-prior-calibration", "inherit",
             ]  # fmt: skip
+        scroll_flags = ("winding_model_path", "winding_tile_size", "winding_tile_stride")
+        if scroll_winding:
+            manifest = output / winding_surface_scroll.ROOT / "winding_tiles.json"
+            run_args += ["--winding-tiles", str(manifest)]
         for attr, flag, fmt in _WINDING_PLAN_FLAGS:
             val = getattr(args, attr, None)
-            if val is not None:
+            if val is not None and not (scroll_winding and attr in scroll_flags):
                 run_args += [flag, fmt(val)]
         run_args += [
             "--sweeps", str(1 if tile_memory else args.sweeps),
@@ -662,6 +685,31 @@ def plan(args):
     if surface_model == "winding-surface":
         document["surface_model"] = "winding-surface"
     output.mkdir(parents=True)
+    if scroll_winding:
+        size = args.winding_tile_size
+        overlap = args.winding_overlap
+        if overlap is None and args.winding_tile_stride is not None:
+            overlap = (size or winding_surface_scroll.DEFAULT_WINDOW) - args.winding_tile_stride
+        _, windows = winding_surface_scroll.plan_section(
+            output,
+            grid,
+            tiles,
+            volume_shape=shape,
+            voxel_spacing_um=float(spacing[0]),
+            origin_xyz=volume_origin,
+            frame=frame,
+            model_path=args.winding_model_path,
+            window=size,
+            overlap=overlap,
+            batch=args.winding_batch,
+            air_max=args.winding_air_max,
+            compile_model=args.winding_compile,
+        )
+        document["winding_surface"] = dict(
+            plan=f"{winding_surface_scroll.ROOT}/PLAN.json",
+            manifest=f"{winding_surface_scroll.ROOT}/winding_tiles.json",
+            windows=windows,
+        )
     supported_tiles = [t for t in tiles if t["supported"]]
     if args.split_fibres and supported_tiles:
         origin = np.asarray(grid["origin_zyx_um"])[::-1]
@@ -728,6 +776,63 @@ def _cleanup_tile_surface_cache(run):
         item.unlink(missing_ok=True)
 
 
+def _plan_volume(root, document, name, cache=None):
+    """Open the plan's CT: the shared ``cache`` when given, honouring a planned ``--offline``."""
+    from .workflow import open_volume
+
+    ct = document["ct"]
+    return open_volume(
+        dict(
+            source=ct["source"],
+            voxel_um=ct["voxel_um"],
+            level=ct["level"],
+            cache=str(Path(cache).resolve() if cache else Path(root) / "cache" / name),
+            offline="--offline" in document.get("run_args", []),
+        )
+    )
+
+
+def scroll_surface(args):
+    """``scroll surface``: the plan's whole-scroll winding-surface inference."""
+    root = Path(args.plan).resolve()
+    document = _json(root / "TILES.json")
+    if not document.get("winding_surface"):
+        raise ValueError("this plan infers winding-surface per tile (--winding-inference tile)")
+    if args.shard is None:
+        gpus = (
+            [g.strip() for g in args.gpus.split(",") if g.strip()]
+            if args.gpus is not None
+            else [g for g, _ in visible_gpus()]
+        )
+        return winding_surface_scroll.infer(
+            root,
+            gpus=gpus,
+            executable=args.executable,
+            device="cuda" if gpus else "cpu",
+            volume=None if gpus else _plan_volume(root, document, "winding-surface", args.cache),
+            cache=args.cache,
+        )
+    if not 0 <= args.shard < args.shards:
+        raise ValueError("--shard must lie in 0..--shards-1")
+    import torch
+
+    volume = _plan_volume(root, document, f"winding-surface-{args.shard:03d}", args.cache)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    try:
+        return winding_surface_scroll.run_shard(
+            root,
+            args.shard,
+            args.shards,
+            volume=volume,
+            device=device,
+            log=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    finally:
+        close = getattr(volume, "close", None)
+        if close:
+            close()
+
+
 def run_tiles(args):
     root = Path(args.plan).resolve()
     document = _json(root / "TILES.json")
@@ -748,6 +853,26 @@ def run_tiles(args):
     else:
         gpus = [] if on_cpu else [g for g, _ in visible_gpus()]
     until = _run_until(run_args)
+    if document.get("winding_surface") and queue:
+        surface = winding_surface_scroll.infer(
+            root,
+            gpus=gpus,
+            executable=executable,
+            device="cpu" if on_cpu else "cuda",
+            volume=None if gpus else _plan_volume(root, document, "winding-surface", args.cache),
+            cache=args.cache,
+        )
+        if surface["status"] != "READY":
+            return dict(
+                status="INCOMPLETE",
+                winding_surface=surface,
+                jobs=0,
+                gpus=gpus,
+                DONE=0,
+                PREPARED=0,
+                FAILED=0,
+                STOPPED=0,
+            )
     per_gpu = int((document.get("tile_memory") or {}).get("jobs_per_gpu", 1))
     jobs = args.jobs or (len(gpus) * per_gpu if gpus else 1)
     # Each tile process sees one GPU; tiles go to the least loaded one.
@@ -1282,6 +1407,41 @@ def _parser():
     p.add_argument("--embedding-min-cosine", type=float, default=None)
     p.add_argument("--afv-cut-phase-turns", type=float, default=None)
     p.add_argument("--afv-cut-min-cosine", type=float, default=None)
+    p.add_argument(
+        "--winding-inference",
+        choices=("scroll", "tile"),
+        default=ScrollPlan.winding_inference,
+        help="scroll (default): one window grid for the whole plan, reduced to field nodes on "
+        "the GPU and shared by every tile (scroll surface); tile: each tile infers its own "
+        "CT-resolution windows (the 2.1 recipe)",
+    )
+    p.add_argument(
+        "--winding-overlap",
+        type=int,
+        default=None,
+        help=f"scroll inference: CT voxels shared by neighbouring windows (default "
+        f"{winding_surface_scroll.DEFAULT_OVERLAP}; a multiple of the field/CT ratio)",
+    )
+    p.add_argument(
+        "--winding-batch",
+        type=int,
+        default=None,
+        help=f"scroll inference: windows per forward pass (default "
+        f"{winding_surface_scroll.DEFAULT_BATCH})",
+    )
+    p.add_argument(
+        "--winding-air-max",
+        type=float,
+        default=None,
+        help="scroll inference: skip the model for windows with no CT sample above this value "
+        "(default: off)",
+    )
+    p.add_argument(
+        "--winding-compile",
+        default=ScrollPlan.winding_compile,
+        action="store_true",
+        help="scroll inference: torch.compile the model (CUDA; first batch compiles)",
+    )
     p.add_argument("--sweeps", type=int, default=ScrollPlan.sweeps)
     p.add_argument("--device", default=ScrollPlan.device)
     p.add_argument("--threads", type=int, default=ScrollPlan.threads)
@@ -1321,6 +1481,17 @@ def _parser():
         action="store_true",
         help="remove each completed tile's inferred winding-surface cache after it finishes",
     )
+
+    p = sub.add_parser(
+        "surface",
+        help="run the plan's whole-scroll winding-surface inference (scroll tiles runs it first)",
+    )
+    p.add_argument("plan")
+    p.add_argument("--gpus", help="comma-separated GPU ids, one shard each (default: all visible)")
+    p.add_argument("--executable", nargs="+", help="command prefix (default: this Python)")
+    p.add_argument("--cache", help="one CT cache shared by every shard (as scroll tiles --cache)")
+    p.add_argument("--shard", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--shards", type=int, default=1, help=argparse.SUPPRESS)
 
     p = sub.add_parser("merge", help="blend completed tiles into one field checkpoint")
     p.add_argument("plan")
@@ -1491,6 +1662,8 @@ def main(argv=None):
             result = request.execute()
         elif args.action == "site":
             result = site(args)
+        elif args.action == "surface":
+            result = scroll_surface(args)
         else:
             request = RenderCTRequest(
                 **{f.name: getattr(args, f.name) for f in fields(RenderCTRequest)}
@@ -1501,6 +1674,8 @@ def main(argv=None):
         return 2
     print(json.dumps(result, allow_nan=False, default=float))
     if result.get("status") == "INCOMPLETE":
+        return 3
+    if args.action == "surface" and result.get("status") not in ("DONE", "READY"):
         return 3
     if args.action == "render-ct" and render_short(result):
         print("scroll: WARNING " + render_short(result), file=sys.stderr)

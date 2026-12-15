@@ -23,7 +23,9 @@ struct Source {
     std::string key;  ///< NPZ member name, or empty.
     std::vector<std::size_t> lo;  ///< Inclusive crop start in storage order, or empty.
     std::vector<std::size_t> hi;  ///< Exclusive crop end in storage order, or empty.
-    Shape winding_shape{};  ///< Shape of the winding grid that a crop maps onto, ZYX.
+    /// Winding members: the node shape read. With `lo` set, the member is the
+    /// crop [lo, lo+winding_shape) of a stored tile whose node shape is `hi`.
+    Shape winding_shape{};
     /// True when a path is set.
     explicit operator bool() const { return !path.empty(); }
     /// Read the described array after checking its digest.
@@ -37,6 +39,8 @@ struct Predictions {
     Shape offset{};  ///< Tile offset in the solver grid, ZYX.
     Source embedding;  ///< Optional AFV embedding for winding cuts.
     Source feather;  ///< Optional feather weights for winding cuts.
+    Source gradient;  ///< Stored phase gradient of a reduced whole-scroll tile.
+    int sign = 0;  ///< Global sign (+1 or -1) of a reduced whole-scroll tile, or 0.
 };
 /// One tile of a merge recipe.
 struct TileInput {

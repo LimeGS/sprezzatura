@@ -731,3 +731,8 @@ sdk.surfaces,Spiral.extract,alternative,spiral.hpp,spiral_grid,native/spiral.cpp
 sdk.surfaces,export_sheets,alternative,sheets.hpp,run_sheets,native-sheets.sh,Compare supported output recipes.
 sdk.surfaces,extract,alternative,mesh.hpp,extract_mesh,native/mesh.cpp,Check topology and frame.
 sdk.sweeps,run,alternative,sweeps.hpp,scroll_solve,native/sweeps.cpp,Native session format and crash recovery differ.
+core.winding_surface_observations,reduced_tile_fields,alternative,winding_import.hpp,read_winding_member,native/winding_import.cpp,Reduced whole-scroll tiles store oriented normals and the phase gradient. Native import of those members is pending.
+cli.scroll,scroll_surface,alternative,winding_stream.hpp,winding_stream,native/winding_stream.cpp,Compare the window archives and manifest of the whole-scroll winding-surface grid.
+cli.winding_surface_scroll,window_grid plan_section windows_estimate,control,,,,The Python plan writes the window grid. The native stream reads PLAN.json.
+cli.winding_surface_scroll,reduce_window empty_window,control,,,,Runs inside the PyTorch worker of both routes.
+cli.winding_surface_scroll,is_air run_shard infer finalize,alternative,winding_stream.hpp,winding_stream,native/winding_stream.cpp,"Compare air marking, resumable records, tile signs and the manifest."

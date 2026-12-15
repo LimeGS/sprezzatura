@@ -3,6 +3,107 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged observation, anchor and reference preparation · 15 December 2026
+
+Full NPY gradients, weights, masks and optional fixed grids now use
+[bounded staging](../native-stream-verify.md) for plain CPU spill sessions.
+The Linux release build prepared, resumed and verified both an implicit
+gauge and a hard anchor at 44 MiB per process. Each matched all 228,004
+field values and 891 windows with zero residual and zero anchor error.
+Nodal reference preparation failed with std::bad_alloc at the same
+limit on 881b048. Both scalar and nodal penalties now pass all three
+stages at 44 MiB. Thirty combinations of strip direction, fixed anchors
+and penalties produced byte-identical rows to resident preparation.
+
+An earlier staging build accepted subnormal inputs. The updated CLI
+rejected both the target and weight probes before publishing prepare.
+All 85 native tests and both interrupted sweep recovery probes passed.
+Other layouts, AMG, wider parity, the
+59-operation campaign and deployment still need work.
+
+## Whole-scroll winding-surface inference · 15 December 2026
+
+`winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.
+`sprezzatura winding` runs the same grid natively: read threads, air windows, one PyTorch worker per device on a private socket, resumable records, layer-by-layer sign synchronisation. The [guide](../native-winding.md) describes it. `stream_worker.hpp` now holds the worker transport and channel of both streams.
+[Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
+On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
+
+## Ridge-graph fibre tracer · 14 December 2026
+
+The fibre stream has a new default tracer, the [ridge graph](../native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.
+The PyTorch worker measures ridge nodes in each window on its device: a sub-sample fibre centre, a direction, a sheet normal and a strength. It drops nodes at contacts, fused fibres and places without a normal. The dense probabilities stay in the worker.
+`ridge_chains` links two nodes only if each picks the other as its nearest admissible node. It integrates no path, bridges no gap and has no seed order. The neighbour consensus of the sheet lock audits the chains.
+[Contract C-SDK-020](../specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer) adds seven requirements.
+
+A Linux x86-64 Release build passed 83 CTest cases. The provider smoke suite passed on CPU with a new case for the nodes.
+On seven synthetic crops with known layers (outside this repository), a Python prototype gave no sheet change and 99, 113 and 115 percent of the fibre length of the Qual tracer with the sheet lock on the easy, hard and noisy sets. The rules were tuned on these crops.
+No GPU ran the tracer. No real scan or real checkpoint supports it. The link and measuring options are constants.
+
+On 15 December 2026 the stream gained two parts of the design. It [joins the parts of a chain](../native-ridge.md#join-the-blocks) across trace blocks, so a ridge fibre can be longer than one block. It writes [same-fibre pairs](../native-ridge.md#write-same-fibre-pairs) at the lags of the recipe key `pair_lags_um` to `pairs.bin`. The weight of a pair is the least link confidence between its points.
+Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. No field solver reads the pairs. The weight has no calibration.
+
+## Parallel affine correction in the integrated CLI · 15 December 2026
+
+The [installed comparison](../native-correction.md) now runs both
+helical and parallel cases by default. All twelve passed on Linux x86-64.
+At 58 parallel chains and seed zero, the maximum difference from the
+native result was 1.67e-16 sheets. The independent scalar check passed.
+The original CLI still differs at 714 nodes. Its source pin and the
+1e-8 and 1e-12 bounds remain unchanged.
+
+The integrated fit removes only columns that are constant within every
+piece, retaining all columns in the ridge scale. All 29 correction tests
+passed, including weighted axes, tiny within-piece variation and steep
+slope refusal. Both fold families passed on this host. Historical CLI
+verification remains incomplete. Review, flags and demo passed with the
+pinned Core. Missing Numba metadata blocked the baseline golden and
+cross-version probes. Some candidate products lacked observable memory
+headroom. Deployment and broader scientific qualification remain open.
+
+## Fibre presence and tracing in one stream · 14 December 2026
+
+`sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../native-fibres.md) describes the recipe, the worker protocol and the output.
+The coordinator decodes CT by window layers, skips air windows and sends batches to one PyTorch worker per device over a private socket. Windows and pooled maps do not reach the disk.
+Each window keeps a core of 96 samples from 128. The tiled route keeps 48. The worker runs the segmentation head only, with optional BF16 autocast, and returns pooled uint8 probabilities.
+Tracer threads trace blocks of the pooled lattice while the workers predict later layers. `qual_lattice_curves` traces one block. `ArrayReader::bytes` reads uint8 crops without the FP64 copy.
+[Contract C-SDK-019](../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds twelve requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
+
+A Linux x86-64 Release build passed 82 CTest cases. A ThreadSanitizer build of the stream test reported no race. The two Qual cases of the provider smoke suite passed on CPU.
+The native command ran end to end on CPU with the PyTorch worker and a narrow synthetic network, in FP32 and under BF16 autocast.
+No GPU ran this command. No real scan, real checkpoint or whole scroll exercised it. The target of one hour per scroll has no measurement.
+A stopped run cannot resume. A fibre that crosses a block face becomes two fibres. The command writes no AFV database.
+
+A logic review before the first GPU run compared the stream with the villa and fibrs predictors and the reference Qual tracer. It changed three behaviours.
+Window borders now mirror the selection as the reference predictors do. The last window of an axis now ends at the last tracing cell. Blocks now check the fibre family on the unpooled probabilities also, through `source_check`.
+The review also fixed a default of zero tracer threads on hosts with few threads, silent zeros for unreadable Zarr chunks, a stop during the model load and a discarded result after a late worker failure. The digests are now taken before the run.
+On seven synthetic crops with known layers (outside this repository), one block gave the fibre length of the resident trace within 0.1 percent and no sheet change. Blocks of 64 cells kept 95 to 97 percent of that length with no sheet change.
+With the source check, ten live layers of a scan of 8,000 by 8,000 samples would hold about 140 GB of plain unpooled maps. The coordinator now packs each core as a run-length deflate stream on a store thread.
+The packing ratio was 2.2 to 2.8 on noisy synthetic maps. The seven synthetic crops gave the same fibres with packing. No output of the real model supports a ratio.
+
+## Sheet lock for Qual traces · 14 December 2026
+
+`wf::flow::qual_curves` and a new `qual_constraints` overload accept a `SheetLock` option and a worker count. The default leaves every existing route unchanged.
+With the lock, the facade estimates a sheet normal from the vertical and horizontal fibre evidence alone, removes path stretches that leave the sheet plane or lack a normal, and cuts a curve where its neighbours of the same family shift along the normal. It reads no field, surface or Lasagna input.
+The workers prepare the lattices in parallel, trace the two families at the same time and trace seed windows ahead of an ordered commit. The curves and rows do not depend on the worker count.
+The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
+[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-qual-fibre-tracing-and-field-transfer) adds eight requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the options.
+
+A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed. A ThreadSanitizer build of the Qual test reported no race.
+On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
+With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
+The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
+## Paged reference penalties · 15 December 2026
+
+The [CPU session test](../native-stream-verify.md) reproduced an allocation
+failure on resume when a reference weight was positive only at the last
+node. The updated code resumed and verified that case, a scalar penalty,
+a hard anchor and an implicit gauge at 44 MiB per process. Each case
+matched all 228,004 field values and all 891 streamed windows. All 82
+native tests passed, including resident comparisons for mixed constraints.
+A separate attempt to include preparation in the same memory limit failed.
+Preparation, other constraint formats, AMG, scientific parity, the full
+product campaign and deployed services remain open.
+
 ## Paged hard anchors · 15 December 2026
 
 The [capacity regression](../native-stream-verify.md) reproduced an

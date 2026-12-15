@@ -1,0 +1,734 @@
+#include "wf/winding_stream.hpp"
+#include "wf/arrays.hpp"
+#include "wf/json.hpp"
+#include "arrays_detail.hpp"
+#include "prepare_detail.hpp"
+#include "stream_worker.hpp"
+#include "system_error.hpp"
+
+#include <openssl/evp.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <csignal>
+#include <cstdio>
+#include <deque>
+#include <fcntl.h>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace wf::flow {
+namespace {
+namespace fs = std::filesystem;
+using U8 = unsigned char;
+using Index = std::size_t;
+using Dims = std::array<Index,3>; // ZYX
+using arrays::require;
+using Clock = std::chrono::steady_clock;
+
+constexpr const char* plan_schema = "winding-surface-scroll-v1";
+constexpr const char* recipe_name = "atlas-winding-scroll-reduced-v1";
+
+double seconds(Clock::time_point from) {
+    return std::chrono::duration<double>(Clock::now()-from).count();
+}
+
+std::string hex(const unsigned char* bytes, unsigned length) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out(2*length, '0');
+    for (unsigned i = 0; i < length; ++i) {
+        out[2*i] = digits[bytes[i] >> 4];
+        out[2*i+1] = digits[bytes[i] & 15];
+    }
+    return out;
+}
+
+std::string sha256(const U8* data, Index size) {
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned length = 0;
+    require(EVP_Digest(data, size, digest, &length, EVP_sha256(), nullptr) == 1 && length == 32,
+            "cannot compute SHA-256");
+    return hex(digest, length);
+}
+
+Json whole(std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); }
+
+Json real(double v) {
+    char text[64];
+    const auto end = std::to_chars(text, text+sizeof text, v);
+    return Json(Json::Number{std::string(text, std::size_t(end.ptr-text))});
+}
+
+Json triple(const Dims& d) { return Json(Json::List{whole(d[0]), whole(d[1]), whole(d[2])}); }
+
+Dims dims(const Json& j) {
+    const auto& a = j.array();
+    require(a.size() == 3, "expected three ZYX values");
+    return {a[0].size_value(), a[1].size_value(), a[2].size_value()};
+}
+
+void write_text(const Path& path, const std::string& text) {
+    const auto partial = path.parent_path()/("."+path.filename().string()+".partial");
+    {
+        std::ofstream file(partial, std::ios::binary|std::ios::trunc);
+        file.exceptions(std::ios::failbit|std::ios::badbit);
+        file << text;
+    }
+    fs::rename(partial, path);
+}
+
+struct Window {
+    std::string id;
+    Dims lo{}, shape{}, key{};
+};
+
+struct Settings {
+    Path ct;
+    Index batch = 2, readers = 4, writers = 2;
+    std::string engine = "eager";
+    Index ratio = 1;
+    double voxel = 1;               // CT micrometres
+    std::array<double,3> origin{};  // XYZ micrometres
+    std::optional<int> invalid;
+    std::optional<double> air_max;
+    std::string frame;
+    std::vector<Window> windows;
+};
+
+Settings parse(const Path& file, const Path& root) {
+    const auto j = read_json(file);
+    for (const auto& [key, value] : j.object()) {
+        (void)value;
+        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine"};
+        require(std::find(std::begin(known), std::end(known), key) != std::end(known),
+                "unknown winding stream key: " + key);
+    }
+    require(j.at("schema").str() == "sprezzatura-winding-v1", "invalid winding stream schema");
+    Settings s;
+    s.ct = j.at("ct").str();
+    if (s.ct.is_relative()) s.ct = fs::absolute(file).parent_path()/s.ct;
+
+    const auto plan = read_json(root/"winding-surface"/"PLAN.json");
+    require(plan.at("schema").str() == plan_schema, "not a scroll winding-surface plan");
+    require(plan.at("recipe").str() == recipe_name, "unsupported winding-surface recipe");
+    s.ratio = plan.at("ratio").size_value();
+    require(s.ratio >= 1 && s.ratio <= 64, "winding ratio out of range");
+    s.voxel = plan.at("voxel_spacing_um").number();
+    require(std::isfinite(s.voxel) && s.voxel > 0, "invalid CT spacing");
+    const auto& origin = plan.at("origin_xyz").array();
+    require(origin.size() == 3, "expected an XYZ origin");
+    for (int d = 0; d < 3; ++d) s.origin[d] = origin[d].number();
+    s.frame = plan.at("frame").str();
+    if (plan.has("invalid_value") && !plan.at("invalid_value").is_null()) {
+        const double v = plan.at("invalid_value").number();
+        require(v >= 0 && v <= 255 && v == std::floor(v), "invalid value must be a uint8 sample");
+        s.invalid = int(v);
+    }
+    if (plan.has("air_max") && !plan.at("air_max").is_null()) s.air_max = plan.at("air_max").number();
+    s.batch = plan.at("batch").size_value();
+    if (plan.has("compile") && plan.at("compile").boolean()) s.engine = "compile";
+    for (const auto& w : plan.at("windows").array()) {
+        Window window{w.at("id").str(), dims(w.at("lo_zyx")), dims(w.at("shape_zyx")), {}};
+        // Window ids name their grid key: wZZZZ_YYYY_XXXX.
+        const auto& id = window.id;
+        require(id.size() >= 2 && id[0] == 'w', "invalid window id");
+        Index at = 1;
+        for (int d = 0; d < 3; ++d) {
+            const auto end = d < 2 ? id.find('_', at) : id.size();
+            require(end != std::string::npos, "invalid window id");
+            const auto r = std::from_chars(id.data()+at, id.data()+end, window.key[d]);
+            require(r.ec == std::errc{} && r.ptr == id.data()+end, "invalid window id");
+            at = end+1;
+        }
+        for (int d = 0; d < 3; ++d) {
+            const auto phase = s.windows.empty() ? window.lo[d]%s.ratio : s.windows[0].lo[d]%s.ratio;
+            require(window.shape[d] >= 2*s.ratio && window.shape[d] <= 1024 &&
+                    window.lo[d]%s.ratio == phase, "windows must share the field lattice");
+        }
+        s.windows.push_back(std::move(window));
+    }
+    require(!s.windows.empty(), "the plan has no winding window");
+
+    const auto count = [&](const char* key, Index fallback, Index low, Index high) {
+        if (!j.has(key)) return fallback;
+        const auto n = j.at(key).size_value();
+        require(n >= low && n <= high, std::string("winding stream value out of range: ") + key);
+        return n;
+    };
+    s.batch = count("batch", s.batch, 1, 64);
+    s.readers = count("readers", s.readers, 1, 64);
+    s.writers = count("writers", s.writers, 1, 16);
+    if (j.has("engine")) s.engine = j.at("engine").str();
+    require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
+    return s;
+}
+
+template<class T> using Channel = stream::Channel<T>;
+
+// One worker per device loads the weights once and reduces whole batches.
+class Worker : public stream::Worker {
+    static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
+                                            const std::string& device, const Path& stage,
+                                            const Settings& s) {
+        char spacing[64];
+        const auto end = std::to_chars(spacing, spacing+sizeof spacing, s.voxel);
+        return {executable.string(), "winding-surface", device, checkpoint.string(),
+                stage.string(), "--stream", std::to_string(s.ratio),
+                std::string(spacing, std::size_t(end.ptr-spacing)),
+                s.invalid ? std::to_string(*s.invalid) : "none", std::to_string(s.batch), s.engine};
+    }
+public:
+    Worker(const Path& executable, const Path& checkpoint, const std::string& device,
+           const Path& stage, const Settings& s, std::function<bool()> interrupted)
+        : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
+                         "winding worker") {}
+    // Sends the windows with their air flags; returns one tile archive per window.
+    std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
+                                        const std::vector<std::vector<U8>>& ct,
+                                        const std::vector<bool>& air) {
+        const auto le32 = [](std::uint32_t v, U8* out) {
+            for (int b = 0; b < 4; ++b) out[b] = U8(v >> (8*b));
+        };
+        request(windows.size());
+        for (Index i = 0; i < windows.size(); ++i) {
+            U8 shape[16];
+            for (int d = 0; d < 3; ++d) le32(std::uint32_t(windows[i]->shape[d]), shape+4*d);
+            le32(air[i] ? 1u : 0u, shape+12);
+            transmit(shape, 16);
+            transmit(ct[i].data(), ct[i].size());
+        }
+        answered();
+        std::vector<std::vector<U8>> out(windows.size());
+        for (auto& archive : out) {
+            U8 size[8];
+            receive(size, 8);
+            std::uint64_t length = 0;
+            for (int b = 0; b < 8; ++b) length |= std::uint64_t(size[b]) << (8*b);
+            fail(length >= 22 && length <= (std::uint64_t{1} << 34), "returned an invalid archive");
+            archive.resize(length);
+            receive(archive.data(), length);
+            fail(archive[0] == 'P' && archive[1] == 'K', "returned an invalid archive");
+        }
+        return out;
+    }
+};
+
+bool retained(const Path& tiles, const Window& w) {
+    const auto record = tiles/(w.id+".json"), archive = tiles/(w.id+".npz");
+    std::error_code ec;
+    if (!fs::is_regular_file(record, ec) || !fs::is_regular_file(archive, ec)) return false;
+    try {
+        const auto j = read_json(record);
+        return dims(j.at("lo_zyx")) == w.lo && dims(j.at("shape_zyx")) == w.shape &&
+               j.at("sha256").str() == file_hash(archive);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+struct Batch {
+    std::vector<const Window*> windows;
+    std::vector<std::vector<U8>> ct;
+    std::vector<bool> air;
+};
+
+struct Reply {
+    const Window* window = nullptr;
+    std::vector<U8> archive;
+    std::string ct_sha256;
+};
+
+// --- sign synchronisation over the window grid ---------------------------------------
+
+struct Reduced {
+    Dims nodes{}, lo{}; // lattice nodes and lattice offset
+    std::vector<float> probability, feather, phase;
+    std::vector<std::array<float,3>> normal;
+    std::vector<std::array<double,3>> gradient;
+};
+
+Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Dims& base) {
+    Reduced r;
+    const auto prob = load_npz(archive, "surface_prob");
+    require(prob.shape.size() == 3, "winding tile probability must be ZYX");
+    for (int d = 0; d < 3; ++d) {
+        r.nodes[d] = prob.shape[d];
+        require(r.nodes[d] == (w.shape[d]+ratio-1)/ratio, "winding tile has the wrong node count");
+        r.lo[d] = (w.lo[d]-base[d])/ratio;
+    }
+    const auto count = prob.data.size();
+    const auto take = [&](const char* key, Index channels) {
+        auto a = load_npz(archive, key);
+        require(a.data.size() == count*channels, std::string("winding tile member mismatch: ") + key);
+        return a;
+    };
+    const auto feather = take("feather", 1), phase = take("phase", 1);
+    const auto normal = take("normal_xyz", 3), gradient = take("grad_phi_xyz", 3);
+    r.probability.resize(count);
+    r.feather.resize(count);
+    r.phase.resize(count);
+    r.normal.resize(count);
+    r.gradient.resize(count);
+    for (Index i = 0; i < count; ++i) {
+        r.probability[i] = float(prob.data[i]);
+        r.feather[i] = float(feather.data[i]);
+        r.phase[i] = float(phase.data[i]);
+        for (int d = 0; d < 3; ++d) {
+            r.normal[i][d] = float(normal.data[3*i+d]);
+            r.gradient[i][d] = gradient.data[3*i+d];
+        }
+    }
+    return r;
+}
+
+// Signed Z2 affinity on the shared nodes, as compute_overlap_coupling in the
+// Python core: feather times probability of both tiles, direction agreement
+// and centred phase correlation.
+double coupling(const Reduced& a, const Reduced& b) {
+    Dims lo{}, end{};
+    for (int d = 0; d < 3; ++d) {
+        lo[d] = std::max(a.lo[d], b.lo[d]);
+        end[d] = std::min(a.lo[d]+a.nodes[d], b.lo[d]+b.nodes[d]);
+        if (end[d] <= lo[d]+1) return 0;
+    }
+    const auto index = [](const Reduced& t, Index z, Index y, Index x) {
+        return ((z-t.lo[0])*t.nodes[1] + (y-t.lo[1]))*t.nodes[2] + (x-t.lo[2]);
+    };
+    const auto overlap = [&](const auto& accumulate) {
+        for (Index z = lo[0]; z < end[0]; ++z)
+            for (Index y = lo[1]; y < end[1]; ++y)
+                for (Index x = lo[2]; x < end[2]; ++x) {
+                    const auto i = index(a, z, y, x), j = index(b, z, y, x);
+                    const double w = double(a.feather[i])*b.feather[j]*a.probability[i]*b.probability[j];
+                    if (w > 0) accumulate(i, j, w);
+                }
+    };
+    prep::Moments moments;
+    overlap([&](Index i, Index j, double w) {
+        const auto& u = a.normal[i];
+        const auto& v = b.normal[j];
+        moments.add({u[0],u[1],u[2],0,0,0,0,a.phase[i]}, {v[0],v[1],v[2],0,0,0,0,b.phase[j]}, w);
+    });
+    if (!moments.centre()) return 0;
+    overlap([&](Index i, Index j, double w) { moments.covariance(a.phase[i], b.phase[j], w); });
+    return moments.score();
+}
+
+struct Outward {
+    double weight = 0, position[2]{}, dot = 0, gradient[2]{};
+};
+
+// Probability-weighted sums for the radial flux of the phase gradient in XY.
+Outward outward_sums(const Reduced& r, const Settings& s, const Dims& base) {
+    Outward o;
+    const double h = s.voxel*double(s.ratio);
+    Index i = 0;
+    for (Index z = 0; z < r.nodes[0]; ++z)
+        for (Index y = 0; y < r.nodes[1]; ++y)
+            for (Index x = 0; x < r.nodes[2]; ++x, ++i) {
+                const double w = r.probability[i];
+                if (!(w > 0)) continue;
+                const double px = s.origin[0] + double(base[2])*s.voxel + double(r.lo[2]+x)*h;
+                const double py = s.origin[1] + double(base[1])*s.voxel + double(r.lo[1]+y)*h;
+                const double gx = w*r.gradient[i][0], gy = w*r.gradient[i][1];
+                o.weight += w;
+                o.position[0] += w*px;
+                o.position[1] += w*py;
+                o.gradient[0] += gx;
+                o.gradient[1] += gy;
+                o.dot += gx*px + gy*py;
+            }
+    return o;
+}
+
+Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, Index threads) {
+    const auto n = s.windows.size();
+    Dims base{};
+    for (int d = 0; d < 3; ++d) {
+        base[d] = s.windows[0].lo[d];
+        for (const auto& w : s.windows) base[d] = std::min(base[d], w.lo[d]);
+    }
+    // Windows by grid layer. Only neighbouring keys can share nodes.
+    std::map<Index, std::vector<Index>> layers;
+    std::map<Dims, Index> by_key;
+    for (Index i = 0; i < n; ++i) {
+        layers[s.windows[i].key[0]].push_back(i);
+        by_key[s.windows[i].key] = i;
+    }
+    std::vector<prep::Edge> edges;
+    std::vector<Outward> sums(n);
+    std::map<Index, std::unique_ptr<Reduced>> loaded;
+    std::mutex guard;
+    Index previous = Index(-1);
+    for (const auto& [z, members] : layers) {
+        // Keep only this layer and the one below it in memory.
+        for (auto it = loaded.begin(); it != loaded.end();)
+            if (s.windows[it->first].key[0]+1 < z) it = loaded.erase(it);
+            else ++it;
+        std::vector<std::unique_ptr<Reduced>> fresh(members.size());
+        std::atomic<Index> next{0};
+        std::exception_ptr error;
+        const auto load = [&] {
+            try {
+                for (Index k; (k = next.fetch_add(1)) < members.size();) {
+                    const auto& w = s.windows[members[k]];
+                    fresh[k] = std::make_unique<Reduced>(load_reduced(tiles/(w.id+".npz"), w, s.ratio, base));
+                    sums[members[k]] = outward_sums(*fresh[k], s, base);
+                }
+            } catch (...) {
+                std::lock_guard lock(guard);
+                if (!error) error = std::current_exception();
+                next = members.size();
+            }
+        };
+        {
+            std::vector<std::thread> pool;
+            for (Index t = 1; t < std::min(threads, members.size()); ++t) pool.emplace_back(load);
+            load();
+            for (auto& t : pool) t.join();
+        }
+        if (error) std::rethrow_exception(error);
+        for (Index k = 0; k < members.size(); ++k) loaded[members[k]] = std::move(fresh[k]);
+        // Pairs with a partner in this layer or the layer below, each pair once.
+        std::vector<std::pair<Index,Index>> pairs;
+        for (const auto i : members) {
+            const auto& key = s.windows[i].key;
+            for (int dz = -1; dz <= 0; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (dz == 0 && (dy < 0 || (dy == 0 && dx <= 0))) continue;
+                        if ((dz < 0 && (key[0] == 0 || previous != key[0]-1)) ||
+                            (dy < 0 && key[1] == 0) || (dx < 0 && key[2] == 0)) continue;
+                        const Dims other{key[0]+Index(dz), key[1]+Index(dy), key[2]+Index(dx)};
+                        const auto found = by_key.find(other);
+                        if (found == by_key.end() || !loaded.count(found->second)) continue;
+                        pairs.emplace_back(std::min(i, found->second), std::max(i, found->second));
+                    }
+        }
+        std::vector<double> weights(pairs.size());
+        next = 0;
+        const auto couple = [&] {
+            try {
+                for (Index k; (k = next.fetch_add(1)) < pairs.size();)
+                    weights[k] = coupling(*loaded.at(pairs[k].first), *loaded.at(pairs[k].second));
+            } catch (...) {
+                std::lock_guard lock(guard);
+                if (!error) error = std::current_exception();
+                next = pairs.size();
+            }
+        };
+        {
+            std::vector<std::thread> pool;
+            for (Index t = 1; t < std::min(threads, pairs.size()); ++t) pool.emplace_back(couple);
+            couple();
+            for (auto& t : pool) t.join();
+        }
+        if (error) std::rethrow_exception(error);
+        for (Index k = 0; k < pairs.size(); ++k)
+            if (weights[k] != 0) edges.push_back({pairs[k].first, pairs[k].second, weights[k]});
+        previous = z;
+    }
+    // The solver orders ties by manifest index, as the Python spanning forest does.
+    std::sort(edges.begin(), edges.end(), [](const prep::Edge& a, const prep::Edge& b) {
+        return std::tie(a.i, a.j) < std::tie(b.i, b.j);
+    });
+    const auto pair_count = edges.size();
+    signs = prep::sync_tiles(n, edges);
+    Index frustrated = 0;
+    double total = 0, satisfied = 0;
+    for (const auto& [i, j, w] : edges) {
+        total += std::abs(w);
+        if (w*signs[i]*signs[j] >= 0) satisfied += std::abs(w);
+        else ++frustrated;
+    }
+    // Turn the whole grid so phase increases away from the axis, like the merge's radial_xy anchor.
+    double weight = 0, cx = 0, cy = 0;
+    for (const auto& o : sums) {
+        weight += o.weight;
+        cx += o.position[0];
+        cy += o.position[1];
+    }
+    Json::Object outward;
+    if (weight > 0) {
+        cx /= weight;
+        cy /= weight;
+        double flux = 0;
+        for (Index i = 0; i < n; ++i)
+            flux += signs[i]*(sums[i].dot - cx*sums[i].gradient[0] - cy*sums[i].gradient[1]);
+        const bool flip = flux < 0;
+        if (flip) for (auto& sign : signs) sign = -sign;
+        outward["applied"] = Json(true);
+        outward["center_xy"] = Json(Json::List{real(cx), real(cy)});
+        outward["flux_xy"] = real(flux);
+        outward["flipped"] = Json(flip);
+    } else {
+        outward["applied"] = Json(false);
+        outward["reason"] = Json(std::string("no surface"));
+    }
+    Json::Object audit;
+    audit["mode"] = Json(std::string("native_window_grid"));
+    audit["tile_count"] = whole(n);
+    audit["overlap_edges"] = whole(pair_count);
+    audit["frustrated_edges"] = whole(frustrated);
+    audit["frustrated_edge_fraction"] = real(pair_count ? double(frustrated)/double(pair_count) : 0.);
+    audit["total_affinity_weight"] = real(total);
+    audit["satisfied_affinity_weight"] = real(satisfied);
+    audit["global_gauge_authority"] = Json(std::string("outward_radial_xy"));
+    audit["outward"] = Json(std::move(outward));
+    return Json(std::move(audit));
+}
+
+} // namespace
+
+std::string winding_stream(const Path& config, const Path& provider, const Path& checkpoint,
+                           const std::string& devices, const RunOptions& options) {
+    require(provider.is_absolute(), "the provider path must be absolute");
+    const auto root = fs::absolute(options.output);
+    const auto s = parse(config, root);
+    const auto folder = root/"winding-surface", tiles = folder/"tiles";
+    const auto manifest = folder/"winding_tiles.json";
+    Json::Object result;
+    if (fs::exists(manifest)) {
+        result["status"] = Json(std::string("READY"));
+        result["manifest"] = Json(manifest.string());
+        return Json(result).dump();
+    }
+    std::vector<std::string> names;
+    for (std::size_t at = 0; at <= devices.size();) {
+        const auto end = std::min(devices.find(',', at), devices.size());
+        names.push_back(devices.substr(at, end-at));
+        require(!names.back().empty() && names.size() <= 16, "invalid device list");
+        at = end+1;
+    }
+    ArrayReader reader(s.ct);
+    const auto& extent = reader.shape();
+    require(extent.size() == 3, "winding stream needs rank-three ZYX uint8 CT");
+    for (const auto& w : s.windows)
+        for (int d = 0; d < 3; ++d)
+            require(w.lo[d]+w.shape[d] <= extent[d], "winding window outside the CT");
+    fs::create_directories(tiles);
+    const auto weights = file_hash(checkpoint);
+    const auto begin = Clock::now();
+    const auto stop = [&] { return bool(options.stop && options.stop()); };
+
+    std::vector<const Window*> todo;
+    for (const auto& w : s.windows)
+        if (!retained(tiles, w)) todo.push_back(&w);
+    const Index kept = s.windows.size()-todo.size();
+    std::stable_sort(todo.begin(), todo.end(),
+                     [](const Window* a, const Window* b) { return a->shape < b->shape; });
+    std::vector<std::vector<const Window*>> batches;
+    for (Index i = 0; i < todo.size();) {
+        std::vector<const Window*> batch{todo[i++]};
+        while (i < todo.size() && batch.size() < s.batch && todo[i]->shape == batch[0]->shape)
+            batch.push_back(todo[i++]);
+        batches.push_back(std::move(batch));
+    }
+
+    std::atomic<Index> done{0}, air{0}, read_ns{0}, write_ns{0};
+    double load = 0;
+    if (!batches.empty()) {
+        const auto stage = folder/"stage";
+        fs::create_directories(stage);
+        std::vector<std::unique_ptr<Worker>> workers;
+        for (const auto& name : names)
+            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+        const auto paused = [&] {
+            result["status"] = Json(std::string("PAUSED"));
+            result["windows_done"] = whole(kept+done);
+            result["windows"] = whole(s.windows.size());
+            return Json(result).dump();
+        };
+        try {
+            for (auto& worker : workers) worker->ready();
+        } catch (...) {
+            if (stop()) return paused();
+            throw;
+        }
+        load = seconds(begin);
+
+        Channel<Batch> ready(2*workers.size()+1, "winding stream");
+        Channel<Reply> written(4*s.writers*s.batch, "winding stream");
+        std::exception_ptr error;
+        std::mutex guard;
+        const auto fail = [&] {
+            std::lock_guard lock(guard);
+            if (!error) error = std::current_exception();
+            ready.abort();
+            written.abort();
+        };
+        std::thread producer([&] {
+            try {
+                for (const auto& windows : batches) {
+                    if (stop()) break;
+                    const auto t0 = Clock::now();
+                    Batch b{windows, std::vector<std::vector<U8>>(windows.size()),
+                            std::vector<bool>(windows.size())};
+                    std::atomic<Index> next{0};
+                    std::exception_ptr inner;
+                    const auto read = [&] {
+                        try {
+                            for (Index k; (k = next.fetch_add(1)) < windows.size();) {
+                                const auto& w = *windows[k];
+                                auto& bytes = b.ct[k];
+                                bytes.resize(w.shape[0]*w.shape[1]*w.shape[2]);
+                                reader.bytes({w.lo[0], w.lo[1], w.lo[2]},
+                                             {w.lo[0]+w.shape[0], w.lo[1]+w.shape[1], w.lo[2]+w.shape[2]},
+                                             bytes.data());
+                                const auto [low, high] = std::minmax_element(bytes.begin(), bytes.end());
+                                const bool invalid = s.invalid && *low == *s.invalid && *high == *s.invalid;
+                                const bool dark = s.air_max && double(*high) <= *s.air_max;
+                                b.air[k] = invalid || dark;
+                            }
+                        } catch (...) {
+                            std::lock_guard lock(guard);
+                            if (!inner) inner = std::current_exception();
+                            next = windows.size();
+                        }
+                    };
+                    std::vector<std::thread> pool;
+                    for (Index t = 1; t < std::min(s.readers, windows.size()); ++t) pool.emplace_back(read);
+                    read();
+                    for (auto& t : pool) t.join();
+                    if (inner) std::rethrow_exception(inner);
+                    read_ns += Index(seconds(t0)*1e9);
+                    ready.push(std::move(b));
+                }
+                ready.close();
+            } catch (...) { fail(); }
+        });
+        std::atomic<Index> active{workers.size()};
+        std::vector<std::thread> dispatchers;
+        for (auto& worker : workers)
+            dispatchers.emplace_back([&, w = worker.get()] {
+                try {
+                    Batch b;
+                    while (ready.pop(b)) {
+                        auto archives = w->reduce(b.windows, b.ct, b.air);
+                        for (Index k = 0; k < b.windows.size(); ++k) {
+                            if (b.air[k]) ++air;
+                            written.push({b.windows[k], std::move(archives[k]),
+                                          sha256(b.ct[k].data(), b.ct[k].size())});
+                        }
+                    }
+                } catch (...) { fail(); }
+                if (--active == 0) written.close();
+            });
+        std::vector<std::thread> writers;
+        Index last_report = 0;
+        std::mutex report_guard;
+        for (Index t = 0; t < s.writers; ++t)
+            writers.emplace_back([&] {
+                try {
+                    Reply r;
+                    while (written.pop(r)) {
+                        const auto t0 = Clock::now();
+                        const auto& w = *r.window;
+                        const auto archive = tiles/(w.id+".npz");
+                        const auto partial = tiles/("."+w.id+".npz.partial");
+                        {
+                            std::ofstream file(partial, std::ios::binary|std::ios::trunc);
+                            file.exceptions(std::ios::failbit|std::ios::badbit);
+                            file.write(reinterpret_cast<const char*>(r.archive.data()),
+                                       std::streamsize(r.archive.size()));
+                        }
+                        fs::rename(partial, archive);
+                        Json::Object record;
+                        record["sha256"] = Json(sha256(r.archive.data(), r.archive.size()));
+                        record["ct_sha256"] = Json(r.ct_sha256);
+                        record["lo_zyx"] = triple(w.lo);
+                        record["shape_zyx"] = triple(w.shape);
+                        write_text(tiles/(w.id+".json"), Json(std::move(record)).dump() + "\n");
+                        write_ns += Index(seconds(t0)*1e9);
+                        const auto count = ++done;
+                        std::lock_guard lock(report_guard);
+                        if (count == todo.size() || count >= last_report+200) {
+                            last_report = count;
+                            std::fprintf(stderr, "{\"windows\":%zu,\"of\":%zu,\"air\":%zu,\"seconds\":%.1f}\n",
+                                         kept+count, s.windows.size(), air.load(), seconds(begin));
+                        }
+                    }
+                } catch (...) { fail(); }
+            });
+        producer.join();
+        for (auto& t : dispatchers) t.join();
+        for (auto& t : writers) t.join();
+        if (error) {
+            if (stop()) return paused();
+            std::rethrow_exception(error);
+        }
+        for (auto& worker : workers) worker->finish();
+        std::error_code ec;
+        fs::remove_all(stage, ec);
+        if (done != todo.size()) return paused();
+    }
+    const auto infer_seconds = seconds(begin);
+
+    const auto t_sync = Clock::now();
+    std::vector<int> signs;
+    const Index threads = std::max<Index>(2, std::thread::hardware_concurrency());
+    auto audit = synchronise(s, tiles, signs, threads);
+    const double h = s.voxel*double(s.ratio);
+    Json::List items, sign_list;
+    for (Index i = 0; i < s.windows.size(); ++i) {
+        const auto& w = s.windows[i];
+        Json::Object item;
+        item["id"] = Json(w.id);
+        item["path"] = Json("tiles/"+w.id+".npz");
+        item["sha256"] = Json(file_hash(tiles/(w.id+".npz")));
+        item["origin_xyz"] = Json(Json::List{real(s.origin[0]+double(w.lo[2])*s.voxel),
+                                             real(s.origin[1]+double(w.lo[1])*s.voxel),
+                                             real(s.origin[2]+double(w.lo[0])*s.voxel)});
+        item["shape_zyx"] = triple({(w.shape[0]+s.ratio-1)/s.ratio, (w.shape[1]+s.ratio-1)/s.ratio,
+                                    (w.shape[2]+s.ratio-1)/s.ratio});
+        items.emplace_back(std::move(item));
+        sign_list.emplace_back(Json::Number{std::to_string(signs[i])});
+    }
+    Json::Object document;
+    document["schema"] = Json(std::string("winding-tiles-v1"));
+    document["frame"] = Json(s.frame);
+    document["voxel_um"] = real(h);
+    document["spacing_xyz"] = Json(Json::List{real(h), real(h), real(h)});
+    document["model"] = Json(std::string(recipe_name));
+    document["checkpoint_sha256"] = Json(weights);
+    document["tiles"] = Json(std::move(items));
+    document["tile_signs"] = Json(std::move(sign_list));
+    document["sync"] = audit;
+    write_text(manifest, Json(std::move(document)).dump() + "\n");
+
+    result["status"] = Json(std::string("READY"));
+    result["manifest"] = Json(manifest.string());
+    result["windows"] = whole(s.windows.size());
+    result["windows_inferred"] = whole(done);
+    result["windows_kept"] = whole(kept);
+    result["air_windows"] = whole(air);
+    result["devices"] = whole(names.size());
+    Json::Object timing;
+    timing["model_load_seconds"] = real(load);
+    timing["inference_seconds"] = real(infer_seconds);
+    timing["read_seconds"] = real(double(read_ns)*1e-9);
+    timing["write_seconds"] = real(double(write_ns)*1e-9);
+    timing["sync_seconds"] = real(seconds(t_sync));
+    result["timing"] = Json(std::move(timing));
+    result["sync"] = audit;
+    return Json(result).dump();
+}
+
+} // namespace wf::flow

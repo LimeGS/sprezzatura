@@ -1,6 +1,7 @@
 #include "arrays_detail.hpp"
 #include "session_grid.hpp"
 #include "system_error.hpp"
+#include "../solvers/arithmetic.hpp"
 
 #include <algorithm>
 #include <array>
@@ -608,6 +609,23 @@ Array load_crop(const Path& path, std::span<const std::size_t> lo, std::span<con
         [&](std::size_t start, std::size_t count) { return file.read(start, count); });
 }
 
+void arrays::npy_bytes(const Path& path, Span lo, Span hi, unsigned char* output) {
+    const File file(path);
+    const auto h = npy(file);
+    require(h.shape.size() == 3 && !h.fortran && h.type.kind == 'u' && h.type.width == 1,
+            "expected a C-order rank-three uint8 NPY array");
+    const Box box(h.shape, lo, hi);
+    if (!box.count) return;
+    const auto row = box.shape[1]*h.shape[2];
+    for (std::size_t z = box.lo[0]; z < box.hi[0]; ++z) {
+        // One read per plane covers the selected rows at full width.
+        const auto block = file.read(h.offset + (z*h.shape[1]+box.lo[1])*h.shape[2], row);
+        for (std::size_t y = 0; y < box.shape[1]; ++y)
+            std::copy_n(block.data() + y*h.shape[2] + box.lo[2], box.shape[2],
+                        output + ((z-box.lo[0])*box.shape[1]+y)*box.shape[2]);
+    }
+}
+
 Array load_crop(const Path& path, Shape lo, Shape hi) {
     return load_crop(path, arrays::Span(lo), arrays::Span(hi));
 }
@@ -688,6 +706,101 @@ std::vector<std::string> npz_keys(const Path& path) {
 
 void save_array(const Path& path, const Array& array, const std::string& dtype) {
     arrays::save(path, array.shape, array.data, arrays::Type(dtype));
+}
+
+// Keep canonical NPY encoding and the original per-array admission limits.
+// Decode whole X runs where possible, using one open descriptor per input.
+session_grid::ObservedGrid session_grid::stage_grid(const Path& dir, Shape shape,
+        const Path& target, const Path& weights, const Path& mask, const Path& fixed,
+        const Path& reference, const Path& penalty) {
+    using namespace arrays;
+    const auto count = product(shape, resident_values());
+    require(count && count <= spill_nodes, "prepared node limit exceeded");
+    ObservedGrid result;
+    for (auto& channel : result.target) channel = PagedVector(count);
+    result.weights = PagedVector(count);
+    const auto read = [&](const File& file, const Dims& dims, auto emit) {
+        const auto header = npy(file);
+        require(header.shape == dims, "prepared grid shape mismatch");
+        const auto total = product(dims, resident_values());
+        const auto [nz, ny, nx] = shape;
+        constexpr std::size_t strip = 8192;
+        const auto dz = std::max<std::size_t>(1, strip / (ny * nx));
+        const auto dy = std::max<std::size_t>(1, strip / nx);
+        std::size_t index = 0;
+        for (std::size_t z = 0; z < nz; z += dz)
+            for (std::size_t y = 0; y < ny; y += dy)
+                for (std::size_t x = 0; x < nx; x += strip) {
+                    Dims lo{z, y, x}, hi{std::min(nz, z+dz), std::min(ny, y+dy), std::min(nx, x+strip)};
+                    if (dims.size() == 4) {
+                        lo.push_back(0);
+                        hi.push_back(3);
+                    }
+                    const auto tile = decode_npy(header, lo, hi,
+                        [&](std::size_t start, std::size_t size) { return file.read(start, size); });
+                    for (double v : tile.data) emit(index++, v);
+                }
+        require(index == total, "incomplete staged grid");
+    };
+    const Dims dims(shape.begin(), shape.end()), xyz{shape[0], shape[1], shape[2], 3};
+    read(File(target), xyz, [&](std::size_t i, double v) {
+        result.target[i%3][i/3] = arithmetic::checked(v);
+    });
+    read(File(weights), dims, [&](std::size_t i, double v) {
+        require(arithmetic::checked(v) > 0, "expected positive finite value");
+        result.weights[i] = v;
+    });
+    PagedVector support(count);
+    read(File(mask), dims, [&](std::size_t i, double v) {
+        require(v == 0 || v == 1, "invalid mask");
+        result.observed += v == 1;
+        support[i] = v;
+    });
+    if (!fixed.empty()) {
+        result.fixed = PagedVector(count);
+        read(File(fixed), dims, [&](std::size_t i, double v) {
+            if (!std::isnan(v)) {
+                arithmetic::checked(v);
+                ++result.anchors;
+            }
+            result.fixed[i] = v;
+        });
+    }
+    require(reference.empty() == penalty.empty(), "incomplete reference");
+    if (!reference.empty()) {
+        result.reference = PagedVector(count);
+        read(File(reference), dims, [&](std::size_t i, double v) {
+            result.reference[i] = arithmetic::checked(v);
+        });
+        const File file(penalty);
+        const auto header = npy(file);
+        if (header.shape.empty()) {
+            const auto scalar = decode_npy(header, {}, {}, [&](std::size_t start, std::size_t size) {
+                return file.read(start, size);
+            });
+            const double value = arithmetic::checked(scalar.data.at(0));
+            require(value >= 0, "negative reference weight");
+            result.penalty = PagedVector(1);
+            result.penalty[0] = value;
+            result.penalties = value > 0 ? count : 0;
+        } else {
+            result.penalty = PagedVector(count);
+            read(file, dims, [&](std::size_t i, double v) {
+                require(arithmetic::checked(v) >= 0, "negative reference weight");
+                result.penalty[i] = v;
+                result.penalties += v > 0;
+            });
+        }
+    }
+    struct Channels {
+        const ObservedGrid& grid;
+        std::size_t size() const { return grid.weights.size() * 3; }
+        double operator[](std::size_t i) const { return grid.target[i%3][i/3]; }
+    };
+    save(dir/"target.npy", xyz, Channels{result}, Type("<f8"));
+    save(dir/"weights.npy", dims, result.weights, Type("<f8"));
+    save(dir/"observed.npy", dims, support, Type("|b1"));
+    return result;
 }
 
 void session_grid::save_field(const Path& path, Shape shape, const PagedVector& values) {

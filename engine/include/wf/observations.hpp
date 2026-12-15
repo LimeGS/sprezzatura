@@ -34,6 +34,12 @@ struct WindingTile {
     const Array& normal;       ///< Unit normals, ZYX by 3, XYZ last.
     const Array& phase;        ///< Phase in turns, ZYX.
     Shape offset_zyx;          ///< Tile origin in the output grid, ZYX.
+    /// Reduced whole-scroll tiles: stored phase gradient [Z,Y,X,3] XYZ, with the
+    /// normals already oriented. Null for a full tile.
+    const Array* gradient = nullptr;
+    const Array* feather = nullptr;  ///< Stored blend feather [Z,Y,X] of a reduced tile, or null.
+    /// A global sign (+1 or -1), or 0. When every tile has one, no synchronisation runs.
+    int sign = 0;
 };
 
 /// The first tile of each connected component fixes its phase gauge.

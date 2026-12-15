@@ -596,6 +596,15 @@ def _irls(design, s, piece, penalty, delta, prior=None):
     constants = sparse.csr_matrix(
         (np.ones(count), (np.arange(count), piece)), shape=(count, int(piece[-1]) + 1)
     )
+    # A column constant on every piece belongs to the piece intercept space.
+    # Its ridge-optimal slope is zero. Keep all columns in the ridge scale.
+    redundant = []
+    if penalty is None and unknowns == 3:
+        starts = _starts(piece)
+        for column in range(unknowns):
+            values = design[:, [column]].toarray().ravel()
+            if np.array_equal(values, values[starts][piece]):
+                redundant.append(column)
     system = sparse.hstack([design, -constants], format="csr")
     load = sparse.diags(np.r_[np.ones(unknowns), np.zeros(constants.shape[1])])
     if penalty is not None:
@@ -612,7 +621,16 @@ def _irls(design, s, piece, penalty, delta, prior=None):
         scale = normal.diagonal()[:unknowns].mean()
         normal = (normal + (RIDGE * (scale if scale > 0 else 1.0)) * load).tocsc()
         normal.sort_indices()
-        solution = splu(normal, permc_spec="MMD_AT_PLUS_A").solve(weighted @ -s)
+        rhs = weighted @ -s
+        if redundant:
+            keep = np.ones(normal.shape[0], dtype=bool)
+            keep[redundant] = False
+            reduced = normal[keep, :][:, keep].tocsc()
+            reduced.sort_indices()
+            solution = np.zeros(normal.shape[0])
+            solution[keep] = splu(reduced, permc_spec="MMD_AT_PLUS_A").solve(rhs[keep])
+        else:
+            solution = splu(normal, permc_spec="MMD_AT_PLUS_A").solve(rhs)
         if not np.isfinite(solution).all():
             raise ValueError("correction fit is singular")
         residual = s + system @ solution

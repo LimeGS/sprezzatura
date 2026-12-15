@@ -277,6 +277,55 @@ class WindingSurfaceEncoder:
                         pmap[kc].data.copy_(v)
         self.device = torch.device(device)
         self.model.to(self.device).eval()
+        self._forward = self.model.forward_with_features
+
+    def accelerate(self, *, channels_last=True, compile_model=False):
+        """Opt into CUDA layout and graph capture for the scroll window grid.
+
+        ``channels_last`` converts the decoder and head convolutions (no numerical change
+        by the vendored model's contract). ``compile_model`` wraps the forward pass with
+        ``torch.compile``; the first batch of each window shape pays the compilation.
+        """
+        if self.device.type != "cuda":
+            return self
+        if channels_last and hasattr(self.model, "enable_channels_last_3d"):
+            self.model.enable_channels_last_3d()
+        if compile_model:
+            self._forward = torch.compile(self.model.forward_with_features, dynamic=False)
+        return self
+
+    @torch.inference_mode()
+    def forward_batch(self, cts):
+        """Model maps of equally shaped CT windows, kept on the device.
+
+        Returns ``surface_prob`` and ``phase`` (B, Z, Y, X), unit ``normal`` (B, 3, Z, Y, X)
+        in x, y, z channel order, cropped to the input shape, and the raw ``embedding``
+        (B, C, ...) at the model's own resolution over ``padded_shape``. All are float32.
+        Each window is standardised on its own, as in ``predict``.
+        """
+        arrays = [np.asarray(ct, dtype=np.float32) for ct in cts]
+        if not arrays or any(a.ndim != 3 or a.shape != arrays[0].shape for a in arrays):
+            raise ValueError("forward_batch needs one or more equally shaped 3D CT windows")
+        if not all(np.isfinite(a).all() for a in arrays):
+            raise ValueError("finite 3D CT required for winding-surface inference")
+        shape = arrays[0].shape
+        pad = [(0, (-n) % 8) for n in shape]
+        padded = np.stack([np.pad(a, pad, mode="edge") for a in arrays])
+        tensor = torch.from_numpy(np.ascontiguousarray(padded)).to(self.device, non_blocking=True)
+        use_bf16 = self.device.type == "cuda" and torch.cuda.is_bf16_supported()
+        ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_bf16 else nullcontext()
+        with ctx:
+            out = self._forward(tensor, allow_grad=False)
+        core = (slice(None),) + tuple(slice(0, n) for n in shape)
+        return dict(
+            surface_prob=torch.sigmoid(out["band"][:, 0].float())[core],
+            phase=out["phase"][:, 0].float()[core],
+            normal=torch.nn.functional.normalize(out["normal"].float(), dim=1, eps=1e-6)[
+                (slice(None), slice(None)) + core[1:]
+            ],
+            embedding=out["embedding"].float(),
+            padded_shape=tuple(padded.shape[1:]),
+        )
 
     @torch.inference_mode()
     def predict(self, ct):

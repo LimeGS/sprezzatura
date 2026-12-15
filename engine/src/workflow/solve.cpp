@@ -846,7 +846,8 @@ Verification verify_field(const Observations& observations, const Geometry& geom
 
 Verification session_grid::verify(const Path& prepared, const Path& solved, Shape shape,
                                   const Geometry& geometry, const SolveOptions& options,
-                                  const PagedVector* pending, const Path& fixed_path) {
+                                  const PagedVector* pending, const Path& fixed_path,
+                                  const Path& prior_path, const Path& weight_path) {
     const Profile profile(options, {});
     require(!profile.fp32 && profile.device < 0 && options.method == "pcg" &&
             !options.field_atol && !options.robust_delta, "unsupported paged session verification");
@@ -869,21 +870,38 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
     // when all YX fit. A one-node halo includes both incident edges per axis.
     constexpr Index strip = 8192;
     const Shape step{std::max<Index>(1, strip / (ny * nx)), std::max<Index>(1, strip / nx), strip};
-    // A hard anchor in any strip disables the implicit gauge everywhere.
-    // An all-NaN grid still needs the original zero gauge at node zero.
-    std::optional<ArrayReader> pins;
+    // A single fixed value or positive weight disables the gauge globally.
+    // Input still validates every strip, including after the first anchor.
+    auto any = [&](const ArrayReader& reader, auto predicate) {
+        for (Index z = 0; z < nz; z += step[0])
+            for (Index y = 0; y < ny; y += step[1])
+                for (Index x = 0; x < nx; x += step[2]) {
+                    const auto tile = reader.crop({z, y, x}, {std::min(nz, z + step[0]),
+                        std::min(ny, y + step[1]), std::min(nx, x + step[2])});
+                    if (std::any_of(tile.data.begin(), tile.data.end(), predicate)) return true;
+                }
+        return false;
+    };
+    std::optional<ArrayReader> pins, prior, penalty;
+    Array scalar;
     bool gauge = true;
     if (!fixed_path.empty()) {
         pins.emplace(fixed_path);
         require(pins->shape() == dims, "fixed/grid shape mismatch");
-        for (Index z = 0; gauge && z < nz; z += step[0])
-            for (Index y = 0; gauge && y < ny; y += step[1])
-                for (Index x = 0; gauge && x < nx; x += step[2]) {
-                    const auto tile = pins->crop({z, y, x}, {std::min(nz, z + step[0]),
-                        std::min(ny, y + step[1]), std::min(nx, x + step[2])});
-                    gauge = std::all_of(tile.data.begin(), tile.data.end(),
-                                       [](double value) { return std::isnan(value); });
-                }
+        gauge = !any(*pins, [](double v) { return !std::isnan(v); });
+    }
+    require(prior_path.empty() == weight_path.empty(), "incomplete reference");
+    if (!prior_path.empty()) {
+        prior.emplace(prior_path);
+        require(prior->shape() == dims, "reference/grid shape mismatch");
+        if (array_shape(weight_path).empty()) {
+            scalar = load_array(weight_path);
+            gauge = gauge && scalar.data.at(0) == 0;
+        } else {
+            penalty.emplace(weight_path);
+            require(penalty->shape() == dims, "invalid reference weight shape");
+            gauge = gauge && !any(*penalty, [](double v) { return v > 0; });
+        }
     }
     long double norm = 0, rhs = 0;
     double error = 0;
@@ -899,6 +917,10 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
                          weights.crop(lo, hi), mask.crop(lo, hi)};
         Constraints constraints;
         if (pins) constraints.fixed = pins->crop(lo, hi);
+        if (prior) {
+            constraints.reference = prior->crop(lo, hi);
+            constraints.reference_weight = penalty ? penalty->crop(lo, hi) : scalar;
+        }
         Input in(obs, geometry, constraints, false, gauge && start == Shape{});
         Array values;
         if (pending) {
@@ -913,8 +935,8 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
             require(support->crop(lo, hi).data == obs.mask.data, "support changed");
         }
         error = std::max(error, anchor_error(in, values));
-        const auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
-        const auto source = grid_residual(in.request, [&](Index i) -> long double {
+        auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
+        auto source = grid_residual(in.request, [&](Index i) -> long double {
             return std::isnan(in.fixed[i]) ? 0.0 : in.fixed[i];
         });
         // Exclude the halo from both reductions. Keep the resident verifier's
@@ -924,6 +946,12 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
                 for (Index x = start[2]; x < end[2]; ++x) {
                     const auto i = ((z-lo[0]) * values.shape[1] + (y-lo[1])) * values.shape[2] + (x-lo[2]);
                     if (!std::isnan(in.fixed[i])) continue;
+                    if (prior) {
+                        const long double target_value = in.request.reference[i];
+                        const long double weight = in.request.reference_weight[i];
+                        residual[i] += weight * (target_value - values.data[i]);
+                        source[i] += weight * target_value;
+                    }
                     require(std::isfinite(residual[i]) && std::isfinite(source[i]), "nonfinite free equation");
                     norm = std::hypot(norm, residual[i]);
                     rhs = std::hypot(rhs, source[i]);
@@ -934,6 +962,78 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
             for (Index x = 0; x < nx; x += step[2])
                 scan({z, y, x});
     return assessment(error, finish_norm(norm), finish_norm(rhs), options.rtol);
+}
+
+void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geometry& geometry,
+                                     const ObservedGrid& grid) {
+    for (Index axis = 0; axis < 3; ++axis) {
+        checked(geometry.origin[axis]);
+        require(checked(geometry.spacing[axis]) > 0, "spacing must be positive");
+    }
+    const auto nodes = grid.weights.size();
+    Index rows = 0;
+    for (const auto axis : shape) rows += nodes - nodes / axis;
+    require(rows <= spill_rows && rows * 2 <= spill_terms, "prepared edge row budget exceeded");
+    Stage stage(output);
+    std::string line = "WFROWS1";
+    Index bytes = 0;
+    auto flush = [&] {
+        line.push_back('\n');
+        require(line.size() <= spill_byte_limit - bytes, "prepared byte limit exceeded");
+        stage.put(line);
+        bytes += line.size();
+        line.clear();
+    };
+    for (auto axis : shape) append(line, axis);
+    require(grid.penalties <= spill_rows - rows && grid.penalties <= spill_terms - 2 * rows,
+            "prepared row or term limit exceeded");
+    const bool gauge = !grid.anchors && !grid.penalties;
+    append(line, gauge ? 1 : grid.anchors);
+    append(line, rows + grid.penalties);
+    flush();
+    if (gauge) {
+        append(line, 0);
+        append(line, 0.0);
+        flush();
+    } else if (grid.anchors) {
+        for (Index i = 0; i < nodes; ++i) {
+            const double value = grid.fixed[i];
+            if (std::isnan(value)) continue;
+            append(line, i);
+            append(line, value);
+            flush();
+        }
+    }
+    for (Index i = 0; i < nodes; ++i) {
+        Index stride = 1;
+        for (Index a = 0; a < 3; ++a) {
+            const auto size = shape[2-a];
+            const auto j = i + stride;
+            const bool boundary = i / stride % size == size - 1;
+            stride *= size;
+            if (boundary) continue;
+            append(line, mean(grid.weights[i], grid.weights[j]));
+            append(line, multiply(mean(grid.target[a][i], grid.target[a][j]), geometry.spacing[a]));
+            append(line, 2);
+            append(line, i);
+            append(line, -1);
+            append(line, j);
+            append(line, 1);
+            flush();
+        }
+    }
+    // WFROWS1 orders point penalties after every edge, including at fixed nodes.
+    for (Index i = 0; grid.penalties && i < nodes; ++i) {
+        const double weight = grid.penalty[grid.penalty.size() == 1 ? 0 : i];
+        if (!weight) continue;
+        append(line, weight);
+        append(line, grid.reference[i]);
+        append(line, 1);
+        append(line, i);
+        append(line, 1);
+        flush();
+    }
+    stage.publish(output);
 }
 
 void prepare_rows(const Path& output, const Observations& observations, const Geometry& geometry,

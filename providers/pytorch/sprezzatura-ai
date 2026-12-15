@@ -27,11 +27,382 @@ def predict(network, name, output, tiled):
             )
 
 
+# Ridge nodes: stage one of the ridge-graph fibre tracer. Lengths are samples.
+RIDGE = dict(
+    smooth=1.0,  # blur of the probabilities before any measurement
+    tangent_sigma=2.0,  # structure tensor of one family: its least axis is the fibre
+    slab_sigma=6.0,  # structure tensor of vertical minus horizontal: its main axis is the sheet normal
+    slab_ratio=2.0,  # the main axis must dominate by this factor
+    min_strength=0.25,  # blurred probability at a node
+    contact=5.2,  # a second ridge of the family this near along the normal is a contact
+    bump=0.12,  # rise over the running minimum, as a fraction of the node, that marks a second ridge
+    fused=1.5,  # width over the median width of the window
+)
+
+
+def _blur(x, sigma, radius):
+    """Separable Gaussian on the last three axes of [C, Z, Y, X], zero outside."""
+    import torch
+
+    at = torch.arange(-radius, radius + 1, device=x.device, dtype=x.dtype)
+    kernel = torch.exp(-0.5 * (at / sigma) ** 2)
+    kernel = kernel / kernel.sum()
+    x = x.unsqueeze(1)
+    for axis in range(3):
+        shape = [1, 1, 1, 1, 1]
+        shape[2 + axis] = -1
+        pad = [0, 0, 0]
+        pad[axis] = radius
+        x = torch.nn.functional.conv3d(x, kernel.view(shape), padding=pad)
+    return x.squeeze(1)
+
+
+def _gradient(x):
+    """Central differences of [Z, Y, X] as (gx, gy, gz); zero on the faces."""
+    import torch
+
+    g = []
+    for axis in (2, 1, 0):
+        d = torch.zeros_like(x)
+        index = [slice(None)] * 3
+        lo, hi = list(index), list(index)
+        index[axis], lo[axis], hi[axis] = slice(1, -1), slice(0, -2), slice(2, None)
+        d[tuple(index)] = 0.5 * (x[tuple(hi)] - x[tuple(lo)])
+        g.append(d)
+    return g
+
+
+def _tensor(g, sigma, radius, at):
+    """Smoothed outer products of a gradient at voxels `at` [N, 3] (z, y, x): [N, 3, 3] in XYZ."""
+    import torch
+
+    products = torch.stack([g[i] * g[j] for i in range(3) for j in range(i, 3)])
+    smooth = _blur(products, sigma, radius)[:, at[:, 0], at[:, 1], at[:, 2]]
+    out = smooth.new_empty((at.shape[0], 3, 3))
+    k = 0
+    for i in range(3):
+        for j in range(i, 3):
+            out[:, i, j] = out[:, j, i] = smooth[k]
+            k += 1
+    return out
+
+
+def _sample(volume, xyz):
+    """Trilinear samples of [Z, Y, X] at XYZ points [N, 3], clamped to the volume."""
+    import torch
+
+    size = torch.tensor(volume.shape[::-1], device=xyz.device)
+    p = torch.minimum(torch.clamp(xyz, min=0), (size - 1).to(xyz.dtype))
+    base = torch.minimum(p.floor().long(), size - 2)
+    f = p - base
+    out = 0
+    for dz in (0, 1):
+        for dy in (0, 1):
+            for dx in (0, 1):
+                w = ((f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1])
+                     * (f[:, 2] if dz else 1 - f[:, 2]))  # fmt: skip
+                out = out + w * volume[base[:, 2] + dz, base[:, 1] + dy, base[:, 0] + dx]
+    return out
+
+
+def ridge_nodes(probability, border, options=None):
+    """Ridge nodes of both families in the core of one window.
+
+    probability: [2, W, W, W] in 0..1, vertical then horizontal. Returns two [N, 10] tensors:
+    XYZ in window samples, fibre direction, sheet normal and strength. Nodes in doubt (a second
+    ridge of the family along the normal, a wide ridge, the other family stronger, no normal)
+    are not returned.
+    """
+    import torch
+
+    o = options or RIDGE
+    p = probability.float()
+    width = p.shape[-1]
+    s = _blur(p, o["smooth"], 3)
+    slab_radius = max(2, min(int(2 * o["slab_sigma"]), border - 4))
+    signed = _gradient(s[0] - s[1])
+    out = []
+    for f in (0, 1):
+        inside = torch.zeros_like(s[f], dtype=torch.bool)
+        inside[border:width - border, border:width - border, border:width - border] = True
+        at = torch.nonzero((s[f] > o["min_strength"]) & inside)
+        if not len(at):
+            out.append(p.new_zeros((0, 10)))
+            continue
+        # local maximum over the 26 neighbours is necessary for a maximum across the fibre
+        # only when the fibre is straight; test the two cross axes by interpolation instead.
+        t = torch.linalg.eigh(_tensor(_gradient(s[f]), o["tangent_sigma"], 4, at).double())[1][:, :, 0].float()
+        values, vectors = torch.linalg.eigh(_tensor(signed, o["slab_sigma"], slab_radius, at).double())
+        n = vectors[:, :, 2].float()
+        valid = values[:, 2] >= o["slab_ratio"] * values[:, 1].clamp(min=1e-12)
+        n = n - (n * t).sum(1, keepdim=True) * t
+        length = n.norm(dim=1)
+        valid &= length > 0.8
+        at, t, n = at[valid], t[valid], n[valid] / length[valid, None]
+        pos = at.flip(1).float()
+        b = torch.linalg.cross(n, t)
+        s0 = s[f][at[:, 0], at[:, 1], at[:, 2]]
+        keep = torch.ones(len(pos), dtype=torch.bool, device=p.device)
+        offset = []
+        for axis in (b, n):
+            lo, hi = _sample(s[f], pos - axis), _sample(s[f], pos + axis)
+            keep &= (s0 >= lo) & (s0 > hi)
+            curve = (lo - 2 * s0 + hi).clamp(max=-1e-6)
+            offset.append(0.5 * (lo - hi) / curve)
+        for sb in (-1, 1):
+            for sn in (-1, 1):
+                keep &= s0 >= _sample(s[f], pos + sb * b + sn * n)
+        keep &= (offset[0].abs() <= 0.6) & (offset[1].abs() <= 0.6)
+        pos = (pos + offset[0][:, None] * b + offset[1][:, None] * n)[keep]
+        t, n = t[keep], n[keep]
+        s0 = _sample(s[f], pos)
+        step = 0.5
+        count = -int(-o["contact"] // step)
+        contact = torch.zeros(len(pos), dtype=torch.bool, device=p.device)
+        extent = torch.zeros_like(s0)
+        for side in (-1, 1):
+            low = s0.clone()
+            half = torch.full_like(s0, count * step)
+            found = torch.zeros_like(contact)
+            for k in range(1, count + 1):
+                v = _sample(s[f], pos + side * k * step * n)
+                contact |= v > low + o["bump"] * s0
+                low = torch.minimum(low, v)
+                first = ~found & (v < 0.5 * s0)
+                half[first] = k * step
+                found |= first
+            extent += half
+        clear = ~contact
+        reference = extent[clear].median() if clear.any() else extent.new_tensor(0.0)
+        doubt = contact | (extent > o["fused"] * reference) | (_sample(s[1 - f], pos) > s0)
+        out.append(torch.cat([pos, t, n, s0[:, None]], dim=1)[~doubt])
+    return out
+
+
+def stream(network, device, window, border, batch, precision, engine, output):
+    """Predict whole batches of Qual V2 windows over the private socket.
+
+    Request: b"B", a little-endian uint32 count, then count windows of uint8 CT.
+    Reply: b"Y", then for each window the vertical and the horizontal fibre
+    probability of its core, pooled by two and scaled to uint8. With output
+    "both" the unpooled uint8 probabilities of the core come first. With output
+    "nodes" the reply holds, for each window and each family, a little-endian
+    uint32 count and that many ridge nodes of ten float32 values.
+    """
+    import socket
+
+    import torch
+    from winding_field._vendor.qual_model import normalize_ct
+
+    if (
+        window % 64
+        or border % 2
+        or not 0 <= 2 * border < window
+        or not 1 <= batch <= 64
+    ):
+        raise ValueError("invalid stream geometry")
+    if precision not in ("fp32", "bf16") or engine not in ("eager", "compile"):
+        raise ValueError("invalid stream options")
+    if output == "nodes" and border < 8:
+        raise ValueError("ridge nodes need a border of at least 8 samples")
+    if output not in ("pooled", "both", "nodes"):
+        raise ValueError("invalid stream output")
+    cuda = torch.device(device).type == "cuda"
+    backbone = network.model.backbone
+
+    class Presence(torch.nn.Module):
+        # Only the segmentation head. The tracer does not read the other heads.
+        def __init__(self):
+            super().__init__()
+            self.backbone = backbone
+
+        def forward(self, x):
+            skips = self.backbone.encoder(x)
+            decoder = self.backbone.decoder
+            x = skips[-1]
+            for i, (up, stage) in enumerate(zip(decoder.transpconvs, decoder.stages)):
+                x = stage(torch.cat((up(x), skips[-i - 2]), dim=1))
+            return decoder.seg_layers[-1](x)
+
+    net = Presence().eval()
+    if cuda:
+        torch.backends.cudnn.benchmark = True
+        net = net.to(memory_format=torch.channels_last_3d)
+    if engine == "compile":
+        net = torch.compile(net)
+    size = window**3
+    core = slice(border, window - border)
+    half = (window - 2 * border) // 2
+    raw = torch.empty((batch, size), dtype=torch.uint8, pin_memory=cuda)
+    view = memoryview(raw.numpy()).cast("B")
+    sock = socket.socket(fileno=0)
+
+    def receive(target):
+        while len(target):
+            n = sock.recv_into(target)
+            if not n:
+                raise EOFError("host closed the stream inside a batch")
+            target = target[n:]
+
+    @torch.inference_mode()
+    def predict(count):
+        # A compiled graph keeps one batch shape. Unused rows hold old samples.
+        rows = batch if engine == "compile" else count
+        x = (
+            raw[:rows]
+            .to(device, non_blocking=True)
+            .view(rows, 1, window, window, window)
+        )
+        x = normalize_ct(x)
+        if cuda:
+            x = x.contiguous(memory_format=torch.channels_last_3d)
+        with torch.autocast(
+            torch.device(device).type, dtype=torch.bfloat16, enabled=precision == "bf16"
+        ):
+            logits = net(x)
+        if output == "nodes":
+            parts = []
+            for probability in logits[:count].float().softmax(1)[:, 1:3]:
+                for nodes in ridge_nodes(probability, border):
+                    if not torch.isfinite(nodes).all():
+                        raise ValueError("Qual V2 returned nonfinite predictions")
+                    parts.append(len(nodes).to_bytes(4, "little"))
+                    parts.append(nodes.cpu().numpy().astype("<f4").tobytes())
+            return b"".join(parts)
+        probabilities = logits[:count].float().softmax(1)[:, 1:3, core, core, core]
+        pooled = torch.nn.functional.avg_pool3d(probabilities, 2)
+        if not torch.isfinite(pooled).all():
+            raise ValueError("Qual V2 returned nonfinite predictions")
+
+        def scaled(x):
+            return (x * 255).round_().clamp_(0, 255).to(torch.uint8).flatten(1)
+
+        # Pool before scaling, as the reference tracer prefers.
+        parts = [scaled(pooled)]
+        if output == "both":
+            parts.insert(0, scaled(probabilities))
+        return torch.cat(parts, dim=1).cpu().contiguous()
+
+    reply = 2 * half**3 + (2 * (2 * half) ** 3 if output == "both" else 0)
+    sock.sendall(b"R")
+    head = bytearray(5)
+    while True:
+        first = sock.recv_into(head, 1)
+        if not first:
+            return
+        receive(memoryview(head)[1:])
+        count = int.from_bytes(head[1:], "little")
+        if head[:1] != b"B" or not 1 <= count <= batch:
+            raise ValueError("invalid stream request")
+        receive(view[: count * size])
+        result = predict(count)
+        if output == "nodes":
+            sock.sendall(b"Y" + result)
+            continue
+        if result.shape != (count, reply):
+            raise ValueError("invalid stream result")
+        sock.sendall(b"Y")
+        sock.sendall(memoryview(result.numpy()).cast("B"))
+
+
+def winding_stream(network, ratio, spacing, invalid, batch, engine):
+    """Reduce whole batches of winding-surface windows to field nodes over the private socket.
+
+    Request: b"B", a little-endian uint32 count, then for each window a header of four
+    little-endian uint32 values (Z, Y, X, flags) and its uint8 CT. Flag 1 marks a window
+    the host found to be air: it gets the arrays of an empty window without the model.
+    Reply: b"Y", then for each window a little-endian uint64 length and an uncompressed
+    NPZ archive of the reduced arrays, identical to the Python scroll path's tiles.
+    """
+    import io
+    import itertools
+    import socket
+
+    from winding_field import winding_surface_scroll as scroll
+
+    if not 1 <= ratio <= 64 or not 1 <= batch <= 64 or engine not in ("eager", "compile"):
+        raise ValueError("invalid winding stream options")
+    network.accelerate(channels_last=True, compile_model=engine == "compile")
+    embed_dim = int(getattr(network.model, "embed_dim", 32))
+    sock = socket.socket(fileno=0)
+
+    def receive(count):
+        data = bytearray(count)
+        view = memoryview(data)
+        while len(view):
+            n = sock.recv_into(view)
+            if not n:
+                raise EOFError("host closed the stream inside a batch")
+            view = view[n:]
+        return data
+
+    def archive(arrays):
+        buffer = io.BytesIO()
+        np.savez(buffer, **arrays)
+        data = buffer.getvalue()
+        return len(data).to_bytes(8, "little") + data
+
+    sock.sendall(b"R")
+    while True:
+        first = sock.recv(1)
+        if not first:
+            return
+        count = int.from_bytes(receive(4), "little")
+        if first != b"B" or not 1 <= count <= batch:
+            raise ValueError("invalid stream request")
+        windows = []
+        for _ in range(count):
+            head = np.frombuffer(receive(16), "<u4")
+            shape, flags = tuple(int(v) for v in head[:3]), int(head[3])
+            if min(shape) < 2 or max(shape) > 1024 or flags > 1:
+                raise ValueError("invalid winding window")
+            ct = np.frombuffer(receive(int(np.prod(shape))), np.uint8).reshape(shape)
+            windows.append((ct, bool(flags)))
+        replies = [None] * count
+        live = [i for i, (_, air) in enumerate(windows) if not air]
+        for i, (_, air) in enumerate(windows):
+            if air:
+                replies[i] = scroll.empty_window(windows[i][0].shape, ratio, embed_dim)
+        for _, group in itertools.groupby(
+            sorted(live, key=lambda i: windows[i][0].shape), key=lambda i: windows[i][0].shape
+        ):
+            group = list(group)
+            maps = network.forward_batch([windows[i][0] for i in group])
+            for j, i in enumerate(group):
+                arrays = scroll.reduce_window(
+                    maps, j, windows[i][0], ratio, [spacing] * 3, invalid
+                )
+                if not all(np.isfinite(a).all() for a in arrays.values()):
+                    raise ValueError("winding-surface returned nonfinite predictions")
+                replies[i] = arrays
+            del maps
+        sock.sendall(b"Y" + b"".join(archive(r) for r in replies))
+        del replies
+
+
 def main(name, device, checkpoint, output, *options):
-    if options not in ((), ("--tiles",)):
+    streaming = len(options) == 7 and options[0] == "--stream" and name == "qual-v2"
+    winding = len(options) == 6 and options[0] == "--stream" and name == "winding-surface"
+    if options not in ((), ("--tiles",)) and not streaming and not winding:
         raise ValueError("invalid provider options")
     classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
+    if winding:
+        # --stream RATIO SPACING_UM INVALID BATCH ENGINE; INVALID "none" masks nothing.
+        ratio, spacing, invalid, batch, engine = options[1:]
+        winding_stream(
+            network,
+            int(ratio),
+            float(spacing),
+            None if invalid == "none" else int(invalid),
+            int(batch),
+            engine,
+        )
+        return
+    if streaming:
+        window, border, batch = (int(text) for text in options[1:4])
+        stream(network, device, window, border, batch, *options[4:])
+        return
     if not options:
         predict(network, name, Path(output), False)
         return

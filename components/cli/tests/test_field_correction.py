@@ -133,6 +133,58 @@ def test_affine_drift_is_recovered_and_removed_on_held_out_chains():
     assert _held_out(test, result.model)[0] == scores
 
 
+@pytest.mark.parametrize("axis", range(3))
+def test_parallel_affine_keeps_the_full_ridge_and_removes_only_unobservable_slopes(axis):
+    # Nonconsecutive pieces have separate offsets, including two pieces of the same chain.
+    piece = np.repeat([2, 5, 8], 5)
+    chain = np.repeat([0, 0, 1], 5)
+    z = np.tile(np.arange(5.0), 3)
+    xy = np.repeat([[-4.0, 1.0], [3.0, 2.0], [1.0, -3.0]], 5, axis=0)
+    points = np.roll(np.column_stack([xy, z]), axis + 1, axis=1)
+    signal = np.repeat([1.0, -2.0, 3.0], 5) + np.repeat([0.02, -0.01, 0.03], 5) * z
+    weights = np.arange(1.0, 16.0)
+    samples = fc.Samples(points, signal, piece, chain, 1.0)
+    fit = fc.fit(samples, model="affine", sheets_per_unit=1.0, sample_weights=weights)
+
+    # All residuals are quadratic. Solve in physical units after weighted demeaning.
+    dz = z.copy()
+    for label in np.unique(piece):
+        rows = piece == label
+        dz[rows] -= np.average(z[rows], weights=weights[rows])
+    radius2 = np.sum((points - points.mean(axis=0)) ** 2, axis=1)
+    ridge = 1e-9 * (weights @ radius2) / 3
+    slope = -((weights * dz) @ signal) / ((weights * dz) @ dz + ridge)
+    gradient = np.array(fit.model.parameters["gradient"])
+    assert fit.diagnostics["outside_delta"] == 0
+    np.testing.assert_array_equal(np.delete(gradient, axis), np.zeros(2))
+    np.testing.assert_allclose(gradient[axis], slope, rtol=0, atol=1e-12)
+
+
+def test_affine_keeps_tiny_interior_variation_in_just_one_piece():
+    # The transverse variation has zero mean and is orthogonal to Z in each piece.
+    shape = np.array([0.0, 1.0, -2.0, 1.0, 0.0] + [0.0] * 5)
+    x = 2.0**-30 * shape
+    y = np.repeat([-1.0, 1.0], 5)
+    z = np.tile(np.arange(-2.0, 3.0), 2)
+    points = np.column_stack([x, y, z])
+    piece = np.repeat([0, 1], 5)
+    signal = 0.03 * shape
+    samples = fc.Samples(points, signal, piece, piece, 1.0)
+    fit = fc.fit(samples, model="affine", sheets_per_unit=1.0)
+    ridge = 1e-9 * np.sum(points**2) / 3
+    slope = -(x @ signal) / (x @ x + ridge)
+    np.testing.assert_allclose(fit.model.parameters["gradient"], [slope, 0, 0], rtol=0, atol=1e-12)
+
+
+def test_parallel_affine_still_refuses_a_steep_observable_slope():
+    piece = np.repeat([0, 1], 5)
+    z = np.tile(np.arange(5.0), 2)
+    points = np.column_stack([piece, -piece, z])
+    samples = fc.Samples(points, -0.3 * z, piece, piece, 1.0)
+    with pytest.raises(ValueError, match="exceeds the cap"):
+        fc.fit(samples, model="affine", sheets_per_unit=1.0)
+
+
 def test_lattice_beats_affine_on_smooth_drift_that_is_not_affine():
     def drift(p):
         return 0.35 * np.sin(p[:, 2] / 9.0) + 0.25 * np.cos((p[:, 0] - 50.0) / 8.0)

@@ -71,6 +71,31 @@ the original pins. No public weights or network downloads are needed.
 These checks exercise loading, CPU forward passes, cropping, channel order
 and file contracts. They do not measure trained model accuracy.
 
+## Streamed Qual V2 presence
+
+For [fibres in one stream](../../docs/native-fibres.md) the coordinator
+starts the provider with `qual-v2`, one device, the checkpoint, a private
+directory and `--stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT`. The worker
+sends one ASCII `R` after it has loaded and verified the weights. Each
+request is one ASCII `B`, a little-endian uint32 window count, then that
+many uint8 windows in ZYX order. The reply is one ASCII `Y`, then for each
+window the vertical and the horizontal fibre probability of its core,
+mean-pooled by two and scaled to uint8. With the output `both` the unpooled
+uint8 probabilities of the core come first for each window. The output
+`pooled` omits them. With the output `nodes` the reply holds, for each
+window and each family, a little-endian uint32 count and that many
+[ridge nodes](../../docs/native-ridge.md#measure-the-nodes) of ten FP32
+values: position in window samples, direction, normal and strength in XYZ
+order. The worker exits when the host closes the socket. It
+writes no file.
+
+The worker normalizes each window as the pinned adapter does and runs the
+segmentation head only. On a CUDA device it uses channels-last memory and
+the cuDNN autotuner. `bf16` runs the network under BF16 autocast and
+computes the softmax in FP32. The smoke suite compares batches of two and
+one windows with the pinned adapter on CPU in FP32. It allows one uint8
+level of difference. No test covers a CUDA device or the BF16 result.
+
 ## Batch inference
 
 For a batch, use [infer-tiles](../../docs/native-infer-tiles.md). The

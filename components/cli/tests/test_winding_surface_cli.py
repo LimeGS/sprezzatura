@@ -730,6 +730,8 @@ def test_scroll_winding_surface_plan_tiles_sign_sync_merge_and_spiral(tmp_path):
                 "32",
                 "--winding-tile-stride",
                 "16",
+                "--winding-inference",
+                "tile",
                 "--sweeps",
                 "1",
                 "--device",

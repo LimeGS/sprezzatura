@@ -30,6 +30,16 @@ struct AttentionTimes {
         for (int i = 0; i < 6; ++i) std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
     }
 };
+// Bytes of the scores of one chunk of query rows: 1 GiB, or SPREZZATURA_NN_ATTENTION_MIB.
+// A chunk that fits the cache of the device keeps the scores out of its main memory.
+inline std::size_t score_bytes() {
+    static const std::size_t bytes = [] {
+        const char* text = std::getenv("SPREZZATURA_NN_ATTENTION_MIB");
+        const long asked = text ? std::atol(text) : 0;
+        return std::size_t(asked >= 1 && asked <= 4096 ? asked : 1024) << 20;
+    }();
+    return bytes;
+}
 inline AttentionTimes& attention_times() {
     static AttentionTimes times;
     return times;
@@ -94,9 +104,9 @@ Tensor Engine<Exec>::attend(const Tensor& qkv, const Buffer& q_weight, const Buf
                                   eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}});
     lap(0);
     auto y = make({s.n, heads*width, 1, 1, tokens});
-    // Query rows of all heads in chunks whose scores stay near 1 GiB.
+    // Query rows of all heads in chunks that bound the bytes of the scores.
     const Size batch = s.n*heads;
-    const Size chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << (narrow ? 29 : 28))/(batch*tokens)));
+    const Size chunk = std::max<Size>(1, std::min<Size>(tokens, score_bytes()/bytes/(batch*tokens)));
     auto scores = exec.allocate(batch*chunk*tokens*bytes);
     auto mixed = buffer<float>(batch*chunk*(width+1));
     auto partial = buffer<float>(batch*chunk*op::SOFTMAX_LANES), top = buffer<float>(batch*chunk);

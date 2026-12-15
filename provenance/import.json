@@ -3,7 +3,7 @@
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
     "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
-    "cli": "20ff9dfc344a35d8eea354c3e1e481310b334375",
+    "cli": "411bb29267eb8ff08a80960c1649ec2603aa830e",
     "studio": "d99c441b8976fbd7a95ab4ae254af2ba1a80f69a"
   },
   "adaptations": {
@@ -173,6 +173,7 @@
       "components/cli/src/winding_field/field_advice.py",
       "components/cli/src/winding_field/field_budget.py",
       "components/cli/src/winding_field/field_convergence.py",
+      "components/cli/src/winding_field/field_correction.py",
       "components/cli/src/winding_field/field_cpu.py",
       "components/cli/src/winding_field/field_orientation.py",
       "components/cli/src/winding_field/field_pairs.py",
@@ -235,6 +236,7 @@
       "components/cli/tests/test_field.py",
       "components/cli/tests/test_field_budget.py",
       "components/cli/tests/test_field_convergence.py",
+      "components/cli/tests/test_field_correction.py",
       "components/cli/tests/test_field_cpu.py",
       "components/cli/tests/test_field_extension.py",
       "components/cli/tests/test_geometry_native.py",

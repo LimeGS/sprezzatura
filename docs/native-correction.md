@@ -157,20 +157,23 @@ The comparison invokes the native executable with an empty search path.
 "$SCIENCE_PYTHON" -I tests/correction_reference.py build/sprezzatura --axial
 ```
 
-The first command tests affine and lattice correction on helical fibres.
+The first command tests affine and lattice correction on both helical and
+parallel fibres. The second command isolates the parallel comparisons.
 Each model has three held-out splits. The test compares the gain decision,
 training and holdout counts, lag diagnostics, bootstrap intervals, support,
 model values and publication behaviour. It checks the field correction
 within `1e-8` sheets with zero relative tolerance. On Linux x86-64, all
-six cases passed. The maximum absolute difference was `5.90e-13` sheets.
+six helical cases passed. The maximum absolute difference was `5.90e-13` sheets.
 
-The second command runs a strict diagnostic with parallel fibres. After
+### Historical CLI comparison
+
+The original pinned CLI has a known disagreement on parallel fibres. After
 the per-piece offsets are removed, these data cannot determine the
 transverse affine gradient. The QR and reference sparse
 factorizations both use a ridge term. At 58 chains with seed zero, their
 affine predictions differed by up to `1.716e-8` sheets. The comparison
 failed on 714 of 2,040 grid nodes. The other two affine cases and all
-three lattice cases passed. This difference remains open.
+three lattice cases passed. Retain this historical failure when comparing with the original CLI.
 
 The axial test also computes the one-dimensional Huber solution directly
 from the fixture in physical units. In the 58-chain case, QR returned zero
@@ -179,13 +182,13 @@ returned `1.841e-9` and `2.351e-9` sheets per micrometre. The axial slopes
 agreed within `1e-15` sheets per micrometre. Across the three axial cases,
 the maximum difference between QR and the scalar field prediction was below
 `1.12e-16` sheets on Linux x86-64. The scalar check uses a `1e-12` absolute
-limit. The full-grid comparison against the installed CLI still fails at
+limit. The full-grid comparison against the pinned historical CLI still fails at
 the original `1e-8` limit.
 
 ### Parallel fibres and the pinned reference
 
 For each grid node, let D be the absolute difference between the
-installed CLI and the independent scalar solution. If a field meets
+pinned historical CLI and the independent scalar solution. If a field meets
 both checks, the triangle inequality requires D ≤ 1e-8 + 1e-12 sheets.
 The axial diagnostic now reports the count above that sum and the
 lower bound on CLI error for any field that passes the scalar check.
@@ -193,18 +196,22 @@ On the 58-chain input, D reached 1.715856529e-8 at ZYX (0, 9, 6).
 The two acceptance intervals are disjoint at 714 nodes. Changing the
 native solver alone cannot satisfy both checks on this installation.
 
-The [reference proposal](migration/parallel-affine.patch) is for review
-against the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
-It leaves the imported source, installation and default comparison intact.
+The [archived proposal](migration/parallel-affine.patch) applies to
+the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
+The integrated CLI implements the correction separately from this frozen reference.
 For a column constant within each piece, the piece offsets can absorb
 its full contribution at any weight. The positive ridge therefore selects
-a zero slope for that column. The proposal removes just these coordinates
+a zero slope for that column. The integrated fit removes just these coordinates
 from the sparse solve after computing the original ridge on all columns.
 It uses exact equality. It does not discard small nonzero variations.
 
-To reproduce the experiment, apply the patch in an independent copy of
-the CLI source, install the resulting wheel in a separate science environment
-and repeat both comparisons above. Keep the pinned environment unchanged.
+Install the integrated wheel in a separate science environment and repeat
+both comparisons above. Keep the pinned environment unchanged.
 An isolated copy passed all six axial and six helical comparisons. The
 58-chain affine discrepancy fell to 1.67e-16 sheets. This experiment
 does not close the comparison with the pinned CLI.
+
+Changing the correction implementation changes the provenance of new
+sidecars and corrected spiral recipes. Keep the original runtime with
+previous runs. If a corrected recipe no longer matches its recorded
+identity, start a separate run instead of rewriting the old receipt.

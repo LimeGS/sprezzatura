@@ -39,6 +39,24 @@ No GPU ran the tracer. No real scan or real checkpoint supports it. The link and
 On 15 December 2026 the stream gained two parts of the design. It [joins the parts of a chain](../native-ridge.md#join-the-blocks) across trace blocks, so a ridge fibre can be longer than one block. It writes [same-fibre pairs](../native-ridge.md#write-same-fibre-pairs) at the lags of the recipe key `pair_lags_um` to `pairs.bin`. The weight of a pair is the least link confidence between its points.
 Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. No field solver reads the pairs. The weight has no calibration.
 
+## Parallel affine correction in the integrated CLI · 15 December 2026
+
+The [installed comparison](../native-correction.md) now runs both
+helical and parallel cases by default. All twelve passed on Linux x86-64.
+At 58 parallel chains and seed zero, the maximum difference from the
+native result was 1.67e-16 sheets. The independent scalar check passed.
+The original CLI still differs at 714 nodes. Its source pin and the
+1e-8 and 1e-12 bounds remain unchanged.
+
+The integrated fit removes only columns that are constant within every
+piece, retaining all columns in the ridge scale. All 29 correction tests
+passed, including weighted axes, tiny within-piece variation and steep
+slope refusal. Both fold families passed on this host. Historical CLI
+verification remains incomplete. Review, flags and demo passed with the
+pinned Core. Missing Numba metadata blocked the baseline golden and
+cross-version probes. Some candidate products lacked observable memory
+headroom. Deployment and broader scientific qualification remain open.
+
 ## Fibre presence and tracing in one stream · 14 December 2026
 
 `sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../native-fibres.md) describes the recipe, the worker protocol and the output.

@@ -9,6 +9,7 @@ The imported components keep their own logs, for example the [Core changelog](co
 ## [Unreleased]
 
 ### Added
+- Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) with ASD-STE100 Issue 9 documentation covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
 - In-process workflow SDK: `libsprezzatura` runs every `sprezzatura` command through the C ABI
   `sz_*_v1` and exports the host C ABI `wf_*_v1`. The `cpp-sdk` install ships the CMake package
   `Sprezzatura`. Python gains `sprezzatura.workflow`, the generated `sprezzatura.commands`,

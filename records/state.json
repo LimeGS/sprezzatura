@@ -2923,5 +2923,22 @@
     "cpu": "PASS",
     "checks": ["workflow-fibre_pairs"],
     "limits": "Resident runs only. Weights uncalibrated. No pairs of a real scan have run."
+  },
+  "colab_notebook_collection": {
+    "date": "2026-12-15",
+    "scope": "15 Google Colab GPU notebooks across 5 workflow stage directories plus notebooks/README.md index documented under ASD-STE100 Issue 9; prepared_cpu.ipynb and prepared_mesh.ipynb preserved byte-identical.",
+    "documentation_standard": "ASD-STE100 Issue 9 (strict Markdown -> Code alternation, I/O and parameter tables, STE alerts, resolved ../../docs/ references)",
+    "stage_directories": [
+      "notebooks/00_end_to_end",
+      "notebooks/01_inference",
+      "notebooks/02_field",
+      "notebooks/03_surfaces",
+      "notebooks/04_flattening_and_export"
+    ],
+    "notebook_count": 15,
+    "root_sdk_notebooks_preserved": 2,
+    "unit_test": "tests/unit/notebooks_test.py",
+    "limits": "Unit tests verify JSON schema, pure-Python AST, Colab metadata, relative doc links, ASD-STE100 prose/comment rules, README links, and CLI subcommands; synthetic CPU smoke runs exercise CLI recipes locally, while Colab GPU inference and Drive mounts are interactive runtime workflows.",
+    "physical_review": "unassessed"
   }
 }

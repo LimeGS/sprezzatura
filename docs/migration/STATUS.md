@@ -3,6 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Google Colab notebook collection · 15 December 2026
+
+Added a 15-notebook Google Colab GPU collection under `notebooks/` organized by stage
+(`00_end_to_end/`, `01_inference/`, `02_field/`, `03_surfaces/`, and
+`04_flattening_and_export/`) alongside the [notebook index](../../notebooks/README.md).
+The existing CPU solver and mesh SDK notebooks (`notebooks/prepared_cpu.ipynb` and
+`notebooks/prepared_mesh.ipynb`) remain unchanged. Every Colab notebook documents each
+step in ASD-STE100 Issue 9 controlled English (`Markdown -> Code` alternation, I/O
+and parameter tables, `NOTE` and `CAUTION` blocks, and resolved documentation links).
+Each notebook uses pure-Python subcommand execution, Google Drive persistence with
+cached C++20/CUDA compilation, `# @param` form controls, and `SYNTHETIC_SMOKE` toggles
+without asserting physical sheet identity (`physical_review: "unassessed"`).
+`tests/unit/notebooks_test.py` validates format, unique cell IDs, Python AST syntax,
+Colab badges, relative links, ASD-STE100 prose rules, and CLI subcommands against
+`apps/native/workflow.cpp`.
+
 ## In-process workflow SDK · 15 December 2026
 
 `libsprezzatura` runs every command of the native executable in process

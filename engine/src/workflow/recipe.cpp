@@ -367,7 +367,7 @@ void prediction(Recipe& r,const Json& j,bool tile) {
     if (tile) keys(j,{"probability","normal","phase","lo","embedding","feather"});
     else keys(j,{"probability","normal","phase","sign","embedding","feather"});
     Predictions p{source(r,j,"probability"),source(r,j,"normal"),source(r,j,"phase"),{},
-                  source(r,j,"embedding"),source(r,j,"feather")};
+                  source(r,j,"embedding"),source(r,j,"feather"),{}};
     if (!p.probability || !p.normal || !p.phase) throw Error("incomplete winding-surface inputs");
     if (tile) p.offset = dimensions(j.at("lo"));
     else if (j.has("sign")) {
@@ -705,15 +705,19 @@ Observations observe(const Recipe& r, Array* map_support) {
         else obs=lasagna(r.grad_mag.read(),r.nx.read(),r.ny.read(),r.cosine.read(),r.validity.read(),
                          m,r.sheet_step,r.encode_scale,r.grad_mag_factor);
     } else if (!r.predictions.empty()) {
-        std::vector<std::array<Array,3>> held;
+        std::vector<std::array<Array,5>> held;
         std::vector<WindingTile> views;
         held.reserve(r.predictions.size());
         for (const auto& tile : r.predictions) {
-            held.push_back({tile.probability.read(),tile.normal.read(),tile.phase.read()});
+            const bool reduced=bool(tile.gradient);
+            held.push_back({tile.probability.read(),tile.normal.read(),tile.phase.read(),
+                            reduced ? tile.gradient.read() : Array{},
+                            reduced ? tile.feather.read() : Array{}});
             const auto& v = held.back();
-            views.push_back({v[0],v[1],v[2],tile.offset});
+            views.push_back({v[0],v[1],v[2],tile.offset,reduced ? &v[3] : nullptr,
+                             reduced ? &v[4] : nullptr,tile.sign});
         }
-        if (views.size()==1 && views.front().offset_zyx==Shape{}) {
+        if (views.size()==1 && views.front().offset_zyx==Shape{} && !views.front().gradient) {
             const auto& v = views.front();
             obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign);
         } else obs=winding_tiles(views,shape,m,r.sheet_step);

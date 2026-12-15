@@ -763,3 +763,11 @@ sdk.surfaces,control,sdk.surfaces:Spiral.extract,Spiral._request
 sdk.sweeps,resources,sdk.sweeps:run,_lock
 sdk.sweeps,checkpoint,sdk.sweeps:run,_Journal.__init__ _Journal.append _publish _bootstrap _open
 sdk.sweeps,validation,sdk.sweeps:run,_boolean
+cli.scroll,storage,cli.scroll:scroll_surface,_plan_volume
+cli.scroll,dispatch,cli.scroll:scroll_surface,scroll_surface.<lambda>
+cli.winding_surface,identity,cli.winding_surface:WindingTileStore.open,_manifest _globally_synced
+cli.winding_surface_scroll,geometry,cli.winding_surface_scroll:window_grid,_axis_starts _origin
+cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:reduce_window,_feather _smooth
+cli.winding_surface_scroll,storage,cli.winding_surface_scroll:run_shard,_write _section _record_ok _ct_sha run_shard.read run_shard.store
+cli.winding_surface_scroll,control,cli.winding_surface_scroll:run_shard,run_shard.<lambda>#1 run_shard.<lambda>#2
+cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:finalize,_orient_outward

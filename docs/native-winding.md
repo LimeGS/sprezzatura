@@ -41,7 +41,8 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
    whole grid so that the phase gradient points away from the scroll centre in XY (the
    merge's `radial_xy` anchor). With that gauge a scroll merge flips no tile.
 6. `winding_tiles.json` (`winding-tiles-v1`) lists the tiles, `tile_signs` and the audit.
-   Field tiles of the Python scroll plan import it with their box filter.
+   Field tiles of the Python scroll plan and native resident grids import it with a box
+   filter.
 
 ## Wire protocol
 
@@ -52,9 +53,11 @@ transport and the bounded channel shared with `sprezzatura fibres`.
 
 ## Limits
 
-- Only the Python field tiles import the global manifest today. The native field
-  observations do not yet read the stored gradient, the global signs or a tile that
-  crosses the field tile box.
+- Native resident field grids import the global manifest: tiles outside the grid are
+  skipped, the rest are cropped to it, and the stored gradients, feathers and signs are
+  used without another synchronisation. The disk (`scroll prepare`) workflow refuses
+  reduced tiles for now. AFV winding cuts read the cropped probability, phase,
+  embedding and feather but not the signs.
 - Several disconnected components are turned outward together, not one by one.
 - The CT must be a local uint8 copy; remote Zarr is not read.
 - No GPU run and no real scan back these statements yet.

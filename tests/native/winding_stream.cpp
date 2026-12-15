@@ -1,5 +1,6 @@
 #include "wf/winding_stream.hpp"
 #include "wf/arrays.hpp"
+#include "wf/pipeline.hpp"
 #include "wf/json.hpp"
 
 #include <zlib.h>
@@ -225,6 +226,71 @@ Json run(const Path& root, const Path& self, const std::string& devices, const s
     return parse_json(winding_stream(root/"winding.json", self, root/"weights.pt", devices, o));
 }
 
+
+// Field grids import the global manifest: tiles outside are skipped, the rest
+// are cropped, and the stored signs, gradients and feathers are used.
+Observations observe_box(const Path& root, Shape lo, Shape shape, const std::string& name) {
+    Array ct;
+    ct.shape = {shape[0], shape[1], shape[2]};
+    ct.data.assign(shape[0]*shape[1]*shape[2], 0.);
+    const auto dir = root/"plan"/"winding-surface";
+    save_array(dir/(name+".npy"), ct, "|u1");
+    const auto at = [](Index n) { return std::to_string(16*n); };
+    std::ofstream(dir/(name+".json"))
+        << R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"radial",)"
+        << R"("sheet_step":1,"grid":{"shape_zyx":[)"
+        << shape[0] << "," << shape[1] << "," << shape[2] << R"(],"origin_xyz":[)"
+        << at(lo[2]) << "," << at(lo[1]) << "," << at(lo[0]) << R"(],"spacing_xyz":[16,16,16]},)"
+        << R"("winding_manifest":"winding_tiles.json"})";
+    return observe(read_recipe(read_json(dir/(name+".json")), dir));
+}
+
+void import_cases(const Path& root) {
+    // Node lattice of every window: 48 x 40 x 40 nodes of 16 micrometres.
+    const Shape all{48, 40, 40}, lo{9, 7, 5}, part{20, 18, 22};
+    const auto whole = observe_box(root, {0, 0, 0}, all, "whole");
+    const auto box = observe_box(root, lo, part, "box");
+    Index active = 0, outward = 0;
+    for (Index z = 0; z < part[0]; ++z)
+        for (Index y = 0; y < part[1]; ++y)
+            for (Index x = 0; x < part[2]; ++x) {
+                const auto i = (z*part[1]+y)*part[2]+x;
+                const auto j = ((z+lo[0])*all[1]+y+lo[1])*all[2]+x+lo[2];
+                check(box.mask.data[i] == whole.mask.data[j], "cropped mask differs");
+                check(std::abs(box.weights.data[i]-whole.weights.data[j]) <= 1e-12*(1+whole.weights.data[j]),
+                      "cropped weight differs");
+                // Both grids blend the same tiles; only the summation order may differ.
+                for (int d = 0; d < 3; ++d)
+                    check(std::abs(box.target.data[3*i+d]-whole.target.data[3*j+d]) <=
+                              1e-6*(1+std::abs(whole.target.data[3*j+d])),
+                          "cropped target differs: " + std::to_string(box.target.data[3*i+d]) + " vs " +
+                              std::to_string(whole.target.data[3*j+d]));
+            }
+    for (Index z = 0; z < all[0]; ++z)
+        for (Index y = 0; y < all[1]; ++y)
+            for (Index x = 0; x < all[2]; ++x) {
+                const auto i = (z*all[1]+y)*all[2]+x;
+                if (!whole.mask.data[i]) continue;
+                const double rx = double(x)*2-39.5, ry = double(y)*2-39.5;
+                const double dot = whole.target.data[3*i]*rx + whole.target.data[3*i+1]*ry;
+                if (std::hypot(rx, ry) < 4) continue;
+                ++active;
+                outward += dot > 0;
+            }
+    check(active > 1000 && outward == active, "the global signs do not point the field outward");
+
+    // A sign list that does not match the tiles is refused.
+    const auto dir = root/"plan"/"winding-surface";
+    const auto saved = read_json(dir/"winding_tiles.json").dump();
+    auto text = saved;
+    const auto at = text.find("\"tile_signs\":[");
+    check(at != std::string::npos, "manifest text");
+    text.insert(at+14, "1,");
+    std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << text;
+    reject([&] { observe_box(root, lo, part, "bad"); }, "sign count");
+    std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << saved;
+}
+
 void cases(const Path& root, const Path& self) {
     write_ct(root);
     write_plan(root);
@@ -276,6 +342,8 @@ void cases(const Path& root, const Path& self) {
     Index flipped = 0;
     for (const auto& [id, sign] : expected) flipped += sign < 0;
     check(flipped > 0 && flipped < expected.size(), "the stand-in turned some windows over");
+
+    import_cases(root);
 
     // A published grid answers at once, even if no worker could start.
     check(run(root, self, "fail", config).at("status").str() == "READY", "published rerun");

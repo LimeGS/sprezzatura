@@ -526,9 +526,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Failures** An invalid option, a window outside the source, a worker that does not start and a malformed reply fail the run. A stop request returns `PAUSED`. A rerun keeps each window whose record matches its archive and infers the rest.
 
-**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. No GPU run and no real scan support these statements.
+**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. A resident field grid imports the manifest: it skips tiles outside the grid, crops the rest to it and uses the stored gradients, feathers and signs without its own synchronisation. The disk workflow refuses such tiles. No GPU run and no real scan support these statements.
 
-**Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`, `providers/pytorch/sprezzatura-ai`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -538,3 +538,5 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-090 | `docs/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, then corrupt one record. Expect one inferred window each time and the same signs. | TEST | `tests/native/winding_stream.cpp` |
 | SDK-091 | `docs/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `tests/native/winding_stream.cpp` |
 | SDK-092 | `docs/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-093 | `docs/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-094 | `docs/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `tests/native/winding_stream.cpp` |

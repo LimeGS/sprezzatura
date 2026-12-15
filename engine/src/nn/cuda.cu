@@ -64,6 +64,7 @@ struct Plan {
     cudnnTensorDescriptor_t x = nullptr, y = nullptr;
     int algorithm = 0;
     std::size_t workspace = 0;
+    std::vector<std::pair<int, std::size_t>> others;  // further algorithms, tried if the first one fails
 };
 
 struct Convolution {
@@ -206,8 +207,12 @@ struct CudaExec {
                               : cudnnFindConvolutionBackwardDataAlgorithm(dnn_handle, state.filter, plan.x, state.conv, plan.y,
                                                                           CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT, &count, results),
                     "choose a transposed convolution algorithm");
-                for (int i = 0; i < count && !chosen; ++i)
+                for (int i = 0; i < count; ++i)
                     if (results[i].status == CUDNN_STATUS_SUCCESS) {
+                        if (chosen) {
+                            plan.others.push_back({int(results[i].algo), results[i].memory});
+                            continue;
+                        }
                         plan.algorithm = int(results[i].algo);
                         plan.workspace = results[i].memory;
                         chosen = true;
@@ -219,8 +224,12 @@ struct CudaExec {
                               : cudnnFindConvolutionForwardAlgorithm(dnn_handle, plan.x, state.filter, state.conv, plan.y,
                                                                      CUDNN_CONVOLUTION_FWD_ALGO_COUNT, &count, results),
                     "choose a convolution algorithm");
-                for (int i = 0; i < count && !chosen; ++i)
+                for (int i = 0; i < count; ++i)
                     if (results[i].status == CUDNN_STATUS_SUCCESS) {
+                        if (chosen) {
+                            plan.others.push_back({int(results[i].algo), results[i].memory});
+                            continue;
+                        }
                         plan.algorithm = int(results[i].algo);
                         plan.workspace = results[i].memory;
                         chosen = true;
@@ -234,24 +243,36 @@ struct CudaExec {
             }
             found = state.plans.emplace(key, plan).first;
         }
-        const Plan& plan = found->second;
-        if (plan.workspace > workspace_bytes) {
-            wait();
-            workspace.reset();
-            workspace = allocate(plan.workspace);
-            workspace_bytes = Pool::size_class(plan.workspace);
-        }
+        Plan& plan = found->second;
         const float one = 1, zero = 0;
-        if (layer.transposed)
-            dnn(cudnnConvolutionBackwardData(dnn_handle, &one, state.filter, state.weight.get(), plan.x, x.data.get(),
-                                             state.conv, cudnnConvolutionBwdDataAlgo_t(plan.algorithm),
-                                             workspace.get(), plan.workspace, &zero, plan.y, y.data.get()),
-                "transposed convolution");
-        else
-            dnn(cudnnConvolutionForward(dnn_handle, &one, plan.x, x.data.get(), state.filter, state.weight.get(),
-                                        state.conv, cudnnConvolutionFwdAlgo_t(plan.algorithm), workspace.get(),
-                                        plan.workspace, &zero, plan.y, y.data.get()),
-                "convolution");
+        // cuDNN can list an algorithm that then refuses the call: try the next one.
+        for (;;) {
+            if (plan.workspace > workspace_bytes) {
+                wait();
+                workspace.reset();
+                workspace = allocate(plan.workspace);
+                workspace_bytes = Pool::size_class(plan.workspace);
+            }
+            const cudnnStatus_t status = layer.transposed
+                ? cudnnConvolutionBackwardData(dnn_handle, &one, state.filter, state.weight.get(), plan.x, x.data.get(),
+                                               state.conv, cudnnConvolutionBwdDataAlgo_t(plan.algorithm),
+                                               workspace.get(), plan.workspace, &zero, plan.y, y.data.get())
+                : cudnnConvolutionForward(dnn_handle, &one, plan.x, x.data.get(), state.filter, state.weight.get(),
+                                          state.conv, cudnnConvolutionFwdAlgo_t(plan.algorithm), workspace.get(),
+                                          plan.workspace, &zero, plan.y, y.data.get());
+            if (status == CUDNN_STATUS_SUCCESS) break;
+            if (plan.others.empty())
+                throw std::runtime_error(
+                    std::string("cuDNN convolution: ") + cudnnGetErrorString(status) + " (" +
+                    (layer.transposed ? "transposed, " : "") + std::to_string(layer.in) + " to " +
+                    std::to_string(layer.out) + " channels, kernel " + std::to_string(layer.kernel[0]) + ", stride " +
+                    std::to_string(layer.stride[0]) + ", dilation " + std::to_string(layer.dilation[0]) + ", input " +
+                    std::to_string(x.shape.d) + "x" + std::to_string(x.shape.h) + "x" + std::to_string(x.shape.w) +
+                    (x.half ? ", bf16" : ", fp32") + (x.last ? ", channel-last)" : ", channel-first)"));
+            plan.algorithm = plan.others.front().first;
+            plan.workspace = plan.others.front().second;
+            plan.others.erase(plan.others.begin());
+        }
         if (state.bias)
             run(y.shape.count(), op::AddBias{{y.data.get(), y.half}, {y.shape.c, y.shape.voxels(), y.last},
                                              static_cast<const float*>(state.bias.get())});

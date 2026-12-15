@@ -8,7 +8,7 @@ already built for this revision. For a new build, choose an unused output path.
 ```sh
 out="$(mktemp -d)/distributions"
 make test-packages PYTHON=python OUT="$out"
-python -I tools/isolated_products.py "$out"
+python -I tools/qualification/isolated_products.py "$out"
 ```
 
 The build exports each tracked product tree separately from HEAD.
@@ -16,7 +16,7 @@ The complete build writes `packages.json`, the Core and CLI wheel list
 `science.txt`, the Studio wheel list `control.txt` and the frozen
 `studio-reference-B/` files. The two lists contain relative wheel paths with
 SHA-256 pins. Resolve them from the distribution directory. They omit external
-dependencies. A `tools/packages.py --component` build omits the lists and
+dependencies. A `tools/packaging/packages.py --component` build omits the lists and
 reference directory.
 
 The verifier checks each
@@ -61,7 +61,7 @@ command latency in a fully provisioned profile.
 ## Hosted CPU dependency cache
 
 The separate installed-science job fingerprints the CPU lock, build
-constraints and [installation script](../../tools/locked_cpu.sh) together
+constraints and [installation script](../../tools/ci/locked_cpu.sh) together
 with Python and its ABI, the compiler versions and target, native package
 versions and build flags. The script pins uv and disables CUDA in the CT
 reader. Unrelated workflow edits leave this key unchanged.

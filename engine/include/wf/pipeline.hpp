@@ -2,7 +2,7 @@
 /// @file
 /// @brief Recipes and the run, resume, verify and status entry points of a workflow.
 ///
-/// Guide: docs/native-workflow.md
+/// Guide: docs/tutorials/native-workflow.md
 #include "wf/json.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"

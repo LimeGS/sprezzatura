@@ -10,7 +10,7 @@
 #include <vector>
 
 // The order of the factors, trigonometric table generation and butterfly
-// sums follow SciPy 1.18.1's DUCC real transform. See docs/native-spiral.md
+// sums follow SciPy 1.18.1's DUCC real transform. See docs/guides/surfaces/native-spiral.md
 // for the license. Only lengths that factor into 2, 3 and 5 occur here.
 namespace wf::flow::spiral_fft {
 using Size = std::size_t;

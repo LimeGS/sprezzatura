@@ -2,7 +2,7 @@
 /// @file
 /// @brief TIFXYZ and CT layer export.
 ///
-/// Guide: docs/native-render.md
+/// Guide: docs/ref/native-render.md
 
 #include "wf/workflow.hpp"
 

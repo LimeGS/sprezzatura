@@ -32,19 +32,19 @@ Paths start at the archive or repository root.
 
 | Task | Guide |
 | --- | --- |
-| Select a recipe, check limits or restart | `docs/native-workflow.md` |
-| Read Winding Surface NPZ inputs | `docs/native-winding-import.md` |
-| Process calibrated tiles | `docs/native-scroll.md` |
-| Extract turns | `docs/native-turn.md` |
-| Check global residuals | `docs/native-stream-verify.md` |
-| Process CT on disk through sheet rendering | `docs/native-volume.md` |
-| Render a batch of sheets | `docs/native-sheets.md` |
-| Monitor a run from its local event log | `docs/native-events.md` |
-| Use a private job queue | `docs/native-worker.md` |
-| Connect a local MCP client | `docs/native-mcp.md` |
-| Deploy the CPU container | `docs/native-package.md` |
-| Compare a crop on CPU and CUDA | `docs/native-gpu.md` |
-| Add an external inference provider | `docs/native-infer-tiles.md` |
+| Select a recipe, check limits or restart | `docs/tutorials/native-workflow.md` |
+| Read Winding Surface NPZ inputs | `docs/guides/field/native-winding-import.md` |
+| Process calibrated tiles | `docs/guides/field/native-scroll.md` |
+| Extract turns | `docs/guides/surfaces/native-turn.md` |
+| Check global residuals | `docs/guides/field/native-stream-verify.md` |
+| Process CT on disk through sheet rendering | `docs/tutorials/native-volume.md` |
+| Render a batch of sheets | `docs/guides/surfaces/native-sheets.md` |
+| Monitor a run from its local event log | `docs/guides/operations/native-events.md` |
+| Use a private job queue | `docs/ref/native-worker.md` |
+| Connect a local MCP client | `docs/ref/native-mcp.md` |
+| Deploy the CPU container | `docs/guides/operations/native-package.md` |
+| Compare a crop on CPU and CUDA | `docs/tutorials/native-gpu.md` |
+| Add an external inference provider | `docs/guides/models/native-infer-tiles.md` |
 
 Keep all component notices. This distribution contains the standalone
 scientific workflow. The complete application and historical references

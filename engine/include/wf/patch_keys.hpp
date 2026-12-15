@@ -2,7 +2,7 @@
 /// @file
 /// @brief Import historical mesh levels and patch keys.
 ///
-/// Guide: docs/native-patch-keys.md
+/// Guide: docs/guides/surfaces/native-patch-keys.md
 #include "wf/json.hpp"
 #include <functional>
 

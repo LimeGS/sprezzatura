@@ -2,7 +2,7 @@
 /// @file
 /// @brief Merge field tiles on the CPU.
 ///
-/// Guide: docs/native-tile-merge.md
+/// Guide: docs/ref/native-tile-merge.md
 
 #include "wf/workflow.hpp"
 

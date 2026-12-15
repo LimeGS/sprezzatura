@@ -2,7 +2,7 @@
 /// @file
 /// @brief Reduce a mesh and build a Deep Zoom pyramid.
 ///
-/// Guide: docs/native-pyramid.md
+/// Guide: docs/guides/surfaces/native-pyramid.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

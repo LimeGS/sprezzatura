@@ -2,7 +2,7 @@
 /// @file
 /// @brief AFV fibre constraints for a field solve.
 ///
-/// Guide: docs/native-afv.md
+/// Guide: docs/guides/field/native-afv.md
 
 #include "wf/solve.hpp"
 

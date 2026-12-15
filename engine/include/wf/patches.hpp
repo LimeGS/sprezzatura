@@ -2,7 +2,7 @@
 /// @file
 /// @brief Register and weld UV patches.
 ///
-/// Guide: docs/native-patches.md
+/// Guide: docs/guides/surfaces/native-patches.md
 #include "wf/workflow.hpp"
 
 #include <map>

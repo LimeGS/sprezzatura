@@ -1,7 +1,7 @@
 # Local CLI image inputs
 
 This procedure builds the integrated CLI image. It includes Python.
-For the independent CPU image, use the [standalone C++ container](../native-package.md#standalone-cpu-container).
+For the independent CPU image, use the [standalone C++ container](../guides/operations/native-package.md#standalone-cpu-container).
 
 ## Build an integrated image
 
@@ -14,8 +14,8 @@ the NVIDIA Container Toolkit and a compatible driver for device tests.
 
 ```sh
 make test-packages PYTHON=python OUT=/tmp/sprezzatura-dist
-python tools/build_image.py /tmp/sprezzatura-dist --variant cpu
-python tools/build_image.py /tmp/sprezzatura-dist --variant cuda
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cpu
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cuda
 ```
 
 The tool stages a temporary build context using Git objects from HEAD.
@@ -111,8 +111,8 @@ checks the immutable local image ID.
 ```sh
 make test-profiles PYTHON=python OUT="$RUN/profiles"
 make test-packages PYTHON=python OUT="$RUN/distributions"
-python tools/build_image.py "$RUN/distributions" --variant cpu --native-profile "$RUN/profiles" --stage-only "$RUN/cpu"
-python tools/build_image.py "$RUN/distributions" --variant cuda --native-profile "$RUN/profiles" --stage-only "$RUN/cuda"
+python tools/packaging/build_image.py "$RUN/distributions" --variant cpu --native-profile "$RUN/profiles" --stage-only "$RUN/cpu"
+python tools/packaging/build_image.py "$RUN/distributions" --variant cuda --native-profile "$RUN/profiles" --stage-only "$RUN/cuda"
 ```
 
 The examples stage only. For execution, omit `--stage-only` and its path on each image command.
@@ -131,7 +131,7 @@ not enable native prepared jobs. They require separate recovery validation.
 
 Both native image variants build the CPU sampler alongside the solver.
 Use the installed `/opt/winding-field/lib/libwf_ct.so` with the
-[SDK sampler](../native-ct.md). The runtime checks both library files
+[SDK sampler](../guides/surfaces/native-ct.md). The runtime checks both library files
 against the digests recorded during image assembly. In the CUDA variant,
 it also checks `libwf_cuda.so` without a hardware probe. Regenerate image
 contracts from the new build before selecting it for Studio.

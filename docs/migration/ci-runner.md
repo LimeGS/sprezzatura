@@ -108,7 +108,7 @@ docker compose version
 docker buildx version
 ```
 
-Expect `name=rootless`. The [runner check](../../tools/ci_runner.py) verifies
+Expect `name=rootless`. The [runner check](../../tools/ci/ci_runner.py) verifies
 the socket owner's UID and cgroup. It selects this socket for the job,
 including the Studio restore test. In the bare runtime, Docker
 [maps container UID 0](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)
@@ -209,7 +209,7 @@ separately from the small block measurements.
 
 Select **extended** with the same revision and reservation. Use **multi_gpu**
 to include the two-card tests. This profile runs all native checks first.
-It also runs the demo, a [real CT crop](../native-real-crop.md), the CUDA
+It also runs the demo, a [real CT crop](../tutorials/native-real-crop.md), the CUDA
 field oracle, cuDSS flattening and Triton kernels. With both cards, it
 checks that a checkpoint rejects a change in device order and tests the
 multi-device SDK. The crop uses a fixed number of sweeps for the split

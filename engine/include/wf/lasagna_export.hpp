@@ -2,7 +2,7 @@
 /// @file
 /// @brief Export normals, densities and tangents as OME-Zarr channels.
 ///
-/// Guide: docs/native-product-export.md
+/// Guide: docs/guides/surfaces/native-product-export.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

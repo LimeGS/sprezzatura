@@ -2,7 +2,7 @@
 /// @file
 /// @brief Stage a pinned Zarr crop.
 ///
-/// Guide: docs/native-fetch.md
+/// Guide: docs/guides/field/native-fetch.md
 
 #include "wf/workflow.hpp"
 #include <functional>

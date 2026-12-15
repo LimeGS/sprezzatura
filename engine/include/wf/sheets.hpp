@@ -2,7 +2,7 @@
 /// @file
 /// @brief Render several levels of one field.
 ///
-/// Guide: docs/native-sheets.md
+/// Guide: docs/guides/surfaces/native-sheets.md
 
 #include "wf/pipeline.hpp"
 

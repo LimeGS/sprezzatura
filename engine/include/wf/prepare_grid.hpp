@@ -2,7 +2,7 @@
 /// @file
 /// @brief Prepare a disk-backed observation grid.
 ///
-/// Guide: docs/native-prepare-grid.md
+/// Guide: docs/guides/field/native-prepare-grid.md
 
 #include "wf/pipeline.hpp"
 

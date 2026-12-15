@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run against the assembled standalone source tree, before tar creation.
+# These checks cover build inputs and notices. They do not run a container.
+set -euo pipefail
+cd -- "$1"
+native=components/cli/src/winding_field/native
+notice=docs/guides/surfaces/native-spiral.md
+for file in "$native"/{geometry.cpp,predicates.cpp,predicates.h,qual_spline.cpp} "$notice"; do
+    if [[ ! -s $file ]]; then
+        echo "Missing standalone container input: $file" >&2
+        exit 1
+    fi
+done
+
+# Require the complete packaged native directory in the build stage.
+# The packager has already selected the only files allowed in this directory.
+build=$(sed -n '/^FROM runtime AS build$/,/^RUN cmake /p' Dockerfile)
+cpu=$(sed -n '/^FROM runtime AS cpu$/,$p' Dockerfile)
+grep -Fxq "COPY $native ./$native" <<< "$build" || {
+    echo 'Docker build stage must copy the packaged native directory' >&2
+    exit 1
+}
+grep -Fxq "COPY $notice /usr/share/doc/sprezzatura/" <<< "$cpu" || {
+    echo 'Docker CPU stage must include the numerical notices' >&2
+    exit 1
+}

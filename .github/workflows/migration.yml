@@ -50,9 +50,9 @@ jobs:
           docker: 'true'
       - name: Check build tools and report the CPU profile
         run: |
-          bash tools/locked_cpu.sh fingerprint
+          bash tools/ci/locked_cpu.sh fingerprint
           docker compose version
-          python -c 'from tools.golden_cpu import replay_profile; print(replay_profile())'
+          python -c 'from tools.qualification.golden_cpu import replay_profile; print(replay_profile())'
   cpp:
     name: Standalone C++ source distribution
     if: >-
@@ -72,13 +72,13 @@ jobs:
         run: |
           root="$RUNNER_TEMP/cpp"
           mkdir "$root"
-          bash tools/package-cpp.sh --output "$root/source"
+          bash tools/packaging/package-cpp.sh --output "$root/source"
           (cd "$root/source" && sha256sum -c SHA256SUMS)
           tar -xzf "$root/source/sprezzatura-cpp-source.tar.gz" -C "$root"
           cmake -S "$root/sprezzatura-cpp-source" -B "$root/build" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=ON
           cmake --build "$root/build" --parallel 2
           ctest --test-dir "$root/build" --output-on-failure --no-tests=error -j2
-          bash tools/package-cpp.sh --output "$root/dist" --build "$root/build"
+          bash tools/packaging/package-cpp.sh --output "$root/dist" --build "$root/build"
           (cd "$root/dist" && sha256sum -c SHA256SUMS)
           cmp "$root/source/sprezzatura-cpp-source.tar.gz" "$root/dist/sprezzatura-cpp-source.tar.gz"
           tar -xzf "$root/dist/sprezzatura-cpp.tar.gz" -C "$root"
@@ -119,21 +119,21 @@ jobs:
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
       - name: Verify Core, CLI and Studio in separate empty environments
-        run: python -I tools/isolated_products.py "$RUNNER_TEMP/distributions"
+        run: python -I tools/qualification/isolated_products.py "$RUNNER_TEMP/distributions"
       - name: Compare a Python-free runtime with the installed SDK and stage both image contexts
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles" BARE_RUNTIME=1
           for variant in cpu cuda; do
-            python tools/build_image.py "$RUNNER_TEMP/distributions" --variant "$variant" \
+            python tools/packaging/build_image.py "$RUNNER_TEMP/distributions" --variant "$variant" \
               --native-profile "$RUNNER_TEMP/profiles" --stage-only "$RUNNER_TEMP/context-$variant"
           done
           make qualify PLAN=1 PYTHON=python
       - name: Assemble the private Linux CPU pilot from the tested binaries
         if: github.event.repository.private
         run: |
-          python tools/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
+          python tools/packaging/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
             --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
@@ -304,7 +304,7 @@ jobs:
         id: native-env
         run: |
           set -o pipefail
-          digest=$(bash tools/locked_cpu.sh fingerprint | sha256sum)
+          digest=$(bash tools/ci/locked_cpu.sh fingerprint | sha256sum)
           echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
       # Cache only the hash-locked external inputs and their native builds.
       # Always install candidate wheels from the current checkout in a new venv.
@@ -315,7 +315,7 @@ jobs:
           path: ${{ runner.temp }}/locked-uv
           key: science-debian13-${{ runner.arch }}-${{ steps.native-env.outputs.digest }}
       - name: Install the locked external CPU runtime
-        run: bash tools/locked_cpu.sh sync
+        run: bash tools/ci/locked_cpu.sh sync
       - name: Save locked CPU build cache
         if: steps.cpu-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -337,9 +337,9 @@ jobs:
       - name: Compare all nine products with both frozen sources and the exact CPU profile
         id: golden
         run: |
-          python -c 'from tools.golden_cpu import replay_profile; print(replay_profile())'
-          "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
-          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --ci --output "$RUNNER_TEMP/golden-cpu"
+          python -c 'from tools.qualification.golden_cpu import replay_profile; print(replay_profile())'
+          "$SCIENCE_PYTHON" -I tests/integration/installed_dependencies.py
+          "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --ci --output "$RUNNER_TEMP/golden-cpu"
           test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
           test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
       - name: Keep a failed comparison available during the remaining checks
@@ -355,11 +355,11 @@ jobs:
       - name: Compare native CPU UV coordinates, topology and exact non-UV products
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
-          "$SCIENCE_PYTHON" -I tests/portable_cpu.py
+          "$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
           (cd components/cli && "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
             tests/test_surface_atlas.py::test_pca_split_keeps_the_two_single_face_domains_on_diagonal_ties \
             tests/test_surface_atlas.py::test_symmetric_grid_split_is_stable_when_the_first_two_pca_axes_are_close)
-          "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
+          "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
           test -s "$RUNNER_TEMP/portable-cpu/receipt.json"
           test -s "$RUNNER_TEMP/portable-cpu/dependencies.json"
       # Keep independent evidence after a failed comparison. A failed step
@@ -371,13 +371,13 @@ jobs:
           cmake --build "$RUNNER_TEMP/grid" --parallel 2
           status=0
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error || status=1
-          "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
-          "$SCIENCE_PYTHON" -I tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
-          "$SCIENCE_PYTHON" -I tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
-          "$SCIENCE_PYTHON" -I tests/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
           export PATH="$RUNNER_TEMP/grid:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
-          "$SCIENCE_PYTHON" -I tools/qualification.py field-sdk || status=1
+          "$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk || status=1
           (cd components/cli && WF_QUAL_LIBRARY="$RUNNER_TEMP/grid/libwf_qual.so" \
             WF_GEOMETRY_LIBRARY="$RUNNER_TEMP/grid/libwf_geometry.so" \
             "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
@@ -386,10 +386,10 @@ jobs:
       - name: Check scientific products from the installed operations
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         env:
-          SPREZZATURA_SURFACE_APP: ${{ runner.temp }}/grid/engine/src/workflow/workflow_surface_app
+          SPREZZATURA_SURFACE_APP: ${{ runner.temp }}/grid/engine/tests/workflow_surface_app
           TMPDIR: ${{ runner.temp }}
         run: |
-          "$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile cpu \
+          "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \
             --output "$RUNNER_TEMP/operation-science.json"
       - name: Compare CT masks and values with the installed scientific CLI
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
@@ -406,7 +406,7 @@ jobs:
         working-directory: components/cli
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
-          --tb=short @../../tests/cli-regressions.txt
+          --tb=short @../../tests/data/cli-regressions.txt
           tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
           tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary
           tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory
@@ -418,7 +418,7 @@ jobs:
           import os
           import xml.etree.ElementTree as ET
           from pathlib import Path
-          from tools.qualification import junit_status
+          from tools.qualification.qualification import junit_status
           report = Path(os.environ["RUNNER_TEMP"]) / "cli-replay.xml"
           if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
               raise SystemExit("incomplete installed CLI replay")
@@ -439,11 +439,11 @@ jobs:
           .venv/bin/ruff format --check .
           make client-check
           .venv/bin/python -m pytest -q --tb=short
-          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../docs/migration/compatibility.csv
+          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../records/compatibility.csv
       - name: Check all installed CLI operation routes and worker arguments
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
-          studio/.venv/bin/python -I -B tools/operation_replay.py \
+          studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
             --cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
@@ -460,12 +460,12 @@ jobs:
             npm run build
             npx --no-install playwright install chromium --only-shell
           )
-          studio/.venv/bin/python -I -B tools/studio_loopback.py --cli-python "$SCIENCE_PYTHON"
+          studio/.venv/bin/python -I -B tools/studio/studio_loopback.py --cli-python "$SCIENCE_PYTHON"
       - name: Verify the worker lifecycle and published CPU artifacts with PostgreSQL
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         timeout-minutes: 12
         run: |
-          studio/.venv/bin/python -I -B tools/studio_loopback.py --cli-python "$SCIENCE_PYTHON" --postgres docker
+          studio/.venv/bin/python -I -B tools/studio/studio_loopback.py --cli-python "$SCIENCE_PYTHON" --postgres docker
       - name: Preserve the evidence for the installed CPU run
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

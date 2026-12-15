@@ -2,7 +2,7 @@
 /// @file
 /// @brief Calibrate a spiral from a winding field.
 ///
-/// Guide: docs/native-calibration.md
+/// Guide: docs/guides/surfaces/native-calibration.md
 #include "wf/afv.hpp"
 #include "wf/json.hpp"
 

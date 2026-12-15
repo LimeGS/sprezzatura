@@ -2,7 +2,7 @@
 /// @file
 /// @brief Native numeric arrays: NPY and Zarr reading and writing.
 ///
-/// Guide: docs/native-arrays.md
+/// Guide: docs/ref/native-arrays.md
 
 #include "wf/workflow.hpp"
 #include <memory>

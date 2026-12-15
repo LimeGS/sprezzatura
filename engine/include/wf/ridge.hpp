@@ -2,7 +2,7 @@
 /// @file
 /// @brief Ridge graph: link measured fibre centres into open chains.
 ///
-/// Guide: docs/native-ridge.md
+/// Guide: docs/guides/field/native-ridge.md
 
 #include <cstdint>
 #include <span>

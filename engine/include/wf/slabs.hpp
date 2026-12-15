@@ -2,7 +2,7 @@
 /// @file
 /// @brief Bounded extraction along Z.
 ///
-/// Guide: docs/native-slabs.md
+/// Guide: docs/guides/surfaces/native-slabs.md
 
 #include "wf/stitch.hpp"
 

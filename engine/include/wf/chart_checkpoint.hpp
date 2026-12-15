@@ -2,7 +2,7 @@
 /// @file
 /// @brief Publish and read UV warm-start checkpoints of a chart.
 ///
-/// Guide: docs/native-chart-recovery.md
+/// Guide: docs/guides/surfaces/native-chart-recovery.md
 #include "wf/json.hpp"
 
 namespace wf::flow {

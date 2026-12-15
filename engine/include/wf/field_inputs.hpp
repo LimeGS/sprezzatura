@@ -2,7 +2,7 @@
 /// @file
 /// @brief Prepare field inputs: grids, sampled probabilities, stencils and quadratic rows.
 ///
-/// Guide: docs/native-field-inputs.md
+/// Guide: docs/guides/field/native-field-inputs.md
 
 #include "wf/grid.hpp"
 #include "wf/json.hpp"

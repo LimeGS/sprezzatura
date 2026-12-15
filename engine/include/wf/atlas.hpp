@@ -2,7 +2,7 @@
 /// @file
 /// @brief Build and check a CT sheet atlas.
 ///
-/// Guide: docs/native-atlas.md
+/// Guide: docs/guides/surfaces/native-atlas.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

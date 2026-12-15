@@ -11,7 +11,7 @@
 #include <vector>
 
 // The operation order follows the real-to-complex convention and the
-// factorization of DUCC FFT (BSD-3-Clause, see docs/native-spiral.md).
+// factorization of DUCC FFT (BSD-3-Clause, see docs/guides/surfaces/native-spiral.md).
 namespace wf::flow::spiral_fft {
 
 // Long, even real transforms pair successive samples into a half-length

@@ -2,7 +2,7 @@
 /// @file
 /// @brief Unsigned arrival time estimate.
 ///
-/// Guide: docs/native-arrival.md
+/// Guide: docs/guides/models/native-arrival.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

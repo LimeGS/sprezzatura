@@ -2,7 +2,7 @@
 /// @file
 /// @brief Grid orientation, scroll product geometry and staging.
 ///
-/// Guide: docs/native-orientation.md
+/// Guide: docs/ref/native-orientation.md
 
 #include "wf/json.hpp"
 

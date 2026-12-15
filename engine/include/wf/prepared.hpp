@@ -2,7 +2,7 @@
 /// @file
 /// @brief Prepared WFROWS1 problems and their PCG and block solvers.
 ///
-/// Guide: docs/native.md
+/// Guide: docs/ref/native.md
 
 #include <array>
 #include <cstddef>

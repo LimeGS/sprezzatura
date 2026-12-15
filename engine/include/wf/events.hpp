@@ -2,7 +2,7 @@
 /// @file
 /// @brief Local event log and watchdog of a process.
 ///
-/// Guide: docs/native-events.md
+/// Guide: docs/guides/operations/native-events.md
 
 #include "wf/workflow.hpp"
 

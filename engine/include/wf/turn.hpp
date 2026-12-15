@@ -2,7 +2,7 @@
 /// @file
 /// @brief Extract open spiral turns.
 ///
-/// Guide: docs/native-turn.md
+/// Guide: docs/guides/surfaces/native-turn.md
 
 #include "wf/json.hpp"
 

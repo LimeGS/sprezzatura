@@ -2,7 +2,7 @@
 /// @file
 /// @brief FP64 grid operator and physical grid stencils.
 ///
-/// Guide: docs/grid-operators.md
+/// Guide: docs/ref/grid-operators.md
 
 #include "wf/prepared.hpp"
 

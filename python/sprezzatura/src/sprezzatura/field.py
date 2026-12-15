@@ -9,7 +9,7 @@ import re
 import time
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from . import EngineError, _sha
 from ._native import number
@@ -58,6 +58,45 @@ _Size = ct.c_size_t
 _Indices = ct.POINTER(_Size)
 _Doubles = ct.POINTER(ct.c_double)
 _Groups = ct.POINTER(ct.c_int64)
+_Points = ct.POINTER(ct.c_uint32)
+CELL_NONE = 2**32 - 1
+"""Absent point in FieldCells.first and FieldCells.second (WF_FIELD_CELL_NONE)."""
+
+
+class FieldCells(NamedTuple):
+    """Compact 2x2x2 cell description of the constraint rows (wf_field_cells_v1).
+
+    base holds the lower corner node of each point and weights its eight
+    coefficients (shape (points, 8)). Row i equals point first[i] minus point
+    second[i]; CELL_NONE in first leaves the row in CSR form only and CELL_NONE
+    in second omits the subtracted point. CUDA Jacobi solves only.
+    """
+
+    base: Any
+    weights: Any
+    first: Any
+    second: Any
+
+
+class _Cells(ct.Structure):
+    _fields_ = [
+        ("points", ct.c_size_t),
+        ("base", _Points),
+        ("weights", ct.POINTER(ct.c_double)),
+        ("rows", ct.c_size_t),
+        ("first", _Points),
+        ("second", _Points),
+    ]
+
+
+class _CudaIdentity(ct.Structure):
+    _fields_ = [
+        ("uuid", ct.c_ubyte * 16),
+        ("major", ct.c_int),
+        ("minor", ct.c_int),
+        ("runtime_version", ct.c_int),
+        ("driver_version", ct.c_int),
+    ]
 
 
 class _Input(ct.Structure):
@@ -127,11 +166,30 @@ def _run(
     accuracy: _Accuracy | None = None,
     *,
     dtype: Precision = "float64",
+    cells: _Cells | None = None,
 ) -> tuple[_Report, dict[str, str | float | bool]]:
     report = _Report()
     error = ct.create_string_buffer(256)
     details = _Preconditioner()
-    if field_atol is not None:
+    if cells is not None:
+        name = "wf_field_solve_cells_fp32_v1" if dtype == "float32" else "wf_field_solve_cells_v1"
+        try:
+            run = getattr(lib, name)
+        except AttributeError as exc:
+            raise EngineError(f"native field library lacks {name}") from exc
+        run.argtypes = [
+            ct.POINTER(_Input),
+            ct.POINTER(_Cells),
+            _Doubles,
+            _Size,
+            ct.POINTER(_Report),
+            ct.POINTER(ct.c_char),
+        ]
+        run.restype = ct.c_int
+        failed = run(
+            ct.byref(request), ct.byref(cells), output, request.nodes, ct.byref(report), error
+        )
+    elif field_atol is not None:
         if accuracy is None:
             raise EngineError("missing field certification buffer")
         try:
@@ -198,9 +256,7 @@ def _run(
             error,
         )
     if failed:
-        raise EngineError(
-            error.value.decode("utf-8", errors="replace") or "native field solve failed"
-        )
+        raise EngineError(error_text(lib, error) or "native field solve failed")
     norm, scale = report.residual_norm, report.residual_scale
     threshold = request.rtol * scale
     if field_atol is not None and accuracy is not None:
@@ -334,6 +390,79 @@ def _library(
     if lib is not None:
         _probe(lib, ordinal, dtype)
     return lib, digest
+
+
+def _bind_cells(cells: FieldCells, nodes: int, rows: int) -> tuple[_Cells, tuple[Any, ...]]:
+    import numpy as np
+
+    def points(value: Any, name: str, length: int | None) -> NDArray[np.uint32]:
+        raw = np.asarray(_host(value))
+        if raw.ndim != 1 or raw.dtype.kind not in "iu" or (length is not None and len(raw) != length):
+            raise ValueError(f"cells.{name} must be a one-dimensional integer array")
+        if raw.size and (raw.min() < 0 or raw.max() > CELL_NONE):
+            raise ValueError(f"cells.{name} must hold uint32 values")
+        return np.ascontiguousarray(raw, dtype=np.uint32)
+
+    base = points(cells.base, "base", None)
+    if base.size and int(base.max()) >= nodes:
+        raise ValueError("cells.base must name grid nodes")
+    weight = _real(cells.weights, "cells.weights", (len(base), 8))
+    first = points(cells.first, "first", rows)
+    second = points(cells.second, "second", rows)
+    view = _Cells(
+        points=len(base),
+        base=base.ctypes.data_as(_Points),
+        weights=weight.ctypes.data_as(_Doubles),
+        rows=rows,
+        first=first.ctypes.data_as(_Points),
+        second=second.ctypes.data_as(_Points),
+    )
+    return view, (base, weight, first, second)
+
+
+def error_text(lib: ct.CDLL, buffer: Any) -> str:
+    """Expand a 256-byte error buffer with wf_last_error_v1 when both describe one failure."""
+    text = buffer.value.decode("utf-8", errors="replace")
+    full = getattr(lib, "wf_last_error_v1", None)
+    if text and full is not None:
+        full.argtypes = []
+        full.restype = ct.c_char_p
+        whole = (full() or b"").decode("utf-8", errors="replace")
+        if whole.startswith(text):
+            return whole
+    return text
+
+
+def cuda_identity(device: str | TorchDevice = "cuda:0") -> dict[str, Any]:
+    """Describe the physical device behind a visible CUDA ordinal (WF_CUDA_LIBRARY).
+
+    Calls wf_cuda_get_identity_v1 without a field solve.
+    """
+    ordinal = _ordinal(device)
+    if ordinal < 0:
+        raise ValueError("cuda_identity requires a CUDA device")
+    lib, digest = _library(ordinal, probe=False)
+    del lib
+    configured = os.environ["WF_CUDA_LIBRARY"]
+    loaded = _load(Path(configured).resolve(strict=True))
+    try:
+        query = loaded.wf_cuda_get_identity_v1
+    except AttributeError as exc:
+        raise EngineError("WF_CUDA_LIBRARY lacks wf_cuda_get_identity_v1") from exc
+    query.argtypes = [ct.c_int, ct.POINTER(_CudaIdentity), ct.POINTER(ct.c_char)]
+    query.restype = ct.c_int
+    result = _CudaIdentity()
+    error = ct.create_string_buffer(256)
+    if query(ordinal, ct.byref(result), error):
+        raise EngineError(error_text(loaded, error) or "CUDA identity query failed")
+    return {
+        "device": f"cuda:{ordinal}",
+        "uuid": bytes(result.uuid).hex(),
+        "compute_capability": [result.major, result.minor],
+        "runtime_version": result.runtime_version,
+        "driver_version": result.driver_version,
+        "library_sha256": digest,
+    }
 
 
 def library_digest(
@@ -530,6 +659,7 @@ def solve_field(
     preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
     kernel: None = None,
     field_atol: float | None = None,
+    cells: FieldCells | None = None,
 ) -> tuple[NDArray[np.float64], FieldInfo]:
     """Solve a nonperiodic ZYX grid and report the true free residual.
 
@@ -540,6 +670,8 @@ def solve_field(
     On CPU field_atol also requires an absolute error certificate.
     Read info["converged"] before using the result. Budget exhaustion returns
     the current iterate. Invalid requests and backend failures raise.
+    cells describes the constraint rows as 2x2x2 cell stencils for CUDA
+    Jacobi; the CSR rows of constraints stay the definition of every row.
     """
     start = time.perf_counter()
     if dtype not in ("float32", "float64") or preconditioner not in (
@@ -565,6 +697,8 @@ def solve_field(
             raise ValueError("field_atol must be positive")
     if ordinal >= 0 and preconditioner != "jacobi":
         raise ValueError("native CUDA field solves require jacobi")
+    if cells is not None and (ordinal < 0 or constraints is None):
+        raise ValueError("cells require a CUDA device and constraints")
     try:
         import numpy as np
     except ImportError as exc:
@@ -647,6 +781,9 @@ def solve_field(
         anchors.flat[0] = 0
         gauge = {"kind": "zero", "flat_index": 0, "value": 0.0}
     request.fixed = anchors.ctypes.data_as(_Doubles)
+    cell_request, cell_owners = (
+        (None, ()) if cells is None else _bind_cells(cells, weight.size, request.rows)
+    )
     lib, digest = _library(ordinal, probe=True, dtype=dtype)
     assert lib is not None
     field = np.full(shape, np.nan)
@@ -659,8 +796,9 @@ def solve_field(
         field_atol,
         accuracy,
         dtype=dtype,
+        cells=cell_request,
     )
-    del row_buffers
+    del row_buffers, cell_owners
     if not np.isfinite(field).all() or not np.all(
         np.isnan(anchors) | (field == anchors)
     ):

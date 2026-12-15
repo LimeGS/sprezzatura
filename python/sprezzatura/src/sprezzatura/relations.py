@@ -22,6 +22,7 @@ from .field import (
     _real,
     _Report,
     _Size,
+    error_text,
     library_digest,
 )
 
@@ -343,3 +344,77 @@ def solve_with_relations(
                 convergence_criterion="nonlinear_residual_and_field_error_bound",
             )
     return output, info
+
+
+@cache
+def _bind_robust(lib: ct.CDLL) -> Any:
+    try:
+        fn = lib.wf_robust_weights_v1
+    except AttributeError as exc:
+        raise EngineError("host library lacks native robust weights v1") from exc
+    fn.argtypes = [
+        ct.POINTER(_Input),
+        _Doubles,
+        _Size,
+        ct.c_double,
+        _Doubles,
+        _Size,
+        _Doubles,
+        _Doubles,
+        _Size,
+        ct.POINTER(ct.c_char),
+    ]
+    fn.restype = ct.c_int
+    return fn
+
+
+def robust_weights(
+    x: Any,
+    constraints: Any,
+    robust_delta: float = 1.0,
+    *,
+    center_weights: Any = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Evaluate profiled Huber weights of the constraint rows at field x without a solve.
+
+    constraints supplies the CSR observation rows as for solve_with_relations.
+    Returns (effective, factors), one value per row, as wf_robust_weights_v1.
+    center_weights, one nonnegative value per row, selects weighted profiled
+    centers; absolute rows (group -1) are never centered.
+    """
+    import numpy as np
+
+    field = _real(x, "x")
+    if field.ndim != 3 or not field.size:
+        raise ValueError("expected a nonempty ZYX field")
+    if constraints is None or not hasattr(constraints, "matrix"):
+        raise ValueError("native relation rows must provide a CSR matrix")
+    delta = _positive(robust_delta, "robust_delta")
+    request = _Input(shape_zyx=field.shape, nodes=field.size, device=-1)
+    _, owners = _bind_rows(request, constraints, field.shape, False)
+    rows = int(request.rows)
+    centers = None
+    if center_weights is not None:
+        centers = _real(center_weights, "center_weights", (rows,))
+        if (centers < 0).any():
+            raise ValueError("center_weights must be nonnegative")
+    effective = np.full(rows, np.nan)
+    factors = np.full(rows, np.nan)
+    error = ct.create_string_buffer(256)
+    lib = library()
+    failed = _bind_robust(lib)(
+        ct.byref(request),
+        field.ctypes.data_as(_Doubles),
+        field.size,
+        delta,
+        None if centers is None else centers.ctypes.data_as(_Doubles),
+        0 if centers is None else centers.size,
+        effective.ctypes.data_as(_Doubles),
+        factors.ctypes.data_as(_Doubles),
+        rows,
+        error,
+    )
+    del owners
+    if failed:
+        raise EngineError(error_text(lib, error) or "native robust weights failed")
+    return effective, factors

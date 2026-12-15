@@ -3,7 +3,7 @@
 PROJECT_NAME           = "Sprezzatura engine API"
 PROJECT_BRIEF          = "Versioned C SDK and C++ headers of the native engine"
 OUTPUT_DIRECTORY       = build/docs
-INPUT                  = engine/include/wf
+INPUT                  = engine/include/wf engine/include/sprezzatura
 FILE_PATTERNS          = *.h *.hpp
 RECURSIVE              = NO
 STRIP_FROM_PATH        = engine/include

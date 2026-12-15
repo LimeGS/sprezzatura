@@ -21,6 +21,7 @@ Learning paths. Each one runs from start to finish on data that the repository p
 - [Standalone scientific workflow](tutorials/native-workflow.md)
 - [Native single-GPU smoke test](tutorials/native-gpu.md)
 - [Replay a real CT crop](tutorials/native-real-crop.md)
+- [Google Colab notebook collection](../notebooks/README.md)
 
 ## How-to guides: field
 
@@ -120,6 +121,7 @@ Interfaces, file formats and contracts. The [engine API reference](api.md) is ge
 - [Engine API reference](api.md)
 - [Sprezzatura SDK](ref/sdk.md)
 - [Native field solves from Python](ref/field-sdk.md)
+- [In-process workflow SDK (C, C++ and Python)](ref/workflow-sdk.md)
 - [C++ field solves in the scientific CLI](ref/field-pipeline.md)
 - [Native block sweeps in Core](ref/field-dispatch.md)
 - [In-memory CPU field solve](ref/field-cpu.md)

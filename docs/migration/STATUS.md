@@ -16,6 +16,37 @@ iterations and matched the original field bytes. Recovery after ENOSPC
 and SIGKILL passed. These CPU checks do not qualify other layouts,
 production performance, broader scientific parity or deployment.
 
+## Google Colab notebook collection · 15 December 2026
+
+Added a 15-notebook Google Colab GPU collection under `notebooks/` organized by stage
+(`00_end_to_end/`, `01_inference/`, `02_field/`, `03_surfaces/`, and
+`04_flattening_and_export/`) alongside the [notebook index](../../notebooks/README.md).
+The existing CPU solver and mesh SDK notebooks (`notebooks/prepared_cpu.ipynb` and
+`notebooks/prepared_mesh.ipynb`) remain unchanged. Every Colab notebook documents each
+step in ASD-STE100 Issue 9 controlled English (`Markdown -> Code` alternation, I/O
+and parameter tables, `NOTE` and `CAUTION` blocks, and resolved documentation links).
+Each notebook uses pure-Python subcommand execution, Google Drive persistence with
+cached C++20/CUDA compilation, `# @param` form controls, and `SYNTHETIC_SMOKE` toggles
+without asserting physical sheet identity (`physical_review: "unassessed"`).
+`tests/unit/notebooks_test.py` validates format, unique cell IDs, Python AST syntax,
+Colab badges, relative links, ASD-STE100 prose rules, and CLI subcommands against
+`apps/native/workflow.cpp`.
+
+## In-process workflow SDK · 15 December 2026
+
+`libsprezzatura` runs every command of the native executable in process
+through the C ABI `sz_*_v1` and also exports the whole host C ABI `wf_*_v1`.
+The `cpp-sdk` install component adds the CMake package `Sprezzatura`
+(`Sprezzatura::sdk`, `Sprezzatura::workflow`, `Sprezzatura::cpu`). Python
+gains `sprezzatura.workflow` and the generated `sprezzatura.commands` (67
+commands) plus bindings of `wf_robust_weights_v1`, `wf_last_error_v1`,
+`wf_cuda_get_identity_v1` and the CUDA cell solves. See
+[the workflow SDK](../ref/workflow-sdk.md) and contracts C-SDK-022 to C-SDK-024.
+On this Linux x86-64 CPU VM: Release build, CTest 88 of 88 (with the new
+`workflow-sdk` and `workflow-sdk-python`), an installed `find_package`
+consumer, `make check-fast` and `make verify-pilot`. Open: Doxygen, the CUDA
+cell and identity checks, the relation test with Core and PyTorch, macOS.
+
 ## Repository layout reorganization · 15 December 2026
 
 The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),

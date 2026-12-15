@@ -118,23 +118,27 @@ struct CpuExec {
             }
         });
     }
-    // c[m, n] = alpha * a[m, k] * b, with b as [n, k] (transposed) or [k, n].
-    void product(const float* a, const float* b, float* c, std::size_t m, std::size_t n, std::size_t k,
+    // For each of `batch` matrices: c[m, n] = alpha * a[m, k] * b, with b as [n, k] (transposed) or [k, n].
+    // The matrices of one operand lie `stride` elements apart.
+    void product(const float* a, std::size_t a_stride, const float* b, std::size_t b_stride, float* c,
+                 std::size_t c_stride, std::size_t batch, std::size_t m, std::size_t n, std::size_t k,
                  bool transposed, float alpha) const {
-        ranges(m, 1, [&](std::size_t first, std::size_t end) {
-            for (std::size_t i = first; i < end; ++i) {
-                float* row = c + i*n;
+        ranges(batch*m, 1, [&](std::size_t first, std::size_t end) {
+            for (std::size_t item = first; item < end; ++item) {
+                const std::size_t i = item%m, at = item/m;
+                const float *left = a + at*a_stride + i*k, *right = b + at*b_stride;
+                float* row = c + at*c_stride + i*n;
                 if (transposed) {
                     for (std::size_t j = 0; j < n; ++j) {
                         float sum = 0;
-                        for (std::size_t t = 0; t < k; ++t) sum += a[i*k+t]*b[j*k+t];
+                        for (std::size_t t = 0; t < k; ++t) sum += left[t]*right[j*k+t];
                         row[j] = alpha*sum;
                     }
                 } else {
                     std::fill(row, row+n, 0.f);
                     for (std::size_t t = 0; t < k; ++t) {
-                        const float scale = alpha*a[i*k+t];
-                        for (std::size_t j = 0; j < n; ++j) row[j] += scale*b[t*n+j];
+                        const float scale = alpha*left[t];
+                        for (std::size_t j = 0; j < n; ++j) row[j] += scale*right[t*n+j];
                     }
                 }
             }

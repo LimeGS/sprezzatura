@@ -102,13 +102,16 @@ struct RowSoftmax {
     }
 };
 
-// Head outputs [rows, width] into the channels of one head: item = row*width + j.
-struct JoinHead {
+// Attention outputs [n*heads, count, width] of the query rows from `first` into the channels of their heads.
+struct JoinHeads {
     const float* rows;
     Span y;
     Map map;
-    Size n, head, width, first;
-    WF_NN_FN void operator()(Size i) const { y.set(map.at(n, head*width + i%width, first + i/width), rows[i]); }
+    Size heads, width, count, first;
+    WF_NN_FN void operator()(Size i) const {
+        const Size j = i%width, row = i/width%count, head = i/(width*count)%heads, n = i/(width*count*heads);
+        y.set(map.at(n, head*width+j, first+row), rows[i]);
+    }
 };
 
 // Position and weight of a linear resize with aligned pixel centres.

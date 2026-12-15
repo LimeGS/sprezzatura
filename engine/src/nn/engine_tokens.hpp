@@ -28,7 +28,7 @@ template<class Exec> Tensor Engine<Exec>::gated(const Tensor& x) {
     return y;
 }
 
-// Each head: softmax(scale * Q K^T) V in float32, in row chunks that bound the memory.
+// Each head: softmax(scale * Q K^T) V in float32, in chunks of query rows that bound the memory.
 template<class Exec>
 Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                                const Rotary& r) {
@@ -43,22 +43,19 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
                                   raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
                                   eps, raw<float>(q.data), raw<float>(k.data), raw<float>(v.data)});
     auto y = make({s.n, heads*width, 1, 1, tokens});
-    const Size chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << 26)/tokens));
-    auto scores = buffer<float>(chunk*tokens), mixed = buffer<float>(chunk*width);
+    // Query rows of all heads in chunks whose scores stay near 64 MB.
+    const Size batch = s.n*heads, chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << 24)/(batch*tokens)));
+    auto scores = buffer<float>(batch*chunk*tokens), mixed = buffer<float>(batch*chunk*width);
     const float scale = 1/std::sqrt(float(width));
-    for (Size n = 0; n < s.n; ++n)
-        for (Size head = 0; head < heads; ++head) {
-            const Size base = (n*heads+head)*tokens*width;
-            for (Size first = 0; first < tokens; first += chunk) {
-                const Size count = std::min(chunk, tokens-first);
-                exec.product(raw<float>(q.data)+base+first*width, raw<float>(k.data)+base, raw<float>(scores.data),
-                             count, tokens, width, true, scale);
-                exec.run(count, op::RowSoftmax{raw<float>(scores.data), tokens});
-                exec.product(raw<float>(scores.data), raw<float>(v.data)+base, raw<float>(mixed.data), count, width,
-                             tokens, false, 1);
-                exec.run(count*width, op::JoinHead{raw<float>(mixed.data), span(y), map(y), n, head, width, first});
-            }
-        }
+    for (Size first = 0; first < tokens; first += chunk) {
+        const Size count = std::min(chunk, tokens-first);
+        exec.product(raw<float>(q.data)+first*width, tokens*width, raw<float>(k.data), tokens*width,
+                     raw<float>(scores.data), count*tokens, batch, count, tokens, width, true, scale);
+        exec.run(batch*count, op::RowSoftmax{raw<float>(scores.data), tokens});
+        exec.product(raw<float>(scores.data), count*tokens, raw<float>(v.data), tokens*width, raw<float>(mixed.data),
+                     count*width, batch, count, width, tokens, false, 1);
+        exec.run(batch*count*width, op::JoinHeads{raw<float>(mixed.data), span(y), map(y), heads, width, count, first});
+    }
     return y;
 }
 

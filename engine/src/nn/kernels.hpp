@@ -171,6 +171,17 @@ struct ChannelNorm {
     }
 };
 
+// Adds one value per channel, in storage order.
+struct AddBias {
+    Span x;
+    Map map;
+    const float* bias;
+    WF_NN_FN void operator()(Size i) const {
+        const Size rest = i%(map.c*map.v);
+        x.set(i, x.get(i) + bias[map.last ? rest%map.c : rest/map.v]);
+    }
+};
+
 struct Activate {
     Span x;
     Act act;

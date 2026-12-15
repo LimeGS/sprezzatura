@@ -49,6 +49,18 @@ A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make 
 On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
 With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
 The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
+## Paged reference penalties · 15 December 2026
+
+The [CPU session test](../native-stream-verify.md) reproduced an allocation
+failure on resume when a reference weight was positive only at the last
+node. The updated code resumed and verified that case, a scalar penalty,
+a hard anchor and an implicit gauge at 44 MiB per process. Each case
+matched all 228,004 field values and all 891 streamed windows. All 82
+native tests passed, including resident comparisons for mixed constraints.
+A separate attempt to include preparation in the same memory limit failed.
+Preparation, other constraint formats, AMG, scientific parity, the full
+product campaign and deployed services remain open.
+
 ## Paged hard anchors · 15 December 2026
 
 The [capacity regression](../native-stream-verify.md) reproduced an

@@ -846,7 +846,8 @@ Verification verify_field(const Observations& observations, const Geometry& geom
 
 Verification session_grid::verify(const Path& prepared, const Path& solved, Shape shape,
                                   const Geometry& geometry, const SolveOptions& options,
-                                  const PagedVector* pending, const Path& fixed_path) {
+                                  const PagedVector* pending, const Path& fixed_path,
+                                  const Path& prior_path, const Path& weight_path) {
     const Profile profile(options, {});
     require(!profile.fp32 && profile.device < 0 && options.method == "pcg" &&
             !options.field_atol && !options.robust_delta, "unsupported paged session verification");
@@ -869,21 +870,38 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
     // when all YX fit. A one-node halo includes both incident edges per axis.
     constexpr Index strip = 8192;
     const Shape step{std::max<Index>(1, strip / (ny * nx)), std::max<Index>(1, strip / nx), strip};
-    // A hard anchor in any strip disables the implicit gauge everywhere.
-    // An all-NaN grid still needs the original zero gauge at node zero.
-    std::optional<ArrayReader> pins;
+    // A single fixed value or positive weight disables the gauge globally.
+    // Input still validates every strip, including after the first anchor.
+    auto any = [&](const ArrayReader& reader, auto predicate) {
+        for (Index z = 0; z < nz; z += step[0])
+            for (Index y = 0; y < ny; y += step[1])
+                for (Index x = 0; x < nx; x += step[2]) {
+                    const auto tile = reader.crop({z, y, x}, {std::min(nz, z + step[0]),
+                        std::min(ny, y + step[1]), std::min(nx, x + step[2])});
+                    if (std::any_of(tile.data.begin(), tile.data.end(), predicate)) return true;
+                }
+        return false;
+    };
+    std::optional<ArrayReader> pins, prior, penalty;
+    Array scalar;
     bool gauge = true;
     if (!fixed_path.empty()) {
         pins.emplace(fixed_path);
         require(pins->shape() == dims, "fixed/grid shape mismatch");
-        for (Index z = 0; gauge && z < nz; z += step[0])
-            for (Index y = 0; gauge && y < ny; y += step[1])
-                for (Index x = 0; gauge && x < nx; x += step[2]) {
-                    const auto tile = pins->crop({z, y, x}, {std::min(nz, z + step[0]),
-                        std::min(ny, y + step[1]), std::min(nx, x + step[2])});
-                    gauge = std::all_of(tile.data.begin(), tile.data.end(),
-                                       [](double value) { return std::isnan(value); });
-                }
+        gauge = !any(*pins, [](double v) { return !std::isnan(v); });
+    }
+    require(prior_path.empty() == weight_path.empty(), "incomplete reference");
+    if (!prior_path.empty()) {
+        prior.emplace(prior_path);
+        require(prior->shape() == dims, "reference/grid shape mismatch");
+        if (array_shape(weight_path).empty()) {
+            scalar = load_array(weight_path);
+            gauge = gauge && scalar.data.at(0) == 0;
+        } else {
+            penalty.emplace(weight_path);
+            require(penalty->shape() == dims, "invalid reference weight shape");
+            gauge = gauge && !any(*penalty, [](double v) { return v > 0; });
+        }
     }
     long double norm = 0, rhs = 0;
     double error = 0;
@@ -899,6 +917,10 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
                          weights.crop(lo, hi), mask.crop(lo, hi)};
         Constraints constraints;
         if (pins) constraints.fixed = pins->crop(lo, hi);
+        if (prior) {
+            constraints.reference = prior->crop(lo, hi);
+            constraints.reference_weight = penalty ? penalty->crop(lo, hi) : scalar;
+        }
         Input in(obs, geometry, constraints, false, gauge && start == Shape{});
         Array values;
         if (pending) {
@@ -913,8 +935,8 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
             require(support->crop(lo, hi).data == obs.mask.data, "support changed");
         }
         error = std::max(error, anchor_error(in, values));
-        const auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
-        const auto source = grid_residual(in.request, [&](Index i) -> long double {
+        auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
+        auto source = grid_residual(in.request, [&](Index i) -> long double {
             return std::isnan(in.fixed[i]) ? 0.0 : in.fixed[i];
         });
         // Exclude the halo from both reductions. Keep the resident verifier's
@@ -924,6 +946,12 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
                 for (Index x = start[2]; x < end[2]; ++x) {
                     const auto i = ((z-lo[0]) * values.shape[1] + (y-lo[1])) * values.shape[2] + (x-lo[2]);
                     if (!std::isnan(in.fixed[i])) continue;
+                    if (prior) {
+                        const long double target_value = in.request.reference[i];
+                        const long double weight = in.request.reference_weight[i];
+                        residual[i] += weight * (target_value - values.data[i]);
+                        source[i] += weight * target_value;
+                    }
                     require(std::isfinite(residual[i]) && std::isfinite(source[i]), "nonfinite free equation");
                     norm = std::hypot(norm, residual[i]);
                     rhs = std::hypot(rhs, source[i]);

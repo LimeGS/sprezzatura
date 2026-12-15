@@ -243,10 +243,12 @@ Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask)
 
 bool paged_grid(const Recipe& r) {
     // Other constraint layouts still need the resident independent check.
-    const bool pins = !r.fixed || (!r.legacy && r.fixed.key.empty() && r.fixed.lo.empty() &&
-        r.fixed.hi.empty() && !r.fixed.winding_shape[0] && r.fixed.path.extension()==".npy");
-    return r.persistent && r.resources.spill_rows && pins && !r.reference &&
-           !r.reference_weight && !r.pairs && !r.constraints && !r.lower && !r.afv &&
+    auto grid = [&](const Source& s) {
+        return !s || (!r.legacy && s.key.empty() && s.lo.empty() && s.hi.empty() &&
+                      !s.winding_shape[0] && s.path.extension()==".npy");
+    };
+    return r.persistent && r.resources.spill_rows && grid(r.fixed) && grid(r.reference) &&
+           grid(r.reference_weight) && !r.pairs && !r.constraints && !r.lower && !r.afv &&
            !r.qual && !r.initial && !r.winding_cuts && !r.solver.robust_delta && !r.solver.field_atol;
 }
 
@@ -267,7 +269,8 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
                 "CUDA field library changed");
     }
     auto solution=r.persistent ? advance(r,o,generation,paged ? &pending : nullptr) : solve(obs,r.geometry,r.solver,c);
-    const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending,r.fixed.path)
+    const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending,r.fixed.path,
+                                                  r.reference.path,r.reference_weight.path)
                            : verify_field(obs,r.geometry,solution.field,r.solver,c);
     const bool ok=solution.converged && check.converged &&
                   (!r.legacy || check.rhs_norm>0 || check.residual==0);
@@ -312,7 +315,8 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
         const auto prepared=o.output/"prepare/data";
         Verification check;
         if (paged_grid(r)) {
-            check=session_grid::verify(prepared,dir/"data",r.shape,r.geometry,r.solver,nullptr,r.fixed.path);
+            check=session_grid::verify(prepared,dir/"data",r.shape,r.geometry,r.solver,nullptr,r.fixed.path,
+                                       r.reference.path,r.reference_weight.path);
         } else {
             auto obs=saved_observations(prepared);
             auto c=saved_constraints(r,prepared,obs.mask);

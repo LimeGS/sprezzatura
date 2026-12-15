@@ -85,6 +85,8 @@ public:
     virtual Tensor bytes(Shape shape, const std::uint8_t* data) = 0;  ///< uint8 samples, c == 1
     virtual Tensor upload(Shape shape, const float* data) = 0;        ///< NCDHW float32
     virtual std::vector<float> download(const Tensor& x) = 0;         ///< NCDHW float32
+    /// NCDHW float32 values kept as float32 and channel-first in every storage mode.
+    virtual Tensor exact(Shape shape, const float* data) = 0;
 
     // Network operations.
     virtual Tensor apply(const Layer& layer, const Tensor& x) = 0;
@@ -110,8 +112,17 @@ public:
     /// RMS normalised and rotated queries and keys.
     virtual Tensor attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                              const Rotary& rotary) = 0;
-    /// Trilinear resize, pixel centres aligned (align_corners false).
+    /// Trilinear resize, pixel centres aligned (align_corners false). The result keeps the storage of `x`.
     virtual Tensor resize(const Tensor& x, std::array<std::size_t, 3> size) = 0;
+    /// A linear map over the channels of each position: y[o] = bias[o] + sum of weight[o, c] x[c].
+    /// The result is float32 and channel-first in every storage mode. `bias` may be empty.
+    virtual Tensor project(const Tensor& x, const Buffer& weight, const Buffer& bias) = 0;
+    /// Mean over the positions of each sample and channel, as [n, c].
+    virtual std::vector<float> means(const Tensor& x) = 0;
+    /// Subtracts one value per sample (n values) or per sample and channel (n*c values).
+    virtual void shift(Tensor& x, const std::vector<float>& values) = 0;
+    /// Mean over the boxes of adaptive average pooling, as [n, c, size] on the host.
+    virtual std::vector<float> area_pool(const Tensor& x, std::array<std::size_t, 3> size) = 0;
 
     // Fibre outputs.
     /// Softmax over the channels in float32; keeps channels 1 and 2 as [n, 2, d, h, w].
@@ -131,6 +142,20 @@ public:
                                        const Tensor& embedding, std::size_t sample,
                                        std::array<std::size_t, 3> shape, const std::uint8_t* ct, std::size_t ratio,
                                        double spacing, int invalid) = 0;
+
+    // Surface model outputs (winding-surface v2).
+    /// For each sample the sums of w sin(2 pi phase), w cos(2 pi phase) and w,
+    /// with w = max(sigmoid(band) - 1/2, 0)^2.
+    virtual std::vector<std::array<double, 3>> phase_sums(const Tensor& phase, const Tensor& band) = 0;
+    /// Phasor statistics pooled on grid^3 cells of a cube, as [n, 13 + 2c, grid^3] on the host:
+    /// real part, imaginary part and mean of four cues (ridge weight, band probability, `ct`, one)
+    /// against the carrier of `base` in turns, the share of `raw` above zero, then the real and the
+    /// imaginary part of each of the c channels of `features`.
+    virtual std::vector<float> phasor_pool(const Tensor& features, const Tensor& ct, const Tensor& raw,
+                                           const Tensor& base, const Tensor& band, std::size_t grid) = 0;
+    /// The unit main axis of the orientation tensor [n, 5, ...] (q_zz, q_yy, q_zy, q_zx, q_yx) as a
+    /// float32 normal [n, 3, ...] in X, Y, Z order.
+    virtual Tensor orientation_normal(const Tensor& q) = 0;
 
     /// Waits for queued device work. Timers call it at stage boundaries.
     virtual void wait() = 0;

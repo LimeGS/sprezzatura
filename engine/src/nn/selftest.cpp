@@ -103,6 +103,41 @@ std::vector<std::pair<std::string, Values>> run(Backend& backend) {
         }
         out.emplace_back("ridge nodes", std::move(nodes));
     }
+    {
+        // Surface model operations. Float32 inputs keep the phase and the eigenvector exact in every storage.
+        const Shape cube{2, 6, 8, 8, 8};
+        const auto features = c.input(cube);
+        out.emplace_back("project", b.download(b.project(features, c.floats(3*6, .5f, 0), c.floats(3, .2f, 0))));
+        out.emplace_back("means", b.means(features));
+        { auto y = c.input(cube); b.shift(y, c.random.values(12)); out.emplace_back("shift", b.download(y)); }
+        out.emplace_back("area pool", b.area_pool(c.input({2, 2, 9, 10, 11}), {4, 4, 4}));
+        const auto band = b.exact({2, 1, 8, 8, 8}, c.random.values(2*512, 3).data());
+        const auto phase = b.exact({2, 1, 8, 8, 8}, c.random.values(2*512, 1.5f).data());
+        out.emplace_back("exact", b.download(phase));
+        Values sums;
+        for (const auto& sample : b.phase_sums(phase, band)) sums.insert(sums.end(), sample.begin(), sample.end());
+        out.emplace_back("phase sums", std::move(sums));
+        const auto ct = c.input({2, 1, 8, 8, 8});
+        out.emplace_back("phasor pool", b.phasor_pool(features, ct, ct, phase, band, 4));
+        // The sign of an eigenvector is free: compare its outer product.
+        const auto normal = b.orientation_normal(b.exact({2, 5, 8, 8, 8}, c.random.values(2*5*512).data()));
+        const auto axes = b.download(normal);
+        Values outer;
+        for (std::size_t n = 0; n < 2; ++n)
+            for (std::size_t v = 0; v < 512; ++v)
+                for (std::size_t i = 0; i < 3; ++i)
+                    for (std::size_t j = i; j < 3; ++j) outer.push_back(axes[(n*3+i)*512+v]*axes[(n*3+j)*512+v]);
+        out.emplace_back("orientation normal", std::move(outer));
+        // Field nodes of a window without an embedding.
+        Tensor none;
+        none.shape = {2, 0, 8, 8, 8};
+        const auto nodes = b.winding_nodes(band, normal, phase, none, 1, {7, 8, 6}, nullptr, 2, 8., -1);
+        Values reduced(nodes.surface_prob);
+        reduced.insert(reduced.end(), nodes.phase.begin(), nodes.phase.end());
+        reduced.insert(reduced.end(), nodes.grad_phi_xyz.begin(), nodes.grad_phi_xyz.end());
+        reduced.push_back(float(nodes.embedding.size() + nodes.channels));
+        out.emplace_back("winding nodes", std::move(reduced));
+    }
     b.wait();
     return out;
 }

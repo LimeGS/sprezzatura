@@ -28,7 +28,7 @@ protected:
     template<class T> Buffer buffer(Size count) { return {exec.allocate(count*sizeof(T)), count}; }
     template<class T> std::vector<T> fetch(const Buffer& b, Size count) {
         std::vector<T> out(count);
-        exec.read(out.data(), b.data.get(), count*sizeof(T));
+        if (count) exec.read(out.data(), b.data.get(), count*sizeof(T));
         return out;
     }
     template<class T> Buffer store(const std::vector<T>& values) {
@@ -214,6 +214,15 @@ public:
     Tensor attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                      const Rotary& rotary) override;
     Tensor resize(const Tensor& x, std::array<Size, 3> size) override;
+    Tensor exact(Shape shape, const float* data) override;
+    Tensor project(const Tensor& x, const Buffer& weight, const Buffer& bias) override;
+    std::vector<float> means(const Tensor& x) override;
+    void shift(Tensor& x, const std::vector<float>& values) override;
+    std::vector<float> area_pool(const Tensor& x, std::array<Size, 3> size) override;
+    std::vector<std::array<double, 3>> phase_sums(const Tensor& phase, const Tensor& band) override;
+    std::vector<float> phasor_pool(const Tensor& features, const Tensor& ct, const Tensor& raw, const Tensor& base,
+                                   const Tensor& band, Size grid) override;
+    Tensor orientation_normal(const Tensor& q) override;
     std::array<std::vector<flow::RidgeNode>, 2> ridge_nodes(const Tensor& probabilities, Size sample, Size border,
                                                             const RidgeMeasure& options) override;
     WindingNodes winding_nodes(const Tensor& band, const Tensor& normal, const Tensor& phase, const Tensor& embedding,
@@ -226,3 +235,4 @@ public:
 #include "engine_ridge.hpp"
 #include "engine_tokens.hpp"
 #include "engine_winding.hpp"
+#include "engine_surface.hpp"

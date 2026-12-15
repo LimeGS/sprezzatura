@@ -548,21 +548,21 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-022 Native model worker
 
-**Scope** The [native model worker](../guides/field/native-networks.md) `sprezzatura-nn` serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint, runs the network and reduces the output on one device.
+**Scope** The [native model worker](../guides/field/native-networks.md) `sprezzatura-nn` serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint, runs the network and reduces the output on one device. It runs both generations of the winding-surface model.
 
 **Inputs** Supply the arguments of the stream protocol: the model name, the device, the checkpoint, the stage directory and the stream options.
 
 **Preconditions** The checkpoint is an uncompressed `torch.save` archive. Its SHA-256 is a pinned digest or the digest of `SPREZZATURA_NN_CHECKPOINT_SHA256`.
 
-**Postconditions** Each reply has the layout of the PyTorch worker for the same request. The worker writes its stage times to the stage directory when the stream closes.
+**Postconditions** Each reply has the layout of the PyTorch worker for the same request. A reply of the winding-surface v2 model has no `embedding` array. The worker writes its stage times to the stage directory when the stream closes.
 
 **Invariants** The reader evaluates no pickled call. One set of kernels defines every operation for the CPU and the CUDA backend.
 
 **Failures** An unreadable checkpoint, an unknown digest, an unsupported network, a non-finite output and a build without the named backend fail the worker.
 
-**Effects** The worker writes only the timing file. No GPU ran the CUDA backend. No published checkpoint ran through the worker. No timing supports a speed statement.
+**Effects** The worker writes only the timing file. One GPU ran the CUDA self-test in `fp32`. No GPU ran a network. No timing supports a speed statement.
 
-**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -570,6 +570,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-101 | `docs/guides/field/native-networks.md` | The checkpoint reader MUST give each selected tensor as float32 in C order. | Read a contiguous tensor and its transposed view from a written archive. Expect both value orders and the filter result. | TEST | `engine/tests/nn.cpp` |
 | SDK-102 | `docs/guides/field/native-networks.md` | The checkpoint reader MUST NOT evaluate a pickled call. | Read an archive that holds a call of `os.system`. Expect no leaf for it. | TEST | `engine/tests/nn.cpp` |
 | SDK-103 | `docs/guides/field/native-networks.md` | IF an archive is compressed, truncated or malformed, THEN the checkpoint reader MUST reject it. | Supply each case. Expect three refusals. | TEST | `engine/tests/nn.cpp` |
-| SDK-104 | `docs/guides/field/native-networks.md` | The backend MUST compute each operation within the self-test limit of the CPU float32 reference. | Run the self-test on the CPU in both precisions and both layouts. The limit is 2e-4 of the largest value in `fp32` and 4e-2 in `bf16`. Expect 22 passes each. | TEST | `engine/src/nn/selftest.cpp` |
+| SDK-104 | `docs/guides/field/native-networks.md` | The backend MUST compute each operation within the self-test limit of the CPU float32 reference. | Run the self-test on the CPU in both precisions and both layouts. The limit is 2e-4 of the largest value in `fp32` and 4e-2 in `bf16`. Expect 31 passes each. | TEST | `engine/src/nn/selftest.cpp` |
 | SDK-105 | `docs/guides/field/native-networks.md` | The archive writer MUST store each array as an uncompressed NPY 1.0 member with an aligned header. | Write two arrays. Expect the member names, the header text and the data bytes. | TEST | `engine/tests/nn.cpp` |
 | SDK-106 | `docs/guides/field/native-networks.md` | IF the SHA-256 of the checkpoint is not accepted, THEN the model worker MUST fail before it reads a request. | Inspect the digest checks of `fibres` and `winding` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
+| SDK-107 | `docs/guides/field/native-networks.md` | The backend MUST compute the surface model operations as their definitions state. | Supply inputs with known results in both precisions: an orientation tensor, a projection, means, bins, phase sums and pooled phasors. Expect each result. | TEST | `engine/tests/nn.cpp` |
+| SDK-108 | `docs/guides/field/native-networks.md` | WHEN the checkpoint holds the winding-surface v2 model, the model worker MUST reply without an `embedding` array. | Inspect `Winding::maps` and `archive` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
+| SDK-109 | `docs/guides/field/native-networks.md` | WHEN the checkpoint holds the winding-surface v2 model, the model worker MUST fill each window with zeros to a cube. | Inspect `Winding::padded` and `Winding::pad` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |

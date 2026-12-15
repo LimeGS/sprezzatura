@@ -76,8 +76,9 @@ On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of 
 [`sprezzatura-nn`](../guides/field/native-networks.md) serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint as data, runs the Qual V2 network or the winding-surface network `atlas_joint_192_v4` and reduces the output on its device. The PyTorch worker stays the default.
 The PyTorch worker now writes its stage times and the fibre receipt reports them as `worker_stages`. Its ridge measurement uses a closed-form eigen solution in float32.
 On the CPU with small test models the native replies agree with PyTorch: Qual within one byte level in `fp32`, equal ridge node counts, winding-surface arrays within 1e-5.
-No compiler built the CUDA backend for a device and no GPU ran it. No published checkpoint ran through the worker. No timing exists. The upstream winding-surface model v2 has other outputs and is not supported.
-[Contract C-SDK-022](../specs/sdk.md#c-sdk-022-native-model-worker) adds seven requirements.
+The worker also runs the upstream [winding-surface model v2](../guides/field/native-networks.md#winding-surface-v2). The model gives a band, an orientation tensor and a phase with the sheets at its integers. The worker takes the normal from the tensor and writes the same archive without the embedding. On the CPU with a test model its maps agree with the published implementation within 1.2e-5 and its field nodes within 5e-5.
+One GTX 1660 built the CUDA backend and passed the self-test of 22 operations in `fp32`. Its cuDNN has no bfloat16 convolution, so the worker falls back to `fp32` there. No GPU ran a network. No timing exists. No field was built from v2 windows.
+[Contract C-SDK-022](../specs/sdk.md#c-sdk-022-native-model-worker) adds ten requirements.
 
 ## Ridge-graph fibre tracer · 14 December 2026
 

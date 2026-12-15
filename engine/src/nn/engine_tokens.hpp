@@ -62,7 +62,8 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
 template<class Exec> Tensor Engine<Exec>::resize(const Tensor& x, std::array<Size, 3> size) {
     const auto& s = x.shape;
     need(size[0] && size[1] && size[2], "invalid resize");
-    auto y = make({s.n, s.c, size[0], size[1], size[2]});
+    const Shape shape{s.n, s.c, size[0], size[1], size[2]};
+    Tensor y{shape, exec.allocate(shape.count()*(x.half ? 2 : 4)), x.half, x.last};
     exec.run(y.shape.count(), op::Resize{span(x), span(y), map(x), map(y), s.d, s.h, s.w, size[0], size[1], size[2]});
     return y;
 }

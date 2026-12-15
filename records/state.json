@@ -2872,7 +2872,7 @@
   },
  "native_model_worker": {
   "date": "2026-12-15",
-  "scope": "sprezzatura-nn serves the fibre stream and the winding stream without Python: checkpoint reader, CPU reference backend, CUDA backend source, Qual V2 and atlas_joint_192_v4 networks, ridge nodes and winding nodes. The fibre receipt reports worker stage times.",
+  "scope": "sprezzatura-nn serves the fibre stream and the winding stream without Python: checkpoint reader, CPU reference backend, CUDA backend, Qual V2, atlas_joint_192_v4 and winding-surface v2 networks, ridge nodes and winding nodes. The fibre receipt reports worker stage times.",
   "requirements": [
    "SDK-100",
    "SDK-101",
@@ -2880,10 +2880,13 @@
    "SDK-103",
    "SDK-104",
    "SDK-105",
-   "SDK-106"
+   "SDK-106",
+   "SDK-107",
+   "SDK-108",
+   "SDK-109"
   ],
   "cpu": "PASS",
-  "cuda": "NOT_RUN",
+  "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 22 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; the nine surface model operations and the networks NOT_RUN",
   "checks": [
    "nn",
    "nn-selftest-fp32-first",
@@ -2892,6 +2895,6 @@
    "nn-selftest-bf16-last",
    "workflow-fibre_stream"
   ],
-  "limits": "The CUDA backend passed a Clang type check only. No published checkpoint and no GPU ran. No timing. Agreement with PyTorch was measured by hand on small test models. Winding-surface model v2 is not supported."
+  "limits": "No GPU ran a network. No timing. Agreement with PyTorch was measured by hand on small test models with random weights, for winding-surface v2 against the published implementation. No field was built from v2 windows."
  }
 }

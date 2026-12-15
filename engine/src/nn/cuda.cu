@@ -229,7 +229,8 @@ struct CudaExec {
             if (!chosen) {
                 cudnnDestroyTensorDescriptor(plan.x);
                 cudnnDestroyTensorDescriptor(plan.y);
-                need(false, "cuDNN has no algorithm for a convolution of this type and layout");
+                need(false, x.half ? "cuDNN has no bfloat16 convolution on this GPU; use fp32"
+                                   : "cuDNN has no algorithm for a convolution of this type and layout");
             }
             found = state.plans.emplace(key, plan).first;
         }

@@ -1,13 +1,14 @@
 # Native model worker
 
-`sprezzatura-nn` runs the Qual V2 fibre network and the winding-surface
-network without Python. It speaks the stream protocol of the
+`sprezzatura-nn` runs the Qual V2 fibre network and both winding-surface
+networks without Python. It speaks the stream protocol of the
 [fibre stream](native-fibres.md) and the
 [winding stream](native-winding.md). Pass its absolute path as
 `--provider`. The PyTorch worker `providers/pytorch/sprezzatura-ai`
 stays the reference and the default.
 
-No GPU has run the CUDA backend. The CPU backend is the tested part.
+The CPU backend is the tested part. One GTX 1660 built the CUDA backend
+and passed its self-test in `fp32`. No GPU has run a network.
 Read [the limits](#know-the-limits) before you rely on a speed.
 
 ## Build
@@ -17,6 +18,11 @@ backend needs no GPU library. `-DWF_CUDA=ON` adds the CUDA backend when
 CMake finds cuDNN 9 and cuBLAS. Set `CUDNN_ROOT` if cuDNN is outside the
 CUDA toolkit.
 
+Name the toolkit if the host has more than one:
+`-DCMAKE_CUDA_COMPILER=<toolkit>/bin/nvcc -DCUDAToolkit_ROOT=<toolkit>`.
+Set `CMAKE_CUDA_ARCHITECTURES` for a GPU that the compiler does not
+target by default, for example `75` for a GTX 1660.
+
 ## Run
 
 ```sh
@@ -24,16 +30,20 @@ sprezzatura fibres --config fibres.json --provider /abs/sprezzatura-nn \
   --checkpoint checkpoint_final.pth --device cuda:0 --output run
 sprezzatura winding --config winding.json --provider /abs/sprezzatura-nn \
   --checkpoint winding-surface.pt --device cuda:0 --output plan
+sprezzatura winding --config winding.json --provider /abs/sprezzatura-nn \
+  --checkpoint wsm_v2_ckpt_025000.pt --device cuda:0 --output plan
 ```
 
-The worker reads the PyTorch checkpoint itself. It accepts the pinned
+The worker reads the PyTorch checkpoint itself. It finds the generation
+of a winding-surface model from its tensors. It accepts the pinned
 SHA-256 of each published model. `SPREZZATURA_NN_CHECKPOINT_SHA256` names
 one more accepted digest, for a test model.
 
 | Variable | Values | Meaning |
 | --- | --- | --- |
 | `SPREZZATURA_NN_LAYOUT` | `first`, `last` | Channel order of the activations. |
-| `SPREZZATURA_NN_PRECISION` | `fp32`, `bf16` | Winding-surface storage. The default is `bf16` on CUDA. |
+| `SPREZZATURA_NN_PRECISION` | `fp32`, `bf16` | Winding-surface storage. The default is `bf16` on CUDA and `fp32` on a GPU without a bfloat16 convolution. |
+| `SPREZZATURA_NN_SURFACE_INPUT` | `scaled`, `raw` | [Input scale](#winding-surface-v2) of winding-surface v2. The default is `scaled`. |
 | `SPREZZATURA_NN_THREADS` | a count | Threads of the CPU backend. |
 | `SPREZZATURA_NN_ALGORITHMS` | `heuristic` | cuDNN picks the algorithm without a measurement. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
@@ -63,7 +73,43 @@ patch embedding, ten attention blocks with rotary positions and
 normalised queries and keys, the decoder and the band, normal, phase and
 embedding heads. The worker reduces each window to field nodes on its
 device and replies with the uncompressed archive of the window.
-It supports no other winding-surface model.
+
+### Winding-surface v2
+
+The second network is `winding_surface_model_v2` ("Atlas Surface v14").
+It has the same patch embedding and attention blocks. Its decoder
+resizes with trilinear weights. Its heads give the band, an orientation
+tensor and a phase whose integer levels are the sheets. It has no normal
+head and no embedding head. The worker loads the averaged weights
+(`ema_model`), as the published inference code does.
+
+The phase has three parts. Coarse heads give it at half resolution in
+float32. The worker shifts each cube so that the band-weighted circular
+mean of the phase is an integer. A refinement pools phasors of the band,
+the CT and the decoder features on a lattice of 16 cells per side, runs
+a small network on the lattice in float32 and adds a smooth B-spline
+correction.
+
+The worker then makes the arrays of the first model:
+
+- The normal is the main axis of the orientation tensor, by a closed
+  form. The reduction orients it along the phase gradient.
+- The probability is the sigmoid of the band.
+- The archive has no `embedding` array. The winding import treats the
+  array as optional.
+
+The network takes cubes. The worker fills each window with zeros to a
+cube. The side is a multiple of 16 and at least 32. The published
+inference code fills its border tiles the same way.
+
+The input scale is an open point of the published model. Its training
+code gives the network CT values from 0 to 255. Its inference code gives
+values from 0 to 1, and then the standardisation only subtracts the mean.
+`scaled` follows the inference code and `raw` follows the training code.
+On four windows of PHerc. 175A at side 96, `scaled` put more sheet voxels
+on integer phase levels (95 to 98 %) than `raw` (88 to 97 %). At side
+192 on one window the two were close (97 % and 96 %). No labelled
+surface decided between them.
 
 One set of kernels serves both backends. The CPU backend runs them in
 threads. The CUDA backend runs them as device kernels, convolutions in
@@ -71,7 +117,7 @@ cuDNN and attention products in cuBLAS.
 
 ## Check a backend
 
-`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 22
+`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 31
 operations on fixed data and compares each with the CPU float32
 reference. The limit is 2e-4 of the largest value for `fp32` and 4e-2
 for `bf16`. Run it on each new GPU before a stream.
@@ -79,6 +125,11 @@ for `bf16`. Run it on each new GPU before a stream.
 `sprezzatura-nn-fp8 [DEVICE [CHANNELS [WIDTH]]]` asks cuDNN for a 3D
 convolution with FP8 E4M3 tensors and prints its time against float32
 and bfloat16. It is a probe. The worker has no FP8 mode.
+
+`sprezzatura-nn surface-maps DEVICE CHECKPOINT SIDE` reads uint8 cubes
+from standard input. For each cube it writes the band, the orientation
+tensor, the phase and the aligned half-resolution phase as float32. Use
+it to compare the v2 network with the published implementation.
 
 ## Measured agreement
 
@@ -93,18 +144,29 @@ not part of the repository.
 | Ridge nodes, 3 synthetic scenes | Equal node counts; positions within 7.6e-6 samples. |
 | Winding-surface, `fp32`, full and half resolution heads | Probability within 1e-6, normal 1e-5, phase 2.4e-6, gradient 2.5e-7. |
 | Winding-surface, `bf16` emulation | Differences near 1 %. |
-| `sprezzatura fibres` and `sprezzatura winding` with this worker | Both end with their products. |
+| Winding-surface v2, `fp32`, both layouts, cubes of 24, 32 and 48, both input scales | Band, orientation tensor and phase within 1.2e-5 of the published model. |
+| Winding-surface v2, `bf16` emulation | Differences near 1 %. |
+| Winding-surface v2 stream, 5 windows with zero fill and one air window | Probability within 1e-6, normal 5e-5, phase 1e-5, gradient 4e-7 of the published model with the Python reduction. |
+| `sprezzatura fibres` and `sprezzatura winding` with this worker | Both end with their products, also with a v2 test model. |
 
 ## Know the limits
 
-- The CUDA backend passed a type check with Clang only. No compiler
-  built it for a device and no GPU ran it.
-- The published checkpoints did not run through this worker.
+- One GTX 1660 built the CUDA backend with nvcc 13.5 and cuDNN 9.28 on
+  15 December 2026. The self-test of 22 operations passed in `fp32` in
+  both layouts. That GPU has no bfloat16 convolution in cuDNN, so
+  `bf16` did not run on a GPU. The nine operations of the surface model
+  did not run on a GPU.
+- No GPU ran a network through this worker.
 - No timing exists. PyTorch already calls cuDNN, so the expected gain
   for Qual is small.
 - Attention builds the score matrix in float32 with cuBLAS. PyTorch uses
-  a fused attention kernel. The winding-surface network can be slower
+  a fused attention kernel. The winding-surface networks can be slower
   here than in PyTorch.
 - `bf16` on the CPU is an emulation for tests.
+- The v2 worker gives one phase per window. The published pipeline also
+  aligns the integer offsets of neighbouring tiles; the field uses the
+  phase gradient and the signs of the winding stream instead.
+- No field was built from v2 windows. No run compared the seams of v2
+  windows at side 192.
 
 [Contract C-SDK-022](../../specs/sdk.md#c-sdk-022-native-model-worker)

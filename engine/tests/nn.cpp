@@ -1,7 +1,9 @@
 // Checkpoint reader and NPZ writer of the native model worker.
 #include "npz.hpp"
 #include "pth.hpp"
+#include "tensor.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <unistd.h>
 #include <filesystem>
@@ -149,6 +151,50 @@ int main() try {
     const auto data = archive.find('\n', header) + 1;
     check((data - header) % 64 == 0 && std::memcmp(archive.data()+data, values, sizeof values) == 0,
           "the data follows an aligned header");
+
+    // Operations of the surface model against values worked out by hand, in both storage types.
+    for (const char* precision : {"fp32", "bf16"}) {
+        const auto backend = make_cpu_backend(precision, "last");
+        auto& b = *backend;
+        const auto near = [](float a, float e, float limit = 1e-5f) { return std::fabs(a-e) <= limit; };
+        // Orientation tensor of a known normal (z, y, x): Q = n n^T - I/3, packed zz, yy, zy, zx, yx.
+        const float nz = 2.f/3, ny = -1.f/3, nx = 2.f/3;
+        const float q[10]{nz*nz-1.f/3, 0, ny*ny-1.f/3, 0, nz*ny, 0, nz*nx, 0, ny*nx, 0};
+        const auto axis = b.download(b.orientation_normal(b.exact({1, 5, 1, 1, 2}, q)));
+        const float sign = axis[0] > 0 ? 1.f : -1.f;
+        check(near(axis[0], sign*nx) && near(axis[2], sign*ny) && near(axis[4], sign*nz),
+              "the normal is the main axis of the orientation tensor in X, Y, Z order");
+        check(axis[1] == 0 && axis[3] == 0 && axis[5] == 1, "an empty orientation tensor gives the Z axis");
+        // Projection, means and shift.
+        const float x[8]{1, 2, 3, 4, 10, 20, 30, 40};
+        auto t = b.upload({1, 2, 1, 2, 2}, x);
+        const auto y = b.download(b.project(t, b.floats({1, .5f, -1, 0}), b.floats({.25f, 0})));
+        check(near(y[0], 6.25f) && near(y[3], 24.25f) && near(y[4], -1) && near(y[7], -4),
+              "a projection is a linear map over the channels");
+        const auto means = b.means(t);
+        check(means.size() == 2 && near(means[0], 2.5f) && near(means[1], 25), "means are per sample and channel");
+        b.shift(t, {2.5f, 25});
+        const auto centred = b.download(t);
+        check(near(centred[0], -1.5f) && near(centred[7], 15), "a shift subtracts one value per channel");
+        // Adaptive average bins: three cells over four voxels overlap.
+        const float line[4]{0, 4, 8, 16};
+        const auto pooled = b.area_pool(b.upload({1, 1, 1, 1, 4}, line), {1, 1, 3});
+        check(near(pooled[0], 2) && near(pooled[1], 6) && near(pooled[2], 12), "area pooling uses adaptive bins");
+        // Sheets with a band probability of one weigh 1/4; the others do not count.
+        const float band[4]{40, 40, -40, 0}, phase[4]{.25f, .25f, .7f, .1f};
+        const auto sums = b.phase_sums(b.exact({1, 1, 1, 1, 4}, phase), b.exact({1, 1, 1, 1, 4}, band));
+        check(std::fabs(sums[0][0]-.5) < 1e-6 && std::fabs(sums[0][1]) < 1e-6 && std::fabs(sums[0][2]-.5) < 1e-6,
+              "phase sums weigh the sheets");
+        // Phasors of a cube of side two on one cell: constant cues against a base phase of 1/4 turn.
+        const float ones[8]{1, 1, 1, 1, 1, 1, 1, 1}, quarter[8]{.25f, .25f, .25f, .25f, .25f, .25f, .25f, .25f};
+        const float logits[8]{40, 40, 40, 40, 40, 40, 40, 40}, raw[8]{0, 0, 0, 0, 7, 7, 7, 7};
+        const auto cube = b.upload({1, 1, 2, 2, 2}, ones);
+        const auto phasor = b.phasor_pool(cube, cube, b.upload({1, 1, 2, 2, 2}, raw), b.exact({1, 1, 2, 2, 2}, quarter),
+                                          b.exact({1, 1, 2, 2, 2}, logits), 1);
+        check(phasor.size() == 15 && near(phasor[1], 0) && near(phasor[4], .25f) && near(phasor[5], 1) &&
+              near(phasor[8], .25f) && near(phasor[11], 1) && near(phasor[12], .5f) && near(phasor[13], 0) &&
+              near(phasor[14], 1), "pooled phasors hold the real part, the imaginary part and the means");
+    }
 
     std::filesystem::remove_all(dir);
     std::cout << "nn: PASS\n";

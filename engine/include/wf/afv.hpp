@@ -48,6 +48,9 @@ struct AfvOptions {
     std::vector<double> lags_um{}; ///< optional same-fibre arc lengths in request order
     double long_weight = 1;  ///< Weight of long same-fibre pairs.
     std::function<bool(Shape)> support_at{}; ///< alternative to support, in grid ZYX
+    /// True when the caller holds the SHA-256 of the AFV from before this call and
+    /// compares it again after the call. The import then omits its own two digests of the file.
+    bool caller_confirms = false;
 };
 
 /// Keep the AFV v1 database, masks, tiles and callbacks valid and unchanged

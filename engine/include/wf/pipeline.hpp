@@ -105,6 +105,11 @@ struct Recipe {
     Source afv;  ///< AFV fibre archive (`fibres.afv`).
     Source afv_geometry;  ///< Geometry of the AFV archive (`fibres.geometry`).
     Source qual;  ///< Qual fibre map (`fibres.qual`).
+    Source fibre_pairs;  ///< `pairs.bin` of the fibre stream.
+    Vec fibre_pair_origin{0,0,0};   ///< XYZ origin of the fibre pair grid in micrometres (`origin_um`).
+    Vec fibre_pair_spacing{0,0,0};  ///< XYZ spacing of the fibre pair grid in micrometres (`spacing_um`).
+    double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
+    std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
@@ -187,7 +192,10 @@ std::string plan(const Recipe&);
 /// Use that mask in constraints_for when Recipe::save_map_support() is true.
 Observations observe(const Recipe&, Array* map_support=nullptr);
 /// Build the constraints of a recipe on the given support mask.
-Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr);
+/// With sources_confirmed the caller runs confirm_sources after its last use of the
+/// rows, so the AFV import relies on the recipe digest and that comparison.
+Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr,
+                            bool sources_confirmed=false);
 /// Return JSON with progress. A PAUSED result can include durable work.
 /// On failure, inspect the workspace before you retry.
 std::string run(const Recipe&, const RunOptions&);

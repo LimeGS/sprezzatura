@@ -2799,5 +2799,21 @@
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED",
     "native_sha256": "e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f"
+  },
+  "preparation_speed": {
+    "date": "2026-12-15",
+    "scope": "The workflow hashes the AFV at admission and confirmation only, hashes files on up to eight threads and reuses preparation rows in the field stage of the same invocation. The AFV importer builds segment rows on up to eight threads.",
+    "requirements": ["SDK-095", "CLI-054", "CLI-055"],
+    "cpu": "PASS",
+    "checks": ["workflow-afv", "workflow-qual"],
+    "limits": "Timing gain unmeasured. AFV reading and long pairs run on one thread."
+  },
+  "fibre_pairs": {
+    "date": "2026-12-15",
+    "scope": "A resident recipe reads same-fibre pairs (SPZPAIR1) as field constraint rows.",
+    "requirements": ["SDK-096", "SDK-097", "SDK-098", "SDK-099"],
+    "cpu": "PASS",
+    "checks": ["workflow-fibre_pairs"],
+    "limits": "Resident runs only. Weights uncalibrated. No pairs of a real scan have run."
   }
 }

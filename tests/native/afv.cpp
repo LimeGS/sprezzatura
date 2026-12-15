@@ -28,6 +28,13 @@ void long_pairs(const Fixture& f) {
     o.long_weight=7;
     const auto rows=afv_constraints(f.path,shape,grid,3,o);
     check(rows.weights.data==std::vector<double>{3,3,3,3,7,7,7,7},"AFV lag weights/count");
+    // A caller that compares the AFV digest itself receives the same rows.
+    AfvOptions confirmed=o;
+    confirmed.caller_confirms=true;
+    const auto same=afv_constraints(f.path,shape,grid,3,confirmed);
+    check(same.nodes.data==rows.nodes.data && same.coefficients.data==rows.coefficients.data &&
+          same.weights.data==rows.weights.data && same.targets.data==rows.targets.data,
+          "caller confirmation changed the AFV rows");
     Index base=(3*8+2)*24+1;
     for (Index i=0;i<4;++i) {
         expect_row(rows,i,base+i);

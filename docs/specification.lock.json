@@ -300,6 +300,14 @@
       "MUST",
       "ee14811b770de227d013e7e5567060bdf36dd543c5bc2edcb0803f1bf4a68bc7"
     ],
+    "CLI-054": [
+      "MUST",
+      "9c4b1f5f12d398de717344257b95e00abac14d84503ada34a1dce4d9acb561e1"
+    ],
+    "CLI-055": [
+      "MUST NOT",
+      "9cf9ed97f867ea99c1ec88e23153a2ed7f4b294949b50426693e9fac65b84114"
+    ],
     "GOV-001": [
       "MUST",
       "cea87916bc19b27eac5c3265b90e34d2d31e8edf828490cc4728753734b86334"
@@ -1287,6 +1295,26 @@
     "SDK-094": [
       "MUST",
       "ee08a49dd7fee6cf50efdf7b5cfee96fdf7676cc97b9f86a482b0e45492b7059"
+    ],
+    "SDK-095": [
+      "MUST",
+      "fe5c123b05ea60e56bcaba64822f1a0634d93229c5ce395f86e02ec56dcea004"
+    ],
+    "SDK-096": [
+      "MUST",
+      "868bc639d1355104b3b2458fb390d791393d416edbdcb8ea759174cb30565879"
+    ],
+    "SDK-097": [
+      "MUST NOT",
+      "08859a26979f1ed49fcd712706ed824bdf15fd0cc0ac020839e92bee704d0830"
+    ],
+    "SDK-098": [
+      "MUST",
+      "7d37284b84df50a326c6bdc5aed1fe7de66e344fb32c51ad65acd0914b9a72aa"
+    ],
+    "SDK-099": [
+      "MUST",
+      "c982692b7ec90b53e63758089826f1ac724a9cdc66ddcf19823493b1df43d3b0"
     ],
     "SRC-001": [
       "MUST",

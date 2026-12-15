@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged hard anchors · 15 December 2026
+
+The [capacity regression](../native-stream-verify.md) reproduced an
+allocation failure during resume with one hard anchor. The updated
+CPU session resumed and verified both 228,004-node fields at 44 MiB
+per process with exact values, zero residual and zero anchor error.
+The check covers the implicit gauge and one full-grid NPY anchor source
+with no other constraints. Preparation ran outside the limit. Other
+constraint layouts, AMG and the full scientific campaign remain open.
+
 ## Restored mesh binding · 15 December 2026
 
 The [local recovery run](evidence/restore-mesh.json) matched 37 tables,

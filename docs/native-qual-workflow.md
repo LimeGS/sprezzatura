@@ -43,6 +43,85 @@ Targets default to zero and groups remain unset. The weight applies to
 each pair. The result counts all candidate seeds and all validated pieces
 after splitting. Empty support yields zero rows.
 
+## Lock traces to a sheet
+
+The reference tracer follows a probability ridge. Where two sheets touch,
+the ridge can continue on the neighbouring sheet. Enable `SheetLock` to
+cut each fibre at such a place. The default leaves the lock disabled, and
+a disabled lock returns the same rows as the call without it.
+
+```cpp
+wf::flow::SheetLock lock;
+lock.enabled = true;
+auto rows = wf::flow::qual_constraints(probability, map_grid, shape, field_grid, 3., 2, lock);
+auto fibres = wf::flow::qual_curves(probability, map_grid, 2, lock);
+```
+
+The lock uses the two probability channels alone. It reads no field,
+surface model or other product, so the field can still treat fibres and
+surfaces as independent evidence. Two estimates of the sheet normal must
+agree within 20 degrees in each tracing cell. The first is the cross
+product of the dominant vertical and horizontal fibre directions within
+a Gaussian slab of three cells. The second is the main axis of the slab
+structure tensor of the signed field V minus H. Its largest eigenvalue
+must be at least twice the next. A cell with one family alone has no normal.
+The lock holds one normal per two tracing cells on each axis
+(`normal_step`). Set `normal_step` to 1 for one normal per tracing cell.
+That keeps a layer about one tracing cell closer to a volume face and
+takes about four times as long to prepare.
+
+The lock tests each raw path before the path marks coverage. It removes
+a point with no normal. It removes a point whose tangent leaves the sheet
+plane by more than 20 degrees. It removes a window of 12 steps whose net
+displacement along the normal exceeds one tracing cell. It also removes
+four points on each side of a removed point. A remaining stretch needs
+eight points. Only remaining stretches mark coverage, so a later seed
+can trace the fibre that a removed stretch covered. The lock never
+joins two stretches. A seed without a normal starts no trace
+(`seed_normal`). `skipped_seeds` counts these seeds.
+
+The neighbour pass then compares each curve with same-family curves
+within 250 physical units and 150 units along the normal. It cuts a curve
+where at least two thirds of three or more neighbours shift by more than
+35 units along the normal, in one direction, within 300 or 600 units.
+It removes 100 units on each side of the cut. Give the geometry in
+micrometres for these defaults. Set `consensus` to false to skip the pass.
+`sheet_neighbour_cut` applies this pass alone to curves from another
+source. Supply the normal through a callback.
+
+`qual_curves` returns the validated curves in physical XYZ with their
+family, the seed count and the number of removed stretches per rule.
+`normal_coverage` is the share of cells near both families that received
+a normal. The lock needs a resident grid. The disk solver does not offer it.
+
+On seven synthetic scenes with known sheets, the unlocked tracer made
+5.0 to 60.2 sheet changes per metre of fibre. The locked tracer made none
+and kept 72 to 93 percent of the traced length. These scenes share the
+assumptions of the lock. No real acquisition has been measured.
+
+### Worker threads
+
+`qual_curves` and the lock overload of `qual_constraints` accept a worker
+count from 1 to 64. The default is 1. The curves, their order and the
+rows do not depend on the count. The workers prepare the tensors, the
+ridges and the normals in parallel and trace the two families at the
+same time. With four or more workers, each family traces a window of 256
+seeds against the coverage of the last commit and commits the window in
+seed order. A seed that read a coverage tile marked earlier in its window
+is traced again. This follows the windowed tracing of `fibrs`.
+
+```cpp
+auto fibres = wf::flow::qual_curves(probability, map_grid, 2, lock, 4);
+```
+
+On the seven scenes (144 by 320 by 320 source nodes) and four cores of
+a shared cloud host, a complete run took 1.0 to 1.5 seconds without the
+lock and 1.1 to 1.6 seconds with it. `fibrs` 0.6.0 took 0.8 to 1.2 seconds
+on the CPU and the Python reference took 12 seconds on one scene. One
+worker took 2.2 to 3.2 seconds without the lock and 2.6 to 3.8 seconds
+with it. These times are not production measurements. The paged route
+and the GPU do not use the workers.
+
 ## Processing and dependencies
 
 The facade uses [the pinned Qual kernels](../components/cli/src/winding_field/native/qual_spline.cpp)

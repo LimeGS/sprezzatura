@@ -1,0 +1,178 @@
+# Fibre presence and tracing in one stream
+
+`sprezzatura fibres` predicts Qual V2 fibre presence and traces the fibres
+in one run. The default tracer is the [ridge graph](native-ridge.md). The
+worker measures fibre centres on its device and the coordinator links
+them. Windows, nodes and curves stay in memory. The
+run writes one fibre file and one receipt. Use it for a whole scan or for
+a selection. For frozen probability maps on disk, use
+[tiled inference](native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
+
+```sh
+sprezzatura fibres --config fibres.json --device cuda:0,cuda:1 \
+    --provider /absolute/path/to/providers/pytorch/sprezzatura-ai \
+    --checkpoint /absolute/path/to/qual-v2.pt --output fibres
+```
+
+The command starts one [trusted worker](../providers/pytorch/README.md#streamed-qual-v2-presence)
+for each listed device. Each worker loads the pinned checkpoint once.
+The output directory must not exist.
+
+## Configure the stream
+
+```json
+{
+  "schema": "sprezzatura-fibres-v1",
+  "ct": {"path": "scan.zarr/0", "lo": [0, 0, 0], "hi": [14000, 7800, 7800]},
+  "spacing_xyz": [7.91, 7.91, 7.91],
+  "precision": "bf16", "batch": 4
+}
+```
+
+`ct` is a path or an object with `path` and optional half-open ZYX bounds
+`lo` and `hi`. The source is a rank-three C-order uint8 NPY file or Zarr v2
+array. `spacing_xyz` gives the sample pitch in micrometres. The
+[sheet lock](native-qual-workflow.md#lock-traces-to-a-sheet) reads its
+distances in the same unit.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `window` | 128 | Samples per window axis. A multiple of 64, from 64 to 512. |
+| `border` | 16 | Samples that each window discards on every face. An even number. |
+| `batch` | 4 | Windows per request to one worker, from 1 to 64. |
+| `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
+| `engine` | `eager` | `compile` applies `torch.compile` and keeps one batch shape. |
+| `air` | 0 | A window whose samples are all at or below this value is not predicted. |
+| `readers` | a quarter of the threads, 2 to 8 | Threads that decode CT and cut windows. |
+| `tracers` | the other threads | Threads that trace blocks. |
+| `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
+| `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
+| `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
+| `pair_lags_um` | 250, 500, 1000, 2000 | Rising arc lengths of the [same-fibre pairs](native-ridge.md#write-same-fibre-pairs) of the tracer `ridge`. An empty list writes no pairs. |
+| `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the neighbour consensus only. |
+| `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
+
+Each window keeps its core, `window - 2 * border` samples per axis. The
+cores start at the first selected sample and step by one core. The last
+window of an axis moves back and ends at the last tracing cell. It supplies
+only the cells that no earlier core holds. A border beyond the selection
+mirrors the selection about its edge sample and does not repeat that
+sample. The villa and fibrs predictors use the same window lattice and
+the same padding. With the defaults a window is 128 samples wide and
+keeps 96. One tracing cell holds two samples per axis.
+
+The sum of `trace_block` and twice `trace_halo` is at most 640 cells.
+
+## How the stream runs
+
+Steps 3 and 5 below describe the tracer `qual`. With the tracer `ridge`
+each worker returns the [ridge nodes](native-ridge.md#measure-the-nodes) of
+each window instead of probabilities. The coordinator keeps the nodes with
+the layer, and each block [links its nodes](native-ridge.md#trace-a-block).
+The stream [joins the fibres](native-ridge.md#join-the-blocks) of
+neighbouring blocks, so a fibre can be longer than one block.
+A node takes 40 bytes, so the memory table below does not apply.
+
+1. Reader threads decode one layer of windows at a time and decode the
+   next layer in advance. An absent Zarr chunk yields zeros if the fill
+   value is zero or null. Any other chunk error fails the run.
+2. The coordinator skips air windows and sends the other windows to the
+   workers in batches over a private socket. No window reaches the disk.
+3. Each worker returns the vertical and the horizontal fibre probability
+   of each core, pooled by two and scaled to uint8. The coordinator
+   assembles these cores into layers of the tracing lattice. With
+   `source_check` the worker also returns the unpooled uint8 probabilities.
+   One store thread per worker packs them as run-length deflate streams
+   and keeps them with the layer. The device does not wait for that work.
+4. A row of trace blocks starts when its layers are complete. Tracer
+   threads run while the workers predict later layers.
+5. Each block reads its own cells and a halo, and traces them with
+   `qual_lattice_curves`. With `source_check` the tracer rejects a segment
+   whose family is not the stronger one on the unpooled probabilities, as
+   the reference Qual tracer and the resident adapter do. Each fibre point
+   goes to the block that owns its tracing cell. With the tracer `qual` a
+   fibre that crosses a block face becomes two fibres, and no fibre is
+   longer than one block.
+6. The coordinator releases a layer when no pending block reads it.
+
+The coordinator holds two CT slabs of `window` planes, the live layers of
+the tracing lattice and the maps of the active blocks. The number of live
+layers is at most the layer span of one block row plus three. With the
+defaults that is 9 or 10 layers.
+
+| Memory | Without `source_check` | With `source_check` |
+| --- | --- | --- |
+| One predicted window in a live layer, defaults | 0.22 MB | 0.22 MB and the packed core, at most 2.0 MB |
+| One active block of 288 cells per axis | less than 0.7 GiB | about 0.4 GiB more |
+
+A scan of 8,000 by 8,000 samples has about 7,000 windows per layer. Ten
+live layers of such a scan with no air hold about 15 GB without the source
+check. With it they hold at most 140 GB, divided by the packing ratio. On
+synthetic maps with 6 percent noise the ratio was 2.2 to 2.8. On
+synthetic maps with saturated values it was 6 to 15. No output of the
+real model supports a ratio. A smaller `trace_block` holds fewer layers.
+The receipt reports `source_maps.plain_bytes` and `source_maps.held_bytes`
+for the whole run, and the peak resident memory of the coordinator in
+`peak_resident_bytes`.
+
+## Read the result
+
+`fibres.bin` starts with the eight bytes `SPZFIBR1`. Each record holds one
+family byte (0 vertical, 1 horizontal), a little-endian uint32 point
+count of at least two, then that many XYZ triples of little-endian FP32.
+Coordinates are sample indices of the source array. An integer value is
+the centre of a sample. The order of records can change between runs.
+
+`fibres.json` records the selection, options, device count, window counts,
+fibre totals and SHA-256 digests of the recipe and the checkpoint. The
+coordinator takes both digests before the first window.
+
+| Field | Meaning |
+| --- | --- |
+| `block_counters` | Seeds and sheet lock cuts, summed over blocks. A halo cell counts in each block that reads it. |
+| `absent_chunk_reads` | Reads of Zarr chunks that are absent and yield the fill value. |
+| `worker_exit` | `clean`, or `failed after the last reply` if a worker failed while it closed. |
+| `peak_resident_bytes` | Peak resident memory of the coordinator without the workers. |
+| `source_maps` | Bytes of the unpooled probabilities of all predicted windows, plain and as held in memory. |
+| `tracer` | The tracer of the run. |
+| `ridge_nodes` | Nodes that the windows own, for the tracer `ridge`. `block_counters.seeds` counts the nodes that the blocks read. |
+| `block_faces` | For the tracer `ridge`: `joined` counts the joins of two runs at a block face. `open_ends` counts the ends that found no run in the other block. |
+| `pairs` | For the tracer `ridge`: the lags in micrometres and the number of pairs of each lag. `pairs_bytes` is the size of `pairs.bin`. |
+
+The receipt records these times in seconds.
+
+| Field | Meaning |
+| --- | --- |
+| `model_load_seconds` | From launch until each worker reports its weights. |
+| `timing.wall_seconds` | From the first window to the last fibre. |
+| `timing.read_seconds` | CT decoding, summed over layers. |
+| `timing.worker_seconds` | Round trips to the workers, summed over workers. |
+| `timing.trace_thread_seconds` | Block tracing, summed over tracer threads. |
+| `windows.per_second` | Predicted windows divided by the wall time. |
+
+## Limits
+
+* A stop request returns `STOPPED`. A stopped or failed run leaves no
+  receipt and cannot resume. Start again in a new directory. A tracer
+  thread finishes its current block before it stops.
+* The coordinator sets no time limit for a worker that stays silent.
+* Where the last window of an axis overlaps the previous core, the villa
+  predictor averages both predictions. The stream keeps the earlier core.
+* Windows start at the first selected sample. The tiled route anchors its
+  cores at index zero of the source. Results at core faces can differ.
+* With the tracer `qual`, on seven synthetic scenes, blocks of 64 and of 32 cells kept 95 to 97
+  and 90 to 93 percent of the fibre length of one block. No trace changed
+  sheet. No real scan supports this.
+* A window other than 128 changes the statistics that the model normalizes
+  with. No measurement of the effect on fibres exists.
+* No measurement of BF16 against FP32 on sheet changes exists.
+* No GPU has run this command. The times in this guide come from CPU
+  checks with a synthetic network and are not production measurements.
+* The command writes no AFV database and no field constraint rows.
+
+## Checks
+
+`tests/native/fibre_stream.cpp` runs the coordinator with a stand-in
+worker. `providers/pytorch/smoke.py` compares the stream worker with the
+pinned adapter on CPU. [Contract C-SDK-019](specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
+lists the requirements.

@@ -4,6 +4,8 @@
 #include "wf/grid.hpp"
 #include "arrays_detail.hpp"
 
+#include <iterator>
+#include <mutex>
 #include <algorithm>
 #include <cmath>
 #include <dlfcn.h>
@@ -15,6 +17,7 @@
 // The kernel's dense Source descriptor has internal linkage. Keep its single
 // definition here, independent of the optional standalone wf_qual plugin.
 #include "../../../components/cli/src/winding_field/native/qual_spline.cpp"
+#include "qual_sheet.hpp"
 
 namespace wf::flow {
 
@@ -334,11 +337,14 @@ struct Lattice {
 
 struct Fields {
     std::optional<Lattice> pages;
+    std::optional<sheet::Normals> normals;
     Acquisition* disk_input=nullptr;
     Dims native{}, shape{};
     int factor, cells;
+    std::size_t workers = 1; // resident lattices only
     std::vector<float> full;
     std::vector<U8> pooled, nx, ny;
+    std::array<const U8*,2> acquired{}; // borrowed uint8 acquisition maps of a streamed block
 
     Fields(Acquisition& source, int downsample,const Path& dir)
         : disk_input(&source), native(source.shape), factor(downsample) {
@@ -349,7 +355,33 @@ struct Fields {
         tensor_blocks(disk::qual::edge);
     }
 
-    Fields(const Array& input, int downsample) : factor(downsample) {
+    // Streamed blocks arrive on the tracing lattice. The optional uint8
+    // acquisition maps (scaled to 255, as valid() scales `full`) stay with
+    // the caller. Without them valid() checks the family on this lattice only.
+    Fields(const U8* vertical, const U8* horizontal, Shape lattice, int downsample, std::size_t lanes,
+           const U8* source_vertical = nullptr, const U8* source_horizontal = nullptr)
+        : factor(downsample), workers(lanes), acquired{source_vertical, source_horizontal} {
+        if (bool(source_vertical) != bool(source_horizontal))
+            throw std::invalid_argument("supply both acquisition maps or none");
+        Shape source;
+        for (int i = 0; i < 3; ++i) source[i] = lattice[i]*std::size_t(factor);
+        if (!vertical || !horizontal || !disk::qual_supported(source, factor))
+            throw std::invalid_argument("invalid or oversized Qual tracing lattice");
+        for (int i = 0; i < 3; ++i) {
+            shape[i] = int(lattice[i]);
+            native[i] = shape[i]*factor;
+        }
+        cells = volume(shape);
+        pooled.resize(2*std::size_t(cells));
+        std::copy_n(vertical, cells, pooled.begin());
+        std::copy_n(horizontal, cells, pooled.begin()+cells);
+        nx.assign(cells, 128);
+        ny.assign(cells, 128);
+        tensor_blocks();
+    }
+
+    Fields(const Array& input, int downsample, std::size_t lanes = 1)
+        : factor(downsample), workers(lanes) {
         if (input.shape.size() != 4 || input.shape[0] != 2 ||
             !qual_grid_supported({input.shape[1],input.shape[2],input.shape[3]}, factor))
             throw std::invalid_argument("invalid or oversized Qual probability grid or pooling factor");
@@ -362,11 +394,15 @@ struct Fields {
         }
         if (input.data.size() != 2*std::size_t(volume(native)))
             throw std::invalid_argument("Qual probability data size mismatch");
-        full.reserve(input.data.size());
-        for (double x : input.data) {
-            if (!(x >= 0 && x <= 1)) throw std::invalid_argument("Qual probabilities must be in [0,1]");
-            full.push_back(float(x));
-        }
+        full.resize(input.data.size());
+        sheet::ranges(workers, full.size(), [&](std::size_t first, std::size_t last, std::size_t) {
+            for (std::size_t i = first; i < last; ++i) {
+                const double x = input.data[i];
+                if (!(x >= 0 && x <= 1))
+                    throw std::invalid_argument("Qual probabilities must be in [0,1]");
+                full[i] = float(x);
+            }
+        });
         cells = volume(shape);
         pooled.resize(2*cells);
         if (*std::max_element(cropped.begin(), cropped.end()) > 256) {
@@ -387,27 +423,40 @@ struct Fields {
                     }
             check(wf_qual_pool(cropped.data(), block.data(), factor, pooled.data()), "pooling");
         }
-        for (float& x : full) x *= 255.f;
+        sheet::ranges(workers, full.size(), [&](std::size_t first, std::size_t last, std::size_t) {
+            for (std::size_t i = first; i < last; ++i) full[i] *= 255.f;
+        });
         nx.assign(cells, 128);
         ny.assign(cells, 128);
         if (*std::max_element(shape.begin(), shape.end()) > 128) {
             tensor_blocks();
             return;
         }
-        for (int family = 0; family < 2; ++family) {
+        // The two families write disjoint cells.
+        sheet::each(workers, 2, [&](std::size_t family, std::size_t) {
             std::vector<int> ids;
             for (int i = 0; i < cells; ++i) {
                 const int v = pooled[i], h = pooled[i+cells];
-                if (v+h >= 40 && (h > v) == family) ids.push_back(i);
+                if (v+h >= 40 && (h > v) == bool(family)) ids.push_back(i);
             }
-            if (ids.empty()) continue;
+            if (ids.empty()) return;
             const Axes axes;
             std::vector<float> tensors(9*ids.size());
             check(wf_qual_tensors(shape.data(), pooled.data()+family*cells, ids.data(),
                                   int(ids.size()), tensors.data()), "structure tensor");
             for (std::size_t k = 0; k < ids.size(); ++k)
                 axes.direction(tensors.data()+9*k, nx[ids[k]], ny[ids[k]]);
-        }
+        });
+    }
+
+    // Resident lattices only. The disk path keeps no pooled copy to smooth.
+    void lock(const SheetLock& options) {
+        if (pages) throw std::invalid_argument("the sheet lock requires a resident Qual grid");
+        normals = sheet::normals(pooled.data(), pooled.data()+cells, nx.data(), ny.data(), shape,
+                                 options, [](U8 x, U8 y) {
+                                     const D t = decode(x, y);
+                                     return std::array<double,3>{t.x, t.y, t.z};
+                                 }, workers);
     }
 
     void pool_blocks() {
@@ -438,46 +487,60 @@ struct Fields {
         constexpr int halo = 16;
         static_assert(halo >= int(pre_blur.size()-1) + 1 + int(tensor_blur.size()-1));
         std::optional<Axes> axes;
-        blocks(shape, edge, [&](const Dims& lo, const Dims& size) {
+        std::once_flag loaded;
+        const auto family_block = [&](const Dims& lo, const Dims& size, int family, U8* axis_x,
+                                      U8* axis_y, const U8* vertical, const U8* horizontal) {
             Dims start, extent;
             for (int i = 0; i < 3; ++i) {
                 start[i] = std::max(0,lo[i]-halo);
                 extent[i] = std::min(shape[i],lo[i]+size[i]+halo)-start[i];
             }
-            U8* axis_x=pages ? pages->nx.tile(lo,true) : nx.data();
-            U8* axis_y=pages ? pages->ny.tile(lo,true) : ny.data();
+            std::vector<int> ids, global;
+            for (int z = lo[0]; z < lo[0]+size[0]; ++z)
+                for (int y = lo[1]; y < lo[1]+size[1]; ++y)
+                    for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
+                        const int i=pages ? index(size,z-lo[0],y-lo[1],x-lo[2]) : index(shape,z,y,x);
+                        const int v=vertical[i], h=horizontal[i];
+                        if (v+h < 40 || (h > v) != family) continue;
+                        ids.push_back(index(extent,z-start[0],y-start[1],x-start[2]));
+                        global.push_back(i);
+                    }
+            if (ids.empty()) return;
+            std::call_once(loaded, [&] { axes.emplace(); });
+            std::vector<U8> block(volume(extent));
             if (pages) {
-                std::fill_n(axis_x,volume(size),128);
-                std::fill_n(axis_y,volume(size),128);
-            }
-            const auto* vertical=pages ? pages->v.tile(lo) : pooled.data();
-            const auto* horizontal=pages ? pages->h.tile(lo) : pooled.data()+cells;
-            for (int family = 0; family < 2; ++family) {
-                std::vector<int> ids, global;
-                for (int z = lo[0]; z < lo[0]+size[0]; ++z)
-                    for (int y = lo[1]; y < lo[1]+size[1]; ++y)
-                        for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
-                            const int i=pages ? index(size,z-lo[0],y-lo[1],x-lo[2]) : index(shape,z,y,x);
-                            const int v=vertical[i], h=horizontal[i];
-                            if (v+h < 40 || (h > v) != family) continue;
-                            ids.push_back(index(extent,z-start[0],y-start[1],x-start[2]));
-                            global.push_back(i);
-                        }
-                if (ids.empty()) continue;
-                if (!axes) axes.emplace();
-                std::vector<U8> block(volume(extent));
+                (family ? pages->h : pages->v).visit(start,extent,[&](const U8* data,
+                        Dims n,Dims from,Dims to,Dims span){
+                    copy_box(data,n,from,block.data(),extent,to,span);
+                });
+            } else copy_box(pooled.data()+family*cells, shape, start, block.data(), extent, {}, extent);
+            std::vector<float> tensors(9*ids.size());
+            check(wf_qual_tensors(extent.data(), block.data(), ids.data(), int(ids.size()),
+                                  tensors.data()), "structure tensor");
+            for (std::size_t k = 0; k < ids.size(); ++k)
+                axes->direction(tensors.data()+9*k, axis_x[global[k]], axis_y[global[k]]);
+        };
+        if (pages || workers <= 1) {
+            blocks(shape, edge, [&](const Dims& lo, const Dims& size) {
+                U8* axis_x=pages ? pages->nx.tile(lo,true) : nx.data();
+                U8* axis_y=pages ? pages->ny.tile(lo,true) : ny.data();
                 if (pages) {
-                    (family ? pages->h : pages->v).visit(start,extent,[&](const U8* data,
-                            Dims n,Dims from,Dims to,Dims span){
-                        copy_box(data,n,from,block.data(),extent,to,span);
-                    });
-                } else copy_box(pooled.data()+family*cells, shape, start, block.data(), extent, {}, extent);
-                std::vector<float> tensors(9*ids.size());
-                check(wf_qual_tensors(extent.data(), block.data(), ids.data(), int(ids.size()),
-                                      tensors.data()), "structure tensor");
-                for (std::size_t k = 0; k < ids.size(); ++k)
-                    axes->direction(tensors.data()+9*k, axis_x[global[k]], axis_y[global[k]]);
-            }
+                    std::fill_n(axis_x,volume(size),128);
+                    std::fill_n(axis_y,volume(size),128);
+                }
+                const auto* vertical=pages ? pages->v.tile(lo) : pooled.data();
+                const auto* horizontal=pages ? pages->h.tile(lo) : pooled.data()+cells;
+                for (int family = 0; family < 2; ++family)
+                    family_block(lo, size, family, axis_x, axis_y, vertical, horizontal);
+            });
+            return;
+        }
+        // Resident blocks and families write disjoint cells.
+        std::vector<std::array<Dims,2>> list;
+        blocks(shape, edge, [&](const Dims& lo, const Dims& size) { list.push_back({lo, size}); });
+        sheet::each(workers, 2*list.size(), [&](std::size_t k, std::size_t) {
+            family_block(list[k/2][0], list[k/2][1], int(k%2), nx.data(), ny.data(), pooled.data(),
+                         pooled.data()+cells);
         });
     }
 
@@ -495,6 +558,7 @@ struct Fields {
         }
         std::vector<float> v(n+1), h(n+1);
         for (int level = 0; level <= 1; ++level) {
+            if (level && full.empty() && !disk_input && !acquired[0]) break;
             const Dims& dims = level ? native : shape;
             if (level)
                 for (auto& x : points) x = float(x)*factor + (factor-1)*.5f;
@@ -507,10 +571,12 @@ struct Fields {
                     disk_input->sample(f,points.data(),n+1,f ? h.data() : v.data());
                     continue;
                 }
-                const void* data = level ? static_cast<const void*>(full.data()+f*volume(native))
-                                         : static_cast<const void*>(pooled.data()+f*cells);
+                const bool bytes = !level || acquired[0];
+                const void* data = !level ? static_cast<const void*>(pooled.data()+f*cells)
+                                 : acquired[0] ? static_cast<const void*>(acquired[f])
+                                 : static_cast<const void*>(full.data()+f*volume(native));
                 const ::Source source{data, nullptr, 0};
-                check(wf_qual_sample(dims.data(), &source, level ? 4 : 1, points.data(), n+1,
+                check(wf_qual_sample(dims.data(), &source, bytes ? 1 : 4, points.data(), n+1,
                                      f ? h.data() : v.data()), "family validation");
             }
             for (int i = 0; i <= n; ++i)
@@ -528,6 +594,11 @@ struct Pairs {
     QualResult result;
     Acquisition* disk_input=nullptr;
     const disk::QualSink* emit=nullptr;
+
+    // Curves only. No field grid receives rows.
+    explicit Pairs(const Geometry& source)
+        : map_grid(source), grid{Shape{2,2,2}, source.origin, source.spacing}, upper{}, weight(0),
+          step(1) {}
 
     Pairs(const Geometry& source, Shape shape, const Geometry& field, double w,
           const std::vector<std::size_t>& dims, Acquisition* source_tiles=nullptr,
@@ -650,7 +721,8 @@ struct Pairs {
 // Adapted from the pinned Qual spline kernel's ridges() (Apache-2.0).
 // Evaluate both passes in global coordinates. Moving interpolation points
 // into halo-local coordinates can change rounded centrality and tie order.
-void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::Seeds& seeds) {
+template<class Cent,class Add>
+void ridge_cells(::Geometry& g,int pass,Dims lo,Dims size,Cent centre,Add add) {
     constexpr float c[] = {1, .70710678f, 0, -.70710678f, -1, -.70710678f, 0, .70710678f};
     constexpr float s[] = {0, .70710678f, 1, .70710678f, 0, -.70710678f, -1, -.70710678f};
     constexpr double radii[] = {1, 1.8, 2.7, 3.6}, weights[] = {.5, .28, .14, .06};
@@ -661,7 +733,7 @@ void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::S
             for (int x = lo[2]; x < lo[2]+size[2]; ++x) {
                 const I ij{x, y, z};
                 if (pass && (x==0 || y==0 || z==0 || x==n.x-1 || y==n.y-1 || z==n.z-1)) continue;
-                const auto id=index(size,z-lo[0],y-lo[1],x-lo[2]);
+                U16& own=centre(z,y,x);
                 const int value = g.presence(ij);
                 if (value < 64 || (pass && (value < 79 || ((x + y + z) & 1)))) continue;
                 const D p = ij.as<double>(), t = g.axis(ij);
@@ -682,9 +754,9 @@ void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::S
                                 sum += weights[j] / 8 * g.probability(q) * ((alignment - .85) / .15);
                         }
                     }
-                    cent[id] = U16(std::clamp((along + sum) * 100 + .5, 0., 65535.));
+                    own = U16(std::clamp((along + sum) * 100 + .5, 0., 65535.));
                 } else {
-                    const float level = cent[id] * .01f;
+                    const float level = own * .01f;
                     int maxima = 0;
                     for (int k = 0; k < 4; ++k) {
                         const D v = e * c[k] + f * s[k];
@@ -693,9 +765,15 @@ void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::S
                             ++maxima;
                     }
                     const int priority=maxima==4 ? 2 : (maxima==3 && level>=185 ? 1 : 0);
-                    if (priority) seeds.add(int(flat(ij,n)),priority,cent[id]);
+                    if (priority) add(int(flat(ij,n)),priority,own);
                 }
             }
+}
+
+void ridge_page(::Geometry& g,int pass,Dims lo,Dims size,U16* cent,disk::qual::Seeds& seeds) {
+    ridge_cells(g,pass,lo,size,
+                [&](int z,int y,int x) -> U16& { return cent[index(size,z-lo[0],y-lo[1],x-lo[2])]; },
+                [&](int cell,int priority,U16 level) { seeds.add(cell,priority,level); });
 }
 
 // Only the three-voxel neighbourhood around the nearest lattice point
@@ -723,13 +801,65 @@ void mark_pages(Lattice& grid,const ::Source* src,const float* p,const float* t,
     }
 }
 
+// With a sheet lock, a curve request or two tracing lanes, each family holds
+// its validated pieces here. The caller joins the families in order.
+struct Collected {
+    std::vector<QualCurve> curves;
+    sheet::Cuts cuts;
+    std::size_t seeds = 0;
+};
+
 class Tracer {
     Fields& fields;
     Pairs& pairs;
     int family;
+    Collected* collect;
+    const SheetLock* lock;
+    std::size_t lanes;
     std::vector<float> fitted;
 
+    // A lane traces seeds against the coverage of the last commit and notes
+    // the coverage tiles that the kernel read.
+    struct Watch {
+        static constexpr int chunk = 8;
+        inline static thread_local Watch* current = nullptr;
+        const U8* count = nullptr;
+        Dims shape{}, tiles{};
+        std::array<U8,chunk*chunk*chunk> tile{};
+        std::vector<int>* seen = nullptr;
+
+        static const void* load(int z, int y, int x) {
+            Watch& w = *current;
+            const Dims n{std::min(chunk, w.shape[0]-z), std::min(chunk, w.shape[1]-y),
+                         std::min(chunk, w.shape[2]-x)};
+            for (int k = 0; k < n[0]; ++k)
+                for (int j = 0; j < n[1]; ++j)
+                    std::copy_n(w.count+index(w.shape, z+k, y+j, x), n[2],
+                                w.tile.data()+(k*n[1]+j)*n[2]);
+            w.seen->push_back(index(w.tiles, z/chunk, y/chunk, x/chunk));
+            return w.tile.data();
+        }
+    };
+    struct Lane {
+        std::vector<float> points, tangents, fitted;
+        std::vector<I64> offsets;
+        Watch watch;
+    };
+    // The outcome of one seed: the stretches that mark coverage, in order,
+    // and their validated pieces.
+    struct Attempt {
+        std::vector<float> points, tangents;
+        std::vector<int> stretch, tiles;
+        std::vector<QualCurve> curves;
+        sheet::Cuts cuts;
+    };
+
     void piece(const float* p, int n, const ::Source* presence) {
+        piece(p, n, presence, fitted, collect ? &collect->curves : nullptr);
+    }
+
+    void piece(const float* p, int n, const ::Source* presence, std::vector<float>& fitted,
+               std::vector<QualCurve>* curves) {
         int samples = 0;
         const auto status=wf_qual_fit(fields.shape.data(),presence,p,n,fitted.data(),4*max_path,&samples);
         if (fields.pages) fields.pages->verify();
@@ -743,6 +873,13 @@ class Tracer {
             p = fitted.data();
             n = samples;
         }
+        if (curves) {
+            QualCurve curve{family, {}};
+            curve.points.reserve(n);
+            for (int i = 0; i < n; ++i) curve.points.push_back(pairs.physical(p+3*i, fields.factor));
+            curves->push_back(std::move(curve));
+            return;
+        }
         ++pairs.result.curves;
         Vec a = pairs.physical(p, fields.factor);
         for (int i = 1; i < n; ++i) {
@@ -753,16 +890,137 @@ class Tracer {
     }
 
     void curve(const float* p, int n, const ::Source* presence) {
+        curve(p, n, presence, fitted, collect ? &collect->curves : nullptr);
+    }
+
+    void curve(const float* p, int n, const ::Source* presence, std::vector<float>& fitted,
+               std::vector<QualCurve>* curves) {
         int first = 0;
         for (int i = 1; i <= n; ++i) {
             if (i < n && fields.valid(p+3*(i-1), family)) continue;
-            if (i-first >= 2) piece(p+3*first, i-first, presence);
+            if (i-first >= 2) piece(p+3*first, i-first, presence, fitted, curves);
             first = i;
         }
     }
 
+    // With seed_normal, a seed without a sheet normal starts no trace. Its
+    // path would lose the stretch around the seed anyway.
+    bool seeded(const Dims& seed) const {
+        double n[3];
+        return !lock || !lock->seed_normal || fields.normals->at(seed[2], seed[1], seed[0], n);
+    }
+
+    Attempt attempt(const ::Source* src, int cell, int priority, Lane& lane, bool watch) {
+        const auto& shape = fields.shape;
+        Attempt out;
+        ::Source view[7];
+        std::copy_n(src, 7, view);
+        if (watch) {
+            view[4] = {nullptr, &Watch::load, Watch::chunk};
+            lane.watch.seen = &out.tiles;
+            Watch::current = &lane.watch;
+        }
+        const Dims seed{cell/shape[2]/shape[1], cell/shape[2]%shape[1], cell%shape[2]};
+        if (!seeded(seed)) {
+            ++out.cuts.skipped;
+            return out;
+        }
+        int count = 0;
+        const auto status = wf_qual_trace(shape.data(), view, seed.data(), priority, lane.points.data(),
+                                          lane.tangents.data(), lane.offsets.data(), &count);
+        Watch::current = nullptr;
+        check(status, "trace");
+        for (int j = 0; j < count; ++j) {
+            const float* p = lane.points.data()+3*lane.offsets[j];
+            const float* t = lane.tangents.data()+3*lane.offsets[j];
+            const int size = int(lane.offsets[j+1]-lane.offsets[j]);
+            const auto keep = [&](int a, int b) {
+                out.points.insert(out.points.end(), p+3*a, p+3*b);
+                out.tangents.insert(out.tangents.end(), t+3*a, t+3*b);
+                out.stretch.push_back(b-a);
+                curve(p+3*a, b-a, src+1, lane.fitted, &out.curves);
+            };
+            if (!lock) keep(0, size);
+            else
+                for (const auto& [a, b] : sheet::accept(*fields.normals, p, t, size, *lock, out.cuts))
+                    keep(a, b);
+        }
+        return out;
+    }
+
+    // Trace a window of seeds on the lanes, then commit in seed order. A seed
+    // that read a tile marked earlier in its window is traced again, so the
+    // result equals the one-lane result.
+    void windowed(const ::Source* src, U8* coverage, const std::vector<int>& order,
+                  const std::vector<U8>& seeds) {
+        constexpr std::size_t window = 256;
+        constexpr int chunk = Watch::chunk;
+        const auto& shape = fields.shape;
+        const Dims zero{};
+        Dims tiles;
+        for (int d = 0; d < 3; ++d) tiles[d] = (shape[d]+chunk-1)/chunk;
+        std::vector<Lane> lane(lanes);
+        for (auto& l : lane) {
+            l.points.resize(6*max_path);
+            l.tangents.resize(6*max_path);
+            l.offsets.resize(max_path);
+            l.fitted.resize(12*max_path);
+            l.watch.count = coverage;
+            l.watch.shape = shape;
+            l.watch.tiles = tiles;
+        }
+        std::vector<std::uint32_t> marked(volume(tiles), 0);
+        std::vector<Attempt> batch(window);
+        std::uint32_t stamp = 0;
+        for (std::size_t first = 0; first < order.size(); first += window) {
+            const std::size_t n = std::min(window, order.size()-first);
+            ++stamp;
+            sheet::each(lanes, n, [&](std::size_t k, std::size_t l) {
+                const int cell = order[first+k];
+                batch[k] = attempt(src, cell, seeds[cell], lane[l], true);
+            });
+            for (std::size_t k = 0; k < n; ++k) {
+                Attempt& a = batch[k];
+                if (std::any_of(a.tiles.begin(), a.tiles.end(),
+                                [&](int tile) { return marked[tile] == stamp; })) {
+                    const int cell = order[first+k];
+                    a = attempt(src, cell, seeds[cell], lane[0], false);
+                }
+                std::size_t at = 0;
+                for (const int size : a.stretch) {
+                    const float* p = a.points.data()+3*at;
+                    check(wf_qual_mark(shape.data(), src, zero.data(), shape.data(), coverage, p,
+                                       a.tangents.data()+3*at, size), "coverage");
+                    // The kernel marks cells up to three away from each point.
+                    for (int i = 0; i < size; ++i) {
+                        const I c = nearest(point(p+3*i).as<double>());
+                        const int centre[3] = {c.z, c.y, c.x};
+                        int lo[3], hi[3];
+                        for (int d = 0; d < 3; ++d) {
+                            lo[d] = std::clamp(centre[d]-3, 0, shape[d]-1)/chunk;
+                            hi[d] = std::clamp(centre[d]+3, 0, shape[d]-1)/chunk;
+                        }
+                        for (int z = lo[0]; z <= hi[0]; ++z)
+                            for (int y = lo[1]; y <= hi[1]; ++y)
+                                for (int x = lo[2]; x <= hi[2]; ++x) marked[index(tiles, z, y, x)] = stamp;
+                    }
+                    at += size;
+                }
+                collect->curves.insert(collect->curves.end(), std::make_move_iterator(a.curves.begin()),
+                                       std::make_move_iterator(a.curves.end()));
+                collect->cuts.no_normal += a.cuts.no_normal;
+                collect->cuts.off_plane += a.cuts.off_plane;
+                collect->cuts.drift += a.cuts.drift;
+                collect->cuts.skipped += a.cuts.skipped;
+            }
+        }
+    }
+
 public:
-    Tracer(Fields& f, Pairs& out, int channel) : fields(f), pairs(out), family(channel) {}
+    Tracer(Fields& f, Pairs& out, int channel, Collected* into = nullptr,
+           const SheetLock* rules = nullptr, std::size_t workers = 1)
+        : fields(f), pairs(out), family(channel), collect(into), lock(into ? rules : nullptr),
+          lanes(into && !f.pages ? std::max<std::size_t>(1, workers) : 1) {}
 
     template<class Visit>
     void trace(const ::Source* src,U8* coverage,Visit visit) {
@@ -773,6 +1031,10 @@ public:
         fitted.resize(12*max_path);
         visit([&](int i,int priority) {
             const Dims seed{i/shape[2]/shape[1], i/shape[2]%shape[1], i%shape[2]};
+            if (!seeded(seed)) {
+                ++collect->cuts.skipped;
+                return;
+            }
             int count = 0;
             const auto status=wf_qual_trace(shape.data(),src,seed.data(),priority,points.data(),
                                              tangents.data(),offsets.data(),&count);
@@ -782,6 +1044,17 @@ public:
                 const float* p = points.data()+3*offsets[j];
                 const float* t = tangents.data()+3*offsets[j];
                 const int size = int(offsets[j+1]-offsets[j]);
+                if (lock) {
+                    // Only the accepted stretches mark coverage. A later seed
+                    // can still trace the fibre that a rejected stretch hid.
+                    for (const auto& [a, b] : sheet::accept(*fields.normals, p, t, size,
+                                                           *lock, collect->cuts)) {
+                        check(wf_qual_mark(shape.data(),src,zero.data(),shape.data(),
+                                           coverage,p+3*a,t+3*a,b-a),"coverage");
+                        curve(p+3*a, b-a, src+1);
+                    }
+                    continue;
+                }
                 // Raw traces determine later coverage, independent of fitting.
                 if (fields.pages) mark_pages(*fields.pages,src,p,t,size);
                 else check(wf_qual_mark(shape.data(),src,zero.data(),shape.data(),
@@ -840,7 +1113,25 @@ public:
             {coverage.data(), nullptr, 0}, {coverage.data()+n, nullptr, 0},
             {coverage.data()+2*n, nullptr, 0}
         };
-        check(wf_qual_ridges(shape.data(), src, cent.data(), seeds.data()), "ridges");
+        if (lanes == 1) {
+            check(wf_qual_ridges(shape.data(), src, cent.data(), seeds.data()), "ridges");
+        } else {
+            // The same passes as the kernel, on slabs. The second pass reads
+            // the complete centrality of the first.
+            try {
+                for (int pass = 0; pass < 2; ++pass)
+                    sheet::ranges(lanes, std::size_t(shape[0]),
+                                  [&](std::size_t first, std::size_t last, std::size_t) {
+                        ::Geometry view(dimensions(shape.data()), src);
+                        ridge_cells(view, pass, Dims{int(first), 0, 0},
+                                    Dims{int(last-first), shape[1], shape[2]},
+                                    [&](int z, int y, int x) -> U16& { return cent[index(shape, z, y, x)]; },
+                                    [&](int cell, int priority, U16) { seeds[cell] = U8(priority); });
+                    });
+            } catch (::Status status) {
+                check(status, "ridges");
+            }
+        }
         std::vector<int> order;
         for (int i = 0; i < n; ++i)
             if (seeds[i]) order.push_back(i);
@@ -851,7 +1142,8 @@ public:
             if (cent[a] != cent[b]) return cent[a] > cent[b];
             return a < b;
         });
-        pairs.result.seeds += order.size();
+        (collect ? collect->seeds : pairs.result.seeds) += order.size();
+        if (lanes > 1) return windowed(src, coverage.data(), order, seeds);
         trace(src,coverage.data(),[&](auto consume){
             for (int i:order) consume(i,seeds[i]);
         });
@@ -875,6 +1167,130 @@ QualResult qual_constraints(const Array& probability, const Geometry& map_grid, 
     Tracer(fields, out, 0).run();
     Tracer(fields, out, 1).run();
     return out.finish();
+}
+
+namespace {
+
+struct Traced {
+    QualCurves curves;
+    Pairs pairs;
+};
+
+void check_lock(const SheetLock& o) {
+    const auto positive = [](double x) { return std::isfinite(x) && x > 0; };
+    if (!positive(o.slab_sigma) || !positive(o.signed_sigma) || !positive(o.agree_degrees) ||
+        !positive(o.off_plane_degrees) || !positive(o.drift_limit) || o.drift_window < 1 ||
+        o.drop < 0 || o.min_points < 2 || !positive(o.radius) || !positive(o.layer) ||
+        !positive(o.shift) || !positive(o.sample) || !positive(o.windows[0]) ||
+        !positive(o.windows[1]) || o.min_neighbours < 1 || !(o.agreement > 0 && o.agreement <= 1) ||
+        !(o.drop_length >= 0) || !(o.min_length >= 0) || !(o.slab_ratio >= 1) ||
+        !(o.cross_min >= 0 && o.cross_min <= 1) || !(o.family_weight >= 0) ||
+        o.normal_step < 1 || o.normal_step > 8)
+        throw std::invalid_argument("invalid sheet lock options");
+}
+
+void trace_fields(Fields& fields, Traced& out, const Geometry& map_grid, const SheetLock& lock,
+                  std::size_t workers);
+
+Traced trace_curves(const Array& probability, const Geometry& map_grid, Shape field_shape,
+                    const Geometry& field_grid, double weight, int downsample,
+                    const SheetLock& lock, std::size_t workers) {
+    if (lock.enabled) check_lock(lock);
+    if (!workers || workers > 64) throw std::invalid_argument("Qual workers must be 1 to 64");
+    Traced out{{}, Pairs(map_grid, field_shape, field_grid, weight, probability.shape)};
+    Fields fields(probability, downsample, workers);
+    trace_fields(fields, out, map_grid, lock, workers);
+    return out;
+}
+
+void trace_fields(Fields& fields, Traced& out, const Geometry& map_grid, const SheetLock& lock,
+                  std::size_t workers) {
+    if (lock.enabled) {
+        fields.lock(lock);
+        out.curves.normal_coverage = fields.normals->both
+            ? double(fields.normals->valid)/double(fields.normals->both) : 0.;
+    }
+    // The families share only read-only lattices. Join them in family order.
+    Collected part[2];
+    sheet::each(workers, 2, [&](std::size_t family, std::size_t) {
+        Tracer(fields, out.pairs, int(family), &part[family], lock.enabled ? &lock : nullptr,
+               workers/2).run();
+    });
+    for (auto& p : part) {
+        out.curves.curves.insert(out.curves.curves.end(), std::make_move_iterator(p.curves.begin()),
+                                 std::make_move_iterator(p.curves.end()));
+        out.curves.seeds += p.seeds;
+        out.curves.no_normal += p.cuts.no_normal;
+        out.curves.off_plane += p.cuts.off_plane;
+        out.curves.drift += p.cuts.drift;
+        out.curves.skipped_seeds += p.cuts.skipped;
+    }
+    out.pairs.result.seeds = out.curves.seeds;
+    if (lock.enabled && lock.consensus) {
+        const int factor = fields.factor;
+        const auto& normals = *fields.normals;
+        const auto normal = [&](const Vec& q, Vec& n) {
+            double cell[3];
+            for (int d = 0; d < 3; ++d)
+                cell[d] = ((q[d]-map_grid.origin[d])/map_grid.spacing[d]-(factor-1)*.5)/factor;
+            if (!normals.at(cell[0], cell[1], cell[2], n.data())) return false;
+            // A normal is a covector: divide by the spacing, then renormalize.
+            for (int d = 0; d < 3; ++d) n[d] /= map_grid.spacing[d];
+            const double length = std::hypot(n[0], n[1], n[2]);
+            for (double& x : n) x /= length;
+            return true;
+        };
+        out.curves.curves = sheet::neighbour_cut(std::move(out.curves.curves), normal, lock,
+                                                 &out.curves.consensus, workers);
+    }
+}
+
+} // namespace
+
+QualCurves qual_lattice_curves(const std::uint8_t* vertical, const std::uint8_t* horizontal,
+                               Shape lattice, const Geometry& source, int downsample,
+                               const SheetLock& lock, std::size_t workers,
+                               const std::uint8_t* source_vertical,
+                               const std::uint8_t* source_horizontal) {
+    if (lock.enabled) check_lock(lock);
+    if (!workers || workers > 64) throw std::invalid_argument("Qual workers must be 1 to 64");
+    for (int i = 0; i < 3; ++i)
+        if (!(source.spacing[i] > 0) || !std::isfinite(source.origin[i]))
+            throw std::invalid_argument("invalid Qual lattice geometry");
+    Traced out{{}, Pairs(source)};
+    Fields fields(vertical, horizontal, lattice, downsample, workers, source_vertical, source_horizontal);
+    trace_fields(fields, out, source, lock, workers);
+    return std::move(out.curves);
+}
+
+QualCurves qual_curves(const Array& probability, const Geometry& geometry, int downsample,
+                       const SheetLock& lock, std::size_t workers) {
+    if (probability.shape.size() != 4)
+        throw std::invalid_argument("Qual requires [2,Z,Y,X] probabilities");
+    const Shape shape{probability.shape[1], probability.shape[2], probability.shape[3]};
+    return trace_curves(probability, geometry, shape, geometry, 0., downsample, lock, workers).curves;
+}
+
+QualResult qual_constraints(const Array& probability, const Geometry& map_grid, Shape field_shape,
+                            const Geometry& field_grid, double weight, int downsample,
+                            const SheetLock& lock, std::size_t workers) {
+    if (!lock.enabled && workers == 1)
+        return qual_constraints(probability, map_grid, field_shape, field_grid, weight, downsample);
+    auto traced = trace_curves(probability, map_grid, field_shape, field_grid, weight, downsample, lock,
+                               workers);
+    auto& pairs = traced.pairs;
+    for (const auto& curve : traced.curves.curves) {
+        ++pairs.result.curves;
+        for (std::size_t i = 1; i < curve.points.size(); ++i)
+            pairs.segment(curve.points[i-1], curve.points[i]);
+    }
+    return pairs.finish();
+}
+
+std::vector<QualCurve> sheet_neighbour_cut(std::vector<QualCurve> curves,
+    const std::function<bool(const Vec&, Vec&)>& normal, const SheetLock& lock, std::size_t* cuts) {
+    check_lock(lock);
+    return sheet::neighbour_cut(std::move(curves), normal, lock, cuts);
 }
 
 void disk::trace_qual(const Path& channels,bool last,const Path& observed,const Path& support,

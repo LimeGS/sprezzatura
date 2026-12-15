@@ -144,6 +144,30 @@ void test_session_grid() {
             compare(session_grid::verify(prep, out, shape, geometry, options, &pending, path));
             compare(session_grid::verify(prep, out, shape, geometry, options, nullptr, path));
         }
+        const auto reference = prep / "prior.npy";
+        anchors.reference = obs.weights;
+        save_array(reference, anchors.reference);
+        for (int mode = 0; mode < 3; ++mode) {
+            const auto weight = prep / ("weight" + std::to_string(mode) + ".npy");
+            anchors.reference_weight = {obs.weights.shape, std::vector<double>(count, 0)};
+            if (mode == 1) anchors.reference_weight.data.back() = 1.75;
+            if (mode == 2) anchors.reference_weight = obs.weights;
+            save_array(weight, anchors.reference_weight);
+            for (bool fixed : {false, true}) {
+                const auto path = prep / (fixed ? "pins.npy" : "free.npy");
+                anchors.fixed = load_array(path);
+                expected = verify_field(obs, geometry, values, options, anchors);
+                compare(session_grid::verify(prep, out, shape, geometry, options, &pending,
+                                             path, reference, weight));
+                compare(session_grid::verify(prep, out, shape, geometry, options, nullptr,
+                                             path, reference, weight));
+            }
+        }
+        const auto invalid = prep / "negative.npy";
+        anchors.reference_weight.data.back() = -1;
+        save_array(invalid, anchors.reference_weight);
+        rejects([&]{ session_grid::verify(prep, out, shape, geometry, options, nullptr,
+                                          {}, reference, invalid); }, "negative reference weight");
         std::filesystem::remove(out/"observed.npy");
         obs.mask.data.back() = 1 - obs.mask.data.back();
         save_array(out/"observed.npy", obs.mask, "|b1");

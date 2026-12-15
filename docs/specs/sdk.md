@@ -350,27 +350,35 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-015 Qual fibre tracing and field transfer
 
-**Scope** The [Qual adapter](../native-qual-workflow.md) traces supported source probabilities and converts validated segments into field constraints.
+**Scope** The [Qual adapter](../native-qual-workflow.md) traces supported source probabilities and converts validated segments into field constraints. An optional sheet lock cuts each fibre where it can change sheet.
 
-**Inputs** Supply contiguous vertical and horizontal probabilities in `[2,Z,Y,X]` order with validity already applied. The pair weight defaults to 3. The pooling factor defaults to 2.
+**Inputs** Supply contiguous vertical and horizontal probabilities in `[2,Z,Y,X]` order with validity already applied. The pair weight defaults to 3. The pooling factor defaults to 2. The sheet lock is disabled by default. Its neighbour lengths use the physical unit of the geometry. A curve request and the lock overload accept 1 to 64 workers. The default is 1.
 
 **Preconditions** Provide two complete pooling cells per axis at factor 2 or 4. The source limit is 16,777,216 nodes. Tensor axes require the documented LAPACK runtime.
 
-**Postconditions** The result contains seed and validated curve counts before clipping plus rows on the field lattice. Empty support yields zero rows.
+**Postconditions** The result contains seed and validated curve counts before clipping plus rows on the field lattice. Empty support yields zero rows. A curve request returns the validated curves in physical XYZ with the removed stretches per rule.
 
-**Invariants** Each equality row contains two trilinear stencils of opposite sign. Repeated eigenvalues can yield different axes across numerical libraries.
+**Invariants** Each equality row contains two trilinear stencils of opposite sign. The sheet lock reads the two probability channels alone and never joins two stretches. The curves, their order and the rows do not depend on the worker count. Repeated eigenvalues can yield different axes across numerical libraries.
 
-**Failures** Invalid layouts, unsupported grids and more than 1,048,576 pairs fail without a partial result. A valid field crop can exclude every curve.
+**Failures** Invalid layouts, unsupported grids and more than 1,048,576 pairs fail without a partial result. A valid field crop can exclude every curve. A sheet lock option or a worker count outside its domain fails the request. The lock can remove every curve.
 
-**Effects** The adapter uses resident buffers. Each crop has its own pooling origin and coverage history. The caller owns the returned arrays.
+**Effects** The adapter uses resident buffers. With the lock, only accepted stretches mark coverage. Each crop has its own pooling origin and coverage history. The caller owns the returned arrays.
 
-**Implementation** `engine/src/workflow/qual.cpp`, `engine/include/wf/qual.hpp`
+**Implementation** `engine/src/workflow/qual.cpp`, `engine/src/workflow/qual_sheet.hpp`, `engine/include/wf/qual.hpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SDK-044 | `docs/native-qual-workflow.md` | The Qual adapter MUST preserve exact constant-field cancellation in each row. | Sum each half of every tested 16-slot row. Expect exactly 1 and −1. | TEST | `tests/native/qual.cpp` |
 | SDK-045 | `docs/native-qual-workflow.md` | WHEN a validated curve lies outside the field, the adapter MUST retain its contribution to the curve count. | Use the outside crop of the straight fixture. Expect 15 seeds, one curve and zero rows. | TEST | `tests/native/qual.cpp` |
 | SDK-046 | `docs/native-qual-workflow.md` | IF the request exceeds 1,048,576 pairs, THEN the adapter MUST reject the complete request. | Set the straight fixture Z spacing to 1e9. Expect length_error and no returned rows. | TEST | `tests/native/qual.cpp` |
+| SDK-056 | `docs/native-qual-workflow.md` | WHERE the sheet lock is disabled, the Qual adapter MUST return the rows of the call without a lock. | Compare both calls on the straight fixture. Expect equal counts, nodes, coefficients and weights. | TEST | `tests/native/qual.cpp` |
+| SDK-057 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve that changes layer. | Trace the relay fixture. Expect a Z extent above 96 without the lock and below 16 for each locked curve. | TEST | `tests/native/qual.cpp` |
+| SDK-058 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve from one fibre family alone. | Trace the straight fixture with the lock. Expect zero curves, skipped seeds and zero normal coverage. | TEST | `tests/native/qual.cpp` |
+| SDK-059 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST keep regular layers. | Trace the layered fixture. Expect no plane, drift or neighbour cut. Expect over 80 percent of the unlocked length with one normal per tracing cell and over 75 percent with the default lattice. | TEST | `tests/native/qual.cpp` |
+| SDK-060 | `docs/native-qual-workflow.md` | The neighbour pass MUST cut only the curve that shifts against its neighbours. | Shift the middle of five parallel curves by 80 units. Expect one cut, four unchanged curves and no shifted stretch. | TEST | `tests/native/qual.cpp` |
+| SDK-061 | `docs/native-qual-workflow.md` | IF a sheet lock option is outside its domain, THEN the Qual adapter MUST reject the request. | Set the shift to 0, the minimum points to 1, then the normal step to 0 and 9. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
+| SDK-062 | `docs/native-qual-workflow.md` | The Qual adapter MUST return the same result for each worker count. | Trace the relay fixture and a fixture of 280 nodes on X with 1, 2, 3 and 8 workers, with and without the lock. Expect equal curves, counts and rows. | TEST | `tests/native/qual.cpp` |
+| SDK-063 | `docs/native-qual-workflow.md` | IF the worker count is outside 1 to 64, THEN the Qual adapter MUST reject the request. | Request 0 and 65 workers. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
 
 ## C-SDK-016 One-window inference and frozen prediction reuse
 
@@ -443,3 +451,68 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-054 | `providers/pytorch/README.md` | BEFORE loading a checkpoint, the bundled provider MUST verify its pinned SHA-256. | For each supported model supply invalid bytes under the original pins. Expect a SHA-256 ValueError and an empty staging directory. | TEST | `providers/pytorch/smoke.py` |
 | SDK-055 | `providers/pytorch/README.md` | IF the local checkpoint is absent, THEN the offline provider MUST NOT download weights. | Block network calls in the CPU smoke fixture. With each checkpoint absent expect FileNotFoundError and no download attempt. | TEST | `providers/pytorch/smoke.py` |
+
+## C-SDK-019 Streamed fibre presence and tracing
+
+**Scope** The [fibre stream](../native-fibres.md) predicts Qual V2 presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
+
+**Inputs** Supply a rank-three C-order uint8 NPY or Zarr v2 source, an optional ZYX selection, the sample pitch and the stream options. Supply one device for each worker.
+
+**Preconditions** Use a trusted absolute provider path and a new output directory. Each selected axis has 4 to 16,777,216 samples. The window is a multiple of 64 and the border is even.
+
+**Postconditions** `TRACED` reports `fibres.bin` and `fibres.json`. Fibre coordinates are XYZ sample indices of the source. The receipt records window counts, fibre totals, block counters, absent chunk reads, the worker exit, digests, times, the size of the unpooled maps and the peak resident memory.
+
+**Invariants** Cores step from the first selected sample. The last window of an axis ends at the last tracing cell and supplies only the cells that no earlier core holds. Borders beyond the selection mirror it about its edge sample. Each fibre point belongs to the block that owns its tracing cell. With the source check, blocks check the fibre family on the tracing lattice and on the unpooled probabilities.
+
+**Failures** An invalid option, an existing output directory, a worker that does not start, a malformed reply and an unreadable Zarr chunk fail the run. A stop request returns `STOPPED`. A stopped or failed run leaves no receipt and cannot resume.
+
+**Effects** One private duplex socket connects the host and each worker. Windows and pooled maps do not reach the disk. Reader and tracer threads run while the workers predict. No GPU run and no real scan support these statements.
+
+**Implementation** `engine/src/workflow/fibre_stream.cpp`, `engine/include/wf/fibre_stream.hpp`, `engine/src/workflow/qual.cpp`, `engine/src/workflow/arrays_zarr.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-064 | `docs/native-fibres.md` | WHEN one trace block covers the selection, the fibre stream MUST return the curves of the direct lattice trace. | Stream the layered fixture from NPY with two workers and from Zarr with one, with and without the lock. Expect the curves of `qual_lattice_curves` on the directly pooled maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-065 | `docs/native-fibres.md` | The fibre stream MUST mirror the selection about its edge sample in each window border. | Use the stand-in worker that predicts from samples one border lower. Expect the curves of the trace of the shifted, mirrored maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-066 | `docs/native-fibres.md` | The fibre stream MUST NOT send an air window to a worker. | Stream the fixture of 72 windows with 12 windows of zeros. Expect 12 air windows and 60 predicted windows. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-067 | `docs/native-fibres.md` | WHEN a selection starts at an offset, the fibre stream MUST report fibre coordinates as indices of the source. | Select ZYX 1, 2, 3 to 94, 127, 122, with the plain and with the shifted stand-in worker. Expect the curves of the direct trace of that crop at its source offset. On the whole fixture expect a mean distance below 0.2 samples from the fibre lanes and layers. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-068 | `docs/native-fibres.md` | WHEN several trace blocks cover the selection, the fibre stream MUST write each fibre point once. | Stream with blocks of 32 cells and a halo of 16. Expect 12 blocks, 4 of them empty, and 85 to 102 percent of the single-block fibre length. Expect each point within 0.75 samples of the single-block trace and no repeated point. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-069 | `docs/native-fibres.md` | IF a stream option is outside its domain, THEN the fibre stream MUST reject the request. | Supply an unknown key, a window of 100, a border of 15 and precision fp16. Supply a block of 400 with a halo of 128. Supply a relative provider, then an existing output directory. Expect a refusal each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-070 | `docs/native-fibres.md` | IF a worker fails to start or returns a short reply, THEN the fibre stream MUST fail. | Start the stand-in worker in its failing mode, then in its short-reply mode. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-071 | `docs/native-fibres.md` | IF a stop request arrives, THEN the fibre stream MUST return STOPPED without a receipt. | Request a stop after 40 polls, then while a slow stand-in worker loads. Expect STOPPED, no `fibres.json` and no `fibres.bin` each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-072 | `providers/pytorch/README.md` | The stream worker MUST return the fibre probabilities of the pinned adapter within one uint8 level. | Send three windows with different contrast in batches of two and one on CPU in FP32. Expect at most one level of difference from the adapter output and from its pooled output. | TEST | `providers/pytorch/smoke.py` |
+| SDK-073 | `docs/native-fibres.md` | WHERE the source check is on, the fibre stream MUST check the family of each segment on the unpooled probabilities. | Stream the layered fixture with and without `source_check`. Expect the curves of `qual_lattice_curves` with and without the unpooled maps. Expect the held unpooled maps below half of their plain size. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-074 | `docs/native-fibres.md` | The fibre stream MUST return fibres that do not depend on the run schedule. | Stream a selection of 448 by 64 by 64 samples in 56 blocks with one reader, one tracer and one device. Repeat with four readers, five tracers, batches of seven and three devices. Expect the same fibres. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-075 | `docs/native-fibres.md` | The fibre stream MUST pass the sample pitch of each axis to the sheet lock in XYZ order. | Stream the layered fixture with a pitch of 8, 11 and 23. Expect the curves of the direct trace with that pitch. | TEST | `tests/native/fibre_stream.cpp` |
+
+## C-SDK-020 Ridge-graph fibre tracer
+
+**Scope** The [ridge-graph tracer](../native-ridge.md) measures fibre centres in each window and links them into chains. It is the default tracer of the fibre stream.
+
+**Inputs** Supply ridge nodes with a position in samples, a unit direction, a unit sheet normal and a strength. The stream worker measures them from the two Qual V2 fibre probabilities.
+
+**Preconditions** Node values are finite. The sample pitch of the three axes agrees within 5 percent. The window border holds at least 8 samples.
+
+**Postconditions** `ridge_chains` returns the node indices of each chain of two or more nodes and, on request, a confidence for each node. The fibre stream writes the chains as fibres in source sample coordinates. It joins the parts of a chain across trace blocks. It writes same-fibre pairs with a weight to `pairs.bin`.
+
+**Invariants** A link exists only if both nodes pick each other. Each node has at most one link on each side. No link is longer than the reach. No step joins two chain ends.
+
+**Failures** Invalid options and nonfinite nodes fail `ridge_chains`. A node reply that is malformed or too long fails the stream.
+
+**Effects** The dense probabilities stay in the worker. The coordinator holds 40 bytes for each node. No GPU run and no real scan support these statements.
+
+**Implementation** `engine/src/workflow/ridge.cpp`, `engine/include/wf/ridge.hpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-076 | `docs/native-ridge.md` | The ridge graph MUST link two nodes only if each node picks the other. | Supply four straight fibres, 1.5 samples apart along the normal and 2 samples apart laterally. Expect four chains, each with the nodes of one fibre in order. | TEST | `tests/native/ridge.cpp` |
+| SDK-077 | `docs/native-ridge.md` | The ridge graph MUST NOT link nodes across a gap wider than the reach. | Remove three nodes from a straight fibre. Expect two chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-078 | `docs/native-ridge.md` | IF a link leaves the sheet plane, THEN the ridge graph MUST end the chain. | Shift half of a fibre by 0.5 samples along the normal, then turn the normal of half of a fibre by 0.5 radians. Expect two chains each time. Expect one chain for a slope of 0.05. | TEST | `tests/native/ridge.cpp` |
+| SDK-079 | `docs/native-ridge.md` | The ridge graph MUST return chains that do not depend on the node order. | Shuffle the nodes of 24 fibres with gaps and reverse the sign of directions and normals. Expect the same chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-080 | `docs/native-ridge.md` | WHERE the tracer is `ridge`, the fibre stream MUST return the chains of the nodes that the workers measure. | Stream the layered fixture in one block with the node stand-in worker, with and without the lock. Expect the chains of `ridge_chains` on all nodes. Stream an offset selection. Expect each node at most once, on those chains. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-081 | `docs/native-ridge.md` | IF the ridge tracer receives an unsupported recipe or an oversized node reply, THEN the fibre stream MUST fail. | Supply an unknown tracer, a border of 4 samples and a pitch of 8, 8 and 9. Use the stand-in worker that announces too many nodes. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-082 | `providers/pytorch/README.md` | The stream worker MUST measure ridge nodes on the centre lines of separated fibre layers. | Measure a window of crossed synthetic layers with one contact zone. Expect each node within 0.2 samples of its lane and layer, with its direction and normal. Expect no node in the contact zone. | TEST | `providers/pytorch/smoke.py` |
+| SDK-083 | `docs/native-ridge.md` | The fibre stream MUST join the parts of a ridge chain across trace blocks. | Stream the layered fixture in 12 blocks of 32 cells with a halo of 16. Expect the fibres of one block, more than 20 joins and no open end. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-084 | `docs/native-ridge.md` | WHERE the recipe has pair lags, the fibre stream MUST write same-fibre pairs for each lag. | Stream the layered fixture with lags of 100 and 250 micrometres in one block and in 12 blocks. Expect the same records. Expect both points of each pair on one chain, at least one lag apart, with a weight from 0 to 1. Expect no pair file for an empty list. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-085 | `docs/native-ridge.md` | The ridge graph MUST report the least link confidence of each chain node. | Link a straight fibre. Expect a confidence of 1 at each node. Shift half of the fibre by 0.1 samples along the normal. Expect a confidence between 0.4 and 0.6 at the two nodes of the step and 1 elsewhere. | TEST | `tests/native/ridge.cpp` |
+| SDK-086 | `docs/native-fibres.md` | IF the pair lags are invalid, THEN the fibre stream MUST fail. | Supply lags that do not rise, a lag below two samples and lags with the tracer `qual`. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |

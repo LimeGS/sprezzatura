@@ -19,8 +19,8 @@ SOURCES = {
     "cli": "components/cli/src/winding_field",
     "sdk": "python/sprezzatura/src/sprezzatura",
 }
-MAP = "docs/migration/science-map.csv"
-HELPERS = "docs/migration/science-helpers.csv"
+MAP = "records/inventory/science-map.csv"
+HELPERS = "records/inventory/science-helpers.csv"
 HELPER_COLUMNS = ["module", "role", "comparison", "definitions"]
 ROLES = {
     "binding",

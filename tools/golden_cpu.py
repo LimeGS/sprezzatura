@@ -25,7 +25,7 @@ else:
     from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
     from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
-RECORDED = ROOT / "docs/migration/evidence/20261212-cpu.json"
+RECORDED = ROOT / "records/evidence/20261212-cpu.json"
 RECORDED_SHA256 = "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec"
 VERIFIER = ROOT / "components/cli/tools/verify.py"
 # Reviewed CPU-only golden probe from #10 (c800023). Only the reviewed CPU paths are allowed.

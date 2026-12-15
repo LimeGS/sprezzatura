@@ -271,7 +271,7 @@ def main():
                 handle.write(csv_data)
         else:
             require(
-                csv_data == (ROOT / "docs/migration/compatibility.csv").read_text(),
+                csv_data == (ROOT / "records/compatibility.csv").read_text(),
                 "host matrix drift",
             )
         result.update(

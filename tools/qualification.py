@@ -580,7 +580,7 @@ def plan(action: str, out: Path) -> list[Check]:
             service("browser", "e2e", "smoke", requires=("studio",))
     if release:
         evidence = Path(
-            os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "docs/migration"
+            os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "records"
         )
         add(
             "matrix",
@@ -1290,7 +1290,7 @@ def main():
         return 0
     if sys.argv[1:2] == ["check-matrix"] and len(sys.argv) in (2, 3):
         gaps = matrix_gaps(
-            Path(sys.argv[2]) if len(sys.argv) == 3 else ROOT / "docs/migration"
+            Path(sys.argv[2]) if len(sys.argv) == 3 else ROOT / "records"
         )
         print(json.dumps({"outstanding": gaps}))
         return 2 if gaps else 0

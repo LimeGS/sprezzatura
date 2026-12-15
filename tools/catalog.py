@@ -406,7 +406,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="compare without writing")
     args = parser.parse_args()
     data, csv_data, summary = render(args.sources)
-    destination = ROOT / "docs/migration"
+    destination = ROOT / "records/inventory"
     archive = destination / "catalog.json.gz"
     table = destination / "dependencies.csv"
     if args.check:

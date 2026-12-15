@@ -156,7 +156,7 @@ See [handoff](migration/STATUS.md) for remote CI status.
 
 ### Replay selected evidence
 
-The [result index](spec-reports/2026-12-14-cpu/index.json) contains 21 scoped passing checks and one blocked check, VOL-041.
+The [result index](../records/spec-reports/2026-12-14-cpu/index.json) contains 21 scoped passing checks and one blocked check, VOL-041.
 The remaining 302 rows have no attached result in this trace.
 They retain UNKNOWN implementation and NOT_RUN verification by default.
 The evidence files summarize observed outcomes. They are neither signed attestations nor raw campaign logs.
@@ -166,7 +166,7 @@ Changes to the protected inputs make the historical trace stale by design.
 
 ```sh
 python tools/specs.py trace \
-  --evidence docs/spec-reports/2026-12-14-cpu/index.json \
+  --evidence records/spec-reports/2026-12-14-cpu/index.json \
   --environment 'Linux x86_64 CPU | CPython 3.12.16 | GCC 14.2.0 | CMake 3.31.10 Release -Werror | WF_CT,WF_CURL,WF_WORKFLOW=ON' \
   --source-sha256 4826e5201a60acecadf0e0642be33226822e5ee3b5667aec9ccd4e45cf6eecbc \
   --specification-sha256 ed39f5f6ccf7ff78e207352b801683b2a3dad6a5d4150ae0ae4cccdf5396bcad \

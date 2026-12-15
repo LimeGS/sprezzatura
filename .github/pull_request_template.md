@@ -20,5 +20,5 @@
 ## Handoff checklist
 
 - [ ] Added user-visible changes under `Unreleased` in `CHANGELOG.md` (when applicable)
-- [ ] Updated `docs/migration/STATUS.md` and `docs/migration/state.json` (when qualification/evidence changed)
+- [ ] Updated `docs/migration/STATUS.md` and `records/state.json` (when qualification/evidence changed)
 - [ ] Kept `components/core/`, `components/cli/`, and `studio/` aligned with `provenance/import.json`

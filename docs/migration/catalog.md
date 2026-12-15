@@ -30,7 +30,7 @@ Studio inherited a 0.1.0 uv lock with a 2.0.0 manifest. The control branch
 regenerated it with uv 0.13.13 and checked the resulting 2.0.0 resolution.
 Inventory `PASS` covers exact reproduction only.
 
-To inspect the catalog, run `gzip -dc docs/migration/catalog.json.gz | python -m json.tool`.
+To inspect the catalog, run `gzip -dc records/inventory/catalog.json.gz | python -m json.tool`.
 The JSON checksum covers uncompressed canonical bytes. For each component,
 the catalog records the following observations.
 

@@ -44,4 +44,4 @@ These checks do not confer release qualification.
 See [qualification](docs/migration/qualification.md) for isolated environments,
 `make verify`, hardware checks and immutable output directories.
 Report commands, failures and missing evidence. Limit claims to the verified scope.
-Update [status](docs/migration/STATUS.md) and [state](docs/migration/state.json) at handoff.
+Update [status](docs/migration/STATUS.md) and [state](records/state.json) at handoff.

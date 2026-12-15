@@ -49,9 +49,15 @@ VAGUE = re.compile(
     re.IGNORECASE,
 )
 LOCKED = ("components/core/", "components/cli/", "studio/")
-RECORDS = ("docs/migration/evidence/", "docs/adr/")
-ADMIN = ("docs/migration/STATUS.md", "docs/migration/state.json", "docs/spec-audit.md")
-RESULTS = "docs/spec-reports/"
+RECORDS = ("records/evidence/", "docs/adr/")
+ADMIN = (
+    "docs/migration/STATUS.md",
+    "records/state.json",
+    "records/status-history.md",
+    "records/path-moves.csv",
+    "docs/spec-audit.md",
+)
+RESULTS = "records/spec-reports/"
 SAFE = r"[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*"
 
 
@@ -461,7 +467,7 @@ def links(paths):
         for p in paths
         if p.endswith(".md")
         and not p.startswith(LOCKED + RECORDS)
-        and p != "docs/migration/STATUS.md"
+        and p not in {"docs/migration/STATUS.md", "records/status-history.md"}
     )
     directories = {str(a) for p in paths for a in Path(p).parents}
     found = {}

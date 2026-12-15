@@ -53,7 +53,7 @@ class InventoryDriftTests(unittest.TestCase):
         from tools import catalog
 
         with tempfile.TemporaryDirectory() as tmp:
-            table = Path(tmp) / "docs/migration/dependencies.csv"
+            table = Path(tmp) / "records/inventory/dependencies.csv"
             with (
                 patch.object(catalog, "ROOT", Path(tmp)),
                 patch.object(catalog, "render", return_value=(b"{}", b"sample", {})),

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
 ACTIVE = json.loads((ROOT / "provenance/active.lock.json").read_text())
 IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
-MAP = ROOT / "docs/migration/files.csv"
+MAP = ROOT / "records/inventory/files.csv"
 
 
 def git(path, *args):

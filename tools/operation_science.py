@@ -18,7 +18,7 @@ from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MATRIX = ROOT / "docs/migration/compatibility.csv"
+MATRIX = ROOT / "records/compatibility.csv"
 CLI = ROOT / "components/cli"
 
 

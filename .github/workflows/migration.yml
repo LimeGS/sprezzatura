@@ -439,7 +439,7 @@ jobs:
           .venv/bin/ruff format --check .
           make client-check
           .venv/bin/python -m pytest -q --tb=short
-          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../docs/migration/compatibility.csv
+          make test-candidate-api CLI_PYTHON="$SCIENCE_PYTHON" HOST_MATRIX=../records/compatibility.csv
       - name: Check all installed CLI operation routes and worker arguments
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |

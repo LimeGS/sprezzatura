@@ -196,7 +196,7 @@ On the 58-chain input, D reached 1.715856529e-8 at ZYX (0, 9, 6).
 The two acceptance intervals are disjoint at 714 nodes. Changing the
 native solver alone cannot satisfy both checks on this installation.
 
-The [archived proposal](../../migration/parallel-affine.patch) applies to
+The [archived proposal](../../../records/inventory/parallel-affine.patch) applies to
 the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
 The integrated CLI implements the correction separately from this frozen reference.
 For a column constant within each piece, the piece offsets can absorb

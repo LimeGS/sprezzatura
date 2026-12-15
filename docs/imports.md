@@ -9,7 +9,7 @@ Keep the three imported trees intact. Apply editorial corrections here while the
 
 | Question | Authority | How to use it |
 | --- | --- | --- |
-| What came from the original repositories? | [Import decision](adr/0001-private-snapshots.md), [source lock](../provenance/sources.lock.json), [file map](migration/files.csv) | Reproduce the original cut with its own revisions. Nested CI workflows have no authority over root builds. |
+| What came from the original repositories? | [Import decision](adr/0001-private-snapshots.md), [source lock](../provenance/sources.lock.json), [file map](../records/inventory/files.csv) | Reproduce the original cut with its own revisions. Nested CI workflows have no authority over root builds. |
 | What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/sources.py) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
 | Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](guides/operations/native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |

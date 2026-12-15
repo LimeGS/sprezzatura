@@ -92,7 +92,7 @@ select a fresh output path.
 ```
 
 The job requires the SHA-256 of
-[the reviewed receipt](evidence/20261212-cpu.json), both upstream identities
+[the reviewed receipt](../../records/evidence/20261212-cpu.json), both upstream identities
 and all nine prior product hashes. It fails even if the same discrepancy
 affects A, A1 and the candidate. The receipt identifies the original
 [hosted run](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007).

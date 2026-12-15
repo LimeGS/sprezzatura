@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STUDIO = ROOT / "studio"
-MATRIX = ROOT / "docs/migration/compatibility.csv"
+MATRIX = ROOT / "records/compatibility.csv"
 HEADERS = {"X-Studio-User": "dev"}
 
 

@@ -18,7 +18,7 @@ the science service. It removes the project and database when it exits.
 
 | Check | Expected result |
 | --- | --- |
-| CLI and worker | The CLI digest and 59 operations match the [host matrix](compatibility.csv). The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
+| CLI and worker | The CLI digest and 59 operations match the [host matrix](../../records/compatibility.csv). The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
 | Catalog | REST and MCP return the same operations and 71 recipes. Each recipe exposes the parser parameters. The generated client and the Catalog, Plan and Run screens reference the expected routes. |
 | Empty project | REST and MCP reject execution. They return 45 invalid plans, 25 missing input errors and one missing mesh source error. |
 | Run actions | The API queues 11 stage requests and one resume request on synthetic runs. An MCP retry returns the original receipt. |

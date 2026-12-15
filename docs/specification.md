@@ -255,7 +255,7 @@ Obtain all three expected hashes from the approved checkout independently of the
 Select the environment from the intended run configuration.
 Use lowercase SHA-256. The specification digest covers all contract documents.
 The baseline digest covers the lock bytes. The source digest covers tracked working files and executable flags.
-It excludes `docs/spec-reports/`, the audit and the two handoff files to avoid self-reference.
+It excludes `records/spec-reports/`, the audit and the two handoff files to avoid self-reference.
 Those excluded files cannot serve as row authorities, implementations or checks.
 
 ```sh

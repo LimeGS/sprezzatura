@@ -74,6 +74,7 @@ struct CpuExec {
         const long kd = layer.kernel[0], kh = layer.kernel[1], kw = layer.kernel[2];
         const long sd = layer.stride[0], sh = layer.stride[1], sw = layer.stride[2];
         const long pd = layer.pad[0], ph = layer.pad[1], pw = layer.pad[2];
+        const long dd = layer.dilation[0], dh = layer.dilation[1], dw = layer.dilation[2];
         const long D = long(xs.d), H = long(xs.h), W = long(xs.w), OD = long(ys.d), OH = long(ys.h), OW = long(ys.w);
         const std::size_t taps = std::size_t(kd*kh*kw);
         ranges(ys.n*ys.c, 1, [&](std::size_t first, std::size_t end) {
@@ -98,14 +99,14 @@ struct CpuExec {
                                     continue;
                                 }
                                 // Output columns whose input column lies inside the row.
-                                const long shift = c-pw;
+                                const long shift = c*dw-pw;
                                 const long lo = shift >= 0 ? 0 : (-shift+sw-1)/sw;
                                 const long hi = W-1-shift < 0 ? -1 : std::min(OW-1, (W-1-shift)/sw);
                                 for (long z = 0; z < OD; ++z) {
-                                    const long iz = z*sd-pd+a;
+                                    const long iz = z*sd-pd+a*dd;
                                     if (iz < 0 || iz >= D) continue;
                                     for (long yy = 0; yy < OH; ++yy) {
-                                        const long iy = yy*sh-ph+b;
+                                        const long iy = yy*sh-ph+b*dh;
                                         if (iy < 0 || iy >= H) continue;
                                         const float* row = in + (iz*H+iy)*W + shift;
                                         float* target = out + (z*OH+yy)*OW;

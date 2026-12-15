@@ -384,11 +384,14 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
         case Value::Tensor: {
             if (!wanted(name)) break;
             const auto& storage = *v->items[0];
-            std::size_t count = 1, step = 1;
+            std::size_t count = 1, step = 1, reach = 0;
+            bool contiguous = true;
             require(v->shape.size() == v->stride.size() && v->shape.size() <= 8, "invalid tensor");
             for (std::size_t i = v->shape.size(); i--;) {
-                require(v->shape[i] <= (std::size_t(1) << 40) && count <= (std::size_t(1) << 40), "invalid tensor");
-                require(v->stride[i] == step || v->shape[i] <= 1, "tensor is not contiguous");
+                require(v->shape[i] <= (std::size_t(1) << 40) && count <= (std::size_t(1) << 40) &&
+                        v->stride[i] <= (std::size_t(1) << 40), "invalid tensor");
+                if (v->stride[i] != step && v->shape[i] > 1) contiguous = false;
+                if (v->shape[i]) reach += (v->shape[i]-1)*v->stride[i];
                 step *= v->shape[i];
                 count *= v->shape[i];
             }
@@ -400,13 +403,25 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
             const auto member = entries.find(root+"data/"+storage.text);
             require(member != entries.end(), "tensor data is missing");
             const std::uint64_t width = std::uint64_t(type->second.first), first = std::uint64_t(v->whole)*width;
-            require(first <= member->second.second && count*width <= member->second.second-first, "tensor data is short");
-            const auto raw = file.read(member->second.first+first, count*width);
+            const std::uint64_t span = count ? (reach+1)*width : 0;
+            require(count <= (std::size_t(1) << 32) && first <= member->second.second &&
+                    span <= member->second.second-first, "tensor data is short");
+            const auto raw = file.read(member->second.first+first, span);
             Array array;
             array.shape = v->shape;
             array.data.resize(count);
+            std::vector<std::size_t> index(v->shape.size(), 0);
             for (std::size_t i = 0; i < count; ++i) {
-                const U8* b = &raw[i*width];
+                std::size_t at = i;
+                if (!contiguous) {
+                    at = 0;
+                    for (std::size_t k = 0; k < index.size(); ++k) at += index[k]*v->stride[k];
+                    for (std::size_t k = index.size(); k--;) {
+                        if (++index[k] < v->shape[k]) break;
+                        index[k] = 0;
+                    }
+                }
+                const U8* b = &raw[at*width];
                 switch (type->second.second) {
                 case 'f': std::memcpy(&array.data[i], b, 4); break;
                 case 'd': { double x; std::memcpy(&x, b, 8); array.data[i] = float(x); break; }

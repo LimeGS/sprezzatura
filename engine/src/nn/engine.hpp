@@ -60,7 +60,7 @@ public:
     void wait() override { exec.wait(); }
 
     Layer convolution(const Array& weight, const Array* bias, std::array<int, 3> stride, std::array<int, 3> pad,
-                      bool transposed) override {
+                      bool transposed, std::array<int, 3> dilation) override {
         need(weight.shape.size() == 5, "a convolution weight needs five axes");
         Layer layer;
         layer.transposed = transposed;
@@ -69,10 +69,12 @@ public:
         for (int a = 0; a < 3; ++a) layer.kernel[a] = int(weight.shape[2+a]);
         layer.stride = stride;
         layer.pad = pad;
+        layer.dilation = dilation;
         need(!bias || (bias->shape.size() == 1 && bias->data.size() == layer.out), "invalid convolution bias");
         for (int a = 0; a < 3; ++a) {
-            need(stride[a] >= 1 && pad[a] >= 0 && layer.kernel[a] >= 1, "invalid convolution geometry");
-            need(!transposed || (layer.kernel[a] == stride[a] && !pad[a]),
+            need(stride[a] >= 1 && pad[a] >= 0 && layer.kernel[a] >= 1 && dilation[a] >= 1,
+                 "invalid convolution geometry");
+            need(!transposed || (layer.kernel[a] == stride[a] && !pad[a] && dilation[a] == 1),
                  "a transposed convolution needs a kernel equal to its stride");
         }
         layer.state = exec.convolution(layer, weight, bias, half, last);
@@ -110,8 +112,9 @@ public:
         for (int a = 0; a < 3; ++a) {
             if (layer.transposed) out[a] = in[a]*Size(layer.stride[a]);
             else {
-                need(in[a]+2*Size(layer.pad[a]) >= Size(layer.kernel[a]), "convolution input too small");
-                out[a] = (in[a]+2*Size(layer.pad[a])-Size(layer.kernel[a]))/Size(layer.stride[a])+1;
+                const Size reach = Size(layer.dilation[a])*Size(layer.kernel[a]-1)+1;
+                need(in[a]+2*Size(layer.pad[a]) >= reach, "convolution input too small");
+                out[a] = (in[a]+2*Size(layer.pad[a])-reach)/Size(layer.stride[a])+1;
             }
         }
         auto y = make({s.n, layer.out, out[0], out[1], out[2]});

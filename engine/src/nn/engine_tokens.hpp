@@ -1,8 +1,73 @@
 #pragma once
+#include "kernels_tokens.hpp"
+
 namespace wf::nn {
-template<class Exec> Tensor Engine<Exec>::tokens(const Tensor&, const Buffer&, Size) { need(false, "todo"); return {}; }
-template<class Exec> Tensor Engine<Exec>::grid(const Tensor&, Size, std::array<Size, 3>) { need(false, "todo"); return {}; }
-template<class Exec> Tensor Engine<Exec>::gated(const Tensor&) { need(false, "todo"); return {}; }
-template<class Exec> Tensor Engine<Exec>::attention(const Tensor&, const Buffer&, const Buffer&, float, const Rotary&) { need(false, "todo"); return {}; }
-template<class Exec> Tensor Engine<Exec>::resize(const Tensor&, std::array<Size, 3>) { need(false, "todo"); return {}; }
+
+template<class Exec> Tensor Engine<Exec>::tokens(const Tensor& x, const Buffer& prefix, Size count) {
+    const auto& s = x.shape;
+    need(prefix.count == count*s.c, "token prefix differs");
+    auto y = make({s.n, s.c, 1, 1, count+s.voxels()});
+    exec.run(y.shape.count(), op::ToTokens{span(x), span(y), map(x), map(y), raw<float>(prefix.data), count});
+    return y;
 }
+
+template<class Exec> Tensor Engine<Exec>::grid(const Tensor& x, Size prefix, std::array<Size, 3> size) {
+    const auto& s = x.shape;
+    need(s.d == 1 && s.h == 1 && s.w == prefix+size[0]*size[1]*size[2], "token grid differs");
+    auto y = make({s.n, s.c, size[0], size[1], size[2]});
+    exec.run(y.shape.count(), op::FromTokens{span(x), span(y), map(x), map(y), prefix});
+    return y;
+}
+
+template<class Exec> Tensor Engine<Exec>::gated(const Tensor& x) {
+    auto shape = x.shape;
+    need(shape.c%2 == 0, "a gated unit needs an even number of channels");
+    shape.c /= 2;
+    auto y = make(shape);
+    exec.run(shape.count(), op::Gated{span(x), span(y), map(x), map(y)});
+    return y;
+}
+
+// Each head: softmax(scale * Q K^T) V in float32, in row chunks that bound the memory.
+template<class Exec>
+Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
+                               const Rotary& r) {
+    const auto& s = qkv.shape;
+    const Size tokens = s.w, heads = r.heads, width = 2*r.pairs;
+    need(s.d == 1 && s.h == 1 && heads && r.pairs && s.c == 3*heads*width && q_weight.count == width &&
+         k_weight.count == width && r.frequencies.count == heads*r.pairs*3 &&
+         tokens == r.prefix + r.grid[0]*r.grid[1]*r.grid[2], "attention shapes differ");
+    const Size rows = s.n*heads*tokens;
+    auto q = buffer<float>(rows*width), k = buffer<float>(rows*width), v = buffer<float>(rows*width);
+    exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
+                                  raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
+                                  eps, raw<float>(q.data), raw<float>(k.data), raw<float>(v.data)});
+    auto y = make({s.n, heads*width, 1, 1, tokens});
+    const Size chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << 26)/tokens));
+    auto scores = buffer<float>(chunk*tokens), mixed = buffer<float>(chunk*width);
+    const float scale = 1/std::sqrt(float(width));
+    for (Size n = 0; n < s.n; ++n)
+        for (Size head = 0; head < heads; ++head) {
+            const Size base = (n*heads+head)*tokens*width;
+            for (Size first = 0; first < tokens; first += chunk) {
+                const Size count = std::min(chunk, tokens-first);
+                exec.product(raw<float>(q.data)+base+first*width, raw<float>(k.data)+base, raw<float>(scores.data),
+                             count, tokens, width, true, scale);
+                exec.run(count, op::RowSoftmax{raw<float>(scores.data), tokens});
+                exec.product(raw<float>(scores.data), raw<float>(v.data)+base, raw<float>(mixed.data), count, width,
+                             tokens, false, 1);
+                exec.run(count*width, op::JoinHead{raw<float>(mixed.data), span(y), map(y), n, head, width, first});
+            }
+        }
+    return y;
+}
+
+template<class Exec> Tensor Engine<Exec>::resize(const Tensor& x, std::array<Size, 3> size) {
+    const auto& s = x.shape;
+    need(size[0] && size[1] && size[2], "invalid resize");
+    auto y = make({s.n, s.c, size[0], size[1], size[2]});
+    exec.run(y.shape.count(), op::Resize{span(x), span(y), map(x), map(y), s.d, s.h, s.w, size[0], size[1], size[2]});
+    return y;
+}
+
+} // namespace wf::nn

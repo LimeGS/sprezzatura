@@ -43,7 +43,7 @@ struct Buffer {
 struct Layer {
     std::shared_ptr<void> state;
     std::size_t in = 0, out = 0;
-    std::array<int, 3> kernel{1, 1, 1}, stride{1, 1, 1}, pad{0, 0, 0};
+    std::array<int, 3> kernel{1, 1, 1}, stride{1, 1, 1}, pad{0, 0, 0}, dilation{1, 1, 1};
     bool transposed = false;
 };
 
@@ -78,7 +78,7 @@ public:
 
     // Parameters.
     virtual Layer convolution(const Array& weight, const Array* bias, std::array<int, 3> stride,
-                              std::array<int, 3> pad, bool transposed) = 0;
+                              std::array<int, 3> pad, bool transposed, std::array<int, 3> dilation = {1, 1, 1}) = 0;
     virtual Buffer floats(const std::vector<float>& values) = 0;
 
     // Data in and out.

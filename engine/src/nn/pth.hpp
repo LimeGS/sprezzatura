@@ -30,7 +30,7 @@ struct Checkpoint {
 /// Reads the tensors whose name `wanted` accepts. The reader interprets the
 /// pickle stream as data: it builds containers, numbers, strings and tensor
 /// records and treats every other object as opaque. It refuses compressed
-/// archives, big-endian archives and tensors that are not contiguous.
+/// archives and big-endian archives.
 Checkpoint read_checkpoint(const std::filesystem::path& file,
                            const std::function<bool(const std::string&)>& wanted);
 

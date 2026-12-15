@@ -13,7 +13,9 @@
       "spec_selftest": "PASS",
       "deps_audit": "PASS",
       "sources_check": "PASS",
-      "package_cpp": "PASS"
+      "package_cpp": "PASS",
+      "post_merge_afv_sdk_release_ctest": 4,
+      "post_merge_afv_asan_ubsan_ctest": 1
     },
     "open_checks": [
       "make docs-check (Doxygen 1.9+ unavailable on this VM)",
@@ -22,6 +24,35 @@
     ],
     "qualified": false,
     "scope": "C++20 engine, C ABI exception/signal safety, RAII/Rule of Five, WF_NODISCARD, strict dlopen path checks, and PR ASan/UBSan CI gating (items 1-6). No numerical change."
+  },
+  "afv_page_capacity": {
+    "date": "2026-12-15",
+    "base": "11f66833f7fc73a70235efc338ffaad6e7394847",
+    "platform": "Linux x86-64 Release CPU",
+    "test": "engine/tests/afv.cpp",
+    "ctest": "workflow-afv-bounded-pages",
+    "limit_mib": 44,
+    "baseline": "SIGABRT during parallel AFV import",
+    "checked_rows": [65552, 131073],
+    "manual_initial_sweep": {
+      "rows": 262272,
+      "limits_mib": [44, 64, 96, 128],
+      "replay_identical": true,
+      "sweeps": 0,
+      "status": "PAUSED",
+      "global_converged": false
+    },
+    "manual_resident": {
+      "rows": 77250,
+      "iterations": 56,
+      "rtol": 1e-8,
+      "field_sha256": "4e5a6d6fc92e1c3a684b2df3bcb134815e959d85855885c65c846d2717d9d906",
+      "resume_identical": true
+    },
+    "recovery_passed": ["ENOSPC", "SIGKILL"],
+    "scope": "Synthetic AFV inputs and Linux address-space limits only.",
+    "software_open": true,
+    "qualified": false
   },
   "workflow_sdk": {
     "date": "2026-12-15",

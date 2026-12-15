@@ -94,8 +94,8 @@ pins the two CMake libraries for the installed tests. Ordinary CLI jobs
 clear the opt-in selectors before launching reference cases.
 The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
-Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU
-campaign also checks [worker activity and restart](../../tests/cuda_multi_field.py)
+Both run [the one-device comparison](../../tests/integration/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../tests/integration/cuda_multi_field.py)
 on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
 ## Local targets
@@ -203,7 +203,7 @@ can differ. Keep the first pair under `dist/` with `summary.json`.
 The wheel is installed with `--no-index --no-deps` into a fresh virtual
 environment. The check compares installed distributions to the bootstrap
 inventory, runs `pip check`, checks the type marker and CLI help, plans the
-coupled CPU fixture, and runs `tests/sdk_integration.py` against that install.
+coupled CPU fixture, and runs `tests/integration/sdk_integration.py` against that install.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
@@ -300,7 +300,7 @@ A workflow definition does not establish that a remote job ran.
 ## Installed checks
 
 The installed Linux CPU job runs the historical CLI cases from
-[the replay list](../../tests/cli-regressions.txt). Pytest must report all
+[the replay list](../../tests/data/cli-regressions.txt). Pytest must report all
 242 cases, including six default-selection checks and one worker admission
 check, with no skips.
 This replay supplements the full CLI and reference campaigns. The Studio

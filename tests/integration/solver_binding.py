@@ -13,7 +13,7 @@ from sprezzatura import EngineError, FieldProblem, Session
 from sprezzatura.solver import solve_rows
 
 LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class Binding(unittest.TestCase):
@@ -33,7 +33,7 @@ class Binding(unittest.TestCase):
                     self.subTest(steps=steps, options=options),
                     tempfile.TemporaryDirectory() as tmp,
                 ):
-                    source = ROOT / "fixtures/oracle/ramp.rows"
+                    source = ROOT / "tests/fixtures/oracle/ramp.rows"
                     session = Session(
                         source, Path(tmp) / "run", backend="cpu", **options
                     )

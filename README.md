@@ -177,7 +177,7 @@ From the repository root, build the prepared solver. Use a fresh directory for e
 ```sh
 cmake --build build/cpp --target sprezzatura-native --parallel 2
 solver="$PWD/build/cpp/sprezzatura-native"
-casefile=fixtures/oracle/coupled.rows
+casefile=tests/fixtures/oracle/coupled.rows
 sessions=$(mktemp -d)
 "$solver" plan "$casefile"
 "$solver" solve "$casefile" "$sessions/session" 1

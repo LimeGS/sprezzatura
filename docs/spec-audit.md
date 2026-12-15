@@ -118,7 +118,7 @@ The Makefile adds repository checks. The standalone export keeps its C++ runtime
 | Medium | Redirecting a failed freeze directly to the lock could truncate the reviewed copy. | Generate a temporary file and replace the lock only after success. |
 | Low | Some active guides lacked a root path. Conjunction warnings included paired quantities and joint predicates. | Link all 83 active guides from the root graph. Retain the 14 advisory findings after reviewing each response. |
 
-The [negative suite](../tests/specs_test.py) also covers duplicate keys and IDs, invalid states, unsupported omissions, unsafe paths,
+The [negative suite](../tests/unit/specs_test.py) also covers duplicate keys and IDs, invalid states, unsupported omissions, unsafe paths,
 missing or altered evidence, incorrect environment and revision, empty sets and inert command text.
 In a disposable worktree, changing GOV-004 from MUST to MAY and deleting GOV-004 each failed the locked check.
 Regenerating a local lock allowed a local check to pass. Comparing with the independent prior register detected both changes.

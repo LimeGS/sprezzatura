@@ -380,10 +380,10 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-055 | `docs/guides/surfaces/native-sheets.md` | The sheet batch MUST reuse one field across requested levels. | Run the two-level session fixture. Compare each imported `field.npy` byte for byte with the shared source field. | TEST | `tests/native-sheets.sh` |
-| VOL-056 | `docs/guides/surfaces/native-sheets.md` | The sheet batch MUST preserve the requested level order. | Reverse the imported levels. Require the first product digest inventory to match the original second inventory byte for byte. | TEST | `tests/native-sheets.sh` |
-| VOL-057 | `docs/guides/surfaces/native-sheets.md` | IF a sealed sheet loses a product, THEN the batch MUST reject replay. | Remove the final render under the original seal. Require failure without regeneration. | TEST | `tests/native-sheets.sh` |
-| VOL-058 | `docs/guides/surfaces/native-sheets.md` | WHILE requested stitching remains incomplete, the batch MUST NOT publish a terminal receipt. | Stop the slab fixture after the individual renders. Require a pause at `stitch` and no `complete` directory. | TEST | `tests/native-volume.sh` |
+| VOL-055 | `docs/guides/surfaces/native-sheets.md` | The sheet batch MUST reuse one field across requested levels. | Run the two-level session fixture. Compare each imported `field.npy` byte for byte with the shared source field. | TEST | `tests/scripts/native-sheets.sh` |
+| VOL-056 | `docs/guides/surfaces/native-sheets.md` | The sheet batch MUST preserve the requested level order. | Reverse the imported levels. Require the first product digest inventory to match the original second inventory byte for byte. | TEST | `tests/scripts/native-sheets.sh` |
+| VOL-057 | `docs/guides/surfaces/native-sheets.md` | IF a sealed sheet loses a product, THEN the batch MUST reject replay. | Remove the final render under the original seal. Require failure without regeneration. | TEST | `tests/scripts/native-sheets.sh` |
+| VOL-058 | `docs/guides/surfaces/native-sheets.md` | WHILE requested stitching remains incomplete, the batch MUST NOT publish a terminal receipt. | Stop the slab fixture after the individual renders. Require a pause at `stitch` and no `complete` directory. | TEST | `tests/scripts/native-volume.sh` |
 
 ## C-VOL-016 End-to-end volume reconstruction
 
@@ -405,9 +405,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-059 | `docs/tutorials/native-volume.md` | WHILE the global solve is incomplete, the volume workflow MUST NOT publish surface products. | Run the demo with `--sweeps 0`. Require `PAUSED` and no `products` directory. | TEST | `tests/native-volume.sh` |
-| VOL-060 | `docs/tutorials/native-volume.md` | IF a shared CT receives conflicting geometry, THEN the volume planner MUST reject the recipe. | Override the demo CT spacing with `[1,1,1]`. Require CLI exit code 1 and no output workspace. | TEST | `tests/native-volume.sh` |
-| VOL-061 | `docs/tutorials/native-volume.md` | WHEN the volume workflow completes, the receipt MUST report global convergence. | Resume the demo without the zero budget. Require `global_converged=true`, successful TIFXYZ verification and an unchanged report on replay. | TEST | `tests/native-volume.sh` |
+| VOL-059 | `docs/tutorials/native-volume.md` | WHILE the global solve is incomplete, the volume workflow MUST NOT publish surface products. | Run the demo with `--sweeps 0`. Require `PAUSED` and no `products` directory. | TEST | `tests/scripts/native-volume.sh` |
+| VOL-060 | `docs/tutorials/native-volume.md` | IF a shared CT receives conflicting geometry, THEN the volume planner MUST reject the recipe. | Override the demo CT spacing with `[1,1,1]`. Require CLI exit code 1 and no output workspace. | TEST | `tests/scripts/native-volume.sh` |
+| VOL-061 | `docs/tutorials/native-volume.md` | WHEN the volume workflow completes, the receipt MUST report global convergence. | Resume the demo without the zero budget. Require `global_converged=true`, successful TIFXYZ verification and an unchanged report on replay. | TEST | `tests/scripts/native-volume.sh` |
 | VOL-062 | `docs/tutorials/native-volume.md` | The volume workflow MUST leave physical review unassessed. | Inspect the terminal report construction. Require `physical_review` to equal `unassessed` for single and multiple levels. | INSPECTION | `engine/src/workflow/volume.cpp` |
 
 ## C-VOL-017 Paged local constraints and managed restart

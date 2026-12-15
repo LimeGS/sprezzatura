@@ -42,7 +42,7 @@ work=$(mktemp -d)
 
 Expect a one-iteration budget stop, followed by a field near [2, 3, 4, 5].
 Use a fresh working directory for each new run. To test the direct compiler
-build use `bash tests/native.sh build/direct`. For ASan and UBSan configure
+build use `bash tests/scripts/native.sh build/direct`. For ASan and UBSan configure
 a separate Debug build with `-DWF_SANITIZE=ON`. Tests use Bash, standard
 file utilities, sha256sum or shasum and, on Linux, flock from util-linux.
 
@@ -208,7 +208,7 @@ The report records `source_generation_sha256`, `source_iterations` and
 the new `generation_sha256`. Keep it with your run records. If output fails,
 inspect the destination with `snapshot` before you retry.
 
-The restart test in `tests/native.sh` uses one-step generations from
+The restart test in `tests/scripts/native.sh` uses one-step generations from
 `2c2ffb93de5cb84082484c918c9b223471b0877d`. It covers `WFPCG1`,
 `WFAMG1`, `WFSCHWARZ1` and `WFSCHWARZ2`. The test also transfers
 resident PCG and Schwarz fields into paged sessions. A new PCG trajectory
@@ -309,7 +309,7 @@ indices consecutively. The final block can be shorter.
 
 ```sh
 exe=build/runtime/bin/sprezzatura-native
-casefile=fixtures/oracle/coupled.rows
+casefile=tests/fixtures/oracle/coupled.rows
 work=$(mktemp -d)
 "$exe" --block-size 4 solve "$casefile" "$work/session" 2
 "$exe" --block-size 4 resume "$casefile" "$work/session" 126
@@ -392,7 +392,7 @@ in Schwarz. It applies to initialization, every iteration, checkpoint replay,
 fresh residual evaluation and output.
 
 ```sh
-casefile=fixtures/oracle/coupled.rows
+casefile=tests/fixtures/oracle/coupled.rows
 "$exe" --spill-rows solve "$casefile" "$work/paged" 1
 "$exe" --spill-rows snapshot "$casefile" "$work/paged"
 "$exe" --spill-rows --events resume-to "$casefile" "$work/paged" 128

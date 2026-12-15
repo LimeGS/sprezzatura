@@ -99,5 +99,5 @@ Before recovery, the adapter rechecks the saved run base, recipe
 sources and existing output tree. Keep local inputs available. The server offers no command execution, network staging
 or arbitrary file retrieval tools.
 
-Run `bash tests/native-mcp.sh /path/to/sprezzatura` to exercise the
+Run `bash tests/scripts/native-mcp.sh /path/to/sprezzatura` to exercise the
 native workflow and the protocol and path rejection cases offline.

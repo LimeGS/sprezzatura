@@ -41,7 +41,7 @@ class _Private:
             "candidate",
             "example.hpp",
             "solve",
-            "example.cpp",
+            "tests/example.cpp",
             "one case",
         ]
         self.write(self.link)
@@ -105,7 +105,7 @@ class _Private:
         self.assertEqual(row["comparison"], operation)
         self.assertEqual(row["symbol"], "")
         self.assertEqual(row["comparison_symbol"], "solve")
-        self.assertEqual(row["comparison_test"], "example.cpp")
+        self.assertEqual(row["comparison_test"], "tests/example.cpp")
         self.assertEqual(row["comparison_scope"], "one case")
 
     def test_distinct_same_line_lambdas_and_source_drift(self):

@@ -281,7 +281,7 @@ significant I/O.
 
 ## Optional capacity probes
 
-On Linux run `bash tests/native-qual-capacity.sh build` with a Release
+On Linux run `bash tests/scripts/native-qual-capacity.sh build` with a Release
 build and 450 MiB of free temporary space on a file system that supports
 sparse files. The first test traces a fibre through the corners of
 several tiles on a 384 × 512 × 512 grid. The old pooled arrays needed
@@ -297,7 +297,7 @@ The probe compares both receipts after replay. It tests the global
 check and scratch regeneration. It does not measure iterative throughput
 or physical accuracy.
 
-On Linux run `bash tests/native-capacity.sh build` from the source root
+On Linux run `bash tests/scripts/native-capacity.sh build` from the source root
 with a Release build and at least 520 MiB of free temporary space.
 The script first solves one dense window with 524,288 pair rows under a
 128 MiB virtual memory limit. It then checks a 524,288-row consensus

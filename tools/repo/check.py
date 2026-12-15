@@ -26,7 +26,7 @@ IMPACT = {
     "studio/": ("catalog", "history", "host"),
     "engine/": ("native", "oracle", "schwarz"),
     "apps/native/": ("native", "oracle", "schwarz"),
-    "fixtures/": ("oracle",),
+    "tests/fixtures/": ("oracle",),
 }
 # Component test suites that ci-fast.yml adds when their sources change.
 # Lean certifies the bridged Core and the native solvers, so it follows those paths.
@@ -101,13 +101,13 @@ def commands(binary, core, case):
     py = sys.executable
     return {
         "sources": [py, "tools/repo/sources.py"],
-        "unit": [py, "-m", "unittest", "discover", "-s", "tests", "-p", "*_test.py"],
+        "unit": [py, "-m", "unittest", "discover", "-s", "tests/unit", "-p", "*_test.py"],
         "history": [py, "tools/studio/studio_matrix.py"],
         "host": [py, "tools/studio/studio_matrix.py", "--host"],
         "catalog": [py, "tools/repo/catalog.py", "--check"],
         "native": [
             "bash",
-            "tests/native.sh",
+            "tests/scripts/native.sh",
             "build/pilot",
             *([str(binary)] if binary else []),
         ],

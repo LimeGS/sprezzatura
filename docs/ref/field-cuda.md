@@ -29,11 +29,11 @@ arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
 stencils or determines a gauge from constraints.
 
 With the matching Python SDK, Core, NumPy, SciPy and both native
-libraries installed, run the [hardware check](../../tests/cuda_field.py)
+libraries installed, run the [hardware check](../../tests/integration/cuda_field.py)
 from the repository root.
 
 ```sh
-python -I tests/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
+python -I tests/integration/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
 ```
 
 The check requires a working GPU and driver. It verifies the SDK backend,
@@ -187,7 +187,7 @@ two visible, compatible GPUs. The test addresses logical devices
 GPUs before launching Python.
 
 ```sh
-python -I tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
+python -I tests/integration/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 ```
 
 For each precision, the test runs two sweeps over 16 blocks with

@@ -75,7 +75,7 @@ The Dockerfile compiles the native sources, runs CTest, installs the
 CLI and verifies a synthetic reconstruction as an unprivileged user.
 The packager checks the staged native kernels, exact predicates and
 numerical notice against the [container recipe](../../../apps/native/Dockerfile).
-This [input check](../../../tests/check-native-image.sh) runs before archive creation.
+This [input check](../../../tests/scripts/check-native-image.sh) runs before archive creation.
 It gives no evidence of a Docker build or execution. The CPU image carries
 the numerical notices in `/usr/share/doc/sprezzatura/native-spiral.md`.
 

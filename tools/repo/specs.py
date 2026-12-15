@@ -729,7 +729,7 @@ def main():
                 "unittest",
                 "discover",
                 "-s",
-                "tests",
+                "tests/unit",
                 "-p",
                 "specs_test.py",
                 "-v",

@@ -24,9 +24,9 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-001 | `docs/ref/native.md` | The canonical writer MUST preserve the order of row terms. | Canonicalize the ramp fixture in resident and spill modes. Compare both outputs byte for byte with the ordered fixture. | TEST | `tests/native.sh` |
-| CLI-002 | `docs/ref/native.md` | IF a token exceeds 128 bytes, THEN the prepared reader MUST reject the input. | Place a 129-byte token across a spill buffer boundary. Check rejection with the oversized token diagnostic. | TEST | `tests/native.sh` |
-| CLI-003 | `docs/ref/native.md` | IF a count exceeds the selected storage limit, THEN the prepared reader MUST reject the input. | In spill mode, exceed the node, row and per-row term limits separately. Check the count diagnostic for each case. | TEST | `tests/native.sh` |
+| CLI-001 | `docs/ref/native.md` | The canonical writer MUST preserve the order of row terms. | Canonicalize the ramp fixture in resident and spill modes. Compare both outputs byte for byte with the ordered fixture. | TEST | `tests/scripts/native.sh` |
+| CLI-002 | `docs/ref/native.md` | IF a token exceeds 128 bytes, THEN the prepared reader MUST reject the input. | Place a 129-byte token across a spill buffer boundary. Check rejection with the oversized token diagnostic. | TEST | `tests/scripts/native.sh` |
+| CLI-003 | `docs/ref/native.md` | IF a count exceeds the selected storage limit, THEN the prepared reader MUST reject the input. | In spill mode, exceed the node, row and per-row term limits separately. Check the count diagnostic for each case. | TEST | `tests/scripts/native.sh` |
 
 ## C-CLI-002 Prepared session and notifications
 
@@ -48,14 +48,14 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-004 | `docs/ref/native.md` | BEFORE the first solve step, the writer MUST publish generation zero. | Force a first-step arithmetic failure. Recover the same zero-cursor report as a zero-budget solve. | TEST | `tests/native.sh` |
-| CLI-005 | `docs/ref/native.md` | WHEN verification finds a valid unconverged state, the prepared CLI MUST return exit code 2. | Solve one ramp iteration. Compare the verification report with the paused report and check exit 2. | TEST | `tests/native.sh` |
-| CLI-006 | `docs/ref/native.md` | IF the problem digest changes, THEN the session MUST reject resume. | Change the first ramp anchor. Check the incompatibility diagnostic and compare `CURRENT` with its saved bytes. | TEST | `tests/native.sh` |
-| CLI-007 | `docs/ref/native.md` | IF the generation checksum fails, THEN the session MUST reject the load. | Truncate the committed generation. Check that verify and resume fail without advancing the cursor. | TEST | `tests/native.sh` |
-| CLI-008 | `docs/ref/native.md` | IF an absolute target precedes the cursor, THEN the prepared CLI MUST reject the advance. | Request target zero after a committed step. Check rejection and confirm that repeating an achieved target preserves the report. | TEST | `tests/sdk_integration.py` |
-| CLI-009 | `docs/adr/0004-ordered-schwarz.md` | The Schwarz writer MUST NOT publish a partial sweep. | Induce arithmetic failure in a local block. Compare the surviving generation with the zero-sweep control. | TEST | `tests/native.sh` |
-| CLI-010 | `docs/ref/native.md` | BEFORE emitting a step notification, the solver MUST publish the corresponding generation. | Deny writes to stderr on a coupled sweep. Check exit 1 and a snapshot at cursor 1 matching `CURRENT`. | TEST | `tests/native.sh` |
-| CLI-011 | `docs/ref/native.md` | WHEN a SIGTERM pause completes with events, the prepared CLI MUST return 128 plus the signal number. | Send SIGTERM after the first PCG event on Linux. Check exit 143 and compare the resumed cursor with uninterrupted execution. | TEST | `tests/native.sh` |
+| CLI-004 | `docs/ref/native.md` | BEFORE the first solve step, the writer MUST publish generation zero. | Force a first-step arithmetic failure. Recover the same zero-cursor report as a zero-budget solve. | TEST | `tests/scripts/native.sh` |
+| CLI-005 | `docs/ref/native.md` | WHEN verification finds a valid unconverged state, the prepared CLI MUST return exit code 2. | Solve one ramp iteration. Compare the verification report with the paused report and check exit 2. | TEST | `tests/scripts/native.sh` |
+| CLI-006 | `docs/ref/native.md` | IF the problem digest changes, THEN the session MUST reject resume. | Change the first ramp anchor. Check the incompatibility diagnostic and compare `CURRENT` with its saved bytes. | TEST | `tests/scripts/native.sh` |
+| CLI-007 | `docs/ref/native.md` | IF the generation checksum fails, THEN the session MUST reject the load. | Truncate the committed generation. Check that verify and resume fail without advancing the cursor. | TEST | `tests/scripts/native.sh` |
+| CLI-008 | `docs/ref/native.md` | IF an absolute target precedes the cursor, THEN the prepared CLI MUST reject the advance. | Request target zero after a committed step. Check rejection and confirm that repeating an achieved target preserves the report. | TEST | `tests/integration/sdk_integration.py` |
+| CLI-009 | `docs/adr/0004-ordered-schwarz.md` | The Schwarz writer MUST NOT publish a partial sweep. | Induce arithmetic failure in a local block. Compare the surviving generation with the zero-sweep control. | TEST | `tests/scripts/native.sh` |
+| CLI-010 | `docs/ref/native.md` | BEFORE emitting a step notification, the solver MUST publish the corresponding generation. | Deny writes to stderr on a coupled sweep. Check exit 1 and a snapshot at cursor 1 matching `CURRENT`. | TEST | `tests/scripts/native.sh` |
+| CLI-011 | `docs/ref/native.md` | WHEN a SIGTERM pause completes with events, the prepared CLI MUST return 128 plus the signal number. | Send SIGTERM after the first PCG event on Linux. Check exit 143 and compare the resumed cursor with uninterrupted execution. | TEST | `tests/scripts/native.sh` |
 
 ## C-CLI-003 Checkpoint C interface
 
@@ -102,11 +102,11 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-016 | `docs/explanation/recovery.md` | The managed SDK MUST NOT adopt a foreign journal directory. | Place a foreign directory at the journal path. Check refusal before native creation. | TEST | `tests/sdk_integration.py` |
-| CLI-017 | `docs/explanation/recovery.md` | IF a target reduces the committed budget, THEN the managed SDK MUST reject the request. | Extend the budget to 2 and request 1. Check for a budget reduction error. | TEST | `tests/sdk_integration.py` |
-| CLI-018 | `docs/explanation/recovery.md` | BEFORE another sweep, the consumer MUST reconcile the outstanding committed snapshot. | Interrupt decision 1. Restart with cancellation and check that the callback sees only cursor 1 before the pause. | TEST | `tests/sdk_integration.py` |
-| CLI-019 | `docs/explanation/recovery.md` | WHEN a decision is durable, the consumer MUST reuse it on restart. | Stop at sweep 3. Restart with a larger budget and check the same result without another callback. | TEST | `tests/sdk_integration.py` |
-| CLI-020 | `docs/explanation/recovery.md` | BEFORE acknowledging cancellation of an unpublished advance, the consumer MUST revoke the outstanding intent. | Cancel an interrupted intent before publication. Check that a subsequent standalone advance fails reconciliation. | TEST | `tests/sdk_integration.py` |
+| CLI-016 | `docs/explanation/recovery.md` | The managed SDK MUST NOT adopt a foreign journal directory. | Place a foreign directory at the journal path. Check refusal before native creation. | TEST | `tests/integration/sdk_integration.py` |
+| CLI-017 | `docs/explanation/recovery.md` | IF a target reduces the committed budget, THEN the managed SDK MUST reject the request. | Extend the budget to 2 and request 1. Check for a budget reduction error. | TEST | `tests/integration/sdk_integration.py` |
+| CLI-018 | `docs/explanation/recovery.md` | BEFORE another sweep, the consumer MUST reconcile the outstanding committed snapshot. | Interrupt decision 1. Restart with cancellation and check that the callback sees only cursor 1 before the pause. | TEST | `tests/integration/sdk_integration.py` |
+| CLI-019 | `docs/explanation/recovery.md` | WHEN a decision is durable, the consumer MUST reuse it on restart. | Stop at sweep 3. Restart with a larger budget and check the same result without another callback. | TEST | `tests/integration/sdk_integration.py` |
+| CLI-020 | `docs/explanation/recovery.md` | BEFORE acknowledging cancellation of an unpublished advance, the consumer MUST revoke the outstanding intent. | Cancel an interrupted intent before publication. Check that a subsequent standalone advance fails reconciliation. | TEST | `tests/integration/sdk_integration.py` |
 
 ## C-CLI-005 Workflow JSON
 
@@ -152,16 +152,16 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-024 | `docs/tutorials/native-workflow.md` | The standalone workflow MUST support classical CT reconstruction without a Python interpreter. | Run the demo with an empty executable search path. Check completion and verify the rendered TIFXYZ product. | TEST | `tests/native-workflow.sh` |
-| CLI-025 | `docs/tutorials/native-workflow.md` | IF the requested stage is absent from the plan, THEN the workflow MUST reject the request. | Use an unknown stage for a demo recipe. Check failure and absence of the output directory. | TEST | `tests/native-workflow.sh` |
-| CLI-026 | `docs/tutorials/native-workflow.md` | IF the output already exists, THEN the workflow MUST reject creation. | Invoke `run` on the completed demo. Check the rejection from the existing-output case. | TEST | `tests/native-workflow.sh` |
+| CLI-024 | `docs/tutorials/native-workflow.md` | The standalone workflow MUST support classical CT reconstruction without a Python interpreter. | Run the demo with an empty executable search path. Check completion and verify the rendered TIFXYZ product. | TEST | `tests/scripts/native-workflow.sh` |
+| CLI-025 | `docs/tutorials/native-workflow.md` | IF the requested stage is absent from the plan, THEN the workflow MUST reject the request. | Use an unknown stage for a demo recipe. Check failure and absence of the output directory. | TEST | `tests/scripts/native-workflow.sh` |
+| CLI-026 | `docs/tutorials/native-workflow.md` | IF the output already exists, THEN the workflow MUST reject creation. | Invoke `run` on the completed demo. Check the rejection from the existing-output case. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-027 | `docs/tutorials/native-workflow.md` | IF a session target precedes the committed cursor, THEN the workflow MUST reject the advance. | Pause at 3, request 1 and check rejection. Resume with the recipe budget and check completion. | TEST | `tests/native/workflow.cpp` |
 | CLI-028 | `docs/tutorials/native-workflow.md` | WHILE a session lacks convergence, the workflow MUST NOT publish the field stage. | Give the prepared gradient case a zero budget. Check `PAUSED` and absence of the field directory. | TEST | `tests/native/workflow.cpp` |
-| CLI-029 | `docs/tutorials/native-workflow.md` | WHEN verification finds a valid incomplete workflow, the CLI MUST return exit code 3. | Run the demo recipe with a zero budget. Check the verification code and `PAUSED` result. | TEST | `tests/native-workflow.sh` |
-| CLI-030 | `docs/tutorials/native-workflow.md` | IF an input changes, THEN the workflow MUST reject resume. | Append bytes to the demo CT after completion. Check that resume fails. | TEST | `tests/native-workflow.sh` |
+| CLI-029 | `docs/tutorials/native-workflow.md` | WHEN verification finds a valid incomplete workflow, the CLI MUST return exit code 3. | Run the demo recipe with a zero budget. Check the verification code and `PAUSED` result. | TEST | `tests/scripts/native-workflow.sh` |
+| CLI-030 | `docs/tutorials/native-workflow.md` | IF an input changes, THEN the workflow MUST reject resume. | Append bytes to the demo CT after completion. Check that resume fails. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-031 | `docs/tutorials/native-workflow.md` | IF the executable digest differs, THEN the verifier MUST reject the workspace. | Change one digit in the supplied executable digest. Check the verification exception. | TEST | `tests/native/workflow.cpp` |
 | CLI-032 | `docs/tutorials/native-workflow.md` | IF a committed stage lacks its predecessor, THEN the workflow MUST reject resume. | Move the preparation stage out of a completed run. Check rejection without regeneration. | TEST | `tests/native/workflow.cpp` |
-| CLI-033 | `docs/tutorials/native-workflow.md` | WHEN the workflow sees `STOP` before a new stage, the coordinator MUST pause. | Add `STOP` after the zero-budget pause. Check reason `stop`, remove the marker and resume to the field. | TEST | `tests/native-workflow.sh` |
+| CLI-033 | `docs/tutorials/native-workflow.md` | WHEN the workflow sees `STOP` before a new stage, the coordinator MUST pause. | Add `STOP` after the zero-budget pause. Check reason `stop`, remove the marker and resume to the field. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-054 | `docs/tutorials/native-workflow.md` | WHEN one invocation runs preparation and the field stage, the field MUST equal the field of a run that pauses between them. | Solve the Qual case in one invocation and with a pause after preparation. Require equal field bytes. | TEST | `tests/native/qual.cpp` |
 | CLI-055 | `docs/tutorials/native-workflow.md` | The workflow MUST NOT carry constraint rows from one invocation to the next. | Inspect the reset of `carried_rows` at the start of the stage loop in `run`. | INSPECTION | `engine/src/workflow/pipeline.cpp` |
 
@@ -185,11 +185,11 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-034 | `docs/ref/native-mcp.md` | BEFORE initialization completes, the MCP server MUST reject tool discovery. | Request `tools/list` before initialization. Check error −32600 and successful discovery after the handshake. | TEST | `tests/native-mcp.sh` |
-| CLI-035 | `docs/ref/native-mcp.md` | WHEN a notification arrives, the MCP server MUST NOT send a reply. | Send the initialized notification between requests. Count the replies and confirm that only requests receive them. | TEST | `tests/native-mcp.sh` |
-| CLI-036 | `docs/ref/native-mcp.md` | IF an input line exceeds 1 MiB, THEN the MCP server MUST reject that message. | Send a 1,048,577-byte line and a ping. Check one size error followed by the ping reply. | TEST | `tests/native-mcp.sh` |
-| CLI-037 | `docs/ref/native-mcp.md` | IF a tool path leaves the configured root, THEN the MCP server MUST reject the call. | Request an outside sibling output. Check `isError` and absence of the sibling directory. | TEST | `tests/native-mcp.sh` |
-| CLI-038 | `docs/ref/native-mcp.md` | IF a recipe requests CUDA, THEN the MCP server MUST reject the call. | Plan a recipe requesting `cuda:0`. Check the CPU restriction diagnostic. | TEST | `tests/native-mcp.sh` |
+| CLI-034 | `docs/ref/native-mcp.md` | BEFORE initialization completes, the MCP server MUST reject tool discovery. | Request `tools/list` before initialization. Check error −32600 and successful discovery after the handshake. | TEST | `tests/scripts/native-mcp.sh` |
+| CLI-035 | `docs/ref/native-mcp.md` | WHEN a notification arrives, the MCP server MUST NOT send a reply. | Send the initialized notification between requests. Count the replies and confirm that only requests receive them. | TEST | `tests/scripts/native-mcp.sh` |
+| CLI-036 | `docs/ref/native-mcp.md` | IF an input line exceeds 1 MiB, THEN the MCP server MUST reject that message. | Send a 1,048,577-byte line and a ping. Check one size error followed by the ping reply. | TEST | `tests/scripts/native-mcp.sh` |
+| CLI-037 | `docs/ref/native-mcp.md` | IF a tool path leaves the configured root, THEN the MCP server MUST reject the call. | Request an outside sibling output. Check `isError` and absence of the sibling directory. | TEST | `tests/scripts/native-mcp.sh` |
+| CLI-038 | `docs/ref/native-mcp.md` | IF a recipe requests CUDA, THEN the MCP server MUST reject the call. | Plan a recipe requesting `cuda:0`. Check the CPU restriction diagnostic. | TEST | `tests/scripts/native-mcp.sh` |
 
 ## C-CLI-008 Local worker assignment
 
@@ -211,13 +211,13 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-039 | `docs/ref/native-worker.md` | IF the executable digest differs, THEN the worker MUST reject the assignment. | Submit an incorrect executable digest. Check exit 1 and absence of the requested product. | TEST | `tests/native-worker.sh` |
-| CLI-040 | `docs/ref/native-worker.md` | IF a config digest differs, THEN the worker MUST reject the assignment. | Supply an incorrect config digest on a new run. Check exit 1 without product creation. | TEST | `tests/native-worker.sh` |
-| CLI-041 | `docs/ref/native-worker.md` | IF an assignment overrides the environment, THEN the worker MUST reject the assignment. | Submit a nonempty `env` with `PYTHONPATH`. Check exit 1 without dispatch. | TEST | `tests/native-worker.sh` |
-| CLI-042 | `docs/ref/native-worker.md` | IF a winding input has multiple hard links, THEN the worker MUST reject the assignment. | Link a nested NPZ member twice. Check rejection before publication and successful preparation after removing the extra link. | TEST | `tests/native-worker.sh` |
-| CLI-043 | `docs/ref/native-worker.md` | IF a cancellation carries a stale manifest digest, THEN the worker MUST NOT create `STOP`. | Send a stale cancellation to a paused product. Check exit 1 and absence of the marker. | TEST | `tests/native-worker.sh` |
-| CLI-044 | `docs/ref/native-worker.md` | WHEN a valid cancellation repeats, the worker MUST acknowledge the request. | Cancel twice with the same verified manifest. Check `STOP_REQUESTED` and exit 0 both times. | TEST | `tests/native-worker.sh` |
-| CLI-045 | `docs/ref/native-worker.md` | WHEN a direct run pauses normally, the worker MUST return exit code 3. | Run with zero iterations. Check exit 3 and a `PAUSED` completion carrying the original assignment hash. | TEST | `tests/native-worker.sh` |
+| CLI-039 | `docs/ref/native-worker.md` | IF the executable digest differs, THEN the worker MUST reject the assignment. | Submit an incorrect executable digest. Check exit 1 and absence of the requested product. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-040 | `docs/ref/native-worker.md` | IF a config digest differs, THEN the worker MUST reject the assignment. | Supply an incorrect config digest on a new run. Check exit 1 without product creation. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-041 | `docs/ref/native-worker.md` | IF an assignment overrides the environment, THEN the worker MUST reject the assignment. | Submit a nonempty `env` with `PYTHONPATH`. Check exit 1 without dispatch. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-042 | `docs/ref/native-worker.md` | IF a winding input has multiple hard links, THEN the worker MUST reject the assignment. | Link a nested NPZ member twice. Check rejection before publication and successful preparation after removing the extra link. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-043 | `docs/ref/native-worker.md` | IF a cancellation carries a stale manifest digest, THEN the worker MUST NOT create `STOP`. | Send a stale cancellation to a paused product. Check exit 1 and absence of the marker. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-044 | `docs/ref/native-worker.md` | WHEN a valid cancellation repeats, the worker MUST acknowledge the request. | Cancel twice with the same verified manifest. Check `STOP_REQUESTED` and exit 0 both times. | TEST | `tests/scripts/native-worker.sh` |
+| CLI-045 | `docs/ref/native-worker.md` | WHEN a direct run pauses normally, the worker MUST return exit code 3. | Run with zero iterations. Check exit 3 and a `PAUSED` completion carrying the original assignment hash. | TEST | `tests/scripts/native-worker.sh` |
 
 ## C-CLI-009 Private local queue
 
@@ -239,11 +239,11 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-046 | `docs/ref/native-worker.md` | WHILE a consumer holds the queue lease, the queue MUST reject another consumer. | Hold the directory lock. Check that an overlapping single poll exits 1 with a busy diagnostic. | TEST | `tests/native-queue.sh` |
-| CLI-047 | `docs/ref/native-worker.md` | IF an inbox file has mode 0644, THEN the consumer MUST move it to `rejected/` before dispatch. | Publish an inbox file with mode 0644. Check exit 6 and the reason in `rejected/a-1/event.json` before dispatch. Publish it again with mode 0600 and check normal consumption. | TEST | `tests/native-queue.sh` |
-| CLI-048 | `docs/ref/native-worker.md` | IF an attempt ID repeats, THEN the queue MUST preserve the previous result. | Resubmit ID `a` with a different output. Check the duplicate reason in `rejected/a-2`, the retained pause record and no new product. | TEST | `tests/native-queue.sh` |
-| CLI-053 | `docs/ref/native-worker.md` | IF an inbox entry has an invalid name, THEN the consumer MUST move it to `rejected/` and keep polling. | Publish `editor.json~`. Check exit 6 and the reason in `rejected/editor_json_/event.json`. | TEST | `tests/native-queue.sh` |
-| CLI-049 | `docs/ref/native-worker.md` | WHEN an interrupted claim lacks a terminal record, the consumer MUST publish `RECONCILIATION_REQUIRED`. | Simulate interruption before and after workspace mutation. Check code 5 and the result digest for each claim. | TEST | `tests/native-queue.sh` |
-| CLI-050 | `docs/ref/native-worker.md` | The queue MUST NOT replay an interrupted claim. | Move an unexecuted job into `claimed`. Recover with one poll and check that the requested output remains absent. | TEST | `tests/native-queue.sh` |
-| CLI-051 | `docs/ref/native-worker.md` | IF a retained result digest differs, THEN the consumer MUST stop polling. | Append bytes to a terminal result. Check exit 1 and the changed result diagnostic at startup. | TEST | `tests/native-queue.sh` |
+| CLI-046 | `docs/ref/native-worker.md` | WHILE a consumer holds the queue lease, the queue MUST reject another consumer. | Hold the directory lock. Check that an overlapping single poll exits 1 with a busy diagnostic. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-047 | `docs/ref/native-worker.md` | IF an inbox file has mode 0644, THEN the consumer MUST move it to `rejected/` before dispatch. | Publish an inbox file with mode 0644. Check exit 6 and the reason in `rejected/a-1/event.json` before dispatch. Publish it again with mode 0600 and check normal consumption. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-048 | `docs/ref/native-worker.md` | IF an attempt ID repeats, THEN the queue MUST preserve the previous result. | Resubmit ID `a` with a different output. Check the duplicate reason in `rejected/a-2`, the retained pause record and no new product. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-053 | `docs/ref/native-worker.md` | IF an inbox entry has an invalid name, THEN the consumer MUST move it to `rejected/` and keep polling. | Publish `editor.json~`. Check exit 6 and the reason in `rejected/editor_json_/event.json`. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-049 | `docs/ref/native-worker.md` | WHEN an interrupted claim lacks a terminal record, the consumer MUST publish `RECONCILIATION_REQUIRED`. | Simulate interruption before and after workspace mutation. Check code 5 and the result digest for each claim. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-050 | `docs/ref/native-worker.md` | The queue MUST NOT replay an interrupted claim. | Move an unexecuted job into `claimed`. Recover with one poll and check that the requested output remains absent. | TEST | `tests/scripts/native-queue.sh` |
+| CLI-051 | `docs/ref/native-worker.md` | IF a retained result digest differs, THEN the consumer MUST stop polling. | Append bytes to a terminal result. Check exit 1 and the changed result diagnostic at startup. | TEST | `tests/scripts/native-queue.sh` |
 | CLI-052 | `docs/ref/native-worker.md` | WHEN the consumer publishes a terminal result, the queue MUST expose both files atomically. | Inspect `Attempt::publish` and `Staging::publish`. Confirm one exclusive directory rename after both files have been synchronized. | INSPECTION | `apps/native/worker_queue.cpp` |

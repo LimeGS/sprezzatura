@@ -55,8 +55,8 @@ component=components/cli/src/winding_field
 # This excludes local caches, credentials, build trees and unstaged edits.
 git ls-files --error-unmatch --stage -z -- CMakeLists.txt apps/native engine \
     "$component/native/predicates.cpp" "$component/native/predicates.h" "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
-    "$component/flattening/slim_cuda.cu" tests/native tests/native.sh \
-    'tests/native-*.sh' fixtures/oracle/coupled.rows docs/ref/native.md ':(glob)docs/**/native-*.md' \
+    "$component/flattening/slim_cuda.cu" tests/native tests/scripts/native.sh \
+    'tests/scripts/native-*.sh' tests/fixtures/oracle/coupled.rows docs/ref/native.md ':(glob)docs/**/native-*.md' \
     components/{cli,core}/LICENSE components/cli/THIRD_PARTY.md 'components/cli/licenses/*.txt' \
     > "$work/index"
 common=()
@@ -90,7 +90,7 @@ archive() {
 }
 mv "$source_dir/apps/native/README.md" "$source_dir/README.md"
 mv "$source_dir/apps/native/Dockerfile" "$source_dir/Dockerfile"
-bash tests/check-native-image.sh "$source_dir"
+bash tests/scripts/check-native-image.sh "$source_dir"
 archive "$source_dir"
 
 if [[ -n $build ]]; then

@@ -96,5 +96,5 @@ and sorted seed runs. Allow memory for the page cache and all local
 terms in each active window. The resulting mesh
 and raster still need memory. The renderer samples one layer in batches. Plan slab depth with the full XY
 plane size. A large Z dimension alone does not require a resident field.
-Inspect the [tests](../../tests/native-volume.sh) for corruption, restart
+Inspect the [tests](../../tests/scripts/native-volume.sh) for corruption, restart
 and calibration cases. Real scrolls require independent physical review.

@@ -24,12 +24,12 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-001 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST report `NOT_RUN`. | Request a release plan and check the returned status even when plan generation exits zero. | TEST | `tests/qualification_test.py` |
-| OPS-002 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST preserve the selected output path. | Request a dry plan with an unused path and confirm that the directory remains absent. | TEST | `tests/qualification_test.py` |
-| OPS-003 | `docs/migration/qualification.md` | IF a required input is missing, THEN the launcher MUST block the dependent job. | Remove a required input and confirm a `BLOCKED` job record without child execution. | TEST | `tests/qualification_test.py` |
-| OPS-004 | `docs/migration/qualification.md` | IF a pytest suite skips a case, THEN the launcher MUST NOT report campaign success. | Submit valid JUnit with two skipped cases. Verify an inconclusive job and both skip reasons in its record. | TEST | `tests/qualification_test.py` |
-| OPS-005 | `docs/migration/qualification.md` | IF JUnit counts contradict recorded cases, THEN the launcher MUST reject the suite. | Declare two tests for one case and check that `junit_status` returns `FAIL`. | TEST | `tests/qualification_test.py` |
-| OPS-006 | `docs/migration/qualification.md` | IF the source revision changes during execution, THEN the launcher MUST NOT report campaign success. | Change HEAD across otherwise successful checks and verify the inconclusive verdict and unverified tree flag. | TEST | `tests/qualification_test.py` |
+| OPS-001 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST report `NOT_RUN`. | Request a release plan and check the returned status even when plan generation exits zero. | TEST | `tests/unit/qualification_test.py` |
+| OPS-002 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST preserve the selected output path. | Request a dry plan with an unused path and confirm that the directory remains absent. | TEST | `tests/unit/qualification_test.py` |
+| OPS-003 | `docs/migration/qualification.md` | IF a required input is missing, THEN the launcher MUST block the dependent job. | Remove a required input and confirm a `BLOCKED` job record without child execution. | TEST | `tests/unit/qualification_test.py` |
+| OPS-004 | `docs/migration/qualification.md` | IF a pytest suite skips a case, THEN the launcher MUST NOT report campaign success. | Submit valid JUnit with two skipped cases. Verify an inconclusive job and both skip reasons in its record. | TEST | `tests/unit/qualification_test.py` |
+| OPS-005 | `docs/migration/qualification.md` | IF JUnit counts contradict recorded cases, THEN the launcher MUST reject the suite. | Declare two tests for one case and check that `junit_status` returns `FAIL`. | TEST | `tests/unit/qualification_test.py` |
+| OPS-006 | `docs/migration/qualification.md` | IF the source revision changes during execution, THEN the launcher MUST NOT report campaign success. | Change HEAD across otherwise successful checks and verify the inconclusive verdict and unverified tree flag. | TEST | `tests/unit/qualification_test.py` |
 
 ## C-OPS-002 Release evidence
 
@@ -51,12 +51,12 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-007 | `docs/migration/qualification.md` | The release checker MUST reject gate receipts for a different revision. | Replace the reviewed commit in one gate receipt and update its digest. Confirm that the gate remains outstanding. | TEST | `tests/qualification_test.py` |
-| OPS-008 | `docs/migration/qualification.md` | The release checker MUST reject an incomplete Studio operation inventory. | Give the deployed contract a second copy of one operation and check the inventory gap. | TEST | `tests/qualification_test.py` |
-| OPS-009 | `docs/migration/qualification.md` | The release checker MUST reject a deployed runtime that differs from its lock. | Change only the image ID in the adjacent lock. Confirm the candidate runtime gap. | TEST | `tests/qualification_test.py` |
-| OPS-010 | `docs/migration/qualification.md` | The release checker MUST reject gate artifacts with mismatched SHA-256 digests. | Declare 64 zeros as the digest of the existing multi-GPU receipt. Verify that the gate remains outstanding. | TEST | `tests/qualification_test.py` |
-| OPS-011 | `docs/migration/qualification.md` | The release checker MUST reject duplicate keys in submitted JSON receipts. | Repeat a receipt key and recompute its file digest. Confirm that the gate remains outstanding. | TEST | `tests/qualification_test.py` |
-| OPS-012 | `docs/migration/qualification.md` | The CLI product gate MUST require passing CPU and CUDA comparisons. | Submit a passing CPU verdict without CUDA evidence. Confirm that the full product gate remains inconclusive. | TEST | `tests/qualification_test.py` |
+| OPS-007 | `docs/migration/qualification.md` | The release checker MUST reject gate receipts for a different revision. | Replace the reviewed commit in one gate receipt and update its digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
+| OPS-008 | `docs/migration/qualification.md` | The release checker MUST reject an incomplete Studio operation inventory. | Give the deployed contract a second copy of one operation and check the inventory gap. | TEST | `tests/unit/qualification_test.py` |
+| OPS-009 | `docs/migration/qualification.md` | The release checker MUST reject a deployed runtime that differs from its lock. | Change only the image ID in the adjacent lock. Confirm the candidate runtime gap. | TEST | `tests/unit/qualification_test.py` |
+| OPS-010 | `docs/migration/qualification.md` | The release checker MUST reject gate artifacts with mismatched SHA-256 digests. | Declare 64 zeros as the digest of the existing multi-GPU receipt. Verify that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
+| OPS-011 | `docs/migration/qualification.md` | The release checker MUST reject duplicate keys in submitted JSON receipts. | Repeat a receipt key and recompute its file digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
+| OPS-012 | `docs/migration/qualification.md` | The CLI product gate MUST require passing CPU and CUDA comparisons. | Submit a passing CPU verdict without CUDA evidence. Confirm that the full product gate remains inconclusive. | TEST | `tests/unit/qualification_test.py` |
 
 ## C-OPS-003 Installed distributions
 
@@ -78,10 +78,10 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-013 | `docs/migration/isolated-products.md` | The package verifier MUST reject a wheel that differs from its recorded digest. | Substitute the Core wheel after indexing. Confirm a digest error before publication of `science.txt`. | TEST | `tests/package_test.py` |
-| OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `tests/installed_identity_test.py` |
-| OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/installed_identity_test.py` |
-| OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `tests/test_profiles_test.py` |
+| OPS-013 | `docs/migration/isolated-products.md` | The package verifier MUST reject a wheel that differs from its recorded digest. | Substitute the Core wheel after indexing. Confirm a digest error before publication of `science.txt`. | TEST | `tests/unit/package_test.py` |
+| OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `tests/unit/installed_identity_test.py` |
+| OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/unit/installed_identity_test.py` |
+| OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `tests/unit/test_profiles_test.py` |
 | OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/qualification/isolated_products.py` |
 
 ## C-OPS-004 Standalone CPU delivery
@@ -100,14 +100,14 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The packager uses temporary storage. Full isolation builds, tests and installs inside a separate filesystem with HTTP disabled.
 
-**Implementation** `tools/packaging/package-cpp.sh`, `tools/ci/test-cpp-isolated.sh`, `tests/native-isolation.sh`, `apps/native/Dockerfile`
+**Implementation** `tools/packaging/package-cpp.sh`, `tools/ci/test-cpp-isolated.sh`, `tests/scripts/native-isolation.sh`, `apps/native/Dockerfile`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-018 | `docs/guides/operations/native-package.md` | The source packager MUST exclude unstaged edits. | Inspect the file selection and extraction commands. Confirm both use the index even when the worktree differs. | INSPECTION | `tools/packaging/package-cpp.sh` |
 | OPS-019 | `docs/guides/operations/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/packaging/package-cpp.sh` |
 | OPS-020 | `docs/guides/operations/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/ci/test-cpp-isolated.sh` |
-| OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/native-isolation.sh` |
+| OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/scripts/native-isolation.sh` |
 
 ## C-OPS-005 Integrated worker images
 
@@ -129,10 +129,10 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-022 | `docs/migration/image.md` | The image builder MUST reject stale CLI source trees. | Substitute a different CLI tree in the package index. Verify staging fails with a stale tree diagnostic. | TEST | `tests/image_test.py` |
-| OPS-023 | `docs/migration/image.md` | The image builder MUST reject changed dependency pins. | Replace the local wheel list with a nested requirement. Confirm rejection before the image build. | TEST | `tests/image_test.py` |
+| OPS-022 | `docs/migration/image.md` | The image builder MUST reject stale CLI source trees. | Substitute a different CLI tree in the package index. Verify staging fails with a stale tree diagnostic. | TEST | `tests/unit/image_test.py` |
+| OPS-023 | `docs/migration/image.md` | The image builder MUST reject changed dependency pins. | Replace the local wheel list with a nested requirement. Confirm rejection before the image build. | TEST | `tests/unit/image_test.py` |
 | OPS-024 | `docs/migration/image.md` | WHERE staging alone is selected, the image builder MUST report `NOT_RUN`. | Inspect the stage-only branch for a `NOT_RUN` build result without Docker invocation. | INSPECTION | `tools/packaging/build_image.py` |
-| OPS-025 | `docs/migration/image.md` | The image builder MUST verify the installed payload by local image ID. | Inspect the simulated Docker invocation and confirm verification selects the inspected ID. | TEST | `tests/image_test.py` |
+| OPS-025 | `docs/migration/image.md` | The image builder MUST verify the installed payload by local image ID. | Inspect the simulated Docker invocation and confirm verification selects the inspected ID. | TEST | `tests/unit/image_test.py` |
 
 ## C-OPS-006 CPU reference replay
 
@@ -154,10 +154,10 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-026 | `docs/migration/golden-cpu.md` | The recorded replay MUST reject shared drift from the pinned products. | Change the same product hash in all three results. Confirm a failed verdict with recorded differences. | TEST | `tests/golden_cpu_test.py` |
-| OPS-027 | `docs/migration/golden-cpu.md` | IF memory admission fails, THEN the CPU comparison MUST fail. | Supply a resource denial alongside comparison products. Confirm rejection even when available digests agree. | TEST | `tests/golden_cpu_test.py` |
-| OPS-028 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject fixture UV errors above `1e-8` per coordinate. | Compare the fixture at the absolute tolerance and just beyond it. Confirm acceptance at the limit and rejection above it. | TEST | `tests/portable_cpu.py` |
-| OPS-029 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject changed face correspondence. | Reverse the reference correspondence while keeping UV error within tolerance. Confirm the portable verdict fails. | TEST | `tests/portable_cpu.py` |
+| OPS-026 | `docs/migration/golden-cpu.md` | The recorded replay MUST reject shared drift from the pinned products. | Change the same product hash in all three results. Confirm a failed verdict with recorded differences. | TEST | `tests/unit/golden_cpu_test.py` |
+| OPS-027 | `docs/migration/golden-cpu.md` | IF memory admission fails, THEN the CPU comparison MUST fail. | Supply a resource denial alongside comparison products. Confirm rejection even when available digests agree. | TEST | `tests/unit/golden_cpu_test.py` |
+| OPS-028 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject fixture UV errors above `1e-8` per coordinate. | Compare the fixture at the absolute tolerance and just beyond it. Confirm acceptance at the limit and rejection above it. | TEST | `tests/integration/portable_cpu.py` |
+| OPS-029 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject changed face correspondence. | Reverse the reference correspondence while keeping UV error within tolerance. Confirm the portable verdict fails. | TEST | `tests/integration/portable_cpu.py` |
 | OPS-030 | `docs/migration/qualification.md` | The installed Linux CLI replay MUST require all 242 cases without skips. | Inspect the replay step for both the exact case count and the JUnit acceptance check before proceeding. | INSPECTION | `.github/workflows/migration.yml` |
 
 ## C-OPS-007 Paired CPU timing
@@ -180,9 +180,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-031 | `docs/migration/benchmarks.md` | IF the frozen input changes, THEN the harness MUST reject the run. | Change the input bytes after freezing. Verify rejection before creation of the campaign directory. | TEST | `tests/bench_paired_test.py` |
+| OPS-031 | `docs/migration/benchmarks.md` | IF the frozen input changes, THEN the harness MUST reject the run. | Change the input bytes after freezing. Verify rejection before creation of the campaign directory. | TEST | `tests/unit/bench_paired_test.py` |
 | OPS-032 | `docs/migration/benchmarks.md` | The paired timing screen MUST require the documented sample counts and ratio bounds. | Inspect the paired gate. Require at least two warmup pairs and ten measured pairs. Confirm median Q ≤ 0.95, lower S > 1 and upper Q ≤ 1.05. | INSPECTION | `benchmarks/paired.py` |
-| OPS-033 | `docs/migration/benchmarks.md` | The report verifier MUST reject altered sample times. | Change a recorded elapsed time. Verify that recomputing the report raises a sample drift error. | TEST | `tests/bench_paired_test.py` |
+| OPS-033 | `docs/migration/benchmarks.md` | The report verifier MUST reject altered sample times. | Change a recorded elapsed time. Verify that recomputing the report raises a sample drift error. | TEST | `tests/unit/bench_paired_test.py` |
 
 ## C-OPS-008 Private GPU qualification
 
@@ -204,12 +204,12 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-034 | `docs/migration/gpu-runner.md` | The default GPU launcher MUST require both hardware campaigns. | Fail one campaign in the launcher fixture. Confirm both target names and a nonzero launcher exit. | TEST | `tests/gpu_launcher_test.py` |
-| OPS-035 | `docs/migration/gpu-runner.md` | WHERE single-device mode is selected, the launcher MUST run only `test-cuda`. | Pass `--single` in the launcher fixture. Confirm one campaign and no multi-GPU receipt. | TEST | `tests/gpu_launcher_test.py` |
-| OPS-036 | `docs/migration/gpu-runner.md` | IF the reviewed checkout changes during qualification, THEN the launcher MUST reject the run. | Modify the fixture checkout before the final comparison. Verify nonzero exit and the checkout diagnostic. | TEST | `tests/gpu_launcher_test.py` |
-| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/qualification_test.py` |
-| OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/qualification_test.py` |
-| OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/qualification_test.py` |
+| OPS-034 | `docs/migration/gpu-runner.md` | The default GPU launcher MUST require both hardware campaigns. | Fail one campaign in the launcher fixture. Confirm both target names and a nonzero launcher exit. | TEST | `tests/unit/gpu_launcher_test.py` |
+| OPS-035 | `docs/migration/gpu-runner.md` | WHERE single-device mode is selected, the launcher MUST run only `test-cuda`. | Pass `--single` in the launcher fixture. Confirm one campaign and no multi-GPU receipt. | TEST | `tests/unit/gpu_launcher_test.py` |
+| OPS-036 | `docs/migration/gpu-runner.md` | IF the reviewed checkout changes during qualification, THEN the launcher MUST reject the run. | Modify the fixture checkout before the final comparison. Verify nonzero exit and the checkout diagnostic. | TEST | `tests/unit/gpu_launcher_test.py` |
+| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/unit/qualification_test.py` |
+| OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/unit/qualification_test.py` |
+| OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/unit/qualification_test.py` |
 | OPS-040 | `docs/migration/gpu-runner.md` | The private GPU workflow MUST restrict execution to reviewed revisions on `main`. | Inspect the job predicate for manual dispatch, private repository identity, main ref and exact input SHA equality. | INSPECTION | `.github/workflows/gpu-qualification.yml` |
 
 ## C-OPS-009 Standalone GPU smoke test
@@ -228,13 +228,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The script compiles a temporary probe and writes private fields, receipts and tool digests. Each retry uses a fresh directory.
 
-**Implementation** `tests/native-gpu.sh`
+**Implementation** `tests/scripts/native-gpu.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-041 | `docs/tutorials/native-gpu.md` | IF a requested GPU backend fails, THEN the native smoke test MUST NOT retry on CPU. | Inspect the error path from CUDA library lookup and solver execution. Confirm that failure stops publication of a successful summary. | INSPECTION | `tests/native-gpu.sh` |
-| OPS-042 | `docs/tutorials/native-gpu.md` | The smoke test MUST require identical preparation arrays across devices. | Inspect the byte comparisons for target, weights and observation masks before field acceptance. | INSPECTION | `tests/native-gpu.sh` |
-| OPS-043 | `docs/tutorials/native-gpu.md` | The smoke test MUST reject scaled field differences above `1e-6`. | Inspect the field loop for finite differences scaled by `max(1, abs(cpu))` and the inclusive maximum bound. | INSPECTION | `tests/native-gpu.sh` |
+| OPS-041 | `docs/tutorials/native-gpu.md` | IF a requested GPU backend fails, THEN the native smoke test MUST NOT retry on CPU. | Inspect the error path from CUDA library lookup and solver execution. Confirm that failure stops publication of a successful summary. | INSPECTION | `tests/scripts/native-gpu.sh` |
+| OPS-042 | `docs/tutorials/native-gpu.md` | The smoke test MUST require identical preparation arrays across devices. | Inspect the byte comparisons for target, weights and observation masks before field acceptance. | INSPECTION | `tests/scripts/native-gpu.sh` |
+| OPS-043 | `docs/tutorials/native-gpu.md` | The smoke test MUST reject scaled field differences above `1e-6`. | Inspect the field loop for finite differences scaled by `max(1, abs(cpu))` and the inclusive maximum bound. | INSPECTION | `tests/scripts/native-gpu.sh` |
 
 ## C-OPS-010 SLIM crop and export comparisons
 
@@ -256,10 +256,10 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-044 | `docs/migration/slim.md` | The crop verifier MUST reject seed bytes that differ from their pinned digest. | Append one byte after pinning the OBJ digest. Verify a changed-input error before the solver runs. | TEST | `tests/slim_cuda_check_test.py` |
-| OPS-045 | `docs/migration/slim.md` | The crop verifier MUST reject inverted triangles. | Reverse the fixture UV order. Confirm a decoded geometry error. | TEST | `tests/slim_cuda_check_test.py` |
-| OPS-046 | `docs/migration/slim.md` | The crop verifier MUST reject a convergence claim that contradicts the frozen stop reason. | Mark the recorded unconverged 200-step case as converged. Confirm rejection with unchanged coordinates. | TEST | `tests/slim_cuda_check_test.py` |
-| OPS-047 | `docs/migration/slim.md` | The sheet replay checker MUST reject fallback faces. | Rehash a complete export that sets faces aside. Verify the checker still rejects the product. | TEST | `tests/sheet_exports_test.py` |
+| OPS-044 | `docs/migration/slim.md` | The crop verifier MUST reject seed bytes that differ from their pinned digest. | Append one byte after pinning the OBJ digest. Verify a changed-input error before the solver runs. | TEST | `tests/unit/slim_cuda_check_test.py` |
+| OPS-045 | `docs/migration/slim.md` | The crop verifier MUST reject inverted triangles. | Reverse the fixture UV order. Confirm a decoded geometry error. | TEST | `tests/unit/slim_cuda_check_test.py` |
+| OPS-046 | `docs/migration/slim.md` | The crop verifier MUST reject a convergence claim that contradicts the frozen stop reason. | Mark the recorded unconverged 200-step case as converged. Confirm rejection with unchanged coordinates. | TEST | `tests/unit/slim_cuda_check_test.py` |
+| OPS-047 | `docs/migration/slim.md` | The sheet replay checker MUST reject fallback faces. | Rehash a complete export that sets faces aside. Verify the checker still rejects the product. | TEST | `tests/unit/sheet_exports_test.py` |
 | OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/ci/check_cudss_direct.py` |
 
 ## C-OPS-011 Private CPU pilot recovery
@@ -282,8 +282,8 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-049 | `docs/migration/private-cpu.md` | The pilot packager MUST reject a profile from another revision. | Use a stale candidate in the fixture profile and check that assembly fails before output creation. | TEST | `tests/cpu_package_test.py` |
-| OPS-050 | `docs/migration/private-cpu.md` | The recovery checker MUST reject damaged generation data. | Alter a generation while retaining its original `CURRENT` pointer. Verify a checksum mismatch. | TEST | `tests/cpu_package_test.py` |
+| OPS-049 | `docs/migration/private-cpu.md` | The pilot packager MUST reject a profile from another revision. | Use a stale candidate in the fixture profile and check that assembly fails before output creation. | TEST | `tests/unit/cpu_package_test.py` |
+| OPS-050 | `docs/migration/private-cpu.md` | The recovery checker MUST reject damaged generation data. | Alter a generation while retaining its original `CURRENT` pointer. Verify a checksum mismatch. | TEST | `tests/unit/cpu_package_test.py` |
 | OPS-051 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST preserve the original paused generation. | Inspect the copy, resume and final checks. Confirm the stopped session retains its original generation after resuming the copy. | INSPECTION | `tools/packaging/package_cpu.py` |
 | OPS-052 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST require identical resumed and uninterrupted reports. | Trace the final report byte comparison for width four at budget 128. Confirm that a mismatch prevents acceptance. | INSPECTION | `tools/packaging/package_cpu.py` |
 
@@ -307,9 +307,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-053 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/remote_cpu_test.py` |
-| OPS-054 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/remote_cpu_test.py` |
-| OPS-055 | `docs/guides/operations/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/remote_cpu_test.py` |
+| OPS-053 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/unit/remote_cpu_test.py` |
+| OPS-054 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/unit/remote_cpu_test.py` |
+| OPS-055 | `docs/guides/operations/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/unit/remote_cpu_test.py` |
 
 ## C-OPS-013 Coordinated database recovery
 
@@ -331,8 +331,8 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-056 | `docs/migration/rollback.md` | The backup command MUST exclude the PostgreSQL password from `pg_dump` arguments. | Supply an encoded test password. Verify the captured `pg_dump` URL contains no password. | TEST | `tests/backup_test.py` |
-| OPS-057 | `docs/migration/rollback.md` | The backup command MUST reject an empty PostgreSQL dump. | Simulate a successful `pg_dump` exit with zero output bytes. Verify the backup command reports an empty dump. | TEST | `tests/backup_test.py` |
+| OPS-056 | `docs/migration/rollback.md` | The backup command MUST exclude the PostgreSQL password from `pg_dump` arguments. | Supply an encoded test password. Verify the captured `pg_dump` URL contains no password. | TEST | `tests/unit/backup_test.py` |
+| OPS-057 | `docs/migration/rollback.md` | The backup command MUST reject an empty PostgreSQL dump. | Simulate a successful `pg_dump` exit with zero output bytes. Verify the backup command reports an empty dump. | TEST | `tests/unit/backup_test.py` |
 | OPS-058 | `docs/migration/rollback.md` | The restore checker MUST reject corrupt managed files. | Inspect the file loop and exit path. Confirm a digest mismatch increments the corruption count and yields a nonzero exit. | INSPECTION | `studio/tools/restore_test.py` |
 
 ## C-OPS-014 Studio candidate capture
@@ -380,21 +380,21 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-063 | `docs/guides/operations/native-events.md` | WHEN a working command starts, the command MUST append a `run.start` record to the sibling event log. | Run the demo in a new directory. Check the schema name and command in the first line of `scan.events.jsonl`. | TEST | `tests/native-events.sh` |
-| OPS-064 | `docs/guides/operations/native-events.md` | WHEN a pipeline stage ends, the engine MUST append a `stage.end` record with the final status. | Run the demo. Count one `stage.start` and one `stage.end` with status `ok` for each of five stages. | TEST | `tests/native-events.sh` |
-| OPS-065 | `docs/guides/operations/native-events.md` | IF a command fails, THEN the command MUST record the complete error message before `run.end`. | Repeat the demo on its existing directory. Check the `error` record and the `run.end` record with exit code 1. | TEST | `tests/native-events.sh` |
+| OPS-063 | `docs/guides/operations/native-events.md` | WHEN a working command starts, the command MUST append a `run.start` record to the sibling event log. | Run the demo in a new directory. Check the schema name and command in the first line of `scan.events.jsonl`. | TEST | `tests/scripts/native-events.sh` |
+| OPS-064 | `docs/guides/operations/native-events.md` | WHEN a pipeline stage ends, the engine MUST append a `stage.end` record with the final status. | Run the demo. Count one `stage.start` and one `stage.end` with status `ok` for each of five stages. | TEST | `tests/scripts/native-events.sh` |
+| OPS-065 | `docs/guides/operations/native-events.md` | IF a command fails, THEN the command MUST record the complete error message before `run.end`. | Repeat the demo on its existing directory. Check the `error` record and the `run.end` record with exit code 1. | TEST | `tests/scripts/native-events.sh` |
 | OPS-066 | `docs/guides/operations/native-events.md` | The event writer MUST preserve an error message of 5000 bytes without truncation. | Record a 5000-byte message. Compare the parsed `message` member with the original text. | TEST | `tests/native/events.cpp` |
 | OPS-067 | `docs/guides/operations/native-events.md` | IF the process receives SIGKILL, THEN the event log MUST contain only complete JSON lines. | Kill a child that writes progress and heartbeats. Parse every line and confirm the absence of `run.end`. | TEST | `tests/native/events.cpp` |
 | OPS-068 | `docs/guides/operations/native-events.md` | IF no progress occurs within the stall limit, THEN the watchdog MUST record one `stall` warning. | Set a 0.1 s limit and wait without progress. Report progress and wait again. Count two warnings for two episodes. | TEST | `tests/native/events.cpp` |
 | OPS-069 | `docs/guides/operations/native-events.md` | WHILE the policy is `stop`, the watchdog MUST request a pause for each warning. | Select the stop policy and exceed the stall limit. Check that `stop_requested` changes from false to true. | TEST | `tests/native/events.cpp` |
 | OPS-070 | `docs/guides/operations/native-events.md` | IF a reported residual is not finite, THEN the event writer MUST record a `residual_nonfinite` warning. | Report a NaN residual. Check one warning and a `null` residual in the progress record. | TEST | `tests/native/events.cpp` |
-| OPS-071 | `docs/guides/operations/native-events.md` | The `verify` and `status` commands MUST NOT create an event log. | Run `verify` and `status` on a completed demo. Confirm that no log exists beside the workflow directory. | TEST | `tests/native-events.sh` |
-| OPS-072 | `docs/guides/operations/native-events.md` | WHEN an attempt resumes a workflow, the command MUST append to the existing log with the next attempt number. | Pause a run at the field stage and resume it. Check attempt 2 in the last record and five stage starts in total. | TEST | `tests/native-events.sh` |
+| OPS-071 | `docs/guides/operations/native-events.md` | The `verify` and `status` commands MUST NOT create an event log. | Run `verify` and `status` on a completed demo. Confirm that no log exists beside the workflow directory. | TEST | `tests/scripts/native-events.sh` |
+| OPS-072 | `docs/guides/operations/native-events.md` | WHEN an attempt resumes a workflow, the command MUST append to the existing log with the next attempt number. | Pause a run at the field stage and resume it. Check attempt 2 in the last record and five stage starts in total. | TEST | `tests/scripts/native-events.sh` |
 | OPS-073 | `docs/guides/operations/native-events.md` | IF a fatal signal arrives, THEN the engine MUST append a `crash` record with the signal number. | Raise SIGSEGV in a child with an open log. Check one `crash` record with signal 11. | TEST | `tests/native/events.cpp` |
 | OPS-074 | `docs/guides/operations/native-events.md` | WHEN the condition of a stall warning ends, the watchdog MUST append a `recovered` record. | Exceed the stall limit and then report progress. Count one `recovered` record. | TEST | `tests/native/events.cpp` |
 | OPS-075 | `docs/guides/operations/native-events.md` | WHERE the NVIDIA management library is present, the watchdog MUST add one `gpus` entry for each visible GPU to the heartbeat. | Load a stand-in library with two devices. Check two `gpus` entries with their counters in each heartbeat. | TEST | `tests/native/events.cpp` |
 | OPS-076 | `docs/guides/operations/native-events.md` | The watchdog MUST NOT request a pause for a `gpu_idle` warning. | Select the stop policy with two idle devices. Check one warning with action `none` and no stop request. | TEST | `tests/native/events.cpp` |
-| OPS-077 | `docs/guides/operations/native-events.md` | WHEN a worker attempt starts work, the worker MUST append its records to the log beside the job output. | Run one paused worker job. Check one `run.start` with a `worker` command and a `run.end` with exit code 3. | TEST | `tests/native-worker.sh` |
+| OPS-077 | `docs/guides/operations/native-events.md` | WHEN a worker attempt starts work, the worker MUST append its records to the log beside the job output. | Run one paused worker job. Check one `run.start` with a `worker` command and a `run.end` with exit code 3. | TEST | `tests/scripts/native-worker.sh` |
 
 ## C-OPS-016 Local run monitoring
 
@@ -416,13 +416,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-078 | `docs/guides/operations/native-events.md` | The readers MUST NOT modify the event log. | Hash the log of a finished demo. Run `monitor` and `report`. Compare the hash. | TEST | `tests/native-events.sh` |
-| OPS-079 | `docs/guides/operations/native-events.md` | IF the latest attempt ended with an error, THEN the `monitor` command MUST exit with code 6. | Repeat the demo on its existing directory. Check exit code 6 and the error text in the snapshot. | TEST | `tests/native-events.sh` |
-| OPS-080 | `docs/guides/operations/native-events.md` | IF the latest attempt ended paused, THEN the `monitor` command MUST exit with code 3. | Stop a run at the field stage. Check exit code 3 from `monitor --once`. | TEST | `tests/native-events.sh` |
+| OPS-078 | `docs/guides/operations/native-events.md` | The readers MUST NOT modify the event log. | Hash the log of a finished demo. Run `monitor` and `report`. Compare the hash. | TEST | `tests/scripts/native-events.sh` |
+| OPS-079 | `docs/guides/operations/native-events.md` | IF the latest attempt ended with an error, THEN the `monitor` command MUST exit with code 6. | Repeat the demo on its existing directory. Check exit code 6 and the error text in the snapshot. | TEST | `tests/scripts/native-events.sh` |
+| OPS-080 | `docs/guides/operations/native-events.md` | IF the latest attempt ended paused, THEN the `monitor` command MUST exit with code 3. | Stop a run at the field stage. Check exit code 3 from `monitor --once`. | TEST | `tests/scripts/native-events.sh` |
 | OPS-081 | `docs/guides/operations/native-events.md` | WHILE a warning is active on an open attempt, the snapshot MUST report exit code 5. | Exceed the stall limit in a live process. Check the `warning` state and code 5. | TEST | `tests/native/events.cpp` |
-| OPS-082 | `docs/guides/operations/native-events.md` | IF the recorded process no longer exists without an end record, THEN the snapshot MUST report the state `lost`. | Record a start for a live process and kill it. Check the `lost` state and exit code 6. | TEST | `tests/native-events.sh` |
+| OPS-082 | `docs/guides/operations/native-events.md` | IF the recorded process no longer exists without an end record, THEN the snapshot MUST report the state `lost`. | Record a start for a live process and kill it. Check the `lost` state and exit code 6. | TEST | `tests/scripts/native-events.sh` |
 | OPS-083 | `docs/guides/operations/native-events.md` | IF a log line is not a complete JSON object, THEN the readers MUST count it in `skipped_lines`. | Append three damaged lines. Check `skipped_lines` 3 and unchanged attempts in the report. | TEST | `tests/native/events.cpp` |
-| OPS-084 | `docs/guides/operations/native-events.md` | WHEN `monitor` follows an open attempt, the command MUST return after the attempt ends. | Follow a live run with a 0.05 s interval. Check that the last line reports the `ok` state. | TEST | `tests/native-events.sh` |
+| OPS-084 | `docs/guides/operations/native-events.md` | WHEN `monitor` follows an open attempt, the command MUST return after the attempt ends. | Follow a live run with a 0.05 s interval. Check that the last line reports the `ok` state. | TEST | `tests/scripts/native-events.sh` |
 
 ## C-OPS-017 Complete solver error text
 
@@ -467,9 +467,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-087 | `docs/guides/operations/native-events.md` | WHEN a command fails, the command MUST record the failure class in the `error` record and on standard error. | Repeat a demo into an existing directory. Check class `input` in the log, on standard error and as `error_class` in `monitor`. | TEST | `tests/native-events.sh` |
-| OPS-088 | `docs/guides/field/native-sweeps.md` | WHEN `scroll solve` takes the workspace lock, the solver MUST remove stale `.sweep-*` staging directories. | Plant a hidden sweep copy. Check that the next solve removes it. | TEST | `tests/native-integration.sh` |
-| OPS-089 | `docs/guides/field/native-sweeps.md` | WHEN `--keep-sweeps K` is set, the solver MUST keep the field of the latest K sweeps and the receipt chain of all sweeps. | Solve with `--keep-sweeps 1`. Check the `PRUNED` marker of sweep 0, the retained latest field, a verified replay and a rejected replay after the marker is removed. | TEST | `tests/native-integration.sh` |
+| OPS-087 | `docs/guides/operations/native-events.md` | WHEN a command fails, the command MUST record the failure class in the `error` record and on standard error. | Repeat a demo into an existing directory. Check class `input` in the log, on standard error and as `error_class` in `monitor`. | TEST | `tests/scripts/native-events.sh` |
+| OPS-088 | `docs/guides/field/native-sweeps.md` | WHEN `scroll solve` takes the workspace lock, the solver MUST remove stale `.sweep-*` staging directories. | Plant a hidden sweep copy. Check that the next solve removes it. | TEST | `tests/scripts/native-integration.sh` |
+| OPS-089 | `docs/guides/field/native-sweeps.md` | WHEN `--keep-sweeps K` is set, the solver MUST keep the field of the latest K sweeps and the receipt chain of all sweeps. | Solve with `--keep-sweeps 1`. Check the `PRUNED` marker of sweep 0, the retained latest field, a verified replay and a rejected replay after the marker is removed. | TEST | `tests/scripts/native-integration.sh` |
 | OPS-090 | `docs/guides/field/native-sweeps.md` | IF the output filesystem cannot hold one more generation, THEN the solver MUST fail before the sweep starts. | Inspect the free space check and the `posix_fallocate` reservation in `scroll_solve`. | INSPECTION | `engine/src/workflow/sweeps.cpp` |
 | OPS-091 | `docs/guides/operations/native-events.md` | WHEN a second SIGINT or SIGTERM arrives, the command MUST end at once with the default action. | Inspect the signal handlers of the workflow and prepared commands. | INSPECTION | `apps/native/workflow.cpp` |
 | OPS-092 | `docs/guides/operations/native-events.md` | WHEN a system call fails, the error MUST carry the errno text. | Inspect `wf::sys::require_io` and its use at file, sync and publication calls. | INSPECTION | `engine/src/workflow/system_error.hpp` |

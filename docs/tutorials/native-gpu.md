@@ -1,6 +1,6 @@
 # Native single-GPU smoke test
 
-[tests/native-gpu.sh](../../tests/native-gpu.sh) runs the resident field solver
+[tests/native-gpu.sh](../../tests/scripts/native-gpu.sh) runs the resident field solver
 on CPU and then on `cuda:0`. It exits unsuccessfully if any requested backend
 is missing or fails, with no retry on CPU. Set `CUDA_VISIBLE_DEVICES` before
 launch to select one allocated GPU. The campaign runs locally without Python.
@@ -21,7 +21,7 @@ following commands from the source root.
 ```sh
 cmake -S . -B build-gpu -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CUDA=ON
 cmake --build build-gpu --target sprezzatura wf_cuda --parallel 2
-tests/native-gpu.sh --build build-gpu --output /tmp/native-smoke
+tests/scripts/native-gpu.sh --build build-gpu --output /tmp/native-smoke
 ```
 
 By default the script uses `build-gpu/libwf_cuda.so`. An explicit
@@ -32,7 +32,7 @@ a GPU, use `--cpu-only` with a native build. That mode produces `CPU_ONLY`
 and rejects GPU options. The check still needs the CLI and static libraries.
 
 ```sh
-tests/native-gpu.sh --build build-gpu --cpu-only --output /tmp/native-smoke-cpu
+tests/scripts/native-gpu.sh --build build-gpu --cpu-only --output /tmp/native-smoke-cpu
 ```
 
 For optional SLIM coverage, configure the same build with
@@ -42,7 +42,7 @@ Build the additional targets and request both GPU checks.
 
 ```sh
 cmake --build build-gpu --target workflow_slim_cpu_test wf_cudss --parallel 2
-tests/native-gpu.sh --build build-gpu --cudss --output /tmp/native-smoke-slim
+tests/scripts/native-gpu.sh --build build-gpu --cudss --output /tmp/native-smoke-slim
 ```
 
 The separate cuDSS test checks energy and convergence on the small fixture
@@ -74,7 +74,7 @@ half-open ZYX and the XYZ origin describes the first retained sample.
 Save the example as `/tmp/native-smoke/crop.json` after the default run.
 
 ```sh
-tests/native-gpu.sh --build build-gpu --recipe /tmp/native-smoke/crop.json \
+tests/scripts/native-gpu.sh --build build-gpu --recipe /tmp/native-smoke/crop.json \
   --output /tmp/native-smoke-crop
 ```
 

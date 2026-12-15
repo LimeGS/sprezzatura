@@ -18,7 +18,7 @@ rename and fsync. Run this example from the integration checkout root.
 from hashlib import sha256
 from sprezzatura import Session
 
-session = Session("fixtures/oracle/coupled.rows", "trial", backend="cpu", block_size=4)
+session = Session("tests/fixtures/oracle/coupled.rows", "trial", backend="cpu", block_size=4)
 policy = sha256(b"relative_residual <= 1e-8, revision 1").hexdigest()
 
 def stop(event):

@@ -157,7 +157,7 @@ def read_links(root):
                     not re.fullmatch(
                         r"(?:[a-z0-9_-]+/)*[a-z0-9_-]+\.(?:cpp|py|sh)", test
                     )
-                    or not (root / "tests" / test).is_file()
+                    or not (root / test).is_file()
                 ):
                     raise ValueError(f"missing test for {module} {symbol}")
             elif kind not in {"gap", "ai", "reference", "control"} or any(

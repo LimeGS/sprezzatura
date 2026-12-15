@@ -40,7 +40,7 @@ make test-packages PYTHON=python OUT="$work/products"
 python -m build --wheel --no-isolation -o "$work/sdk" python/sprezzatura
 uv pip install --python "$SCIENCE_PYTHON" --offline --no-index --no-deps \
   "$work/products/core/"*.whl "$work/products/cli/"*.whl "$work/sdk/"*.whl
-"$SCIENCE_PYTHON" -I tests/native_field_pipeline.py
+"$SCIENCE_PYTHON" -I tests/integration/native_field_pipeline.py
 ```
 
 These commands target Linux. Build the shared libraries and all three

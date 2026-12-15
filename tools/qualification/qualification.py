@@ -37,24 +37,24 @@ FIELD_NATIVE = {
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.
 FIELD_SUITES = {
-    "field-reference": "tests/native_field.py",
-    "field-fibres": "tests/native_fibres.py",
-    "field-preconditioners": "tests/native_preconditioners.py",
-    "field-schwarz": "tests/native_schwarz.py",
-    "field-plan": "tests/native_plan.py",
-    "field-restrict": "tests/native_restrict.py",
-    "field-relations": "tests/native_relations.py",
-    "field-buffers": "tests/native_buffers.py",
-    "field-coarse": "tests/native_coarse.py",
-    "field-energy": "tests/native_energy.py",
-    "field-exact": "tests/native_exact.py",
-    "field-global": "tests/native_global.py",
-    "field-checkpoint": "tests/native_checkpoint.py",
-    "field-blocks": "tests/native_blocks.py",
-    "field-pipeline": "tests/native_field_pipeline.py",
-    "scientific-sdk": "tests/scientific_sdk.py",
-    "sdk-notebook": "tests/sdk_notebook.py",
-    "cudss-reference": "tests/cudss_direct.py",
+    "field-reference": "tests/integration/native_field.py",
+    "field-fibres": "tests/integration/native_fibres.py",
+    "field-preconditioners": "tests/integration/native_preconditioners.py",
+    "field-schwarz": "tests/integration/native_schwarz.py",
+    "field-plan": "tests/integration/native_plan.py",
+    "field-restrict": "tests/integration/native_restrict.py",
+    "field-relations": "tests/integration/native_relations.py",
+    "field-buffers": "tests/integration/native_buffers.py",
+    "field-coarse": "tests/integration/native_coarse.py",
+    "field-energy": "tests/integration/native_energy.py",
+    "field-exact": "tests/integration/native_exact.py",
+    "field-global": "tests/integration/native_global.py",
+    "field-checkpoint": "tests/integration/native_checkpoint.py",
+    "field-blocks": "tests/integration/native_blocks.py",
+    "field-pipeline": "tests/integration/native_field_pipeline.py",
+    "scientific-sdk": "tests/integration/scientific_sdk.py",
+    "sdk-notebook": "tests/integration/sdk_notebook.py",
+    "cudss-reference": "tests/integration/cudss_direct.py",
 }
 ACTIONS = (
     "test-cpu",
@@ -146,7 +146,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add("fast", py, "tools/repo/check.py", "check-fast")
         add("catalog", py, "tools/repo/catalog.py", "--check")
     if cpu or resume or lean:
-        add("native", "bash", "tests/native.sh", out / "native")
+        add("native", "bash", "tests/scripts/native.sh", out / "native")
     if cpu:
         reference = ["--core", os.environ["CORE"]] if os.environ.get("CORE") else []
         add(
@@ -224,7 +224,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "ct-reference",
             science,
             "-I",
-            "tests/native_ct.py",
+            "tests/integration/native_ct.py",
             library,
             requires=("ct-native", "installed-identity"),
         )
@@ -254,7 +254,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "grid-reference",
             science,
             "-I",
-            "tests/native_grid.py",
+            "tests/integration/native_grid.py",
             build_dir / "grid_test",
             requires=("grid-native", "installed-identity"),
         )
@@ -309,7 +309,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "sdk-cli",
             science,
             "-I",
-            "tests/native_prepared.py",
+            "tests/integration/native_prepared.py",
             requires=("native", "installed-identity"),
         )
         if cpu:
@@ -478,7 +478,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-field",
             science,
             "-I",
-            "tests/cuda_field.py",
+            "tests/integration/cuda_field.py",
             cuda_dir / "libwf_cuda.so",
             "--device",
             "0",
@@ -490,7 +490,7 @@ def plan(action: str, out: Path) -> list[Check]:
                 "cuda-field-multi",
                 science,
                 "-I",
-                "tests/cuda_multi_field.py",
+                "tests/integration/cuda_multi_field.py",
                 cuda_dir / "libwf_cuda.so",
                 requires=("cuda-field",),
                 backend="multi-gpu",
@@ -528,7 +528,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-notebook",
             science,
             "-I",
-            "tests/sdk_notebook.py",
+            "tests/integration/sdk_notebook.py",
             "--cuda-export",
             backend="cuda",
             requires=("cuda-field", "installed-identity"),

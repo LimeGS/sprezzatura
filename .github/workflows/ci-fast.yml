@@ -63,7 +63,7 @@ jobs:
         run: |
           python -m pip install PyYAML==6.0.3
           make check-fast PYTHON=python
-          python -I tests/ci_workflows.py
+          python -I tests/integration/ci_workflows.py
       - name: Check the C API reference
         run: make docs-check
       - name: Build the engine and run its tests

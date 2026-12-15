@@ -72,29 +72,29 @@ if(BUILD_TESTING)
   add_executable(workflow_provider_fixture ${PROJECT_SOURCE_DIR}/tests/native/provider.cpp)
   target_link_libraries(workflow_provider_fixture PRIVATE wf_workflow)
   wf_flags(workflow_provider_fixture)
-  add_test(NAME workflow-isolation COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-isolation.sh
+  add_test(NAME workflow-isolation COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-isolation.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME workflow-integration COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-integration.sh
+  add_test(NAME workflow-integration COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-integration.sh
            $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_winding_import_test>
            $<TARGET_FILE:workflow_turn_test> $<TARGET_FILE:workflow_provider_fixture>
            ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME workflow-worker COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-worker.sh
+  add_test(NAME workflow-worker COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-worker.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:workflow_winding_import_test>)
-  add_test(NAME workflow-queue COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-queue.sh
+  add_test(NAME workflow-queue COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-queue.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME workflow-volume COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-volume.sh
+  add_test(NAME workflow-volume COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-volume.sh
            $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_turn_test>
            $<TARGET_FILE:workflow_resample_test> $<TARGET_FILE:workflow_winding_import_test>
            ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:workflow_infer_tiles_test>)
   add_test(NAME workflow-rolled COMMAND workflow_slim_cpu_test --rolled)
   add_library(wf_nvml_stub MODULE ${PROJECT_SOURCE_DIR}/tests/native/nvml_stub.cpp)
   add_test(NAME workflow-event-gpu COMMAND workflow_events_test $<TARGET_FILE:wf_nvml_stub>)
-  add_test(NAME workflow-event-log COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-events.sh
+  add_test(NAME workflow-event-log COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-events.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-mcp.sh
+  add_test(NAME workflow-mcp COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-mcp.sh
            $<TARGET_FILE:sprezzatura>)
-  add_test(NAME workflow-sheets COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-sheets.sh
+  add_test(NAME workflow-sheets COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-sheets.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
-  add_test(NAME workflow-cli COMMAND bash ${PROJECT_SOURCE_DIR}/tests/native-workflow.sh
+  add_test(NAME workflow-cli COMMAND bash ${PROJECT_SOURCE_DIR}/tests/scripts/native-workflow.sh
            $<TARGET_FILE:sprezzatura> ${CMAKE_CURRENT_BINARY_DIR})
 endif()

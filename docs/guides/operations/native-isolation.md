@@ -69,7 +69,7 @@ From the full checkout or unpacked source archive, you can run the trap test
 alone against an existing trusted installation.
 
 ```sh
-bash tests/native-isolation.sh /absolute/prefix/bin/sprezzatura /tmp
+bash tests/scripts/native-isolation.sh /absolute/prefix/bin/sprezzatura /tmp
 ```
 
 This standalone test detects command name collisions and changes in

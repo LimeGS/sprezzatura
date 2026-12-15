@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fractions import Fraction as Q
 from pathlib import Path
 
-FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "oracle"
+FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "oracle"
 CASES = ("ramp", "coupled", "constant")
 CORE_TREE = "cf323dfb88c853c37ab8455d35453526a6cca561"
 RTOL = 1e-12

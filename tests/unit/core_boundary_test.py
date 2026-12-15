@@ -6,7 +6,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-COMPONENTS = Path(__file__).resolve().parents[1] / "components"
+COMPONENTS = Path(__file__).resolve().parents[2] / "components"
 CORE = tomllib.loads((COMPONENTS / "core/pyproject.toml").read_text())["tool"][
     "setuptools"
 ]["py-modules"]

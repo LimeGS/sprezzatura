@@ -104,7 +104,7 @@ The commands leave the parent shell's GPU interpreter unchanged.
   (
     cd components/cli
     "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short \
-      @../../tests/cli-regressions.txt \
+      @../../tests/data/cli-regressions.txt \
       tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls \
       tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary \
       tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory \
@@ -120,7 +120,7 @@ report = Path(sys.argv[1])
 if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
     raise SystemExit("incomplete installed CLI replay")
 PY
-  "$SCIENCE_PYTHON" -I tests/scientific_sdk.py --sheets
+  "$SCIENCE_PYTHON" -I tests/integration/scientific_sdk.py --sheets
   "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$WORK/portable"
 )
 ```

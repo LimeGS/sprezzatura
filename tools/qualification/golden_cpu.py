@@ -92,7 +92,7 @@ def identities() -> dict:
         "provenance",
         "tools/qualification/golden_cpu.py",
         "tools/qualification/portable_cpu.py",
-        "fixtures/oracle/uv-2.1.1.json",
+        "tests/fixtures/oracle/uv-2.1.1.json",
         "tools/repo/sources.py",
         "tools/qualification/verify_cli_import.py",
     ):

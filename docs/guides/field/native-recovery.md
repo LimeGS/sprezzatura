@@ -137,7 +137,7 @@ See the [C++ entry point](../../../engine/include/wf/recovery.hpp) and
 ## Test a native restart after an abrupt stop
 
 On Linux, use a Release build and a C++ compiler. Run
-`tests/native-recovery-faults.sh build` as a regular user. The test
+`tests/scripts/native-recovery-faults.sh build` as a regular user. The test
 injects a full-disk error and then a kill signal into separate test
 solves. Each solve writes to a temporary directory. The test checks
 that the previous checkpoint stayed intact and compares the restarted

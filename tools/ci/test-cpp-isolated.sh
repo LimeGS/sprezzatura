@@ -47,7 +47,7 @@ bash "$root/tools/packaging/package-cpp.sh" --output "$output/source"
 (cd "$output/source" && sha256sum -c SHA256SUMS)
 tar -xzf "$output/source/sprezzatura-cpp-source.tar.gz" -C "$output"
 source_dir="$output/sprezzatura-cpp-source"
-[[ -f "$source_dir/tests/native-isolation.sh" ]] || fail "stage the isolation test in Git first"
+[[ -f "$source_dir/tests/scripts/native-isolation.sh" ]] || fail "stage the isolation test in Git first"
 
 # Populate a temporary system tree from an explicit list of host tools.
 # ldd only examines trusted system files. It never inspects the candidate.
@@ -134,7 +134,7 @@ audit_files /build/dist
 exe=/build/dist/bin/sprezzatura
 /lib64/ld-linux-x86-64.so.2 --list "$exe"
 sha256sum "$exe"
-/bin/bash /src/tests/native-isolation.sh "$exe" /build
+/bin/bash /src/tests/scripts/native-isolation.sh "$exe" /build
 ISOLATED
 if (( !configure_only )); then
     sha256sum "$output/build/dist/bin/sprezzatura" > "$output/binary.sha256"

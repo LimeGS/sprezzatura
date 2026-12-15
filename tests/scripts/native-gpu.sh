@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 usage() {
-    echo 'Usage: tests/native-gpu.sh --build DIR --output NEW_DIR [--recipe CT.json] [--cpu-only | [--cuda-library FILE] [--cudss]]'
+    echo 'Usage: tests/scripts/native-gpu.sh --build DIR --output NEW_DIR [--recipe CT.json] [--cpu-only | [--cuda-library FILE] [--cudss]]'
 }
 fail() { echo "$*" >&2; exit 1; }
 
@@ -27,7 +27,7 @@ done
 if ((cpu_only)) && [[ -n $cuda || $cudss == true ]]; then
     fail '--cpu-only cannot be combined with GPU options'
 fi
-root=$(realpath -e -- "$(dirname -- "$0")/..")
+root=$(realpath -e -- "$(dirname -- "$0")/../..")
 build=$(realpath -e -- "$build")
 mkdir -- "$output"
 out=$(realpath -e -- "$output")
@@ -38,7 +38,7 @@ unset WF_CUDA_LIBRARY WF_SLIM_LIBRARY
 cli=$build/sprezzatura
 sdk=$build/engine/src/workflow
 [[ -x $cli ]] || fail "Missing native executable $cli"
-tools=("$root/tests/native-gpu.sh" "$cli" "$sdk/libwf_workflow.a" "$build/libwf_cpu.a")
+tools=("$root/tests/scripts/native-gpu.sh" "$cli" "$sdk/libwf_workflow.a" "$build/libwf_cpu.a")
 if ((!cpu_only)); then
     WF_CUDA_LIBRARY=$(realpath -e -- "${cuda:-$build/libwf_cuda.so}")
     export WF_CUDA_LIBRARY

@@ -42,7 +42,7 @@ The native tests compare prepared files byte for byte with resident
 preparation across each axis. Other constraints, per-node flags and
 other session profiles can still require memory proportional to grid size.
 
-Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
+Run `python -I tests/integration/session_capacity.py build/sprezzatura` on a Linux
 release build with NumPy. The test uses a 2 × 2 × 57,001 grid and a
 44 MiB address-space limit for preparation, resume and verification in
 every case.

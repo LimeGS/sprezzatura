@@ -206,7 +206,7 @@ class RepoPathsTest(unittest.TestCase):
             for arg in argv:
                 if arg.startswith(("tools/", "tests/", "engine/")):
                     self.assertTrue(
-                        (ROOT / arg).is_file(), f"check.commands()[{key}]: missing {arg}"
+                        (ROOT / arg).exists(), f"check.commands()[{key}]: missing {arg}"
                     )
         qual_path = (
             ROOT / "tools/qualification/qualification.py"

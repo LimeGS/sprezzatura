@@ -43,7 +43,7 @@ def assemble(build: Path, profile: Path, ct_sha256: str, output: Path) -> Path:
     summary = (profile / "summary.json").read_bytes()
     receipt = json.loads(summary)
     bare = receipt.get("bare_runtime") or {}
-    fixture = git("show", f"{head}:fixtures/oracle/coupled.rows")
+    fixture = git("show", f"{head}:tests/fixtures/oracle/coupled.rows")
     if (
         os.environ.get("GITHUB_SHA", head) != head
         or receipt.get("candidate") != head

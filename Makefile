@@ -53,7 +53,7 @@ history-check:
 baseline parity verify-pilot:
 	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
-	@bash tests/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
+	@bash tests/scripts/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
 test-packages:
 	@test -n "$(OUT)"
 	@$(PYTHON) tools/packaging/packages.py "$(OUT)"

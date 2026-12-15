@@ -14,7 +14,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
 from winding_field.flattening import slim_cuda
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import check_cudss_direct as probe
 from tools.ci import direct_slim as native
 
@@ -119,7 +119,7 @@ class HostComparison(unittest.TestCase):
                 f"-I{kernels}",
                 f"-I{native.SOURCE}",
                 str(native.SOURCE / "solver.cpp"),
-                str(native.ROOT / "tests/cudss_host.cpp"),
+                str(native.ROOT / "tests/integration/cudss_host.cpp"),
                 "-o",
                 str(binary),
             ],

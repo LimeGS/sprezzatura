@@ -1,6 +1,6 @@
 # Replay a real CT crop
 
-Use [the private crop test](../../tests/native-real-crop.sh) to compare field,
+Use [the private crop test](../../tests/scripts/native-real-crop.sh) to compare field,
 mesh, flattening and render results for one rectified CT patch. The test
 does not assess a complete roll, face identity, or ink accuracy.
 
@@ -31,7 +31,7 @@ to a local copy of the same archive. The script sets the CLI search
 path to an empty location. It needs no Python interpreter.
 
 ```sh
-bash tests/native-real-crop.sh build /tmp/pherc0139-cpu 0
+bash tests/scripts/native-real-crop.sh build /tmp/pherc0139-cpu 0
 ```
 
 For a GPU run, reserve idle devices first. Set `CUDA_VISIBLE_DEVICES`
@@ -41,7 +41,7 @@ card or 2 for two cards. The script leaves device selection and occupancy
 checks to the caller.
 
 ```sh
-bash tests/native-real-crop.sh build /tmp/pherc0139-dual 2
+bash tests/scripts/native-real-crop.sh build /tmp/pherc0139-dual 2
 ```
 
 ## Read the results

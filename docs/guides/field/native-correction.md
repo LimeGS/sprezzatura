@@ -153,8 +153,8 @@ Use the installed science environment with NumPy, SciPy and the CLI.
 The comparison invokes the native executable with an empty search path.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/correction_reference.py build/sprezzatura
-"$SCIENCE_PYTHON" -I tests/correction_reference.py build/sprezzatura --axial
+"$SCIENCE_PYTHON" -I tests/integration/correction_reference.py build/sprezzatura
+"$SCIENCE_PYTHON" -I tests/integration/correction_reference.py build/sprezzatura --axial
 ```
 
 The first command tests affine and lattice correction on both helical and

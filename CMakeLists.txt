@@ -36,7 +36,7 @@ if(BUILD_TESTING)
   target_link_libraries(grid_test PRIVATE wf_cpu)
   wf_flags(grid_test)
   add_test(NAME grid-operators COMMAND grid_test)
-  add_test(NAME prepared-cpu COMMAND bash ${CMAKE_SOURCE_DIR}/tests/native.sh
+  add_test(NAME prepared-cpu COMMAND bash ${CMAKE_SOURCE_DIR}/tests/scripts/native.sh
            ${CMAKE_BINARY_DIR} $<TARGET_FILE:sprezzatura-native>)
 endif()
 

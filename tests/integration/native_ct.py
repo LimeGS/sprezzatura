@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from winding_field import surface_export as reference
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.qualification import native_ct as candidate
 
 

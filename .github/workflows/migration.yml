@@ -338,7 +338,7 @@ jobs:
         id: golden
         run: |
           python -c 'from tools.qualification.golden_cpu import replay_profile; print(replay_profile())'
-          "$SCIENCE_PYTHON" -I tests/installed_dependencies.py
+          "$SCIENCE_PYTHON" -I tests/integration/installed_dependencies.py
           "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --ci --output "$RUNNER_TEMP/golden-cpu"
           test -s "$RUNNER_TEMP/golden-cpu/receipt.json"
           test -s "$RUNNER_TEMP/golden-cpu/dependencies.json"
@@ -355,7 +355,7 @@ jobs:
       - name: Compare native CPU UV coordinates, topology and exact non-UV products
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
-          "$SCIENCE_PYTHON" -I tests/portable_cpu.py
+          "$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
           (cd components/cli && "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
             tests/test_surface_atlas.py::test_pca_split_keeps_the_two_single_face_domains_on_diagonal_ties \
             tests/test_surface_atlas.py::test_symmetric_grid_split_is_stable_when_the_first_two_pca_axes_are_close)
@@ -371,10 +371,10 @@ jobs:
           cmake --build "$RUNNER_TEMP/grid" --parallel 2
           status=0
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error || status=1
-          "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
-          "$SCIENCE_PYTHON" -I tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
-          "$SCIENCE_PYTHON" -I tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
-          "$SCIENCE_PYTHON" -I tests/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
           export PATH="$RUNNER_TEMP/grid:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
           "$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk || status=1
@@ -406,7 +406,7 @@ jobs:
         working-directory: components/cli
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath=
-          --tb=short @../../tests/cli-regressions.txt
+          --tb=short @../../tests/data/cli-regressions.txt
           tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls
           tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary
           tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory

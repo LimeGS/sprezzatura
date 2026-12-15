@@ -19,7 +19,7 @@ class GpuLauncher(unittest.TestCase):
         (self.root / "tools/ci").mkdir(parents=True)
         for script in ("prepare_gpu.sh", "qualify_gpu.sh", "ci_gpu.sh"):
             shutil.copy(
-                Path(__file__).resolve().parents[1] / "tools/ci" / script,
+                Path(__file__).resolve().parents[2] / "tools/ci" / script,
                 self.root / "tools/ci",
             )
         for cmd in (

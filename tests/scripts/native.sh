@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
-build=${1:?usage: bash tests/native.sh BUILD_DIRECTORY [BINARY]}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+build=${1:?usage: bash tests/scripts/native.sh BUILD_DIRECTORY [BINARY]}
 mkdir -p "$build"
 if [ "$#" -eq 2 ]; then
     exe=$2
@@ -546,10 +546,10 @@ grep -q 'bounded regular file' "$tmp/error"
 # A read-only stderr rejects the event after publication. Stop there and
 # recover through a snapshot instead of silently losing subsequent events.
 event_status=0
-"$exe" --events --block-size 4 solve "$root/fixtures/oracle/coupled.rows" "$tmp/no-log" 3 \
+"$exe" --events --block-size 4 solve "$root/tests/fixtures/oracle/coupled.rows" "$tmp/no-log" 3 \
     >"$tmp/no-log.out" 2</dev/null || event_status=$?
 test "$event_status" = 1
-"$exe" --block-size 4 snapshot "$root/fixtures/oracle/coupled.rows" "$tmp/no-log" > "$tmp/notice"
+"$exe" --block-size 4 snapshot "$root/tests/fixtures/oracle/coupled.rows" "$tmp/no-log" > "$tmp/notice"
 grep -Fq '"iterations":1,' "$tmp/notice"
 grep -Fq "$(cat "$tmp/no-log/CURRENT")" "$tmp/notice"
 # Ignoring SIGPIPE for event delivery must never hide failed stdout writes.

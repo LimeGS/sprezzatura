@@ -165,29 +165,29 @@ class Qualification(unittest.TestCase):
         # Separate campaigns, a helper imported by native_prepared, and a
         # root unittest. These can't be run as standalone field suites.
         separate = {
-            "tests/native_ct.py",
-            "tests/native_grid.py",
-            "tests/native_prepared.py",
-            "tests/native_observation.py",
-            "tests/native_certificate_test.py",
+            "tests/integration/native_ct.py",
+            "tests/integration/native_grid.py",
+            "tests/integration/native_prepared.py",
+            "tests/integration/native_observation.py",
+            "tests/unit/native_certificate_test.py",
         }
         scripts = {
             path.relative_to(q.ROOT).as_posix()
-            for path in (q.ROOT / "tests").glob("native_*.py")
+            for path in (q.ROOT / "tests/integration").glob("native_*.py")
         }
         suites = set(q.FIELD_SUITES.values())
-        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/native_field.py")
+        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py")
         self.assertEqual(
-            q.FIELD_SUITES["field-pipeline"], "tests/native_field_pipeline.py"
+            q.FIELD_SUITES["field-pipeline"], "tests/integration/native_field_pipeline.py"
         )
-        self.assertEqual(q.FIELD_SUITES["sdk-notebook"], "tests/sdk_notebook.py")
-        self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/scientific_sdk.py")
-        self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/cudss_direct.py")
+        self.assertEqual(q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py")
+        self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py")
+        self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py")
         self.assertFalse(scripts - separate - suites)
         self.assertFalse(suites & separate)
 
     def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
-        for failure in (None, "tests/native_field.py"):
+        for failure in (None, "tests/integration/native_field.py"):
             results = [
                 SimpleNamespace(returncode=int(script == failure))
                 for script in q.FIELD_SUITES.values()
@@ -260,7 +260,7 @@ class Qualification(unittest.TestCase):
                     self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
                     self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
                     self.assertEqual(
-                        job.argv[1:], ("-I", "tests/sdk_notebook.py", "--cuda-export")
+                        job.argv[1:], ("-I", "tests/integration/sdk_notebook.py", "--cuda-export")
                     )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):

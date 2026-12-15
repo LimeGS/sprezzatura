@@ -16,7 +16,7 @@ repository and the scientific CLI environment.
 cmake -S . -B build/ct -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ct --target ct_test
 ctest --test-dir build/ct -R '^surface-grid$' --output-on-failure
-python -I tests/native_ct.py build/ct/libwf_ct.so
+python -I tests/integration/native_ct.py build/ct/libwf_ct.so
 ```
 
 The caller owns the aligned, disjoint, contiguous buffers in native byte

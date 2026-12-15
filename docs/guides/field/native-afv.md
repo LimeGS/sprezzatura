@@ -124,7 +124,7 @@ request order, a pair starts at zero and then at steps of half the lag.
 The other endpoint is one lag farther along the piecewise linear curve.
 Interpolation computes the segment slope before multiplying by the
 distance from the segment start. Reversing this order changed the
-binary64 weights on an angled [comparison fibre](../../../tests/native_fibres.py).
+binary64 weights on an angled [comparison fibre](../../../tests/integration/native_fibres.py).
 Regenerate long-pair rows when comparing against an older executable.
 Both endpoints must fit on the run. Their straight-line distance must reach
 the minimum grid pitch. Long pairs are experimental.

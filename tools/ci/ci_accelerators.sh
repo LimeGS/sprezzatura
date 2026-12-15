@@ -34,8 +34,8 @@ run_check() {
     fi
 }
 failed=0
-run_check native-e2e bash tests/native-gpu.sh --build "$build" --output "$OUT/pipeline"
-run_check real-crop bash tests/native-real-crop.sh "$build" "$OUT/crop" "$count"
+run_check native-e2e bash tests/scripts/native-gpu.sh --build "$build" --output "$OUT/pipeline"
+run_check real-crop bash tests/scripts/native-real-crop.sh "$build" "$OUT/crop" "$count"
 
 # Install test-only reference oracles in the fresh runner-guard environment.
 py="$RUNNER_TEMP/ci-python/bin/python"
@@ -47,7 +47,7 @@ wheel_list > "$OUT/accelerators.txt"
 "$uv" pip freeze --python "$py" > "$logs/versions.txt"
 export PYTHONPATH="$PWD/components/core/src:$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
-    run_check "oracle-$i" "$py" tests/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
+    run_check "oracle-$i" "$py" tests/integration/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
 done
 
 # cuDSS and PyTorch must not load the host's CUDA 13 runtime into this process.
@@ -70,6 +70,6 @@ print("Triton", triton.__version__)
 PY
 run_check triton env TRITON_INTERPRET=0 "$py" -m pytest -q -p no:cacheprovider components/core/tests/test_field_kernels.py
 if [[ $count == 2 ]]; then
-    run_check multi-sdk "$py" tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
+    run_check multi-sdk "$py" tests/integration/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 fi
 exit "$failed"

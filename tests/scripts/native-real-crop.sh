@@ -4,10 +4,10 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 if [[ $# != 3 || ! $3 =~ ^[012]$ ]]; then
-    echo 'usage: bash tests/native-real-crop.sh BUILD_DIR NEW_DIR 0|1|2' >&2
+    echo 'usage: bash tests/scripts/native-real-crop.sh BUILD_DIR NEW_DIR 0|1|2' >&2
     exit 2
 fi
-root=$(realpath -e -- "$(dirname "$0")/..")
+root=$(realpath -e -- "$(dirname "$0")/../..")
 build=$(realpath -e -- "$1")
 cli="$build/sprezzatura"
 devices=$3

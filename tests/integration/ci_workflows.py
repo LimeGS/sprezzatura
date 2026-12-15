@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GUARD = "./.github/actions/runner-guard"
 LINUX = ["self-hosted", "linux", "x64", "gpu-1", "sprezzatura-ci"]
 WORKFLOWS = {
@@ -151,14 +151,14 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertIn("tools/qualification/operation_science.py --profile cpu", commands)
             self.assertIn(
-                'tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
+                'tests/integration/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
                 commands,
             )
             self.assertIn(
-                'tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+                'tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
             )
             self.assertIn(
-                'tests/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+                'tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
             )
             self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
             self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)

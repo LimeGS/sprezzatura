@@ -70,7 +70,7 @@ class CpuPackage(unittest.TestCase):
                 "problem_sha256": digest(b"problem"),
                 "generation_sha256": digest(b"checkpoint"),
                 "input_sha256": digest(
-                    git("show", "HEAD:fixtures/oracle/coupled.rows")
+                    git("show", "HEAD:tests/fixtures/oracle/coupled.rows")
                 ),
                 "binary_sha256": digest(b"sprezzatura-native"),
                 "oracle": {"status": "PASS"},

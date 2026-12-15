@@ -28,7 +28,7 @@ def artifact(path):
 
 class PreparedStorage(unittest.TestCase):
     def test_installed_mesh_notebook(self):
-        notebook = Path(__file__).resolve().parents[1] / "notebooks/prepared_mesh.ipynb"
+        notebook = Path(__file__).resolve().parents[2] / "notebooks/prepared_mesh.ipynb"
         cells = json.loads(notebook.read_bytes())["cells"]
         code = "\n\n".join(
             "".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"

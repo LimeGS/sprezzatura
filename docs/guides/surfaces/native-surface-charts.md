@@ -42,7 +42,7 @@ For an independent comparison, run the installed scientific CLI environment
 against the compiled executable.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/chart_reference.py build/sprezzatura
+"$SCIENCE_PYTHON" -I tests/integration/chart_reference.py build/sprezzatura
 ```
 
 The comparison adds a disconnected island to the perforated grid. It also

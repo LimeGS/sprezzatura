@@ -208,14 +208,14 @@ requires the independent Linux `--recorded` replay with all nine exact hashes.
 AVX-512 is a property of that reference environment.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/portable_cpu.py
+"$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
 "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
 ```
 
 The unmodified verifier hashes all nine candidate products. A second
 isolated process reconstructs five small UV maps and reads both saved charts.
 Their digests must match the actual probe. For each of these six products,
-substituting just the [reviewed UV array](../../fixtures/oracle/uv-2.1.1.json)
+substituting just the [reviewed UV array](../../tests/fixtures/oracle/uv-2.1.1.json)
 must reproduce the original pinned SHA-256. This binds the masks, XYZ,
 indices, source correspondence, shapes and array order included in each
 product. The strip has a separately pinned face digest. Disk cutting must
@@ -248,7 +248,7 @@ These kernel diagnostics cover neither separate physical CPU models nor ARM.
 ## Hosted evidence
 
 The installed Linux job uses the locked science interpreter for
-`tests/installed_dependencies.py`. A passing run requires nonempty
+`tests/integration/installed_dependencies.py`. A passing run requires nonempty
 `golden-cpu/receipt.json`, `golden-cpu/dependencies.json` and
 `prepared-mesh.json`. The job retains partial evidence after a failure,
 including available restart, CT and CLI results. The

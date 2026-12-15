@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "components/cli"
 NOTEBOOK = CLI / "notebooks/scroll_winding_surface_to_spiral.ipynb"
 

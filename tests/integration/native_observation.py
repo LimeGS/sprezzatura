@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-packages = Path(__file__).resolve().parents[1] / "studio/packages"
+packages = Path(__file__).resolve().parents[2] / "studio/packages"
 sys.path[:0] = [str(packages / name) for name in ("adapters", "contracts")]
 
 from studio_adapters.native import observe

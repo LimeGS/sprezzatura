@@ -54,12 +54,12 @@ Use [import contracts](imports.md) for upstream licenses and component-specific 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| GOV-008 | `docs/specification.md` | The specification checker MUST reject duplicate requirement identifiers. | Repeat a row in a valid table and repeat its ID across documents. Expect rejection in both cases. | TEST | `tests/specs_test.py` |
-| GOV-009 | `docs/specification.md` | The baseline comparison MUST detect a removed requirement. | Compare one surviving row against a two-row base. Expect the absent identifier in a removal diagnostic. | TEST | `tests/specs_test.py` |
-| GOV-010 | `docs/specification.md` | The baseline comparison MUST detect a changed normative modality. | Replace an absolute requirement with permission under the same ID. Expect a modality diagnostic. | TEST | `tests/specs_test.py` |
-| GOV-011 | `docs/specification.md` | The specification checker MUST reject a missing acceptance criterion. | Clear the acceptance cell of a valid row. Expect a validation error. | TEST | `tests/specs_test.py` |
-| GOV-012 | `docs/specification.md` | The specification checker MUST reject an unresolved verification path. | Replace the test path with an absent file. Expect rejection before tracing. | TEST | `tests/specs_test.py` |
-| GOV-013 | `docs/specification.md` | The specification checker MUST NOT reject a row solely for a style warning. | Supply a structurally valid compound phrase with a vague adverb. Expect advisory findings and an available matrix. | TEST | `tests/specs_test.py` |
+| GOV-008 | `docs/specification.md` | The specification checker MUST reject duplicate requirement identifiers. | Repeat a row in a valid table and repeat its ID across documents. Expect rejection in both cases. | TEST | `tests/unit/specs_test.py` |
+| GOV-009 | `docs/specification.md` | The baseline comparison MUST detect a removed requirement. | Compare one surviving row against a two-row base. Expect the absent identifier in a removal diagnostic. | TEST | `tests/unit/specs_test.py` |
+| GOV-010 | `docs/specification.md` | The baseline comparison MUST detect a changed normative modality. | Replace an absolute requirement with permission under the same ID. Expect a modality diagnostic. | TEST | `tests/unit/specs_test.py` |
+| GOV-011 | `docs/specification.md` | The specification checker MUST reject a missing acceptance criterion. | Clear the acceptance cell of a valid row. Expect a validation error. | TEST | `tests/unit/specs_test.py` |
+| GOV-012 | `docs/specification.md` | The specification checker MUST reject an unresolved verification path. | Replace the test path with an absent file. Expect rejection before tracing. | TEST | `tests/unit/specs_test.py` |
+| GOV-013 | `docs/specification.md` | The specification checker MUST NOT reject a row solely for a style warning. | Supply a structurally valid compound phrase with a vague adverb. Expect advisory findings and an available matrix. | TEST | `tests/unit/specs_test.py` |
 
 ## C-GOV-003 Evidence review
 
@@ -81,12 +81,12 @@ Use [import contracts](imports.md) for upstream licenses and component-specific 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| GOV-014 | `docs/specification.md` | The evidence reader MUST reject duplicate JSON keys. | Submit nested keys with equivalent escaped spellings. Expect rejection during decoding. | TEST | `tests/specs_test.py` |
-| GOV-015 | `docs/specification.md` | The evidence reader MUST reject a result outside the selected environment. | Change the environment in the index or result while retaining the trusted descriptor. Expect rejection. | TEST | `tests/specs_test.py` |
-| GOV-016 | `docs/specification.md` | The evidence reader MUST reject stale source identities. | Change the source digest in the index and supplied expectation. Retain the actual checkout. Expect rejection. | TEST | `tests/specs_test.py` |
-| GOV-017 | `docs/specification.md` | The evidence reader MUST reject a digest mismatch. | Replace a verified result with an empty object. Keep the original digest. Expect rejection. | TEST | `tests/specs_test.py` |
-| GOV-018 | `docs/specification.md` | The evidence reader MUST reject unsafe result references. | Supply a parent path, symbolic link and hard link separately. Expect rejection in each case. | TEST | `tests/specs_test.py` |
-| GOV-019 | `docs/specification.md` | The evidence reader MUST NOT accept a skipped check as a pass. | Change skipped to one in a passing result. Recompute its hash. Expect rejection. | TEST | `tests/specs_test.py` |
-| GOV-020 | `docs/specification.md` | The evidence reader MUST reject an unjustified recommendation deviation. | Omit the impact from a deviation alongside an applied record. Expect rejection. | TEST | `tests/specs_test.py` |
-| GOV-021 | `docs/specification.md` | The evidence reader MUST reject mandatory omissions. | Submit an omitted mandatory row with a reason. Expect an invalid disposition error. | TEST | `tests/specs_test.py` |
-| GOV-022 | `docs/specification.md` | The trace MUST distinguish unverified work from absent implementation. | Query a row without an evidence entry. Expect implementation UNKNOWN and verification NOT_RUN. | TEST | `tests/specs_test.py` |
+| GOV-014 | `docs/specification.md` | The evidence reader MUST reject duplicate JSON keys. | Submit nested keys with equivalent escaped spellings. Expect rejection during decoding. | TEST | `tests/unit/specs_test.py` |
+| GOV-015 | `docs/specification.md` | The evidence reader MUST reject a result outside the selected environment. | Change the environment in the index or result while retaining the trusted descriptor. Expect rejection. | TEST | `tests/unit/specs_test.py` |
+| GOV-016 | `docs/specification.md` | The evidence reader MUST reject stale source identities. | Change the source digest in the index and supplied expectation. Retain the actual checkout. Expect rejection. | TEST | `tests/unit/specs_test.py` |
+| GOV-017 | `docs/specification.md` | The evidence reader MUST reject a digest mismatch. | Replace a verified result with an empty object. Keep the original digest. Expect rejection. | TEST | `tests/unit/specs_test.py` |
+| GOV-018 | `docs/specification.md` | The evidence reader MUST reject unsafe result references. | Supply a parent path, symbolic link and hard link separately. Expect rejection in each case. | TEST | `tests/unit/specs_test.py` |
+| GOV-019 | `docs/specification.md` | The evidence reader MUST NOT accept a skipped check as a pass. | Change skipped to one in a passing result. Recompute its hash. Expect rejection. | TEST | `tests/unit/specs_test.py` |
+| GOV-020 | `docs/specification.md` | The evidence reader MUST reject an unjustified recommendation deviation. | Omit the impact from a deviation alongside an applied record. Expect rejection. | TEST | `tests/unit/specs_test.py` |
+| GOV-021 | `docs/specification.md` | The evidence reader MUST reject mandatory omissions. | Submit an omitted mandatory row with a reason. Expect an invalid disposition error. | TEST | `tests/unit/specs_test.py` |
+| GOV-022 | `docs/specification.md` | The trace MUST distinguish unverified work from absent implementation. | Query a row without an evidence entry. Expect implementation UNKNOWN and verification NOT_RUN. | TEST | `tests/unit/specs_test.py` |

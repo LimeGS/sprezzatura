@@ -87,12 +87,12 @@ automatic turn segmentation and seam repair are outside this projection.
 
 ## Compare synthetic CPU geometry
 
-Run the [comparison](../../../tests/geometry_reference.py) with the installed
+Run the [comparison](../../../tests/integration/geometry_reference.py) with the installed
 [scientific packages](../../migration/qualification.md) and a standalone build.
 Leave `WF_GEOMETRY_LIBRARY` unset so the angular reference uses NumPy.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/geometry_reference.py build/sprezzatura
+"$SCIENCE_PYTHON" -I tests/integration/geometry_reference.py build/sprezzatura
 ```
 
 The harness runs each native command with an empty executable search path.
@@ -119,7 +119,7 @@ errors. Run the original 32-column diagnostic separately with this command. The 
 `1e-9` µm bound as the ordinary fold comparison.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/geometry_reference.py build/sprezzatura Geometry.probe_symmetric_folds
+"$SCIENCE_PYTHON" -I tests/integration/geometry_reference.py build/sprezzatura Geometry.probe_symmetric_folds
 ```
 
 Here the 110 µm sheet spans Z from 0 to 5 and the 180 µm sheet spans Z

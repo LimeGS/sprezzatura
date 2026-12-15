@@ -61,7 +61,7 @@ python benchmarks/paired.py report "$NEW_CAMPAIGN"
 python -B -m unittest discover -s tests -p 'bench*.py'
 ```
 
-The [harness test](../../tests/bench_paired_test.py) runs a complete example
+The [harness test](../../tests/unit/bench_paired_test.py) runs a complete example
 with real subprocesses. It exercises rejection of changed data, self-comparisons,
 incorrect implementations, failed quality checks and altered samples.
 

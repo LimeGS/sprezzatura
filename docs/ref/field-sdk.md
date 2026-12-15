@@ -189,10 +189,10 @@ In the installed science environment with Core, SciPy and Torch available,
 set `WF_SOLVER_LIBRARY` as above and run
 
 ```sh
-OMP_NUM_THREADS=1 python -I tests/native_field.py
-OMP_NUM_THREADS=1 python -I tests/native_preconditioners.py
-OMP_NUM_THREADS=1 python -I tests/native_schwarz.py
-OMP_NUM_THREADS=1 python -I tests/native_relations.py
+OMP_NUM_THREADS=1 python -I tests/integration/native_field.py
+OMP_NUM_THREADS=1 python -I tests/integration/native_preconditioners.py
+OMP_NUM_THREADS=1 python -I tests/integration/native_schwarz.py
+OMP_NUM_THREADS=1 python -I tests/integration/native_relations.py
 ```
 
 The checks compare CPU results against Core and a dense normal-equation

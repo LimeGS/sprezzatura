@@ -43,8 +43,8 @@ python -m venv /tmp/sprezzatura-sdk
 python -m pip install ./python/sprezzatura
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
 sprezzatura --help
-sprezzatura --backend cpu plan fixtures/oracle/coupled.rows
-python -I tests/sdk_integration.py fixtures/oracle
+sprezzatura --backend cpu plan tests/fixtures/oracle/coupled.rows
+python -I tests/integration/sdk_integration.py tests/fixtures/oracle
 ```
 
 For full-support observations, supply gradients in turns per micrometre,
@@ -96,7 +96,7 @@ import sprezzatura as sp
 
 with TemporaryDirectory() as parent:
     session = sp.Session(
-        "fixtures/oracle/coupled.rows",
+        "tests/fixtures/oracle/coupled.rows",
         workspace=Path(parent) / "run",
         backend="cpu",
     )
@@ -148,7 +148,7 @@ export PATH="$BUNDLE/packages/native-linux-x86_64:$PATH"
 (cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r science.txt)
 python -m pip install --no-index --no-deps "$BUNDLE"/packages/sdk/*.whl
 python -I tools/qualification/installed_identity.py --root "$PWD"
-python -I tests/native_prepared.py
+python -I tests/integration/native_prepared.py
 ```
 
 Run the following example in a new workspace using an original local
@@ -302,7 +302,7 @@ cmake --build build/cpu --parallel 2
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
 sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
-python -I tests/solver_binding.py
+python -I tests/integration/solver_binding.py
 ```
 
 ```python
@@ -310,7 +310,7 @@ import os
 from pathlib import Path
 from sprezzatura.solver import solve_rows
 
-rows = Path("fixtures/oracle/coupled.rows").read_bytes()
+rows = Path("tests/fixtures/oracle/coupled.rows").read_bytes()
 report = solve_rows(rows, 100, library=os.environ["WF_SOLVER_LIBRARY"])
 print(report.converged, report.relative_residual)
 ```
@@ -420,7 +420,7 @@ restart. The reference implementations remain available.
 
 Supply the original CT, an AFV file with its coordinate frame, and a complete
 Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
-Classical demo exports lack cos. The [integration case](../../tests/scientific_sdk.py)
+Classical demo exports lack cos. The [integration case](../../tests/integration/scientific_sdk.py)
 uses a synthetic cosine of known period to exercise the full import.
 Replace the two input paths below with compatible products. For external
 winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
@@ -478,7 +478,7 @@ For an explicit CPU comparison use `solver="lscm"` and
 `stages="ct"` later with the same mesh, settings and output directory
 to avoid a second UV solve. The CPU export checks the memory limit and disk reserve.
 Expose the memory limit to the process. Leave the configured disk reserve
-available for each stage. Run `python -I tests/scientific_sdk.py`
+available for each stage. Run `python -I tests/integration/scientific_sdk.py`
 for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
 
@@ -518,5 +518,5 @@ coordinates and masks with the installed CLI, checks restart and rejects a
 damaged turn. The optional CUDA export remains disabled for this CPU check.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/sdk_notebook.py
+"$SCIENCE_PYTHON" -I tests/integration/sdk_notebook.py
 ```

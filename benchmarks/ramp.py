@@ -27,7 +27,7 @@ def freeze(folder: Path, core: Path, oracle_root: Path, native: Path) -> str:
     paired.require(sys.platform == "linux", "Linux RSS units required")
     paired.require(uid(core) == CORE, "unexpected API reference revision")
     oracle = oracle_root / "tools/oracles/oracle.py"
-    fixtures = oracle_root / "fixtures/oracle"
+    fixtures = oracle_root / "tests/fixtures/oracle"
     entry = Path(__file__).resolve()
     common = [entry, oracle, fixtures / "ramp.json"]
     spec = {

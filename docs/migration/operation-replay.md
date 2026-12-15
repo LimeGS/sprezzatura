@@ -82,7 +82,7 @@ each command's products or diagnostics before it records `PASS`.
   without ties. This discrete assignment does not establish numerical
   parity. The receipt records the maximum turn error, global convergence
   and physical acceptance separately. Run the corruption checks with
-  `"$SCIENCE_PYTHON" -I -B tests/scroll_tile_product.py`.
+  `"$SCIENCE_PYTHON" -I -B tests/integration/scroll_tile_product.py`.
   An independent example measures overlap
   correction on three biased tiles. A generated sheet index supplies the
   viewer with a real rendered level.

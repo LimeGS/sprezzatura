@@ -52,7 +52,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/core_boundary_test.py` |
+| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/unit/core_boundary_test.py` |
 | SRC-007 | `components/core/REVIEW.md` | WHEN Core resumes a compatible checkpoint, the solver MUST reproduce the uninterrupted result. | Core R3. Select a successful resume. Compare synthetic chunk hashes and completed sweep history with the uninterrupted control. Require exact equality in the cross-version evidence. | TEST | `components/core/tools/verify.py` |
 | SRC-008 | `components/core/REVIEW.md` | IF Core refuses a checkpoint, THEN the solver MUST leave that checkpoint unchanged. | Core R3. The automated refusal probe compares only CHECKPOINT.json. Independently compare all remaining checkpoint files before and after refusal. | ANALYSIS | `components/core/tools/verify.py` |
 | SRC-009 | `components/core/REVIEW.md` | WHEN cache, reader or prefetch settings change, the solver MUST preserve numerical output. | Core R4. Compare `block.case` with `block.case.perf` in the golden probe. Require identical hashes. | TEST | `components/core/tools/verify.py` |
@@ -83,7 +83,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-013 | `components/cli/docs/CLI-FLAGS.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | TEST | `components/cli/tests/test_cli_settings.py` |
 | SRC-014 | `components/cli/docs/CLI-FLAGS.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | TEST | `components/cli/tests/test_cli_settings.py` |
 | SRC-015 | `components/cli/docs/CLI-FLAGS.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-016 | `components/cli/docs/PREPARED.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/native_prepared.py` |
+| SRC-016 | `components/cli/docs/PREPARED.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
 
 ## C-SRC-004 Map Studio operations
 

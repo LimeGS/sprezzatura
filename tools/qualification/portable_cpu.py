@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-REFERENCE = Path(__file__).resolve().parents[2] / "fixtures/oracle/uv-2.1.1.json"
+REFERENCE = Path(__file__).resolve().parents[2] / "tests/fixtures/oracle/uv-2.1.1.json"
 REFERENCE_SHA256 = "a068a0e18ab4fdc31b10616a50f59025dc4ce1766620ab637d3696c069327b05"
 STRIP_FACES = "31d17d3ef4b2b8295d0753f4d17952567d80e4d228d259d0eefb29ea1beeb9f1"
 UV_ATOL = 1e-8

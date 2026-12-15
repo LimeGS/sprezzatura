@@ -17,7 +17,7 @@ Omit either implementation to test the other independently. Without either
 argument, the command checks the fixtures and labels solver execution
 `NOT_RUN`. Any failed comparison exits nonzero.
 
-The tool only reads the [fixture manifests and inputs](../../fixtures/oracle).
+The tool only reads the [fixture manifests and inputs](../../tests/fixtures/oracle).
 Review any modification independently against the original fixture commit.
 Never regenerate the fixtures after a discrepancy.
 

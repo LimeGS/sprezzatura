@@ -39,7 +39,7 @@ exec /bin/sh -c "${12}"
         return subprocess.run(
             [
                 "bash",
-                Path(__file__).resolve().parents[1] / "tools/ci/remote_cpu.sh",
+                Path(__file__).resolve().parents[2] / "tools/ci/remote_cpu.sh",
                 *args,
             ],
             env=dict(

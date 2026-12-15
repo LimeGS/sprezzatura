@@ -401,8 +401,46 @@ void gpus(const Path& root, const char* stub) {
     events::open(plain, "test", "", root / "nogpu", l);
     pause(0.1);
     events::close("ok", 0);
-    ::unsetenv("SPREZZATURA_NVML");
     for (const auto& r : records(plain)) check(!r.has("gpus"), "counters without a library");
+
+    // Relative paths and symlinks are rejected before dlopen.
+    const auto link_path = root / "nvml-link.so";
+    fs::create_symlink(stub, link_path);
+    for (const char* untrusted : {"relative-nvml.so", link_path.c_str()}) {
+        ::setenv("SPREZZATURA_NVML", untrusted, 1);
+        const auto rejected = root / (std::string("rejected-") + (untrusted[0] == '/' ? "link" : "rel") + ".events.jsonl");
+        events::open(rejected, "test", "", root / "rejected", l);
+        pause(0.1);
+        events::close("ok", 0);
+        for (const auto& r : records(rejected)) check(!r.has("gpus"), "untrusted NVML library loaded");
+    }
+    ::unsetenv("SPREZZATURA_NVML");
+}
+
+void crash_sentinel(int) {}
+
+void crash_handler_policy(const Path& root) {
+    struct sigaction sentinel {}, previous {}, during {}, after {};
+    sentinel.sa_handler = crash_sentinel;
+    sigemptyset(&sentinel.sa_mask);
+    check(::sigaction(SIGFPE, &sentinel, &previous) == 0, "install SIGFPE test sentinel");
+
+    auto opt_out = quiet();
+    opt_out.install_crash_handler = false;
+    events::open(root / "no-handler.events.jsonl", "test", "", root / "no-handler", opt_out);
+    check(::sigaction(SIGFPE, nullptr, &during) == 0 && during.sa_handler == crash_sentinel,
+          "install_crash_handler=false changed SIGFPE");
+    events::close("ok", 0);
+
+    auto opt_in = quiet();
+    opt_in.install_crash_handler = true;
+    events::open(root / "restore-handler.events.jsonl", "test", "", root / "restore-handler", opt_in);
+    check(::sigaction(SIGFPE, nullptr, &during) == 0 && during.sa_handler != crash_sentinel,
+          "install_crash_handler=true did not install crash handler");
+    events::close("ok", 0);
+    check(::sigaction(SIGFPE, nullptr, &after) == 0 && after.sa_handler == crash_sentinel,
+          "events::close did not restore previous SIGFPE handler");
+    check(::sigaction(SIGFPE, &previous, nullptr) == 0, "restore test SIGFPE");
 }
 
 void environment(const Path& root) {
@@ -418,14 +456,14 @@ void environment(const Path& root) {
     check(l.policy == events::Policy::stop && l.stall_seconds == 12.5 && l.watchdog, "environment limits");
     ::setenv("SPREZZATURA_WATCHDOG", "sometimes", 1);
     try {
-        events::limits_from_environment();
+        (void)events::limits_from_environment();
         check(false, "accepted invalid policy");
     } catch (const std::invalid_argument&) {
     }
     ::setenv("SPREZZATURA_WATCHDOG", "off", 1);
     ::setenv("SPREZZATURA_STALL_SECONDS", "-1", 1);
     try {
-        events::limits_from_environment();
+        (void)events::limits_from_environment();
         check(false, "accepted invalid limit");
     } catch (const std::invalid_argument&) {
     }
@@ -442,6 +480,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     environment(dir.root);
+    crash_handler_policy(dir.root);
     concurrent_attempts(dir.root);
     lifecycle(dir.root);
     watchdog(dir.root);

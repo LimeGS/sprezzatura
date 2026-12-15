@@ -1,6 +1,7 @@
 #include "wf/error.h"
 #include "../src/solvers/error_text.hpp"
 #include "wf/coarse.h"
+#include "wf/solver.h"
 
 #include <cstring>
 #include <iostream>
@@ -32,13 +33,16 @@ int main() try {
     std::string other = "unset";
     std::thread([&] { other = wf_last_error_v1(); }).join();
     check(other.empty(), "text crossed threads");
-    // A real exported entry point reports through the same store.
+    // Exported entry points report through the same store.
     char error[256]{};
     const std::size_t shape[3]{4, 4, 4};
     std::size_t coarse[3]{};
     wf_coarse_v1* space = nullptr;
     check(wf_coarse_create_v1(shape, 0, &space, coarse, error) != 0, "invalid coarse request accepted");
     check(error[0] && wf::error_text(error) == wf_last_error_v1(), "entry point bypassed the store");
+    wf_report_v1 report{};
+    check(wf_solve_rows_v1(nullptr, 0, 1, 0, 1, 0, 0, nullptr, 0, &report) != 0, "invalid rows request accepted");
+    check(report.error[0] && wf::error_text(report.error) == wf_last_error_v1(), "solver binding bypassed the store");
     std::cout << "error text: PASS\n";
     return 0;
 } catch (const std::exception& e) {

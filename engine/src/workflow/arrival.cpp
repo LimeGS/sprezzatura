@@ -210,8 +210,8 @@ Values costs(const Json& cfg,const Inputs& inputs,const std::string& key,const D
     }
     const auto a=inputs.load(cfg.at(key).str());
     require(a.shape.size()<=3,"cost rank exceeds three");
-    auto shape=a.shape;
-    shape.insert(shape.begin(),3-shape.size(),1);
+    std::array<Index,3> shape{1,1,1};
+    for (Index j=0;j<a.shape.size();++j) shape[3-a.shape.size()+j]=a.shape[j];
     for (Index j=0;j<3;++j) require(shape[j]==1 || shape[j]==dims[j],"cost shape mismatch");
     for (double v : a.data) require(v>0 && std::isfinite(v),"invalid arrival cost");
     Values result(count);

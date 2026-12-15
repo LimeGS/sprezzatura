@@ -75,9 +75,11 @@ typedef int (*wf_schwarz_callback_v1)(void* context, size_t iteration, double re
 /// NULL. On failure return nonzero and discard the output and report.
 /// On success inspect reason. Only WF_SCHWARZ_CONVERGED means that the
 /// solver met the requested convergence tests.
-int wf_schwarz_solve_v1(const wf_field_input_v1* input, const wf_schwarz_options_v1* options,
-                        double* output, size_t capacity, wf_schwarz_report_v1* report,
-                        wf_schwarz_callback_v1 callback, void* context, char error[256]);
+WF_NODISCARD int wf_schwarz_solve_v1(const wf_field_input_v1* input,
+                                     const wf_schwarz_options_v1* options, double* output,
+                                     size_t capacity, wf_schwarz_report_v1* report,
+                                     wf_schwarz_callback_v1 callback, void* context,
+                                     char error[256]);
 
 /// A single synchronous delivery after the solve avoids crossing language
 /// boundaries for each iteration. The history has iterations + 1 entries
@@ -85,9 +87,11 @@ int wf_schwarz_solve_v1(const wf_field_input_v1* input, const wf_schwarz_options
 /// only during delivery. A nonzero return from the receiver rejects delivery.
 typedef int (*wf_schwarz_history_v1)(void* context, size_t count, const double* history);
 /// wf_schwarz_solve_v1 with one history delivery instead of a per-iteration callback.
-int wf_schwarz_solve_history_v1(const wf_field_input_v1* input, const wf_schwarz_options_v1* options,
-                                double* output, size_t capacity, wf_schwarz_report_v1* report,
-                                wf_schwarz_history_v1 receive, void* context, char error[256]);
+WF_NODISCARD int wf_schwarz_solve_history_v1(const wf_field_input_v1* input,
+                                             const wf_schwarz_options_v1* options, double* output,
+                                             size_t capacity, wf_schwarz_report_v1* report,
+                                             wf_schwarz_history_v1 receive, void* context,
+                                             char error[256]);
 
 #ifdef __cplusplus
 }

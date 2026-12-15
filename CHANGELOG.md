@@ -8,6 +8,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Changed
+- Hardened the C++20 engine, C ABI boundaries, signal handling, and PR CI checks: guarded `sz_run_v1` and `sz_identity_v1` against uncaught exceptions and undersized digest buffers; made the crash signal handler async-signal-safe with previous handler restoration on `events::close()` and a `SPREZZATURA_SDK` opt-out restoring `C-SDK-022`; added `WF_WERROR`, `WF_HARDEN` (`-Wformat=2`, `-fstack-protector-strong`, `-D_GLIBCXX_ASSERTIONS`, Linux `_FORTIFY_SOURCE=3`, full RELRO `BIND_NOW`), and IEEE-754/little-endian `static_assert` checks; enabled `-DWF_WERROR=ON` and an ASan/UBSan gate in `ci-fast.yml`; completed RAII (`UniqueFd` with `SOCK_CLOEXEC`) and Rule of Five definitions on system handles; added `WF_NODISCARD`/`SZ_NODISCARD` across public C/C++ headers with unified `wf::detail::abi_guard`/`abi_call` translation; and enforced strict regular-file path validation for runtime `dlopen()` overrides alongside a LAPACK LP64/ILP64 ABI probe.
+
 ### Added
 - Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) with ASD-STE100 Issue 9 documentation covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
 - In-process workflow SDK: `libsprezzatura` runs every `sprezzatura` command through the C ABI

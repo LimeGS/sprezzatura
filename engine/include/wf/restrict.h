@@ -5,6 +5,8 @@
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
 
+#include "wf/attributes.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -67,32 +69,35 @@ typedef struct {
 } wf_stencil_view_v1;
 
 /// Select the rows of source that touch the box [low, high) and fill view.
-int wf_stencil_plan_create_v1(const wf_stencils_v1* source,
-                              const int64_t low[3], const int64_t high[3],
-                              wf_stencil_plan_v1** plan, wf_stencil_view_v1* view,
-                              char error[256]);
+WF_NODISCARD int wf_stencil_plan_create_v1(const wf_stencils_v1* source,
+                                           const int64_t low[3], const int64_t high[3],
+                                           wf_stencil_plan_v1** plan, wf_stencil_view_v1* view,
+                                           char error[256]);
 /// Free a plan and invalidate its view. NULL is ignored.
 void wf_stencil_plan_free_v1(wf_stencil_plan_v1* plan);
 
 /// Shift targets from a fresh exterior snapshot. Each exterior array has count
 /// entries. The targets and output have rows entries each.
-int wf_stencil_targets_v1(size_t rows, size_t width, const double* targets,
-                          size_t count, const int64_t* slots, const double* coefficients,
-                          const double* values, double* output, char error[256]);
+WF_NODISCARD int wf_stencil_targets_v1(size_t rows, size_t width, const double* targets,
+                                       size_t count, const int64_t* slots,
+                                       const double* coefficients, const double* values,
+                                       double* output, char error[256]);
 
 /// A zero width denotes CSR with rows+1 indptr entries. Otherwise the matrix
 /// has rows x width coefficients including zero padding. The output is one for
 /// a reliable absolute witness, zero for proven shift invariance. A failure
 /// to distinguish these cases returns an error. Discard anchored on error.
-int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
-                           const int64_t* indptr, const double* data, const double* weights,
-                           const int64_t* groups, int* anchored, char error[256]);
+WF_NODISCARD int wf_constraint_gauge_v1(size_t rows, size_t width, size_t count,
+                                        const int64_t* indptr, const double* data,
+                                        const double* weights, const int64_t* groups,
+                                        int* anchored, char error[256]);
 
 /// Same original coefficients and buffers. Check the FP32 summation envelope
 /// before restricting a full-domain constraint archive to Dirichlet blocks.
-int wf_constraint_gauge_fp32_v1(size_t rows, size_t width, size_t count,
-                                const int64_t* indptr, const double* data, const double* weights,
-                                const int64_t* groups, int* anchored, char error[256]);
+WF_NODISCARD int wf_constraint_gauge_fp32_v1(size_t rows, size_t width, size_t count,
+                                             const int64_t* indptr, const double* data,
+                                             const double* weights, const int64_t* groups,
+                                             int* anchored, char error[256]);
 
 /// Stack two local CSR inventories with independent consensus namespaces.
 /// The caller concatenates data, columns, weights and values verbatim. Output
@@ -108,9 +113,9 @@ typedef struct {
 } wf_row_layout_v1;
 
 /// Write the stacked indptr, groups and exterior rows of left then right.
-int wf_stencil_stack_v1(const wf_row_layout_v1* left, const wf_row_layout_v1* right,
-                        int64_t* indptr, int64_t* groups, int64_t* exterior_rows,
-                        char error[256]);
+WF_NODISCARD int wf_stencil_stack_v1(const wf_row_layout_v1* left, const wf_row_layout_v1* right,
+                                     int64_t* indptr, int64_t* groups, int64_t* exterior_rows,
+                                     char error[256]);
 
 #ifdef __cplusplus
 }

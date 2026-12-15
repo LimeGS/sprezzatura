@@ -31,6 +31,7 @@ struct Limits {
     std::size_t residual_rising = 5;  ///< Rising residual records in a row before a warning.
     Policy policy = Policy::warn;  ///< Warn or stop on a violation.
     bool watchdog = true;  ///< Run the watchdog thread.
+    bool install_crash_handler = true;  ///< Install fatal signal handlers for crash records.
 };
 
 /// Read SPREZZATURA_WATCHDOG, SPREZZATURA_HEARTBEAT_SECONDS,

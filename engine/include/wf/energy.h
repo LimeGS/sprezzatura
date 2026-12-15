@@ -57,26 +57,26 @@ typedef struct {
 /// Finish the update of one owned box: apply the energy guard when guard is
 /// nonzero and damp the step when damp is nonzero.
 ///
-int wf_energy_finish_v1(const wf_field_input_v1* field, const wf_energy_box_v1* box,
-                        const wf_energy_rows_v1* original, int guard, int damp,
-                        double* core, uint8_t* exact, double* delta, size_t capacity,
-                        wf_energy_update_v1* result, char error[256]);
+WF_NODISCARD int wf_energy_finish_v1(const wf_field_input_v1* field, const wf_energy_box_v1* box,
+                                     const wf_energy_rows_v1* original, int guard, int damp,
+                                     double* core, uint8_t* exact, double* delta, size_t capacity,
+                                     wf_energy_update_v1* result, char error[256]);
 
 /// Mask, current values and output have field->nodes elements. No gauge is
 /// required to measure a residual. The current values already include pins.
-int wf_energy_residual_v1(const wf_field_input_v1* field, const uint8_t* mask,
-                          double* output, size_t capacity, char error[256]);
+WF_NODISCARD int wf_energy_residual_v1(const wf_field_input_v1* field, const uint8_t* mask,
+                                       double* output, size_t capacity, char error[256]);
 
 /// For a global check, read each active original node once. Use the sorted
 /// unique keys from wf_energy_keys_v1 (capacity >= rows * width) for both
 /// the stored field and the reference. Intervals have two doubles per key.
-int wf_energy_keys_v1(const wf_energy_rows_v1* rows, int64_t* keys, size_t capacity,
-                      size_t* count, char error[256]);
+WF_NODISCARD int wf_energy_keys_v1(const wf_energy_rows_v1* rows, int64_t* keys, size_t capacity,
+                                   size_t* count, char error[256]);
 /// Compute an interval enclosure of each key's reaction from values (one
 /// per key). intervals receives the lower and upper bound of each key.
-int wf_energy_reaction_v1(const wf_energy_rows_v1* rows, const int64_t* keys,
-                          size_t count, const double* values, double* intervals,
-                          char error[256]);
+WF_NODISCARD int wf_energy_reaction_v1(const wf_energy_rows_v1* rows, const int64_t* keys,
+                                       size_t count, const double* values, double* intervals,
+                                       char error[256]);
 
 /// Reaction enclosures of the active original nodes, one entry per key.
 typedef struct {
@@ -101,9 +101,11 @@ typedef struct {
 /// reference supplies the independently restricted CSR rows at zero free
 /// values. These rows give nominal norms only. The interval check always
 /// uses original reaction enclosures computed before exterior folding.
-int wf_energy_check_crop_v1(const wf_field_input_v1* field, const wf_field_input_v1* reference,
-                            const wf_energy_box_v1* box, const wf_energy_reactions_v1* reactions,
-                            wf_energy_check_v1* state, char error[256]);
+WF_NODISCARD int wf_energy_check_crop_v1(const wf_field_input_v1* field,
+                                         const wf_field_input_v1* reference,
+                                         const wf_energy_box_v1* box,
+                                         const wf_energy_reactions_v1* reactions,
+                                         wf_energy_check_v1* state, char error[256]);
 
 #ifdef __cplusplus
 }

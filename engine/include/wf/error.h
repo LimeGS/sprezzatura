@@ -5,6 +5,8 @@
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
 
+#include "wf/attributes.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,7 +15,7 @@ extern "C" {
 /// on the calling thread. The caller's 256-byte buffer holds at most the
 /// first 255 bytes of the same text. The pointer stays valid until the
 /// next wf_* failure on this thread. The result is empty before a failure.
-const char* wf_last_error_v1(void);
+WF_NODISCARD const char* wf_last_error_v1(void);
 
 #ifdef __cplusplus
 }

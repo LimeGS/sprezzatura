@@ -73,6 +73,32 @@ public:
     }
 };
 
+// RAII guard for a POSIX file descriptor.
+class UniqueFd {
+    int fd_ = -1;
+public:
+    UniqueFd() = default;
+    explicit UniqueFd(int descriptor) noexcept : fd_(descriptor) {}
+    ~UniqueFd() { reset(); }
+    UniqueFd(const UniqueFd&) = delete;
+    UniqueFd& operator=(const UniqueFd&) = delete;
+    UniqueFd(UniqueFd&& other) noexcept : fd_(other.release()) {}
+    UniqueFd& operator=(UniqueFd&& other) noexcept {
+        if (this != &other) reset(other.release());
+        return *this;
+    }
+    int get() const noexcept { return fd_; }
+    int release() noexcept {
+        const int out = fd_;
+        fd_ = -1;
+        return out;
+    }
+    void reset(int replacement = -1) noexcept {
+        if (fd_ >= 0) ::close(fd_);
+        fd_ = replacement;
+    }
+};
+
 // The worker reports 'R' once after it has loaded and checked the weights.
 // Every blocking step polls `stop` at least every 100 ms.
 class Worker {
@@ -88,34 +114,39 @@ public:
         std::vector<char*> args;
         for (auto& text : argv) args.push_back(text.data());
         args.push_back(nullptr);
-        int pair[2];
+        int pair[2]{-1, -1};
+#ifdef SOCK_CLOEXEC
+        fail(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), "socket cannot open");
+        UniqueFd parent(pair[0]), child(pair[1]);
+#else
         fail(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair), "socket cannot open");
+        UniqueFd parent(pair[0]), child(pair[1]);
         // Later workers must not inherit this end, or the first never sees it close.
-        fail(fcntl(pair[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0,
+        fail(fcntl(parent.get(), F_SETFD, FD_CLOEXEC) == 0 && fcntl(child.get(), F_SETFD, FD_CLOEXEC) == 0,
              "socket options failed");
+#endif
+#ifndef MSG_NOSIGNAL
+        int yes = 1;
+        fail(!setsockopt(parent.get(), SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "socket options failed");
+#endif
         posix_spawn_file_actions_t actions;
         int rc = posix_spawn_file_actions_init(&actions);
         if (!rc) {
-            rc = posix_spawn_file_actions_addclose(&actions, pair[0]);
-            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO);
-            if (!rc) rc = posix_spawn_file_actions_addclose(&actions, pair[1]);
+            rc = posix_spawn_file_actions_addclose(&actions, parent.get());
+            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, child.get(), STDIN_FILENO);
+            if (!rc) rc = posix_spawn_file_actions_addclose(&actions, child.get());
             if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
             if (!rc) rc = posix_spawn(&pid, args[0], &actions, nullptr, args.data(), environ);
             posix_spawn_file_actions_destroy(&actions);
         }
-        close(pair[1]);
-        if (rc) {
-            close(pair[0]);
-            throw std::runtime_error("cannot launch " + name);
-        }
-        fd = pair[0];
-#ifndef MSG_NOSIGNAL
-        int yes = 1;
-        fail(!setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "socket options failed");
-#endif
+        child.reset();
+        if (rc) throw std::runtime_error("cannot launch " + name);
+        fd = parent.release();
     }
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;
+    Worker(Worker&&) = delete;
+    Worker& operator=(Worker&&) = delete;
     ~Worker() {
         if (fd >= 0) close(fd);
         if (pid > 0) {

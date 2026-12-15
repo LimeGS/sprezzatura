@@ -24,16 +24,7 @@ using Key = std::int64_t;
 constexpr double inf = std::numeric_limits<double>::infinity();
 
 template<class F> int call(char* error, F work) noexcept {
-    if (error) *error = 0;
-    try {
-        work();
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "native field energy failure");
-    }
-    return 1;
+    return wf::detail::abi_call(error, "native field energy failure", work);
 }
 
 void require_ieee() {

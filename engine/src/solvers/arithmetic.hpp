@@ -1,10 +1,18 @@
 #pragma once
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 
 namespace wf::arithmetic {
+static_assert(std::endian::native == std::endian::little, "Sprezzatura requires little-endian byte order");
+static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8,
+              "Sprezzatura requires IEEE-754 64-bit binary64");
+static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4,
+              "Sprezzatura requires IEEE-754 32-bit binary32");
+
 inline void require(bool valid, const char* detail) {
     if (!valid) throw std::invalid_argument(detail);
 }

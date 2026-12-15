@@ -21,18 +21,14 @@ constexpr Index limit = std::numeric_limits<Index>::max();
 struct Stop {};
 
 template<class F> int checked(char* error, F operation) noexcept {
-    if (error) error[0] = '\0';
-    try {
-        operation();
-        return 0;
-    } catch (const Stop&) {
-        return 2;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown block scheduler failure");
-    }
-    return 1;
+    return wf::detail::abi_call(error, "unknown block scheduler failure", [&]() -> int {
+        try {
+            operation();
+            return 0;
+        } catch (const Stop&) {
+            return 2;
+        }
+    });
 }
 
 int colour(const Index* key) {

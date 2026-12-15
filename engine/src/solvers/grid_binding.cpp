@@ -19,16 +19,8 @@ template<class T> std::array<T, 3> triple(const T* a) {
     return {a[0], a[1], a[2]};
 }
 
-template<class F> int guarded(char* error, F operation) {
-    if (error) error[0] = '\0';
-    try {
-        return operation();
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown native grid failure");
-    }
-    return 1;
+template<class F> int guarded(char* error, F operation) noexcept {
+    return wf::detail::abi_call(error, "unknown native grid failure", operation);
 }
 
 wf::PhysicalGrid geometry(const wf_physical_grid_v1* source) {

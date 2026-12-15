@@ -2,6 +2,7 @@
 // cancellation and exclusion. Usage: sdk_test SCRATCH_DIR LIBRARY
 #include "sprezzatura/sdk.hpp"
 
+#include <signal.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -10,7 +11,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <regex>
 #include <set>
 #include <string>
 #include <thread>
@@ -26,6 +26,12 @@ void expect(bool ok, const std::string& what) {
     }
 }
 
+void sdk_signal_sentinel(int) {}
+
+bool is_sha256(const std::string& text) {
+    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 std::string now_utc() {
     const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     char text[32];
@@ -36,13 +42,25 @@ std::string now_utc() {
 // Commands of the catalogue as space-joined words.
 std::vector<std::string> catalogue_commands(const std::string& text) {
     std::vector<std::string> result;
-    const std::regex entry(R"re("command":\s*\[([^\]]*)\])re"), word(R"re("([^"]+)")re");
-    for (auto it = std::sregex_iterator(text.begin(), text.end(), entry); it != std::sregex_iterator(); ++it) {
-        const std::string words = (*it)[1];
+    const std::string key = "\"command\":";
+    for (std::size_t pos = 0; (pos = text.find(key, pos)) != std::string::npos;) {
+        pos += key.size();
+        const auto open = text.find('[', pos);
+        if (open == std::string::npos) break;
+        const auto close = text.find(']', open);
+        if (close == std::string::npos) break;
         std::string joined;
-        for (auto w = std::sregex_iterator(words.begin(), words.end(), word); w != std::sregex_iterator(); ++w)
-            joined += (joined.empty() ? "" : " ") + (*w)[1].str();
-        result.push_back(joined);
+        for (std::size_t i = open + 1; i < close;) {
+            const auto q1 = text.find('"', i);
+            if (q1 == std::string::npos || q1 >= close) break;
+            const auto q2 = text.find('"', q1 + 1);
+            if (q2 == std::string::npos || q2 > close) break;
+            if (!joined.empty()) joined += ' ';
+            joined.append(text, q1 + 1, q2 - q1 - 1);
+            i = q2 + 1;
+        }
+        result.push_back(std::move(joined));
+        pos = close + 1;
     }
     return result;
 }
@@ -59,8 +77,9 @@ int main(int argc, char** argv) {
 
     // SDK-100: ABI version, identity and the doctor result of the library.
     expect(sz_abi_version_v1() == SZ_ABI_VERSION, "abi version");
+    expect(sz_identity_v1(nullptr) == -1, "null identity buffer refused");
     const auto identity = sprezzatura::identity();
-    expect(std::regex_match(identity, std::regex("[0-9a-f]{64}")), "identity is a SHA-256");
+    expect(is_sha256(identity), "identity is a SHA-256");
     auto doctor = sprezzatura::run({"doctor"});
     expect(doctor.ok() && doctor.error.empty(), "doctor succeeds");
     expect(doctor.json.find("\"binary_sha256\":\"" + identity + "\"") != std::string::npos,
@@ -86,9 +105,18 @@ int main(int argc, char** argv) {
             expect(r.error.find(foreign) == std::string::npos, "dispatch knows " + command + ": " + r.error);
     }
 
+    // C-SDK-022: opening an event log inside libsprezzatura installs no fatal signal handlers.
+    struct sigaction sentinel {}, previous_sigfpe {}, after_sigfpe {};
+    sentinel.sa_handler = sdk_signal_sentinel;
+    sigemptyset(&sentinel.sa_mask);
+    expect(::sigaction(SIGFPE, &sentinel, &previous_sigfpe) == 0, "install SIGFPE sentinel");
+
     // SDK-102: a run in process equals the executable's result, and failures carry their class.
     auto demo = sprezzatura::run({"demo", "--output", (scratch / "demo").string()});
     expect(demo.ok() && demo.json.find("\"status\":\"COMPLETE\"") != std::string::npos, "demo completes");
+    expect(::sigaction(SIGFPE, nullptr, &after_sigfpe) == 0 && after_sigfpe.sa_handler == sdk_signal_sentinel,
+           "libsprezzatura modified host SIGFPE handler");
+    expect(::sigaction(SIGFPE, &previous_sigfpe, nullptr) == 0, "restore SIGFPE handler");
     auto status = sprezzatura::run({"status"}, {{"output", (scratch / "demo" / "run").string()}});
     expect(status.ok() && status.json.find("COMPLETE") != std::string::npos, "status reads the run");
     auto unknown = sprezzatura::run({"no-such-command", "--output", (scratch / "x").string()});
@@ -97,7 +125,7 @@ int main(int argc, char** argv) {
     expect(mcp.code == 1 && mcp.error.find("stdio server") != std::string::npos, "mcp refused");
     expect(sprezzatura::run({"hash"}, {{"source", (scratch / "demo" / "recipe.json").string()}}).ok(), "hash");
     try {
-        sprezzatura::run({"monitor"}, {{"once", "yes"}});
+        (void)sprezzatura::run({"monitor"}, {{"once", "yes"}});
         expect(false, "flag value refused");
     } catch (const sprezzatura::Error& e) {
         expect(e.status() == SZ_INVALID, "flag value status");

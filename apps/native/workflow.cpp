@@ -46,6 +46,8 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <limits>
+#include <signal.h>
 #include <system_error>
 #include <unistd.h>
 #include <fstream>
@@ -74,18 +76,31 @@ namespace fs=std::filesystem;
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
 #ifndef SPREZZATURA_SDK
+bool set_signal_handler(int sig,void (*handler)(int)) {
+    struct sigaction action{};
+    action.sa_handler=handler;
+    sigemptyset(&action.sa_mask);
+    return ::sigaction(sig,&action,nullptr)==0;
+}
+
 // The first SIGINT or SIGTERM requests a pause at the next checkpoint. A
 // second one ends the process at once: staged work is never published, so
 // committed checkpoints stay valid.
 void signal_stop(int sig) {
+    const int saved_errno=errno;
     if (stopped.exchange(sig,std::memory_order_relaxed)) {
-        std::signal(sig,SIG_DFL);
-        std::raise(sig);
+        struct sigaction dfl{};
+        dfl.sa_handler=SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        ::sigaction(sig,&dfl,nullptr);
+        ::raise(sig);
+        errno=saved_errno;
         return;
     }
     static constexpr char note[]=
         "sprezzatura: stopping at the next checkpoint; send the signal again to exit now\n";
     [[maybe_unused]] auto n=::write(2,note,sizeof(note)-1);
+    errno=saved_errno;
 }
 #endif
 
@@ -339,7 +354,11 @@ void start_log(const std::string& command,const Path& output) {
     try {
         const auto file=events::log_path(output);
         if (file.empty()) return;
-        events::open(file,command,binary_hash(),output,events::limits_from_environment());
+        auto limits=events::limits_from_environment();
+#ifdef SPREZZATURA_SDK
+        limits.install_crash_handler=false;
+#endif
+        events::open(file,command,binary_hash(),output,limits);
     } catch (const std::invalid_argument&) {
         throw;
     } catch (const std::exception& e) {
@@ -389,7 +408,7 @@ int dispatch(int argc,char** argv) {
     }
 #ifndef SPREZZATURA_SDK
     // The SDK leaves the host's signal handlers alone. sz_cancel_v1 requests the pause.
-    if (std::signal(SIGINT,signal_stop)==SIG_ERR || std::signal(SIGTERM,signal_stop)==SIG_ERR)
+    if (!set_signal_handler(SIGINT,signal_stop) || !set_signal_handler(SIGTERM,signal_stop))
         throw std::runtime_error("cannot configure cancellation");
 #endif
     if (command=="worker") {
@@ -450,7 +469,7 @@ int dispatch(int argc,char** argv) {
         "hash","inspect","verify-tifxyz","doctor","plan","status"};
 #ifndef SPREZZATURA_SDK
     if (!scroll && !prepared && (operations.contains(command) || no_checkpoint.contains(command)) &&
-        (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
+        (!set_signal_handler(SIGINT,SIG_DFL) || !set_signal_handler(SIGTERM,SIG_DFL)))
         throw std::runtime_error("cannot configure cancellation");
 #endif
     if (command=="doctor") {
@@ -676,6 +695,10 @@ SZ_API int sz_identity_v1(char sha256[65]) {
     if (!sha256) return -1;
     try {
         const auto digest=binary_hash();
+        if (digest.size()!=64) {
+            sha256[0]='\0';
+            return -1;
+        }
         std::memcpy(sha256,digest.c_str(),65);
         return 0;
     } catch (...) {
@@ -689,22 +712,26 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
     *result=nullptr;
     *error=nullptr;
     if (count && !args) return SZ_INVALID;
+    if (count>static_cast<size_t>(std::numeric_limits<int>::max()-1)) return SZ_INVALID;
     for (size_t i=0;i<count;++i) if (!args[i]) return SZ_INVALID;
     std::unique_lock guard(sdk_lock,std::try_to_lock);
     if (!guard.owns_lock()) {
         *error=sdk_copy("busy: another sz_run_v1 call is active in this process");
+        if (!*error) return SZ_NO_MEMORY;
         return SZ_BUSY;
     }
     stopped.store(0);
-    reported.clear();
-    std::vector<std::string> owned{"sprezzatura"};
-    for (size_t i=0;i<count;++i) owned.emplace_back(args[i]);
-    std::vector<char*> argv;
-    for (auto& item:owned) argv.push_back(item.data());
-    argv.push_back(nullptr);
     int code=1;
     std::string out, failure;
     try {
+        reported.clear();
+        std::vector<std::string> owned{"sprezzatura"};
+        owned.reserve(count+1);
+        for (size_t i=0;i<count;++i) owned.emplace_back(args[i]);
+        std::vector<char*> argv;
+        argv.reserve(owned.size()+1);
+        for (auto& item:owned) argv.push_back(item.data());
+        argv.push_back(nullptr);
         Capture capture;
         try {
             code=dispatch(static_cast<int>(owned.size()),argv.data());
@@ -722,7 +749,12 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
             code=1;
         }
         out=capture.text.str();
+    } catch (const std::bad_alloc&) {
+        events::close("error",1,reported);
+        failure="resource error: out of memory";
+        code=1;
     } catch (...) {
+        events::close("error",1,reported);
         failure="resource error: cannot capture the result";
         code=1;
     }

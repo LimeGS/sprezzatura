@@ -36,7 +36,7 @@ ZYX. Source paths resolve relative to the recipe.
 ```
 
 Specify one source. Match each array to the grid. Use an
-[NPY file or Zarr v2 array](native-arrays.md). Supply a path or descriptor with
+[NPY file or Zarr v2 array](../../ref/native-arrays.md). Supply a path or descriptor with
 `path` and optional `sha256`. Preparation neither resamples nor crops
 misaligned inputs.
 

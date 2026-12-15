@@ -2,7 +2,7 @@
 /// @file
 /// @brief Correct a winding field.
 ///
-/// Guide: docs/native-correction.md
+/// Guide: docs/guides/field/native-correction.md
 
 #include "wf/workflow.hpp"
 

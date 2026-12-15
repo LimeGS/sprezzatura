@@ -2,7 +2,7 @@
 /// @file
 /// @brief Cut sheet handles before flattening.
 ///
-/// Guide: docs/native-handles.md
+/// Guide: docs/guides/surfaces/native-handles.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

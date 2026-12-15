@@ -1,16 +1,16 @@
 # Bounded extraction along Z
 
 Add `"slab_cells": 16` to the `surface` object in a
-[native workflow](native-workflow.md) with at least 17 Z planes.
+[native workflow](../../tutorials/native-workflow.md) with at least 17 Z planes.
 The recipe accepts integers from 1 through `Z - 1`. The optional
 [turn](native-turn.md) settings use the same depth as ordinary level
 extraction. A count of one is useful when a slice has many XY samples.
 
-The C++20 entry point in [wf/slabs.hpp](../engine/include/wf/slabs.hpp)
-also accepts scalar [NPY or Zarr v2 volumes](native-arrays.md) directly.
-For a positive depth, the current [C++ loop](../engine/src/workflow/slabs.cpp)
+The C++20 entry point in [wf/slabs.hpp](../../../engine/include/wf/slabs.hpp)
+also accepts scalar [NPY or Zarr v2 volumes](../../ref/native-arrays.md) directly.
+For a positive depth, the current [C++ loop](../../../engine/src/workflow/slabs.cpp)
 limits the last slab to the remaining cells. A caller can read
-a [saved sweep](native-sweeps.md) with the original observed mask.
+a [saved sweep](../field/native-sweeps.md) with the original observed mask.
 The example assumes the matching field, mask and calibration are available.
 
 ```cpp
@@ -53,7 +53,7 @@ monotonicity and normal tests as the resident path.
 
 The field working set per scalar input is at most
 `(slab_cells + 1) × Y × X` decoded values, subject to the
-[resident array limit](native-arrays.md). Each value
+[resident array limit](../../ref/native-arrays.md). Each value
 uses eight bytes. Budget also for mask, Zarr chunk decoding, per-slab
 intersection keys and mesh construction. The mesh, topology checks,
 projection grids and final rendered product still have resident limits.
@@ -62,7 +62,7 @@ The [native algorithm](native-mesh.md) uses conforming tetrahedra.
 Equality to the resident implementation does not imply a Lewiner
 triangulation.
 
-The [native tests](../tests/native/slabs.cpp) compare vertices, face
+The [native tests](../../../tests/native/slabs.cpp) compare vertices, face
 indices, masks, seam recovery and orientation for oblique planes,
 integer levels and tilted spirals in both winding directions. They also
 check unsupported regions, malformed late inputs and truncated Zarr

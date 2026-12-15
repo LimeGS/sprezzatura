@@ -6,7 +6,7 @@ worker measures fibre centres on its device and the coordinator links
 them. Windows, nodes and curves stay in memory. The
 run writes one fibre file and one receipt. Use it for a whole scan or for
 a selection. For frozen probability maps on disk, use
-[tiled inference](native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
+[tiled inference](../models/native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
 
 ```sh
 sprezzatura fibres --config fibres.json --device cuda:0,cuda:1 \
@@ -14,7 +14,7 @@ sprezzatura fibres --config fibres.json --device cuda:0,cuda:1 \
     --checkpoint /absolute/path/to/qual-v2.pt --output fibres
 ```
 
-The command starts one [trusted worker](../providers/pytorch/README.md#streamed-qual-v2-presence)
+The command starts one [trusted worker](../../../providers/pytorch/README.md#streamed-qual-v2-presence)
 for each listed device. Each worker loads the pinned checkpoint once.
 The output directory must not exist.
 
@@ -174,5 +174,5 @@ The receipt records these times in seconds.
 
 `tests/native/fibre_stream.cpp` runs the coordinator with a stand-in
 worker. `providers/pytorch/smoke.py` compares the stream worker with the
-pinned adapter on CPU. [Contract C-SDK-019](specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
+pinned adapter on CPU. [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.

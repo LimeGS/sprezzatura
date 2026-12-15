@@ -35,7 +35,7 @@ to get the digest.
 
 Each entry uses one input form.
 
-* Set `tifxyz` to the [native product](native-render.md). The reader
+* Set `tifxyz` to the [native product](../../ref/native-render.md). The reader
   verifies the product before using its published XYZ coordinates.
 * Set `xyz` and `mask` to numeric NPY or Zarr v2 arrays with shapes
   `[rows, columns, 3]` and `[rows, columns]`. The mask contains 0 or 1.
@@ -74,7 +74,7 @@ preceding radius grid in memory. Keep the report below 16 MiB.
   With no quads, the flipped share is zero. A post-export check measures
   the published precision. It can differ from pre-encoding metrics.
 
-The [C++ API](../engine/include/wf/spiral_quality.hpp) returns the same
-JSON. The [regression test](../tests/native/spiral_quality.cpp) covers
+The [C++ API](../../../engine/include/wf/spiral_quality.hpp) returns the same
+JSON. The [regression test](../../../tests/native/spiral_quality.cpp) covers
 open turns, orientation, gaps, partial support, historical flips, output
 precision and damaged inputs.

@@ -84,11 +84,11 @@ separate from the active A1/B1 campaign.
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
 The full CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
-installed [prepared workflow](../sdk.md). The `verify` and `qualify` targets also compare a
-[tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+installed [prepared workflow](../ref/sdk.md). The `verify` and `qualify` targets also compare a
+[tile merge](../explanation/tiles.md) against reference A using REFERENCE_PYTHON and CLI.
 
 Full CPU campaigns build the C++ field library and run the native test,
-[SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
+[SDK comparison](../ref/field-sdk.md) and [synthetic CT pipeline](../ref/field-pipeline.md).
 They build the optional Qual and geometry targets. The `native-crops` job
 pins the two CMake libraries for the installed tests. Ordinary CLI jobs
 clear the opt-in selectors before launching reference cases.
@@ -208,7 +208,7 @@ A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
 The Linux pilot and `make qualify` require the
-[Python-free CPU runtime comparison](../native.md#run-without-python-in-the-image)
+[Python-free CPU runtime comparison](../ref/native.md#run-without-python-in-the-image)
 on an Ubuntu x86-64 host with a local Docker daemon. For a standalone
 profile add `BARE_RUNTIME=1`. A null `bare_runtime` entry means this check
 was omitted. Other SDK builds, including the macOS pilot, remain independent
@@ -289,7 +289,7 @@ to configure the C++20 CT target, exercise its ABI and compare the shared
 library against the installed scientific sampler. Use the same three wheels
 as the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
-run this chain. See [local grid sampling](../native-ct.md).
+run this chain. See [local grid sampling](../guides/surfaces/native-ct.md).
 
 The migration workflow runs the Linux installation with the CLI's hashed lock.
 It tests CT, restart and cross-host transfer through surface generation.
@@ -311,7 +311,7 @@ Neither fixture supplies a production image contract.
 
 Linux and Apple Silicon exercise the shared solver with the minimal installed
 SDK. Set `WF_SOLVER_LIBRARY` to the absolute path of the matching build when
-running `make test-profiles` locally. See the [SDK guide](../sdk.md#in-process-cpu-solve).
+running `make test-profiles` locally. See the [SDK guide](../ref/sdk.md#in-process-cpu-solve).
 
 The reverse-order preparation fixture models three CPU slots.
 Its memory settings admit two worker processes. A separate admission test checks that reserving

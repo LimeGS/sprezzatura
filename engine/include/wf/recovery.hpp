@@ -2,7 +2,7 @@
 /// @file
 /// @brief Recover a historical winding field.
 ///
-/// Guide: docs/native-recovery.md
+/// Guide: docs/guides/field/native-recovery.md
 
 #include "wf/workflow.hpp"
 

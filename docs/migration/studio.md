@@ -96,7 +96,7 @@ exit alone cannot establish scientific or physical validity.
 ## Local Python candidate
 
 The host comparison predates changes to the private control package.
-The lock now tracks Studio 2.0.0. See [development requirements](decisions/0003-studio-dev.md).
+The lock now tracks Studio 2.0.0. See [development requirements](../adr/0003-studio-dev.md).
 The science service now builds the CT frame with the same backend and native
 library hashes as CLI 2.1.0 Volume.identity. This fixes false COVERAGE_UNKNOWN
 for valid Lasagna inputs. It still checks the entire identity. Missing or

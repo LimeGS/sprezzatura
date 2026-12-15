@@ -1,6 +1,6 @@
 # Native numeric arrays
 
-The [C++20 array API](../engine/include/wf/arrays.hpp) accepts local NPY
+The [C++20 array API](../../engine/include/wf/arrays.hpp) accepts local NPY
 files and Zarr v2 array directories. Supply the selected Zarr array
 directory, for example `scan.zarr/0`. For NPZ, pass the member key without the
 final `.npy` to `load_npz`. The reader returns the source dtype descriptor,
@@ -40,8 +40,8 @@ unchanged while the workflow runs.
   are unsupported. Each selected member must fit a 512 MiB payload plus
   header before conversion. The reader uses 64 KiB blocks for input
   and decompression. For `load_npz`, allow RAM for the expanded member
-  and the output array. [Global sweeps](native-sweeps.md) and
-  [streamed verification](native-stream-verify.md) expand explicit
+  and the output array. [Global sweeps](../guides/field/native-sweeps.md) and
+  [streamed verification](../guides/field/native-stream-verify.md) expand explicit
   constraint members to temporary files and read rows in pages.
 * Zarr v2 permits C or Fortran order, dot or slash chunk keys and a
   1 MiB metadata file. A chunk must decode to its full padded extent
@@ -69,6 +69,6 @@ unchanged while the workflow runs.
   NPZ members and streamed sweep windows keep the fixed bound of
   67,108,864 values. The API rejects non-regular array files.
 
-The [native tests](../tests/native/arrays.cpp) cover exact round trips,
+The [native tests](../../tests/native/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and
 Zarr edge chunks. They require no Python interpreter or network.

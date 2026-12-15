@@ -62,10 +62,10 @@ edge when any sample lies outside the volume or a contributing corner
 lacks support. Each result is a half-open range of original point indices.
 The default budget counts up to 16,777,216 scheduled probes including
 both endpoints. Supply the fourth argument to change this limit.
-The [AFV importer](native-afv.md) uses a separate cell traversal that
+The [AFV importer](../field/native-afv.md) uses a separate cell traversal that
 can retain parts of a single edge.
 
-The [fibre comparison](native-field-inputs.md#compare-against-installed-core)
+The [fibre comparison](../field/native-field-inputs.md#compare-against-installed-core)
 checks samples, pair order, arclength and supported ranges. It also reads
 a CLI pair catalog built from SQLite curves. A single-edge norm uses
 fused multiply-add in XYZ order to match the reference Linux CPU dot

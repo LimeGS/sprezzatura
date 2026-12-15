@@ -3,25 +3,25 @@
 For sweeps with the C++20 host library, set `kernel="native"` in
 `block_solver.solve_blocks`. Jacobi supports FP64 and FP32 iterations.
 Core defaults to `eager`. The Python `eager` and `fused` paths retain
-their checkpoint formats. The [SDK contracts](specs/sdk.md) distinguish
+their checkpoint formats. The [SDK contracts](../specs/sdk.md) distinguish
 this block interface from the standalone prepared session.
 
 ## What runs where
 
-- The [host scheduler](../engine/include/wf/plan.h) validates traversal and
+- The [host scheduler](../../engine/include/wf/plan.h) validates traversal and
   orders preparation, worker submission and commits. It checks whether
   a constraint crosses an active batch and refreshes stale exterior reads.
-- C++ builds the halo and fixed masks, [restricts stencils](../engine/include/wf/restrict.h)
+- C++ builds the halo and fixed masks, [restricts stencils](../../engine/include/wf/restrict.h)
   to local CSR and shifts targets using the current exterior field. It keeps
   all members of a touched group, including rows with no local columns.
-- Local PCG uses [CPU Jacobi or AMG](field-preconditioners.md) or
-  [CUDA Jacobi](field-cuda.md). The optional [coarse correction](../engine/include/wf/coarse.h)
+- Local PCG uses [CPU Jacobi or AMG](../explanation/field-preconditioners.md) or
+  [CUDA Jacobi](field-cuda.md). The optional [coarse correction](../../engine/include/wf/coarse.h)
   runs on the host. C++ assembles the trilinear Galerkin operator, reduces
   residuals in block order, solves by direct factorization or AMG-PCG and
   prolongs the correction. Set `coarse_factor` to an integer of at least
   two on a full domain to enable it.
 - The host evaluates energy safeguards and previews the decoded candidate
-  before a guarded commit. The [checkpoint writer](../engine/include/wf/checkpoint.h)
+  before a guarded commit. The [checkpoint writer](../../engine/include/wf/checkpoint.h)
   handles the exclusive lease, chunk encoding, hashes, durable publication
   and recovery of the last committed generation.
 

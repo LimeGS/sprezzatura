@@ -14,7 +14,7 @@ perturbations. The verifier reports `certified` for the accepted witnesses.
 For each perturbation, the harness increases the last value by one.
 It expects `inconclusive` and a failed owner check. The campaign emits a
 JSON summary and uses temporary proof ZIPs. Preserve the summary together
-with the distribution hashes. See the [witness contract](specs/science.md#c-num-010-exact-minimum-witnesses).
+with the distribution hashes. See the [witness contract](../specs/science.md#c-num-010-exact-minimum-witnesses).
 
 ## Fixed objectives and exact trajectories
 
@@ -76,13 +76,13 @@ ranges and receipt.
 
 ## Proven proposition
 
-The Lean [owner proofs](../components/core/lean-verification/WindingPilot/Owned.lean)
+The Lean [owner proofs](../../components/core/lean-verification/WindingPilot/Owned.lean)
 use the same declared problem and decoded rational field x for every owner.
 The owners cover the declared nodes exactly once. Fixed entries satisfy
 the anchors. Each free normal equation vanishes exactly. Each sparse row
 has nonnegative weight w, coefficients a and target t.
 
-For the [declared quadratic objective](../components/core/lean-verification/WindingPilot/Optimality.lean),
+For the [declared quadratic objective](../../components/core/lean-verification/WindingPilot/Optimality.lean),
 `E(x) = Σᵢ wᵢ (aᵢᵀ x − tᵢ)²`. The composition establishes feasibility
 of x and `E(x) ≤ E(y)` for every rational field y satisfying the same
 anchors. The fields can have different positive denominators. This

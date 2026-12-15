@@ -1,6 +1,6 @@
 # Qual constraints for a local volume
 
-[The C++20 array entry point](../engine/include/wf/qual.hpp) converts two
+[The C++20 array entry point](../../../engine/include/wf/qual.hpp) converts two
 aligned probability channels into trilinear equality constraints on a field.
 The input order is vertical then horizontal in a contiguous `[2,Z,Y,X]`
 array. Use finite probabilities in [0,1] with acquisition validity already
@@ -124,7 +124,7 @@ and the GPU do not use the workers.
 
 ## Processing and dependencies
 
-The facade uses [the pinned Qual kernels](../components/cli/src/winding_field/native/qual_spline.cpp)
+The facade uses [the pinned Qual kernels](../../../components/cli/src/winding_field/native/qual_spline.cpp)
 for pooling, structure tensors, ridge scores, tracing, coverage, sampling
 and fitting. The implementation includes that source in a single translation
 unit to retain its private dense-source ABI. Link the facade with `wf_cpu`
@@ -159,7 +159,7 @@ are outside this interface.
 
 ## Checks
 
-[Native tests](../tests/native/qual.cpp) cover straight and crossing traces,
+[Native tests](../../../tests/native/qual.cpp) cover straight and crossing traces,
 anisotropy, odd dimensions, both downsampling factors, empty fields,
 exact cancellation, invalid arrays and the pair limit. During development,
 21 synthetic cases also ran against the installed CLI orchestration with

@@ -1,6 +1,6 @@
 # Check a rendered surface against the field and CT
 
-Use `audit-surface` after a native [TIFXYZ export](native-render.md).
+Use `audit-surface` after a native [TIFXYZ export](../../ref/native-render.md).
 The command checks the delivered geometry, field values and CT intensity
 at the requested depths. It runs on CPU. It needs the local CT and field.
 The result is numerical evidence only. Inspect the surface on the original
@@ -33,7 +33,7 @@ cat checks/AUDIT.json
 
 The example limits apply to this plane. Set limits for your data before
 the run. For C++ use `wf::flow::audit_surface(config, output)` from
-[wf/surface_audit.hpp](../engine/include/wf/surface_audit.hpp).
+[wf/surface_audit.hpp](../../../engine/include/wf/surface_audit.hpp).
 The function returns the report as JSON. A failed check throws an
 exception. The CLI exits with a nonzero status on failure.
 
@@ -101,7 +101,7 @@ one intensity plane, small interpolation blocks and the current decoded
 chunks in memory. It also hashes all files
 in each source directory. Plan for this I/O on full volumes.
 
-The [native tests](../tests/native/surface_audit.cpp) cover an anisotropic
+The [native tests](../../../tests/native/surface_audit.cpp) cover an anisotropic
 plane, a changing turn axis, support gaps, folds, distortion, inverted
 normals, changed inputs, wrong turns, tangencies, coplanar overlaps and
 transverse crossings. The contact check skips pairs with a common raster

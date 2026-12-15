@@ -24,7 +24,7 @@ archive needs neither Git nor a Python interpreter.
 Use a Linux C++20 compiler, CMake 3.20 or newer, OpenSSL 3 development
 files and zlib development files. The Qual tests use LP64 LAPACK at runtime.
 Install `liblapack3` on Debian or Ubuntu. Include the
-[workflow test dependencies](native-workflow.md#build-and-try-a-complete-run)
+[workflow test dependencies](../../tutorials/native-workflow.md#build-and-try-a-complete-run)
 for the full CTest run. Use the same checkout where you created the package.
 
 ```bash
@@ -74,8 +74,8 @@ writable directory for `jobs`. Choose an unused `jobs/scan` for the demo.
 The Dockerfile compiles the native sources, runs CTest, installs the
 CLI and verifies a synthetic reconstruction as an unprivileged user.
 The packager checks the staged native kernels, exact predicates and
-numerical notice against the [container recipe](../apps/native/Dockerfile).
-This [input check](../tests/check-native-image.sh) runs before archive creation.
+numerical notice against the [container recipe](../../../apps/native/Dockerfile).
+This [input check](../../../tests/check-native-image.sh) runs before archive creation.
 It gives no evidence of a Docker build or execution. The CPU image carries
 the numerical notices in `/usr/share/doc/sprezzatura/native-spiral.md`.
 
@@ -94,7 +94,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 ```
 
 Keep the same mount paths across restarts. For a local worker, follow
-the [queue protocol](native-worker.md) within its private writable mount.
+the [queue protocol](../../ref/native-worker.md) within its private writable mount.
 The base image and Debian package updates must be pinned by the deployment
 operator for reproducible image promotion. This development image is
 independent of the integrated application's pinned worker image.

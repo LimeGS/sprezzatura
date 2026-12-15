@@ -209,7 +209,7 @@ separately from the small block measurements.
 
 Select **extended** with the same revision and reservation. Use **multi_gpu**
 to include the two-card tests. This profile runs all native checks first.
-It also runs the demo, a [real CT crop](../native-real-crop.md), the CUDA
+It also runs the demo, a [real CT crop](../tutorials/native-real-crop.md), the CUDA
 field oracle, cuDSS flattening and Triton kernels. With both cards, it
 checks that a checkpoint rejects a change in device order and tests the
 multi-device SDK. The crop uses a fixed number of sweeps for the split

@@ -26,10 +26,10 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-001 | `docs/migration/decisions/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/sources.py` |
-| SRC-002 | `docs/migration/decisions/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/sources.py` |
-| SRC-003 | `docs/migration/decisions/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
-| SRC-004 | `docs/migration/decisions/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
+| SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/sources.py` |
+| SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/sources.py` |
+| SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
+| SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
 | SRC-005 | `AGENTS.md` | The contributor MUST NOT commit secrets, CT data, model weights or bulk results. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |
 
 ## C-SRC-002 Exchange numerical results with Core
@@ -71,7 +71,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Invariants** Scientific validators apply in both modes. Prepared builds default to Python in this CLI. The explicit native CPU path requires the matching SDK and executable.
 
-**Failures** Invalid options fail validation before execution. The [prepared contract](../migration/decisions/0008-prepared-cpu.md) separates resumable progress from a publishable field.
+**Failures** Invalid options fail validation before execution. The [prepared contract](../adr/0008-prepared-cpu.md) separates resumable progress from a publishable field.
 
 **Effects** Parsing reads settings. Execution can write output-bound requests, checkpoints, masks and receipts. Keep the original inputs and workspace for resume.
 

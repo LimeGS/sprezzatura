@@ -2,7 +2,7 @@
 /// @file
 /// @brief Divide a mesh into connected charts.
 ///
-/// Guide: docs/native-surface-charts.md
+/// Guide: docs/guides/surfaces/native-surface-charts.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

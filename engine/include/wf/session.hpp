@@ -2,7 +2,7 @@
 /// @file
 /// @brief Durable prepared solve sessions with pinned generations.
 ///
-/// Guide: docs/recovery.md
+/// Guide: docs/explanation/recovery.md
 
 #include "wf/prepared.hpp"
 

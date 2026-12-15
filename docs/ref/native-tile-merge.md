@@ -1,6 +1,6 @@
 # Native tile merge
 
-[wf::flow::merge_tiles](../engine/include/wf/tile_merge.hpp) consumes tiles
+[wf::flow::merge_tiles](../../engine/include/wf/tile_merge.hpp) consumes tiles
 on a common axis-aligned grid. Tile origins and shapes use ZYX node order.
 Fields use turns. Grid origin and spacing use XYZ micrometres. For a
 prior on a different grid, supply `MergeOptions::prior_geometry`. For
@@ -38,7 +38,7 @@ A node without stored values has output value zero and a false mask.
 All joins use linear face ramps of width `2 * overlap + 1` and report
 corrected seam histograms. Optional global phase weights enable circular
 phase calibration and enumeration of interior levels. The current
-[implementation](../engine/src/workflow/tile_merge.cpp) accepts weights in
+[implementation](../../engine/src/workflow/tile_merge.cpp) accepts weights in
 [0, 1] on the global grid. The caller selects the weights and retains the
 array during the call.
 
@@ -60,12 +60,12 @@ relative residual at `1e-12`. Failure to converge raises an exception.
 
 The CPU API holds the output in memory. It permits at most 67,108,864
 nodes per array, 65,536 tiles and 262,144 intersecting pairs. The
-[scroll planner](native-scroll.md) has a separate tile limit. A merge
+[scroll planner](../guides/field/native-scroll.md) has a separate tile limit. A merge
 cannot certify convergence of a global field solve. On frustrated graphs,
 the sparse sign heuristic and a dense eigensolver can select different
 local optima.
 
-The [CPU test](../tests/native/tile_merge.cpp) uses independent dense
+The [CPU test](../../tests/native/tile_merge.cpp) uses independent dense
 least-squares results for two tiles on a 9 × 9 × 128 grid. The fixture
 includes opposite signs, drift, missing support and a prior at half
 resolution. Absolute tolerances are `3e-7` turns for fields and `1e-7`

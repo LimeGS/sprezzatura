@@ -2,7 +2,7 @@
 
 See [chart preparation](native-disk.md) for the optional `surface.seed` setting.
 
-The [C++20 entry points](../engine/include/wf/slim_cpu.hpp) refine UVs on
+The [C++20 entry points](../../../engine/include/wf/slim_cpu.hpp) refine UVs on
 an oriented triangle mesh. Supply one UV per vertex. If the mesh lacks
 UVs, run `seed_lscm` from the [native mesh API](native-mesh.md) first.
 Seed and result must pass
@@ -51,13 +51,13 @@ meeting the gate.
 from this tree. Configure CMake with `-DWF_CUDSS=ON`, a full CUDA 12.8 or 12.9
 Toolkit, and `-DWF_CUDSS_ROOT=/path/to/cudss` pointing to a cuDSS 1.0.0.35
 CUDA 12 prefix with headers and libraries. Build target `wf_cudss`. The
-[build fragment](../engine/backends/cuda/slim/standalone.cmake) verifies and
+[build fragment](../../../engine/backends/cuda/slim/standalone.cmake) verifies and
 embeds the pinned CUDA sources. NVRTC compiles them on the selected device.
 Ensure the dynamic loader can resolve cuDSS and CUDA runtime libraries.
 
 The host opens the library locally, calls `wf_slim_solve_v1`, checks sparse
 solve counts and transfers, validates stopping history and recomputes both
-endpoint energies. The current [host check](../engine/src/workflow/slim_cpu.cpp)
+endpoint energies. The current [host check](../../../engine/src/workflow/slim_cpu.cpp)
 requires `abs(recomputed - recorded) <= 1e-10 * recorded` at both endpoints.
 Missing libraries, device errors and inconsistent reports stop refinement.
 This route never switches to CPU. Building the CPU path requires
@@ -65,7 +65,7 @@ neither CUDA nor Python. The host links the platform dynamic loader.
 
 ## Verification
 
-The [C++ tests](../tests/native/slim_cpu.cpp) compare nine iterations and
+The [C++ tests](../../../tests/native/slim_cpu.cpp) compare nine iterations and
 sample UVs to a separate dense SVD calculation. They also exercise the flip
 bound, backtracking, a stationary chart, a cylinder, a perforated curved
 sheet, gate failures and invalid arguments. Invoke the test executable with

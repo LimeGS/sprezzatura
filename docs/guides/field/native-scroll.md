@@ -91,7 +91,7 @@ It never resumes an incomplete run.
 
 Paths resolve relative to the config. Supply a local NPY file or a
 selected Zarr v2 array directory as a string or as an object with `path`
-and optional `sha256`. See [array limits](native-arrays.md).
+and optional `sha256`. See [array limits](../../ref/native-arrays.md).
 
 * Classical `ct` needs a full-level scalar volume. At ratio one the
   recipe reads the CT crop directly. At larger ratios each tile takes
@@ -110,20 +110,20 @@ and optional `sha256`. See [array limits](native-arrays.md).
   a final XYZ axis of length three. The workflow preserves prepared signs.
   Classical CT uses overlap sign alignment. An optional external model can
   export winding arrays.
-* An optional [native surface](native-workflow.md) requires an explicit
+* An optional [native surface](../../tutorials/native-workflow.md) requires an explicit
   `level` in field units. Add full-level `ct` to the prepared routes only
   for surface sampling. CT coordinates retain the original level origin
   and spacing.
 * `merge` defaults to true and requires positive overlap for multiple
   tiles. Set it to false to keep independent solves without a joined
   field or surface. A plan allows up to 8192 tiles. Vector arrays must fit
-  the [resident array limit](native-arrays.md). The in-memory join needs all expanded
+  the [resident array limit](../../ref/native-arrays.md). The in-memory join needs all expanded
   fields and masks plus the global grid of at most 67,108,864 nodes and
   scratch storage. Budget memory separately. Crops bound numerical reads
   while integrity checks hash whole sources repeatedly.
 
 Each tile has a local gauge and local boundary conditions. A
-[merged field](native-tile-merge.md) can contain separately gauged
+[merged field](../../ref/native-tile-merge.md) can contain separately gauged
 components when observed overlaps are sparse. Review overlap support,
 orientation, seam errors, and physical levels before using surfaces.
 `COMPLETE` reports completed stages. Without refinement global convergence
@@ -170,7 +170,7 @@ without refinement, classical or winding refinement, fibres and arbitrary
 stencils.
 
 The ordinary `solver` handles individual tiles. The independent
-`refinement_solver` uses a [prepared CPU FP64 session](native-solve.md)
+`refinement_solver` uses a [prepared CPU FP64 session](../../ref/native-solve.md)
 at relative tolerance 1e-12. The default profile permits up to 65,536
 nodes and 131,072 rows including edges. Set `spill_rows` to true for up
 to 16,777,216 nodes and 67,108,864 rows subject to the prepared byte

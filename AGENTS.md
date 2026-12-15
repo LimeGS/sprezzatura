@@ -11,7 +11,7 @@ and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 Keep source repositories read-only. Preserve component licenses, pins and tests.
 Never format vendor files or `surface_render.py`.
 Keep secrets, CT data, weights and bulk results out of Git.
-Keep the [standalone engine](docs/native-workflow.md) independent of the Python adapters.
+Keep the [standalone engine](docs/tutorials/native-workflow.md) independent of the Python adapters.
 
 ## Specify and implement
 

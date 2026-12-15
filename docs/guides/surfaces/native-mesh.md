@@ -1,6 +1,6 @@
 # CPU isosurfaces, charts and XYZ grids
 
-The [native API](../engine/include/wf/mesh.hpp) consumes in-memory arrays.
+The [native API](../../../engine/include/wf/mesh.hpp) consumes in-memory arrays.
 It has no Python, libigl or CUDA dependency. Use a bounded local field or a
 triangulated, cut OBJ. Keep the original inputs. Use a fresh output path.
 
@@ -40,7 +40,7 @@ nonlocal contact or overlap. The nominal distortion limit at the 95th
 percentile is 2 percent. Distortion is the maximum absolute departure of
 either singular value of the UV-to-world Jacobian from one.
 
-The current [validator](../engine/src/workflow/mesh.cpp) sorts per-face
+The current [validator](../../../engine/src/workflow/mesh.cpp) sorts per-face
 distortions in ascending order. It linearly interpolates at zero-based
 position `0.95 * (face_count - 1)` and tests `p95 <= 0.02 + 1e-10`.
 `check_chart(mesh, false)` returns the metric result. By default,
@@ -79,7 +79,7 @@ coordinates and atomically links a fresh file on a local POSIX filesystem.
 The writer never replaces an existing target. Use OBJ for geometry
 exchange only. Check the UV gate separately before using imported texture coordinates.
 
-[Native tests](../tests/native/mesh.cpp) cover exact and oblique planes,
+[Native tests](../../../tests/native/mesh.cpp) cover exact and oblique planes,
 anisotropic voxels, missing support, disconnected sheets, a developable
 half cylinder, malformed objects, ambiguous mesh connectivity, inverted
 UVs and overlaps that fall between sampled pixels.

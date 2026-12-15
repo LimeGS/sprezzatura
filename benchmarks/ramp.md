@@ -35,7 +35,7 @@ launch. It requests two warm-up pairs and ten measured pairs with order seed
 the timing screen, bootstrap intervals and exit codes.
 
 Both adapters check the same serialized ramp against the
-[frozen oracle](../docs/oracle.md) before dispatch. Both require convergence
+[frozen oracle](../docs/explanation/oracle.md) before dispatch. Both require convergence
 within 100 iterations and an independent full-mask comparison.
 The normalized residual limit is 1e-12. The check requires exact hard anchors.
 The verifier compares the native checkpoint with the reported field.
@@ -66,7 +66,7 @@ binary digest and workload revision with each report.
 | [coarse.py](coarse.py) | Frozen ramp and coupled cases with block widths 5 and 4. Compare one-level Schwarz with coarse factor 2, budget 512 | Two warm-up pairs, ten measured pairs, seed 723. Time includes native publication, readback and in-process rational comparison |
 | [row_storage.py](row_storage.py) | Linux diagonal grid with 65,536 nodes under a 128 MiB child address-space limit | The [storage protocol](../docs/migration/benchmarks.md#guarded-storage) compares resident and spilled rows |
 | [spill_scale.py](spill_scale.py) | Linux spilled grid with 1,048,576 nodes and 2,097,153 rows under a 24 MiB child address-space limit | Single launches for schedule, initial commit, resume, verification and continuous replay. Check generation identity, exact field and zero energy. No paired timing verdict |
-| [tiles_e2.py](tiles_e2.py) | Synthetic zero start and merged tile start | The [tile experiment](../docs/tiles.md#e2-experiment-with-tile-initialization) separates paired timing from restart and memory checks |
+| [tiles_e2.py](tiles_e2.py) | Synthetic zero start and merged tile start | The [tile experiment](../docs/explanation/tiles.md#e2-experiment-with-tile-initialization) separates paired timing from restart and memory checks |
 
 Address-space limits constrain each native child. They do not cap total
 resident memory or temporary file storage.

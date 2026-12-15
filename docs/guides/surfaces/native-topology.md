@@ -73,7 +73,7 @@ cat regions/TOPOLOGY.json
 
 ## C++ interface
 
-The [topology API](../engine/include/wf/topology.hpp) exposes
+The [topology API](../../../engine/include/wf/topology.hpp) exposes
 `geometry_charts`, `chart_domains`, `profile_relations` and
 `build_transversal_inventory`. It also provides three curve and chart
 operations in `wf::flow::topology`.
@@ -85,4 +85,4 @@ operations in `wf::flow::topology`.
 - `chart_offsets` assigns zero to the first chart of each connected group.
   It rejects contradictory transition cycles.
 
-See the [native tests](../tests/native/topology.cpp) for examples.
+See the [native tests](../../../tests/native/topology.cpp) for examples.

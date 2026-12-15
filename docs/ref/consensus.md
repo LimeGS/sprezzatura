@@ -1,7 +1,7 @@
 # Weighted sparse constraints on CPU
 
-[ConsensusOperator](../engine/include/wf/consensus.hpp) implements the quadratic
-group elimination used by [Core](../components/core/src/field_constraints.py).
+[ConsensusOperator](../../engine/include/wf/consensus.hpp) implements the quadratic
+group elimination used by [Core](../../components/core/src/field_constraints.py).
 It owns the input rows. A row describes a sparse linear observation, its
 nonnegative weight and a target. Supply a signed 64-bit group per row.
 A nonnegative identifier shares a fitted offset with all rows of that group.
@@ -31,7 +31,7 @@ auto local_b = local.rhs();    // {3 + 8/3}, including the observation at node 1
 Let A denote the observation matrix, w the row weights and t the targets.
 For row values v, define m(v) per group as `sum(w v) / sum(w)`.
 Absolute rows and zero-mass groups use zero. The following identities
-define the [quadratic consensus contract](specs/science.md#c-num-002-quadratic-consensus-and-restriction).
+define the [quadratic consensus contract](../specs/science.md#c-num-002-quadratic-consensus-and-restriction).
 
 | Operation | Mathematical result |
 | --- | --- |
@@ -47,7 +47,7 @@ The C++ overload `residual(x, center_weights)` replaces the weights
 in the mean for one evaluation. Pass one finite nonnegative value
 per row. A zero sum leaves the group residuals uncentered. The call
 leaves the stored weights and subsequent energy evaluations unchanged.
-The [installed fibre comparison](../tests/native_fibres.py) checks both
+The [installed fibre comparison](../../tests/native_fibres.py) checks both
 residual forms against Core at the same field.
 
 Restriction uses the supplied local node order. Exterior contributions from
@@ -90,7 +90,7 @@ To reuse validated Core rows, pass a `QuadraticConstraints` instance to
 `ConsensusOperator.from_core(constraints, library=path)`. The SDK copies the
 CSR inputs once into an immutable native operator. Each product converts its
 own vector. A restricted operator owns its rows independently. The
-[C interface](../engine/include/wf/consensus.h) uses caller-owned buffers
+[C interface](../../engine/include/wf/consensus.h) uses caller-owned buffers
 and one release per successful creation or restriction. Supply one group
 per row in C. Only empty data buffers can be null. Provide a 256-byte
 error buffer. A failed constructor or restriction returns a null handle.

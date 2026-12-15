@@ -48,7 +48,7 @@ sprezzatura scroll solve --config global.json --output global-run --sweeps 32
 `--sweeps` sets an **absolute** target and overrides `maxiter`.
 Start with a new workspace. Sweep zero initializes the field from the
 supplied seed or zero, imposes hard values and checks the result.
-The current [solver](../engine/src/workflow/sweeps.cpp) rejects an explicit
+The current [solver](../../../engine/src/workflow/sweeps.cpp) rejects an explicit
 target below the last committed sweep. It accepts `maxiter` and `--sweeps`
 from 0 to 1,000,000 and `local_maxiter` from 1 to 1,000,000. Both
 `rtol` and `local_rtol` lie strictly between 0 and 1.
@@ -85,17 +85,17 @@ for a multi-lane run or a CUDA run. A small grid can leave devices idle.
 
 ## Objective and limits
 
-The input uses the [native recipe](native-workflow.md) with prepared
+The input uses the [native recipe](../../tutorials/native-workflow.md) with prepared
 `observations` only. Paths are relative to the recipe. Each input may also
 be a pinned object with `path` and `sha256`. The solver reads crops from
-whole numeric [NPY and Zarr v2 arrays](native-arrays.md). The finite
+whole numeric [NPY and Zarr v2 arrays](../../ref/native-arrays.md). The finite
 target has shape ZYX × 3 and XYZ components in physical units. The target
 already includes the sheet calibration. Weights are finite, strictly positive and have shape ZYX.
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
 The solver uses FP64 and a one-node halo. The default local
 `solver.preconditioner` is `jacobi`. CPU windows also accept `amg`
-and `spectral` with the [field preconditioner limits](field-preconditioners.md).
+and `spectral` with the [field preconditioner limits](../../explanation/field-preconditioners.md).
 Each spectral window needs one fixed node, exactly six fixed faces or
 all nodes fixed. Interior and boundary windows can have different masks.
 An unsupported mask stops that sweep and leaves the last checkpoint intact.
@@ -109,7 +109,7 @@ The recipe supports the following optional entries alongside `observations`.
 | `initial` | Finite ZYX warm start. Hard values override corresponding seed entries. |
 | `reference`, `reference_weight` | Finite ZYX preferred values and a nonnegative penalty stored in a scalar NPY or matching ZYX array. Supply both together. |
 | `pairs`, `pair_weight` | Integer array of shape [N,2] with flat C-order ZYX node IDs and a nonnegative scalar penalty in JSON. The default penalty is 3. |
-| `constraints` | The [native constraint NPZ](native-workflow.md) containing `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets` and `groups`. Includes relative observations with an eliminated common offset per group. |
+| `constraints` | The [native constraint NPZ](../../tutorials/native-workflow.md) containing `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets` and `groups`. Includes relative observations with an eliminated common offset per group. |
 | `fibres` | An [AFV v1 file with optional long pairs](native-afv.md) or a Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
 
 For example, add the following fields to the example recipe when
@@ -213,7 +213,7 @@ and interleaved groups can increase disk traffic.
 By default, allow RAM for one page, the page index, and the local compressed sparse
 row (CSR) matrix. The matrix includes all rows in each affected group.
 A dense window or a group that spans the full domain can still require
-substantial RAM. Keep the [NPZ limits](native-arrays.md) in mind.
+substantial RAM. Keep the [NPZ limits](../../ref/native-arrays.md) in mind.
 The solver removes its temporary directory on normal exit or errors.
 An interrupted process can leave a private `.constraints-*` directory.
 
@@ -244,7 +244,7 @@ in RAM. Fill and group count can still dominate memory. The option gives
 no fixed process memory limit.
 
 A CUDA request with `spill_rows` selects the hybrid
-[CUDA replay entry point](field-cuda.md#paged-schwarz-rows).
+[CUDA replay entry point](../../ref/field-cuda.md#paged-schwarz-rows).
 The GPU runs the grid product, PCG updates and reductions. The host
 streams the sparse rows and transfers one input and one output crop per
 product. The receipt records `spill_rows` and, for CUDA,

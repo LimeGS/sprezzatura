@@ -1,7 +1,7 @@
 # Native GPU SLIM for sheet and chart export
 
 This guide covers the integrated Python CLI and its resident CUDA backend.
-For the standalone C++ workflow, see [native SLIM](../native-slim-cpu.md).
+For the standalone C++ workflow, see [native SLIM](../guides/surfaces/native-slim-cpu.md).
 
 On Linux x86-64, new native CLI sheet and chart exports default to the project's CUDA symmetric Dirichlet solver.
 An explicit solver or backend can override that selection.
@@ -117,7 +117,7 @@ of a derived mesh in its identity. Mount each isolated workspace at the
 same absolute path for its run. After stopping both writers, expose their
 results at distinct paths for read-only comparison. Retain the original
 mesh identities. The checker rejects any faces set aside for fallback.
-Follow the [SDK handoff](../sdk.md) for native
+Follow the [SDK handoff](../ref/sdk.md) for native
 `export-sheets`. Finish one uninterrupted run, then freeze its product digest.
 
 ```bash

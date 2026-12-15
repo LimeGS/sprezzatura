@@ -11,7 +11,7 @@ resume continues to enforce its exact implementation identity.
 1. Stop the source writers and supervisors.
 2. Preserve the old environment, configuration, external arrays and hashes.
 3. Install matching CLI, Core and SDK wheels, the native executable and the CPU library.
-4. Select the [SDK command](sdk.md) for `migrate` and `rollback`.
+4. Select the [SDK command](../../ref/sdk.md) for `migrate` and `rollback`.
 5. Use a private local filesystem with advisory locks and atomic rename.
 
 | Variable | Value |
@@ -54,7 +54,7 @@ python -m winding_field prepared verify --engine native --native-spill-rows \
   --config "$NEW_ROWS/recipe.json" --output "$NEW_ROWS/field"
 ```
 
-This path requires an equivalent CPU float64 [prepared problem](sdk.md).
+This path requires an equivalent CPU float64 [prepared problem](../../ref/sdk.md).
 Its normal row, term, gauge and node limits apply. A custom block order,
 legacy storage limits or incompatible preconditioner settings cause refusal.
 Select resident PCG by omitting the spill flags. For Schwarz specify
@@ -110,7 +110,7 @@ sprezzatura rollback "$NEW" "$RESTORED" --checkpoint-sha256 "$PIN"
 ```
 
 If the pin differs or a referenced chunk fails verification, rollback rejects
-the snapshot. The [migration tests](../tests/native_field_pipeline.py)
+the snapshot. The [migration tests](../../../tests/native_field_pipeline.py)
 check that a wrong pin leaves no destination. On success, the command
 restores the published manifest, RUN record and referenced chunks byte for byte. It creates an empty writer lock. Runtime
 logs, derived products and stale generations are outside this snapshot.

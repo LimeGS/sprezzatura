@@ -1,6 +1,6 @@
 # AFV fibre constraints in C++20
 
-[`wf::flow::afv_constraints`](../engine/include/wf/afv.hpp) reads an AFV v1 file.
+[`wf::flow::afv_constraints`](../../../engine/include/wf/afv.hpp) reads an AFV v1 file.
 It returns equal-value trilinear stencils for `wf::flow::solve`, `verify_field`
 and `prepare_rows`. Supply a ZYX field shape with at least two nodes per axis.
 Express the origin and positive spacing in XYZ micrometres. The observations
@@ -74,7 +74,7 @@ invalid block sizes, discontinuous segments and mismatched repeated endpoints.
    endpoints through physical coordinates before testing for cuts.
 4. The reader samples each retained edge uniformly in physical space,
    including both endpoints. The step never exceeds the minimum grid pitch.
-   The [short-edge sampler](native-product-inputs.md#sample-physical-fibre-paths)
+   The [short-edge sampler](../surfaces/native-product-inputs.md#sample-physical-fibre-paths)
    divides the sample index by the interval count before scaling the
    displacement when any coordinate has a zero step. This can change the
    last bits of older short-pair weights. Rebuild cached rows after upgrading.
@@ -124,7 +124,7 @@ request order, a pair starts at zero and then at steps of half the lag.
 The other endpoint is one lag farther along the piecewise linear curve.
 Interpolation computes the segment slope before multiplying by the
 distance from the segment start. Reversing this order changed the
-binary64 weights on an angled [comparison fibre](../tests/native_fibres.py).
+binary64 weights on an angled [comparison fibre](../../../tests/native_fibres.py).
 Regenerate long-pair rows when comparing against an older executable.
 Both endpoints must fit on the run. Their straight-line distance must reach
 the minimum grid pitch. Long pairs are experimental.
@@ -142,7 +142,7 @@ prediction-based winding cuts.
 
 ## Evidence
 
-The [AFV test](../tests/native/afv.cpp) builds SQLite fixtures in a private
+The [AFV test](../../../tests/native/afv.cpp) builds SQLite fixtures in a private
 temporary directory. Cases include embedded and explicit geometry, nonzero
 origins, anisotropic spacing, multi-block continuity and fractional stencils.
 The suite checks clipping in both directions, holes, winding cuts and

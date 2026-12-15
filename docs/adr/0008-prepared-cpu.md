@@ -26,7 +26,7 @@ The solver tests its own FP64 residual. The adapter then verifies the decoded
 field against the original stencils and recipe tolerance. Convergence alone
 does not establish physical acceptance. The installed integration test checks
 mask support, gauge, identity, resumed bytes, coordinates and mesh extraction.
-The [tile comparison](../../tiles.md) exercises independently solved inputs at
+The [tile comparison](../explanation/tiles.md) exercises independently solved inputs at
 the merge boundary. It does not establish equivalence of a global and a
 tile-local objective.
 

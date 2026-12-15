@@ -60,5 +60,5 @@ command rebuilds the spatial index from points when the input has
 metadata. It omits custom tables, triggers and views. The native reader
 checks each archive before publication.
 
-See the [C++ interface](../engine/include/wf/split_afv.hpp) and
-[selection tests](../tests/native/split_afv.cpp).
+See the [C++ interface](../../../engine/include/wf/split_afv.hpp) and
+[selection tests](../../../tests/native/split_afv.cpp).

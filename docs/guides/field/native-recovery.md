@@ -131,8 +131,8 @@ residual to assess convergence.
   all inputs immutable. It publishes the output only after all checks
   pass. A failure leaves the historical files in place.
 
-See the [C++ entry point](../engine/include/wf/recovery.hpp) and
-[recovery tests](../tests/native/recovery.cpp).
+See the [C++ entry point](../../../engine/include/wf/recovery.hpp) and
+[recovery tests](../../../tests/native/recovery.cpp).
 
 ## Test a native restart after an abrupt stop
 

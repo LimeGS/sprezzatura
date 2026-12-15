@@ -1,6 +1,6 @@
 # Prepared constraint storage
 
-The [scientific adapter](../python/sprezzatura/src/sprezzatura/prepared.py)
+The [scientific adapter](../../python/sprezzatura/src/sprezzatura/prepared.py)
 checks Core's six numeric NPY members on the same open file used for
 SHA-256 verification. The members are `shape_zyx`, `nodes`,
 `coefficients`, `weights`, `targets` and `groups`. It accepts NPY header
@@ -17,7 +17,7 @@ slot matrices, broadcast weights and targets, group IDs and the grid shape.
 Spill accepts up to 131,072 raw slots per source row, including slots that
 later cancel. A WFROWS1 output row can contain at most 65,536 nonzero terms.
 Row, term and byte limits also apply to the complete encoded problem.
-See the [conversion contract](specs/science.md#c-num-008-file-backed-stencil-conversion)
+See the [conversion contract](../specs/science.md#c-num-008-file-backed-stencil-conversion)
 for checks at the row and width limits.
 
 ## File-backed conversion
@@ -61,5 +61,5 @@ usage scales with input and grid size. RAM-backed temporary directories
 consume memory, and the OS can keep mapped file pages resident. The recipe
 verification chunk controls the separate in-memory flux and halo arrays.
 Use the matching SDK, Core and CLI together. Resume an older session with
-its original builds. See [prepared storage](sdk.md#prepared-storage-and-concurrent-reads)
+its original builds. See [prepared storage](../ref/sdk.md#prepared-storage-and-concurrent-reads)
 for workspace compatibility and concurrent readers.

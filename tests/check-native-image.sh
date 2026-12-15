@@ -4,7 +4,7 @@
 set -euo pipefail
 cd -- "$1"
 native=components/cli/src/winding_field/native
-notice=docs/native-spiral.md
+notice=docs/guides/surfaces/native-spiral.md
 for file in "$native"/{geometry.cpp,predicates.cpp,predicates.h,qual_spline.cpp} "$notice"; do
     if [[ ! -s $file ]]; then
         echo "Missing standalone container input: $file" >&2

@@ -9,12 +9,12 @@ Keep the three imported trees intact. Apply editorial corrections here while the
 
 | Question | Authority | How to use it |
 | --- | --- | --- |
-| What came from the original repositories? | [Import decision](migration/decisions/0001-private-snapshots.md), [source lock](../provenance/sources.lock.json), [file map](migration/files.csv) | Reproduce the original cut with its own revisions. Nested CI workflows have no authority over root builds. |
+| What came from the original repositories? | [Import decision](adr/0001-private-snapshots.md), [source lock](../provenance/sources.lock.json), [file map](migration/files.csv) | Reproduce the original cut with its own revisions. Nested CI workflows have no authority over root builds. |
 | What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/sources.py) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
-| Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
+| Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](guides/operations/native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |
 | How does the scientific CLI use Core? | [Public imports](migration/core-boundary.md), [CLI setup](../components/cli/README.md), [settings](../components/cli/docs/CLI-FLAGS.md), [product formats](../components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |
-| Which native path applies? | [Field dispatch](field-dispatch.md), [prepared builds](../components/cli/docs/PREPARED.md), [flattening](../components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
+| Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](../components/cli/docs/PREPARED.md), [flattening](../components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
 | What can Studio dispatch? | [Run options](../studio/docs/RUNS.md), [server assets](../studio/docs/SERVER-ASSETS.md), [contract workflow](../studio/docs/RUNBOOK.md#contract-drift), [MCP](../studio/docs/MCP.md) | Match installed services to the selected image and its contract. Treat [wiki recipes](../studio/docs/wiki/Home.md) as examples. |
 
 Preserve the [Core license](../components/core/LICENSE), [CLI license](../components/cli/LICENSE) and [third-party terms](../components/cli/THIRD_PARTY.md).
@@ -91,7 +91,7 @@ Keep installer and Docker tests away from production storage. An installer mock 
   Use the selected image for capture. Keep its lock, snapshot, inventory and capabilities together.
   Run `make contract-check` and `make client-check` in Studio. Never edit generated digests by hand.
   Keep contract capture separate from routine installation.
-- **Prepared launch.** [Decision 8](migration/decisions/0008-prepared-cpu.md) records an earlier refusal before dispatch.
+- **Prepared launch.** [Decision 8](adr/0008-prepared-cpu.md) records an earlier refusal before dispatch.
   The [current runbook](../studio/docs/RUNBOOK.md#native-image-capture) describes opt-in `prepared.build.npy` admission for a locked native profile.
   [Simulated assignments](../studio/tests/integration/test_native_prepared.py) exercise that path. Real image execution and recovery require separate evidence.
   Keep the [deployment restrictions](migration/image.md) in force.

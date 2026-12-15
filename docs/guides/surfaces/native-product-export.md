@@ -26,7 +26,7 @@ points per curve. Choose `V`, `H` or `unknown`. The shape is ZYX. The source
 origin locates voxel zero. The exporter converts the points to the selected
 source level, rejects out-of-bounds points, writes blocks of at most 256
 segments and rebuilds the spatial index. Use the resulting `fibres.afv` with
-[the native solver](native-afv.md) or [the tile selector](native-split-afv.md).
+[the native solver](../field/native-afv.md) or [the tile selector](../field/native-split-afv.md).
 
 The command accepts a JSON recipe of up to 16 MiB and needs SQLite with
 R-tree support. It records the supplied classification. It cannot recover

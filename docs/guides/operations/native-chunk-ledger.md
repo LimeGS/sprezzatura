@@ -1,6 +1,6 @@
 # Record encoded Zarr chunks for a resumable run
 
-Use [ChunkLedger](../engine/include/wf/chunk_ledger.hpp) from `wf_workflow`.
+Use [ChunkLedger](../../../engine/include/wf/chunk_ledger.hpp) from `wf_workflow`.
 The first database operation loads the system SQLite 3 shared library.
 Keep the database on a local filesystem. Give each worker its own object and
 connection. Workers can use the same ledger file.
@@ -63,6 +63,6 @@ The operation advances the clock in `.vc_reader_cache.sqlite3` and marks the
 selected existing payloads as newest. A missing cache or payload stays absent.
 The cache budget can still evict promoted entries.
 
-[Native tests](../tests/native/chunk_ledger.cpp) cover concurrent writers,
+[Native tests](../../../tests/native/chunk_ledger.cpp) cover concurrent writers,
 quota and key errors, bounded capture, durable restart, interrupted batches,
 conflicting pins, missing CT checks and cache promotion.

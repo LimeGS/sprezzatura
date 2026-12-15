@@ -1,16 +1,16 @@
 # Calibrated prediction sampling
 
-A [native recipe](native-workflow.md) can specify an observation lattice
+A [native recipe](../../tutorials/native-workflow.md) can specify an observation lattice
 using `map_grid`. The solver reads the physical field lattice from `grid`.
 Supply explicit XYZ origins and pitches in µm and array extents in ZYX
-for both grids, all in the same frame. The [sampling API](../engine/include/wf/resample.hpp)
+for both grids, all in the same frame. The [sampling API](../../../engine/include/wf/resample.hpp)
 assumes matching field units. Resampling changes where the solver evaluates
 a gradient. The components retain raw field units per micrometre.
 Omitting `map_grid` uses `grid`
 for both purposes. The optional `lasagna.sampling` object describes the
 independent source grids of encoded Lasagna products.
 
-The [CPU fixture](../tests/native/resample.cpp) writes the following
+The [CPU fixture](../../../tests/native/resample.cpp) writes the following
 recipe and NPY inputs.
 
 ```sh
@@ -63,7 +63,7 @@ the position of its first retained sample as the origin.
   interpolation. Every corner with positive interpolation weight must be
   observed. An unsupported result has a zero gradient and a background
   weight of 0.001. Removing all observation support is an error.
-* [Qual fibre extraction](native-qual-workflow.md) traces the masked
+* [Qual fibre extraction](../field/native-qual-workflow.md) traces the masked
   vertical and horizontal channels in `2ZYX` order on their original
   lattice. Set `fibres.layout` to `ZYX2` for channels last. Use
   `fibres.support` for an explicit boolean mask on the original grid.

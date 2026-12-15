@@ -4,7 +4,7 @@ Use `sprezzatura-native` or `sprezzatura wfrows` to solve an assembled
 FP64 least-squares problem on the CPU. Supply the gauge explicitly.
 Use these commands only on dedicated prepared-row sessions. Keep Studio
 runs, workflow directories and other solver workspaces separate. For
-recipe-based reconstruction, use the [standalone workflow](native-workflow.md).
+recipe-based reconstruction, use the [standalone workflow](../tutorials/native-workflow.md).
 
 ## Build and run
 
@@ -17,7 +17,7 @@ exact system build for each release before qualifying or distributing it.
 The prepared-row library and executable use no Python, CUDA, inference
 or geometry packages. The commands below also build the standalone
 workflow in a full checkout or C++ source archive. Install the
-[workflow prerequisites](native-workflow.md#build-and-try-a-complete-run)
+[workflow prerequisites](../tutorials/native-workflow.md#build-and-try-a-complete-run)
 for that build. For the small build without zlib, add `-DWF_WORKFLOW=OFF`
 to the configure command.
 
@@ -176,7 +176,7 @@ have stopped, start a fresh solve. After publication, resume from the last
 committed pointer with the original solver and problem.
 Keep the same build, architecture and floating-point environment across resumes.
 For a managed session, follow the SDK recovery procedure in the integration
-checkout at `docs/recovery.md`.
+checkout at `docs/explanation/recovery.md`.
 
 ### Start a new session from a saved generation
 
@@ -218,7 +218,7 @@ continue the original trajectory.
 A generation hash detects corruption. It cannot authenticate the writer
 or show that a generation was committed. Without a trusted pin, preserve
 a damaged session and start a fresh solve elsewhere. For a scientific
-`CHECKPOINT.json`, see `docs/checkpoint-migration.md` in the integration checkout.
+`CHECKPOINT.json`, see `docs/guides/field/checkpoint-migration.md` in the integration checkout.
 This command cannot restore managed decisions, CT workspaces, observation
 masks or group metadata. The Python SDK invokes the prepared executable.
 Direct Python bindings for `wf::Session` remain separate work.
@@ -364,7 +364,7 @@ most eight entries. Projected rows honor `--spill-rows`.
 The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
 Changing or omitting the factor invalidates a restart. A coarse correction
 and all local steps share a single publication boundary. See decision
-0007 in `docs/migration/decisions/0007-coarse.md` in the integration checkout.
+0007 in `docs/adr/0007-coarse.md` in the integration checkout.
 Run `python benchmarks/coarse.py "$exe" "$work/measurements"` for the
 paired synthetic comparison with one-level Schwarz. Both sides include
 durable publication and an independent rational check.

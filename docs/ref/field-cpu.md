@@ -1,11 +1,11 @@
 # In-memory CPU field solve
 
-The [CPU field ABI](../engine/include/wf/field.h) solves one nonperiodic
+The [CPU field ABI](../../engine/include/wf/field.h) solves one nonperiodic
 grid by preconditioned conjugate gradients (PCG). See the
-[CPU contract](specs/science.md#c-num-003-resident-cpu-field-solve).
+[CPU contract](../specs/science.md#c-num-003-resident-cpu-field-solve).
 `wf_field_solve_v1` uses FP64 Jacobi.
 `wf_field_solve_preconditioned_v1` also accepts AMG and spectral
-[preconditioners](field-preconditioners.md). Each call owns its workspace
+[preconditioners](../explanation/field-preconditioners.md). Each call owns its workspace
 and returns an in-memory field. For durable sweeps over many grids see the
 [block engine](field-dispatch.md).
 
@@ -56,7 +56,7 @@ covers groups whose distinct sums coincide after rounding.
 
 ## Stopping and output
 
-[FieldSystem](../engine/include/wf/field.hpp) eliminates hard columns from the
+[FieldSystem](../../engine/include/wf/field.hpp) eliminates hard columns from the
 right-hand side, masks their equations and zeros their initial values.
 The Jacobi inverse includes the grid, pair, reference and centered sparse
 diagonals. Hard values are copied exactly into the returned field.
@@ -129,7 +129,7 @@ cmake --build build/field --target field_test --parallel 2
 ctest --test-dir build/field --output-on-failure --no-tests=error -R '^field-solver$'
 ```
 
-The [native tests](../tests/native/field.cpp) check a hand-reduced coupled
+The [native tests](../../tests/native/field.cpp) check a hand-reduced coupled
 system at three budgets. Other cases cover anisotropic ramps, hard and soft
 anchors, grouped exterior rows, invalid buffers and extreme FP64 scales.
 One case checks a restart after rounding hides the true residual.

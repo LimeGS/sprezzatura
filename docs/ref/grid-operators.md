@@ -5,7 +5,7 @@ uses binary64 with round-to-nearest, ties-to-even. Shapes use ZYX order.
 Index `(z*Y + y)*X + x` addresses the scalar field and the nodal weights.
 Coordinates, spacing and physical gradient targets use XYZ order.
 
-See the [grid contract](specs/science.md#c-num-001-grid-operators-and-physical-sampling) for acceptance cases.
+See the [grid contract](../specs/science.md#c-num-001-grid-operators-and-physical-sampling) for acceptance cases.
 
 ## Weighted field
 

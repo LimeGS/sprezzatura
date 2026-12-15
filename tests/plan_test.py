@@ -20,7 +20,7 @@ class PilotChecks(unittest.TestCase):
             ["cli", "core", "lean"],
         )
         self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
-        self.assertNotIn("native", plan(["docs/native-events.md"]))
+        self.assertNotIn("native", plan(["docs/guides/operations/native-events.md"]))
 
     def test_build_rejects_drifted_requirement(self):
         with tempfile.TemporaryDirectory() as td:

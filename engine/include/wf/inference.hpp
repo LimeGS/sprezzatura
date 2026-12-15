@@ -2,7 +2,7 @@
 /// @file
 /// @brief Run an explicit model provider.
 ///
-/// Guide: docs/native-infer.md
+/// Guide: docs/guides/models/native-infer.md
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {

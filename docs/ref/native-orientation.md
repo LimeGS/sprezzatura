@@ -1,6 +1,6 @@
 # Orient grids and prepare scroll products in C++
 
-Use [orientation.hpp](../engine/include/wf/orientation.hpp) with the native
+Use [orientation.hpp](../../engine/include/wf/orientation.hpp) with the native
 workflow library. The functions in this header take C++ objects directly.
 Use a new directory for each output and keep source files unchanged during
 each operation.
@@ -67,7 +67,7 @@ chunks contain no supported nodes.
 
 Pass the render root, a new output directory and a title to `scroll_site`.
 The root contains level directories with `LEVEL.json`. Each component
-must identify a local subdirectory with a [tiled render](native-pyramid.md).
+must identify a local subdirectory with a [tiled render](../guides/surfaces/native-pyramid.md).
 The builder writes `levels.json`, a pyramid per component and `index.html`.
 Open the page locally to switch levels, pan and zoom. The viewer uses
 local tiles and requires JavaScript in the browser.

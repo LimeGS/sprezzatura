@@ -2,7 +2,7 @@
 
 `wf::flow::fetch_zarr(manifest, output, online)` stages the original encoded
 chunks of one public Vesuvius CT array in a private POSIX directory. The
-local result is a [Zarr v2 array](native-arrays.md) with the original
+local result is a [Zarr v2 array](../../ref/native-arrays.md) with the original
 full-volume coordinates and dimensions. Read the requested half-open box
 with `load_crop`. Reading beyond the staged chunks fails. Include additional
 intersecting chunks in the declared crop if interpolation needs a halo.
@@ -19,7 +19,7 @@ The only accepted sources begin with
 array directory without a trailing slash. The fetcher requests all objects
 from the listed HTTPS host. Redirects, query parameters, credentials in the URL
 and arbitrary hosts are unsupported. An offline build can verify previously
-staged outputs. The current [transport](../engine/src/workflow/fetch.cpp)
+staged outputs. The current [transport](../../../engine/src/workflow/fetch.cpp)
 sets a 15-second connection timeout and a 300-second total timeout per
 object. It accepts only HTTP status 200.
 
@@ -27,7 +27,7 @@ object. It accepts only HTTP status 200.
 
 Supply SHA-256 values from trusted acquisition records. The digests cover
 the original encoded bytes, including compression and metadata whitespace.
-The following synthetic manifest matches the [offline test](../tests/native/fetch.cpp).
+The following synthetic manifest matches the [offline test](../../../tests/native/fetch.cpp).
 The fixture URL does not refer to a dataset for download.
 
 ```json

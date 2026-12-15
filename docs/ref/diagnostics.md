@@ -46,9 +46,9 @@ On exit 2, check the selector and command arguments.
 
 These selectors describe checks. The SDK currently declares only the
 dependency-free `solver` extra. Use the [scientific installation](sdk.md#scientific-npy-recipes)
-and [separate Studio environments](../studio/README.md) for their respective
+and [separate Studio environments](../../studio/README.md) for their respective
 products. Missing entries under `all` are expected in isolated installations.
 Keep those environments separate. The inventory reads local package metadata
 without importing scientific packages, downloading files or switching
-backends. Use the [qualification campaign](migration/qualification.md) for
+backends. Use the [qualification campaign](../migration/qualification.md) for
 lock and artifact identity, version compatibility and executable behavior.

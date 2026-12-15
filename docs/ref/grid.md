@@ -45,7 +45,7 @@ corners yield `None`. Interpolation also yields `None` if a contributing
 field value is nonfinite. Prefer `sample` over repeated `interpolate` calls to
 copy the field only once per batch.
 
-The [v1 C interface](../engine/include/wf/grid.h) takes explicit counts and
+The [v1 C interface](../../engine/include/wf/grid.h) takes explicit counts and
 caller-owned outputs. Destroy an operator once after all readers finish.
 The C stencil call returns 2 for an uncovered point. The batch sample call
 sets `valid=0` and `value=0` for that point. Check validity before interpreting

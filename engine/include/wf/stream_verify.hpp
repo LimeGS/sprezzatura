@@ -2,7 +2,7 @@
 /// @file
 /// @brief Streamed verification of a saved solve.
 ///
-/// Guide: docs/native-stream-verify.md
+/// Guide: docs/guides/field/native-stream-verify.md
 
 #include "wf/pipeline.hpp"
 

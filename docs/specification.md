@@ -10,18 +10,18 @@ This local process makes no certification or full conformity claim.
 ## Find the authority
 
 Start with the [entry points](../README.md). Choose the product, operation, version and backend.
-Read the applicable [architecture decisions](migration/decisions) and [import boundaries](imports.md).
+Read the applicable [architecture decisions](adr) and [import boundaries](imports.md).
 Use the [handoff](migration/STATUS.md) for current work and the [audit](spec-audit.md) for reviewed discrepancies.
 
 | Scope | Contract and requirement tables | Authority for details |
 | --- | --- | --- |
 | GOV | [Repository controls](specs/governance.md) | Repository rules and this policy |
 | SRC | [Imports and Studio](specs/imports.md) | Component review rules, deployment instructions and pinned [sources](../provenance/import.json) |
-| CLI | [Commands and recovery](specs/interfaces.md) | [Prepared protocol](native.md), [workflow](native-workflow.md), [worker](native-worker.md), [MCP](native-mcp.md) and [recovery](recovery.md) |
-| NUM | [Numerical methods](specs/science.md) | Linked method definitions, [oracle](oracle.md), [certificate](certificate.md) and [measurement protocol](migration/benchmarks.md) |
-| VOL | [Volumes and products](specs/volume.md) | [Volume recipe](native-volume.md) and stage-specific file, coordinate and acceptance rules |
-| SDK | [SDK and model exchange](specs/sdk.md) | [SDK](sdk.md), [field dispatch](field-dispatch.md), adapter formats and [optional provider](../providers/pytorch/README.md) |
-| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), [validation](migration/validation.md), [packaging](native-package.md) and [rollback](migration/rollback.md) |
+| CLI | [Commands and recovery](specs/interfaces.md) | [Prepared protocol](ref/native.md), [workflow](tutorials/native-workflow.md), [worker](ref/native-worker.md), [MCP](ref/native-mcp.md) and [recovery](explanation/recovery.md) |
+| NUM | [Numerical methods](specs/science.md) | Linked method definitions, [oracle](explanation/oracle.md), [certificate](explanation/certificate.md) and [measurement protocol](migration/benchmarks.md) |
+| VOL | [Volumes and products](specs/volume.md) | [Volume recipe](tutorials/native-volume.md) and stage-specific file, coordinate and acceptance rules |
+| SDK | [SDK and model exchange](specs/sdk.md) | [SDK](ref/sdk.md), [field dispatch](ref/field-dispatch.md), adapter formats and [optional provider](../providers/pytorch/README.md) |
+| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), [validation](migration/validation.md), [packaging](guides/operations/native-package.md) and [rollback](migration/rollback.md) |
 
 Each table owns its obligation, stable ID and acceptance criterion.
 The cited source supplies authority, scope, formulas, defaults and exceptions.

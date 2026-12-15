@@ -1,6 +1,6 @@
 # Reduce a mesh and build a Deep Zoom pyramid
 
-Use the [native executable](native-workflow.md) for both operations.
+Use the [native executable](../../tutorials/native-workflow.md) for both operations.
 Each operation publishes a new directory. Select a different output path
 for each run. A failed operation does not replace an existing directory.
 
@@ -68,4 +68,4 @@ dimensions, tile size and descriptor name.
 Run the `workflow-pyramid` CTest case. It checks a flat sheet, a curved
 sheet, touching sheets, invalid topology, alpha filtering, sparse edges,
 corrupt input and directory publication. The C++ API is in
-[pyramid.hpp](../engine/include/wf/pyramid.hpp).
+[pyramid.hpp](../../../engine/include/wf/pyramid.hpp).

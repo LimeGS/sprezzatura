@@ -139,7 +139,7 @@ Field sampling reads blocks of at most 65 nodes per axis. Application
 writes bounded row blocks. Use a little-endian host for field output.
 
 Run `ctest --test-dir build -R '^workflow-correction$' --output-on-failure`
-after the [native build](native-workflow.md). The test checks known affine
+after the [native build](../../tutorials/native-workflow.md). The test checks known affine
 drift, an oblique family of parallel fibres with an analytic ridge
 solution, a lattice with an outlier, chain bootstrap intervals, patch-only
 training, replay, invalid inputs, diagnostic handling and publication.
@@ -196,7 +196,7 @@ On the 58-chain input, D reached 1.715856529e-8 at ZYX (0, 9, 6).
 The two acceptance intervals are disjoint at 714 nodes. Changing the
 native solver alone cannot satisfy both checks on this installation.
 
-The [archived proposal](migration/parallel-affine.patch) applies to
+The [archived proposal](../../migration/parallel-affine.patch) applies to
 the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
 The integrated CLI implements the correction separately from this frozen reference.
 For a column constant within each piece, the piece offsets can absorb

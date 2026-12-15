@@ -2,7 +2,7 @@
 /// @file
 /// @brief Resident field system and residual used by both backends.
 ///
-/// Guide: docs/field-cpu.md
+/// Guide: docs/ref/field-cpu.md
 
 #include "wf/consensus.hpp"
 #include "wf/field.h"

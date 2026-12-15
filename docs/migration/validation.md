@@ -30,7 +30,7 @@ Independent review exposed numerical underflow in small row products. The
 old executable accepted a zero residual for a nonzero solution. The guarded
 build refuses those inputs before publication. The SDK rejects a contradictory
 successful report above tolerance plus one ULP. Rejections are tested. Keep the
-same trusted binary on resume. See [native limits](../native.md).
+same trusted binary on resume. See [native limits](../ref/native.md).
 
 ## Two-level Schwarz measurements
 

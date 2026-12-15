@@ -1,6 +1,6 @@
 # Replay a real CT crop
 
-Use [the private crop test](../tests/native-real-crop.sh) to compare field,
+Use [the private crop test](../../tests/native-real-crop.sh) to compare field,
 mesh, flattening and render results for one rectified CT patch. The test
 does not assess a complete roll, face identity, or ink accuracy.
 

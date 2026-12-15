@@ -2,7 +2,7 @@
 /// @file
 /// @brief Multi-window model inference.
 ///
-/// Guide: docs/native-infer-tiles.md
+/// Guide: docs/guides/models/native-infer-tiles.md
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {

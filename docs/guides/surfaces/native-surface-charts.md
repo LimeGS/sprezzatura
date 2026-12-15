@@ -25,7 +25,7 @@ partition uses a face budget. It cannot guarantee a distortion limit.
 
 ## Check face ownership at median ties
 
-The cut uses the order in the [CLI atlas](../components/cli/src/winding_field/surface_atlas.py).
+The cut uses the order in the [CLI atlas](../../../components/cli/src/winding_field/surface_atlas.py).
 For triangle centres that vary on two coordinate axes, the solver uses
 the two-dimensional covariance directly. It rounds the first projection
 product and fuses the second product with the addition. It orders exact

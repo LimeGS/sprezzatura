@@ -24,7 +24,7 @@ mesh to an angular raster. For example, use this surface in a `run` recipe.
 ```
 
 For a `sheets` batch replace `"level": 2` with `"levels": [2, 3]`.
-The [test executable](../tests/native/turn.cpp) accepts `--fixture NEW_DIR`
+The [test executable](../../../tests/native/turn.cpp) accepts `--fixture NEW_DIR`
 to write both recipes and their NPY inputs. The example has a radial field
 with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
 
@@ -46,7 +46,7 @@ with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
 * Exclude the core within 1.5 times the larger XY spacing and the +X
   cut within 1.5 Y spacings of the swept axis. The sweep samples the
   centre and both half-slice boundaries. The current
-  [extractor](../engine/src/workflow/turn.cpp) excludes
+  [extractor](../../../engine/src/workflow/turn.cpp) excludes
   `r < 1.5 * max(dx, dy)` around the centre. The cut excludes
   `x > min(axis_x)` with `min(axis_y) - 1.5 * dy < y < max(axis_y) + 1.5 * dy`
   across those three samples. Original holes remain excluded.

@@ -2,7 +2,7 @@
 /// @file
 /// @brief Import historical winding tiles.
 ///
-/// Guide: docs/native-winding-import.md
+/// Guide: docs/guides/field/native-winding-import.md
 
 #include "wf/pipeline.hpp"
 

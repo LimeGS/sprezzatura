@@ -16,7 +16,7 @@ Prediction, mesh generation and chart export keep their own backends.
 | `winding-field prepared build` with the block workflow | `eager` kernel | `--kernel native` | Field sweeps |
 | `winding-field prepared build --engine native` | Jacobi PCG for the default prepared configuration | `--engine native` selects the standalone workflow | Absolute PCG iterations or committed Schwarz sweeps |
 
-For [prepared observation arrays](../components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
+For [prepared observation arrays](../../components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
 select `solver.kernel = "native"` in the recipe or pass `--kernel native`.
 Keep the default prepared workflow for these block checkpoints. The separate
 [`prepared --engine native` workflow](sdk.md#scientific-npy-recipes) uses the
@@ -26,7 +26,7 @@ format. Give each workflow its own output directory.
 ## Build and check the CPU path
 
 Start at the root of a clean checkout with the
-[Python 3.12 build tools](../CONTRIBUTING.md#reproduction), CMake, a C++20 compiler
+[Python 3.12 build tools](../../CONTRIBUTING.md#reproduction), CMake, a C++20 compiler
 and OpenSSL 3. Set `SCIENCE_PYTHON` to the absolute interpreter path in a
 fresh scientific environment with the locked CPU dependencies installed.
 The build environment needs `uv` for the offline wheel install below.
@@ -50,7 +50,7 @@ same arithmetic. A positive `--prepared-cache-bytes` lets the host reuse
 unchanged observations. It does not bound temporary solve memory. AMG requires
 FP64. On CPU choose `--preconditioner jacobi` (the
 default) or `--preconditioner amg`. Spectral preconditioning is available
-for [compatible in-memory grids](field-preconditioners.md) only.
+for [compatible in-memory grids](../explanation/field-preconditioners.md) only.
 
 For [CUDA](field-cuda.md), build both `wf_solver` and `wf_cuda`, set
 `WF_SOLVER_LIBRARY` and `WF_CUDA_LIBRARY`, and use Jacobi. Even when

@@ -10,7 +10,7 @@ the Python SDK command shares that name.
 
 ## Before inference
 
-1. Use a [native CT recipe](native-workflow.md) with explicit calibration.
+1. Use a [native CT recipe](../../tutorials/native-workflow.md) with explicit calibration.
 2. Match the selected CT crop to the declared grid shape.
 3. Choose a new output path outside the CT source.
 4. Select a trusted executable through an absolute path.
@@ -60,10 +60,10 @@ symbolic links and multiply linked files.
 
 Scalar outputs use the ZYX input shape. Surface probabilities use [0, 1].
 Phase uses turns. Normal components use XYZ order. The
-[observation adapter](native-observations.md) applies the physical spacing
+[observation adapter](../../ref/native-observations.md) applies the physical spacing
 during reconstruction. Each invocation covers one aligned window.
 The interface carries the maps needed for native reconstruction. For archived embeddings and AFV cuts
-use [winding-tiles-v1](native-winding-import.md). Supply precomputed
+use [winding-tiles-v1](../field/native-winding-import.md). Supply precomputed
 [Lasagna products](native-prediction.md) for that route.
 
 ## Verify the result

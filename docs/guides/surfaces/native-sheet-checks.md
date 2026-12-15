@@ -1,6 +1,6 @@
 # Check a constant-W sheet
 
-Use [sheet_checks.hpp](../engine/include/wf/sheet_checks.hpp) to calibrate
+Use [sheet_checks.hpp](../../../engine/include/wf/sheet_checks.hpp) to calibrate
 a UV chart, locate its reference anchor and check source ownership.
 These CPU functions use in-memory meshes. They do not change the inputs.
 
@@ -95,8 +95,8 @@ The leaf budget defaults to 8 MiB. Allow extra space for one block box per
 Use `sample_volume` for a Cartesian product of three nonempty ZYX index
 lists. Repeated indices and arbitrary order are supported. The reader
 opens local NPY or Zarr v2 volumes and reads crops for the selected
-chunks. The output must fit the [resident array limit](native-arrays.md). Missing required
-chunks fail the operation. See the [native tests](../tests/native/sheet_checks.cpp).
+chunks. The output must fit the [resident array limit](../../ref/native-arrays.md). Missing required
+chunks fail the operation. See the [native tests](../../../tests/native/sheet_checks.cpp).
 
 ## Verify historical level data
 
@@ -141,6 +141,6 @@ The writer publishes a complete OBJ and batch receipt before replacing
 `LATEST.json`. After an interruption, repeat the same request if the
 latest pointer did not advance. The writer reuses an identical orphan
 batch. A conflicting batch fails. Use `load_checkpoint` from
-[chart_checkpoint.hpp](../engine/include/wf/chart_checkpoint.hpp) with
+[chart_checkpoint.hpp](../../../engine/include/wf/chart_checkpoint.hpp) with
 the current digests to reload the UV warm start. A checkpoint contains
 no iterative solver state and grants no physical approval.

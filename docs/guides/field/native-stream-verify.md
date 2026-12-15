@@ -3,7 +3,7 @@
 Run `sprezzatura verify --output scan/run --chunk 32` on a completed
 quadratic field solve. The C++20 entry point is
 `wf::flow::verify_streamed(recipe, workspace, chunk)` in
-[`wf/stream_verify.hpp`](../engine/include/wf/stream_verify.hpp).
+[`wf/stream_verify.hpp`](../../../engine/include/wf/stream_verify.hpp).
 For direct calls, hold the workflow lock. Validate input integrity,
 receipts and checkpoint identity before calling `verify_streamed`. The
 function returns JSON on success. It throws on integrity errors,
@@ -91,7 +91,7 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
 - Use a positive chunk edge length and at least two nodes on each axis.
   Grid buffers contain at most `(chunk + 2)^3` nodes each. Account for
   three target components, the solver temporaries and each source's
-  decoded chunk when sizing the run. The [array limits](native-arrays.md)
+  decoded chunk when sizing the run. The [array limits](../../ref/native-arrays.md)
   apply to every crop. A chunk covering the domain loads the entire
   grid in that window.
 - NPY and Zarr hard values and nodal references accept full grids and
@@ -120,12 +120,12 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   certificate.
   Imported fields and merged tiles lack a solve to check.
 
-The [CPU regression test](../tests/native/stream_verify.cpp) compares
+The [CPU regression test](../../../tests/native/stream_verify.cpp) compares
 four chunk sizes against the independent resident calculation on an
 anisotropic grid with partial support. It covers remote hard values,
 cross-window pairs, references and the implicit gauge. It also checks
 rejection of changed masks, invalid anchors, boundary perturbations and
-nonzero residuals with a zero RHS. The [sweep tests](../tests/native/sweeps.cpp)
+nonzero residuals with a zero RHS. The [sweep tests](../../../tests/native/sweeps.cpp)
 compare the streamed and resident results for relative and absolute
 observations in a group that spans three pages. They compare Qual
 residuals for both layouts and for empty support. The optional

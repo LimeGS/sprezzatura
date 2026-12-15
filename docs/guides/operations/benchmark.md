@@ -6,8 +6,8 @@ files. It scales each rate to a whole scroll.
 
 | Stage | Command | Work | Rate |
 | --- | --- | --- | --- |
-| `fibres` | [`sprezzatura fibres`](native-fibres.md) | Presence and tracing on a crop of 1024 samples per axis, 1,331 windows and 8 trace blocks | Predicted windows per second and trace seconds per block |
-| `winding` | [`sprezzatura winding`](native-winding.md) | Winding-surface inference on 4 by 4 by 4 windows of 192 samples and stride 128 | Windows per second |
+| `fibres` | [`sprezzatura fibres`](../field/native-fibres.md) | Presence and tracing on a crop of 1024 samples per axis, 1,331 windows and 8 trace blocks | Predicted windows per second and trace seconds per block |
+| `winding` | [`sprezzatura winding`](../field/native-winding.md) | Winding-surface inference on 4 by 4 by 4 windows of 192 samples and stride 128 | Windows per second |
 | `coarse` | `sprezzatura field` | Prepare and a fixed budget of PCG iterations, 500 by default | Node iterations per second |
 
 ## Choose a mode
@@ -32,8 +32,8 @@ the original files.
 ## Run it
 
 Build the C++ command and, for CUDA, the field libraries
-([CUDA field solver](field-cuda.md)). Install the PyTorch provider of
-[`providers/pytorch`](../providers/pytorch/README.md). The output directory
+([CUDA field solver](../../ref/field-cuda.md)). Install the PyTorch provider of
+[`providers/pytorch`](../../../providers/pytorch/README.md). The output directory
 must not exist.
 
 ```sh

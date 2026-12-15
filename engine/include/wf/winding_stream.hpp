@@ -2,7 +2,7 @@
 /// @file
 /// @brief Streamed whole-scroll winding-surface inference.
 ///
-/// Guide: docs/native-winding.md
+/// Guide: docs/guides/field/native-winding.md
 
 #include "wf/pipeline.hpp"
 

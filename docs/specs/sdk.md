@@ -8,7 +8,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-001 Full-support row conversion
 
-**Scope** The [standard-library converter](../sdk.md) builds WFROWS1 input for a CPU session without scientific dependencies.
+**Scope** The [standard-library converter](../ref/sdk.md) builds WFROWS1 input for a CPU session without scientific dependencies.
 
 **Inputs** Supply positive ZYX extents, XYZ gradients in turns per micrometre, positive weights, XYZ spacing in micrometres and anchors in turns. X varies fastest.
 
@@ -26,13 +26,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-001 | `docs/sdk.md` | The converter MUST scale each edge target by its physical axis spacing. | Solve the two-node X edge with gradients 1 and 3, spacing 3 and anchor 2. Expect exactly (2, 8). | TEST | `tests/sdk_integration.py` |
-| SDK-002 | `docs/sdk.md` | IF an edge target underflows, THEN the converter MUST reject publication. | With gradient and spacing both 1e-200, expect ValueError and no output file. | TEST | `tests/sdk_integration.py` |
-| SDK-003 | `docs/sdk.md` | The writer MUST NOT replace a published row file. | Write the converted fixture twice at the same path. Expect FileExistsError on the second call. | TEST | `tests/sdk_integration.py` |
+| SDK-001 | `docs/ref/sdk.md` | The converter MUST scale each edge target by its physical axis spacing. | Solve the two-node X edge with gradients 1 and 3, spacing 3 and anchor 2. Expect exactly (2, 8). | TEST | `tests/sdk_integration.py` |
+| SDK-002 | `docs/ref/sdk.md` | IF an edge target underflows, THEN the converter MUST reject publication. | With gradient and spacing both 1e-200, expect ValueError and no output file. | TEST | `tests/sdk_integration.py` |
+| SDK-003 | `docs/ref/sdk.md` | The writer MUST NOT replace a published row file. | Write the converted fixture twice at the same path. Expect FileExistsError on the second call. | TEST | `tests/sdk_integration.py` |
 
 ## C-SDK-002 Durable CPU sessions and SDK command
 
-**Scope** `Session` and the [SDK command](../sdk.md#solve-resume-and-verify) invoke the standalone CPU executable. The C++ workflow executable also uses the name `sprezzatura`.
+**Scope** `Session` and the [SDK command](../ref/sdk.md#solve-resume-and-verify) invoke the standalone CPU executable. The C++ workflow executable also uses the name `sprezzatura`.
 
 **Inputs** Use WFROWS1, a private workspace and an integer budget from 0 to 1,000,000. Default Jacobi PCG uses FP64. AMG and ordered Schwarz require explicit selection.
 
@@ -44,20 +44,20 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Failures** Native or receipt failures raise `EngineError`. A failed receipt can follow publication. Inspect a preserved workspace copy before retrying.
 
-**Effects** The child reads inputs and manages persistent state. Updates require writer exclusion. [Managed recovery](../recovery.md) also binds decisions to the journal.
+**Effects** The child reads inputs and manages persistent state. Updates require writer exclusion. [Managed recovery](../explanation/recovery.md) also binds decisions to the journal.
 
 **Implementation** `python/sprezzatura/src/sprezzatura/__init__.py`, `python/sprezzatura/src/sprezzatura/cli.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-004 | `docs/sdk.md` | WHEN verification finds an incomplete session, the SDK command MUST return exit status 2. | Verify the coupled fixture after one step. Expect exit 2 and a JSON receipt with converged=false. | TEST | `tests/sdk_integration.py` |
-| SDK-005 | `docs/native.md` | WHEN the absolute target equals the committed cursor, the session MUST NOT advance the solver. | Call extend_budget(2) twice on the snapshot fixture. Expect equal reports with cursor 2. | TEST | `tests/sdk_integration.py` |
-| SDK-006 | `docs/sdk.md` | IF a requested AMG strategy conflicts with spill mode, THEN the SDK MUST reject the request. | Inspect the coupled fixture with amg=True and spill_rows=True. Expect EngineError. | TEST | `tests/sdk_integration.py` |
-| SDK-007 | `docs/sdk.md` | IF the Schwarz partition differs, THEN the session MUST reject resume. | Resume the saved Schwarz fixture with another width. Expect EngineError. | TEST | `tests/sdk_integration.py` |
+| SDK-004 | `docs/ref/sdk.md` | WHEN verification finds an incomplete session, the SDK command MUST return exit status 2. | Verify the coupled fixture after one step. Expect exit 2 and a JSON receipt with converged=false. | TEST | `tests/sdk_integration.py` |
+| SDK-005 | `docs/ref/native.md` | WHEN the absolute target equals the committed cursor, the session MUST NOT advance the solver. | Call extend_budget(2) twice on the snapshot fixture. Expect equal reports with cursor 2. | TEST | `tests/sdk_integration.py` |
+| SDK-006 | `docs/ref/sdk.md` | IF a requested AMG strategy conflicts with spill mode, THEN the SDK MUST reject the request. | Inspect the coupled fixture with amg=True and spill_rows=True. Expect EngineError. | TEST | `tests/sdk_integration.py` |
+| SDK-007 | `docs/ref/sdk.md` | IF the Schwarz partition differs, THEN the session MUST reject resume. | Resume the saved Schwarz fixture with another width. Expect EngineError. | TEST | `tests/sdk_integration.py` |
 
 ## C-SDK-003 In-process prepared solver
 
-**Scope** The [CPU binding](../sdk.md#in-process-cpu-solve) exposes the standalone solver in the caller process.
+**Scope** The [CPU binding](../ref/sdk.md#in-process-cpu-solve) exposes the standalone solver in the caller process.
 
 **Inputs** `solve_rows` accepts WFROWS1 bytes or a `FieldProblem`, an iteration budget and an explicitly selected library. Optional controls select AMG or ordered Schwarz.
 
@@ -75,13 +75,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-008 | `docs/migration/decisions/0009-solver-binding.md` | The binding MUST return the same verified report as the corresponding executable solve. | Compare fresh ramp reports exactly for Jacobi, AMG and both tested Schwarz configurations at budgets 0, 3 and 100. | TEST | `tests/solver_binding.py` |
+| SDK-008 | `docs/adr/0009-solver-binding.md` | The binding MUST return the same verified report as the corresponding executable solve. | Compare fresh ramp reports exactly for Jacobi, AMG and both tested Schwarz configurations at budgets 0, 3 and 100. | TEST | `tests/solver_binding.py` |
 
 ## C-SDK-004 Scientific prepared conversion and verification
 
-**Scope** `PreparedRun` connects the [scientific recipe](../sdk.md#scientific-npy-recipes) to durable CPU sessions. The scientific CLI selects this path with `--engine native`.
+**Scope** `PreparedRun` connects the [scientific recipe](../ref/sdk.md#scientific-npy-recipes) to durable CPU sessions. The scientific CLI selects this path with `--engine native`.
 
-**Inputs** Use an original `winding-field-run-v1` recipe, calibrated CPU FP64 arrays and optional constraints. See [prepared limits](../prepared-spill.md) for resident and spill admission.
+**Inputs** Use an original `winding-field-run-v1` recipe, calibrated CPU FP64 arrays and optional constraints. See [prepared limits](../explanation/prepared-spill.md) for resident and spill admission.
 
 **Preconditions** Preserve the recipe, arrays, executable, adapter and partition. Use an existing private parent with directory locks, atomic rename and fsync.
 
@@ -97,19 +97,19 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-009 | `docs/migration/decisions/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `tests/native_prepared.py` |
-| SDK-010 | `docs/migration/decisions/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Read the cross-frontend publication through FieldSource. Expect the original mask exactly and 71 observed nodes. | TEST | `tests/native_prepared.py` |
-| SDK-011 | `docs/migration/decisions/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `tests/native_prepared.py` |
-| SDK-012 | `docs/migration/decisions/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `tests/native_prepared.py` |
-| SDK-013 | `docs/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `tests/native_prepared.py` |
+| SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `tests/native_prepared.py` |
+| SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Read the cross-frontend publication through FieldSource. Expect the original mask exactly and 71 observed nodes. | TEST | `tests/native_prepared.py` |
+| SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `tests/native_prepared.py` |
+| SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `tests/native_prepared.py` |
+| SDK-013 | `docs/ref/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `tests/native_prepared.py` |
 
 ## C-SDK-005 Resident field solve
 
-**Scope** The [in-process SDK](../field-sdk.md) dispatches one array problem through the CPU or CUDA field library. This interface differs from the prepared row binding.
+**Scope** The [in-process SDK](../ref/field-sdk.md) dispatches one array problem through the CPU or CUDA field library. This interface differs from the prepared row binding.
 
 **Inputs** Supply `(Z,Y,X,3)` XYZ gradients, positive ZYX weights and positive XYZ spacing. Optional anchors use NaN for free nodes. The default uses FP64 Jacobi, `rtol=1e-5` and `maxiter=4000`.
 
-**Preconditions** Keep caller buffers unchanged until return. Use the [CPU](../field-cpu.md) or [CUDA](../field-cuda.md) numerical domain. CUDA accepts Jacobi only.
+**Preconditions** Keep caller buffers unchanged until return. Use the [CPU](../ref/field-cpu.md) or [CUDA](../ref/field-cuda.md) numerical domain. CUDA accepts Jacobi only.
 
 **Postconditions** The caller receives an independent FP64 field and a receipt. The receipt identifies the device, kernel, precision, library digest and stopping reason.
 
@@ -123,13 +123,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-014 | `docs/field-sdk.md` | WHEN the budget is zero, the solver MUST check the initial field. | For the free-node CPU fixture expect reason maxiter with zero iterations. With every node fixed expect convergence and scale 1. | TEST | `tests/native_field.py` |
-| SDK-015 | `docs/field-sdk.md` | The SDK MUST return independent field storage. | Solve from the read-only initial array at zero budget. Expect no shared memory with the returned field. | TEST | `tests/native_field.py` |
-| SDK-016 | `docs/field-sdk.md` | The CUDA adapter MUST preserve the original hard values in both iteration precisions. | On CUDA solve the grouped fixture in FP32 and FP64. Compare the returned anchor values with the original values exactly. | TEST | `tests/cuda_field.py` |
+| SDK-014 | `docs/ref/field-sdk.md` | WHEN the budget is zero, the solver MUST check the initial field. | For the free-node CPU fixture expect reason maxiter with zero iterations. With every node fixed expect convergence and scale 1. | TEST | `tests/native_field.py` |
+| SDK-015 | `docs/ref/field-sdk.md` | The SDK MUST return independent field storage. | Solve from the read-only initial array at zero budget. Expect no shared memory with the returned field. | TEST | `tests/native_field.py` |
+| SDK-016 | `docs/ref/field-sdk.md` | The CUDA adapter MUST preserve the original hard values in both iteration precisions. | On CUDA solve the grouped fixture in FP32 and FP64. Compare the returned anchor values with the original values exactly. | TEST | `tests/cuda_field.py` |
 
 ## C-SDK-006 Block dispatch and scientific CLI
 
-**Scope** Core orchestrates [native sweeps](../field-dispatch.md) through the host library. The [scientific CLI](../field-pipeline.md) selects the native block kernel explicitly.
+**Scope** Core orchestrates [native sweeps](../ref/field-dispatch.md) through the host library. The [scientific CLI](../ref/field-pipeline.md) selects the native block kernel explicitly.
 
 **Inputs** Supply fixed problem identity, block order, geometry and deterministic observation providers. Cache capacity defaults to zero. Jacobi supports CPU or CUDA. CPU AMG needs FP64.
 
@@ -147,13 +147,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-017 | `docs/field-dispatch.md` | WHERE the preparation cache is enabled, the solver MUST refresh exterior values on every visit. | Compare the three-sweep mutable-provider fixture with capacities 0 and 65,536 bytes. Expect identical decoded fields and two cache hits with reuse. | TEST | `tests/native_blocks.py` |
-| SDK-018 | `docs/field-dispatch.md` | WHEN a block checkpoint resumes, the scheduler MUST continue at the next unfinished block. | Resume the CPU interruption fixture. Compare all committed chunk hashes exactly with the uninterrupted run. Check the count of remaining local solves. | TEST | `tests/native_field_pipeline.py` |
-| SDK-019 | `docs/field-pipeline.md` | IF a selected native library is unavailable, THEN the scientific CLI MUST reject the native solve. | Use the missing-library prepared fixture. Expect exit 1 or 2 and a native or library diagnostic on stderr. | TEST | `tests/native_field_pipeline.py` |
+| SDK-017 | `docs/ref/field-dispatch.md` | WHERE the preparation cache is enabled, the solver MUST refresh exterior values on every visit. | Compare the three-sweep mutable-provider fixture with capacities 0 and 65,536 bytes. Expect identical decoded fields and two cache hits with reuse. | TEST | `tests/native_blocks.py` |
+| SDK-018 | `docs/ref/field-dispatch.md` | WHEN a block checkpoint resumes, the scheduler MUST continue at the next unfinished block. | Resume the CPU interruption fixture. Compare all committed chunk hashes exactly with the uninterrupted run. Check the count of remaining local solves. | TEST | `tests/native_field_pipeline.py` |
+| SDK-019 | `docs/ref/field-pipeline.md` | IF a selected native library is unavailable, THEN the scientific CLI MUST reject the native solve. | Use the missing-library prepared fixture. Expect exit 1 or 2 and a native or library diagnostic on stderr. | TEST | `tests/native_field_pipeline.py` |
 
 ## C-SDK-007 Scientific checkpoint migration and rollback
 
-**Scope** The [migrator](../checkpoint-migration.md) imports a stopped prepared CPU sweep into a new native trajectory. Rollback copies the original committed generation.
+**Scope** The [migrator](../guides/field/checkpoint-migration.md) imports a stopped prepared CPU sweep into a new native trajectory. Rollback copies the original committed generation.
 
 **Inputs** Supply the exact recorded recipe, source, new destination and optional trusted checkpoint SHA-256. Rollback requires the trusted pin. The target defaults to `blocks`. Standalone `prepared` requires compatible FP64 data.
 
@@ -171,14 +171,14 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-020 | `docs/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `tests/native_field_pipeline.py` |
-| SDK-021 | `docs/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `tests/native_field_pipeline.py` |
-| SDK-022 | `docs/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/native_field_pipeline.py` |
-| SDK-023 | `docs/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | After native resume, restore with the original pin. Compare each restored file digest against the pre-migration snapshot. | TEST | `tests/native_field_pipeline.py` |
+| SDK-020 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `tests/native_field_pipeline.py` |
+| SDK-021 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `tests/native_field_pipeline.py` |
+| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/native_field_pipeline.py` |
+| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | After native resume, restore with the original pin. Compare each restored file digest against the pre-migration snapshot. | TEST | `tests/native_field_pipeline.py` |
 
 ## C-SDK-008 Scientific reconstruction, independent field and mesh
 
-**Scope** The [scientific SDK](../sdk.md#scientific-workflow-from-ct) prepares observations through `Reconstruction`. `GlobalField` uses a separate workspace and convergence policy. Surface extraction consumes verified fields.
+**Scope** The [scientific SDK](../ref/sdk.md#scientific-workflow-from-ct) prepares observations through `Reconstruction`. `GlobalField` uses a separate workspace and convergence policy. Surface extraction consumes verified fields.
 
 **Inputs** Use a calibrated CT source or compatible frozen predictions. Select the kernel and sweep budget explicitly for `GlobalField.solve`. The observed default global tolerance is `1e-6`.
 
@@ -196,13 +196,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-024 | `docs/sdk.md` | The global verifier MUST leave the published generation unchanged. | Resume the paused CPU demo and verify it. Expect the same receipt and an unchanged workspace snapshot. | TEST | `tests/scientific_sdk.py` |
-| SDK-025 | `docs/sdk.md` | WHEN the caller extends a sweep budget, the SDK MUST preserve the original generation. | Extend the one-sweep synthetic run to two in a separate directory. Expect two completed sweeps and an unchanged source snapshot. | TEST | `tests/scientific_sdk.py` |
-| SDK-026 | `docs/sdk.md` | IF a prepared field lacks global convergence, THEN the extractor MUST reject the request. | Request extraction after the first incomplete cross-frontend step. Expect a ValueError identifying the convergence requirement. | TEST | `tests/native_prepared.py` |
+| SDK-024 | `docs/ref/sdk.md` | The global verifier MUST leave the published generation unchanged. | Resume the paused CPU demo and verify it. Expect the same receipt and an unchanged workspace snapshot. | TEST | `tests/scientific_sdk.py` |
+| SDK-025 | `docs/ref/sdk.md` | WHEN the caller extends a sweep budget, the SDK MUST preserve the original generation. | Extend the one-sweep synthetic run to two in a separate directory. Expect two completed sweeps and an unchanged source snapshot. | TEST | `tests/scientific_sdk.py` |
+| SDK-026 | `docs/ref/sdk.md` | IF a prepared field lacks global convergence, THEN the extractor MUST reject the request. | Request extraction after the first incomplete cross-frontend step. Expect a ValueError identifying the convergence requirement. | TEST | `tests/native_prepared.py` |
 
 ## C-SDK-009 Integrated scroll notebook
 
-**Scope** The [integrated notebook](../sdk.md#whole-scroll-reconstruction-in-colab-or-jupyter) runs scroll requests through the installed scientific SDK. The published profile uses the historical public distributions.
+**Scope** The [integrated notebook](../ref/sdk.md#whole-scroll-reconstruction-in-colab-or-jupyter) runs scroll requests through the installed scientific SDK. The published profile uses the historical public distributions.
 
 **Inputs** Supply a clean trusted checkout, a work directory outside it and compatible CT, AFV and predictions. The optional revision pin is a 40-character Git commit.
 
@@ -220,12 +220,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-027 | `docs/sdk.md` | The integrated notebook MUST bind the resolved revision to the plan. | Run the nine-cell synthetic CPU fixture. Expect plan_inputs.revision to equal the checkout commit exactly. | TEST | `tests/sdk_notebook.py` |
-| SDK-028 | `docs/sdk.md` | The integrated notebook MUST identify the active native field library in the plan. | For the same CPU fixture, compare native_solver.library_sha256 with the SHA-256 of the loaded host library. Expect exact equality. | TEST | `tests/sdk_notebook.py` |
+| SDK-027 | `docs/ref/sdk.md` | The integrated notebook MUST bind the resolved revision to the plan. | Run the nine-cell synthetic CPU fixture. Expect plan_inputs.revision to equal the checkout commit exactly. | TEST | `tests/sdk_notebook.py` |
+| SDK-028 | `docs/ref/sdk.md` | The integrated notebook MUST identify the active native field library in the plan. | For the same CPU fixture, compare native_solver.library_sha256 with the SHA-256 of the loaded host library. Expect exact equality. | TEST | `tests/sdk_notebook.py` |
 
 ## C-SDK-010 Oriented CT and winding observations
 
-**Scope** The CPU [observation adapter](../native-observations.md) converts classical CT or aligned Winding Surface maps to a solver target.
+**Scope** The CPU [observation adapter](../ref/native-observations.md) converts classical CT or aligned Winding Surface maps to a solver target.
 
 **Inputs** Use finite ZYX samples, XYZ origin and positive spacing in micrometres. `sheet_step` gives raw field units per turn. Winding inputs include dimensionless probabilities, XYZ normals and phase in turns.
 
@@ -243,13 +243,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-029 | `docs/native-observations.md` | The classical predictor MUST classify intensities strictly above the cutoff as foreground. | For the planar binary CT fixture, expect Otsu threshold 0 and observed weight 1 throughout the lattice. | TEST | `tests/native/observations.cpp` |
-| SDK-030 | `docs/native-observations.md` | WHEN the effective binary32 winding probability falls below 0.2, the adapter MUST exclude the node from support. | With a resolved phase gradient compare fixture indices 3 and 4. Expect mask 0 at probability 0.199 and mask 1 at 0.2. | TEST | `tests/native/observations.cpp` |
-| SDK-031 | `docs/native-observations.md` | IF tiles leave output nodes uncovered, THEN the adapter MUST reject assembly. | Extend the three-tile fixture from X extent 12 to 13. Expect invalid_argument and the prior signs [1,−1,1]. | TEST | `tests/native/observations.cpp` |
+| SDK-029 | `docs/ref/native-observations.md` | The classical predictor MUST classify intensities strictly above the cutoff as foreground. | For the planar binary CT fixture, expect Otsu threshold 0 and observed weight 1 throughout the lattice. | TEST | `tests/native/observations.cpp` |
+| SDK-030 | `docs/ref/native-observations.md` | WHEN the effective binary32 winding probability falls below 0.2, the adapter MUST exclude the node from support. | With a resolved phase gradient compare fixture indices 3 and 4. Expect mask 0 at probability 0.199 and mask 1 at 0.2. | TEST | `tests/native/observations.cpp` |
+| SDK-031 | `docs/ref/native-observations.md` | IF tiles leave output nodes uncovered, THEN the adapter MUST reject assembly. | Extend the three-tile fixture from X extent 12 to 13. Expect invalid_argument and the prior signs [1,−1,1]. | TEST | `tests/native/observations.cpp` |
 
 ## C-SDK-011 Frozen prediction decoding
 
-**Scope** The [prediction adapter](../native-prediction.md) accepts aligned surface probabilities, Lasagna products or paired Qual probabilities without a model runtime.
+**Scope** The [prediction adapter](../guides/models/native-prediction.md) accepts aligned surface probabilities, Lasagna products or paired Qual probabilities without a model runtime.
 
 **Inputs** Use finite maps, probabilities in [0,1] and boolean ZYX validity. Qual uses vertical then horizontal order. Lasagna needs nonnegative gradient magnitude and encoded normal and cosine values in [0,255].
 
@@ -267,14 +267,14 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-032 | `docs/native-prediction.md` | The Qual adapter MUST preserve the declared channel order. | Convert the 2 × 2 × 2 × 2 interleaved fixture. Compare even and odd inputs with the first and second volumes within absolute error 1e-7. | TEST | `tests/native/prediction.cpp` |
-| SDK-033 | `docs/native-prediction.md` | IF the Qual layout is unknown, THEN the adapter MUST reject the array. | With ambiguous end dimensions, pass layout auto. Expect invalid_argument. | TEST | `tests/native/prediction.cpp` |
-| SDK-034 | `docs/native-prediction.md` | The Lasagna decoder MUST normalize encoded cosine by 255. | Decode 255, 91 and 0 on valid fixture nodes. Expect 1, 0.35686275 and 0 with absolute error at most 1e-7. | TEST | `tests/native/prediction.cpp` |
-| SDK-035 | `docs/native-prediction.md` | WHEN validity excludes a sample, the presence adapter MUST exclude its 40-node neighbourhood on each axis. | Invalidate ZYX (1,1,44) on the 2 × 3 × 96 stripe fixture. Expect support exactly where X < 4 or X > 84. | TEST | `tests/native/prediction.cpp` |
+| SDK-032 | `docs/guides/models/native-prediction.md` | The Qual adapter MUST preserve the declared channel order. | Convert the 2 × 2 × 2 × 2 interleaved fixture. Compare even and odd inputs with the first and second volumes within absolute error 1e-7. | TEST | `tests/native/prediction.cpp` |
+| SDK-033 | `docs/guides/models/native-prediction.md` | IF the Qual layout is unknown, THEN the adapter MUST reject the array. | With ambiguous end dimensions, pass layout auto. Expect invalid_argument. | TEST | `tests/native/prediction.cpp` |
+| SDK-034 | `docs/guides/models/native-prediction.md` | The Lasagna decoder MUST normalize encoded cosine by 255. | Decode 255, 91 and 0 on valid fixture nodes. Expect 1, 0.35686275 and 0 with absolute error at most 1e-7. | TEST | `tests/native/prediction.cpp` |
+| SDK-035 | `docs/guides/models/native-prediction.md` | WHEN validity excludes a sample, the presence adapter MUST exclude its 40-node neighbourhood on each axis. | Invalidate ZYX (1,1,44) on the 2 × 3 × 96 stripe fixture. Expect support exactly where X < 4 or X > 84. | TEST | `tests/native/prediction.cpp` |
 
 ## C-SDK-012 Physical transfer between prediction and field grids
 
-**Scope** The [resampler](../native-resample.md) transfers oriented observations between axis-aligned grids in one coordinate frame. Lasagna source channels can have independent grids.
+**Scope** The [resampler](../guides/models/native-resample.md) transfers oriented observations between axis-aligned grids in one coordinate frame. Lasagna source channels can have independent grids.
 
 **Inputs** Use ZYX extents and XYZ origins and pitches in micrometres. `map_grid` defaults to `grid`. Optional Lasagna channel levels range from 0 through 30.
 
@@ -292,12 +292,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-036 | `docs/native-resample.md` | IF a contributing corner lacks support, THEN the resampler MUST mark the destination sample unsupported. | Transfer the anisotropic fixture. Expect 37 supported nodes, with mask entries 0 and 8 both zero. | TEST | `tests/native/resample.cpp` |
-| SDK-037 | `docs/native-resample.md` | The resampler MUST assign a zero gradient to each unsupported output. | For every masked destination in the same transfer, compare all three target components exactly with zero. | TEST | `tests/native/resample.cpp` |
+| SDK-036 | `docs/guides/models/native-resample.md` | IF a contributing corner lacks support, THEN the resampler MUST mark the destination sample unsupported. | Transfer the anisotropic fixture. Expect 37 supported nodes, with mask entries 0 and 8 both zero. | TEST | `tests/native/resample.cpp` |
+| SDK-037 | `docs/guides/models/native-resample.md` | The resampler MUST assign a zero gradient to each unsupported output. | For every masked destination in the same transfer, compare all three target components exactly with zero. | TEST | `tests/native/resample.cpp` |
 
 ## C-SDK-013 Historical winding archive import
 
-**Scope** The [archive importer](../native-winding-import.md) binds a `winding-tiles-v1` manifest to the prediction lattice of a native recipe.
+**Scope** The [archive importer](../guides/field/native-winding-import.md) binds a `winding-tiles-v1` manifest to the prediction lattice of a native recipe.
 
 **Inputs** Use matching frame, pitch and positive nominal voxel size. Each tile supplies a unique ID, relative path, digest, physical XYZ origin and ZYX shape.
 
@@ -315,13 +315,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-038 | `docs/native-winding-import.md` | IF a tile path traverses a parent directory, THEN the importer MUST reject the manifest. | Substitute tiles/../tiles/left.npz in the two-tile manifest. Expect import refusal even when the path resolves inside the directory. | TEST | `tests/native/winding_import.cpp` |
-| SDK-039 | `docs/native-winding-import.md` | IF the declared tile digest differs, THEN the importer MUST reject the archive. | Replace the left archive hash with 64 zeros. Expect import refusal. | TEST | `tests/native/winding_import.cpp` |
-| SDK-040 | `docs/native-winding-import.md` | The resident importer MUST enforce complete prediction grid coverage. | Shift the right tile to X origin 24 in the planar fixture. Expect rejection of the uncovered final column. | TEST | `tests/native/winding_import.cpp` |
+| SDK-038 | `docs/guides/field/native-winding-import.md` | IF a tile path traverses a parent directory, THEN the importer MUST reject the manifest. | Substitute tiles/../tiles/left.npz in the two-tile manifest. Expect import refusal even when the path resolves inside the directory. | TEST | `tests/native/winding_import.cpp` |
+| SDK-039 | `docs/guides/field/native-winding-import.md` | IF the declared tile digest differs, THEN the importer MUST reject the archive. | Replace the left archive hash with 64 zeros. Expect import refusal. | TEST | `tests/native/winding_import.cpp` |
+| SDK-040 | `docs/guides/field/native-winding-import.md` | The resident importer MUST enforce complete prediction grid coverage. | Shift the right tile to X origin 24 in the planar fixture. Expect rejection of the uncovered final column. | TEST | `tests/native/winding_import.cpp` |
 
 ## C-SDK-014 AFV constraint import
 
-**Scope** The [AFV reader](../native-afv.md) converts AFV v1 curves to field equality constraints. Optional winding maps supply cut evidence.
+**Scope** The [AFV reader](../guides/field/native-afv.md) converts AFV v1 curves to field equality constraints. Optional winding maps supply cut evidence.
 
 **Inputs** Use a stopped SQLite database, selected-source geometry and a calibrated destination grid. Optional inputs include binary support, winding tiles and a cut-count destination. Pair weight defaults to 1.
 
@@ -339,18 +339,18 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-041 | `docs/native-afv.md` | The importer MUST NOT connect samples across a support gap. | Apply the one-node mask hole. Expect exactly 21 rows with the fixture index jump at the gap. | TEST | `tests/native/afv.cpp` |
-| SDK-042 | `docs/native-afv.md` | IF the pair count exceeds the configured limit, THEN the importer MUST reject the whole request. | Import the four-pair fixture at limits four and three. Expect four rows first and an exception second. | TEST | `tests/native/afv.cpp` |
-| SDK-043 | `docs/native-afv.md` | WHEN both endpoint probabilities reach 0.3, the default AFV rule MUST cut phase jumps of at least 0.45 turns. | With unit probabilities and the 0.6-turn jump, expect one cut and two remaining rows. | TEST | `tests/native/afv.cpp` |
-| SDK-095 | `docs/native-afv.md` | WHEN the caller confirms the AFV digest, the importer MUST return the same rows as the checked import. | Import the long-pair fixture with and without `caller_confirms`. Require equal row count, slots and coefficients. | TEST | `tests/native/afv.cpp` |
-| SDK-096 | `docs/native-fibre-pairs.md` | The pair reader MUST give one row per kept pair, in record order, with weight `weight` times the pair weight. | Read the six-pair fixture with lags 2 and 3. Require weights 250 and 125, the two node pairs and unit coefficients. Read 70,000 pairs and check the order. | TEST | `tests/native/fibre_pairs.cpp` |
-| SDK-097 | `docs/native-fibre-pairs.md` | The pair reader MUST NOT give a row for a weak pair, an unselected lag, a point outside the grid, an unobserved stencil or one repeated point. | Read the fixture with and without a one-node mask hole. Require one count for each case. | TEST | `tests/native/fibre_pairs.cpp` |
-| SDK-098 | `docs/native-fibre-pairs.md` | IF the magic, the size, a value, a weight or a tag is invalid, THEN the pair reader MUST reject the file. | Supply a wrong magic, a partial record, a NaN, weight 2, family 2 and a high tag bit. Require rejection of each. | TEST | `tests/native/fibre_pairs.cpp` |
-| SDK-099 | `docs/native-fibre-pairs.md` | WHEN a recipe names `fibre_pairs`, the resident workflow MUST build its rows from that file. | Read a recipe with the fixture. Require weights 250 and 125. Require rejection without `spacing_um`. | TEST | `tests/native/fibre_pairs.cpp` |
+| SDK-041 | `docs/guides/field/native-afv.md` | The importer MUST NOT connect samples across a support gap. | Apply the one-node mask hole. Expect exactly 21 rows with the fixture index jump at the gap. | TEST | `tests/native/afv.cpp` |
+| SDK-042 | `docs/guides/field/native-afv.md` | IF the pair count exceeds the configured limit, THEN the importer MUST reject the whole request. | Import the four-pair fixture at limits four and three. Expect four rows first and an exception second. | TEST | `tests/native/afv.cpp` |
+| SDK-043 | `docs/guides/field/native-afv.md` | WHEN both endpoint probabilities reach 0.3, the default AFV rule MUST cut phase jumps of at least 0.45 turns. | With unit probabilities and the 0.6-turn jump, expect one cut and two remaining rows. | TEST | `tests/native/afv.cpp` |
+| SDK-095 | `docs/guides/field/native-afv.md` | WHEN the caller confirms the AFV digest, the importer MUST return the same rows as the checked import. | Import the long-pair fixture with and without `caller_confirms`. Require equal row count, slots and coefficients. | TEST | `tests/native/afv.cpp` |
+| SDK-096 | `docs/guides/field/native-fibre-pairs.md` | The pair reader MUST give one row per kept pair, in record order, with weight `weight` times the pair weight. | Read the six-pair fixture with lags 2 and 3. Require weights 250 and 125, the two node pairs and unit coefficients. Read 70,000 pairs and check the order. | TEST | `tests/native/fibre_pairs.cpp` |
+| SDK-097 | `docs/guides/field/native-fibre-pairs.md` | The pair reader MUST NOT give a row for a weak pair, an unselected lag, a point outside the grid, an unobserved stencil or one repeated point. | Read the fixture with and without a one-node mask hole. Require one count for each case. | TEST | `tests/native/fibre_pairs.cpp` |
+| SDK-098 | `docs/guides/field/native-fibre-pairs.md` | IF the magic, the size, a value, a weight or a tag is invalid, THEN the pair reader MUST reject the file. | Supply a wrong magic, a partial record, a NaN, weight 2, family 2 and a high tag bit. Require rejection of each. | TEST | `tests/native/fibre_pairs.cpp` |
+| SDK-099 | `docs/guides/field/native-fibre-pairs.md` | WHEN a recipe names `fibre_pairs`, the resident workflow MUST build its rows from that file. | Read a recipe with the fixture. Require weights 250 and 125. Require rejection without `spacing_um`. | TEST | `tests/native/fibre_pairs.cpp` |
 
 ## C-SDK-015 Qual fibre tracing and field transfer
 
-**Scope** The [Qual adapter](../native-qual-workflow.md) traces supported source probabilities and converts validated segments into field constraints. An optional sheet lock cuts each fibre where it can change sheet.
+**Scope** The [Qual adapter](../guides/field/native-qual-workflow.md) traces supported source probabilities and converts validated segments into field constraints. An optional sheet lock cuts each fibre where it can change sheet.
 
 **Inputs** Supply contiguous vertical and horizontal probabilities in `[2,Z,Y,X]` order with validity already applied. The pair weight defaults to 3. The pooling factor defaults to 2. The sheet lock is disabled by default. Its neighbour lengths use the physical unit of the geometry. A curve request and the lock overload accept 1 to 64 workers. The default is 1.
 
@@ -368,21 +368,21 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-044 | `docs/native-qual-workflow.md` | The Qual adapter MUST preserve exact constant-field cancellation in each row. | Sum each half of every tested 16-slot row. Expect exactly 1 and −1. | TEST | `tests/native/qual.cpp` |
-| SDK-045 | `docs/native-qual-workflow.md` | WHEN a validated curve lies outside the field, the adapter MUST retain its contribution to the curve count. | Use the outside crop of the straight fixture. Expect 15 seeds, one curve and zero rows. | TEST | `tests/native/qual.cpp` |
-| SDK-046 | `docs/native-qual-workflow.md` | IF the request exceeds 1,048,576 pairs, THEN the adapter MUST reject the complete request. | Set the straight fixture Z spacing to 1e9. Expect length_error and no returned rows. | TEST | `tests/native/qual.cpp` |
-| SDK-056 | `docs/native-qual-workflow.md` | WHERE the sheet lock is disabled, the Qual adapter MUST return the rows of the call without a lock. | Compare both calls on the straight fixture. Expect equal counts, nodes, coefficients and weights. | TEST | `tests/native/qual.cpp` |
-| SDK-057 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve that changes layer. | Trace the relay fixture. Expect a Z extent above 96 without the lock and below 16 for each locked curve. | TEST | `tests/native/qual.cpp` |
-| SDK-058 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve from one fibre family alone. | Trace the straight fixture with the lock. Expect zero curves, skipped seeds and zero normal coverage. | TEST | `tests/native/qual.cpp` |
-| SDK-059 | `docs/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST keep regular layers. | Trace the layered fixture. Expect no plane, drift or neighbour cut. Expect over 80 percent of the unlocked length with one normal per tracing cell and over 75 percent with the default lattice. | TEST | `tests/native/qual.cpp` |
-| SDK-060 | `docs/native-qual-workflow.md` | The neighbour pass MUST cut only the curve that shifts against its neighbours. | Shift the middle of five parallel curves by 80 units. Expect one cut, four unchanged curves and no shifted stretch. | TEST | `tests/native/qual.cpp` |
-| SDK-061 | `docs/native-qual-workflow.md` | IF a sheet lock option is outside its domain, THEN the Qual adapter MUST reject the request. | Set the shift to 0, the minimum points to 1, then the normal step to 0 and 9. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
-| SDK-062 | `docs/native-qual-workflow.md` | The Qual adapter MUST return the same result for each worker count. | Trace the relay fixture and a fixture of 280 nodes on X with 1, 2, 3 and 8 workers, with and without the lock. Expect equal curves, counts and rows. | TEST | `tests/native/qual.cpp` |
-| SDK-063 | `docs/native-qual-workflow.md` | IF the worker count is outside 1 to 64, THEN the Qual adapter MUST reject the request. | Request 0 and 65 workers. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
+| SDK-044 | `docs/guides/field/native-qual-workflow.md` | The Qual adapter MUST preserve exact constant-field cancellation in each row. | Sum each half of every tested 16-slot row. Expect exactly 1 and −1. | TEST | `tests/native/qual.cpp` |
+| SDK-045 | `docs/guides/field/native-qual-workflow.md` | WHEN a validated curve lies outside the field, the adapter MUST retain its contribution to the curve count. | Use the outside crop of the straight fixture. Expect 15 seeds, one curve and zero rows. | TEST | `tests/native/qual.cpp` |
+| SDK-046 | `docs/guides/field/native-qual-workflow.md` | IF the request exceeds 1,048,576 pairs, THEN the adapter MUST reject the complete request. | Set the straight fixture Z spacing to 1e9. Expect length_error and no returned rows. | TEST | `tests/native/qual.cpp` |
+| SDK-056 | `docs/guides/field/native-qual-workflow.md` | WHERE the sheet lock is disabled, the Qual adapter MUST return the rows of the call without a lock. | Compare both calls on the straight fixture. Expect equal counts, nodes, coefficients and weights. | TEST | `tests/native/qual.cpp` |
+| SDK-057 | `docs/guides/field/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve that changes layer. | Trace the relay fixture. Expect a Z extent above 96 without the lock and below 16 for each locked curve. | TEST | `tests/native/qual.cpp` |
+| SDK-058 | `docs/guides/field/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST NOT return a curve from one fibre family alone. | Trace the straight fixture with the lock. Expect zero curves, skipped seeds and zero normal coverage. | TEST | `tests/native/qual.cpp` |
+| SDK-059 | `docs/guides/field/native-qual-workflow.md` | WHERE the sheet lock is enabled, the Qual adapter MUST keep regular layers. | Trace the layered fixture. Expect no plane, drift or neighbour cut. Expect over 80 percent of the unlocked length with one normal per tracing cell and over 75 percent with the default lattice. | TEST | `tests/native/qual.cpp` |
+| SDK-060 | `docs/guides/field/native-qual-workflow.md` | The neighbour pass MUST cut only the curve that shifts against its neighbours. | Shift the middle of five parallel curves by 80 units. Expect one cut, four unchanged curves and no shifted stretch. | TEST | `tests/native/qual.cpp` |
+| SDK-061 | `docs/guides/field/native-qual-workflow.md` | IF a sheet lock option is outside its domain, THEN the Qual adapter MUST reject the request. | Set the shift to 0, the minimum points to 1, then the normal step to 0 and 9. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
+| SDK-062 | `docs/guides/field/native-qual-workflow.md` | The Qual adapter MUST return the same result for each worker count. | Trace the relay fixture and a fixture of 280 nodes on X with 1, 2, 3 and 8 workers, with and without the lock. Expect equal curves, counts and rows. | TEST | `tests/native/qual.cpp` |
+| SDK-063 | `docs/guides/field/native-qual-workflow.md` | IF the worker count is outside 1 to 64, THEN the Qual adapter MUST reject the request. | Request 0 and 65 workers. Expect invalid_argument each time. | TEST | `tests/native/qual.cpp` |
 
 ## C-SDK-016 One-window inference and frozen prediction reuse
 
-**Scope** The [native infer command](../native-infer.md) dispatches a single calibrated CT window to a trusted external provider. The caller alone selects the executable.
+**Scope** The [native infer command](../guides/models/native-infer.md) dispatches a single calibrated CT window to a trusted external provider. The caller alone selects the executable.
 
 **Inputs** Supply a native CT recipe, absolute provider path, local checkpoint, model, device and new destination. The provider receives C-order ZYX CT and writes the listed NPY outputs.
 
@@ -400,14 +400,14 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-047 | `docs/native-infer.md` | IF the caller omits the provider path, THEN the command MUST reject inference. | Run the calibrated fixture with a local checkpoint and no provider option. Expect a nonzero exit. | TEST | `tests/native-integration.sh` |
-| SDK-048 | `docs/native-infer.md` | IF the provider writes an unexpected file, THEN the command MUST refuse publication. | Run the extra-file provider fixture. Expect a nonzero exit and no frozen directory. | TEST | `tests/native-integration.sh` |
-| SDK-049 | `docs/native-infer.md` | The generated recipe MUST remain usable after removal of the inference dependencies. | After successful inference remove both files. Expect the offline run to report COMPLETE and verification to report global_converged. | TEST | `tests/native-integration.sh` |
-| SDK-050 | `docs/native-infer.md` | IF the prediction receipt digest changes, THEN the verifier MUST reject the run. | Append bytes to PREDICTION.json after offline verification. Expect the next verification to fail. | TEST | `tests/native-integration.sh` |
+| SDK-047 | `docs/guides/models/native-infer.md` | IF the caller omits the provider path, THEN the command MUST reject inference. | Run the calibrated fixture with a local checkpoint and no provider option. Expect a nonzero exit. | TEST | `tests/native-integration.sh` |
+| SDK-048 | `docs/guides/models/native-infer.md` | IF the provider writes an unexpected file, THEN the command MUST refuse publication. | Run the extra-file provider fixture. Expect a nonzero exit and no frozen directory. | TEST | `tests/native-integration.sh` |
+| SDK-049 | `docs/guides/models/native-infer.md` | The generated recipe MUST remain usable after removal of the inference dependencies. | After successful inference remove both files. Expect the offline run to report COMPLETE and verification to report global_converged. | TEST | `tests/native-integration.sh` |
+| SDK-050 | `docs/guides/models/native-infer.md` | IF the prediction receipt digest changes, THEN the verifier MUST reject the run. | Append bytes to PREDICTION.json after offline verification. Expect the next verification to fail. | TEST | `tests/native-integration.sh` |
 
 ## C-SDK-017 Tiled inference and recovery
 
-**Scope** The [native batch coordinator](../native-infer-tiles.md) owns CT windows, borders, tile validation and publication. The caller selects the trusted executable as for single-window inference.
+**Scope** The [native batch coordinator](../guides/models/native-infer-tiles.md) owns CT windows, borders, tile validation and publication. The caller selects the trusted executable as for single-window inference.
 
 **Inputs** Supply local NPY or Zarr v2 CT, explicit geometry and `inference_tiles`. SD2 and Qual V2 use fixed 32³ and 48³ cores respectively with 40-node halos.
 
@@ -425,9 +425,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-051 | `docs/native-infer-tiles.md` | WHEN a stopped batch resumes, the coordinator MUST verify the checkpoint identity. | Pause the two-tile fixture after one tile. Change the checkpoint and expect refusal. Restore it and expect PREDICTED with two tiles. | TEST | `tests/native/infer_tiles.cpp` |
-| SDK-052 | `docs/native-infer-tiles.md` | WHEN a completed batch repeats, the coordinator MUST verify it without launching a model. | Repeat the completed two-tile call. Expect an identical result and an unchanged count of two provider starts. | TEST | `tests/native/infer_tiles.cpp` |
-| SDK-053 | `docs/native-infer-tiles.md` | IF a selected Qual axis has fewer than four samples, THEN the coordinator MUST report AXIS_OUT_OF_RANGE. | Select the three-sample Z crop. Expect AXIS_OUT_OF_RANGE and separate primary and presence-only descriptors. | TEST | `tests/native/infer_tiles.cpp` |
+| SDK-051 | `docs/guides/models/native-infer-tiles.md` | WHEN a stopped batch resumes, the coordinator MUST verify the checkpoint identity. | Pause the two-tile fixture after one tile. Change the checkpoint and expect refusal. Restore it and expect PREDICTED with two tiles. | TEST | `tests/native/infer_tiles.cpp` |
+| SDK-052 | `docs/guides/models/native-infer-tiles.md` | WHEN a completed batch repeats, the coordinator MUST verify it without launching a model. | Repeat the completed two-tile call. Expect an identical result and an unchanged count of two provider starts. | TEST | `tests/native/infer_tiles.cpp` |
+| SDK-053 | `docs/guides/models/native-infer-tiles.md` | IF a selected Qual axis has fewer than four samples, THEN the coordinator MUST report AXIS_OUT_OF_RANGE. | Select the three-sample Z crop. Expect AXIS_OUT_OF_RANGE and separate primary and presence-only descriptors. | TEST | `tests/native/infer_tiles.cpp` |
 
 ## C-SDK-018 Optional PyTorch provider and model evidence
 
@@ -454,7 +454,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-019 Streamed fibre presence and tracing
 
-**Scope** The [fibre stream](../native-fibres.md) predicts Qual V2 presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
+**Scope** The [fibre stream](../guides/field/native-fibres.md) predicts Qual V2 presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
 
 **Inputs** Supply a rank-three C-order uint8 NPY or Zarr v2 source, an optional ZYX selection, the sample pitch and the stream options. Supply one device for each worker.
 
@@ -472,22 +472,22 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-064 | `docs/native-fibres.md` | WHEN one trace block covers the selection, the fibre stream MUST return the curves of the direct lattice trace. | Stream the layered fixture from NPY with two workers and from Zarr with one, with and without the lock. Expect the curves of `qual_lattice_curves` on the directly pooled maps. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-065 | `docs/native-fibres.md` | The fibre stream MUST mirror the selection about its edge sample in each window border. | Use the stand-in worker that predicts from samples one border lower. Expect the curves of the trace of the shifted, mirrored maps. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-066 | `docs/native-fibres.md` | The fibre stream MUST NOT send an air window to a worker. | Stream the fixture of 72 windows with 12 windows of zeros. Expect 12 air windows and 60 predicted windows. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-067 | `docs/native-fibres.md` | WHEN a selection starts at an offset, the fibre stream MUST report fibre coordinates as indices of the source. | Select ZYX 1, 2, 3 to 94, 127, 122, with the plain and with the shifted stand-in worker. Expect the curves of the direct trace of that crop at its source offset. On the whole fixture expect a mean distance below 0.2 samples from the fibre lanes and layers. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-068 | `docs/native-fibres.md` | WHEN several trace blocks cover the selection, the fibre stream MUST write each fibre point once. | Stream with blocks of 32 cells and a halo of 16. Expect 12 blocks, 4 of them empty, and 85 to 102 percent of the single-block fibre length. Expect each point within 0.75 samples of the single-block trace and no repeated point. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-069 | `docs/native-fibres.md` | IF a stream option is outside its domain, THEN the fibre stream MUST reject the request. | Supply an unknown key, a window of 100, a border of 15 and precision fp16. Supply a block of 400 with a halo of 128. Supply a relative provider, then an existing output directory. Expect a refusal each time. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-070 | `docs/native-fibres.md` | IF a worker fails to start or returns a short reply, THEN the fibre stream MUST fail. | Start the stand-in worker in its failing mode, then in its short-reply mode. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-071 | `docs/native-fibres.md` | IF a stop request arrives, THEN the fibre stream MUST return STOPPED without a receipt. | Request a stop after 40 polls, then while a slow stand-in worker loads. Expect STOPPED, no `fibres.json` and no `fibres.bin` each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-064 | `docs/guides/field/native-fibres.md` | WHEN one trace block covers the selection, the fibre stream MUST return the curves of the direct lattice trace. | Stream the layered fixture from NPY with two workers and from Zarr with one, with and without the lock. Expect the curves of `qual_lattice_curves` on the directly pooled maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-065 | `docs/guides/field/native-fibres.md` | The fibre stream MUST mirror the selection about its edge sample in each window border. | Use the stand-in worker that predicts from samples one border lower. Expect the curves of the trace of the shifted, mirrored maps. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-066 | `docs/guides/field/native-fibres.md` | The fibre stream MUST NOT send an air window to a worker. | Stream the fixture of 72 windows with 12 windows of zeros. Expect 12 air windows and 60 predicted windows. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-067 | `docs/guides/field/native-fibres.md` | WHEN a selection starts at an offset, the fibre stream MUST report fibre coordinates as indices of the source. | Select ZYX 1, 2, 3 to 94, 127, 122, with the plain and with the shifted stand-in worker. Expect the curves of the direct trace of that crop at its source offset. On the whole fixture expect a mean distance below 0.2 samples from the fibre lanes and layers. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-068 | `docs/guides/field/native-fibres.md` | WHEN several trace blocks cover the selection, the fibre stream MUST write each fibre point once. | Stream with blocks of 32 cells and a halo of 16. Expect 12 blocks, 4 of them empty, and 85 to 102 percent of the single-block fibre length. Expect each point within 0.75 samples of the single-block trace and no repeated point. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-069 | `docs/guides/field/native-fibres.md` | IF a stream option is outside its domain, THEN the fibre stream MUST reject the request. | Supply an unknown key, a window of 100, a border of 15 and precision fp16. Supply a block of 400 with a halo of 128. Supply a relative provider, then an existing output directory. Expect a refusal each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-070 | `docs/guides/field/native-fibres.md` | IF a worker fails to start or returns a short reply, THEN the fibre stream MUST fail. | Start the stand-in worker in its failing mode, then in its short-reply mode. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-071 | `docs/guides/field/native-fibres.md` | IF a stop request arrives, THEN the fibre stream MUST return STOPPED without a receipt. | Request a stop after 40 polls, then while a slow stand-in worker loads. Expect STOPPED, no `fibres.json` and no `fibres.bin` each time. | TEST | `tests/native/fibre_stream.cpp` |
 | SDK-072 | `providers/pytorch/README.md` | The stream worker MUST return the fibre probabilities of the pinned adapter within one uint8 level. | Send three windows with different contrast in batches of two and one on CPU in FP32. Expect at most one level of difference from the adapter output and from its pooled output. | TEST | `providers/pytorch/smoke.py` |
-| SDK-073 | `docs/native-fibres.md` | WHERE the source check is on, the fibre stream MUST check the family of each segment on the unpooled probabilities. | Stream the layered fixture with and without `source_check`. Expect the curves of `qual_lattice_curves` with and without the unpooled maps. Expect the held unpooled maps below half of their plain size. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-074 | `docs/native-fibres.md` | The fibre stream MUST return fibres that do not depend on the run schedule. | Stream a selection of 448 by 64 by 64 samples in 56 blocks with one reader, one tracer and one device. Repeat with four readers, five tracers, batches of seven and three devices. Expect the same fibres. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-075 | `docs/native-fibres.md` | The fibre stream MUST pass the sample pitch of each axis to the sheet lock in XYZ order. | Stream the layered fixture with a pitch of 8, 11 and 23. Expect the curves of the direct trace with that pitch. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-073 | `docs/guides/field/native-fibres.md` | WHERE the source check is on, the fibre stream MUST check the family of each segment on the unpooled probabilities. | Stream the layered fixture with and without `source_check`. Expect the curves of `qual_lattice_curves` with and without the unpooled maps. Expect the held unpooled maps below half of their plain size. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-074 | `docs/guides/field/native-fibres.md` | The fibre stream MUST return fibres that do not depend on the run schedule. | Stream a selection of 448 by 64 by 64 samples in 56 blocks with one reader, one tracer and one device. Repeat with four readers, five tracers, batches of seven and three devices. Expect the same fibres. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-075 | `docs/guides/field/native-fibres.md` | The fibre stream MUST pass the sample pitch of each axis to the sheet lock in XYZ order. | Stream the layered fixture with a pitch of 8, 11 and 23. Expect the curves of the direct trace with that pitch. | TEST | `tests/native/fibre_stream.cpp` |
 
 ## C-SDK-020 Ridge-graph fibre tracer
 
-**Scope** The [ridge-graph tracer](../native-ridge.md) measures fibre centres in each window and links them into chains. It is the default tracer of the fibre stream.
+**Scope** The [ridge-graph tracer](../guides/field/native-ridge.md) measures fibre centres in each window and links them into chains. It is the default tracer of the fibre stream.
 
 **Inputs** Supply ridge nodes with a position in samples, a unit direction, a unit sheet normal and a strength. The stream worker measures them from the two Qual V2 fibre probabilities.
 
@@ -505,21 +505,21 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-076 | `docs/native-ridge.md` | The ridge graph MUST link two nodes only if each node picks the other. | Supply four straight fibres, 1.5 samples apart along the normal and 2 samples apart laterally. Expect four chains, each with the nodes of one fibre in order. | TEST | `tests/native/ridge.cpp` |
-| SDK-077 | `docs/native-ridge.md` | The ridge graph MUST NOT link nodes across a gap wider than the reach. | Remove three nodes from a straight fibre. Expect two chains. | TEST | `tests/native/ridge.cpp` |
-| SDK-078 | `docs/native-ridge.md` | IF a link leaves the sheet plane, THEN the ridge graph MUST end the chain. | Shift half of a fibre by 0.5 samples along the normal, then turn the normal of half of a fibre by 0.5 radians. Expect two chains each time. Expect one chain for a slope of 0.05. | TEST | `tests/native/ridge.cpp` |
-| SDK-079 | `docs/native-ridge.md` | The ridge graph MUST return chains that do not depend on the node order. | Shuffle the nodes of 24 fibres with gaps and reverse the sign of directions and normals. Expect the same chains. | TEST | `tests/native/ridge.cpp` |
-| SDK-080 | `docs/native-ridge.md` | WHERE the tracer is `ridge`, the fibre stream MUST return the chains of the nodes that the workers measure. | Stream the layered fixture in one block with the node stand-in worker, with and without the lock. Expect the chains of `ridge_chains` on all nodes. Stream an offset selection. Expect each node at most once, on those chains. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-081 | `docs/native-ridge.md` | IF the ridge tracer receives an unsupported recipe or an oversized node reply, THEN the fibre stream MUST fail. | Supply an unknown tracer, a border of 4 samples and a pitch of 8, 8 and 9. Use the stand-in worker that announces too many nodes. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-076 | `docs/guides/field/native-ridge.md` | The ridge graph MUST link two nodes only if each node picks the other. | Supply four straight fibres, 1.5 samples apart along the normal and 2 samples apart laterally. Expect four chains, each with the nodes of one fibre in order. | TEST | `tests/native/ridge.cpp` |
+| SDK-077 | `docs/guides/field/native-ridge.md` | The ridge graph MUST NOT link nodes across a gap wider than the reach. | Remove three nodes from a straight fibre. Expect two chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-078 | `docs/guides/field/native-ridge.md` | IF a link leaves the sheet plane, THEN the ridge graph MUST end the chain. | Shift half of a fibre by 0.5 samples along the normal, then turn the normal of half of a fibre by 0.5 radians. Expect two chains each time. Expect one chain for a slope of 0.05. | TEST | `tests/native/ridge.cpp` |
+| SDK-079 | `docs/guides/field/native-ridge.md` | The ridge graph MUST return chains that do not depend on the node order. | Shuffle the nodes of 24 fibres with gaps and reverse the sign of directions and normals. Expect the same chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-080 | `docs/guides/field/native-ridge.md` | WHERE the tracer is `ridge`, the fibre stream MUST return the chains of the nodes that the workers measure. | Stream the layered fixture in one block with the node stand-in worker, with and without the lock. Expect the chains of `ridge_chains` on all nodes. Stream an offset selection. Expect each node at most once, on those chains. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-081 | `docs/guides/field/native-ridge.md` | IF the ridge tracer receives an unsupported recipe or an oversized node reply, THEN the fibre stream MUST fail. | Supply an unknown tracer, a border of 4 samples and a pitch of 8, 8 and 9. Use the stand-in worker that announces too many nodes. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
 | SDK-082 | `providers/pytorch/README.md` | The stream worker MUST measure ridge nodes on the centre lines of separated fibre layers. | Measure a window of crossed synthetic layers with one contact zone. Expect each node within 0.2 samples of its lane and layer, with its direction and normal. Expect no node in the contact zone. | TEST | `providers/pytorch/smoke.py` |
-| SDK-083 | `docs/native-ridge.md` | The fibre stream MUST join the parts of a ridge chain across trace blocks. | Stream the layered fixture in 12 blocks of 32 cells with a halo of 16. Expect the fibres of one block, more than 20 joins and no open end. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-084 | `docs/native-ridge.md` | WHERE the recipe has pair lags, the fibre stream MUST write same-fibre pairs for each lag. | Stream the layered fixture with lags of 100 and 250 micrometres in one block and in 12 blocks. Expect the same records. Expect both points of each pair on one chain, at least one lag apart, with a weight from 0 to 1. Expect no pair file for an empty list. | TEST | `tests/native/fibre_stream.cpp` |
-| SDK-085 | `docs/native-ridge.md` | The ridge graph MUST report the least link confidence of each chain node. | Link a straight fibre. Expect a confidence of 1 at each node. Shift half of the fibre by 0.1 samples along the normal. Expect a confidence between 0.4 and 0.6 at the two nodes of the step and 1 elsewhere. | TEST | `tests/native/ridge.cpp` |
-| SDK-086 | `docs/native-fibres.md` | IF the pair lags are invalid, THEN the fibre stream MUST fail. | Supply lags that do not rise, a lag below two samples and lags with the tracer `qual`. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-083 | `docs/guides/field/native-ridge.md` | The fibre stream MUST join the parts of a ridge chain across trace blocks. | Stream the layered fixture in 12 blocks of 32 cells with a halo of 16. Expect the fibres of one block, more than 20 joins and no open end. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-084 | `docs/guides/field/native-ridge.md` | WHERE the recipe has pair lags, the fibre stream MUST write same-fibre pairs for each lag. | Stream the layered fixture with lags of 100 and 250 micrometres in one block and in 12 blocks. Expect the same records. Expect both points of each pair on one chain, at least one lag apart, with a weight from 0 to 1. Expect no pair file for an empty list. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-085 | `docs/guides/field/native-ridge.md` | The ridge graph MUST report the least link confidence of each chain node. | Link a straight fibre. Expect a confidence of 1 at each node. Shift half of the fibre by 0.1 samples along the normal. Expect a confidence between 0.4 and 0.6 at the two nodes of the step and 1 elsewhere. | TEST | `tests/native/ridge.cpp` |
+| SDK-086 | `docs/guides/field/native-fibres.md` | IF the pair lags are invalid, THEN the fibre stream MUST fail. | Supply lags that do not rise, a lag below two samples and lags with the tracer `qual`. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
 
 ## C-SDK-021 Streamed whole-scroll winding-surface inference
 
-**Scope** The [winding stream](../native-winding.md) infers the winding-surface window grid of a scroll plan once for the whole scroll. Trusted workers reduce each window to field nodes. The host writes the tile archives and publishes one manifest with global tile signs.
+**Scope** The [winding stream](../guides/field/native-winding.md) infers the winding-surface window grid of a scroll plan once for the whole scroll. Trusted workers reduce each window to field nodes. The host writes the tile archives and publishes one manifest with global tile signs.
 
 **Inputs** Supply the scroll plan directory that holds `winding-surface/PLAN.json`, a rank-three C-order uint8 NPY or Zarr v2 source of the plan's CT level and the stream options. Supply one device for each worker.
 
@@ -537,11 +537,11 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-087 | `docs/native-winding.md` | The winding stream MUST publish one manifest tile for each plan window with the SHA-256 of its archive. | Stream 36 windows of the radial fixture with two workers. Expect 36 tiles, node shapes of 16 cubed and hashes that match the archives and the records. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-088 | `docs/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-089 | `docs/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-090 | `docs/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, then corrupt one record. Expect one inferred window each time and the same signs. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-091 | `docs/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-092 | `docs/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-093 | `docs/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `tests/native/winding_stream.cpp` |
-| SDK-094 | `docs/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-087 | `docs/guides/field/native-winding.md` | The winding stream MUST publish one manifest tile for each plan window with the SHA-256 of its archive. | Stream 36 windows of the radial fixture with two workers. Expect 36 tiles, node shapes of 16 cubed and hashes that match the archives and the records. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-088 | `docs/guides/field/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-089 | `docs/guides/field/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-090 | `docs/guides/field/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, then corrupt one record. Expect one inferred window each time and the same signs. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-091 | `docs/guides/field/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-092 | `docs/guides/field/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-093 | `docs/guides/field/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-094 | `docs/guides/field/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `tests/native/winding_stream.cpp` |

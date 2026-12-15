@@ -4,9 +4,9 @@ This private C++20 product processes calibrated CT volumes or numerical
 inputs on a local POSIX filesystem. It includes its own readers, numerical
 operators, stage coordinator, command-line interface and local MCP server.
 Reconstruction, verification and export run without an interpreter.
-Only [infer](native-infer.md) and [infer-tiles](native-infer-tiles.md)
+Only [infer](../guides/models/native-infer.md) and [infer-tiles](../guides/models/native-infer-tiles.md)
 start an explicitly selected external model provider. Use the
-[local worker](native-worker.md) for queued CPU jobs. The historical
+[local worker](../ref/native-worker.md) for queued CPU jobs. The historical
 application, Web UI services and release tooling run separately.
 The native `doctor` reports the executable digest. Its `cuda_runtime`
 value of `NOT_RUN` gives no GPU test result.
@@ -20,31 +20,31 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 
 | Product | Command and instructions | C++ entry point |
 | --- | --- | --- |
-| Scroll axis and turn parameters | [calibrate-spiral](native-calibration.md) | `wf/calibration.hpp` · `wf::flow::calibrate_spiral` |
-| Measured correction from fibres | [correct-field](native-correction.md) | `wf/correction.hpp` · `wf::flow::correct_field` |
-| Ray crossings for a spiral fit | [export-spiral-crossings](native-crossings.md) | `wf/crossings.hpp` · `wf::flow::export_spiral_crossings` |
-| Aligned image stack | [export-uvw](native-uvw.md) | `wf/uvw.hpp` · `wf::flow::export_uvw` |
-| Spiral geometry | [spiral-quality](native-spiral-quality.md) | `wf/spiral_quality.hpp` · `wf::flow::spiral_quality` |
-| Surface, field and CT agreement | [audit-surface](native-surface-audit.md) | `wf/surface_audit.hpp` · `wf::flow::audit_surface` |
-| Historical solver checkpoint | [recover-field](native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
-| Disk chart | [prepare-chart](native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_disk` |
-| Chart recovery | [recover-chart](native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::import_checkpoint` |
-| Tile recovery | [recover-tiles](native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::continue_export` |
-| Chart partition | [split-charts](native-surface-charts.md) | `wf/surface_charts.hpp` · `wf::flow::split_charts` |
-| Handle removal | [cut-handles](native-handles.md) | `wf/handles.hpp` · `wf::flow::prepare_handles` |
-| Transverse hypotheses | [field-topology](native-topology.md) | `wf/topology.hpp` · `wf::flow::field_topology` |
-| Guided surface | [tifxyz-guide](native-guide.md) | `wf/guide.hpp` · `wf::flow::project_guide` |
-| Arrival field | [solve-arrival](native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
-| UVW and XYZ | [query-uvw](native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
-| Physical fibre tiles | [split-afv](native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |
-| Export curves or prediction maps | [export-afv and export-lasagna](native-product-export.md) | `wf/split_afv.hpp` and `wf/lasagna_export.hpp` |
-| Evaluation | [split-fibres and split-geometry](native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
-| Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
-| CT atlas | [build-atlas](native-atlas.md) | `wf/atlas.hpp` · `wf::flow::build_atlas` |
-| Adjacent turns | [splice-turns](native-splice.md) | `wf/splice.hpp` · `wf::flow::splice_turns` |
-| Radial mesh | [extract-range](native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
-| Combined mesh | [join-ranges](native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |
-| Mesh pieces | [cut-range](native-range.md) | `wf/range.hpp` · `wf::flow::cut_range` |
+| Scroll axis and turn parameters | [calibrate-spiral](../guides/surfaces/native-calibration.md) | `wf/calibration.hpp` · `wf::flow::calibrate_spiral` |
+| Measured correction from fibres | [correct-field](../guides/field/native-correction.md) | `wf/correction.hpp` · `wf::flow::correct_field` |
+| Ray crossings for a spiral fit | [export-spiral-crossings](../guides/surfaces/native-crossings.md) | `wf/crossings.hpp` · `wf::flow::export_spiral_crossings` |
+| Aligned image stack | [export-uvw](../guides/surfaces/native-uvw.md) | `wf/uvw.hpp` · `wf::flow::export_uvw` |
+| Spiral geometry | [spiral-quality](../guides/surfaces/native-spiral-quality.md) | `wf/spiral_quality.hpp` · `wf::flow::spiral_quality` |
+| Surface, field and CT agreement | [audit-surface](../guides/surfaces/native-surface-audit.md) | `wf/surface_audit.hpp` · `wf::flow::audit_surface` |
+| Historical solver checkpoint | [recover-field](../guides/field/native-recovery.md) | `wf/recovery.hpp` · `wf::flow::recover_field` |
+| Disk chart | [prepare-chart](../guides/surfaces/native-disk.md) | `wf/disk.hpp` · `wf::flow::prepare_disk` |
+| Chart recovery | [recover-chart](../guides/surfaces/native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::import_checkpoint` |
+| Tile recovery | [recover-tiles](../guides/surfaces/native-chart-recovery.md) | `wf/chart_checkpoint.hpp` · `wf::flow::continue_export` |
+| Chart partition | [split-charts](../guides/surfaces/native-surface-charts.md) | `wf/surface_charts.hpp` · `wf::flow::split_charts` |
+| Handle removal | [cut-handles](../guides/surfaces/native-handles.md) | `wf/handles.hpp` · `wf::flow::prepare_handles` |
+| Transverse hypotheses | [field-topology](../guides/surfaces/native-topology.md) | `wf/topology.hpp` · `wf::flow::field_topology` |
+| Guided surface | [tifxyz-guide](../guides/surfaces/native-guide.md) | `wf/guide.hpp` · `wf::flow::project_guide` |
+| Arrival field | [solve-arrival](../guides/models/native-arrival.md) | `wf/arrival.hpp` · `wf::flow::solve_arrival` |
+| UVW and XYZ | [query-uvw](../guides/surfaces/native-uvw-query.md) | `wf/uvw_query.hpp` · `wf::flow::query_uvw` |
+| Physical fibre tiles | [split-afv](../guides/field/native-split-afv.md) | `wf/split_afv.hpp` · `wf::flow::split_afv` |
+| Export curves or prediction maps | [export-afv and export-lasagna](../guides/surfaces/native-product-export.md) | `wf/split_afv.hpp` and `wf/lasagna_export.hpp` |
+| Evaluation | [split-fibres and split-geometry](../guides/models/native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
+| Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](../guides/surfaces/native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
+| CT atlas | [build-atlas](../guides/surfaces/native-atlas.md) | `wf/atlas.hpp` · `wf::flow::build_atlas` |
+| Adjacent turns | [splice-turns](../guides/surfaces/native-splice.md) | `wf/splice.hpp` · `wf::flow::splice_turns` |
+| Radial mesh | [extract-range](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
+| Combined mesh | [join-ranges](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |
+| Mesh pieces | [cut-range](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::cut_range` |
 
 Review the calibration and correction reports before you extract surfaces.
 The crossing store is input to a separate fitter. It contains no fitted mesh.
@@ -56,7 +56,7 @@ files. Install LP64 LAPACK for Qual, SQLite 3 for AFV and the runtime
 libraries for Blosc and Zstandard for their Zarr codecs. The shell tests
 use Bash, coreutils, findutils, awk, sed, grep, cmp, flock and mkfifo.
 The standalone archive includes the needed component C++ sources and
-notices. See [packaging](native-package.md).
+notices. See [packaging](../guides/operations/native-package.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
@@ -162,27 +162,27 @@ Use these C++ interfaces for individual steps.
 
 | Task | Guide |
 | --- | --- |
-| Read observations and constraints | [Calibrated inputs and archives](native-field-inputs.md) |
-| Trace tangent fibres and apply priors | [Fibre and density arrays](native-traces.md) |
-| Compile trace and separation constraints | [Coherence](native-coherence.md) |
-| Choose field levels and compare coordinate frames | [Product inputs](native-product-inputs.md) |
-| Locate a turn in the scroll | [Orientation and ranges](native-orientation.md) |
-| Check candidate ray intersections and tile bounds | [Projection checks](native-query-checks.md) |
-| Classify triangle batches | [CPU predicates](native-predicates.md) |
-| Check a calibrated chart against CT samples | [Sheet checks](native-sheet-checks.md) |
-| Audit saved CT chunks | [Chunk ledger](native-chunk-ledger.md) |
-| Verify a saved AFV and read curve journals | [Retained data](native-retained.md) |
-| Read a historical mesh and trace its source identifiers | [Patch keys](native-patch-keys.md) |
+| Read observations and constraints | [Calibrated inputs and archives](../guides/field/native-field-inputs.md) |
+| Trace tangent fibres and apply priors | [Fibre and density arrays](../guides/field/native-traces.md) |
+| Compile trace and separation constraints | [Coherence](../guides/field/native-coherence.md) |
+| Choose field levels and compare coordinate frames | [Product inputs](../guides/surfaces/native-product-inputs.md) |
+| Locate a turn in the scroll | [Orientation and ranges](../ref/native-orientation.md) |
+| Check candidate ray intersections and tile bounds | [Projection checks](../guides/surfaces/native-query-checks.md) |
+| Classify triangle batches | [CPU predicates](../ref/native-predicates.md) |
+| Check a calibrated chart against CT samples | [Sheet checks](../guides/surfaces/native-sheet-checks.md) |
+| Audit saved CT chunks | [Chunk ledger](../guides/operations/native-chunk-ledger.md) |
+| Verify a saved AFV and read curve journals | [Retained data](../guides/field/native-retained.md) |
+| Read a historical mesh and trace its source identifiers | [Patch keys](../guides/surfaces/native-patch-keys.md) |
 
 ## Select inputs and numerical policies
 
-An [array](native-arrays.md) source is a path or an object containing
+An [array](../ref/native-arrays.md) source is a path or an object containing
 `path` and an optional lowercase `sha256`. For an NPZ member add `key`.
 For a half-open NPY or Zarr v2 crop add `lo` and `hi` in storage order.
 Set the physical origin to the first retained sample. The reader does
 not infer a new origin. Use `inspect --source` for a shape and
 `hash --source` for a digest. The default build is offline. An optional
-`-DWF_CURL=ON` build with libcurl can [stage pinned public Zarr chunks](native-fetch.md)
+`-DWF_CURL=ON` build with libcurl can [stage pinned public Zarr chunks](../guides/field/native-fetch.md)
 using `fetch-zarr --config manifest.json --output cache --online`.
 
 Select exactly one of the following routes. For a route other than
@@ -194,15 +194,15 @@ physical coordinate system.
 
 | Input | Interpretation |
 | --- | --- |
-| `ct` alone | [Classical observations](native-observations.md) with an optional numerical `threshold`, otherwise Otsu. |
+| `ct` alone | [Classical observations](../ref/native-observations.md) with an optional numerical `threshold`, otherwise Otsu. |
 | `observations` | `target` shaped ZYX×3 in XYZ order, positive `weights` and binary `observed`. |
 | `winding` | Aligned `probability`, `normal` and `phase` arrays with optional `sign` equal to 1 or −1. Provide frozen predictions. |
-| `winding_manifest` | [Historical winding_tiles.json](native-winding-import.md) with aligned NPZ files, optional AFV embeddings and explicit calibration. |
-| `presence` | [Aligned probability maps](native-prediction.md) with `probability` and optional boolean `validity`. |
-| `lasagna` | [Encoded maps](native-prediction.md) with `grad_mag`, `nx`, `ny`, `cos`, `validity`, `encode_scale` and `grad_mag_factor`. |
+| `winding_manifest` | [Historical winding_tiles.json](../guides/field/native-winding-import.md) with aligned NPZ files, optional AFV embeddings and explicit calibration. |
+| `presence` | [Aligned probability maps](../guides/models/native-prediction.md) with `probability` and optional boolean `validity`. |
+| `lasagna` | [Encoded maps](../guides/models/native-prediction.md) with `grad_mag`, `nx`, `ny`, `cos`, `validity`, `encode_scale` and `grad_mag_factor`. |
 | `winding_tiles` | List of aligned predictions with a ZYX `lo` per tile. Synchronizes signs over overlaps. |
 | `field` | Import a field with optional binary `mask`. An imported field has no solver convergence certificate. |
-| `merge` | [Merge tiles](native-tile-merge.md) with `tiles` containing `lo`, `field` and optional `mask`, plus `overlap`. Choose `join` from `overlap`, `coarse` with a `prior`, or `none`. |
+| `merge` | [Merge tiles](../ref/native-tile-merge.md) with `tiles` containing `lo`, `field` and optional `mask`, plus `overlap`. Choose `join` from `overlap`, `coarse` with a `prior`, or `none`. |
 | `mesh` | Read an indexed XYZ triangle OBJ. Select `surface.flattening` or use LSCM. |
 | `tifxyz` | Resample a supported TIFXYZ grid in the supplied CT. |
 
@@ -210,20 +210,20 @@ Merged field values and proposed levels use the raw field unit. Affine
 corrections, seam errors and phase offsets in the receipt use turns.
 Use `phase_weights` in the merge object for circular phase calibration.
 The command `scroll merge` requires an explicit tile list.
-Use [scroll plan and scroll tiles](native-scroll.md) for automatic
+Use [scroll plan and scroll tiles](../guides/field/native-scroll.md) for automatic
 partitioning and restartable processing. [Scroll run](native-volume.md)
-combines [blockwise preparation](native-prepare-grid.md), constrained
-[global sweeps](native-sweeps.md) and [slab extraction](native-slabs.md).
+combines [blockwise preparation](../guides/field/native-prepare-grid.md), constrained
+[global sweeps](../guides/field/native-sweeps.md) and [slab extraction](../guides/surfaces/native-slabs.md).
 It accepts cross-block pairs, anchors, reference penalties and sparse
 stencils. The alternative tiled workflow supports joint refinement with
 `refine: true` on grids within its limits. A completed join may still fail
-the [global check](native-stream-verify.md). Run `scroll verify --output
+the [global check](../guides/field/native-stream-verify.md). Run `scroll verify --output
 batch --chunk 32` on a compatible batch. Exit 4 reports a field outside
 the specified tolerance. For a single solve use `verify --output run
 --chunk 32` to bound the residual calculation by windows.
 
-[Turn extraction](native-turn.md) unwraps a calibrated field before
-meshing. [Sheet batches](native-sheets.md) can reuse the same field over
+[Turn extraction](../guides/surfaces/native-turn.md) unwraps a calibrated field before
+meshing. [Sheet batches](../guides/surfaces/native-sheets.md) can reuse the same field over
 several consecutive turns.
 
 For a solve, add `fixed` with NaNs at free nodes, integer `pairs` with
@@ -233,12 +233,12 @@ and `groups`. The file interface uses rectangular stencils. The SDK
 also accepts CSR. For lower bounds use `lower` with `nodes`,
 `coefficients`, `weights` and `targets` under the relations method.
 
-Instead of a constraint file, supply `fibres` with an [AFV v1](native-afv.md)
+Instead of a constraint file, supply `fibres` with an [AFV v1](../guides/field/native-afv.md)
 path in `afv`, optional `geometry`, `source`, `max_pairs` and `weight`.
 With winding predictions, phase cuts default to enabled. Add `embedding`
 or `feather` to the corresponding prediction, and configure
 `winding_cuts`, `cut_phase_turns` and `cut_min_cosine` under `fibres`.
-For [Qual](native-qual-workflow.md), supply V/H probabilities in
+For [Qual](../guides/field/native-qual-workflow.md), supply V/H probabilities in
 `fibres.qual`. Choose `layout` of `2ZYX` (default) or `ZYX2`. Use
 `downsample` 2 or 4. Before tracing, the workflow masks both channels
 on the source grid. Use `fibres.support` for an explicit boolean source
@@ -248,7 +248,7 @@ the workflow excludes rows with unsupported contributing corners. With
 
 ## Solve, stop and resume
 
-* The default `solver.mode` is `resident`. [PCG](native-solve.md) runs
+* The default `solver.mode` is `resident`. [PCG](../ref/native-solve.md) runs
   in CPU FP64 with Jacobi, `rtol` 1e-8 and `maxiter` 4000 by default.
   The CPU also supports FP32 Jacobi, FP64 AMG
   and spectral preconditioning, Schwarz, robust grouped relations and
@@ -326,32 +326,32 @@ values apply to normal returns from the standalone workflow CLI.
 | `status` | `COMPLETE` or `PAUSED` | `numerical_recheck` is false. |
 | `verify` | `COMPLETE` | Exit 3 means `PAUSED`. |
 | `scroll verify` | Global tolerance met | Exit 4 means the field failed the global check. |
-| `wfrows verify` | Converged | Exit 2 means unconverged. See [prepared rows](native.md). |
+| `wfrows verify` | Converged | Exit 2 means unconverged. See [prepared rows](../ref/native.md). |
 
 A command error returns 1 with a diagnostic on stderr. If the workflow
 CLI catches SIGINT or SIGTERM and emits a result, it returns 128 plus
 the signal number. After interruption, check durable progress before
-retrying. [Workers](native-worker.md) report pauses separately. Physical
+retrying. [Workers](../ref/native-worker.md) report pauses separately. Physical
 review remains unassessed.
 
 ## Surface, export and hardware
 
-A level enables [mesh extraction](native-mesh.md). The six-tetrahedron
+A level enables [mesh extraction](../guides/surfaces/native-mesh.md). The six-tetrahedron
 interpolant can produce different connectivity from Lewiner. Choose
-`lscm`, [`slim` or `cuda-slim`](native-slim-cpu.md), `existing` for
-precomputed OBJ texture coordinates, or [`spiral`](native-spiral.md)
+`lscm`, [`slim` or `cuda-slim`](../guides/surfaces/native-slim-cpu.md), `existing` for
+precomputed OBJ texture coordinates, or [`spiral`](../guides/surfaces/native-spiral.md)
 with an explicit axis and radial range. Both SLIM profiles start from
 an LSCM seed. Their receipts distinguish convergence from completion of
 a fixed iteration budget. Check the UV and coverage reports.
 
 Specify `pitch_um` or the pair `width`, `height`. With CT,
-[rendering](native-render.md) writes `render/data/tifxyz` with
-signed offsets in `offsets_um`. Use [`sheets`](native-sheets.md) for
+[rendering](../ref/native-render.md) writes `render/data/tifxyz` with
+signed offsets in `offsets_um`. Use [`sheets`](../guides/surfaces/native-sheets.md) for
 multiple explicit levels. It solves or imports the field once and
 stores a separate local field copy for each surface by default. With an
 external field, set `surface.slab_cells` to share pinned arrays across
 levels. The
-[stdio MCP adapter](native-mcp.md) exposes six local CPU tools.
+[stdio MCP adapter](../ref/native-mcp.md) exposes six local CPU tools.
 
 For the optional CUDA field plugin configure `-DWF_CUDA=ON`, set
 `WF_CUDA_LIBRARY` to the absolute canonical library path and request
@@ -365,17 +365,17 @@ for the CPU comparison and optional cuDSS check.
 ## Scope and remaining work
 
 The resident array reader admits arrays up to the
-[resident limit](native-arrays.md), which follows the usable memory.
+[resident limit](../ref/native-arrays.md), which follows the usable memory.
 Each XYZ vector needs three values. An in-memory session problem admits
 up to 65,536 nodes and 131,072 rows. The spill profile admits up to 16,777,216 nodes
 within its separate byte, row and term budgets. See the
-[storage limits](native.md#wfrows1). A session with AMG admits at most
+[storage limits](../ref/native.md#wfrows1). A session with AMG admits at most
 8,192 nodes and 32,768 rows. Even with `spill_rows`, the ordinary `run`
 path materializes observations and constraints in RAM during preparation.
 Plain quadratic spill sessions with an implicit gauge now use
-[strip verification and paged publication](native-stream-verify.md)
+[strip verification and paged publication](../guides/field/native-stream-verify.md)
 on resume. Use
-[map_grid](native-resample.md) for calibrated maps with a different
+[map_grid](../guides/models/native-resample.md) for calibrated maps with a different
 pitch or origin. Check [disk workflow](native-volume.md) memory limits
 separately. Staging only the required Zarr chunks avoids hashing a
 complete large scan. Check module-specific limits before planning a

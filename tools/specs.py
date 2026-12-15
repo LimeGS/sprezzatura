@@ -49,7 +49,7 @@ VAGUE = re.compile(
     re.IGNORECASE,
 )
 LOCKED = ("components/core/", "components/cli/", "studio/")
-RECORDS = ("docs/migration/evidence/", "docs/migration/decisions/")
+RECORDS = ("docs/migration/evidence/", "docs/adr/")
 ADMIN = ("docs/migration/STATUS.md", "docs/migration/state.json", "docs/spec-audit.md")
 RESULTS = "docs/spec-reports/"
 SAFE = r"[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*"

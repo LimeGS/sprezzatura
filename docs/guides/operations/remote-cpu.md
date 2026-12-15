@@ -10,13 +10,13 @@
 
 Use the delivery ZIP that supplies `CHECK.sh` for `--pilot`. For `--golden`,
 the ZIP needs `SHA256SUMS` and `Sprezzatura.bundle` with branch
-`migration/p05-recovery`. The [Actions CPU pilot tar](migration/private-cpu.md)
+`migration/p05-recovery`. The [Actions CPU pilot tar](../../migration/private-cpu.md)
 and the [C++ source archive](native-package.md) have different layouts.
 
 The pilot uses Python 3.12 with venv, Git, Bash, Make, util-linux, unzip,
 sha256sum and a compatible OpenSSL 3 Linux runtime. It installs the bundled
 SDK offline in a temporary environment. For `--golden`, provide the pinned
-historical CLI checkout and [reference interpreter](migration/qualification.md#environments)
+historical CLI checkout and [reference interpreter](../../migration/qualification.md#environments)
 on the remote host. Use absolute paths containing only ASCII letters, digits,
 underscores, dots, slashes, plus signs and hyphens.
 
@@ -24,7 +24,7 @@ underscores, dots, slashes, plus signs and hyphens.
 
 Run the commands on the client from the unpacked distribution.
 Replace the host alias, archive name and reference paths.
-The repository copy of `PROBAR-SSH.sh` is [remote_cpu.sh](../tools/remote_cpu.sh).
+The repository copy of `PROBAR-SSH.sh` is [remote_cpu.sh](../../../tools/remote_cpu.sh).
 
 ```bash
 bash PROBAR-SSH.sh my-runner

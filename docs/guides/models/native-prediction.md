@@ -1,6 +1,6 @@
 # Native prediction adapters
 
-[The C++20 API](../engine/include/wf/prediction.hpp) accepts frozen model
+[The C++20 API](../../../engine/include/wf/prediction.hpp) accepts frozen model
 outputs already aligned on a regular lattice. It runs without Python, CUDA,
 model weights or a CT volume. The caller supplies physical XYZ spacing in
 micrometres and handles any model-specific sampling, cropping and inference.
@@ -35,7 +35,7 @@ numbers. Use the input pitch corresponding to these full-resolution maps.
    direction. The decoder returns `surface_phase = cos / 255`.
    This normalized intensity differs from Winding Surface phase in turns. A masked or zero-gradient node
    has no support and zero values in every output.
-3. `lasagna` applies [field calibration](native-observations.md) to density
+3. `lasagna` applies [field calibration](../../ref/native-observations.md) to density
    and normals. The target is a signed physical gradient scaled by
    `sheet_step`. Surface phase remains available separately from the decoder.
 
@@ -53,7 +53,7 @@ Fibre tangents are a separate product.
 
 ## CPU checks
 
-[Native tests](../tests/native/prediction.cpp) cover channel order, the
+[Native tests](../../../tests/native/prediction.cpp) cover channel order, the
 threshold tie, a mask hole spanning two processing tiles, anisotropic spacing,
 support and invalid products. A development comparison against the historical
 `decode_observations` exercised all 65,536 pairs of byte-valued X and Y with

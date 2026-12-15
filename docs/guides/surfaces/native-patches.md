@@ -1,6 +1,6 @@
 # Register and weld UV patches
 
-Use [patches.hpp](../engine/include/wf/patches.hpp) to combine charts
+Use [patches.hpp](../../../engine/include/wf/patches.hpp) to combine charts
 from one source mesh. The C++ API accepts UV coordinates that you
 already computed. It does not run a flattening executable or open a
 historical checkpoint.
@@ -70,5 +70,5 @@ Inspect the layout before rendering. A per-chart check cannot detect
 overlap between charts. A low seam cost cannot establish physical sheet
 continuity. Keep the original vertex and face identifiers for later review.
 
-See the [native tests](../tests/native/patches.cpp) for a four-chart junction,
+See the [native tests](../../../tests/native/patches.cpp) for a four-chart junction,
 unit scaling, sparse solves and rejection cases.

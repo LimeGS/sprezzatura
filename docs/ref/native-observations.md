@@ -1,6 +1,6 @@
 # Native observations
 
-[The C++20 API](../engine/include/wf/observations.hpp) transforms an in-memory
+[The C++20 API](../../engine/include/wf/observations.hpp) transforms an in-memory
 CT volume or frozen winding-surface predictions into the target, weights and
 mask used by the field solver. It uses only the C++ standard library. Supply
 a regular ZYX lattice with at least two samples on each axis. Geometry is in
@@ -66,7 +66,7 @@ are outside this API.
 
 ## Checks
 
-[The native tests](../tests/native/observations.cpp) exercise planar and
+[The native tests](../../tests/native/observations.cpp) exercise planar and
 radial calibration, support thresholds, normal flips, anisotropic spacing,
 sheet scaling, tile synchronization, incomplete coverage and malformed arrays.
 A separate development comparison against installed Core and CLI 2.1.1 used

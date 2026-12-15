@@ -25,7 +25,7 @@ RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON \
 
 FROM runtime AS cpu
 COPY --from=build /dist/bin/sprezzatura /usr/local/bin/
-COPY docs/native-spiral.md /usr/share/doc/sprezzatura/
+COPY docs/guides/surfaces/native-spiral.md /usr/share/doc/sprezzatura/
 COPY components/core/LICENSE /usr/share/doc/sprezzatura/core/
 COPY components/cli/LICENSE components/cli/THIRD_PARTY.md /usr/share/doc/sprezzatura/cli/
 COPY components/cli/licenses /usr/share/doc/sprezzatura/cli/licenses

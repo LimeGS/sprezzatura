@@ -9,7 +9,7 @@ A level alone does not identify an absolute turn.
 
 ## Try the synthetic field
 
-Install the [native workflow](native-workflow.md). Start in a new directory.
+Install the [native workflow](../../tutorials/native-workflow.md). Start in a new directory.
 
 ```sh
 sprezzatura demo --output scan
@@ -118,7 +118,7 @@ The final rename refuses to replace an existing output.
 Each crop includes a halo. Divide the sampled half-ray length, including
 its last whole step, by the smallest node spacing. Round up and add two
 nodes. Use at least `edge_margin + 1` nodes. A crop must fit the
-[resident array limit](native-arrays.md). Reduce the ray length or block size if necessary.
+[resident array limit](../../ref/native-arrays.md). Reduce the ray length or block size if necessary.
 Allow disk space for the block records and the final store at the same time.
 The exporter streams the shard and reads the confidence columns again
 to compute exact order statistics. Each half-ray permits at most 4,194,304
@@ -127,10 +127,10 @@ windings must fit signed 16-bit integers.
 
 ## Check the implementation
 
-The [native tests](../tests/native/crossings.cpp) check all ten NPY files
-against the [reference cylinder fixture](../components/cli/tests/test_spiral_crossings.py).
+The [native tests](../../../tests/native/crossings.cpp) check all ten NPY files
+against the [reference cylinder fixture](../../../components/cli/tests/test_spiral_crossings.py).
 They also check physical radii, shifted Zarr data, masks, fractional seeds,
 empty output, invalid settings and checkpoint recovery.
-The [API](../engine/include/wf/crossings.hpp) returns the same JSON summary
+The [API](../../../engine/include/wf/crossings.hpp) returns the same JSON summary
 as the command. These synthetic checks do not qualify a specific CT scan
 or a downstream fit.

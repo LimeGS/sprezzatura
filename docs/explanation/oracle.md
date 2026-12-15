@@ -17,7 +17,7 @@ Omit either implementation to test the other independently. Without either
 argument, the command checks the fixtures and labels solver execution
 `NOT_RUN`. Any failed comparison exits nonzero.
 
-The tool only reads the [fixture manifests and inputs](../fixtures/oracle).
+The tool only reads the [fixture manifests and inputs](../../fixtures/oracle).
 Review any modification independently against the original fixture commit.
 Never regenerate the fixtures after a discrepancy.
 
@@ -40,11 +40,11 @@ PCG only. They cover no block, codec, model, CT or physical validation claims.
 
 ## Independent comparison
 
-The [checker](../tools/oracle.py) eliminates hard anchors and assembles the
+The [checker](../../tools/oracle.py) eliminates hard anchors and assembles the
 reduced normal matrix A and right-hand side b independently. It computes
 the reference with exact rational Gauss-Jordan elimination. Define
 `scale = ‖b‖₂` for nonzero b and 1 otherwise. For residual r, the field
-error satisfies `e = A⁻¹r`. Apply the [oracle contract](specs/science.md#c-num-009-rational-cpu-oracle)
+error satisfies `e = A⁻¹r`. Apply the [oracle contract](../specs/science.md#c-num-009-rational-cpu-oracle)
 to each selected implementation.
 
 | Quantity | Decision rule |

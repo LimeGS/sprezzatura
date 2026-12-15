@@ -1,8 +1,8 @@
 # Managed Schwarz sweep recovery
 
 Use `Session.run_policy` in the integration Python SDK for
-[prepared Schwarz sessions](native.md#multiplicative-schwarz-for-prepared-rows).
-The standalone C++ workflow uses [its own recovery procedure](native-workflow.md#recover-a-workflow).
+[prepared Schwarz sessions](../ref/native.md#multiplicative-schwarz-for-prepared-rows).
+The standalone C++ workflow uses [its own recovery procedure](../tutorials/native-workflow.md#recover-a-workflow).
 The native program owns solver writes. For each sweep, the SDK launches
 a subprocess, verifies a snapshot and commits journal records. This option
 leaves the default solver path and PCG loop unchanged.

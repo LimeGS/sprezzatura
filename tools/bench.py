@@ -137,7 +137,7 @@ def crop(shape, size, where):
 
 # Share of 96-sample boxes of the scan box that hold a sample above 0, measured on
 # level 5 of the 39 public masked scans of the open-data bucket on 2026-12-15 (see
-# docs/benchmark.md). "min" is MANBp, the scan with the most air; "max" is 1667,
+# docs/guides/operations/benchmark.md). "min" is MANBp, the scan with the most air; "max" is 1667,
 # the scan with the least. Used when a real run has no --air-level.
 OCCUPIED = {"min": 0.029, "p10": 0.130, "mean": 0.243, "p90": 0.330, "max": 0.574}
 KEYS = tuple(OCCUPIED)

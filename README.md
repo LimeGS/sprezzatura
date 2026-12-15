@@ -75,7 +75,7 @@ Copy the temporary directory to permanent storage if you need the files later.
 | `$surface/layers/0001.tif` | The flat CT image at zero offset |
 | `$surface/mask.tif` | Valid geometry (255) and holes (0) |
 | `$surface/x.tif`, `y.tif`, `z.tif` | The 3D coordinates of each mapped pixel in output voxels |
-| `$surface/meta.json` | The output voxel size and origin for [conversion to micrometres](docs/native-render.md) |
+| `$surface/meta.json` | The output voxel size and origin for [conversion to micrometres](docs/ref/native-render.md) |
 
 ## Example result
 
@@ -101,25 +101,25 @@ Choose the guide that matches your input. Start with a small region of the scan.
 
 | I have | Start here |
 | --- | --- |
-| A local CT volume | [Create a recipe](docs/native-workflow.md#a-recipe-is-a-reproducible-input) and [check the array format](docs/native-arrays.md). |
-| A large volume that needs disk storage | [Run the disk-based workflow](docs/native-volume.md) or [plan overlapping tiles](docs/native-scroll.md). |
-| Surface predictions or fibre traces | [Import a Winding Surface archive](docs/native-winding-import.md), [load prediction maps](docs/native-prediction.md) or [read AFV data](docs/native-afv.md). |
-| A field that the solver has already computed | [Extract several sheets](docs/native-sheets.md), [extract a spiral turn](docs/native-turn.md) or [verify the global residual](docs/native-stream-verify.md). |
-| A field and a known scroll axis | [Extract a range, join ranges or cut a mesh into pieces](docs/native-range.md). |
-| A triangle mesh or adjacent turns | [Prepare UV coordinates](docs/native-disk.md) or [join turn patches](docs/native-splice.md). |
-| Traced curves or prepared prediction maps | [Export AFV or Lasagna OME-Zarr](docs/native-product-export.md). |
-| A rendered surface | [Check its geometry and CT samples](docs/native-surface-audit.md) or [check spiral continuity](docs/native-spiral-quality.md). |
-| A stopped historical block solve | [Recover the field and observation mask](docs/native-recovery.md). Use them to start a new solve. |
-| A small real CT example | [Replay the PHerc0139 crop](docs/native-real-crop.md) on CPU or CUDA. |
-| A mesh or surface grid | [Flatten a mesh](docs/native-mesh.md), [sample the CT volume](docs/native-ct.md) or [export TIFXYZ](docs/native-render.md). |
-| A model and local weights | Use the optional [PyTorch provider](providers/pytorch/README.md) for [one window](docs/native-infer.md) or [resumable tiles](docs/native-infer-tiles.md). |
-| A uint8 CT scan, Qual V2 weights and a GPU | [Predict presence and trace fibres in one stream](docs/native-fibres.md) with the [ridge-graph tracer](docs/native-ridge.md). |
+| A local CT volume | [Create a recipe](docs/tutorials/native-workflow.md#a-recipe-is-a-reproducible-input) and [check the array format](docs/ref/native-arrays.md). |
+| A large volume that needs disk storage | [Run the disk-based workflow](docs/tutorials/native-volume.md) or [plan overlapping tiles](docs/guides/field/native-scroll.md). |
+| Surface predictions or fibre traces | [Import a Winding Surface archive](docs/guides/field/native-winding-import.md), [load prediction maps](docs/guides/models/native-prediction.md) or [read AFV data](docs/guides/field/native-afv.md). |
+| A field that the solver has already computed | [Extract several sheets](docs/guides/surfaces/native-sheets.md), [extract a spiral turn](docs/guides/surfaces/native-turn.md) or [verify the global residual](docs/guides/field/native-stream-verify.md). |
+| A field and a known scroll axis | [Extract a range, join ranges or cut a mesh into pieces](docs/guides/surfaces/native-range.md). |
+| A triangle mesh or adjacent turns | [Prepare UV coordinates](docs/guides/surfaces/native-disk.md) or [join turn patches](docs/guides/surfaces/native-splice.md). |
+| Traced curves or prepared prediction maps | [Export AFV or Lasagna OME-Zarr](docs/guides/surfaces/native-product-export.md). |
+| A rendered surface | [Check its geometry and CT samples](docs/guides/surfaces/native-surface-audit.md) or [check spiral continuity](docs/guides/surfaces/native-spiral-quality.md). |
+| A stopped historical block solve | [Recover the field and observation mask](docs/guides/field/native-recovery.md). Use them to start a new solve. |
+| A small real CT example | [Replay the PHerc0139 crop](docs/tutorials/native-real-crop.md) on CPU or CUDA. |
+| A mesh or surface grid | [Flatten a mesh](docs/guides/surfaces/native-mesh.md), [sample the CT volume](docs/guides/surfaces/native-ct.md) or [export TIFXYZ](docs/ref/native-render.md). |
+| A model and local weights | Use the optional [PyTorch provider](providers/pytorch/README.md) for [one window](docs/guides/models/native-infer.md) or [resumable tiles](docs/guides/models/native-infer-tiles.md). |
+| A uint8 CT scan, Qual V2 weights and a GPU | [Predict presence and trace fibres in one stream](docs/guides/field/native-fibres.md) with the [ridge-graph tracer](docs/guides/field/native-ridge.md). |
 
 **Check the calibration before you run the solver.** Use XYZ for physical coordinates and ZYX for array indices.
 Use micrometres for spacing and offsets in a native recipe.
-If the inputs use different grids, [align the maps](docs/native-resample.md) first.
+If the inputs use different grids, [align the maps](docs/guides/models/native-resample.md) first.
 The demo settings apply only to the synthetic scan.
-Check the [size and algorithm limits](docs/native-workflow.md#scope-and-remaining-work) before you process a complete scroll.
+Check the [size and algorithm limits](docs/tutorials/native-workflow.md#scope-and-remaining-work) before you process a complete scroll.
 
 To test a recipe before you change it, reuse the demo files in the same shell.
 The `plan` command lists the stages. The `run` command writes a separate result.
@@ -138,26 +138,26 @@ Check the geometry against the original CT data before you interpret a flat imag
 
 | Interface | When to use it | Requirements |
 | --- | --- | --- |
-| [C++ command and SDK](docs/native-workflow.md) | Reconstruct, verify or export a sheet. [Build a standalone package](docs/native-package.md) for another machine. | C++20. The CPU workflow can use existing predictions without Python. |
-| [Prepared solver](docs/native.md) | Solve an assembled `WFROWS1` problem. Use `sprezzatura-native` or `sprezzatura wfrows`. | CPU. Use a matching executable for recovery. |
-| Native field analysis | [Calibrate a spiral](docs/native-calibration.md), [correct a field](docs/native-correction.md), [export crossings](docs/native-crossings.md) or [export UVW images](docs/native-uvw.md). | C++20 CPU. Use the CLI or SDK. |
-| [Python SDK](docs/sdk.md) | Call the solver from Python or use a notebook. | Install the [pilot package](python/sprezzatura/README.md) and its matching native runtime. |
-| [Integrated CLI](docs/field-pipeline.md) | Run an existing `winding-field` workflow. | Python. Select `--field-kernel native` to use the C++ block solver. |
-| [Local worker](docs/native-worker.md) or [Model Context Protocol server](docs/native-mcp.md) | Process queued jobs or call local tools from an agent. | The standalone C++ executable. |
+| [C++ command and SDK](docs/tutorials/native-workflow.md) | Reconstruct, verify or export a sheet. [Build a standalone package](docs/guides/operations/native-package.md) for another machine. | C++20. The CPU workflow can use existing predictions without Python. |
+| [Prepared solver](docs/ref/native.md) | Solve an assembled `WFROWS1` problem. Use `sprezzatura-native` or `sprezzatura wfrows`. | CPU. Use a matching executable for recovery. |
+| Native field analysis | [Calibrate a spiral](docs/guides/surfaces/native-calibration.md), [correct a field](docs/guides/field/native-correction.md), [export crossings](docs/guides/surfaces/native-crossings.md) or [export UVW images](docs/guides/surfaces/native-uvw.md). | C++20 CPU. Use the CLI or SDK. |
+| [Python SDK](docs/ref/sdk.md) | Call the solver from Python or use a notebook. | Install the [pilot package](python/sprezzatura/README.md) and its matching native runtime. |
+| [Integrated CLI](docs/ref/field-pipeline.md) | Run an existing `winding-field` workflow. | Python. Select `--field-kernel native` to use the C++ block solver. |
+| [Local worker](docs/ref/native-worker.md) or [Model Context Protocol server](docs/ref/native-mcp.md) | Process queued jobs or call local tools from an agent. | The standalone C++ executable. |
 | [Studio Web UI](studio/docs/RUNBOOK.md) | Manage jobs through the web application. | Separate services and a verified contract from the [integrated image](docs/migration/image.md). |
 
 For interactive examples, try the [CPU solver notebook](notebooks/prepared_cpu.ipynb)
 or the [mesh notebook](notebooks/prepared_mesh.ipynb).
-The [SDK example](docs/sdk.md#from-a-verified-field-to-ct-and-tifxyz) connects a verified field to a CT scan and a surface export.
+The [SDK example](docs/ref/sdk.md#from-a-verified-field-to-ct-and-tifxyz) connects a verified field to a CT scan and a surface export.
 
 ## Troubleshooting
 
 | Symptom | Action |
 | --- | --- |
 | The command rejects `demo`. | Use `build/cpp/sprezzatura` from the repository root. Check the executable with `build/cpp/sprezzatura doctor`. |
-| The output directory already exists. | Choose a new path. To continue the same job, follow the [resume procedure](docs/native-workflow.md#solve-stop-and-resume). |
+| The output directory already exists. | Choose a new path. To continue the same job, follow the [resume procedure](docs/tutorials/native-workflow.md#solve-stop-and-resume). |
 | Workflow verification exits with code 3. | The workflow is paused. Read `reason` and `last_stage` in the JSON result. |
-| Prepared solver verification exits with code 2. | The solver has not converged. Check the iteration budget and [session settings](docs/native.md). |
+| Prepared solver verification exits with code 2. | The solver has not converged. Check the iteration budget and [session settings](docs/ref/native.md). |
 | The result says `"physical_review":"unassessed"`. | Inspect the surface against the scan. File and numerical checks cannot establish physical sheet identity. |
 
 For general help, [open an issue](https://github.com/LimeGS/sprezzatura/issues/new).
@@ -198,7 +198,7 @@ For ordered Schwarz sweeps, run these commands in the same shell.
 ```
 
 The fixtures have full support and explicit anchors. They test synthetic cases only.
-See [managed recovery](docs/recovery.md), [the CPU oracle](docs/oracle.md) and [remote CPU checks](docs/remote-cpu.md).
+See [managed recovery](docs/explanation/recovery.md), [the CPU oracle](docs/explanation/oracle.md) and [remote CPU checks](docs/guides/operations/remote-cpu.md).
 
 </details>
 
@@ -206,14 +206,14 @@ See [managed recovery](docs/recovery.md), [the CPU oracle](docs/oracle.md) and [
 <summary>Select a field solver or a GPU backend</summary>
 
 The integrated CLI uses Python kernels by default.
-Its [C++ block solver](docs/field-dispatch.md) processes overlapping blocks, solves local and coarse systems,
+Its [C++ block solver](docs/ref/field-dispatch.md) processes overlapping blocks, solves local and coarse systems,
 checks energy, writes checkpoints and verifies the stored field.
 Python supplies observations, geometry, callbacks and file formats.
 
 Build `wf_solver`. Set `WF_SOLVER_LIBRARY` to the matching library path.
 
-- For [CPU](docs/field-cpu.md), select Jacobi or algebraic multigrid (AMG).
-- For [CUDA](docs/field-cuda.md) Jacobi, also build `wf_cuda`. Set `WF_CUDA_LIBRARY` to its path.
+- For [CPU](docs/ref/field-cpu.md), select Jacobi or algebraic multigrid (AMG).
+- For [CUDA](docs/ref/field-cuda.md) Jacobi, also build `wf_cuda`. Set `WF_CUDA_LIBRARY` to its path.
 
 The default precision is FP64. Use `--field-dtype float32` for mixed precision with native Jacobi.
 Both modes check the true residual in FP64.
@@ -221,10 +221,10 @@ Both modes check the true residual in FP64.
 The prepared solver supports Jacobi and bounded AMG preconditioning for the conjugate gradient method.
 The in-memory SDK also supports nonlinear solves and absolute error bounds.
 It also supports paged ordered Schwarz.
-See the [in-process binding](docs/sdk.md#in-process-cpu-solve), [in-memory field solver](docs/field-sdk.md),
-[spectral preconditioner](docs/field-preconditioners.md), [error certificates](docs/certificate.md) and [tile initialization](docs/tiles.md).
+See the [in-process binding](docs/ref/sdk.md#in-process-cpu-solve), [in-memory field solver](docs/ref/field-sdk.md),
+[spectral preconditioner](docs/explanation/field-preconditioners.md), [error certificates](docs/explanation/certificate.md) and [tile initialization](docs/explanation/tiles.md).
 
-For [scientific NPY recipes](docs/sdk.md#scientific-npy-recipes), use `winding-field prepared build --engine native` with the matching SDK.
+For [scientific NPY recipes](docs/ref/sdk.md#scientific-npy-recipes), use `winding-field prepared build --engine native` with the matching SDK.
 For the [bounded fibre generator](components/cli/docs/NATIVE_QUAL.md), build with `-DWF_QUAL=ON` and set `WF_QUAL_LIBRARY`.
 
 ### GPU sheet flattening

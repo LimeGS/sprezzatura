@@ -3,7 +3,7 @@
 /// @file
 /// @brief Trace fibres and prepare field priors.
 ///
-/// Guide: docs/native-traces.md
+/// Guide: docs/guides/field/native-traces.md
 #include "wf/json.hpp"
 #include <functional>
 

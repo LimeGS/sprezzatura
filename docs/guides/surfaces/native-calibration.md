@@ -121,7 +121,7 @@ The pairwise axis slope diagnostic is omitted above 4096 measured planes.
 The command checks source hashes before publication. It does not replace
 an existing output directory.
 
-The [native test](../tests/native/calibration.cpp) checks a tilted field,
+The [native test](../../../tests/native/calibration.cpp) checks a tilted field,
 reversed W, both fibre signs, CT pitch and phase, the H/V offset, explicit
 overrides and rejected inputs. These analytic checks do not qualify
 a physical scan.

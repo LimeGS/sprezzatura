@@ -1,7 +1,7 @@
 # FP64 CPU field preconditioners
 
-Use the [field SDK](field-sdk.md) with the matching host library. The
-[CPU ABI](../engine/include/wf/field.h) offers three policies through
+Use the [field SDK](../ref/field-sdk.md) with the matching host library. The
+[CPU ABI](../../engine/include/wf/field.h) offers three policies through
 `wf_field_solve_preconditioned_v1`. Existing callers of `wf_field_solve_v1`
 keep the Jacobi policy. CUDA supports Jacobi only. An explicit request for
 an unsupported policy or mask fails.
@@ -12,14 +12,14 @@ an unsupported policy or mask fails.
 | `amg` | Any valid gauge | FP64 smoothed aggregation on free nodes | CPU |
 | `spectral` | One node, exactly all six faces, or every node | Separable constant-weight Laplacian | Unavailable |
 
-The [block engine](field-dispatch.md) accepts partial fixed faces and
+The [block engine](../ref/field-dispatch.md) accepts partial fixed faces and
 rebuilds the local preconditioner for each solve. Select its local policy
 with `preconditioner` in Core or `--preconditioner` in the CLI. The
 optional coarse correction has a separate solver on the host.
 
 Each policy changes the PCG iteration and preserves the original field
-equation. The [resident CPU contract](specs/science.md#c-num-003-resident-cpu-field-solve)
-uses the same [true residual test](field-cpu.md) for all three policies.
+equation. The [resident CPU contract](../specs/science.md#c-num-003-resident-cpu-field-solve)
+uses the same [true residual test](../ref/field-cpu.md) for all three policies.
 Inspect `info["preconditioner"]`, `info["preconditioner_metadata"]` and
 `info["converged"]` after every solve. A hard anchor retains its declared
 value even if the iteration budget expires.

@@ -2,8 +2,8 @@
 
 This Linux CPU sampler reuses a raster from `surface-export` or an atlas
 chart. It requires no winding field, mesh extraction, UV solve or GPU.
-The [C interface](../engine/include/wf/ct.h) and
-[native TIFXYZ workflow](native-render.md) run without Python. `WF_CT`
+The [C interface](../../../engine/include/wf/ct.h) and
+[native TIFXYZ workflow](../../ref/native-render.md) run without Python. `WF_CT`
 enables a separate shared library. It defaults to `OFF`.
 
 ## C interface and build
@@ -36,7 +36,7 @@ outputs on any nonzero status.
 | 2 | Unused | Reader failure |
 | 3 | Unused | Scratch allocation failure |
 
-The current [kernel](../engine/src/sampling/ct.cpp) accepts 1 to
+The current [kernel](../../../engine/src/sampling/ct.cpp) accepts 1 to
 64,000,000 total samples. For each finite point it checks
 `abs(norm(normal) - 1) <= 1e-7`. A nonfinite point marks a hole.
 
@@ -84,7 +84,7 @@ CLI. Omit `WF_CT` to retain the regular build.
 
 ## Python and notebooks
 
-In the full repository, follow `docs/sdk.md` to install the SDK in the
+In the full repository, follow `docs/ref/sdk.md` to install the SDK in the
 notebook kernel. Use an absolute path to the trusted sampler build.
 Importing `sprezzatura.sampling` requires only the standard library.
 Reading arrays requires NumPy. Only Zarr calls need the installed

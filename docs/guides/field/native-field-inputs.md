@@ -1,6 +1,6 @@
 # Prepare field inputs in C++
 
-Use [field_inputs.hpp](../engine/include/wf/field_inputs.hpp) in the
+Use [field_inputs.hpp](../../../engine/include/wf/field_inputs.hpp) in the
 `wf::flow::field_inputs` namespace. Keep source files immutable during
 each call. Use a private local directory with space for staged files.
 The functions that write files require a new file name in an existing
@@ -28,7 +28,7 @@ directory. They never overwrite a previous result.
 
 ## Direct fibre observations
 
-Use physical XYZ points and the same [grid](grid-operators.md) as the
+Use physical XYZ points and the same [grid](../../ref/grid-operators.md) as the
 field solver. Supply at least two nodes per axis. An optional flat ZYX mask
 requires support at each corner with a positive interpolation weight.
 
@@ -105,12 +105,12 @@ of any parent metadata files. The function rejects incompatible parents.
 `read_fibre_fit` checks the sibling audit digest and returns unique IDs.
 Missing evidence does not authorize evaluation on held-out fibres.
 
-See the [field input tests](../tests/native/field_inputs.cpp).
+See the [field input tests](../../../tests/native/field_inputs.cpp).
 
 
 ## Compare against installed Core
 
-Run the [fibre comparison](../tests/native_fibres.py) in the isolated
+Run the [fibre comparison](../../../tests/native_fibres.py) in the isolated
 scientific environment with the matching Core and CLI wheels. Use the
 workflow build directory for the native test binary.
 
@@ -125,7 +125,7 @@ stacked CSR digest. It compares padded original slots and replacement
 targets before the solve. It uses a translated anisotropic grid, an AFV chain
 across two blocks, two lags, two independently numbered consensus blocks
 and two fixed field values. It checks residuals exactly at the same field.
-It uses the [CPU comparison](../tests/native_field.py) tolerances of
+It uses the [CPU comparison](../../../tests/native_field.py) tolerances of
 1e−10 absolute and relative for the solved field at 1e−12 relative residual.
 This fixture covers supported synthetic chains. It does not assess
 historical database clipping, unrestricted archive sizes or physical

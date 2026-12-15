@@ -1,6 +1,6 @@
 # Native single-GPU smoke test
 
-[tests/native-gpu.sh](../tests/native-gpu.sh) runs the resident field solver
+[tests/native-gpu.sh](../../tests/native-gpu.sh) runs the resident field solver
 on CPU and then on `cuda:0`. It exits unsuccessfully if any requested backend
 is missing or fails, with no retry on CPU. Set `CUDA_VISIBLE_DEVICES` before
 launch to select one allocated GPU. The campaign runs locally without Python.
@@ -37,7 +37,7 @@ tests/native-gpu.sh --build build-gpu --cpu-only --output /tmp/native-smoke-cpu
 
 For optional SLIM coverage, configure the same build with
 `-DBUILD_TESTING=ON -DWF_CUDSS=ON -DWF_CUDSS_ROOT=/path/to/cudss` and the
-[CUDA 12.8 or 12.9 and cuDSS 1.0.0.35 dependencies](native-slim-cpu.md).
+[CUDA 12.8 or 12.9 and cuDSS 1.0.0.35 dependencies](../guides/surfaces/native-slim-cpu.md).
 Build the additional targets and request both GPU checks.
 
 ```sh
@@ -112,7 +112,7 @@ full-volume reconstruction and release qualification open.
 
 ## Compare complete Schwarz sweeps
 
-The [sweep test](../tests/native/sweeps.cpp) includes a separate throughput
+The [sweep test](../../tests/native/sweeps.cpp) includes a separate throughput
 and equivalence check. Use a Linux Release build with `WF_WORKFLOW=ON`
 and `BUILD_TESTING=ON`. Set `build` to its absolute path. Run the CPU
 reference with a temporary directory that has 256 MiB free.

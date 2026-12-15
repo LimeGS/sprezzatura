@@ -2,15 +2,15 @@
 
 The standalone command records each working invocation in a local JSON Lines file.
 Monitoring reads this file on the same host. No network service is involved.
-The [operational contract](specs/operations.md#c-ops-015-local-event-log-and-watchdog) holds the obligations.
-The [schema](../schemas/events.json) defines each record.
+The [operational contract](../../specs/operations.md#c-ops-015-local-event-log-and-watchdog) holds the obligations.
+The [schema](../../../schemas/events.json) defines each record.
 
 ## Find the log
 
 A command that takes `--output DIR` and can change it writes `DIR.events.jsonl` beside that path.
 The file stays outside the workflow directory. Receipts, hashes and `verify` exclude it.
 `status`, `verify`, `plan`, `doctor`, `hash`, `inspect`, `verify-tifxyz`, `monitor`, `report` and `mcp` write no log.
-A [worker](native-worker.md) attempt that starts work writes `OUTPUT.events.jsonl` beside the job output inside its workspace.
+A [worker](../../ref/native-worker.md) attempt that starts work writes `OUTPUT.events.jsonl` beside the job output inside its workspace.
 Its `command` member has the prefix `worker`. A refused assignment, `cancel` and the verification jobs write no log.
 
 | Variable | Effect | Default |

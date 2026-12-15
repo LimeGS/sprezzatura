@@ -1,7 +1,7 @@
 # Local CLI image inputs
 
 This procedure builds the integrated CLI image. It includes Python.
-For the independent CPU image, use the [standalone C++ container](../native-package.md#standalone-cpu-container).
+For the independent CPU image, use the [standalone C++ container](../guides/operations/native-package.md#standalone-cpu-container).
 
 ## Build an integrated image
 
@@ -131,7 +131,7 @@ not enable native prepared jobs. They require separate recovery validation.
 
 Both native image variants build the CPU sampler alongside the solver.
 Use the installed `/opt/winding-field/lib/libwf_ct.so` with the
-[SDK sampler](../native-ct.md). The runtime checks both library files
+[SDK sampler](../guides/surfaces/native-ct.md). The runtime checks both library files
 against the digests recorded during image assembly. In the CUDA variant,
 it also checks `libwf_cuda.so` without a hardware probe. Regenerate image
 contracts from the new build before selecting it for Studio.

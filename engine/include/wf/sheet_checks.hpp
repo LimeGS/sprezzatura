@@ -2,7 +2,7 @@
 /// @file
 /// @brief Check a constant-W sheet and its flattening.
 ///
-/// Guide: docs/native-sheet-checks.md
+/// Guide: docs/guides/surfaces/native-sheet-checks.md
 #include "wf/json.hpp"
 
 #include <functional>

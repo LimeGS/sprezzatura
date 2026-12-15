@@ -32,7 +32,7 @@ The first and last edges of the combined grid remain open.
 
 * Supply two or more consecutive integer levels, ascending or descending.
   Set `tolerance_um` to a finite positive distance. The current
-  [batch validator](../engine/src/workflow/sheets.cpp) requires at least
+  [batch validator](../../../engine/src/workflow/sheets.cpp) requires at least
   20 columns per turn.
   Columns follow the winding sense. For levels [2, 3] and `h = -1` the
   first block is turn 3 and the second is turn 2.
@@ -50,16 +50,16 @@ The first and last edges of the combined grid remain open.
   flanks. The generator checks outward orientation, agreement with the
   supplied normals, connectedness and a single incident fan at each vertex.
   The nominal edge limit is five times the median in its raster direction.
-  The current [edge check](../engine/src/workflow/stitch.cpp) accepts finite
+  The current [edge check](../../../engine/src/workflow/stitch.cpp) accepts finite
   lengths in µm with `0 < length <= 5 * max(1e-9, median)`.
   The output mesh represents the projected raster. It has
   distinct topology from the per-turn tetrahedral extraction meshes.
 * Combined output limits are 65,536 columns, 16,777,216 grid positions,
   1,000,000 referenced vertices and 2,000,000 triangles. The combined
-  [TIFXYZ stack](native-render.md) permits 64,000,000 total samples.
+  [TIFXYZ stack](../../ref/native-render.md) permits 64,000,000 total samples.
   If a single sheet exceeds these limits, use shorter runs.
 
-The [native test](../tests/native/stitch.cpp) covers both winding senses,
+The [native test](../../../tests/native/stitch.cpp) covers both winding senses,
 reverse input order, three turns, partial and missing support, invalid
 normals, displaced nodes, coinciding radii and nonmanifold vertices.
 Run `workflow_stitch_test --fixture NEW_DIR` for OBJ round trips and

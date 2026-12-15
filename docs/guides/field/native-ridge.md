@@ -123,5 +123,5 @@ The next byte is the index of the lag in `pairs.lags_um` of the receipt.
 
 `tests/native/ridge.cpp` covers the links. `tests/native/fibre_stream.cpp`
 streams a fixture with a stand-in worker. `providers/pytorch/smoke.py`
-measures crossed synthetic layers. [Contract C-SDK-020](specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer)
+measures crossed synthetic layers. [Contract C-SDK-020](../../specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer)
 lists the requirements.

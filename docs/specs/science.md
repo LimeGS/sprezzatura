@@ -11,7 +11,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Scope** The resident CPU operator supplies unanchored grid equations and trilinear stencils to field and constraint callers.
 
-**Inputs** Use the [grid definitions](../grid-operators.md) for axes, lengths and units. Pass binary64 arrays in C order. The optional mask contains one boolean per node.
+**Inputs** Use the [grid definitions](../ref/grid-operators.md) for axes, lengths and units. Pass binary64 arrays in C order. The optional mask contains one boolean per node.
 
 **Preconditions** Use positive extents and nodal weights. Use valid flat pair indices and a nonnegative penalty. Interpolation needs at least two nodes per axis.
 
@@ -19,7 +19,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Invariants** The grid has no periodic wrap. An axis of length one contributes no edges. A repeated pair contributes once per occurrence.
 
-**Failures** Invalid shapes, signs or indices raise `std::invalid_argument` in C++. The [Python interface](../grid.md) maps native validation failures to `EngineError`.
+**Failures** Invalid shapes, signs or indices raise `std::invalid_argument` in C++. The [Python interface](../ref/grid.md) maps native validation failures to `EngineError`.
 
 **Effects** The operator owns edge weights and pairs. Calls borrow inputs. Keep the operator alive while using its weight span.
 
@@ -27,16 +27,16 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-001 | `docs/grid-operators.md` | The grid gradient MUST order forward differences by Z, Y, X and then by ascending lower node index. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `tests/native/grid.cpp` |
-| NUM-002 | `docs/grid-operators.md` | The grid operator MUST include every nontrivial pair occurrence in the weighted Laplacian. | Apply the line operator with duplicate and self-pairs. Expect exactly [−11, −12, 23]. | TEST | `tests/native/grid.cpp` |
-| NUM-003 | `docs/grid-operators.md` | IF a required corner lacks support, THEN the interpolator MUST return no value. | Mask one contributing corner of the cube. Reject the midpoint and retain the supported endpoint value 111. | TEST | `tests/native/grid.cpp` |
-| NUM-004 | `docs/grid-operators.md` | The constraint stencil MUST preserve an exact unit coefficient sum on the binary64 lattice. | In the small-corner fixture, check the positive coefficient 2⁻⁵³ and the exact sum 1. | TEST | `tests/native/grid.cpp` |
+| NUM-001 | `docs/ref/grid-operators.md` | The grid gradient MUST order forward differences by Z, Y, X and then by ascending lower node index. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `tests/native/grid.cpp` |
+| NUM-002 | `docs/ref/grid-operators.md` | The grid operator MUST include every nontrivial pair occurrence in the weighted Laplacian. | Apply the line operator with duplicate and self-pairs. Expect exactly [−11, −12, 23]. | TEST | `tests/native/grid.cpp` |
+| NUM-003 | `docs/ref/grid-operators.md` | IF a required corner lacks support, THEN the interpolator MUST return no value. | Mask one contributing corner of the cube. Reject the midpoint and retain the supported endpoint value 111. | TEST | `tests/native/grid.cpp` |
+| NUM-004 | `docs/ref/grid-operators.md` | The constraint stencil MUST preserve an exact unit coefficient sum on the binary64 lattice. | In the small-corner fixture, check the positive coefficient 2⁻⁵³ and the exact sum 1. | TEST | `tests/native/grid.cpp` |
 
 ## C-NUM-002 Quadratic consensus and restriction
 
 **Scope** The CPU consensus operator supplies full and conditional sparse equations to the field solver and SDK.
 
-**Inputs** Provide [rows and groups](../consensus.md) with finite coefficients, targets and nonnegative weights. Use group −1 for absolute rows. Restriction takes ordered local nodes and the previous global field.
+**Inputs** Provide [rows and groups](../ref/consensus.md) with finite coefficients, targets and nonnegative weights. Use group −1 for absolute rows. Restriction takes ordered local nodes and the previous global field.
 
 **Preconditions** Supply one group per row or omit the vector in C++. For the C interface, follow the [buffer sizes](../../engine/include/wf/consensus.h).
 
@@ -52,16 +52,16 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-005 | `docs/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `tests/native_grid.py` |
+| NUM-005 | `docs/ref/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `tests/native_grid.py` |
 | NUM-006 | `engine/include/wf/consensus.hpp` | WHEN a caller restricts the operator, the restriction MUST retain exterior-only observations in group means. | For both exterior fields, compare the restricted equations exactly with the dense calculation that includes every group member. | TEST | `tests/native_grid.py` |
 
 ## C-NUM-003 Resident CPU field solve
 
 **Scope** The [field ABI](../../engine/include/wf/field.h) solves one declared system with preconditioned conjugate gradients (PCG). The caller supplies the gauge.
 
-**Inputs** Supply contiguous disjoint buffers, device −1, positive spacing, positive nodal weights and the [field data](../field-cpu.md). A null initial field starts free nodes at zero.
+**Inputs** Supply contiguous disjoint buffers, device −1, positive spacing, positive nodal weights and the [field data](../ref/field-cpu.md). A null initial field starts free nodes at zero.
 
-**Preconditions** Keep inputs alive until return. Supply output capacity in doubles and 256 bytes for a non-null error buffer. Use a valid gauge and a supported [preconditioner](../field-preconditioners.md).
+**Preconditions** Keep inputs alive until return. Supply output capacity in doubles and 256 bytes for a non-null error buffer. Use a valid gauge and a supported [preconditioner](../explanation/field-preconditioners.md).
 
 **Postconditions** Status zero supplies a binary64 field and a report, including after budget exhaustion. Check convergence separately. Certification also requires the accuracy decision.
 
@@ -76,16 +76,16 @@ A timing distribution describes the measured workload and host. None of these co
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-007 | `engine/include/wf/field.h` | The field solver MUST preserve all declared hard values exactly. | Run the coupled system with budgets 0, 1 and 2. Expect values 2 and −1 at the two fixed nodes for every budget. | TEST | `tests/native/field.cpp` |
-| NUM-008 | `docs/field-cpu.md` | The ordinary PCG solver MUST decide convergence from a fresh free residual against the original system. | For the large initial iterate that loses residual information, expect residual 1 after one step and convergence after two. | TEST | `tests/native/field.cpp` |
+| NUM-008 | `docs/ref/field-cpu.md` | The ordinary PCG solver MUST decide convergence from a fresh free residual against the original system. | For the large initial iterate that loses residual information, expect residual 1 after one step and convergence after two. | TEST | `tests/native/field.cpp` |
 | NUM-009 | `engine/include/wf/field.h` | The mixed-precision solver MUST evaluate convergence in binary64. | On the rounded two-node case, exhaust three steps with residual 2⁻²⁸ and a false convergence flag. | TEST | `tests/native/field.cpp` |
 | NUM-010 | `engine/include/wf/field.h` | IF the spectral policy excludes the fixed mask, THEN the solver MUST reject that request. | Present the partial mask to the spectral entry point. Require nonzero status. The AMG control completes on that mask. | TEST | `tests/native/field.cpp` |
-| NUM-011 | `docs/field-cpu.md` | The certified solver MUST require both residual convergence and an error bound within `field_atol` for acceptance. | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `tests/native/field.cpp` |
+| NUM-011 | `docs/ref/field-cpu.md` | The certified solver MUST require both residual convergence and an error bound within `field_atol` for acceptance. | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `tests/native/field.cpp` |
 
 ## C-NUM-004 CUDA field solve and worker replay
 
 **Scope** The optional CUDA library solves one resident Jacobi PCG problem per call. The host block engine can schedule independent solves on several devices.
 
-**Inputs** Use the [field ABI](../../engine/include/wf/field.h) with an explicit visible ordinal. Select FP64 or mixed FP32. Use the [hardware procedure](../field-cuda.md) for library selection and device checks.
+**Inputs** Use the [field ABI](../../engine/include/wf/field.h) with an explicit visible ordinal. Select FP64 or mixed FP32. Use the [hardware procedure](../ref/field-cuda.md) for library selection and device checks.
 
 **Preconditions** The operator and vectors fit on the selected device. Use matching libraries, driver and supported hardware. Worker replay comparisons need matching devices.
 
@@ -101,16 +101,16 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-012 | `docs/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/cuda_field.py` |
-| NUM-013 | `docs/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/cuda_field.py` |
-| NUM-014 | `docs/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/cuda_multi_field.py` |
+| NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/cuda_field.py` |
+| NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/cuda_field.py` |
+| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/cuda_multi_field.py` |
 | NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `tests/native/field_cells.cpp` |
-| NUM-038 | `docs/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `tests/native/field_cells.cpp` |
-| NUM-039 | `docs/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `tests/native/field_cells.cpp` |
+| NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `tests/native/field_cells.cpp` |
+| NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `tests/native/field_cells.cpp` |
 
 ## C-NUM-005 C++ field workflow
 
-**Scope** The [C++ workflow](../native-solve.md) constructs equations for resident PCG, Schwarz or relations solves and independently checks saved fields.
+**Scope** The [C++ workflow](../ref/native-solve.md) constructs equations for resident PCG, Schwarz or relations solves and independently checks saved fields.
 
 **Inputs** Supply observations, geometry, options and optional [constraints](../../engine/include/wf/solve.hpp). The [option declarations](../../engine/include/wf/workflow.hpp) define defaults.
 
@@ -128,14 +128,14 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-015 | `docs/native-solve.md` | IF multiple Schwarz tiles have zero halo, THEN the workflow MUST reject the configuration. | Run the multiblock case in the Schwarz fixture with halo zero. Expect an exception identifying the halo. | TEST | `tests/native/solve.cpp` |
-| NUM-016 | `docs/native-solve.md` | WHERE relations uses profiled Huber loss, the verifier MUST evaluate the original profiled score. | With the two-node Huber fixture, accept the solution near 3 with scale 3. Reject that field under the quadratic check. | TEST | `tests/native/solve.cpp` |
-| NUM-017 | `docs/native-solve.md` | WHERE `field_atol` is positive, the verifier MUST reject fields whose error bound exceeds that tolerance. | Add 1e-6 to the certified pair solution. At `field_atol=1e-8`, expect rejection despite the passing residual. | TEST | `tests/native/solve.cpp` |
+| NUM-015 | `docs/ref/native-solve.md` | IF multiple Schwarz tiles have zero halo, THEN the workflow MUST reject the configuration. | Run the multiblock case in the Schwarz fixture with halo zero. Expect an exception identifying the halo. | TEST | `tests/native/solve.cpp` |
+| NUM-016 | `docs/ref/native-solve.md` | WHERE relations uses profiled Huber loss, the verifier MUST evaluate the original profiled score. | With the two-node Huber fixture, accept the solution near 3 with scale 3. Reject that field under the quadratic check. | TEST | `tests/native/solve.cpp` |
+| NUM-017 | `docs/ref/native-solve.md` | WHERE `field_atol` is positive, the verifier MUST reject fields whose error bound exceeds that tolerance. | Add 1e-6 to the certified pair solution. At `field_atol=1e-8`, expect rejection despite the passing residual. | TEST | `tests/native/solve.cpp` |
 | NUM-018 | `engine/include/wf/solve.hpp` | The prepared row writer MUST NOT replace an existing file. | Prepare the line fixture twice at one path. Require a publication error and unchanged first-file bytes. | TEST | `tests/native/solve.cpp` |
 
 ## C-NUM-006 Block scheduling and guarded updates
 
-**Scope** The host coordinator plans [persistent sweeps](../field-dispatch.md), evaluates local proposals and orders publication.
+**Scope** The host coordinator plans [persistent sweeps](../ref/field-dispatch.md), evaluates local proposals and orders publication.
 
 **Inputs** Provide ZYX boxes with exclusive upper bounds, a stable visitor table and [synchronous events](../../engine/include/wf/plan.h). Supply the [energy guard](../../engine/include/wf/energy.h) with original rows and exterior values.
 
@@ -159,7 +159,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-007 Saved-field residual verification
 
-**Scope** The host checks the [saved block field](../field-dispatch.md#check-the-saved-field) independently of local solver reports.
+**Scope** The host checks the [saved block field](../ref/field-dispatch.md#check-the-saved-field) independently of local solver reports.
 
 **Inputs** Use the original gradients, weights, spacing, anchors, stencil slots and decoded values. The reference keeps fixed values and sets free nodes to zero.
 
@@ -177,14 +177,14 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-022 | `docs/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `tests/native_exact.py` |
+| NUM-022 | `docs/ref/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `tests/native_exact.py` |
 | NUM-023 | `engine/include/wf/exact.h` | WHEN the exact reference norm is zero, the verifier MUST report NaN for the relative residual. | Inspect the zero-reference branch. Require a quiet NaN in the C report before any Python display conversion. | INSPECTION | `engine/src/solvers/exact.cpp` |
 
 ## C-NUM-008 File-backed stencil conversion
 
 **Scope** The scientific adapter converts a Core constraint archive to WFROWS1 rows for resident or paged solves.
 
-**Inputs** Use the six numeric NPY members and the [archive limits](../prepared-spill.md). Choose row spill explicitly. Sparse group identifiers can exceed the node count.
+**Inputs** Use the six numeric NPY members and the [archive limits](../explanation/prepared-spill.md). Choose row spill explicitly. Sparse group identifiers can exceed the node count.
 
 **Preconditions** Keep the source stable through validation and encoding. Supply writable scratch storage for decompression, mappings, indexes and native files.
 
@@ -200,13 +200,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-024 | `docs/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `tests/native_prepared.py` |
-| NUM-025 | `docs/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `tests/native_prepared.py` |
-| NUM-026 | `docs/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `tests/native_prepared.py` |
+| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `tests/native_prepared.py` |
+| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `tests/native_prepared.py` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `tests/native_prepared.py` |
 
 ## C-NUM-009 Rational CPU oracle
 
-**Scope** The [rational oracle](../oracle.md) checks full-support CPU Jacobi PCG fixtures independently of either implementation.
+**Scope** The [rational oracle](../explanation/oracle.md) checks full-support CPU Jacobi PCG fixtures independently of either implementation.
 
 **Inputs** Use the frozen ramp, coupled and constant cases with their manifests. Each grid has 12 nodes. The original Core comparison requires the specified tree and scientific environment.
 
@@ -224,12 +224,12 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-027 | `docs/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tests/oracle_test.py` |
-| NUM-028 | `docs/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracle.py` |
+| NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tests/oracle_test.py` |
+| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracle.py` |
 
 ## C-NUM-010 Exact-minimum witnesses
 
-**Scope** The [witness campaign](../certificate.md) checks exact minima for five declared quadratic fixtures with the installed Core verifier and Lean.
+**Scope** The [witness campaign](../explanation/certificate.md) checks exact minima for five declared quadratic fixtures with the installed Core verifier and Lean.
 
 **Inputs** Use the fixture declarations, original operands, optional seed, expected trajectories and a native executable with seed support.
 
@@ -247,13 +247,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/native_certificate.py` |
-| NUM-030 | `docs/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/native_certificate.py` |
-| NUM-031 | `docs/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/native_certificate.py` |
+| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/native_certificate.py` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/native_certificate.py` |
+| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/native_certificate.py` |
 
 ## C-NUM-011 Tile merge and initialization experiment
 
-**Scope** Two [CPU tile checks](../tiles.md) assess reader compatibility and the effect of tile initialization on a synthetic Schwarz solve.
+**Scope** Two [CPU tile checks](../explanation/tiles.md) assess reader compatibility and the effect of tile initialization on a synthetic Schwarz solve.
 
 **Inputs** The merge oracle uses two overlapping tiles and a shared polarity prior. The initialization experiment uses full 5 × 5 × 48 observations.
 
@@ -271,9 +271,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-032 | `docs/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/tiles_oracle.py` |
-| NUM-033 | `docs/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/tiles_oracle.py` |
-| NUM-034 | `docs/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.py` |
+| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/tiles_oracle.py` |
+| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/tiles_oracle.py` |
+| NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.py` |
 
 ## C-NUM-012 Paired CPU timing
 

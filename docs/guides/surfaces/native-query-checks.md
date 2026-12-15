@@ -1,6 +1,6 @@
 # Check a guide or query winding tiles
 
-Use [the C++ query API](../engine/include/wf/query_checks.hpp) with
+Use [the C++ query API](../../../engine/include/wf/query_checks.hpp) with
 `wf_workflow`. All operations run on the CPU. The
 [guide command](native-guide.md) also runs the projection precheck automatically.
 
@@ -62,5 +62,5 @@ the metadata. It stores no image arrays.
 The caller owns the returned arrays. Bound the query extent if all matching
 tiles together exceed memory. For metadata-only queries, call `query_box`.
 
-See [the tests](../tests/native/query_checks.cpp) for root failures, tie
+See [the tests](../../../tests/native/query_checks.cpp) for root failures, tie
 ordering, invalid support, interval bounds and tile sign handling.

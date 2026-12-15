@@ -2,7 +2,7 @@
 
 Use a calibrated winding field to make a triangle mesh over a W interval.
 Each vertex represents a radial intersection at one W value and one Z row.
-The CPU commands use the [C++ API](../engine/include/wf/range.hpp).
+The CPU commands use the [C++ API](../../../engine/include/wf/range.hpp).
 They run without Python.
 
 Use a new output name under an existing directory on a private local
@@ -16,7 +16,7 @@ masks and input range directories.
 
 Save this example as `extract.json`. Replace the values with the geometry
 and [calibration](native-calibration.md) of your field. The example uses a
-3 × 9 × 9 field. Use [corrected.npy](native-correction.md) as the field if
+3 × 9 × 9 field. Use [corrected.npy](../field/native-correction.md) as the field if
 you have already applied a correction.
 
 ```json
@@ -114,11 +114,11 @@ in `data`. Each piece has its own directory with the mesh and CSV files.
 
 `vertices` counts every unique root. `mesh_vertices` counts only vertices
 used by faces. An `EMPTY` result has no OBJ. You can pass a valid OBJ to
-the [native mesh workflow](native-workflow.md). Check the chart before
+the [native mesh workflow](../../tutorials/native-workflow.md). Check the chart before
 rendering. A `RANGE_READY` result does not certify a physical sheet or
 exclude self-intersections. The native commands read their own range
 format. Historical SQLite range directories require a new extraction.
 
-The [native tests](../tests/native/range.cpp) check an analytic spiral
+The [native tests](../../../tests/native/range.cpp) check an analytic spiral
 with unequal voxel spacing, both winding directions, mask gaps, ambiguous
 roots, recovery, partition equivalence, flattening and rasterization.

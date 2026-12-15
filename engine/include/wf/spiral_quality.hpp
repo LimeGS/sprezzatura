@@ -2,7 +2,7 @@
 /// @file
 /// @brief Check spiral geometry.
 ///
-/// Guide: docs/native-spiral-quality.md
+/// Guide: docs/guides/surfaces/native-spiral-quality.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

@@ -1,6 +1,6 @@
 # Native TIFXYZ and CT layer export
 
-The C++20 functions in [render.hpp](../engine/include/wf/render.hpp) consume
+The C++20 functions in [render.hpp](../../engine/include/wf/render.hpp) consume
 a supported grid in physical micrometres. The CT volume uses ZYX array
 order. Supply XYZ voxel-centre origin and spacing in micrometres and signed
 layer offsets in micrometres along unit normals. The file overload reads local
@@ -26,7 +26,7 @@ detects changes to individual files. Authenticate the enclosing run separately.
   the mean of supported adjacent lengths separately in the column and
   row directions.
 * `normal-{x,y,z}.tif` stores unit-normal components in float32. Sampling
-  uses the verified float32 coordinates and normalized directions. The current [writer](../engine/src/workflow/render.cpp) allows
+  uses the verified float32 coordinates and normalized directions. The current [writer](../../engine/src/workflow/render.cpp) allows
   absolute normal-length errors up to `1e-7` on input and `2e-7` after
   encoding. `read_tifxyz` checks the product and returns that physical grid
   so a later export can use a different CT or new layer offsets.
@@ -40,7 +40,7 @@ detects changes to individual files. Authenticate the enclosing run separately.
   masks and normals and recomputes geometry and support statistics. It
   does not replay inference, prove mesh quality, run the historic
   direct-field projection audit or establish physical acceptance.
-  Use [audit-surface](native-surface-audit.md) to check the delivered
+  Use [audit-surface](../guides/surfaces/native-surface-audit.md) to check the delivered
   grid against the field and the CT at every recorded layer.
 
 The grid needs covered neighbours in both directions. Each dimension is
@@ -51,5 +51,5 @@ mask, one batch of geometry and codec buffers. Disk use grows with the
 number of layers. The reader returns one complete geometry grid. The file
 overload avoids holding the entire CT volume. The writer needs neither
 Python nor libtiff. It uses zlib and the existing OpenSSL
-dependency. See [the native test](../tests/native/render.cpp) for resident,
+dependency. See [the native test](../../tests/native/render.cpp) for resident,
 NPY and Zarr comparisons, partial support, corruption and restart inputs.

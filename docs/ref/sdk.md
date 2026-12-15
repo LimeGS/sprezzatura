@@ -1,7 +1,7 @@
 # Sprezzatura SDK
 
 The private wheel supplies a typed Python interface and the `sprezzatura`
-command. The [SDK contracts](specs/sdk.md) cover the session, scientific
+command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
 adapters and prediction inputs. The wheel and the native workflow executable
 share the name `sprezzatura`. Check the executable path before running examples.
 
@@ -13,7 +13,7 @@ share the name `sprezzatura`. Check the executable path before running examples.
 | Build from scientific NPY arrays | [`PreparedRun`](#scientific-npy-recipes) | The adapter binds the scientific inputs to the native state. |
 | Solve resident arrays | [`solve_field`](field-sdk.md) | The caller owns the returned array and receipt. |
 | Prepare CT with the scientific stack | [`Reconstruction`](#scientific-workflow-from-ct) | The workflow publishes stage receipts. |
-| Run native CT workflows | [C++ executable](native-workflow.md) | The executable reads native recipes and writes its own workspace. |
+| Run native CT workflows | [C++ executable](../tutorials/native-workflow.md) | The executable reads native recipes and writes its own workspace. |
 
 `Session` starts `sprezzatura-native` as a subprocess. The native engine
 handles parsing, planning, numerical work and durable state. The default path
@@ -152,7 +152,7 @@ python -I tests/native_prepared.py
 ```
 
 Run the following example in a new workspace using an original local
-[winding-field-run-v1 recipe](../components/cli/docs/PREPARED.md). The
+[winding-field-run-v1 recipe](../../components/cli/docs/PREPARED.md). The
 adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 `amg` only for the bounded graph case. The default is Jacobi.
 
@@ -166,7 +166,7 @@ group of k positive-weight members reserves k(k−1)/2. A group of 11,586
 already exceeds the entire spill budget even before charging grid edges.
 The adapter checks the NPZ members and normalized array sizes against the
 24 MiB or 8,704 MiB limit before loading constraints. The converter refuses the complete
-request when limits are exceeded. See [storage limits](prepared-spill.md)
+request when limits are exceeded. See [storage limits](../explanation/prepared-spill.md)
 for term, byte and temporary space requirements.
 
 ```python
@@ -194,13 +194,13 @@ This expansion preserves the weighted objective in exact arithmetic.
 Floating-point evaluation order can change low bits. The native solver
 checks its own residual. The adapter independently checks the decoded field
 against the original constraints and recipe tolerance.
-The [adapter decision](migration/decisions/0008-prepared-cpu.md) defines the
+The [adapter decision](../adr/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
 
 ### From a verified field to CT and TIFXYZ
 
-The [CPU mesh notebook](../notebooks/prepared_mesh.ipynb) builds its own
+The [CPU mesh notebook](../../notebooks/prepared_mesh.ipynb) builds its own
 synthetic observations and checks the reconstructed field against an
 analytic ramp. Its demonstration stops at the mesh.
 
@@ -221,7 +221,7 @@ global convergence. It uses the published mask and geometry. Keep the
 mesh directory separate from the solver workspace. Geometry previews are
 optional. CT sampling requires the original scan in the same spatial frame.
 
-For the [native sheet route](../components/cli/docs/FLATTENING.md), use
+For the [native sheet route](../../components/cli/docs/FLATTENING.md), use
 Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
 This example selects the UUID of GPU 0 and assumes an isotropic level-zero
 scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
@@ -261,7 +261,7 @@ The public standalone `Session` still returns a tuple. Use `PreparedRun`
 with spill enabled for bounded readback. The adapter streams archive
 members to temporary file mappings. Validation and projections use bounded
 source windows. The verification chunk in the recipe bounds local grid arrays.
-See [constraint storage](prepared-spill.md) and [native memory budgets](native.md#file-backed-jacobi-pcg-and-schwarz).
+See [constraint storage](../explanation/prepared-spill.md) and [native memory budgets](native.md#file-backed-jacobi-pcg-and-schwarz).
 Budget temporary disk space for the row file, a native JSON receipt, one byte
 per mask entry and eight bytes per field value, plus published products.
 Use a disk-backed temporary directory when RAM is limited. Memory mappings
@@ -274,7 +274,7 @@ Use the original SDK and native binary for older NPY workspaces. Their
 implementation hashes change when the adapter changes. A fresh run uses
 a separate output directory.
 
-See [managed sweep recovery](recovery.md) for a durable policy consumer on
+See [managed sweep recovery](../explanation/recovery.md) for a durable policy consumer on
 standalone Schwarz sessions.
 
 Prepared builds stage the input identity and [initial native cursor](native.md)
@@ -317,15 +317,15 @@ print(report.converged, report.relative_residual)
 
 Pass a `FieldProblem` or prepared bytes. Optional `amg=True` selects AMG.
 For ordered Schwarz, use `block_size` with optional `workers` and `coarse_factor`.
-Each solve starts over. See the [ABI decision](migration/decisions/0009-solver-binding.md)
-and [notebook](../notebooks/prepared_cpu.ipynb).
+Each solve starts over. See the [ABI decision](../adr/0009-solver-binding.md)
+and [notebook](../../notebooks/prepared_cpu.ipynb).
 
 ## Optional operators and profiles
 
 The shared library also exposes [physical grids and interpolation](grid.md)
 and [sparse consensus](consensus.md). They can be used independently of a
-solver session. The [CT API](native-ct.md) uses a separate sampler library
-built with `-DWF_CT=ON`. See [storage limits](prepared-spill.md) for the
+solver session. The [CT API](../guides/surfaces/native-ct.md) uses a separate sampler library
+built with `-DWF_CT=ON`. See [storage limits](../explanation/prepared-spill.md) for the
 prepared workflow and [profile diagnostics](diagnostics.md) for package
 discovery in the current interpreter.
 
@@ -406,13 +406,13 @@ completed atlas alone gives no global convergence guarantee.
 
 ### Import a stopped block checkpoint
 
-The [checkpoint migration guide](checkpoint-migration.md) covers the supported
+The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.
 Use a fresh destination for a warm start. Keep the original generation and
 its matching environment for any continuation of the old trajectory.
 
-The [bounded Qual kernels](../components/cli/docs/NATIVE_QUAL.md) and
-[surface and spiral kernels](../components/cli/docs/NATIVE_GEOMETRY.md)
+The [bounded Qual kernels](../../components/cli/docs/NATIVE_QUAL.md) and
+[surface and spiral kernels](../../components/cli/docs/NATIVE_GEOMETRY.md)
 each accept an explicit library path. Keep the same binaries across a
 restart. The reference implementations remain available.
 
@@ -420,7 +420,7 @@ restart. The reference implementations remain available.
 
 Supply the original CT, an AFV file with its coordinate frame, and a complete
 Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
-Classical demo exports lack cos. The [integration case](../tests/scientific_sdk.py)
+Classical demo exports lack cos. The [integration case](../../tests/scientific_sdk.py)
 uses a synthetic cosine of known period to exercise the full import.
 Replace the two input paths below with compatible products. For external
 winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
@@ -484,7 +484,7 @@ Linux runner to exercise the separate CPU UV and CT stages.
 
 ## Whole-scroll reconstruction in Colab or Jupyter
 
-The [scroll notebook](../components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
+The [scroll notebook](../../components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
 uses the installed scientific SDK by default. In a fresh kernel with the matching
 Core, CLI and SDK wheels, set `CHECKOUT` to an absolute path to a clean, trusted
 monorepo checkout. Alternatively, export `SPREZZATURA_CHECKOUT` before launching

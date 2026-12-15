@@ -1,15 +1,15 @@
 # Native CUDA field solver
 
 The optional `wf_cuda` target builds `libwf_cuda.so` for the
-[field ABI](../engine/include/wf/field.h). One call solves one
+[field ABI](../../engine/include/wf/field.h). One call solves one
 resident grid on one explicit CUDA device. This target is independent
-of the sheet flattening library. The [CUDA contract](specs/science.md#c-num-004-cuda-field-solve-and-worker-replay)
+of the sheet flattening library. The [CUDA contract](../specs/science.md#c-num-004-cuda-field-solve-and-worker-replay)
 separates single-device and two-device evidence.
 
 ## Build and run
 
 Use a Linux CUDA development environment with a C++20-capable NVCC,
-its supported host compiler and the [native dependencies](../README.md).
+its supported host compiler and the [native dependencies](../../README.md).
 Choose the CUDA architecture for your hardware. This example targets
 compute capability 8.9.
 
@@ -29,7 +29,7 @@ arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
 stencils or determines a gauge from constraints.
 
 With the matching Python SDK, Core, NumPy, SciPy and both native
-libraries installed, run the [hardware check](../tests/cuda_field.py)
+libraries installed, run the [hardware check](../../tests/cuda_field.py)
 from the repository root.
 
 ```sh
@@ -62,7 +62,7 @@ A fibre row is the difference of two interpolation stencils. Each stencil
 has eight coefficients on one grid cell. The CSR form stores each row twice
 with 64-bit indices and binary64 coefficients. On the device, one such row
 needs 24 bytes and 32 bytes per nonzero entry. The
-[cell row entry points](../engine/include/wf/field_cells.h) accept a second
+[cell row entry points](../../engine/include/wf/field_cells.h) accept a second
 description of these rows. A point holds one cell and its eight
 coefficients. A row names its two points. Consecutive rows of one fibre
 share a point.
@@ -96,7 +96,7 @@ for a resident CUDA solve. Rows of two eight-slot stencils without a group
 qualify. The default remains CSR. A library without the entry points fails
 that request. Schwarz blocks and the Python SDK use CSR rows.
 
-Run the [cell row check](../tests/native/field_cells.cpp) on the host
+Run the [cell row check](../../tests/native/field_cells.cpp) on the host
 without arguments. Add the library and a device ordinal for the hardware
 check.
 
@@ -113,7 +113,7 @@ allocate or run on CUDA raises an error. There is no CPU fallback.
 
 ## Paged Schwarz rows
 
-For [disk sweeps](native-sweeps.md#page-the-local-rows) with a CUDA
+For [disk sweeps](../guides/field/native-sweeps.md#page-the-local-rows) with a CUDA
 device and `solver.spill_rows` enabled, use a matching library with
 `wf_field_solve_replay_v1`. This private FP64 entry point accepts a
 synchronous host callback for the row operator. The host computes the

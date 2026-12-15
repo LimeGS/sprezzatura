@@ -13,7 +13,7 @@ Set the MCP client's executable to `sprezzatura` and arguments to
 `["mcp", "--root", "/absolute/path/to/local-demo"]`. The client communicates
 over standard input and output. Use one UTF-8 JSON-RPC 2.0 message per
 line. Limit each input line to 1 MiB. For other limits, see
-[JSON input](native-workflow.md#json-input).
+[JSON input](../tutorials/native-workflow.md#json-input).
 
 ## Start a session
 
@@ -45,7 +45,7 @@ events or asynchronous cancellation.
 | `status` | `output` | Inspect stage history without a numerical recheck |
 
 For `verify` an optional integer `chunk` from 1 to 65536 requests
-[windowed residual evaluation](native-stream-verify.md). The server accepts
+[windowed residual evaluation](../guides/field/native-stream-verify.md). The server accepts
 frozen predictions. It exposes no provider invocation or command selection.
 
 Both `run` and `resume` accept an optional `until` stage from the plan.

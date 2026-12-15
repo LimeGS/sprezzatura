@@ -60,8 +60,8 @@ explicit axis and seam. The regular UV modes use each extracted mesh.
   By default each retains its own field and mask copy. For a standalone
   field and optional mask, set [slab_cells](native-slabs.md) to read
   the original arrays directly. Keep those pinned sources available.
-  [Scroll run](native-volume.md) uses this mode for the solver output.
-  The [TIFXYZ product](native-render.md) lives in `render/data/tifxyz/`
+  [Scroll run](../../tutorials/native-volume.md) uses this mode for the solver output.
+  The [TIFXYZ product](../../ref/native-render.md) lives in `render/data/tifxyz/`
   inside each workspace.
 * After all renders and any requested stitching succeed, the batch
   publishes `complete/receipt.json` atomically. The receipt lists the
@@ -83,6 +83,6 @@ mode. The `stitch` setting requests one additional mesh and TIFXYZ product
 published with the terminal receipt. The original per-turn outputs remain
 available. Use individual turn recovery or batch stitching separately.
 
-[CLI tests](../tests/native-sheets.sh) exercise solver reuse, imported
+[CLI tests](../../../tests/native-sheets.sh) exercise solver reuse, imported
 support, ascending and descending levels, partial restarts, changed
 inputs, swapped workspaces and damaged products.

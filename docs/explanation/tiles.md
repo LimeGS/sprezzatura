@@ -1,7 +1,7 @@
 # Prepared tile merge oracle
 
 This CPU check compares the installed CLI and Core against reference A on
-one synthetic scroll. The [tile contract](specs/science.md#c-num-011-tile-merge-and-initialization-experiment)
+one synthetic scroll. The [tile contract](../specs/science.md#c-num-011-tile-merge-and-initialization-experiment)
 identifies the evidence for each experiment. It starts from finished tile checkpoints. It covers the merge
 and its readers. See [the E2 experiment](#e2-experiment-with-tile-initialization)
 for local reconstruction and initialization of Schwarz from a merged field.
@@ -9,7 +9,7 @@ for local reconstruction and initialization of Schwarz from a merged field.
 Install the candidate CLI and Core wheels in the candidate science environment.
 Use a second interpreter with the original CLI-pinned Core and the same
 numerical libraries. Set `CLI` to the clean reference A CLI checkout from
-[the source lock](../provenance/sources.lock.json). The reference interpreter
+[the source lock](../../provenance/sources.lock.json). The reference interpreter
 takes the CLI from that checkout. Keep both interpreter paths inside their
 virtual environments. Run from the repository root.
 
@@ -56,12 +56,12 @@ decoded fields, geometry, signs, masks and seam reports. It excludes random
 generation names, ZIP metadata and timing. It checks levels and phase offset
 to 1e-7 turn. The comparison requires both global convergence and physical
 acceptance to remain false. This check does not replace the separate absolute or free-gauge route
-criteria in the [Schwarz comparison](../components/core/benchmarks/winding/README.md).
+criteria in the [Schwarz comparison](../../components/core/benchmarks/winding/README.md).
 
 ## E2 experiment with tile initialization
 
 Run the isolated CPU experiment from the checkout with the current installed
-science wheels. The solver is the release build described in [native.md](native.md).
+science wheels. The solver is the release build described in [native.md](../ref/native.md).
 Choose an unused output path. Use a fixed CPU on a dedicated host for timing
 decisions. The experiment never changes a production default.
 

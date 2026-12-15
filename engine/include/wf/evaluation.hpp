@@ -2,7 +2,7 @@
 /// @file
 /// @brief Freeze a candidate evaluation split.
 ///
-/// Guide: docs/native-evaluation.md
+/// Guide: docs/guides/models/native-evaluation.md
 #include "wf/json.hpp"
 
 namespace wf::flow {

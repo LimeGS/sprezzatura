@@ -3,7 +3,7 @@
 Use the same C++20 parser, FP64 operators, solver and true-residual verifier
 for the executable and the shared library. Version 1 takes a bounded WFROWS1
 byte buffer, strategy parameters and caller-owned output buffers. See
-[solver.h](../../../engine/include/wf/solver.h) for the layout. Each call
+[solver.h](../../engine/include/wf/solver.h) for the layout. Each call
 starts from the initial iterate and returns a verified report, including
 convergence, on success. The caller must check convergence even after a zero
 return code. No exceptions cross the C boundary.

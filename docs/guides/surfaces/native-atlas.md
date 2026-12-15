@@ -65,7 +65,7 @@ black CT sample from a gap.
 | 2 | Observed CT sample |
 
 Each `sheet-N` directory contains the original OBJ, a face index array
-and a [verified TIFXYZ product](native-render.md). These arrays keep the
+and a [verified TIFXYZ product](../../ref/native-render.md). These arrays keep the
 native row direction toward increasing V. Subtract the sheet offset from
 the atlas pixel and reverse the local row to index them.
 

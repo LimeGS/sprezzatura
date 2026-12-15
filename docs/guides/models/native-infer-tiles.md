@@ -18,7 +18,7 @@ sprezzatura verify --output scan --chunk 16
 
 ## Configure the batch
 
-Start with a [native CT recipe](native-workflow.md). Supply explicit
+Start with a [native CT recipe](../../tutorials/native-workflow.md). Supply explicit
 `grid.shape_zyx`, `grid.origin_xyz`, `grid.spacing_xyz`, calibration and
 frame. Add a required top-level `inference_tiles` object. Set it to `{}`
 to use the defaults. The CT and inference grid share one sampling pitch.
@@ -51,7 +51,7 @@ by setting the predicted probability to zero.
 The C++ writer packages `surface_prob`, `phase`, `normal_xyz` and
 `embedding` as uncompressed NPZ members, validates their contents and
 retains the FP16 embeddings supplied by the PyTorch provider. The
-[historical manifest](native-winding-import.md) is
+[historical manifest](../field/native-winding-import.md) is
 `complete/winding_tiles.json`. The consumer computes feather weights
 and aligns normal and phase signs across overlapping windows. Inference
 completion records the raw maps. The subsequent solve checks support and
@@ -77,7 +77,7 @@ provider protocol does not export the separate tangent prediction.
 For Qual V2, `complete/prepare.json` and the resident
 `complete/recipe.json` (when available) pin `fibres.qual` with layout
 `ZYX2`. With their default settings
-the native [Qual tracer](native-qual-workflow.md) downsamples by two.
+the native [Qual tracer](../field/native-qual-workflow.md) downsamples by two.
 The observation mask supplies support for both channels. An invalid CT
 sample excludes a 40-node neighbourhood along each axis, and any
 interpolation row touching an unsupported corner with nonzero weight is
@@ -88,7 +88,7 @@ Qual inference reports `qual_fibres` in its result and receipt.
 * `INCLUDED` means each selected axis has at least four samples and the
   map fits the resident limit of 16,777,216 nodes.
 * `DISK_ONLY` means the map exceeds the resident limit but fits the
-  [disk tracer](native-sweeps.md). Use `complete/prepare.json` with
+  [disk tracer](../field/native-sweeps.md). Use `complete/prepare.json` with
   `scroll prepare`. The coordinator omits the resident recipe.
 * `AXIS_OUT_OF_RANGE` indicates a short axis. `VOLUME_OUT_OF_RANGE`
   indicates too many nodes for native fibre tracing.
@@ -100,7 +100,7 @@ Qual inference reports `qual_fibres` in its result and receipt.
   Tracing a crop changes the origin of the pooling grid and local coverage.
 
 For a cropped prediction, the result and receipt also include `ct_grid`
-for the original CT. Copy this geometry to the [volume](native-volume.md)
+for the original CT. Copy this geometry to the [volume](../../tutorials/native-volume.md)
 when using that CT for projection. The prediction grid origin is the
 physical position of the first selected voxel.
 
@@ -145,7 +145,7 @@ feature channels to the [single-window outputs](native-infer.md).
 Other model contracts are unchanged. A one-shot provider cannot be used
 as a tiled worker. Unexpected files or malformed replies stop inference.
 
-The [native fixture](../tests/native/infer_tiles.cpp) accepts
+The [native fixture](../../../tests/native/infer_tiles.cpp) accepts
 `--fixture NEW_DIR` to create two opposing synthetic windows, their
 historical manifest, inferred field and TIFXYZ product. The generated
 test checkpoint is valid only for the fixture's own provider.

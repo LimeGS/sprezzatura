@@ -2,7 +2,7 @@
 
 Use `surface.flattening = "spiral"` for an indexed mesh covering one
 angular sweep around a supplied axis. This CPU projection works in physical
-XYZ micrometres, produces a grid for [TIFXYZ export](native-render.md) and
+XYZ micrometres, produces a grid for [TIFXYZ export](../../ref/native-render.md) and
 bypasses the LSCM and SLIM parameterizations. Supply a separate mesh or
 select a radius band per sheet. Coincident turns in the same band compete
 for one grid position.
@@ -40,7 +40,7 @@ triangles spanning more than half an angular sweep. The raster preserves
 the full requested height. Empty nodes retain a zero mask and NaN
 coordinates and normals.
 
-The [native implementation](../engine/src/workflow/spiral.cpp) excludes
+The [native implementation](../../../engine/src/workflow/spiral.cpp) excludes
 degenerate faces and computes connected areas using shared vertex indices.
 Area and radius limits are inclusive. Set `max_radius` above `min_radius`.
 Each hit needs a positive radius and an orientable radial normal.
@@ -51,7 +51,7 @@ When several surfaces intersect one node, the radius estimate uses the
 midpoints of observed ranges narrower than 25 µm. A normalized separable
 Gaussian uses nearest-edge padding and never crosses the cut. The Z filter
 uses the first through last rows with accepted hits, as in the
-[reference rasterizer](../components/cli/src/winding_field/spiral_raster.py).
+[reference rasterizer](../../../components/cli/src/winding_field/spiral_raster.py).
 Empty margins stay in the output. They do not influence sheet selection.
 An internal gap remains part of the filter domain. For filtered
 support at or below `1e-3`, the current implementation uses interpolated
@@ -80,15 +80,15 @@ each line to the first length divisible only by 2, 3 and 5 that covers
 the line plus its effective radius. Scratch storage scales with this length.
 Per axis, `grid_size * effective_kernel_radius` cannot exceed 4,000,000,000.
 
-[Native tests](../tests/native/spiral.cpp) exercise a moving axis, reversed
+[Native tests](../../../tests/native/spiral.cpp) exercise a moving axis, reversed
 winding, folds, area and radius filters, missing columns, a shifted seam,
 invalid inputs and resuming a large batch of hits. Real scan validation,
 automatic turn segmentation and seam repair are outside this projection.
 
 ## Compare synthetic CPU geometry
 
-Run the [comparison](../tests/geometry_reference.py) with the installed
-[scientific packages](migration/qualification.md) and a standalone build.
+Run the [comparison](../../../tests/geometry_reference.py) with the installed
+[scientific packages](../../migration/qualification.md) and a standalone build.
 Leave `WF_GEOMETRY_LIBRARY` unset so the angular reference uses NumPy.
 
 ```sh
@@ -157,7 +157,7 @@ remains open.
 
 ## Numerical notices
 
-The [angle and exponential coefficients](../engine/src/workflow/spiral_math.hpp)
+The [angle and exponential coefficients](../../../engine/src/workflow/spiral_math.hpp)
 follow the high-accuracy Intel SVML tables distributed in NumPy 2.4.6,
 `numpy/_core/src/umath/svml/linux/avx512`. The C++ scalar implementation
 does not load NumPy. The source distribution's `svml/LICENSE` follows.
@@ -197,8 +197,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 
-The [real transform](../engine/src/workflow/spiral_fft.hpp) and
-[packed transform](../engine/src/workflow/spiral_packed.hpp) adapt
+The [real transform](../../../engine/src/workflow/spiral_fft.hpp) and
+[packed transform](../../../engine/src/workflow/spiral_packed.hpp) adapt
 numerical methods from DUCC FFT in SciPy 1.18.1 under BSD-3-Clause.
 
 ```text

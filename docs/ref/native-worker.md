@@ -2,7 +2,7 @@
 
 Use `sprezzatura worker --root DIRECTORY --assignment FILE` to execute one
 staged scientific job. The worker calls the same C++ functions as the
-[CLI](native-workflow.md). It never launches a subprocess or an interpreter.
+[CLI](../tutorials/native-workflow.md). It never launches a subprocess or an interpreter.
 It accepts CPU workflows and frozen model products. It exposes no shell,
 environment overrides, downloads, inference or CUDA plugin loading.
 
@@ -72,7 +72,7 @@ completion or pause record. The worker checks the manifest and executable.
 For resume, it checks the stored recipe and sources. A supplied prepared
 config must match the saved base and recipe. Repeating a completed batch
 checks its recorded results. For `--chunk`, use an integer from 1 to
-65,536. Use absolute session budgets as in the [workflow guide](native-workflow.md).
+65,536. Use absolute session budgets as in the [workflow guide](../tutorials/native-workflow.md).
 
 | Accepted argv after the executable name | Arguments beyond the required output | Manifest |
 | --- | --- | --- |

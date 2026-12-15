@@ -86,7 +86,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-004 Standalone CPU delivery
 
-**Scope** The C++ packager supplies private [source and binary archives](../native-package.md). The [isolated build](../native-isolation.md) exercises the installed scientific CLI.
+**Scope** The C++ packager supplies private [source and binary archives](../guides/operations/native-package.md). The [isolated build](../guides/operations/native-isolation.md) exercises the installed scientific CLI.
 
 **Inputs** Use staged files in the Git index, a new destination and an optional trusted CMake build of the same snapshot.
 
@@ -104,10 +104,10 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-018 | `docs/native-package.md` | The source packager MUST exclude unstaged edits. | Inspect the file selection and extraction commands. Confirm both use the index even when the worktree differs. | INSPECTION | `tools/package-cpp.sh` |
-| OPS-019 | `docs/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/package-cpp.sh` |
-| OPS-020 | `docs/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/test-cpp-isolated.sh` |
-| OPS-021 | `docs/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/native-isolation.sh` |
+| OPS-018 | `docs/guides/operations/native-package.md` | The source packager MUST exclude unstaged edits. | Inspect the file selection and extraction commands. Confirm both use the index even when the worktree differs. | INSPECTION | `tools/package-cpp.sh` |
+| OPS-019 | `docs/guides/operations/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/package-cpp.sh` |
+| OPS-020 | `docs/guides/operations/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/test-cpp-isolated.sh` |
+| OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/native-isolation.sh` |
 
 ## C-OPS-005 Integrated worker images
 
@@ -214,7 +214,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-009 Standalone GPU smoke test
 
-**Scope** The [native harness](../native-gpu.md) compares resident field solves on one allocated device. It is independent of integrated Python fixture qualification.
+**Scope** The [native harness](../tutorials/native-gpu.md) compares resident field solves on one allocated device. It is independent of integrated Python fixture qualification.
 
 **Inputs** Use a matching build and an unused output directory. The optional CT template uses half-open ZYX bounds and calibrated XYZ geometry.
 
@@ -232,9 +232,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-041 | `docs/native-gpu.md` | IF a requested GPU backend fails, THEN the native smoke test MUST NOT retry on CPU. | Inspect the error path from CUDA library lookup and solver execution. Confirm that failure stops publication of a successful summary. | INSPECTION | `tests/native-gpu.sh` |
-| OPS-042 | `docs/native-gpu.md` | The smoke test MUST require identical preparation arrays across devices. | Inspect the byte comparisons for target, weights and observation masks before field acceptance. | INSPECTION | `tests/native-gpu.sh` |
-| OPS-043 | `docs/native-gpu.md` | The smoke test MUST reject scaled field differences above `1e-6`. | Inspect the field loop for finite differences scaled by `max(1, abs(cpu))` and the inclusive maximum bound. | INSPECTION | `tests/native-gpu.sh` |
+| OPS-041 | `docs/tutorials/native-gpu.md` | IF a requested GPU backend fails, THEN the native smoke test MUST NOT retry on CPU. | Inspect the error path from CUDA library lookup and solver execution. Confirm that failure stops publication of a successful summary. | INSPECTION | `tests/native-gpu.sh` |
+| OPS-042 | `docs/tutorials/native-gpu.md` | The smoke test MUST require identical preparation arrays across devices. | Inspect the byte comparisons for target, weights and observation masks before field acceptance. | INSPECTION | `tests/native-gpu.sh` |
+| OPS-043 | `docs/tutorials/native-gpu.md` | The smoke test MUST reject scaled field differences above `1e-6`. | Inspect the field loop for finite differences scaled by `max(1, abs(cpu))` and the inclusive maximum bound. | INSPECTION | `tests/native-gpu.sh` |
 
 ## C-OPS-010 SLIM crop and export comparisons
 
@@ -289,7 +289,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-012 Private remote CPU checks
 
-**Scope** The [SSH client](../remote-cpu.md) probes a private host or copies the legacy delivery ZIP for pilot or historical checks.
+**Scope** The [SSH client](../guides/operations/remote-cpu.md) probes a private host or copies the legacy delivery ZIP for pilot or historical checks.
 
 **Inputs** Supply an SSH alias and optional mode. The golden mode also takes remote absolute interpreter and CLI checkout paths.
 
@@ -307,9 +307,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-053 | `docs/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/remote_cpu_test.py` |
-| OPS-054 | `docs/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/remote_cpu_test.py` |
-| OPS-055 | `docs/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/remote_cpu_test.py` |
+| OPS-053 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/remote_cpu_test.py` |
+| OPS-054 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/remote_cpu_test.py` |
+| OPS-055 | `docs/guides/operations/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/remote_cpu_test.py` |
 
 ## C-OPS-013 Coordinated database recovery
 
@@ -355,16 +355,16 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-059 | `docs/migration/decisions/0002-pilot.md` | BEFORE candidate dispatch, the operator MUST regenerate the contract resources from the identified image. | Examine the frozen snapshot and runtime lock against the reviewed image. Confirm the runtime check regenerates matching candidate resources. | DEMONSTRATION | `studio/docs/RUNBOOK.md` |
+| OPS-059 | `docs/adr/0002-pilot.md` | BEFORE candidate dispatch, the operator MUST regenerate the contract resources from the identified image. | Examine the frozen snapshot and runtime lock against the reviewed image. Confirm the runtime check regenerates matching candidate resources. | DEMONSTRATION | `studio/docs/RUNBOOK.md` |
 | OPS-060 | `docs/migration/image.md` | The Studio capture MUST reject a CPU image. | Use the CPU variant with the historical capture and verify that snapshot creation reports the CUDA requirement. | TEST | `studio/tests/unit/test_candidate_identity.py` |
 | OPS-061 | `studio/docs/RUNBOOK.md` | The Studio capture MUST reject unversioned image references. | Request capture from `cli:latest` and verify an image selection error before Docker access. | TEST | `studio/tests/unit/test_candidate_identity.py` |
 | OPS-062 | `studio/docs/RUNBOOK.md` | The Studio contract loader MUST reject a conflicting runtime lock. | Supply a valid contract digest and a different adjacent runtime identity. Check that loading raises a lock error. | TEST | `studio/tests/unit/test_candidate_identity.py` |
 
 ## C-OPS-015 Local event log and watchdog
 
-**Scope** The standalone command records each working invocation for an operator on the same host. See the [event log guide](../native-events.md) for records, limits and exclusions.
+**Scope** The standalone command records each working invocation for an operator on the same host. See the [event log guide](../guides/operations/native-events.md) for records, limits and exclusions.
 
-**Inputs** Supply `--output` to a command that can change it. Nine [environment variables](../native-events.md#find-the-log) select the file, the policy and the limits.
+**Inputs** Supply `--output` to a command that can change it. Nine [environment variables](../guides/operations/native-events.md#find-the-log) select the file, the policy and the limits.
 
 **Preconditions** The parent of the output path accepts a new private file. Read-only commands and `mcp` are outside this contract.
 
@@ -380,25 +380,25 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-063 | `docs/native-events.md` | WHEN a working command starts, the command MUST append a `run.start` record to the sibling event log. | Run the demo in a new directory. Check the schema name and command in the first line of `scan.events.jsonl`. | TEST | `tests/native-events.sh` |
-| OPS-064 | `docs/native-events.md` | WHEN a pipeline stage ends, the engine MUST append a `stage.end` record with the final status. | Run the demo. Count one `stage.start` and one `stage.end` with status `ok` for each of five stages. | TEST | `tests/native-events.sh` |
-| OPS-065 | `docs/native-events.md` | IF a command fails, THEN the command MUST record the complete error message before `run.end`. | Repeat the demo on its existing directory. Check the `error` record and the `run.end` record with exit code 1. | TEST | `tests/native-events.sh` |
-| OPS-066 | `docs/native-events.md` | The event writer MUST preserve an error message of 5000 bytes without truncation. | Record a 5000-byte message. Compare the parsed `message` member with the original text. | TEST | `tests/native/events.cpp` |
-| OPS-067 | `docs/native-events.md` | IF the process receives SIGKILL, THEN the event log MUST contain only complete JSON lines. | Kill a child that writes progress and heartbeats. Parse every line and confirm the absence of `run.end`. | TEST | `tests/native/events.cpp` |
-| OPS-068 | `docs/native-events.md` | IF no progress occurs within the stall limit, THEN the watchdog MUST record one `stall` warning. | Set a 0.1 s limit and wait without progress. Report progress and wait again. Count two warnings for two episodes. | TEST | `tests/native/events.cpp` |
-| OPS-069 | `docs/native-events.md` | WHILE the policy is `stop`, the watchdog MUST request a pause for each warning. | Select the stop policy and exceed the stall limit. Check that `stop_requested` changes from false to true. | TEST | `tests/native/events.cpp` |
-| OPS-070 | `docs/native-events.md` | IF a reported residual is not finite, THEN the event writer MUST record a `residual_nonfinite` warning. | Report a NaN residual. Check one warning and a `null` residual in the progress record. | TEST | `tests/native/events.cpp` |
-| OPS-071 | `docs/native-events.md` | The `verify` and `status` commands MUST NOT create an event log. | Run `verify` and `status` on a completed demo. Confirm that no log exists beside the workflow directory. | TEST | `tests/native-events.sh` |
-| OPS-072 | `docs/native-events.md` | WHEN an attempt resumes a workflow, the command MUST append to the existing log with the next attempt number. | Pause a run at the field stage and resume it. Check attempt 2 in the last record and five stage starts in total. | TEST | `tests/native-events.sh` |
-| OPS-073 | `docs/native-events.md` | IF a fatal signal arrives, THEN the engine MUST append a `crash` record with the signal number. | Raise SIGSEGV in a child with an open log. Check one `crash` record with signal 11. | TEST | `tests/native/events.cpp` |
-| OPS-074 | `docs/native-events.md` | WHEN the condition of a stall warning ends, the watchdog MUST append a `recovered` record. | Exceed the stall limit and then report progress. Count one `recovered` record. | TEST | `tests/native/events.cpp` |
-| OPS-075 | `docs/native-events.md` | WHERE the NVIDIA management library is present, the watchdog MUST add one `gpus` entry for each visible GPU to the heartbeat. | Load a stand-in library with two devices. Check two `gpus` entries with their counters in each heartbeat. | TEST | `tests/native/events.cpp` |
-| OPS-076 | `docs/native-events.md` | The watchdog MUST NOT request a pause for a `gpu_idle` warning. | Select the stop policy with two idle devices. Check one warning with action `none` and no stop request. | TEST | `tests/native/events.cpp` |
-| OPS-077 | `docs/native-events.md` | WHEN a worker attempt starts work, the worker MUST append its records to the log beside the job output. | Run one paused worker job. Check one `run.start` with a `worker` command and a `run.end` with exit code 3. | TEST | `tests/native-worker.sh` |
+| OPS-063 | `docs/guides/operations/native-events.md` | WHEN a working command starts, the command MUST append a `run.start` record to the sibling event log. | Run the demo in a new directory. Check the schema name and command in the first line of `scan.events.jsonl`. | TEST | `tests/native-events.sh` |
+| OPS-064 | `docs/guides/operations/native-events.md` | WHEN a pipeline stage ends, the engine MUST append a `stage.end` record with the final status. | Run the demo. Count one `stage.start` and one `stage.end` with status `ok` for each of five stages. | TEST | `tests/native-events.sh` |
+| OPS-065 | `docs/guides/operations/native-events.md` | IF a command fails, THEN the command MUST record the complete error message before `run.end`. | Repeat the demo on its existing directory. Check the `error` record and the `run.end` record with exit code 1. | TEST | `tests/native-events.sh` |
+| OPS-066 | `docs/guides/operations/native-events.md` | The event writer MUST preserve an error message of 5000 bytes without truncation. | Record a 5000-byte message. Compare the parsed `message` member with the original text. | TEST | `tests/native/events.cpp` |
+| OPS-067 | `docs/guides/operations/native-events.md` | IF the process receives SIGKILL, THEN the event log MUST contain only complete JSON lines. | Kill a child that writes progress and heartbeats. Parse every line and confirm the absence of `run.end`. | TEST | `tests/native/events.cpp` |
+| OPS-068 | `docs/guides/operations/native-events.md` | IF no progress occurs within the stall limit, THEN the watchdog MUST record one `stall` warning. | Set a 0.1 s limit and wait without progress. Report progress and wait again. Count two warnings for two episodes. | TEST | `tests/native/events.cpp` |
+| OPS-069 | `docs/guides/operations/native-events.md` | WHILE the policy is `stop`, the watchdog MUST request a pause for each warning. | Select the stop policy and exceed the stall limit. Check that `stop_requested` changes from false to true. | TEST | `tests/native/events.cpp` |
+| OPS-070 | `docs/guides/operations/native-events.md` | IF a reported residual is not finite, THEN the event writer MUST record a `residual_nonfinite` warning. | Report a NaN residual. Check one warning and a `null` residual in the progress record. | TEST | `tests/native/events.cpp` |
+| OPS-071 | `docs/guides/operations/native-events.md` | The `verify` and `status` commands MUST NOT create an event log. | Run `verify` and `status` on a completed demo. Confirm that no log exists beside the workflow directory. | TEST | `tests/native-events.sh` |
+| OPS-072 | `docs/guides/operations/native-events.md` | WHEN an attempt resumes a workflow, the command MUST append to the existing log with the next attempt number. | Pause a run at the field stage and resume it. Check attempt 2 in the last record and five stage starts in total. | TEST | `tests/native-events.sh` |
+| OPS-073 | `docs/guides/operations/native-events.md` | IF a fatal signal arrives, THEN the engine MUST append a `crash` record with the signal number. | Raise SIGSEGV in a child with an open log. Check one `crash` record with signal 11. | TEST | `tests/native/events.cpp` |
+| OPS-074 | `docs/guides/operations/native-events.md` | WHEN the condition of a stall warning ends, the watchdog MUST append a `recovered` record. | Exceed the stall limit and then report progress. Count one `recovered` record. | TEST | `tests/native/events.cpp` |
+| OPS-075 | `docs/guides/operations/native-events.md` | WHERE the NVIDIA management library is present, the watchdog MUST add one `gpus` entry for each visible GPU to the heartbeat. | Load a stand-in library with two devices. Check two `gpus` entries with their counters in each heartbeat. | TEST | `tests/native/events.cpp` |
+| OPS-076 | `docs/guides/operations/native-events.md` | The watchdog MUST NOT request a pause for a `gpu_idle` warning. | Select the stop policy with two idle devices. Check one warning with action `none` and no stop request. | TEST | `tests/native/events.cpp` |
+| OPS-077 | `docs/guides/operations/native-events.md` | WHEN a worker attempt starts work, the worker MUST append its records to the log beside the job output. | Run one paused worker job. Check one `run.start` with a `worker` command and a `run.end` with exit code 3. | TEST | `tests/native-worker.sh` |
 
 ## C-OPS-016 Local run monitoring
 
-**Scope** The `monitor` and `report` commands read one [local event log](../native-events.md#monitor-a-run) for an operator. They use no other source.
+**Scope** The `monitor` and `report` commands read one [local event log](../guides/operations/native-events.md#monitor-a-run) for an operator. They use no other source.
 
 **Inputs** Supply `--output DIR` or `--log FILE`. `monitor` also accepts `--once` and `--interval`.
 
@@ -416,17 +416,17 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-078 | `docs/native-events.md` | The readers MUST NOT modify the event log. | Hash the log of a finished demo. Run `monitor` and `report`. Compare the hash. | TEST | `tests/native-events.sh` |
-| OPS-079 | `docs/native-events.md` | IF the latest attempt ended with an error, THEN the `monitor` command MUST exit with code 6. | Repeat the demo on its existing directory. Check exit code 6 and the error text in the snapshot. | TEST | `tests/native-events.sh` |
-| OPS-080 | `docs/native-events.md` | IF the latest attempt ended paused, THEN the `monitor` command MUST exit with code 3. | Stop a run at the field stage. Check exit code 3 from `monitor --once`. | TEST | `tests/native-events.sh` |
-| OPS-081 | `docs/native-events.md` | WHILE a warning is active on an open attempt, the snapshot MUST report exit code 5. | Exceed the stall limit in a live process. Check the `warning` state and code 5. | TEST | `tests/native/events.cpp` |
-| OPS-082 | `docs/native-events.md` | IF the recorded process no longer exists without an end record, THEN the snapshot MUST report the state `lost`. | Record a start for a live process and kill it. Check the `lost` state and exit code 6. | TEST | `tests/native-events.sh` |
-| OPS-083 | `docs/native-events.md` | IF a log line is not a complete JSON object, THEN the readers MUST count it in `skipped_lines`. | Append three damaged lines. Check `skipped_lines` 3 and unchanged attempts in the report. | TEST | `tests/native/events.cpp` |
-| OPS-084 | `docs/native-events.md` | WHEN `monitor` follows an open attempt, the command MUST return after the attempt ends. | Follow a live run with a 0.05 s interval. Check that the last line reports the `ok` state. | TEST | `tests/native-events.sh` |
+| OPS-078 | `docs/guides/operations/native-events.md` | The readers MUST NOT modify the event log. | Hash the log of a finished demo. Run `monitor` and `report`. Compare the hash. | TEST | `tests/native-events.sh` |
+| OPS-079 | `docs/guides/operations/native-events.md` | IF the latest attempt ended with an error, THEN the `monitor` command MUST exit with code 6. | Repeat the demo on its existing directory. Check exit code 6 and the error text in the snapshot. | TEST | `tests/native-events.sh` |
+| OPS-080 | `docs/guides/operations/native-events.md` | IF the latest attempt ended paused, THEN the `monitor` command MUST exit with code 3. | Stop a run at the field stage. Check exit code 3 from `monitor --once`. | TEST | `tests/native-events.sh` |
+| OPS-081 | `docs/guides/operations/native-events.md` | WHILE a warning is active on an open attempt, the snapshot MUST report exit code 5. | Exceed the stall limit in a live process. Check the `warning` state and code 5. | TEST | `tests/native/events.cpp` |
+| OPS-082 | `docs/guides/operations/native-events.md` | IF the recorded process no longer exists without an end record, THEN the snapshot MUST report the state `lost`. | Record a start for a live process and kill it. Check the `lost` state and exit code 6. | TEST | `tests/native-events.sh` |
+| OPS-083 | `docs/guides/operations/native-events.md` | IF a log line is not a complete JSON object, THEN the readers MUST count it in `skipped_lines`. | Append three damaged lines. Check `skipped_lines` 3 and unchanged attempts in the report. | TEST | `tests/native/events.cpp` |
+| OPS-084 | `docs/guides/operations/native-events.md` | WHEN `monitor` follows an open attempt, the command MUST return after the attempt ends. | Follow a live run with a 0.05 s interval. Check that the last line reports the `ok` state. | TEST | `tests/native-events.sh` |
 
 ## C-OPS-017 Complete solver error text
 
-**Scope** The C entry points of the field library report failures to C++ and C callers. See the [error text section](../native-events.md#complete-error-text).
+**Scope** The C entry points of the field library report failures to C++ and C callers. See the [error text section](../guides/operations/native-events.md#complete-error-text).
 
 **Inputs** A caller supplies an optional 256-byte buffer to a `wf_*` entry point.
 
@@ -444,8 +444,8 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-085 | `docs/native-events.md` | WHEN a `wf_*` entry point fails, the library MUST keep the complete error text for the calling thread. | Report a 5013-byte message. Compare `wf_last_error_v1` with the message and the buffer with its first 255 bytes. | TEST | `tests/native/error_text.cpp` |
-| OPS-086 | `docs/native-events.md` | The library MUST keep a separate error text for each thread. | Record a failure on one thread. Check an empty text on a new thread. | TEST | `tests/native/error_text.cpp` |
+| OPS-085 | `docs/guides/operations/native-events.md` | WHEN a `wf_*` entry point fails, the library MUST keep the complete error text for the calling thread. | Report a 5013-byte message. Compare `wf_last_error_v1` with the message and the buffer with its first 255 bytes. | TEST | `tests/native/error_text.cpp` |
+| OPS-086 | `docs/guides/operations/native-events.md` | The library MUST keep a separate error text for each thread. | Record a failure on one thread. Check an empty text on a new thread. | TEST | `tests/native/error_text.cpp` |
 
 ## C-OPS-018 Failure handling in the standalone command
 
@@ -467,9 +467,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-087 | `docs/native-events.md` | WHEN a command fails, the command MUST record the failure class in the `error` record and on standard error. | Repeat a demo into an existing directory. Check class `input` in the log, on standard error and as `error_class` in `monitor`. | TEST | `tests/native-events.sh` |
-| OPS-088 | `docs/native-sweeps.md` | WHEN `scroll solve` takes the workspace lock, the solver MUST remove stale `.sweep-*` staging directories. | Plant a hidden sweep copy. Check that the next solve removes it. | TEST | `tests/native-integration.sh` |
-| OPS-089 | `docs/native-sweeps.md` | WHEN `--keep-sweeps K` is set, the solver MUST keep the field of the latest K sweeps and the receipt chain of all sweeps. | Solve with `--keep-sweeps 1`. Check the `PRUNED` marker of sweep 0, the retained latest field, a verified replay and a rejected replay after the marker is removed. | TEST | `tests/native-integration.sh` |
-| OPS-090 | `docs/native-sweeps.md` | IF the output filesystem cannot hold one more generation, THEN the solver MUST fail before the sweep starts. | Inspect the free space check and the `posix_fallocate` reservation in `scroll_solve`. | INSPECTION | `engine/src/workflow/sweeps.cpp` |
-| OPS-091 | `docs/native-events.md` | WHEN a second SIGINT or SIGTERM arrives, the command MUST end at once with the default action. | Inspect the signal handlers of the workflow and prepared commands. | INSPECTION | `apps/native/workflow.cpp` |
-| OPS-092 | `docs/native-events.md` | WHEN a system call fails, the error MUST carry the errno text. | Inspect `wf::sys::require_io` and its use at file, sync and publication calls. | INSPECTION | `engine/src/workflow/system_error.hpp` |
+| OPS-087 | `docs/guides/operations/native-events.md` | WHEN a command fails, the command MUST record the failure class in the `error` record and on standard error. | Repeat a demo into an existing directory. Check class `input` in the log, on standard error and as `error_class` in `monitor`. | TEST | `tests/native-events.sh` |
+| OPS-088 | `docs/guides/field/native-sweeps.md` | WHEN `scroll solve` takes the workspace lock, the solver MUST remove stale `.sweep-*` staging directories. | Plant a hidden sweep copy. Check that the next solve removes it. | TEST | `tests/native-integration.sh` |
+| OPS-089 | `docs/guides/field/native-sweeps.md` | WHEN `--keep-sweeps K` is set, the solver MUST keep the field of the latest K sweeps and the receipt chain of all sweeps. | Solve with `--keep-sweeps 1`. Check the `PRUNED` marker of sweep 0, the retained latest field, a verified replay and a rejected replay after the marker is removed. | TEST | `tests/native-integration.sh` |
+| OPS-090 | `docs/guides/field/native-sweeps.md` | IF the output filesystem cannot hold one more generation, THEN the solver MUST fail before the sweep starts. | Inspect the free space check and the `posix_fallocate` reservation in `scroll_solve`. | INSPECTION | `engine/src/workflow/sweeps.cpp` |
+| OPS-091 | `docs/guides/operations/native-events.md` | WHEN a second SIGINT or SIGTERM arrives, the command MUST end at once with the default action. | Inspect the signal handlers of the workflow and prepared commands. | INSPECTION | `apps/native/workflow.cpp` |
+| OPS-092 | `docs/guides/operations/native-events.md` | WHEN a system call fails, the error MUST carry the errno text. | Inspect `wf::sys::require_io` and its use at file, sync and publication calls. | INSPECTION | `engine/src/workflow/system_error.hpp` |

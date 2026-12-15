@@ -1,7 +1,7 @@
 # From a calibrated CT to a verified sheet
 
-Use `sprezzatura scroll run` to run [preparation](native-prepare-grid.md),
-[global Schwarz sweeps](native-sweeps.md), [slab extraction](native-slabs.md)
+Use `sprezzatura scroll run` to run [preparation](../guides/field/native-prepare-grid.md),
+[global Schwarz sweeps](../guides/field/native-sweeps.md), [slab extraction](../guides/surfaces/native-slabs.md)
 and CT projection in one workspace. This CPU route uses the native
 executable throughout. Keep all files on a trusted local POSIX filesystem.
 Repeat the invocation to continue a paused run or check an existing result.
@@ -66,15 +66,15 @@ A numerical tolerance alone cannot establish segmentation accuracy.
   CT. This path resolves relative to the volume file. Supply `ct_grid`
   with explicit XYZ origin and spacing in µm when the rendering CT has
   different sampling. A shared CT must keep its original calibration.
-  For [tiled inference](native-infer-tiles.md) point `source` to the
+  For [tiled inference](../guides/models/native-infer-tiles.md) point `source` to the
   exported preparation file and `ct` to the corresponding original CT.
   Copy `ct_grid` from the prediction receipt for a cropped input.
   Different array extents require explicit CT geometry.
 * The surface uses the [regular surface settings](native-workflow.md).
   Specify `slab_cells` in 1 through Z minus one. Use one explicit
-  `level` or an ordered `levels` array for [sheet batches](native-sheets.md).
+  `level` or an ordered `levels` array for [sheet batches](../guides/surfaces/native-sheets.md).
   Consecutive open spiral turns can also use a top-level
-  [stitch request](native-stitch.md). This path uses CPU projection.
+  [stitch request](../guides/surfaces/native-stitch.md). This path uses CPU projection.
 * `VOLUME.json` pins the source, CT, inputs and executable. The direct
   children are `prepare/` when needed, `solve/`, `surface_input/` and
   `products/`. Only a converged field reaches the product stage.
@@ -90,11 +90,11 @@ A numerical tolerance alone cannot establish segmentation accuracy.
 
 Observation preparation, field updates and field reads are blockwise.
 Budget disk for staging, preparation and solver generations. Reading a
-compressed archive can still require one complete tile in RAM. The [global solver](native-sweeps.md#objective-and-limits) reads sparse
+compressed archive can still require one complete tile in RAM. The [global solver](../guides/field/native-sweeps.md#objective-and-limits) reads sparse
 constraints and Qual inputs in pages. Allow disk space for pooled coverage
 and sorted seed runs. Allow memory for the page cache and all local
 terms in each active window. The resulting mesh
 and raster still need memory. The renderer samples one layer in batches. Plan slab depth with the full XY
 plane size. A large Z dimension alone does not require a resident field.
-Inspect the [tests](../tests/native-volume.sh) for corruption, restart
+Inspect the [tests](../../tests/native-volume.sh) for corruption, restart
 and calibration cases. Real scrolls require independent physical review.

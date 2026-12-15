@@ -1,6 +1,6 @@
 # Native field solves from Python
 
-`sprezzatura.field.solve_field` runs the [field ABI](../engine/include/wf/field.h)
+`sprezzatura.field.solve_field` runs the [field ABI](../../engine/include/wf/field.h)
 in the current process. The caller supplies an entire grid or an already
 restricted block. Each successful call returns a new NumPy field and a JSON-compatible
 solver receipt. The caller owns both outputs. The solver writes no
@@ -48,14 +48,14 @@ assert info["library_sha256"] == library_digest("cpu")
 ## Inputs and numerical contract
 
 The positional parameters follow Core's `field_solver.solve_field`. The
-[SDK entry point](specs/sdk.md) defaults to `dtype="float64"` and
+[SDK entry point](../specs/sdk.md) defaults to `dtype="float64"` and
 `preconditioner="jacobi"`.
 Jacobi accepts `dtype="float32"` on CPU and CUDA. The SDK returns an FP64
 array in both modes to preserve the original hard values. In FP32 mode
 the free values are exact widenings of FP32 iterates. The receipt's `dtype`
 identifies iteration precision. The solver checks the original system's
 residual in FP64, including at zero budget. See [FP32 Jacobi](field-cpu.md#fp32-jacobi).
-FP64 CPU solves also support [AMG and spectral preconditioning](field-preconditioners.md).
+FP64 CPU solves also support [AMG and spectral preconditioning](../explanation/field-preconditioners.md).
 CUDA supports Jacobi only. The SDK rejects other precisions, a prepared
 workspace, `return_tensor=True` and kernel overrides. It keeps the requested
 device and propagates failures. To call this implementation through Core,

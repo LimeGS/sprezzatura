@@ -206,6 +206,34 @@ and density are stored every 34.56 µm, so neither route drops them; the surface
 (`cos`, stored every 17.28 µm) is read at every other sample and only places the mesh
 levels. Rendering is independent of both (see `render-ct`).
 
+### Winding-surface for the whole scroll (`--winding-inference scroll`, the default)
+
+With `--surface-model winding-surface`, the plan writes `winding-surface/PLAN.json`: one
+grid of model windows (`--winding-tile-size`, default 192 CT voxels) over every supported
+tile. Window starts lie on the field lattice and neighbours share `--winding-overlap` voxels
+(default 32, a multiple of the field/CT ratio). `scroll tiles` first runs
+`scroll surface`, one shard per GPU, then solves the tiles.
+
+For each window the GPU orients the unit normals to the Gaussian-smoothed phase gradient
+in float64, as the per-tile path does. It keeps only the field nodes, every ratio-th
+voxel: probability, oriented normals, phase, the full-resolution phase gradient, the
+feather weight and the FP16 embedding. A 192-voxel window at ratio 4 is an uncompressed
+12 MB archive instead of a 0.5 GB compressed one. At the nodes these fields equal the
+per-tile path's fields for the same window (`tests/test_winding_surface_scroll.py`), so the
+field observations are unchanged. Phase pairs, embedding pairs, fibre cuts and tile
+couplings now sample the node grid instead of every voxel.
+
+`scroll surface` synchronises the Z2 signs of the whole grid once and publishes
+`winding-surface/winding_tiles.json` with `tile_signs`. Each tile imports it with
+`--winding-tiles` at `--stride` equal to the ratio. It reads and verifies only the windows
+that touch its observation box and uses their global signs, so neighbouring tiles agree on
+orientation. Windows are inferred once, not once per overlapping tile.
+
+`--winding-batch` (default 2) sets windows per forward pass. `--winding-compile` wraps
+the model with `torch.compile`. `--winding-air-max V` skips the model for windows whose CT
+never exceeds `V`, as for windows made only of `invalid_value`. `--winding-inference tile`
+restores the 2.1 recipe, where each tile infers its own CT-resolution windows.
+
 ## 3. Run the tiles
 
 ```sh

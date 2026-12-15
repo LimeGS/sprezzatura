@@ -152,14 +152,37 @@ def _canonical_channel_last(
     return out
 
 
-def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str | None = None) -> dict[str, Any]:
-    """Load and SHA-verify a winding-tiles-v1 manifest and every tile archive."""
+def load_winding_tiles_manifest(
+    source: dict[str, Any],
+    *,
+    expected_frame: str | None = None,
+    box_xyz: tuple[ArrayLike, ArrayLike] | None = None,
+) -> dict[str, Any]:
+    """Load and SHA-verify a winding-tiles-v1 manifest and its tile archives.
+
+    ``box_xyz`` (physical lower and upper corners) keeps only the tiles that intersect the
+    box and verifies only their archives. A manifest of one global window grid can hold
+    tens of thousands of tiles, of which one field tile touches a few hundred. Optional
+    ``tile_signs`` (one +1 or -1 per tile, from one global Z2 synchronisation) and ``sync``
+    (its audit) are returned for the kept tiles.
+    """
     manifest_path = Path(source["path"]).resolve()
     actual = sha256(manifest_path)
     if source.get("sha256") is not None and actual != source["sha256"]:
         raise ValueError(f"winding_tiles manifest hash mismatch: {manifest_path}")
     manifest = _strict_json(manifest_path.read_text(), "winding_tiles manifest")
-    allowed = {"schema", "frame", "voxel_um", "spacing_xyz", "tiles", "model", "checkpoint_sha256", "ct_sha256"}
+    allowed = {
+        "schema",
+        "frame",
+        "voxel_um",
+        "spacing_xyz",
+        "tiles",
+        "model",
+        "checkpoint_sha256",
+        "ct_sha256",
+        "tile_signs",
+        "sync",
+    }
     if manifest.get("schema") != "winding-tiles-v1" or set(manifest) - allowed:
         raise ValueError("unsupported winding_tiles manifest schema or unknown keys")
     declared_frame = frame(manifest["frame"])
@@ -178,11 +201,24 @@ def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str |
     if not isinstance(raw_tiles, list) or not raw_tiles:
         raise ValueError("winding_tiles manifest must contain a nonempty list of tiles")
 
+    raw_signs = manifest.get("tile_signs")
+    if raw_signs is not None and (
+        not isinstance(raw_signs, list)
+        or len(raw_signs) != len(raw_tiles)
+        or any(type(v) is not int or v not in (-1, 1) for v in raw_signs)
+    ):
+        raise ValueError("tile_signs must list +1 or -1 for every tile")
+    if box_xyz is not None:
+        box_lo = xyz(box_xyz[0], "box lower corner")
+        box_hi = xyz(box_xyz[1], "box upper corner")
+        if (box_hi < box_lo).any():
+            raise ValueError("box upper corner lies below its lower corner")
     seen_ids: set[str] = set()
+    kept_signs: list[int] = []
     normalized_tiles: list[dict[str, Any]] = []
     tile_allowed = {"id", "path", "sha256", "origin_xyz", "shape_zyx", "spacing_xyz"}
     tile_required = {"id", "path", "sha256", "origin_xyz", "shape_zyx"}
-    for entry in raw_tiles:
+    for index, entry in enumerate(raw_tiles):
         if not isinstance(entry, dict) or tile_required - entry.keys() or set(entry) - tile_allowed:
             raise ValueError("invalid winding tile entry")
         tid = entry["id"]
@@ -190,9 +226,6 @@ def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str |
             raise ValueError("tile id must be a unique nonempty string")
         seen_ids.add(tid)
         digest = _check_sha256_hex(entry["sha256"], f"tile {tid} sha256")
-        tile_path = (manifest_path.parent / str(entry["path"])).resolve()
-        if sha256(tile_path) != digest:
-            raise ValueError(f"tile hash mismatch: {tid}")
         tile_origin = xyz(entry["origin_xyz"], f"tile {tid} origin_xyz")
         tile_shape = _check_shape_zyx(entry["shape_zyx"], f"tile {tid} shape_zyx")
         tile_spacing = (
@@ -200,6 +233,15 @@ def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str |
             if "spacing_xyz" in entry
             else default_spacing.copy()
         )
+        if box_xyz is not None:
+            tile_hi = tile_origin + (np.asarray(tile_shape[::-1], dtype=np.float64) - 1.0) * tile_spacing
+            if (tile_hi < box_lo - 1e-9).any() or (tile_origin > box_hi + 1e-9).any():
+                continue
+        tile_path = (manifest_path.parent / str(entry["path"])).resolve()
+        if sha256(tile_path) != digest:
+            raise ValueError(f"tile hash mismatch: {tid}")
+        if raw_signs is not None:
+            kept_signs.append(int(raw_signs[index]))
         normalized_tiles.append(
             dict(
                 id=tid,
@@ -210,6 +252,8 @@ def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str |
                 shape_zyx=list(tile_shape),
             )
         )
+    if not normalized_tiles:
+        raise ValueError("no winding tile intersects the requested box")
     return dict(
         schema="winding-tiles-v1",
         frame=declared_frame,
@@ -220,6 +264,8 @@ def load_winding_tiles_manifest(source: dict[str, Any], *, expected_frame: str |
         tiles=normalized_tiles,
         model=manifest.get("model"),
         checkpoint_sha256=manifest.get("checkpoint_sha256"),
+        tile_signs=kept_signs if raw_signs is not None else None,
+        sync=manifest.get("sync"),
     )
 
 
@@ -248,6 +294,7 @@ def load_tile_arrays(entry: dict[str, Any]) -> WindingTile:
         if phase.shape != shape:
             raise ValueError(f"tile {entry.get('id', path)} phase shape mismatch")
         raw_normals = _canonical_channel_last(np.asarray(data[norm_key], dtype=np.float64), shape, 3, "normal_xyz")
+        reduced = reduced_tile_fields(data, files, shape, entry)
         emb: NDArray[np.float32] | None = None
         if "embedding" in files:
             raw_emb = _canonical_channel_last(np.asarray(data["embedding"], dtype=np.float32), shape, None, "embedding")
@@ -261,7 +308,11 @@ def load_tile_arrays(entry: dict[str, Any]) -> WindingTile:
                 where=enorm > 1e-6,
             ).astype(np.float32)
     prob = np.clip(prob, 0.0, 1.0)
-    aligned_n, grad_phi = orient_tile_normals_to_phase(raw_normals, phase, prob, spacing)
+    if reduced is not None:
+        aligned_n, grad_phi, feather = raw_normals.astype(np.float32), reduced[0], reduced[1]
+    else:
+        aligned_n, grad_phi = orient_tile_normals_to_phase(raw_normals, phase, prob, spacing)
+        feather = tile_feather_weights(shape)
     return WindingTile(
         tile_id=str(entry["id"]),
         origin_xyz=origin,
@@ -271,10 +322,33 @@ def load_tile_arrays(entry: dict[str, Any]) -> WindingTile:
         normal_xyz=aligned_n,
         phase=phase,
         embedding=emb,
-        feather=tile_feather_weights(shape),
+        feather=feather,
         grad_phi_xyz=grad_phi,
         sha256=entry.get("sha256"),
     )
+
+
+def reduced_tile_fields(
+    data: Any, files: set[str], shape: tuple[int, int, int], entry: dict[str, Any]
+) -> tuple[NDArray[np.float64], NDArray[np.float32]] | None:
+    """Phase gradient and feather of a reduced tile (one with ``grad_phi_xyz``), else None.
+
+    A reduced tile stores its fields at every k-th node of the full-resolution model window:
+    normals already oriented to +grad(phase), the phase gradient computed at full
+    resolution and the full-resolution feather. Recomputing them from the decimated arrays
+    would change the gradient and widen the feather ramp k times, so they are stored.
+    """
+    if "grad_phi_xyz" not in files:
+        return None
+    if "feather" not in files:
+        raise ValueError(f"reduced tile {entry.get('id')} must store its feather")
+    grad = _canonical_channel_last(np.asarray(data["grad_phi_xyz"], dtype=np.float64), shape, 3, "grad_phi_xyz")
+    feather = np.asarray(data["feather"], dtype=np.float32)
+    if feather.shape != shape:
+        raise ValueError(f"tile {entry.get('id')} feather shape mismatch")
+    if not (np.isfinite(grad).all() and np.isfinite(feather).all()) or (feather < 0.0).any():
+        raise ValueError(f"tile {entry.get('id')} reduced fields must be finite, feather nonnegative")
+    return grad, feather
 
 
 def _open_4d_source(source: dict[str, Any], *, require_stored_chunks: bool = False) -> Any:

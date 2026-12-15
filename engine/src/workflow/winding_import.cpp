@@ -76,17 +76,56 @@ Array feather(Shape shape) {
 } // namespace
 
 std::function<std::vector<double>(std::size_t)> winding_embedding(const Source& source) {
-    auto read=arrays::npz_vectors(source.path,source.key,source.winding_shape);
-    auto first=read(0);
+    const bool cropped=!source.lo.empty();
+    const Shape full=cropped ? Shape{source.hi[0],source.hi[1],source.hi[2]} : source.winding_shape;
+    auto read=arrays::npz_vectors(source.path,source.key,full);
+    // A crop maps its flat index to the flat index of the stored tile.
+    auto map=[cropped,full,lo=source.lo,shape=source.winding_shape](std::size_t index) {
+        if (!cropped) return index;
+        const auto x=index%shape[2], y=index/shape[2]%shape[1], z=index/shape[2]/shape[1];
+        return ((z+lo[0])*full[1]+y+lo[1])*full[2]+x+lo[2];
+    };
+    auto first=read(map(0));
     normalize_embedding(first);
-    return [read=std::move(read)](std::size_t index) {
-        auto values=read(index);
+    return [read=std::move(read),map](std::size_t index) {
+        auto values=read(map(index));
         normalize_embedding(values);
         return values;
     };
 }
 
+namespace {
+// The crop [lo, lo+shape) of a C-order array whose leading axes are `full`.
+Array crop(const Array& a, const Shape& full, const std::vector<std::size_t>& lo, const Shape& shape) {
+    const std::size_t channels=a.data.size()/(full[0]*full[1]*full[2]);
+    Array out{{shape[0],shape[1],shape[2]},{},a.dtype};
+    if (a.shape.size()==4) out.shape.push_back(channels);
+    out.data.resize(shape[0]*shape[1]*shape[2]*channels);
+    std::size_t o=0;
+    for (std::size_t z=0; z<shape[0]; ++z)
+        for (std::size_t y=0; y<shape[1]; ++y) {
+            const auto start=(((z+lo[0])*full[1]+y+lo[1])*full[2]+lo[2])*channels;
+            std::copy_n(a.data.begin()+static_cast<std::ptrdiff_t>(start),shape[2]*channels,
+                        out.data.begin()+static_cast<std::ptrdiff_t>(o));
+            o+=shape[2]*channels;
+        }
+    return out;
+}
+} // namespace
+
 Array read_winding_member(const Source& source) {
+    if (!source.lo.empty()) {
+        if (source.lo.size()!=3 || source.hi.size()!=3) throw Error("invalid winding crop");
+        Source whole=source;
+        whole.lo.clear();
+        whole.hi.clear();
+        const Shape full{source.hi[0],source.hi[1],source.hi[2]};
+        for (int d=0; d<3; ++d)
+            if (source.winding_shape[d]<1 || source.lo[d]+source.winding_shape[d]>full[d])
+                throw Error("winding crop outside its tile");
+        whole.winding_shape=full;
+        return crop(read_winding_member(whole),full,source.lo,source.winding_shape);
+    }
     const auto& shape=source.winding_shape;
     const auto& key=source.key;
     std::size_t count=1;
@@ -99,7 +138,7 @@ Array read_winding_member(const Source& source) {
     const auto invalid=[&]{ return Error("invalid winding member " + key + " in " + source.path.string()); };
     for (auto v : a.data) if (!std::isfinite(v)) throw invalid();
     const std::vector<std::size_t> spatial(shape.begin(),shape.end());
-    if (key=="embedding" || key=="normal_xyz" || key=="normal") {
+    if (key=="embedding" || key=="normal_xyz" || key=="normal" || key=="grad_phi_xyz") {
         if (a.shape.size()!=4 || a.data.empty()) throw invalid();
         if (!std::equal(shape.begin(),shape.end(),a.shape.begin())) {
             if (!std::equal(shape.begin(),shape.end(),a.shape.begin()+1)) throw invalid();
@@ -147,7 +186,21 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     };
     pin(path,file_hash(path));
     const auto j=read_json(path);
-    keys(j,{"schema","frame","voxel_um","spacing_xyz","tiles","model","checkpoint_sha256","ct_sha256"});
+    keys(j,{"schema","frame","voxel_um","spacing_xyz","tiles","model","checkpoint_sha256","ct_sha256",
+            "tile_signs","sync"});
+    // A whole-scroll manifest carries global signs. Its tiles may extend past
+    // the grid: tiles outside it are skipped and the rest are cropped to it.
+    const bool global=j.has("tile_signs");
+    std::vector<int> global_signs;
+    if (global) {
+        for (const auto& v : j.at("tile_signs").array()) {
+            const double sign=v.number();
+            if (sign!=1 && sign!=-1) throw Error("winding tile signs must be +1 or -1");
+            global_signs.push_back(static_cast<int>(sign));
+        }
+        if (global_signs.size()!=j.at("tiles").array().size())
+            throw Error("one winding tile sign per tile is required");
+    }
     if (j.at("schema").str()!="winding-tiles-v1" || j.at("frame").str()!=r.frame ||
         !(j.at("voxel_um").number()>0)) throw Error("invalid winding manifest schema, frame or voxel size");
     spacing(j,r.source_geometry());
@@ -167,7 +220,10 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     std::vector<bool> covered(resident ? count : 0);
     std::set<std::string> ids;
     std::vector<Predictions> predictions;
+    std::size_t index=0;
     for (const auto& tile : j.at("tiles").array()) {
+        const int global_sign=global ? global_signs[index] : 0;
+        ++index;
         keys(tile,{"id","path","sha256","origin_xyz","shape_zyx","spacing_xyz"});
         const auto& id=tile.at("id").str();
         if (id.find_first_not_of(" \t\r\n")==std::string::npos || !ids.insert(id).second)
@@ -175,18 +231,33 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         if (tile.has("spacing_xyz")) spacing(tile,r.source_geometry());
         const auto& origin=triple(tile.at("origin_xyz"));
         const auto& dims=triple(tile.at("shape_zyx"));
-        Shape shape{};
+        Shape shape{}, full{};
+        std::vector<std::size_t> crop_lo(3,0);
+        bool cropped=false, outside=false;
         Predictions p;
         for (int d=0; d<3; ++d) {
             shape[d]=dims[d].size_value();
+            full[d]=shape[d];
             const int a=2-d;
             const double local=(origin[a].number()-r.source_geometry().origin[a])/r.source_geometry().spacing[a];
             const double offset=std::round(local);
-            if (shape[d]<2 || shape[d]>r.source_shape()[d] || !std::isfinite(local) ||
-                std::abs(local-offset)>1e-8 || offset<0 || offset>r.source_shape()[d]-shape[d])
+            if (shape[d]<2 || !std::isfinite(local) || std::abs(local-offset)>1e-8)
+                throw Error("winding tile outside or misaligned with grid: " + id);
+            const double extent=static_cast<double>(r.source_shape()[d]);
+            if (global) {
+                const double lo=std::max(offset,0.), hi=std::min(offset+static_cast<double>(shape[d]),extent);
+                if (hi<=lo) { outside=true; continue; }
+                crop_lo[d]=static_cast<std::size_t>(lo-offset);
+                shape[d]=static_cast<std::size_t>(hi-lo);
+                cropped=cropped || shape[d]!=full[d];
+                p.offset[d]=static_cast<std::size_t>(lo);
+                continue;
+            }
+            if (shape[d]>r.source_shape()[d] || offset<0 || offset>r.source_shape()[d]-shape[d])
                 throw Error("winding tile outside or misaligned with grid: " + id);
             p.offset[d]=static_cast<std::size_t>(offset);
         }
+        if (outside) continue;
         const auto file=tile_path(path.parent_path(),tile.at("path").str());
         const auto hash=file_hash(file);
         if (tile.at("sha256").str()!=hash) throw Error("winding tile checksum mismatch: " + id);
@@ -196,6 +267,10 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         const auto member=[&](const std::string& key){
             if (!key.empty() && !has(key)) throw Error("missing winding member " + key + " in " + id);
             Source source{file,hash,key,{},{},shape};
+            if (cropped) {
+                source.lo=crop_lo;
+                source.hi={full[0],full[1],full[2]};
+            }
             // A 192³ × 32 FP16 embedding can exceed the resident scalar limit.
             // Its bytes are pinned now, but only AFV winding cuts need to decode it.
             if (resident && !key.empty() && key!="embedding") (void)read_winding_member(source);
@@ -206,6 +281,12 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         p.phase=member("phase");
         if (has("embedding")) p.embedding=member("embedding");
         p.feather=member(has("feather") ? "feather" : "");
+        if (has("grad_phi_xyz")) {
+            if (!has("feather")) throw Error("reduced winding tile without feather: " + id);
+            p.gradient=member("grad_phi_xyz");
+        }
+        p.sign=global_sign;
+        if (global && !p.gradient) throw Error("globally signed winding tile without gradient: " + id);
         if (resident) for (std::size_t z=0; z<shape[0]; ++z)
             for (std::size_t y=0; y<shape[1]; ++y) {
                 const auto start=((z+p.offset[0])*r.source_shape()[1]+y+p.offset[1])*r.source_shape()[2]+p.offset[2];

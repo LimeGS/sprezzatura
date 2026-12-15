@@ -1,4 +1,16 @@
 {
+  "winding_stream": {
+    "date": "2026-12-15",
+    "contract": "C-SDK-021",
+    "requirements": ["SDK-087", "SDK-088", "SDK-089", "SDK-090", "SDK-091", "SDK-092", "SDK-093", "SDK-094"],
+    "command": "sprezzatura winding",
+    "python_route": "scroll plan --winding-inference scroll (default)",
+    "ctest_cases": 85,
+    "gpu": "GTX 1660: native tiles bit-identical to the Python route, 0.67 windows/s",
+    "real_scroll": "175A box of 4 field tiles: native field mean |dW| 2.3e-5 vs Python",
+    "native_import": "resident grids; disk workflow refuses reduced tiles",
+    "qualified": false
+  },
   "ridge_tracer": {
     "date": "2026-12-14",
     "contract": "C-SDK-020",

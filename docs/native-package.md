@@ -1,7 +1,7 @@
 # Private C++ source and binary archives
 
 Use the Git checkout to create a source snapshot. On Linux the packaging
-command needs Bash, Git, GNU coreutils, GNU tar, find, cmp and gzip.
+command needs Bash, Git, GNU coreutils, GNU tar, find, cmp, grep, sed and gzip.
 Use a new destination. The script creates missing parent directories.
 For these examples, start at the repository root and stop on the first error.
 The archive omits the packaging script. To create another snapshot, return
@@ -73,6 +73,12 @@ The packager places `Dockerfile` at this root. Provide Docker access and a
 writable directory for `jobs`. Choose an unused `jobs/scan` for the demo.
 The Dockerfile compiles the native sources, runs CTest, installs the
 CLI and verifies a synthetic reconstruction as an unprivileged user.
+The packager checks the staged native kernels, exact predicates and
+numerical notice against the [container recipe](../apps/native/Dockerfile).
+This [input check](../tests/check-native-image.sh) runs before archive creation.
+It gives no evidence of a Docker build or execution. The CPU image carries
+the numerical notices in `/usr/share/doc/sprezzatura/native-spiral.md`.
+
 The final stage runs without Python. It includes CPU linear algebra,
 SQLite, Blosc and Zstandard. Optional model providers, HTTPS staging
 and CUDA are outside this profile.

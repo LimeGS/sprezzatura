@@ -151,14 +151,21 @@ class Geometry(unittest.TestCase):
             with self.subTest(smoothing_um=width):
                 self.compare_fold(4, 1, width, ((0, 7), (0, 20), (-13, 20), (-4, 16)))
 
-    def test_direct_symmetric_folds(self) -> None:
+    def test_symmetric_folds(self) -> None:
         for columns in (32, 45, 64, 127, 256):
-            for width in (1, 2, 3, 4, 5, 6, 7, 8):
+            for width in FOLD_WIDTHS:
                 with self.subTest(columns=columns, smoothing_um=width):
                     self.compare_fold(5, 3, width, ((0, 7),), columns)
 
+    def test_wide_symmetric_folds(self) -> None:
+        # Include one kernel-only packed transform, and one whose padded
+        # angular length also packs the data transform.
+        for columns, width in ((1024, 6), (1025, 8.5), (2048, 9), (10000, 12)):
+            with self.subTest(columns=columns, smoothing_um=width):
+                self.compare_fold(5, 3, width, ((0, 7),), columns)
+
     def probe_symmetric_folds(self) -> None:
-        """Strict diagnostic for equal radial distances, run explicitly by name."""
+        """Keep the original 32-column diagnostic callable by name."""
         for width in FOLD_WIDTHS:
             with self.subTest(smoothing_um=width):
                 self.compare_fold(5, 3, width, ((0, 7),))

@@ -81,6 +81,10 @@ void parity(const Observations& o, const Geometry& g, const Constraints& c) {
     const auto paged = root.path / "paged";
     prepare_rows(paged, o, g, c, true);
     check(read(rows) == read(paged) && read(rows) == problem.canonical(), "noncanonical prepared rows");
+    auto replay = wf::Problem::load_paged_file(rows.c_str(), false);
+    check(!problem.paged() && replay.paged() && replay.digest() == problem.digest(),
+          "paged replay changed the resident problem");
+    check(replay.verify(state).converged, "resident cursor failed replay");
     auto spilled = wf::Problem::load_file(paged.c_str(), true);
     const auto full = spilled.advance_until(spilled.initial_paged(), 400, {});
     check(spilled.verify(full).converged, "paged verification failed");
@@ -467,6 +471,7 @@ void test_rejections() {
     auto big = line(65537);
     rejects([&]{ prepare_rows(path, big, {}); }, "node limit");
     prepare_rows(path, big, {}, {}, true);
+    rejects([&]{ (void)wf::Problem::load_paged_file(path.c_str(), false); }, "invalid count");
     check(wf::Problem::load_file(path.c_str(), true).nodes() == 65537,
           "admissible spill problem failed");
 }

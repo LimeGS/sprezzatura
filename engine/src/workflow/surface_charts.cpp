@@ -40,20 +40,25 @@ std::pair<FaceList,FaceList> bisect(const Mesh& m,const FaceList& ids) {
     Vec mean{};
     for (auto id:ids) {
         Vec c{};
-        for (auto v:m.faces.at(id)) for (Index i=0;i<3;++i) c[i]+=m.vertices.at(v)[i];
+        const auto [a,b,d]=m.faces.at(id);
         for (Index i=0;i<3;++i) {
-            c[i]/=3;
-            mean[i]+=c[i];
-            need(std::isfinite(mean[i]),"invalid centroid sum");
+            const auto x=m.vertices.at(a)[i],y=m.vertices.at(b)[i],z=m.vertices.at(d)[i];
+            const auto sum=x+y+z;
+            // Keep the reference order for finite sums. A common offset
+            // near DBL_MAX can overflow before division by three.
+            c[i]=std::isfinite(sum) ? sum/3 : std::lerp(std::midpoint(x,y),z,1./3);
         }
         centers.push_back(c);
     }
     std::array<Index,3> varying{};
     Index dimensions=0;
     for (Index i=0;i<3;++i) {
+        if (std::all_of(centers.begin(),centers.end(),[&](const Vec& c){return c[i]==centers.front()[i];}))
+            continue;
+        varying[dimensions++]=i;
+        for (const auto& c:centers) mean[i]+=c[i];
         mean[i]/=static_cast<double>(ids.size());
-        if (std::any_of(centers.begin(),centers.end(),[&](const Vec& c){return c[i]!=centers.front()[i];}))
-            varying[dimensions++]=i;
+        need(std::isfinite(mean[i]),"invalid centroid mean");
     }
 
     Vec axis{};
@@ -89,7 +94,7 @@ std::pair<FaceList,FaceList> bisect(const Mesh& m,const FaceList& ids) {
         const auto& c=centers[i];
         // Round the first product, then fuse only the second product and add.
         const double t=dimensions==2 ? std::fma(c[y],axis[y],c[x]*axis[x])
-                               : c[0]*axis[0]+c[1]*axis[1]+c[2]*axis[2];
+                                     : c[0]*axis[0]+c[1]*axis[1]+c[2]*axis[2];
         need(std::isfinite(t),"invalid centroid projection");
         projected.emplace_back(t,ids[i]);
     }

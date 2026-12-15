@@ -70,6 +70,11 @@ int main() {
     auto dir=temp.root;
     check_cut(dir/"square",8,{24,24,1,24,25},{85});
     check_cut(dir/"hole",9,{29,1,30,29,1,30},{14,105});
+    // A large common coordinate cancels from the cut. Summing it directly
+    // can overflow even when all distances and face areas are finite.
+    std::ofstream(dir/"offset.obj")<<"v 0 1e308 0\nv 1 1e308 0\nv 1 1e308 1\nv 0 1e308 1\nf 1 2 3\nf 1 3 4\n";
+    std::ofstream(dir/"offset.json")<<R"({"schema":"sprezzatura-surface-charts-v1","mesh":"offset.obj","max_faces":1})";
+    if (parse_json(split_charts(dir/"offset.json",dir/"translated")).at("charts").array().size()!=2) return 5;
     std::ofstream(dir/"a.obj")<<"v 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nf 1 2 3\nf 1 3 4\n";
     auto input=dir/"q.json";
     std::ofstream(input)<<R"({"schema":"sprezzatura-surface-charts-v1","mesh":"a.obj","max_faces":1})";

@@ -1,5 +1,7 @@
 #include "wf/spiral.hpp"
+#include "spiral_fft.hpp"
 #include "spiral_math.hpp"
+#include "spiral_packed.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,6 +9,7 @@
 #include <cstdint>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 // The original CLI mesh ABI is shared with the C++ workflow. Both adapters
@@ -191,76 +194,132 @@ struct Weighted {
     }
 };
 
-// The reference uses a direct symmetric convolution up to radius 32.
-// Match the eight-lane pairwise reduction of the complete NumPy kernel:
-// 1 + 2*sum(side) can move an equidistant fold to a different sheet.
-Values direct_kernel(Size radius, double sigma) {
-    Values kernel(radius+1);
-    const double factor = -0.5 / (sigma*sigma);
-    for (Size i = 0; i <= radius; ++i) kernel[i] = spiral_math::gaussian(factor * (i*i));
-    const auto tap = [&](Size i) { return kernel[i < radius ? radius-i : i-radius]; };
+// NumPy sums a contiguous kernel in aligned halves until
+// eight-lane leaves fit. Reordering these taps can change the winning hit.
+template<class Tap>
+double pairwise_sum(Size first, Size count, const Tap& tap) {
+    if (count > 128) {
+        const Size left = count / 16 * 8;
+        return pairwise_sum(first,left,tap) + pairwise_sum(first+left,count-left,tap);
+    }
     std::array<double,8> lanes{};
-    const Size count = 2*radius+1;
     Size i = 0;
     for (; i+8 <= count; i += 8)
-        for (Size k = 0; k < 8; ++k) lanes[k] += tap(i+k);
+        for (Size k = 0; k < 8; ++k) lanes[k] += tap(first+i+k);
     double total = ((lanes[0]+lanes[1]) + (lanes[2]+lanes[3]))
                  + ((lanes[4]+lanes[5]) + (lanes[6]+lanes[7]));
-    for (; i < count; ++i) total += tap(i);
-    for (auto& k : kernel) k /= total;
-    return kernel;
+    for (; i < count; ++i) total += tap(first+i);
+    return total;
+}
+
+struct Gaussian {
+    Values kernel, tail;
+
+    Gaussian(Size radius, Size length, double sigma) {
+        const bool direct = radius <= 32;
+        const Size m = direct ? radius : std::min(radius,length-1);
+        const double factor = -0.5 / (sigma*sigma);
+        const auto weight = [=](Size j) {
+            // ndimage squares integer indices. The FFT path multiplies
+            // the two floating point indices from left to right.
+            return spiral_math::gaussian(direct ? factor*(j*j) : (factor*j)*j);
+        };
+        kernel.resize(m+1);
+        for (Size j = 0; j <= m; ++j) kernel[j] = weight(j);
+        const auto tap = [&](Size i) {
+            const Size j = i < radius ? radius-i : i-radius;
+            return j <= m ? kernel[j] : weight(j);
+        };
+        const double total = pairwise_sum(0,2*radius+1,tap);
+        for (auto& k : kernel) k /= total;
+        if (direct) return;
+
+        // Normalize before summing each tail, starting at the outside.
+        // Keep only the taps and edge weights needed for this axis.
+        tail.resize(length);
+        double sum = 0;
+        for (Size j = radius; j; --j) {
+            sum += j <= m ? kernel[j] : weight(j)/total;
+            if (j <= length) tail[j-1] = sum;
+        }
+    }
+};
+
+// NumPy uses fused complex products on x86-64-v3 and later. Only the
+// spectrum product uses this convention. The FFT itself is not fused.
+spiral_fft::C product(spiral_fft::C a, spiral_fft::C b) {
+#if defined(__linux__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    static const bool fused = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+    if (fused) return {std::fma(a.real(),b.real(),-a.imag()*b.imag()),
+                       std::fma(a.real(),b.imag(), a.imag()*b.real())};
+#endif
+    return a*b;
+}
+
+void convolve(std::vector<Weighted>& samples, Size length, Size stride, const Gaussian& taps) {
+    using namespace spiral_fft;
+    const auto n = padded_length(length+taps.kernel.size()-1);
+    // SciPy uses a single-line plan for the kernel and a batch plan
+    // for samples. A two-dimensional batch of one is still a batch.
+    const bool pack_batch = n > 10000 && n%2 == 0;
+    const bool pack_kernel = pack_batch || (n > 1000 && n%8 == 0);
+    std::optional<RealPlan> real;
+    std::optional<PackedPlan> packed;
+    if (!pack_batch) real.emplace(n);
+    if (pack_kernel) packed.emplace(n);
+    Spectrum kernel(n), data(n), work(n);
+    const auto transform = [&](Spectrum& a, bool forward, bool pair) {
+        if (pair) packed->transform(a,work,forward);
+        else real->transform(a,work,forward);
+    };
+    kernel[0] = taps.kernel.front();
+    for (Size j = 1; j < taps.kernel.size(); ++j) kernel[j] = kernel[n-j] = taps.kernel[j];
+    transform(kernel,true,pack_kernel);
+
+    const auto scale = 1.0 / n;
+    for (Size start = 0; start < samples.size(); start += length*stride) {
+        for (Size k = 0; k < stride; ++k) {
+            for (auto member : {&Weighted::value,&Weighted::support}) {
+                auto at = [&](Size i) -> double& { return samples[start+k+i*stride].*member; };
+                const auto first = at(0), last = at(length-1);
+                for (Size i = 0; i < length; ++i) data[i] = at(i);
+                std::fill(data.begin()+length,data.end(),C{});
+                transform(data,true,pack_batch);
+                for (Size i = 0; i <= n/2; ++i) data[i] = product(data[i],kernel[i]);
+                if (!pack_batch)
+                    for (Size i = n/2+1; i < n; ++i) data[i] = std::conj(data[n-i]);
+                transform(data,false,pack_batch);
+                for (Size i = 0; i < length; ++i)
+                    at(i) = data[i].real()*scale + first*taps.tail[i] + last*taps.tail[length-1-i];
+            }
+        }
+    }
 }
 
 void smooth(std::vector<Weighted>& samples, Size length, Size stride, double sigma) {
     check(sigma <= 1'250'000, "smoothing exceeds kernel budget");
     const auto radius = static_cast<Size>(sigma * 4 + 0.5);
-    if (!radius) return;
-    const bool direct = radius <= 32;
-    const auto m = direct ? radius : std::min(radius, length - 1);
+    if (!radius || (radius > 32 && length == 1)) return;
+    const auto m = radius <= 32 ? radius : std::min(radius,length-1);
     check(m <= 4'000'000'000ULL / samples.size(), "smoothing exceeds work budget");
-    Values kernel, tail;
-    if (direct) kernel = direct_kernel(radius, sigma);
-    else {
-        // Collapse the tails for large kernels, including when sigma
-        // exceeds the length of the axis.
-        kernel.resize(m+1);
-        tail.resize(m+2);
-        double sum = 0;
-        for (Size j = radius; j; --j) {
-            const double d = j / sigma;
-            const double weight = std::exp(-0.5 * d * d);
-            sum += weight;
-            if (j <= m) kernel[j] = weight;
-            if (j <= m+1) tail[j] = sum;
-        }
-        const auto total = 1 + 2*sum;
-        kernel[0] = 1;
-        for (auto& k : kernel) k /= total;
-        for (auto& k : tail) k /= total;
-    }
+    const Gaussian taps(radius,length,sigma);
+    if (radius > 32) return convolve(samples,length,stride,taps);
+
     std::vector<Weighted> line(length);
-    for (Size start = 0; start < samples.size(); start += length * stride) {
+    for (Size start = 0; start < samples.size(); start += length*stride) {
         for (Size k = 0; k < stride; ++k) {
-            for (Size i = 0; i < length; ++i) line[i] = samples[start + k + i*stride];
+            for (Size i = 0; i < length; ++i) line[i] = samples[start+k+i*stride];
             for (Size i = 0; i < length; ++i) {
                 Weighted output;
-                output.add(kernel[0], line[i]);
-                if (direct) {
-                    // Add symmetric pairs from the outermost taps inward,
-                    // preserving the reference order even at a padded edge.
-                    for (Size j = radius; j; --j) {
-                        const auto& a = line[j > i ? 0 : i-j];
-                        const auto& b = line[std::min(length-1,i+j)];
-                        output.add(kernel[j], {a.value+b.value, a.support+b.support});
-                    }
-                } else {
-                    const auto left = std::min(i, m), right = std::min(length-1-i, m);
-                    if (left < radius) output.add(tail[left+1], line.front());
-                    if (right < radius) output.add(tail[right+1], line.back());
-                    for (Size j = 1; j <= left; ++j) output.add(kernel[j], line[i-j]);
-                    for (Size j = 1; j <= right; ++j) output.add(kernel[j], line[i+j]);
+                output.add(taps.kernel[0],line[i]);
+                // Add symmetric pairs from the outermost taps inward,
+                // preserving the reference order even at a padded edge.
+                for (Size j = radius; j; --j) {
+                    const auto& a = line[j > i ? 0 : i-j];
+                    const auto& b = line[std::min(length-1,i+j)];
+                    output.add(taps.kernel[j], {a.value+b.value, a.support+b.support});
                 }
-                samples[start + k + i*stride] = output;
+                samples[start+k+i*stride] = output;
             }
         }
     }

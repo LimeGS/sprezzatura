@@ -87,7 +87,7 @@ jobs:
           python -m pip install 'build>=1.2,<2'
           python -m build --outdir "$RUNNER_TEMP/winding-distributions"
           cmake -S "$GITHUB_WORKSPACE" -B "$RUNNER_TEMP/native-proof" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/native-proof" --parallel 2
+          cmake --build "$RUNNER_TEMP/native-proof" --target sprezzatura-native --parallel 2
           for kind in wheel sdist; do
             python -m venv "$RUNNER_TEMP/winding-$kind"
             verifier="$RUNNER_TEMP/winding-$kind/bin/python"
@@ -100,5 +100,5 @@ jobs:
               "$verifier" -m pip install --no-deps --ignore-installed "$RUNNER_TEMP"/winding-distributions/*.tar.gz
             fi
             (cd "$RUNNER_TEMP" && "$verifier" -I "$GITHUB_WORKSPACE/components/core/tools/smoke_installed_certification.py")
-            "$verifier" -I "$GITHUB_WORKSPACE/tools/native_certificate.py" "$RUNNER_TEMP/native-proof/sprezzatura-native"
+            "$verifier" -I "$GITHUB_WORKSPACE/tools/qualification/native_certificate.py" "$RUNNER_TEMP/native-proof/sprezzatura-native"
           done

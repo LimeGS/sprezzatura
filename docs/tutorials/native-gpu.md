@@ -1,6 +1,6 @@
 # Native single-GPU smoke test
 
-[tests/native-gpu.sh](../../tests/scripts/native-gpu.sh) runs the resident field solver
+[tests/scripts/native-gpu.sh](../../tests/scripts/native-gpu.sh) runs the resident field solver
 on CPU and then on `cuda:0`. It exits unsuccessfully if any requested backend
 is missing or fails, with no retry on CPU. Set `CUDA_VISIBLE_DEVICES` before
 launch to select one allocated GPU. The campaign runs locally without Python.

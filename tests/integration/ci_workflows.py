@@ -137,6 +137,9 @@ class WorkflowTests(unittest.TestCase):
                 {"contents": "read", "pages": "write", "id-token": "write"},
             )
             self.assertEqual(job["environment"]["name"], "github-pages")
+            self.assertEqual(
+                job["steps"][-1].get("if"), "vars.SPREZZATURA_PAGES_READY == 'true'"
+            )
         if name == "hardware":
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":

@@ -13,6 +13,7 @@ from winding_field.correction_workflow import correct_field, load_correction
 
 # Same absolute threshold as the frozen robust lattice and CI in native/correction.cpp.
 ATOL = 1e-8
+SCALAR_ATOL = 1e-12
 
 
 def pin(path: Path) -> dict:
@@ -222,9 +223,28 @@ def case(
         if parallel:
             scalar = axial_oracle(origin, spacing, field, mask, chains)
             error = float(np.max(np.abs(b - scalar)))
-            print(json.dumps({"chains": count, "axial_scalar_max_abs_sheets": error}))
+            # A single grid must satisfy both bounds. Measure the reference
+            # disagreement independently, even if the native comparison fails.
+            gap = np.abs(a - scalar)
+            worst = np.unravel_index(gap.argmax(), gap.shape)
+            distance = float(gap[worst])
+            print(
+                json.dumps(
+                    {
+                        "chains": count,
+                        "axial_scalar_max_abs_sheets": error,
+                        "reference_scalar_max_abs_sheets": distance,
+                        "worst_zyx": list(map(int, worst)),
+                        "incompatible_nodes": int(
+                            np.count_nonzero(gap > ATOL + SCALAR_ATOL)
+                        ),
+                        "minimum_possible_cli_error": max(0.0, distance - SCALAR_ATOL),
+                    },
+                    allow_nan=False,
+                )
+            )
             np.testing.assert_allclose(
-                b, np.broadcast_to(scalar, b.shape), rtol=0, atol=1e-12
+                b, np.broadcast_to(scalar, b.shape), rtol=0, atol=SCALAR_ATOL
             )
     if model == "lattice":
         np.testing.assert_array_equal(

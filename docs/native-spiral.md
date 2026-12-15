@@ -150,8 +150,10 @@ The exact radial ordering and component-area tiebreak remain in force.
 The C++ implementation uses the direct Gaussian and angle rounding
 from NumPy 2.4.6 on Linux x86-64-v4. Other hosts use scalar math.
 The comparison covers 13 widths at 32, 45, 64, 127 and 256 columns.
-Large padded lengths may trigger a packed complex transform in SciPy.
-The wider comparison and physical validation remain separate.
+The wider test covers 1,024, 1,025, 2,048 and 10,000 columns, including
+packed complex transforms of both the kernel and data. All 69 symmetric
+windows passed locally at the original `1e-9` µm bound. Physical validation
+remains open.
 
 ## Numerical notices
 
@@ -195,7 +197,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 
-The [real transform](../engine/src/workflow/spiral_fft.hpp) adapts
+The [real transform](../engine/src/workflow/spiral_fft.hpp) and
+[packed transform](../engine/src/workflow/spiral_packed.hpp) adapt
 numerical methods from DUCC FFT in SciPy 1.18.1 under BSD-3-Clause.
 
 ```text

@@ -1,4 +1,56 @@
 {
+  "continuity_43": {
+    "date": "2026-12-15",
+    "tested_commit": "0bc5efe7bca974b6cbc57950ea65ed6a3a8586f6",
+    "qualified": false,
+    "software_open": true,
+    "native_tests_passed": 82,
+    "geometry_suites_passed": 6,
+    "symmetric_windows_passed": 69,
+    "ordinary_windows_passed": 52,
+    "helical_passed": 6,
+    "axial": {
+      "passed": 5,
+      "failed": 1,
+      "seed": 0,
+      "chains": 58,
+      "incompatible_nodes": 714,
+      "cli_bound": 1e-08,
+      "scalar_bound": 1e-12,
+      "reference_scalar_gap": 1.7158565290831262e-08,
+      "proposal_only_sha256": "0dfb643d115d26a8cb0b8867d8bdb7872589cb5db2c5efcebf00177bfb109394"
+    },
+    "session": {
+      "nodes": 228004,
+      "windows": 891,
+      "resume_and_verify_MiB": 44,
+      "preparation_limited": false,
+      "exact": true,
+      "recovery": [
+        "ENOSPC",
+        "SIGKILL"
+      ]
+    },
+    "selected_products": {
+      "passed": 12,
+      "not_run": 47,
+      "profile_checks_passed": false,
+      "sha256": "49283815860986ef7caa1ca7fa7f1e0ce0e54086c1c447ee70ec81c766f7c440"
+    },
+    "local_recovery": {
+      "postgresql": "17.12",
+      "tables": 37,
+      "artifacts": 11,
+      "sha256": "2b905715e81d2278cce0a1f869e9f5886e45e7b31fcfce5b22758dd22c7bdc5b",
+      "deployed": false
+    },
+    "open": [
+      "Pinned affine reference and wider scientific parity",
+      "Resident AMG, preparation and constrained verification",
+      "Single campaign with 59 checked products",
+      "Deployed Docker, PostgreSQL, OIDC and remote worker"
+    ]
+  },
   "cpu_integration_and_paging": {
     "date": "2026-12-14",
     "scope": "Local Linux x86-64 CPU integration. Synthetic scientific operations and one real CT crop. No release or deployed acceptance.",

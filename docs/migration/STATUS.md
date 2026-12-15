@@ -3,6 +3,28 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged observation and anchor preparation · 15 December 2026
+
+Full NPY gradients, weights, masks and optional fixed grids now use
+[bounded staging](../native-stream-verify.md) for plain CPU spill sessions.
+The Linux release build prepared, resumed and verified both an implicit
+gauge and a hard anchor at 44 MiB per process. Each matched all 228,004
+field values and 891 windows with zero residual and zero anchor error.
+The two penalty cases passed with the limit on resume and verify only.
+
+An earlier staging build accepted subnormal inputs. The updated CLI
+rejected both the target and weight probes before publishing prepare.
+All 84 native tests and both interrupted sweep recovery probes passed.
+Reference penalty preparation, other layouts, AMG, wider parity, the
+59-operation campaign and deployment still need work.
+
+## Whole-scroll winding-surface inference · 15 December 2026
+
+`winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.
+`sprezzatura winding` runs the same grid natively: read threads, air windows, one PyTorch worker per device on a private socket, resumable records, layer-by-layer sign synchronisation. The [guide](../native-winding.md) describes it. `stream_worker.hpp` now holds the worker transport and channel of both streams.
+[Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
+On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
+
 ## Ridge-graph fibre tracer · 14 December 2026
 
 The fibre stream has a new default tracer, the [ridge graph](../native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.
@@ -16,6 +38,24 @@ No GPU ran the tracer. No real scan or real checkpoint supports it. The link and
 
 On 15 December 2026 the stream gained two parts of the design. It [joins the parts of a chain](../native-ridge.md#join-the-blocks) across trace blocks, so a ridge fibre can be longer than one block. It writes [same-fibre pairs](../native-ridge.md#write-same-fibre-pairs) at the lags of the recipe key `pair_lags_um` to `pairs.bin`. The weight of a pair is the least link confidence between its points.
 Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. No field solver reads the pairs. The weight has no calibration.
+
+## Parallel affine correction in the integrated CLI · 15 December 2026
+
+The [installed comparison](../native-correction.md) now runs both
+helical and parallel cases by default. All twelve passed on Linux x86-64.
+At 58 parallel chains and seed zero, the maximum difference from the
+native result was 1.67e-16 sheets. The independent scalar check passed.
+The original CLI still differs at 714 nodes. Its source pin and the
+1e-8 and 1e-12 bounds remain unchanged.
+
+The integrated fit removes only columns that are constant within every
+piece, retaining all columns in the ridge scale. All 29 correction tests
+passed, including weighted axes, tiny within-piece variation and steep
+slope refusal. Both fold families passed on this host. Historical CLI
+verification remains incomplete. Review, flags and demo passed with the
+pinned Core. Missing Numba metadata blocked the baseline golden and
+cross-version probes. Some candidate products lacked observable memory
+headroom. Deployment and broader scientific qualification remain open.
 
 ## Fibre presence and tracing in one stream · 14 December 2026
 

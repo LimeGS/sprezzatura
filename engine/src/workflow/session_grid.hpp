@@ -11,6 +11,16 @@ Verification verify(const Path& prepared, const Path& solved, Shape shape,
                     const Geometry&, const SolveOptions&, const PagedVector* pending = nullptr,
                     const Path& fixed_path = {}, const Path& prior_path = {},
                     const Path& weight_path = {});
+struct ObservedGrid {
+    std::array<PagedVector, 3> target;
+    PagedVector weights;
+    PagedVector fixed;
+    std::size_t observed = 0;
+    std::size_t anchors = 0;
+};
+ObservedGrid stage_grid(const Path& dir, Shape shape, const Path& target,
+                        const Path& weights, const Path& mask, const Path& fixed = {});
+void prepare_grid_rows(const Path& output, Shape shape, const Geometry&, const ObservedGrid&);
 void save_field(const Path&, Shape, const PagedVector&);
 
 }  // namespace wf::flow::session_grid

@@ -32,6 +32,7 @@
 #include "wf/inference.hpp"
 #include "wf/infer_tiles.hpp"
 #include "wf/fibre_stream.hpp"
+#include "wf/winding_stream.hpp"
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
 #include "worker.hpp"
@@ -129,6 +130,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
   sprezzatura fibres --config FIBRES.json --provider ABS_PATH --checkpoint FILE
                      [--device cuda:0[,cuda:1...]] --output NEW_DIR
+  sprezzatura winding --config WINDING.json --provider ABS_PATH --checkpoint FILE
+                      [--device cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
@@ -553,6 +556,13 @@ int dispatch(int argc,char** argv) {
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
         return emit(fibre_stream(config,provider,weights,device,o));
+    }
+    if (command=="winding") {
+        const auto provider=args.take("--provider"), config=args.take("--config");
+        const auto weights=args.take("--checkpoint");
+        const auto device=args.has("--device")?args.take("--device"):"cpu";
+        args.check();
+        return emit(winding_stream(config,provider,weights,device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");

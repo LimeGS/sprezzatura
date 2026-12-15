@@ -17,6 +17,8 @@ struct Source {
     Path path;
     std::string digest, key;
     std::vector<std::size_t> lo, hi;
+    // Winding members: the node shape read. With `lo` set, the member is the
+    // crop [lo, lo+winding_shape) of a stored tile whose node shape is `hi`.
     Shape winding_shape{};
     explicit operator bool() const { return !path.empty(); }
     Array read() const;
@@ -25,6 +27,9 @@ struct Predictions {
     Source probability, normal, phase;
     Shape offset{};
     Source embedding, feather;
+    // Reduced whole-scroll tiles: the stored phase gradient and the global sign.
+    Source gradient;
+    int sign = 0;
 };
 struct TileInput {
     Shape lo;

@@ -53,6 +53,19 @@ Shape scalar_shape(const Array& a) {
     return shape;
 }
 
+Shape thin_shape(const Array& a) {
+    require(a.shape.size() == 3, "observation scalar volume must be ZYX");
+    Shape shape{a.shape[0], a.shape[1], a.shape[2]};
+    std::size_t n = 1;
+    for (auto dim : shape) {
+        require(dim >= 1 && dim <= Doubles().max_size() / 3 / n, "invalid winding tile extent");
+        n *= dim;
+    }
+    require(a.data.size() == n, "observation data length disagrees with shape");
+    finite(a);
+    return shape;
+}
+
 float as_float(double value) {
     require(std::abs(value) <= std::numeric_limits<float>::max(),
             "observation outside FP32 range");
@@ -410,19 +423,24 @@ struct Tile {
     std::vector<FVec> normals;
     std::vector<Vec> gradients;
     Floats probability;
+    const Array* stored_feather = nullptr;
 
     std::size_t index(Shape at) const {
         return offset(shape, at[0]-lo[0], at[1]-lo[1], at[2]-lo[2]);
     }
 
-    float feather(Shape at) const { return feather_at(at,shape,lo); }
+    float feather(Shape at) const {
+        return stored_feather ? static_cast<float>(stored_feather->data[index(at)])
+                              : feather_at(at,shape,lo);
+    }
 };
 
 Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* scores=nullptr) {
     const auto& phase = tile.phase;
     const auto& normal = tile.normal;
     const auto& probability = tile.probability;
-    const auto shape = scalar_shape(phase);
+    // A cropped reduced tile may be one node thick; the others need neighbours.
+    const auto shape = tile.gradient ? thin_shape(phase) : scalar_shape(phase);
     const auto count = phase.data.size();
     for (int d = 0; d < 3; ++d)
         require(shape[d] <= output[d] && tile.offset_zyx[d] <= output[d] - shape[d],
@@ -441,6 +459,27 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
         const double p = probability.data[i];
         require(p >= -1.e-6 && p <= 1 + 1.e-6, "winding probability outside [0,1]");
         out.probability[i] = static_cast<float>(std::clamp(p, 0., 1.));
+    }
+    if (tile.feather) {
+        require(tile.feather->data.size() == count, "winding feather shape mismatch");
+        for (const double w : tile.feather->data)
+            require(std::isfinite(w) && w >= 0, "invalid winding feather");
+        out.stored_feather = tile.feather;
+    }
+    if (tile.gradient) {
+        // Reduced tiles carry oriented normals and the unsmoothed gradient.
+        require(tile.gradient->data.size() == count * 3, "winding gradient shape mismatch");
+        for (std::size_t i = 0; i < count; ++i) {
+            const Vec raw{normal.data[3*i], normal.data[3*i+1], normal.data[3*i+2]};
+            const double length_n = length(raw);
+            require(std::isfinite(length_n), "winding normal overflow");
+            for (int d = 0; d < 3; ++d) {
+                out.gradients[i][d] = tile.gradient->data[3*i+d];
+                require(std::isfinite(out.gradients[i][d]), "winding gradient overflow");
+                if (length_n > 1.e-8) out.normals[i][d] = static_cast<float>(raw[d] / length_n);
+            }
+        }
+        return out;
     }
     Doubles smooth(count), score(count);
     for (int d = 0; d < 3; ++d) {
@@ -950,8 +989,15 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
     require(!input.empty(), "winding tiles required");
     std::vector<Tile> tiles;
     tiles.reserve(input.size());
-    for (const auto& tile : input) tiles.push_back(align(tile, shape, geo));
-    auto synced = synchronize(tiles);
+    bool global = true;
+    std::vector<int> given;
+    for (const auto& tile : input) {
+        tiles.push_back(align(tile, shape, geo));
+        require(tile.sign == 0 || tile.sign == 1 || tile.sign == -1, "winding sign must be +1 or -1");
+        global = global && tile.sign != 0;
+        given.push_back(tile.sign);
+    }
+    auto synced = global ? std::move(given) : synchronize(tiles);
     auto out = assemble(tiles, synced, shape, step);
     if (signs) *signs = std::move(synced);
     return out;

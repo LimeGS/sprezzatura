@@ -14,7 +14,7 @@ add_library(wf_workflow STATIC
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/geometry.cpp
   ${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native/predicates.cpp
   json.cpp events.cpp events_read.cpp arrays.cpp arrays_zarr.cpp fetch.cpp observations.cpp solve.cpp tile_merge.cpp
-  volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp fibre_stream.cpp ridge.cpp
+  volume.cpp prepare_grid.cpp slabs.cpp resample.cpp infer_tiles.cpp fibre_stream.cpp winding_stream.cpp ridge.cpp
   inference.cpp prediction.cpp winding_import.cpp scroll.cpp sweeps.cpp stream_verify.cpp turn.cpp stitch.cpp
   calibration.cpp correction.cpp crossings.cpp uvw.cpp spiral_quality.cpp surface_audit.cpp recovery.cpp range.cpp
   afv.cpp fibre_pairs.cpp qual.cpp mesh.cpp splice.cpp evaluation.cpp split_afv.cpp uvw_query.cpp
@@ -60,7 +60,7 @@ if(BUILD_TESTING)
       splice spiral_quality surface_audit recovery range arrays events error_text
       fetch observations solve tile_merge afv fibre_pairs qual mesh slim_cpu spiral render workflow
       prediction winding_import scroll sweeps stream_verify turn stitch
-      prepare_grid slabs resample infer_tiles fibre_stream ridge calibration correction crossings uvw)
+      prepare_grid slabs resample infer_tiles fibre_stream winding_stream ridge calibration correction crossings uvw)
     add_executable(workflow_${unit}_test ${PROJECT_SOURCE_DIR}/tests/native/${unit}.cpp)
     target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
     wf_flags(workflow_${unit}_test)

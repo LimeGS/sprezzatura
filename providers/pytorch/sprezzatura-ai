@@ -305,12 +305,100 @@ def stream(network, device, window, border, batch, precision, engine, output):
         sock.sendall(memoryview(result.numpy()).cast("B"))
 
 
+def winding_stream(network, ratio, spacing, invalid, batch, engine):
+    """Reduce whole batches of winding-surface windows to field nodes over the private socket.
+
+    Request: b"B", a little-endian uint32 count, then for each window a header of four
+    little-endian uint32 values (Z, Y, X, flags) and its uint8 CT. Flag 1 marks a window
+    the host found to be air: it gets the arrays of an empty window without the model.
+    Reply: b"Y", then for each window a little-endian uint64 length and an uncompressed
+    NPZ archive of the reduced arrays, identical to the Python scroll path's tiles.
+    """
+    import io
+    import itertools
+    import socket
+
+    from winding_field import winding_surface_scroll as scroll
+
+    if not 1 <= ratio <= 64 or not 1 <= batch <= 64 or engine not in ("eager", "compile"):
+        raise ValueError("invalid winding stream options")
+    network.accelerate(channels_last=True, compile_model=engine == "compile")
+    embed_dim = int(getattr(network.model, "embed_dim", 32))
+    sock = socket.socket(fileno=0)
+
+    def receive(count):
+        data = bytearray(count)
+        view = memoryview(data)
+        while len(view):
+            n = sock.recv_into(view)
+            if not n:
+                raise EOFError("host closed the stream inside a batch")
+            view = view[n:]
+        return data
+
+    def archive(arrays):
+        buffer = io.BytesIO()
+        np.savez(buffer, **arrays)
+        data = buffer.getvalue()
+        return len(data).to_bytes(8, "little") + data
+
+    sock.sendall(b"R")
+    while True:
+        first = sock.recv(1)
+        if not first:
+            return
+        count = int.from_bytes(receive(4), "little")
+        if first != b"B" or not 1 <= count <= batch:
+            raise ValueError("invalid stream request")
+        windows = []
+        for _ in range(count):
+            head = np.frombuffer(receive(16), "<u4")
+            shape, flags = tuple(int(v) for v in head[:3]), int(head[3])
+            if min(shape) < 2 or max(shape) > 1024 or flags > 1:
+                raise ValueError("invalid winding window")
+            ct = np.frombuffer(receive(int(np.prod(shape))), np.uint8).reshape(shape)
+            windows.append((ct, bool(flags)))
+        replies = [None] * count
+        live = [i for i, (_, air) in enumerate(windows) if not air]
+        for i, (_, air) in enumerate(windows):
+            if air:
+                replies[i] = scroll.empty_window(windows[i][0].shape, ratio, embed_dim)
+        for _, group in itertools.groupby(
+            sorted(live, key=lambda i: windows[i][0].shape), key=lambda i: windows[i][0].shape
+        ):
+            group = list(group)
+            maps = network.forward_batch([windows[i][0] for i in group])
+            for j, i in enumerate(group):
+                arrays = scroll.reduce_window(
+                    maps, j, windows[i][0], ratio, [spacing] * 3, invalid
+                )
+                if not all(np.isfinite(a).all() for a in arrays.values()):
+                    raise ValueError("winding-surface returned nonfinite predictions")
+                replies[i] = arrays
+            del maps
+        sock.sendall(b"Y" + b"".join(archive(r) for r in replies))
+        del replies
+
+
 def main(name, device, checkpoint, output, *options):
     streaming = len(options) == 7 and options[0] == "--stream" and name == "qual-v2"
-    if options not in ((), ("--tiles",)) and not streaming:
+    winding = len(options) == 6 and options[0] == "--stream" and name == "winding-surface"
+    if options not in ((), ("--tiles",)) and not streaming and not winding:
         raise ValueError("invalid provider options")
     classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
+    if winding:
+        # --stream RATIO SPACING_UM INVALID BATCH ENGINE; INVALID "none" masks nothing.
+        ratio, spacing, invalid, batch, engine = options[1:]
+        winding_stream(
+            network,
+            int(ratio),
+            float(spacing),
+            None if invalid == "none" else int(invalid),
+            int(batch),
+            engine,
+        )
+        return
     if streaming:
         window, border, batch = (int(text) for text in options[1:4])
         stream(network, device, window, border, batch, *options[4:])

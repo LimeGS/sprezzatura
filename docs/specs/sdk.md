@@ -516,3 +516,32 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-084 | `docs/native-ridge.md` | WHERE the recipe has pair lags, the fibre stream MUST write same-fibre pairs for each lag. | Stream the layered fixture with lags of 100 and 250 micrometres in one block and in 12 blocks. Expect the same records. Expect both points of each pair on one chain, at least one lag apart, with a weight from 0 to 1. Expect no pair file for an empty list. | TEST | `tests/native/fibre_stream.cpp` |
 | SDK-085 | `docs/native-ridge.md` | The ridge graph MUST report the least link confidence of each chain node. | Link a straight fibre. Expect a confidence of 1 at each node. Shift half of the fibre by 0.1 samples along the normal. Expect a confidence between 0.4 and 0.6 at the two nodes of the step and 1 elsewhere. | TEST | `tests/native/ridge.cpp` |
 | SDK-086 | `docs/native-fibres.md` | IF the pair lags are invalid, THEN the fibre stream MUST fail. | Supply lags that do not rise, a lag below two samples and lags with the tracer `qual`. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+
+## C-SDK-021 Streamed whole-scroll winding-surface inference
+
+**Scope** The [winding stream](../native-winding.md) infers the winding-surface window grid of a scroll plan once for the whole scroll. Trusted workers reduce each window to field nodes. The host writes the tile archives and publishes one manifest with global tile signs.
+
+**Inputs** Supply the scroll plan directory that holds `winding-surface/PLAN.json`, a rank-three C-order uint8 NPY or Zarr v2 source of the plan's CT level and the stream options. Supply one device for each worker.
+
+**Preconditions** Use a trusted absolute provider path. Every window lies inside the source and on the plan's field lattice.
+
+**Postconditions** `READY` reports `winding-surface/winding_tiles.json`. The manifest lists every window as a tile with its SHA-256, origin and node shape, the tile signs in manifest order and the synchronisation audit. Each tile has a record with the SHA-256 of its archive and of its CT window.
+
+**Invariants** A window whose samples all equal the invalid value, or none exceeds the air limit, reaches the worker as an air window and receives the arrays of an empty window. Tile signs maximise the signed agreement of overlapping tiles. The grid is then turned so that the phase gradient points away from the probability-weighted centre in XY.
+
+**Failures** An invalid option, a window outside the source, a worker that does not start and a malformed reply fail the run. A stop request returns `PAUSED`. A rerun keeps each window whose record matches its archive and infers the rest.
+
+**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. A resident field grid imports the manifest: it skips tiles outside the grid, crops the rest to it and uses the stored gradients, feathers and signs without its own synchronisation. The disk workflow refuses such tiles. No GPU run and no real scan support these statements.
+
+**Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-087 | `docs/native-winding.md` | The winding stream MUST publish one manifest tile for each plan window with the SHA-256 of its archive. | Stream 36 windows of the radial fixture with two workers. Expect 36 tiles, node shapes of 16 cubed and hashes that match the archives and the records. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-088 | `docs/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-089 | `docs/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-090 | `docs/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, then corrupt one record. Expect one inferred window each time and the same signs. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-091 | `docs/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-092 | `docs/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-093 | `docs/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `tests/native/winding_stream.cpp` |
+| SDK-094 | `docs/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `tests/native/winding_stream.cpp` |

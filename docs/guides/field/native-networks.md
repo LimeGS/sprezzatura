@@ -172,22 +172,38 @@ PyTorch, float32, on the CPU.
 | CUDA `fp32`, 4 windows of PHerc. 175A at side 96 | Phase within 6.8e-4, median below 2e-6. The integer level differs on at most 5.4e-6 of the sheet voxels. Band Dice at least 0.999997. Normal within 0.001 degrees in the median. |
 | CPU `bf16` emulation, cube of 64 | Phase within 0.048, median 1.1e-3. The integer level differs on 0.12 % of the sheet voxels. |
 
+One A100 with 80 GB ran the same checkpoint in `bf16` on 15 December
+2026 (nvcc 13.0, cuDNN 9.14, build with `WF_NN_CUDNN_FRONTEND`, channel
+order `first`). The reference is the published implementation in
+PyTorch with bfloat16 autocast on the same GPU, on 4 windows of PHerc.
+175A at side 192.
+
+| Case | Result |
+| --- | --- |
+| Phase, 3 of the 4 windows | Median difference 9.1e-4 to 1.1e-3, largest 0.036. The integer level differs on 2.2e-5 to 1.3e-4 of the sheet voxels. |
+| Phase, the fourth window | Median difference 5.6e-3, largest 0.44. The integer level differs on 0.72 % of the sheet voxels. In this window 94 % of the sheet voxels lie on an integer phase in both implementations. |
+| Time for one window | 0.32 s here and 0.33 s to 0.36 s in PyTorch. Each number is the difference of two runs and can be off by 0.1 s. |
+
+With the cuBLAS products in place of the fused attention the same
+window took 0.64 s. The search of cuDNN for its algorithms takes about
+5 s when the worker starts.
+
 ## Know the limits
 
 - One GTX 1660 built the CUDA backend with nvcc 13.5 and cuDNN 9.28 on
   15 December 2026. The self-test of 31 operations passed in `fp32` in
   both layouts. That GPU has no bfloat16 convolution in cuDNN, so
-  `bf16` did not run on a GPU.
+  `bf16` ran only on the A100 above. No run compared `bf16` on a GPU
+  with a float32 reference.
 - The Qual network and the first winding-surface network did not run on
   a GPU. Their published checkpoints did not run through this worker.
-- No timing supports a speed statement. On the GTX 1660 a v2 window of
-  side 96 took 0.99 s in `fp32` here and 0.64 s in PyTorch `bf16`. The
-  worker used 5.5 GiB of device memory there; cuDNN chose its algorithms
-  by measurement. PyTorch already calls cuDNN, so the expected gain for
-  Qual is small.
-- Attention builds the score matrix in float32 with cuBLAS. PyTorch uses
-  a fused attention kernel. The winding-surface networks can be slower
-  here than in PyTorch.
+- The only timing on a large GPU is the A100 run above: 4 windows, the
+  `surface-maps` tool, no whole scroll. PyTorch already calls cuDNN, so
+  the expected gain for Qual is small.
+- Without `WF_NN_CUDNN_FRONTEND`, and on a GPU below compute capability
+  8.0, attention writes the score matrix and multiplies with cuBLAS. The
+  winding-surface networks are then slower here than in PyTorch: about
+  twice on the A100 at side 192.
 - `bf16` on the CPU is an emulation for tests.
 - The v2 worker gives one phase per window. The published pipeline also
   aligns the integer offsets of neighbouring tiles; the field uses the

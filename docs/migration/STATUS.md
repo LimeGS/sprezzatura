@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Restored mesh binding · 15 December 2026
+
+The [local recovery run](evidence/restore-mesh.json) matched 37 tables,
+49 rows and 146 files. The isolated CLI reader checked the one API entry
+marked `unknown_receipt`, the mesh database binding at `meshes/RUN.json`,
+against the SQLite database and manifest before backup and after restore.
+A separate reader check rejected changes to each of the three files.
+The API still verified ten of eleven entries. This [rehearsal](studio-loopback.md)
+used a local issuer and host CLI. Docker execution, deployed PostgreSQL,
+OIDC, remote workers and scientific acceptance remain open.
+
 ## Restored artifact identity · 15 December 2026
 
 The [local PostgreSQL rehearsal](evidence/restore-index.json) matched

@@ -124,24 +124,43 @@ class RestoredProductsTest(unittest.TestCase):
             "sha256": "a" * 64,
         }
         mesh = dict(
-            field, id="2", kind="mesh", relative_path="mesh.obj", sha256="b" * 64
+            field,
+            id="2",
+            kind="unknown_receipt",
+            relative_path="meshes/RUN.json",
+            sha256="b" * 64,
         )
         files = {
             "workspaces/job/cli-output/" + a["relative_path"]: (a["bytes"], a["sha256"])
             for a in (field, mesh)
         }
+        for name in ("MESH.json", "mesh.sqlite"):
+            files["workspaces/job/cli-output/meshes/" + name] = (8, "d" * 64)
         client = Mock()
         response = client.get.return_value.raise_for_status.return_value
 
         def replay(items):
             response.json.return_value = {"artifacts": items}
-            with patch(
-                "tools.studio_recovery.verify_receipts",
-                return_value=(field["sha256"], "c" * 64),
+            with (
+                patch(
+                    "tools.studio_recovery.verify_receipts",
+                    return_value=(field["sha256"], "c" * 64),
+                ),
+                patch("tools.studio_recovery.mesh_binding", return_value={}) as probe,
             ):
-                return restored_artifacts(
-                    client, "/project/runs/job", Path("/fixture"), files, 2
+                result = restored_artifacts(
+                    client, "/project/runs/job", Path("/fixture"), files, 2, Path("cli")
                 )
+                probe.assert_called_once_with(
+                    Path("cli"),
+                    Path("/fixture/workspaces/job/cli-output/meshes"),
+                    {
+                        "RUN.json": "b" * 64,
+                        "MESH.json": "d" * 64,
+                        "mesh.sqlite": "d" * 64,
+                    },
+                )
+                return result
 
         baseline = replay([field, mesh])
         self.assertEqual(replay([mesh, field]), baseline)
@@ -155,14 +174,18 @@ class RestoredProductsTest(unittest.TestCase):
                 self.assertNotEqual(
                     result["artifact_index_sha256"], baseline["artifact_index_sha256"]
                 )
-        self.assertEqual(result["api_unverified_kinds"], ["mesh"])
+        self.assertEqual(result["api_unverified_kinds"], ["unknown_receipt"])
         self.assertEqual(result["api_verified_count"], 1)
         for forged in (
             [field, dict(field, id="2", kind="mesh")],
-            [field, dict(mesh, relative_path="./mesh.obj")],
+            [field, dict(mesh, verified=False, kind="mesh")],
+            [field, dict(mesh, relative_path="./meshes/RUN.json")],
             [
                 field,
-                dict(mesh, relative_path="/fixture/workspaces/job/cli-output/mesh.obj"),
+                dict(
+                    mesh,
+                    relative_path="/fixture/workspaces/job/cli-output/meshes/RUN.json",
+                ),
             ],
             [dict(field, verified="false"), mesh],
             [field, dict(mesh, bytes=5)],
@@ -170,3 +193,25 @@ class RestoredProductsTest(unittest.TestCase):
         ):
             with self.subTest(forged=forged), self.assertRaises(RuntimeError):
                 replay(forged)
+
+    def test_binding_requires_all_three_matching_digests_and_reader_success(self):
+        import json
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tools.studio_recovery import mesh_binding
+
+        hashes = {"RUN.json": "a" * 64, "MESH.json": "b" * 64, "mesh.sqlite": "c" * 64}
+        cli, root = Path("/cli"), Path("/fixture/meshes")
+        with patch("tools.studio_recovery.subprocess.run") as run:
+            run.return_value.stdout = json.dumps(hashes)
+            self.assertEqual(mesh_binding(cli, root, hashes), hashes)
+            self.assertTrue(run.call_args.kwargs["check"])
+            for name in hashes:
+                with self.subTest(name=name), self.assertRaises(RuntimeError):
+                    run.return_value.stdout = json.dumps(hashes | {name: "e" * 64})
+                    mesh_binding(cli, root, hashes)
+            run.side_effect = subprocess.CalledProcessError(1, [cli])
+            with self.assertRaises(subprocess.CalledProcessError):
+                mesh_binding(cli, root, hashes)

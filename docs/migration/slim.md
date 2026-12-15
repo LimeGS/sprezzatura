@@ -1,7 +1,7 @@
 # Native GPU SLIM for sheet and chart export
 
 This guide covers the integrated Python CLI and its resident CUDA backend.
-For the standalone C++ workflow, see [native SLIM](../native-slim-cpu.md).
+For the standalone C++ workflow, see [native SLIM](../guides/surfaces/native-slim-cpu.md).
 
 On Linux x86-64, new native CLI sheet and chart exports default to the project's CUDA symmetric Dirichlet solver.
 An explicit solver or backend can override that selection.
@@ -91,7 +91,7 @@ and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
 `CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
 
 ```bash
-env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/check_slim_cuda.py \
+env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/ci/check_slim_cuda.py \
   --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
   --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
 ```
@@ -117,11 +117,11 @@ of a derived mesh in its identity. Mount each isolated workspace at the
 same absolute path for its run. After stopping both writers, expose their
 results at distinct paths for read-only comparison. Retain the original
 mesh identities. The checker rejects any faces set aside for fallback.
-Follow the [SDK handoff](../sdk.md) for native
+Follow the [SDK handoff](../ref/sdk.md) for native
 `export-sheets`. Finish one uninterrupted run, then freeze its product digest.
 
 ```bash
-python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS"
+python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS"
 ```
 
 Record `reference_sha256` as `REFERENCE_SHA` and keep the reference read-only.
@@ -131,7 +131,7 @@ command logs and the checkpoint receipt as evidence of interruption. Once
 both writers have exited, compare their products.
 
 ```bash
-python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS" \
+python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS" \
   --reference-sha256 "$REFERENCE_SHA" --candidate "$RESUMED"
 ```
 

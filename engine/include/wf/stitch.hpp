@@ -2,7 +2,7 @@
 /// @file
 /// @brief Continuous multi-turn sheets.
 ///
-/// Guide: docs/native-stitch.md
+/// Guide: docs/guides/surfaces/native-stitch.md
 
 #include "wf/spiral.hpp"
 #include "wf/turn.hpp"

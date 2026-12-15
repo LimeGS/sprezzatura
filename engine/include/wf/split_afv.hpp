@@ -2,7 +2,7 @@
 /// @file
 /// @brief Split a fibre archive into physical tiles.
 ///
-/// Guide: docs/native-split-afv.md
+/// Guide: docs/guides/field/native-split-afv.md
 
 #include "wf/workflow.hpp"
 

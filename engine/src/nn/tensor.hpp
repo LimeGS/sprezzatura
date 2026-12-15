@@ -2,7 +2,7 @@
 /// @file
 /// @brief Tensors and the operations a network backend provides.
 ///
-/// Guide: docs/native-networks.md
+/// Guide: docs/guides/field/native-networks.md
 
 #include "pth.hpp"
 #include "wf/ridge.hpp"

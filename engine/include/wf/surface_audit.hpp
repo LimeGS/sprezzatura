@@ -2,7 +2,7 @@
 /// @file
 /// @brief Check a rendered surface against the field and CT.
 ///
-/// Guide: docs/native-surface-audit.md
+/// Guide: docs/guides/surfaces/native-surface-audit.md
 
 #include "wf/workflow.hpp"
 

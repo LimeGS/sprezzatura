@@ -2,7 +2,7 @@
 /// @file
 /// @brief CPU isosurfaces, charts and XYZ grids.
 ///
-/// Guide: docs/native-mesh.md
+/// Guide: docs/guides/surfaces/native-mesh.md
 
 #include "wf/workflow.hpp"
 

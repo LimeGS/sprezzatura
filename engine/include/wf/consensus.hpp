@@ -2,7 +2,7 @@
 /// @file
 /// @brief Weighted sparse consensus constraints on the CPU.
 ///
-/// Guide: docs/consensus.md
+/// Guide: docs/ref/consensus.md
 
 #include "wf/prepared.hpp"
 

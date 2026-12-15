@@ -1,0 +1,120 @@
+# Preparing a disk-backed observation grid
+
+`sprezzatura scroll prepare` converts a calibrated CT, an aligned presence
+map, an aligned winding prediction or a winding archive into hash-pinned inputs for
+[global sweeps](native-sweeps.md). The CPU workflow uses local arrays.
+It does not run a model. Only `scroll solve` evaluates global convergence.
+
+Supply the scan calibration and physical geometry in the example below.
+Save the recipe as `scan.json`. Choose a private local POSIX directory.
+Keep the inputs and binary
+unchanged throughout the run. When preparation reports `COMPLETE`, run
+the second command.
+
+```sh
+sprezzatura scroll prepare --config scan.json --output grid
+sprezzatura scroll solve --config grid/complete/solve.json --output solution
+```
+
+Coordinates and spacing use XYZ in micrometres. Storage dimensions use
+ZYX. Source paths resolve relative to the recipe.
+
+```json
+{
+  "schema": "sprezzatura-native-v1",
+  "frame": "synthetic/stripes",
+  "calibration": "four voxels per period",
+  "sheet_step": 1,
+  "grid": {
+    "shape_zyx": [6, 8, 32],
+    "origin_xyz": [0, 0, 0],
+    "spacing_xyz": [1.5, 2.75, 3.75]
+  },
+  "ct": "ct.npy",
+  "solver": {"method": "schwarz", "chunk": 32, "rtol": 1e-8}
+}
+```
+
+Specify one source. Match each array to the grid. Use an
+[NPY file or Zarr v2 array](../../ref/native-arrays.md). Supply a path or descriptor with
+`path` and optional `sha256`. Preparation neither resamples nor crops
+misaligned inputs.
+
+* `ct` uses a global patch-based Otsu threshold unless an explicit
+  numerical `threshold` accompanies it.
+* `presence` takes `probability` and an optional boolean `validity`.
+  Invalid samples remove all support within the 40-node halo on every axis.
+* `winding` takes `probability`, `phase`, `normal` and an optional `sign`
+  of +1 or −1. Normal components append a trailing XYZ dimension of three.
+* `winding_manifest` is a path or pinned descriptor for a
+  [winding-tiles-v1 archive](native-winding-import.md). The registration
+  rules for frame, lattice and tile hashes apply. A grid may exceed
+  the resident size limit. Each individual NPZ tile still has to fit in
+  memory during alignment. Only its probability, normal, phase and
+  optional feather members are needed.
+
+Optional solver terms are top-level fields. Preparation records each
+term file's canonical absolute path and SHA-256 in both `PREPARE.json`
+and the generated recipe. Changing a path or its contents prevents
+resumption.
+
+* `fixed`, `initial` and `reference` use the full ZYX grid. A reference
+  requires a matching `reference_weight` grid or a scalar array file.
+* `pairs` is an integer array with two columns of flattened node indices.
+  A numerical `pair_weight` requires pairs.
+* `constraints` is the grouped NPZ archive with `nodes`, `coefficients`,
+  `shape_zyx`, `weights`, `targets` and `groups`.
+* `fibres` takes `qual`, an aligned two-channel probability map. Set
+  `layout` to `2ZYX` (default) or `ZYX2`. Optional controls include a
+  positive `weight` (default 3), `downsample` of 2 (default) or 4, and
+  an aligned boolean `support` mask. Each axis needs at least twice
+  the downsampling factor. The [disk solver](native-sweeps.md) reads
+  blocks and stores the pooled grid in scratch files. Check its axis and pooled
+  cell limits before preparation. Choose either `fibres` or `constraints`
+  when supplying these rows.
+
+Preparation forwards the optional boolean `solver.spill_rows` into
+`complete/solve.json` for [paged rows](native-sweeps.md#page-the-local-rows).
+Preparation checks registration and array shapes. The global solver
+validates numerical contents, individual rows and solver controls.
+
+## Execution and restart
+
+The numerical core covers at most 64³ nodes per block. CT and presence
+read 40 nodes of halo. Winding reads five for the central derivative and
+Gaussian smoothing. Preparation reduces global orientation statistics
+in C order before constructing final field targets. Low-confidence
+winding nodes use one confidence-weighted fallback sign.
+Tests compare every output element to the resident CPU implementation
+across a 64-node boundary.
+
+For a manifest, the reader hashes the source archives, then aligns one
+tile at a time. It preserves each tile's full phase gradient and
+orientation. The reader caches these products under `aligned-N` at
+64 bytes per tile node, including overlap. Pairwise agreement reads at most
+65,536 samples per tile and pass, in storage order. The global sign
+graph uses the resident synchronization algorithm and supports up to
+65,536 tiles and 262,144 nonzero overlap edges. The sign vector is in
+`alignment/receipt.json`. Blending follows original manifest order.
+Any uncovered grid node prevents publication. Resume verifies committed
+tile cache hashes and alignment before continuing. The cache is additional
+to the per-grid storage below. It avoids decoding the source NPZ archives
+again for every overlap, block or restart.
+
+`PREPARE.json` binds configuration,
+binary and input digests. Create `grid/STOP` to pause after an active
+block or linear scan batch. To resume, remove `grid/STOP`. Repeat the
+same command. The process checks the receipt chain and recomputes any
+unfinished block. It repeats orientation and final output for unfinished
+results. A sealed result checks
+source and product digests again. Keep original inputs and the workspace
+unchanged. Revised inputs require a new directory.
+
+Private `records.bin` uses 16 bytes per CT or presence node and 64 bytes
+per winding node. `complete` adds 33 bytes per node for FP64 target and
+weights plus boolean support, along with small NPY headers and receipts.
+Allow space for metadata, Zarr decompression and a separate solver
+workspace. Full-source hashing reads all input bytes. A `COMPLETE`
+receipt covers preparation only. Use `complete/solve.json` in the
+[global solver](native-sweeps.md) to check convergence. Physical accuracy
+and model quality need independent review.

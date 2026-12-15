@@ -2,7 +2,7 @@
 /// @file
 /// @brief Prepare one chart from a triangle mesh.
 ///
-/// Guide: docs/native-disk.md
+/// Guide: docs/guides/surfaces/native-disk.md
 
 #include "wf/workflow.hpp"
 

@@ -80,7 +80,7 @@ The wheel requires external contract and migration files. Keep this test separat
   Omit `CORE` to compare against the rational oracle alone.
   Use `make baseline CORE=/path/to/winding-field CAMPAIGN=/different/new/path` to record the original API.
   Never overwrite an earlier campaign. See the [measurement protocol](docs/migration/benchmarks.md) and [ramp fixture](benchmarks/ramp.md).
-- To compare the stage throughput of two machines, run the [stage benchmark](docs/benchmark.md) on each.
+- To compare the stage throughput of two machines, run the [stage benchmark](docs/guides/operations/benchmark.md) on each.
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
   Follow the [private runner guide](docs/migration/ci-runner.md) to enable CI.
   Merge a pull request after its fast checks pass. Check the nightly Linux and Lean results before a release.
@@ -108,7 +108,7 @@ how-to guides, reference and explanation. Add each new guide to the matching sec
   Main deploys it to <https://limegs.github.io/sprezzatura/>.
 - Run `make spec-check`. Among other checks, it fails on a broken local Markdown link or anchor.
 - Record each approved design decision as an architecture decision record in
-  [docs/migration/decisions](docs/migration/decisions). Use the next free number.
+  [docs/adr](docs/adr). Use the next free number.
 - Add each notable change to the `Unreleased` section of the [changelog](CHANGELOG.md).
 
 ## Continuous integration
@@ -117,3 +117,4 @@ GitHub-hosted runners are not available for this repository.
 The [fast checks](.github/workflows/ci-fast.yml) run on the private gpu-1 runner.
 Follow the [runner guide](docs/migration/ci-runner.md) to set one up.
 When no runner is available, run `make check-fast`, `make docs-check` and the native CPU tests locally.
+Use the [pull request template](.github/pull_request_template.md) when opening a pull request.

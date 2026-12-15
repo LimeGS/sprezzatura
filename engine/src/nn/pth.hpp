@@ -2,7 +2,7 @@
 /// @file
 /// @brief Reader of PyTorch zip checkpoints. It runs no Python and no pickled code.
 ///
-/// Guide: docs/native-networks.md
+/// Guide: docs/guides/field/native-networks.md
 
 #include <cstdint>
 #include <filesystem>

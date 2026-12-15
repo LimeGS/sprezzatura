@@ -2,7 +2,7 @@
 /// @file
 /// @brief Export winding crossings for a spiral fit.
 ///
-/// Guide: docs/native-crossings.md
+/// Guide: docs/guides/surfaces/native-crossings.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

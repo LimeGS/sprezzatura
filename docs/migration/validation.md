@@ -13,7 +13,7 @@ row problem. It does not replace this pipeline.
 
 The ramp, coupled and constant fixtures compare the decoded field with an
 independent rational solve. The cases enforce exact support and hard anchors.
-The [oracle](../../tools/oracle.py) includes a fresh matrix residual, voxel
+The [oracle](../../tools/oracles/oracle.py) includes a fresh matrix residual, voxel
 statistics, coordinate and per-case criteria. The coupled case tests long
 edges in memory. No tile boundary or multi-block claim follows.
 
@@ -30,7 +30,7 @@ Independent review exposed numerical underflow in small row products. The
 old executable accepted a zero residual for a nonzero solution. The guarded
 build refuses those inputs before publication. The SDK rejects a contradictory
 successful report above tolerance plus one ULP. Rejections are tested. Keep the
-same trusted binary on resume. See [native limits](../native.md).
+same trusted binary on resume. See [native limits](../ref/native.md).
 
 ## Two-level Schwarz measurements
 
@@ -107,7 +107,7 @@ The default comparison includes real CUDA execution. For the CPU subset,
 append `--steps review,flags,golden,e2e-demo,cross-version`.
 
 ```sh
-python tools/verify_cli_import.py --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
+python tools/qualification/verify_cli_import.py --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
 ```
 
 The adapter checks the baseline commit and tree and constructs a disposable

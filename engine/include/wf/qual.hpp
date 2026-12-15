@@ -2,7 +2,7 @@
 /// @file
 /// @brief Qual fibre constraints for a local volume.
 ///
-/// Guide: docs/native-qual-workflow.md
+/// Guide: docs/guides/field/native-qual-workflow.md
 
 #include "wf/workflow.hpp"
 

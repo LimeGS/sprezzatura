@@ -2,7 +2,7 @@
 /// @file
 /// @brief From a calibrated CT to a verified sheet.
 ///
-/// Guide: docs/native-volume.md
+/// Guide: docs/tutorials/native-volume.md
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {

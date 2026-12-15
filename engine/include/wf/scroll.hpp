@@ -2,7 +2,7 @@
 /// @file
 /// @brief Scroll planning and execution.
 ///
-/// Guide: docs/native-scroll.md
+/// Guide: docs/guides/field/native-scroll.md
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {

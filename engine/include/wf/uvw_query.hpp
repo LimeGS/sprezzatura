@@ -2,7 +2,7 @@
 /// @file
 /// @brief Query UVW and XYZ coordinates.
 ///
-/// Guide: docs/native-uvw-query.md
+/// Guide: docs/guides/surfaces/native-uvw-query.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

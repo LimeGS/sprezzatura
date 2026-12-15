@@ -27,17 +27,17 @@ If the trees match, this checkout supplies the original software and its histori
 ## Select the recovery path
 
 For a complete prepared CPU block sweep, use the
-[verified checkpoint migration](../checkpoint-migration.md) to start a
+[verified checkpoint migration](../guides/field/checkpoint-migration.md) to start a
 new native trajectory and preserve a byte-exact rollback generation. Never
 point a standalone solver directly at a historical scientific directory.
 For a trusted, stopped pilot run make a private copy, retain the known-good
-generation ID and exact binary, and follow [native recovery](../native.md).
+generation ID and exact binary, and follow [native recovery](../ref/native.md).
 The tested procedure restored a paused CURRENT on a copy of a completed
 session, verified the paused field, resumed it and compared CURRENT and the
 published result with the original. A checksum cannot authenticate an untrusted writer.
 
 To start a separate prepared trajectory from a saved generation, use
-[native restart](../native.md#start-a-new-session-from-a-saved-generation).
+[native restart](../ref/native.md#start-a-new-session-from-a-saved-generation).
 The new build verifies the selected field and resets the solver cursor.
 Retain the original directory and its executable for exact rollback.
 

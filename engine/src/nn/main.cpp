@@ -1,6 +1,6 @@
 // sprezzatura-nn: model worker without Python. It speaks the stream protocol
 // of `sprezzatura fibres` and `sprezzatura winding` on the socket at fd 0.
-// Guide: docs/native-networks.md
+// Guide: docs/guides/field/native-networks.md
 #include "serve.hpp"
 
 #include <iostream>

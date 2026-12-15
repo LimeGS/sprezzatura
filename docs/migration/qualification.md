@@ -83,19 +83,19 @@ separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
-The full CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
-installed [prepared workflow](../sdk.md). The `verify` and `qualify` targets also compare a
-[tile merge](../tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+The full CPU path runs the [AMG comparison](../../tools/oracles/amg_oracle.py) and the
+installed [prepared workflow](../ref/sdk.md). The `verify` and `qualify` targets also compare a
+[tile merge](../explanation/tiles.md) against reference A using REFERENCE_PYTHON and CLI.
 
 Full CPU campaigns build the C++ field library and run the native test,
-[SDK comparison](../field-sdk.md) and [synthetic CT pipeline](../field-pipeline.md).
+[SDK comparison](../ref/field-sdk.md) and [synthetic CT pipeline](../ref/field-pipeline.md).
 They build the optional Qual and geometry targets. The `native-crops` job
 pins the two CMake libraries for the installed tests. Ordinary CLI jobs
 clear the opt-in selectors before launching reference cases.
 The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
-Both run [the one-device comparison](../../tests/cuda_field.py). The multi-GPU
-campaign also checks [worker activity and restart](../../tests/cuda_multi_field.py)
+Both run [the one-device comparison](../../tests/integration/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../tests/integration/cuda_multi_field.py)
 on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
 ## Local targets
@@ -114,7 +114,7 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
   `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
   from the synthetic reconstruction. This requires a readable memory cgroup
-  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification.py field-sdk`
+  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk`
   check stops at the atlas for this fixture. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
@@ -203,12 +203,12 @@ can differ. Keep the first pair under `dist/` with `summary.json`.
 The wheel is installed with `--no-index --no-deps` into a fresh virtual
 environment. The check compares installed distributions to the bootstrap
 inventory, runs `pip check`, checks the type marker and CLI help, plans the
-coupled CPU fixture, and runs `tests/sdk_integration.py` against that install.
+coupled CPU fixture, and runs `tests/integration/sdk_integration.py` against that install.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
 The Linux pilot and `make qualify` require the
-[Python-free CPU runtime comparison](../native.md#run-without-python-in-the-image)
+[Python-free CPU runtime comparison](../ref/native.md#run-without-python-in-the-image)
 on an Ubuntu x86-64 host with a local Docker daemon. For a standalone
 profile add `BARE_RUNTIME=1`. A null `bare_runtime` entry means this check
 was omitted. Other SDK builds, including the macOS pilot, remain independent
@@ -268,7 +268,7 @@ To inspect a prepared inventory without running hardware jobs, set
 `QUALIFICATION_EVIDENCE` to the campaign directory and run the following.
 
 ```sh
-python -I tools/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
+python -I tools/qualification/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
 ```
 
 The matrix command reports unresolved checks in `outstanding`. Exit 2
@@ -289,7 +289,7 @@ to configure the C++20 CT target, exercise its ABI and compare the shared
 library against the installed scientific sampler. Use the same three wheels
 as the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
-run this chain. See [local grid sampling](../native-ct.md).
+run this chain. See [local grid sampling](../guides/surfaces/native-ct.md).
 
 The migration workflow runs the Linux installation with the CLI's hashed lock.
 It tests CT, restart and cross-host transfer through surface generation.
@@ -300,7 +300,7 @@ A workflow definition does not establish that a remote job ran.
 ## Installed checks
 
 The installed Linux CPU job runs the historical CLI cases from
-[the replay list](../../tests/cli-regressions.txt). Pytest must report all
+[the replay list](../../tests/data/cli-regressions.txt). Pytest must report all
 242 cases, including six default-selection checks and one worker admission
 check, with no skips.
 This replay supplements the full CLI and reference campaigns. The Studio
@@ -311,7 +311,7 @@ Neither fixture supplies a production image contract.
 
 Linux and Apple Silicon exercise the shared solver with the minimal installed
 SDK. Set `WF_SOLVER_LIBRARY` to the absolute path of the matching build when
-running `make test-profiles` locally. See the [SDK guide](../sdk.md#in-process-cpu-solve).
+running `make test-profiles` locally. See the [SDK guide](../ref/sdk.md#in-process-cpu-solve).
 
 The reverse-order preparation fixture models three CPU slots.
 Its memory settings admit two worker processes. A separate admission test checks that reserving
@@ -332,7 +332,7 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Lean | After the fast checks pass on a push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
 
-`tools/check.py affected` selects the fast checks from the changed paths.
+`tools/repo/check.py affected` selects the fast checks from the changed paths.
 A documentation-only change skips the engine build.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.

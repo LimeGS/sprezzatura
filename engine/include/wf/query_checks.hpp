@@ -2,7 +2,7 @@
 /// @file
 /// @brief Check a guide projection or query winding tiles.
 ///
-/// Guide: docs/native-query-checks.md
+/// Guide: docs/guides/surfaces/native-query-checks.md
 
 #include "wf/guide.hpp"
 

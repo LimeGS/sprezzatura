@@ -2,7 +2,7 @@
 /// @file
 /// @brief SLIM refinement of a UV map on the CPU.
 ///
-/// Guide: docs/native-slim-cpu.md
+/// Guide: docs/guides/surfaces/native-slim-cpu.md
 
 #include "wf/workflow.hpp"
 

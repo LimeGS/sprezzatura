@@ -2,7 +2,7 @@
 /// @file
 /// @brief Extract a continuous spiral surface.
 ///
-/// Guide: docs/native-range.md
+/// Guide: docs/guides/surfaces/native-range.md
 
 #include "wf/workflow.hpp"
 

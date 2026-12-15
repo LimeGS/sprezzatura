@@ -2,7 +2,7 @@
 /// @file
 /// @brief Resident field solves and field verification.
 ///
-/// Guide: docs/native-solve.md
+/// Guide: docs/ref/native-solve.md
 
 #include "wf/workflow.hpp"
 

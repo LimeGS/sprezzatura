@@ -1,6 +1,6 @@
 // sprezzatura-nn-fp8: asks cuDNN whether it runs a 3D convolution with
 // FP8 E4M3 tensors on this GPU, and how its time compares with float32 and
-// bfloat16. It reports; it changes nothing. Guide: docs/native-networks.md
+// bfloat16. It reports; it changes nothing. Guide: docs/guides/field/native-networks.md
 #include <cuda_runtime.h>
 #include <cudnn.h>
 

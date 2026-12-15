@@ -2,7 +2,7 @@
 /// @file
 /// @brief Ledger of encoded Zarr chunks for a resumable run.
 ///
-/// Guide: docs/native-chunk-ledger.md
+/// Guide: docs/guides/operations/native-chunk-ledger.md
 
 #include "wf/json.hpp"
 

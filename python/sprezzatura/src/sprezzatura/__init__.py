@@ -466,7 +466,7 @@ class Session:
 
         Use a fresh workspace. A pure decision returning True stops the run
         permanently. Cancellation pauses it. Reuse the same policy digest on
-        restart. See docs/recovery.md for the durability contract.
+        restart. See docs/explanation/recovery.md for the durability contract.
         """
         from .sweeps import run
 

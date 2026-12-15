@@ -2,7 +2,7 @@
 /// @file
 /// @brief Calibrated prediction sampling.
 ///
-/// Guide: docs/native-resample.md
+/// Guide: docs/guides/models/native-resample.md
 
 #include "wf/json.hpp"
 #include "wf/prediction.hpp"

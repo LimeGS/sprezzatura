@@ -1,5 +1,5 @@
 // Compares every backend operation with the CPU float32 reference on fixed
-// pseudo-random data. Guide: docs/native-networks.md
+// pseudo-random data. Guide: docs/guides/field/native-networks.md
 #include "serve.hpp"
 #include "tensor.hpp"
 

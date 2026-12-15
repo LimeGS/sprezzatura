@@ -2,7 +2,7 @@
 /// @file
 /// @brief Verify retained AFV imports and read raw Qual curves.
 ///
-/// Guide: docs/native-retained.md
+/// Guide: docs/guides/field/native-retained.md
 #include "wf/json.hpp"
 
 #include <cstdint>

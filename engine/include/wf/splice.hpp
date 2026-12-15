@@ -2,7 +2,7 @@
 /// @file
 /// @brief Add verified surface patches to spiral turns.
 ///
-/// Guide: docs/native-splice.md
+/// Guide: docs/guides/surfaces/native-splice.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

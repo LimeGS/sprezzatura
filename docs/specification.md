@@ -10,18 +10,18 @@ This local process makes no certification or full conformity claim.
 ## Find the authority
 
 Start with the [entry points](../README.md). Choose the product, operation, version and backend.
-Read the applicable [architecture decisions](migration/decisions) and [import boundaries](imports.md).
+Read the applicable [architecture decisions](adr) and [import boundaries](imports.md).
 Use the [handoff](migration/STATUS.md) for current work and the [audit](spec-audit.md) for reviewed discrepancies.
 
 | Scope | Contract and requirement tables | Authority for details |
 | --- | --- | --- |
 | GOV | [Repository controls](specs/governance.md) | Repository rules and this policy |
 | SRC | [Imports and Studio](specs/imports.md) | Component review rules, deployment instructions and pinned [sources](../provenance/import.json) |
-| CLI | [Commands and recovery](specs/interfaces.md) | [Prepared protocol](native.md), [workflow](native-workflow.md), [worker](native-worker.md), [MCP](native-mcp.md) and [recovery](recovery.md) |
-| NUM | [Numerical methods](specs/science.md) | Linked method definitions, [oracle](oracle.md), [certificate](certificate.md) and [measurement protocol](migration/benchmarks.md) |
-| VOL | [Volumes and products](specs/volume.md) | [Volume recipe](native-volume.md) and stage-specific file, coordinate and acceptance rules |
-| SDK | [SDK and model exchange](specs/sdk.md) | [SDK](sdk.md), [field dispatch](field-dispatch.md), adapter formats and [optional provider](../providers/pytorch/README.md) |
-| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), [validation](migration/validation.md), [packaging](native-package.md) and [rollback](migration/rollback.md) |
+| CLI | [Commands and recovery](specs/interfaces.md) | [Prepared protocol](ref/native.md), [workflow](tutorials/native-workflow.md), [worker](ref/native-worker.md), [MCP](ref/native-mcp.md) and [recovery](explanation/recovery.md) |
+| NUM | [Numerical methods](specs/science.md) | Linked method definitions, [oracle](explanation/oracle.md), [certificate](explanation/certificate.md) and [measurement protocol](migration/benchmarks.md) |
+| VOL | [Volumes and products](specs/volume.md) | [Volume recipe](tutorials/native-volume.md) and stage-specific file, coordinate and acceptance rules |
+| SDK | [SDK and model exchange](specs/sdk.md) | [SDK](ref/sdk.md), [field dispatch](ref/field-dispatch.md), adapter formats and [optional provider](../providers/pytorch/README.md) |
+| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), [validation](migration/validation.md), [packaging](guides/operations/native-package.md) and [rollback](migration/rollback.md) |
 
 Each table owns its obligation, stable ID and acceptance criterion.
 The cited source supplies authority, scope, formulas, defaults and exceptions.
@@ -182,12 +182,12 @@ The root Make targets run the checker during `check-fast` and `verify-pilot`.
 The checker uses the standard library and Git. It adds no standalone runtime dependency.
 
 ```sh
-python tools/specs.py lint
-python tools/specs.py contracts
+python tools/repo/specs.py lint
+python tools/repo/specs.py contracts
 make spec-selftest
 make spec-check
 make spec-trace > /tmp/sprezzatura-trace.json
-python tools/specs.py pins
+python tools/repo/specs.py pins
 ```
 
 Lint and contracts share the structural parser. Lint also reports advisory findings.
@@ -206,12 +206,12 @@ Choose a trusted earlier commit with a register. Set `BASE` to its full 40-chara
   set -e
   candidate=$(mktemp docs/specification.lock.XXXXXXXX)
   trap 'rm -f "$candidate"' EXIT
-  python tools/specs.py freeze > "$candidate"
+  python tools/repo/specs.py freeze > "$candidate"
   chmod 644 "$candidate"
   mv "$candidate" docs/specification.lock.json
 )
 git diff -- docs/specification.lock.json
-python tools/specs.py compare --base "$BASE"
+python tools/repo/specs.py compare --base "$BASE"
 ```
 
 Compare allows additions against the older register. It reports removals, changed modalities and edited records as differences.
@@ -255,11 +255,11 @@ Obtain all three expected hashes from the approved checkout independently of the
 Select the environment from the intended run configuration.
 Use lowercase SHA-256. The specification digest covers all contract documents.
 The baseline digest covers the lock bytes. The source digest covers tracked working files and executable flags.
-It excludes `docs/spec-reports/`, the audit and the two handoff files to avoid self-reference.
+It excludes `records/spec-reports/`, the audit and the two handoff files to avoid self-reference.
 Those excluded files cannot serve as row authorities, implementations or checks.
 
 ```sh
-python tools/specs.py trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
+python tools/repo/specs.py trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
   --source-sha256 "$SOURCE" --specification-sha256 "$SPEC" --baseline-sha256 "$LOCK"
 ```
 

@@ -91,3 +91,9 @@ versions, operation IDs, per-operation outcomes and selected observations.
 A report always keeps `qualified` false. Host execution on synthetic inputs
 cannot establish candidate image dispatch, Web UI or MCP delivery, standalone
 C++ parity, or physical sheet correctness.
+
+The report keeps known refusal categories in `cause`. It records digests of
+captured command output on failure. It omits raw private paths from failure
+messages. For a group that fails before dispatch, inspect `errors` alongside
+the `NOT_RUN` rows. A resource refusal during dispatch is a failure even
+when the program describes it as blocked.

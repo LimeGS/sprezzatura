@@ -16,20 +16,80 @@ void need(bool ok,const char* why) {
     if (!ok) throw std::invalid_argument(why);
 }
 Json number(Index n) {return Json(Json::Number{std::to_string(n)});}
+// Use the same binary64 reduction order as the contiguous moment arrays
+// in the reference. A one-ulp rotation can move a face across the median.
+template<class Term>
+double moment(Index start,Index size,const Term& term) {
+    if (size>128) {
+        const auto left=(size/16)*8;
+        return moment(start,left,term)+moment(start+left,size-left,term);
+    }
+    std::array<double,8> lanes{};
+    Index i=0;
+    for (;i+8<=size;i+=8)
+        for (Index k=0;k<8;++k) lanes[k]+=term(start+i+k);
+    double sum=((lanes[0]+lanes[1])+(lanes[2]+lanes[3]))
+              +((lanes[4]+lanes[5])+(lanes[6]+lanes[7]));
+    for (;i<size;++i) sum+=term(start+i);
+    return sum;
+}
+
 std::pair<FaceList,FaceList> bisect(const Mesh& m,const FaceList& ids) {
     std::vector<Vec> centers;
+    centers.reserve(ids.size());
     Vec mean{};
     for (auto id:ids) {
         Vec c{};
-        for (auto v:m.faces.at(id)) for (Index i=0;i<3;++i) c[i]+=m.vertices.at(v)[i]/3;
-        for (Index i=0;i<3;++i) mean[i]+=c[i]/static_cast<double>(ids.size());
+        for (auto v:m.faces.at(id)) for (Index i=0;i<3;++i) c[i]+=m.vertices.at(v)[i];
+        for (Index i=0;i<3;++i) {
+            c[i]/=3;
+            mean[i]+=c[i];
+            need(std::isfinite(mean[i]),"invalid centroid sum");
+        }
         centers.push_back(c);
     }
-    auto u=detail::principal_axes(centers,mean).first;
+    std::array<Index,3> varying{};
+    Index dimensions=0;
+    for (Index i=0;i<3;++i) {
+        mean[i]/=static_cast<double>(ids.size());
+        if (std::any_of(centers.begin(),centers.end(),[&](const Vec& c){return c[i]!=centers.front()[i];}))
+            varying[dimensions++]=i;
+    }
+
+    Vec axis{};
+    const auto x=varying[0],y=varying[1];
+    if (dimensions==3) axis=detail::principal_axes(centers,mean).first;
+    else if (dimensions==2) {
+        auto product=[&](Index a,Index b) {
+            const auto term=[&](Index k) {
+                return (centers[k][a]-mean[a])*(centers[k][b]-mean[b]);
+            };
+            double sum=0;
+            constexpr Index block=8192;
+            for (Index start=0;start<ids.size();start+=block)
+                sum+=moment(start,std::min(block,ids.size()-start),term);
+            need(std::isfinite(sum),"invalid centroid covariance");
+            return sum;
+        };
+        const double difference=product(x,x)-product(y,y),cross=product(x,y);
+        if (cross==0) axis[difference>=0?x:y]=1;
+        else {
+            const auto theta=0.5*std::atan2(2*cross,difference);
+            axis[x]=std::cos(theta);
+            axis[y]=std::sin(theta);
+            if (std::abs(axis[y])>std::abs(axis[x]) && axis[y]<0) {
+                axis[x]=-axis[x];
+                axis[y]=-axis[y];
+            }
+        }
+    } else axis[x]=1;
     std::vector<std::pair<double,Index>> projected;
+    projected.reserve(ids.size());
     for (Index i=0;i<ids.size();++i) {
         const auto& c=centers[i];
-        double t=c[0]*u[0]+c[1]*u[1]+c[2]*u[2];
+        // Round the first product, then fuse only the second product and add.
+        const double t=dimensions==2 ? std::fma(c[y],axis[y],c[x]*axis[x])
+                               : c[0]*axis[0]+c[1]*axis[1]+c[2]*axis[2];
         need(std::isfinite(t),"invalid centroid projection");
         projected.emplace_back(t,ids[i]);
     }

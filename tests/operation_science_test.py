@@ -14,6 +14,77 @@ from tools.operation_science import EXTERNAL, Replay, main
 
 
 class OperationScienceTests(unittest.TestCase):
+    def test_resource_refusal_records_category_without_leaking_raw_logs(self):
+        suite = Replay()
+        cli = ModuleType("winding_field.cli")
+        raw = "private input path"
+        result = {
+            "status": "BLOCKED",
+            "reasons": [{"code": "RAM_HEADROOM", "detail": raw}],
+        }
+
+        def refuse(argv):
+            print(json.dumps(result))
+            print(raw, file=sys.stderr)
+            return 75
+
+        cli.main = refuse
+        log = io.StringIO()
+        with patch.dict(sys.modules, {"winding_field.cli": cli}), redirect_stderr(log):
+            with self.assertRaises(RuntimeError), suite.run("run"):
+                self.fail("resource refusal reached verification")
+            result["reasons"][0]["code"] = raw
+            with self.assertRaises(RuntimeError), suite.run("status"):
+                self.fail("unknown refusal reached verification")
+        self.assertNotIn(raw, log.getvalue())
+        self.assertNotIn(raw, json.dumps(suite.report("all", {})))
+        self.assertEqual(suite.rows["run"]["cause"], "RAM_HEADROOM")
+        self.assertNotIn("cause", suite.rows["status"])
+        self.assertEqual(suite.rows["run"]["status"], "FAIL")
+        for key in ("stdout_sha256", "stderr_sha256"):
+            self.assertEqual(len(suite.rows["run"][key]), 64)
+
+    def test_diagnostic_receipt_and_system_exit_keep_failure(self):
+        suite = Replay()
+        cli = ModuleType("winding_field.cli")
+
+        def abort(argv):
+            raise SystemExit(2)
+
+        cli.main = abort
+        with (
+            TemporaryDirectory() as tmp,
+            patch.dict(sys.modules, {"winding_field.cli": cli}),
+        ):
+            path = Path(tmp) / "receipt.json"
+            path.write_text(
+                json.dumps({"error": "allocation under effective memory limits"})
+            )
+            with self.assertRaises(SystemExit), suite.run("run", diagnostic=path):
+                self.fail("exit reached verification")
+            self.assertEqual(suite.rows["run"]["cause"], "MEMORY_ADMISSION")
+            self.assertEqual(suite.rows["run"]["exit_code"], 2)
+            path.write_text("truncated")
+            with self.assertRaises(SystemExit), suite.run("status", diagnostic=path):
+                self.fail("exit reached verification")
+            self.assertNotIn("cause", suite.rows["status"])
+
+    def test_group_failure_leaves_dispatch_unexecuted(self):
+        suite = Replay()
+
+        def group(run, directory):
+            raise ValueError(
+                "historical Flatboi binary SHA256 mismatch or unavailable: /private"
+            )
+
+        with TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()) as error:
+            suite.exercise(group, Path(tmp))
+        report = suite.report("all", {})
+        self.assertEqual(report["counts"]["NOT_RUN"], 59)
+        self.assertFalse(report["profile_checks_passed"])
+        self.assertEqual(suite.errors[0]["cause"], "FLATBOI_BINARY_PIN")
+        self.assertNotIn("/private", error.getvalue())
+
     def test_no_profile_passes_unexecuted_cases(self):
         for profile in ("cpu", "all"):
             suite = Replay()

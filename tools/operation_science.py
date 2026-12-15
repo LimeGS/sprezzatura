@@ -14,7 +14,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import traceback
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -65,6 +64,57 @@ def matrix():
     return routes
 
 
+def failure_cause(exc, *, stdout="", stderr="", diagnostic=None):
+    """Report a known rejection category without copying paths from private logs."""
+    try:
+        result = json.loads(stdout)
+    except (ValueError, RecursionError):
+        result = None
+    if isinstance(result, dict) and result.get("status") == "BLOCKED":
+        blocked = result.get("tifxyz_result", result)
+        reasons = blocked.get("reasons") if isinstance(blocked, dict) else None
+        if isinstance(reasons, list) and reasons and isinstance(reasons[0], dict):
+            code = reasons[0].get("code")
+            if code in (
+                "RAM_HEADROOM",
+                "DISK_HEADROOM",
+                "MEMORY_BUDGET",
+                "SCRATCH_BUDGET",
+                "RSS_OBSERVATION",
+                "CPU_AFFINITY",
+                "WORKER_RESOURCE_EXIT",
+            ):
+                return code
+    details = [str(exc), stderr]
+    if diagnostic is not None:
+        try:
+            receipt = read(diagnostic)
+        except (OSError, ValueError, RecursionError):
+            receipt = None
+        if isinstance(receipt, dict) and isinstance(receipt.get("error"), str):
+            details.append(receipt["error"])
+    for message, code in (
+        ("under effective memory limits", "MEMORY_ADMISSION"),
+        ("native process-tree RSS cap exceeded", "MEMORY_BUDGET"),
+        ("disk reserve", "DISK_HEADROOM"),
+        ("insufficient space for batch", "DISK_HEADROOM"),
+        ("MemorySwapMax", "CGROUP_LIMITS"),
+        ("regular atlas payload required: PREPARED.json", "PREPARED_MISSING"),
+        ("Flatboi binary SHA256 mismatch", "FLATBOI_BINARY_PIN"),
+        ("Flatboi launcher SHA256 mismatch", "FLATBOI_LAUNCHER_PIN"),
+        ("Flatboi launcher is not executable", "FLATBOI_LAUNCHER_MODE"),
+        ("unknown checkpoint recipe", "CHECKPOINT_RECIPE"),
+        ("checkpoint launcher required", "CHECKPOINT_LAUNCHER"),
+        ("Helena tool hash mismatch", "HELENA_TOOL_PIN"),
+        ("incomplete Helena inputs", "HELENA_INPUTS"),
+        ("native exit ", "NATIVE_EXIT"),
+        ("No such file or directory", "FILE_MISSING"),
+    ):
+        if any(message in detail for detail in details):
+            return code
+    return None
+
+
 class Replay:
     def __init__(self):
         self.routes = matrix()
@@ -76,13 +126,15 @@ class Replay:
         self.identity = {}
 
     @contextmanager
-    def run(self, name, *args):
+    def run(self, name, *args, evidence=None, diagnostic=None):
         from winding_field.cli import main
 
         row = self.rows[name]
         if row["status"] != "NOT_RUN":
             raise ValueError("duplicate operation")
         row.update(status="FAIL", reason="dispatch or product assertion failed")
+        if evidence:
+            row["evidence"] = evidence.copy()
         out, err = io.StringIO(), io.StringIO()
         argv = list(map(str, args))
         if name in {"surface-probe", "surface-atlas"}:
@@ -117,24 +169,28 @@ class Replay:
                     code = p.returncode
                 else:
                     code = main([*name.split(), *argv])
+            if type(code) is not int:
+                raise TypeError("expected an integer exit status")
+            row["exit_code"] = code
+            if code != 0:
+                row["reason"] = f"entry point returned {code}"
+                raise RuntimeError(f"{name}: {code}")
         except (SystemExit, Exception) as exc:
+            if "exit_code" not in row:
+                row["reason"] = f"entry point raised {type(exc).__name__}"
             if isinstance(exc, SystemExit):
                 row["exit_code"] = exc.code if type(exc.code) is int else 1
-            row.update(
-                reason=f"entry point raised {type(exc).__name__}",
-                stderr_sha256=hashlib.sha256(err.getvalue().encode()).hexdigest(),
-            )
-            print(err.getvalue(), file=sys.stderr)
+            for label, log in (("stdout", out), ("stderr", err)):
+                row[label + "_sha256"] = hashlib.sha256(
+                    log.getvalue().encode()
+                ).hexdigest()
+            if cause := failure_cause(
+                exc, stdout=out.getvalue(), stderr=err.getvalue(), diagnostic=diagnostic
+            ):
+                row["cause"] = cause
             raise
         content = out.getvalue()
-        row.update(
-            exit_code=code, stdout_sha256=hashlib.sha256(content.encode()).hexdigest()
-        )
-        if type(code) is not int or code != 0:
-            row["reason"] = f"entry point returned {code}"
-            row["stderr_sha256"] = hashlib.sha256(err.getvalue().encode()).hexdigest()
-            print(err.getvalue(), content[-500:], file=sys.stderr)
-            raise RuntimeError(f"{name}: {code}")
+        row["stdout_sha256"] = hashlib.sha256(content.encode()).hexdigest()
         try:
             result = json.loads(content)
         except ValueError:
@@ -143,6 +199,8 @@ class Replay:
             yield result
         except (SystemExit, Exception) as exc:
             row["reason"] = f"product check raised {type(exc).__name__}"
+            if cause := failure_cause(exc):
+                row["cause"] = cause
             raise
         if isinstance(result, dict):
             for key in (
@@ -161,6 +219,8 @@ class Replay:
             ):
                 if key in result and isinstance(result[key], (str, int, float)):
                     row.setdefault("observed", {})[key] = result[key]
+        if evidence:
+            row["evidence"] = evidence.copy()
         row.pop("reason")
         row.update(status="PASS")
         print("PASS", name, flush=True)
@@ -169,8 +229,14 @@ class Replay:
         try:
             group(self.run, directory(root / group.__name__))
         except (SystemExit, Exception) as exc:  # noqa: BLE001 - record failures and continue independent groups
-            traceback.print_exc()
-            self.errors.append({"group": group.__name__, "error": type(exc).__name__})
+            self.record_error(group.__name__, exc)
+
+    def record_error(self, group, exc):
+        error = {"group": group, "error": type(exc).__name__}
+        if cause := failure_cause(exc):
+            error["cause"] = cause
+        self.errors.append(error)
+        print("FAIL", group, type(exc).__name__, cause or "", file=sys.stderr)
 
     def report(self, profile, blocked):
         rows = []
@@ -1299,8 +1365,7 @@ def execute(profile):
             for group in groups:
                 suite.exercise(group, Path(tmp))
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - preserve setup failures in the mandatory report
-        traceback.print_exc()
-        suite.errors.append({"group": "setup", "error": type(exc).__name__})
+        suite.record_error("setup", exc)
     return suite.report(profile, blocked)
 
 
@@ -1315,7 +1380,13 @@ def main():
         out.write("\n")
     for row in result["operations"]:
         if row["status"] != "PASS":
-            print(row["status"], row["host_path"], row["reason"], file=sys.stderr)
+            print(
+                row["status"],
+                row["host_path"],
+                row["reason"],
+                row.get("cause", ""),
+                file=sys.stderr,
+            )
     print(json.dumps(result["counts"]))
     return 0 if result["profile_checks_passed"] else 1
 

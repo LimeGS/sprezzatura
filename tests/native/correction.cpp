@@ -48,6 +48,38 @@ void robust_reference(const Path& root) {
           std::abs(ci[1].number()+.08316142593188361)<1e-8,"wrong bootstrap across whole fibres");
 }
 
+// The axis follows (3,0,4), so theta is constant on each line. The field
+// changes by 1/4 sheet per step. Piece offsets leave just one observed
+// direction. The ridge solution must have zero orthogonal component.
+void oblique_parallel(const Path& root) {
+    Array field{{17,17,17},{}},chains{{50,4},{}};
+    for(int z=0;z<=16;++z) for(int y=0;y<=16;++y) for(int x=0;x<=16;++x)
+        field.data.push_back(y+z/16.);
+    for(int i=0;i<25;++i) for(int t:{0,4})
+        chains.data.insert(chains.data.end(),{2.*i,1.+i/11+3*t,1.+i%11,4.*t});
+    save_array(root/"oblique.npy",field);
+    save_array(root/"parallel.npy",chains);
+    std::ofstream(root/"parallel.json")<<R"({"field":"oblique.npy","chains":"parallel.npy",
+        "origin_xyz_um":[0,0,0],"spacing_xyz_um":[1,1,1],"sheet_step":1,"h":1,
+        "umbilicus":[[0,0,0],[12,0,16]],"model":"affine","fibre_step_um":5,"fibre_r_min_um":0.1})";
+    correct_field(root/"parallel.json",root/"parallel");
+    const auto manifest=read_json(root/"parallel/CORRECTION.json");
+    const auto& gradient=manifest.at("model").at("gradient").array();
+    const auto fit=read_json(root/"parallel/SATISFACTION.json").at("fit");
+    check(fit.at("affine_rank").size_value()==1,"oblique lines must have one observed direction");
+    // Use physical units. Within a line sum((t-2)^2) = 10. The ridge
+    // also includes the between-line spread of the unprojected design.
+    double mass=0;
+    for(int i=0;i<25;++i) for(int t=0;t<5;++t) {
+        const auto x=1.+i/11+3*t, y=1.+i%11, z=4.*t;
+        mass+=std::pow(x-7.68,2)+std::pow(y-5.52,2)+std::pow(z-8.,2);
+    }
+    const double coefficient=-.25*250/(25*250+1e-9*mass/3);
+    for(int d=0;d<3;++d)
+        check(std::abs(gradient[d].number()-Vec{3,0,4}[d]*coefficient)<1e-12,
+              "parallel lines produced a spurious transverse affine slope");
+}
+
 void exercise(const Path& root) {
     Array field{{9,9,9},{}},chains{{128,5},{}};
     for(int z=0;z<=8;++z) for(int y=0;y<=8;++y) for(int x=0;x<=8;++x)
@@ -131,6 +163,7 @@ void exercise(const Path& root) {
     request(R"("verified_patches":["patch"],"patch_erosion_cells":1,"patch_step_um":1,"model":"affine")");
     check(call("patchfit").at("status").str()=="NO_GAIN","patch leaked into hold-out");
     report=read_json(root/"patchfit/SATISFACTION.json");
+    check(report.at("fit").at("affine_rank").size_value()==2,"incorrect planar patch rank");
     auto after=report.at("verified_patches").at("after");
     check(after.at("samples").size_value()==9 && after.at("span_median").number()<1e-7,"bad patch fit");
     check(file_hash(root/"field.npy")==sha,"input field modified");
@@ -140,7 +173,7 @@ void exercise(const Path& root) {
 int main() {
     const Path root=fs::temp_directory_path()/("wf-correction-"+std::to_string(getpid()));
     if(!fs::create_directory(root)) return 1;
-    try {exercise(root); robust_reference(root);}
+    try {exercise(root); robust_reference(root); oblique_parallel(root);}
     catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';
         fs::remove_all(root);

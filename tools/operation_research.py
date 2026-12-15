@@ -39,6 +39,7 @@ def surface_pair(run, root):
         probe,
         "--output",
         root / "surface",
+        diagnostic=root / "surface/receipt.json",
     ):
         result = load(probe / "result.json")
         assert result["status"] == "EXPORTED_UNCERTIFIED"
@@ -58,6 +59,7 @@ def surface_pair(run, root):
         1,
         "--budget-seconds",
         30,
+        diagnostic=atlas / "result.json",
     ):
         result = load(atlas / "result.json")
         assert result["status"] == "EXPORTED_UNCERTIFIED"
@@ -170,6 +172,7 @@ def patch_resume(run, root):
         root / "config.json",
         "--output",
         output,
+        diagnostic=output / "FAILED.json",
     ):
         result = load(output / "PATCHES.json")
         assert (

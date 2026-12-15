@@ -3,6 +3,18 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged reference penalties · 15 December 2026
+
+The [CPU session test](../native-stream-verify.md) reproduced an allocation
+failure on resume when a reference weight was positive only at the last
+node. The updated code resumed and verified that case, a scalar penalty,
+a hard anchor and an implicit gauge at 44 MiB per process. Each case
+matched all 228,004 field values and all 891 streamed windows. All 82
+native tests passed, including resident comparisons for mixed constraints.
+A separate attempt to include preparation in the same memory limit failed.
+Preparation, other constraint formats, AMG, scientific parity, the full
+product campaign and deployed services remain open.
+
 ## Paged hard anchors · 15 December 2026
 
 The [capacity regression](../native-stream-verify.md) reproduced an

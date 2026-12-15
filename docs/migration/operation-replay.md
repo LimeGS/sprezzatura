@@ -74,7 +74,16 @@ each command's products or diagnostics before it records `PASS`.
   committed block and a fresh global residual. The spiral examples measure
   the fitted drift, radial crossing error and ownership of cut faces.
 - The tiled cases solve a planned tile using generated Winding Surface
-  observations and AFV input. An independent example measures overlap
+  observations and AFV input. The runner checks the plan against the CT,
+  binds its AFV and plan digests across execution, then reopens the field
+  and verifies the checkpoint and chunk hashes. It checks the complete
+  observation mask and the direction of every X row. For the five known
+  sheet centres, the nearest relative turn must match the sheet index
+  without ties. This discrete assignment does not establish numerical
+  parity. The receipt records the maximum turn error, global convergence
+  and physical acceptance separately. Run the corruption checks with
+  `"$SCIENCE_PYTHON" -I -B tests/scroll_tile_product.py`.
+  An independent example measures overlap
   correction on three biased tiles. A generated sheet index supplies the
   viewer with a real rendered level.
 - The sheet export case checks CPU LSCM UV publication. Constant-sheet

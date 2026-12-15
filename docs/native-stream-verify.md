@@ -29,18 +29,20 @@ and field to the residual. The right-hand side uses zero for the free value.
 The verifier still checks every weight after locating the first anchor.
 
 Preparation also uses strips for non-legacy quadratic spill sessions with
-full NPY target, weights and mask inputs, no resampling and no explicit
-constraints. It stages the three gradient channels, weights and mask
-in scratch vectors. The native tests compare all four output files
-byte for byte with resident preparation across each axis. Constrained
-preparation, per-node flags
-and other session profiles can still require memory proportional to the
-grid size.
+full NPY target, weights and mask inputs, optional full NPY hard anchors
+and no resampling or other constraints. It stages gradient channels,
+weights, mask and optional anchors in scratch vectors. The input checks
+reject subnormal values before averaging. NaN in the anchor grid marks
+a free node. Only an entirely free grid receives an implicit gauge.
+The native tests compare prepared files byte for byte with resident
+preparation across each axis. Other constraints, per-node flags and
+other session profiles can still require memory proportional to grid size.
 
 Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
 release build with NumPy. The test uses a 2 × 2 × 57,001 grid and a
 44 MiB address-space limit for every resume and verification process.
-The implicit gauge case also limits initial preparation to 44 MiB. It checks an exact nonzero solution after one Jacobi PCG step,
+The implicit gauge and hard anchor cases also limit preparation to 44 MiB.
+The test checks an exact nonzero solution after one Jacobi PCG step,
 both verification modes and all 891 paged windows in four cases. These
 cover a positive reference weight at the last node, a scalar penalty,
 a single fixed node near the end of the grid and an implicit gauge.

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -93,6 +94,38 @@ void parity(const Observations& o, const Geometry& g, const Constraints& c) {
     for (std::size_t i = 0; i < state.field.size(); ++i) close(full.field[i], state.field[i]);
 }
 
+// An edge average can hide a subnormal input. Check each value before averaging.
+void test_staged_arithmetic() {
+    Directory dir;
+    auto obs = line(8);
+    const Shape shape{2,2,2};
+    obs.target.shape = {2,2,2,3};
+    obs.weights.shape = obs.mask.shape = {2,2,2};
+    auto target = dir.path/"target.npy", weights = dir.path/"weights.npy", mask = dir.path/"mask.npy";
+    save_array(target, obs.target);
+    save_array(weights, obs.weights);
+    save_array(mask, obs.mask, "|b1");
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    auto bad = obs.target;
+    bad.data.back() = tiny;
+    save_array(dir.path/"bad-target.npy", bad);
+    bad = obs.weights;
+    bad.data.back() = tiny;
+    save_array(dir.path/"bad-weights.npy", bad);
+    rejects([&]{ session_grid::stage_grid(dir.path, shape, dir.path/"bad-target.npy", weights, mask); },
+            "subnormal arithmetic");
+    rejects([&]{ session_grid::stage_grid(dir.path, shape, target, dir.path/"bad-weights.npy", mask); },
+            "subnormal arithmetic");
+    const auto out = dir.path/"stage";
+    std::filesystem::create_directory(out);
+    const auto grid = session_grid::stage_grid(out, shape, target, weights, mask);
+    for (const auto geometry : {Geometry{{0,0,tiny}, {1,1,1}}, Geometry{{0,0,0}, {1,1,tiny}}}) {
+        rejects([&]{ session_grid::prepare_grid_rows(out/"problem.rows", shape, geometry, grid); },
+                "subnormal arithmetic");
+        check(!std::filesystem::exists(out/"problem.rows"), "published invalid geometry");
+    }
+}
+
 // Cross the strip boundary in each dimension. Exact equality detects
 // changes in halo ownership, gauge placement and the order of reduction.
 void test_session_grid() {
@@ -152,14 +185,38 @@ void test_session_grid() {
         compare(session_grid::verify(prep, out, shape, geometry, options));
         Constraints anchors;
         anchors.fixed = {obs.weights.shape, std::vector<double>(count, std::numeric_limits<double>::quiet_NaN())};
-        for (bool pinned : {false, true}) {
-            if (pinned) anchors.fixed.data.back() = -3.5;
-            const auto path = prep / (pinned ? "pins.npy" : "free.npy");
+        for (int pins = 0; pins <= 2; ++pins) {
+            if (pins == 1) anchors.fixed.data.back() = -3.5;
+            if (pins == 2) anchors.fixed.data[1] = 0;
+            const std::string name = pins == 0 ? "free" : pins == 1 ? "pins" : "two";
+            const auto path = prep / (name + ".npy");
             save_array(path, anchors.fixed);
+            const auto staged = dir.path / name;
+            std::filesystem::create_directory(staged);
+            const auto anchored = session_grid::stage_grid(staged, shape, prep/"target.npy",
+                prep/"weights.npy", prep/"observed.npy", path);
+            prepare_rows(staged/"resident.rows", obs, geometry, anchors, true);
+            session_grid::prepare_grid_rows(staged/"problem.rows", shape, geometry, anchored);
+            check(read(staged/"resident.rows") == read(staged/"problem.rows"),
+                  "paged hard anchors changed canonical prepared rows");
             expected = verify_field(obs, geometry, values, options, anchors);
             compare(session_grid::verify(prep, out, shape, geometry, options, &pending, path));
             compare(session_grid::verify(prep, out, shape, geometry, options, nullptr, path));
         }
+        // An earlier anchor must not suppress validation in the last strip.
+        auto bad_pins = anchors.fixed;
+        for (const auto bad : {std::numeric_limits<double>::infinity(),
+                               std::numeric_limits<double>::denorm_min()}) {
+            bad_pins.data.back() = bad;
+            const auto path = prep / (std::isinf(bad) ? "infinite.npy" : "subnormal.npy");
+            save_array(path, bad_pins);
+            rejects([&]{ session_grid::stage_grid(dir.path, shape, prep/"target.npy",
+                                                  prep/"weights.npy", prep/"observed.npy", path); },
+                    std::isinf(bad) ? "nonfinite arithmetic" : "subnormal arithmetic");
+        }
+        rejects([&]{ session_grid::stage_grid(dir.path, shape, prep/"target.npy",
+                    prep/"weights.npy", prep/"observed.npy", prep/"target.npy"); },
+                "grid shape mismatch");
         const auto reference = prep / "prior.npy";
         anchors.reference = obs.weights;
         save_array(reference, anchors.reference);
@@ -580,6 +637,7 @@ void test_rejections() {
 int main() {
     try {
         test_line();
+        test_staged_arithmetic();
         test_session_grid();
         test_anisotropic();
         test_constraints();

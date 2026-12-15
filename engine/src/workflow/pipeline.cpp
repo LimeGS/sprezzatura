@@ -114,9 +114,11 @@ std::string prepare(const Recipe& r,const Path& dir) {
         return s && s.key.empty() && s.lo.empty() && s.hi.empty() && !s.winding_shape[0] &&
                s.path.extension()==".npy" && fs::is_regular_file(s.path);
     };
-    if (paged_grid(r) && !r.legacy && !r.map_shape && !r.fixed && !r.reference &&
-        full_npy(r.target) && full_npy(r.weights) && full_npy(r.mask)) {
-        const auto grid = session_grid::stage_grid(dir,r.shape,r.target.path,r.weights.path,r.mask.path);
+    if (paged_grid(r) && !r.legacy && !r.map_shape && !r.reference &&
+        full_npy(r.target) && full_npy(r.weights) && full_npy(r.mask) &&
+        (!r.fixed || full_npy(r.fixed))) {
+        const auto grid = session_grid::stage_grid(dir,r.shape,r.target.path,r.weights.path,
+                                                   r.mask.path,r.fixed.path);
         session_grid::prepare_grid_rows(dir/"problem.rows",r.shape,r.geometry,grid);
         return R"({"source":"prepared","observed":)" + std::to_string(grid.observed)
             + R"(,"stencil_rows":0})";

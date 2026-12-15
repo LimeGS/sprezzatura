@@ -966,6 +966,10 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
 
 void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geometry& geometry,
                                      const ObservedGrid& grid) {
+    for (Index axis = 0; axis < 3; ++axis) {
+        checked(geometry.origin[axis]);
+        require(checked(geometry.spacing[axis]) > 0, "spacing must be positive");
+    }
     const auto nodes = grid.weights.size();
     Index rows = 0;
     for (const auto axis : shape) rows += nodes - nodes / axis;
@@ -981,12 +985,23 @@ void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geom
         line.clear();
     };
     for (auto axis : shape) append(line, axis);
-    append(line, 1);
+    append(line, grid.anchors ? grid.anchors : 1);
     append(line, rows);
     flush();
-    append(line, 0);
-    append(line, 0.0);
-    flush();
+    // The implicit zero gauge applies only if every strip was free.
+    if (!grid.anchors) {
+        append(line, 0);
+        append(line, 0.0);
+        flush();
+    } else {
+        for (Index i = 0; i < nodes; ++i) {
+            const double value = grid.fixed[i];
+            if (std::isnan(value)) continue;
+            append(line, i);
+            append(line, value);
+            flush();
+        }
+    }
     for (Index i = 0; i < nodes; ++i) {
         Index stride = 1;
         for (Index a = 0; a < 3; ++a) {

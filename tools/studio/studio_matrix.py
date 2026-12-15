@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DIGEST = "9f5a85aaf3e335aae13337be22d8dcdb9d0ef01e063eb6df59d949ffe6a53706"
 IMAGE = "ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110"
 CLI = "165449df28ba5a492abaa04837c1f3d93838c15c"

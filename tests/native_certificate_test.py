@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from tools import native_certificate as cert
+from tools.qualification import native_certificate as cert
 
 
 class NativeCertificate(unittest.TestCase):

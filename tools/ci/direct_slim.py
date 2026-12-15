@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "engine/backends/cuda/slim"
 FLAGS = ("-std=c++20", "-O2", "-fno-fast-math", "-ffp-contract=off", "-fPIC", "-shared")
 

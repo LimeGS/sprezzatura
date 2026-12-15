@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SHAPE = (9, 9, 128)
 IDS = ("000-000-000", "000-000-001")
 # Reference A's CLI-pinned core, from the tree recorded in sources.lock.json.

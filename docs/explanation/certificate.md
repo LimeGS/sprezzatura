@@ -5,7 +5,7 @@ Use a native executable that supports `seed`. Run the witness campaign
 from the repository root.
 
 ```sh
-python -I tools/native_certificate.py /path/to/sprezzatura-native
+python -I tools/qualification/native_certificate.py /path/to/sprezzatura-native
 ```
 
 The root `make verify-lean` campaign checks the wheel and source distribution
@@ -92,4 +92,4 @@ The Python harness checks the concrete translations, receipts and recovery
 histories. These examples do not prove C++ execution, general floating
 point recurrence, arbitrary checkpoint integrity, data provenance outside
 the fixtures or physical accuracy. AMG uses one coarse level here. See
-`tools/amg_oracle.py` for larger multilevel numerical comparisons.
+`tools/oracles/amg_oracle.py` for larger multilevel numerical comparisons.

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.evidence import rows
+from tools.qualification.evidence import rows
 
 
 class Evidence(unittest.TestCase):
@@ -39,7 +39,7 @@ class Evidence(unittest.TestCase):
                         "exit": 0,
                         "command": [
                             "python",
-                            "tools/oracle.py",
+                            "tools/oracles/oracle.py",
                             "--native",
                             "exe",
                             "--case",
@@ -81,8 +81,8 @@ class Evidence(unittest.TestCase):
                     list(rows(root))
 
     def test_wrong_core_commit(self):
-        from tools import oracle
-        from tools.evidence import validate_cases
+        from tools.oracles import oracle
+        from tools.qualification.evidence import validate_cases
 
         problem, ref, manifest = oracle.frozen("ramp")
         field = list(map(float, ref.field))
@@ -120,6 +120,6 @@ class Evidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "core identity"):
             validate_cases(
                 "reference",
-                ["python", "tools/oracle.py", "--core", "core", "--case", "ramp"],
+                ["python", "tools/oracles/oracle.py", "--core", "core", "--case", "ramp"],
                 [case],
             )

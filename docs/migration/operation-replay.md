@@ -9,7 +9,7 @@ Set `SCIENCE_PYTHON` to the Python executable in the CLI environment.
 From the repository root, select a new output file.
 
 ```sh
-studio/.venv/bin/python -I -B tools/operation_replay.py \
+studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output /tmp/operations.json
 ```
 
@@ -32,7 +32,7 @@ the [qualification campaign](qualification.md) for those results.
 
 ## Run the installed operations on synthetic inputs
 
-Run the [product checks](../../tools/operation_science.py) separately from
+Run the [product checks](../../tools/qualification/operation_science.py) separately from
 the route replay. Use the installed Linux science environment from the
 [CPU job](../../.github/workflows/migration.yml), including pytest and the
 locked reader, plotting, AFV and geometry dependencies. Set `BUILD` to
@@ -45,14 +45,14 @@ that exposes its effective memory limits. Keep the resource guards enabled.
 export SPREZZATURA_SURFACE_APP="$BUILD/engine/src/workflow/workflow_surface_app"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
-"$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile cpu \
+"$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \
   --output "$RUNNER_TEMP/operation-science.json"
 ```
 
 The CPU profile requires successful execution and product checks for 55
 operations. It also requires success for each optional case with supplied
 inputs. The default profile (`all`) requires all 59. Use a fresh output
-path for every attempt. The [research checks](../../tools/operation_research.py)
+path for every attempt. The [research checks](../../tools/qualification/operation_research.py)
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
@@ -140,7 +140,7 @@ specified commit into a fresh directory outside either checkout.
   do
     git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
   done
-  "$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile all \
+  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all \
     --output "$RUNNER_TEMP/operation-science-all.json"
 )
 ```

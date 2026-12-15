@@ -110,7 +110,7 @@ def stage(source, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--studio", type=Path, default=Path(__file__).resolve().parents[1] / "studio"
+        "--studio", type=Path, default=Path(__file__).resolve().parents[2] / "studio"
     )
     parser.add_argument("output", type=Path)
     args = parser.parse_args()

@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from tools.compare_sheet_exports import compare, digest, inspect, read, sha
+from tools.qualification.compare_sheet_exports import compare, digest, inspect, read, sha
 
 
 class SheetReplay(unittest.TestCase):

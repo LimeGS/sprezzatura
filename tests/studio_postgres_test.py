@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import studio_postgres as check
+from tools.studio import studio_postgres as check
 
 
 class StudioPostgresTest(unittest.TestCase):

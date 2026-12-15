@@ -8,7 +8,7 @@ The archive omits the packaging script. To create another snapshot, return
 to the full checkout.
 
 ```bash
-bash tools/package-cpp.sh --output dist/source
+bash tools/packaging/package-cpp.sh --output dist/source
 (cd dist/source && sha256sum -c SHA256SUMS)
 ```
 
@@ -46,7 +46,7 @@ headers against the source snapshot. Matching headers alone cannot
 establish binary provenance.
 
 ```bash
-bash tools/package-cpp.sh --build dist/check/build --output dist/release
+bash tools/packaging/package-cpp.sh --build dist/check/build --output dist/release
 (cd dist/release && sha256sum -c SHA256SUMS)
 cmp dist/{source,release}/sprezzatura-cpp-source.tar.gz
 tar -xzf dist/release/sprezzatura-cpp.tar.gz -C dist/check

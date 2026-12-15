@@ -91,7 +91,7 @@ and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
 `CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
 
 ```bash
-env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/check_slim_cuda.py \
+env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/ci/check_slim_cuda.py \
   --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
   --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
 ```
@@ -121,7 +121,7 @@ Follow the [SDK handoff](../ref/sdk.md) for native
 `export-sheets`. Finish one uninterrupted run, then freeze its product digest.
 
 ```bash
-python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS"
+python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS"
 ```
 
 Record `reference_sha256` as `REFERENCE_SHA` and keep the reference read-only.
@@ -131,7 +131,7 @@ command logs and the checkpoint receipt as evidence of interruption. Once
 both writers have exited, compare their products.
 
 ```bash
-python -I tools/compare_sheet_exports.py --reference "$CONTINUOUS" \
+python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS" \
   --reference-sha256 "$REFERENCE_SHA" --candidate "$RESUMED"
 ```
 

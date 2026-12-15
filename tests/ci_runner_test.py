@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import ci_runner
-from tools.bare_runtime import _container_user
+from tools.ci import ci_runner
+from tools.qualification.bare_runtime import _container_user
 
 
 class RunnerTests(unittest.TestCase):

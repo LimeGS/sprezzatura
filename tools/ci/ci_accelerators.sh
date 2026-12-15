@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Optional parity checks on the reserved runner. Keep all wheels out of the native package.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 locks=components/cli/docker
 wheel_list() {
     # Preserve the platform hashes from the two imported CUDA 12.8 locks.
@@ -54,7 +54,7 @@ done
 prefix=$("$py" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia
 libraries=("$prefix"/*/lib)
 export LD_LIBRARY_PATH="$(IFS=:; echo "${libraries[*]}")"
-run_check slim bash tools/ci_slim.sh "$build" "$prefix"
+run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
 
 # Fail before running the imported tests if Triton would use its CPU interpreter.
 "$py" -I - "$count" <<'PY'

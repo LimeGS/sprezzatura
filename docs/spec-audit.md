@@ -144,9 +144,9 @@ Hardware campaigns and full release checks use separate environments.
 | CMake build and CTest | PASS. All 41 CPU tests passed. A targeted replay of four tests also passed. |
 | `make check-fast` and `make verify-pilot` | PASS. The final pilot ran 169 root unit tests, including the specification suite. It also checked sources, historical metadata, catalog, native cases, rational oracle and Schwarz. |
 | `make test-packages`, isolated product checks and `make test-profiles` | PASS. The SDK profile records 37 tests. These counts overlap other checks. |
-| `tools/package-cpp.sh` and archive checksum checks | PASS. 223 regular source files and 93 regular binary-package files. Neither archive contains Python source or notebooks. |
+| `tools/packaging/package-cpp.sh` and archive checksum checks | PASS. 223 regular source files and 93 regular binary-package files. Neither archive contains Python source or notebooks. |
 | `make qualify PLAN=1` | Plan generated. Campaign execution remained NOT_RUN. |
-| `python -I tools/qualification.py check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
+| `python -I tools/qualification/qualification.py check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
 
 The last row comprises four obligations for each of 59 operations, plus nine release or identity items.
 These include the Studio inventory, repository and component identities, a real scroll, macOS arm64, Playwright with OIDC, GPU SLIM, multiple GPUs and P01.
@@ -165,7 +165,7 @@ Use the reviewed checkout for the following pins. Verify the index and result fi
 Changes to the protected inputs make the historical trace stale by design.
 
 ```sh
-python tools/specs.py trace \
+python tools/repo/specs.py trace \
   --evidence records/spec-reports/2026-12-14-cpu/index.json \
   --environment 'Linux x86_64 CPU | CPython 3.12.16 | GCC 14.2.0 | CMake 3.31.10 Release -Werror | WF_CT,WF_CURL,WF_WORKFLOW=ON' \
   --source-sha256 4826e5201a60acecadf0e0642be33226822e5ee3b5667aec9ccd4e45cf6eecbc \

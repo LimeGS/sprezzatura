@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.studio_matrix import ROOT, historical, matrix
+from tools.studio.studio_matrix import ROOT, historical, matrix
 
 STUDIO = Path(os.environ.get("STUDIO_B_ROOT", ROOT / "studio"))
 

@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 FAST = ("sources", "unit", "history")
 GROUPS = {
     "check-fast": FAST,
@@ -36,7 +36,7 @@ SUITES = {
     "engine/include/": ("lean",),
     "engine/src/solvers/": ("lean",),
     "apps/native/": ("lean",),
-    "tools/native_certificate.py": ("lean",),
+    "tools/qualification/native_certificate.py": ("lean",),
     ".github/workflows/lean-pilot.yml": ("lean",),
 }
 
@@ -100,11 +100,11 @@ def digest(path):
 def commands(binary, core, case):
     py = sys.executable
     return {
-        "sources": [py, "tools/sources.py"],
+        "sources": [py, "tools/repo/sources.py"],
         "unit": [py, "-m", "unittest", "discover", "-s", "tests", "-p", "*_test.py"],
-        "history": [py, "tools/studio_matrix.py"],
-        "host": [py, "tools/studio_matrix.py", "--host"],
-        "catalog": [py, "tools/catalog.py", "--check"],
+        "history": [py, "tools/studio/studio_matrix.py"],
+        "host": [py, "tools/studio/studio_matrix.py", "--host"],
+        "catalog": [py, "tools/repo/catalog.py", "--check"],
         "native": [
             "bash",
             "tests/native.sh",
@@ -113,13 +113,13 @@ def commands(binary, core, case):
         ],
         "schwarz": [
             py,
-            "tools/schwarz_oracle.py",
+            "tools/oracles/schwarz_oracle.py",
             str(binary or ROOT / "build/pilot/sprezzatura-native"),
             *(["--core", str(core)] if core else []),
         ],
         "oracle": [
             py,
-            "tools/oracle.py",
+            "tools/oracles/oracle.py",
             "--native",
             str(binary or ROOT / "build/pilot/sprezzatura-native"),
             *(["--core", str(core)] if core else []),
@@ -179,7 +179,7 @@ def main():
     if args.core:
         cmds["reference"] = [
             sys.executable,
-            "tools/oracle.py",
+            "tools/oracles/oracle.py",
             "--core",
             str(args.core),
             *(["--case", args.case] if args.case else []),

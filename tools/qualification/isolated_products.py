@@ -18,8 +18,8 @@ import zipfile
 from importlib import metadata
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-IDENTITY = ROOT / "tools/installed_identity.py"
+ROOT = Path(__file__).resolve().parents[2]
+IDENTITY = ROOT / "tools/qualification/installed_identity.py"
 
 
 def git(*args: str) -> str:
@@ -245,7 +245,7 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
 
 
 def main(folder: Path) -> None:
-    packages = runpy.run_path(str(ROOT / "tools/packages.py"))
+    packages = runpy.run_path(str(ROOT / "tools/packaging/packages.py"))
     index = json.loads((folder / "packages.json").read_text())
     checks = [
         verify(

@@ -15,7 +15,7 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCES = json.loads((ROOT / "provenance/active.lock.json").read_text())["sources"]
 ACTIVE = json.loads((ROOT / "provenance/import.json").read_text())["active_trees"]
 CLI_NOTEBOOK = "notebooks/scroll_winding_surface_to_spiral.ipynb"
@@ -162,7 +162,7 @@ def main():
     (out / "packages.json").write_text(receipt)
     if not args.component:
         subprocess.run(
-            [sys.executable, str(ROOT / "tools/release_inputs.py"), str(out)],
+            [sys.executable, str(ROOT / "tools/qualification/release_inputs.py"), str(out)],
             check=True,
             stdout=sys.stderr,
         )

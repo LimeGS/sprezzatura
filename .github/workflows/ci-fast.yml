@@ -52,7 +52,7 @@ jobs:
             (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) ||
             'HEAD~1' }}
         run: |
-          plan=$(python tools/check.py affected --base "$BASE")
+          plan=$(python tools/repo/check.py affected --base "$BASE")
           echo "$plan"
           native=$(python -c 'import json,sys; print(str("native" in json.load(sys.stdin)["pilot_checks"]).lower())' <<<"$plan")
           suites=$(python -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["suites"]))' <<<"$plan")

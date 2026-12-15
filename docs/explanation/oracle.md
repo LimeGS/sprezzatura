@@ -9,7 +9,7 @@ the actual commit and versions.
 
 ```sh
 python -m unittest discover -s tests -p 'oracle*.py'
-python tools/oracle.py --core ../winding-field --native build/sprezzatura-native
+python tools/oracles/oracle.py --core ../winding-field --native build/sprezzatura-native
 ```
 
 Select one fixture with `--case ramp`, `--case coupled` or `--case constant`.
@@ -40,7 +40,7 @@ PCG only. They cover no block, codec, model, CT or physical validation claims.
 
 ## Independent comparison
 
-The [checker](../../tools/oracle.py) eliminates hard anchors and assembles the
+The [checker](../../tools/oracles/oracle.py) eliminates hard anchors and assembles the
 reduced normal matrix A and right-hand side b independently. It computes
 the reference with exact rational Gauss-Jordan elimination. Define
 `scale = ‖b‖₂` for nonzero b and 1 otherwise. For residual r, the field

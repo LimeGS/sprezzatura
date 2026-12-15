@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.check import plan, suites
-from tools.packages import prepare_cli
+from tools.repo.check import plan, suites
+from tools.packaging.packages import prepare_cli
 
 
 class PilotChecks(unittest.TestCase):

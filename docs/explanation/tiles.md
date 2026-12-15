@@ -14,7 +14,7 @@ takes the CLI from that checkout. Keep both interpreter paths inside their
 virtual environments. Run from the repository root.
 
 ```sh
-"$SCIENCE_PYTHON" -I -B tools/tiles_oracle.py \
+"$SCIENCE_PYTHON" -I -B tools/oracles/tiles_oracle.py \
   --reference-python "$REFERENCE_PYTHON" --reference-cli "$CLI"
 ```
 

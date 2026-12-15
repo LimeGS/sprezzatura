@@ -3,7 +3,7 @@
 import copy
 import unittest
 
-from tools.studio_recovery import check_refusal
+from tools.studio.studio_recovery import check_refusal
 
 
 class RefusalTest(unittest.TestCase):
@@ -55,7 +55,7 @@ class RefusalTest(unittest.TestCase):
 
 class RestoreTest(unittest.TestCase):
     def test_digest_covers_changes_and_boundaries(self):
-        from tools.studio_recovery import row_digest
+        from tools.studio.studio_recovery import row_digest
 
         expected = row_digest([("ab",), ("c",)])
         self.assertEqual(expected[0], 2)
@@ -66,7 +66,7 @@ class RestoreTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from tools.studio_recovery import index_payload
+        from tools.studio.studio_recovery import index_payload
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -87,7 +87,7 @@ class RestoreTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from tools.studio_recovery import unpack
+        from tools.studio.studio_recovery import unpack
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -112,7 +112,7 @@ class RestoredProductsTest(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import Mock, patch
 
-        from tools.studio_recovery import restored_artifacts
+        from tools.studio.studio_recovery import restored_artifacts
 
         field = {
             "run_id": "job",
@@ -143,10 +143,10 @@ class RestoredProductsTest(unittest.TestCase):
             response.json.return_value = {"artifacts": items}
             with (
                 patch(
-                    "tools.studio_recovery.verify_receipts",
+                    "tools.studio.studio_recovery.verify_receipts",
                     return_value=(field["sha256"], "c" * 64),
                 ),
-                patch("tools.studio_recovery.mesh_binding", return_value={}) as probe,
+                patch("tools.studio.studio_recovery.mesh_binding", return_value={}) as probe,
             ):
                 result = restored_artifacts(
                     client, "/project/runs/job", Path("/fixture"), files, 2, Path("cli")
@@ -200,11 +200,11 @@ class RestoredProductsTest(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
 
-        from tools.studio_recovery import mesh_binding
+        from tools.studio.studio_recovery import mesh_binding
 
         hashes = {"RUN.json": "a" * 64, "MESH.json": "b" * 64, "mesh.sqlite": "c" * 64}
         cli, root = Path("/cli"), Path("/fixture/meshes")
-        with patch("tools.studio_recovery.subprocess.run") as run:
+        with patch("tools.studio.studio_recovery.subprocess.run") as run:
             run.return_value.stdout = json.dumps(hashes)
             self.assertEqual(mesh_binding(cli, root, hashes), hashes)
             self.assertTrue(run.call_args.kwargs["check"])

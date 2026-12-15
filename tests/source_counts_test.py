@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.sources import inspect
+from tools.repo.sources import inspect
 
 
 class SourceCounts(unittest.TestCase):

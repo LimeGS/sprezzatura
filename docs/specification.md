@@ -182,12 +182,12 @@ The root Make targets run the checker during `check-fast` and `verify-pilot`.
 The checker uses the standard library and Git. It adds no standalone runtime dependency.
 
 ```sh
-python tools/specs.py lint
-python tools/specs.py contracts
+python tools/repo/specs.py lint
+python tools/repo/specs.py contracts
 make spec-selftest
 make spec-check
 make spec-trace > /tmp/sprezzatura-trace.json
-python tools/specs.py pins
+python tools/repo/specs.py pins
 ```
 
 Lint and contracts share the structural parser. Lint also reports advisory findings.
@@ -206,12 +206,12 @@ Choose a trusted earlier commit with a register. Set `BASE` to its full 40-chara
   set -e
   candidate=$(mktemp docs/specification.lock.XXXXXXXX)
   trap 'rm -f "$candidate"' EXIT
-  python tools/specs.py freeze > "$candidate"
+  python tools/repo/specs.py freeze > "$candidate"
   chmod 644 "$candidate"
   mv "$candidate" docs/specification.lock.json
 )
 git diff -- docs/specification.lock.json
-python tools/specs.py compare --base "$BASE"
+python tools/repo/specs.py compare --base "$BASE"
 ```
 
 Compare allows additions against the older register. It reports removals, changed modalities and edited records as differences.
@@ -259,7 +259,7 @@ It excludes `records/spec-reports/`, the audit and the two handoff files to avoi
 Those excluded files cannot serve as row authorities, implementations or checks.
 
 ```sh
-python tools/specs.py trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
+python tools/repo/specs.py trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
   --source-sha256 "$SOURCE" --specification-sha256 "$SPEC" --baseline-sha256 "$LOCK"
 ```
 

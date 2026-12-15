@@ -49,7 +49,7 @@ Verify the grid hash against the original export before use. Choose a new output
 Use a trusted sampler library. Keep the inputs and library immutable.
 
 ```sh
-python -I tools/native_ct.py --library build/ct/libwf_ct.so \
+python -I tools/qualification/native_ct.py --library build/ct/libwf_ct.so \
   --grid surface/grid.npz --frame local --voxel-um 9.6 \
   --ct ct.npy --ct-metadata ct.json --ct-support support.npy \
   --depth-offsets -4 0 4 --output resampled
@@ -124,7 +124,7 @@ height and width, plus a receipt. Check for `NO_COVERAGE` before using the
 arrays. These calls allocate results in memory and skip the full NPY file
 hash pass. For audited publication use `python -I -m sprezzatura.sampling`
 with the command arguments above. The checkout entry point
-`tools/native_ct.py` uses the same implementation. Its `source_sha256`
+`tools/qualification/native_ct.py` uses the same implementation. Its `source_sha256`
 digest identifies the SDK sampling module.
 
 ## Zarr v2 with the installed CLI reader

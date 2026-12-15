@@ -20,7 +20,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Execution starts subprocesses and can build, install or start services. Keep logs private. A plan leaves the selected output untouched.
 
-**Implementation** `Makefile`, `tools/qualification.py`
+**Implementation** `Makefile`, `tools/qualification/qualification.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The checker reads Git, local records and artifacts. It does not repeat hardware experiments or authorize deployment.
 
-**Implementation** `tools/qualification.py`, `tools/verify_cli_import.py`, `studio/packages/contracts/studio_contracts/candidate.py`
+**Implementation** `tools/qualification/qualification.py`, `tools/qualification/verify_cli_import.py`, `studio/packages/contracts/studio_contracts/candidate.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The build exports tracked products and writes package receipts. The isolated verifier removes temporary environments after use.
 
-**Implementation** `tools/packages.py`, `tools/release_inputs.py`, `tools/installed_identity.py`, `tools/isolated_products.py`, `tools/test_profiles.py`
+**Implementation** `tools/packaging/packages.py`, `tools/qualification/release_inputs.py`, `tools/qualification/installed_identity.py`, `tools/qualification/isolated_products.py`, `tools/qualification/test_profiles.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `tests/installed_identity_test.py` |
 | OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/installed_identity_test.py` |
 | OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `tests/test_profiles_test.py` |
-| OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/isolated_products.py` |
+| OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/qualification/isolated_products.py` |
 
 ## C-OPS-004 Standalone CPU delivery
 
@@ -100,13 +100,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The packager uses temporary storage. Full isolation builds, tests and installs inside a separate filesystem with HTTP disabled.
 
-**Implementation** `tools/package-cpp.sh`, `tools/test-cpp-isolated.sh`, `tests/native-isolation.sh`, `apps/native/Dockerfile`
+**Implementation** `tools/packaging/package-cpp.sh`, `tools/ci/test-cpp-isolated.sh`, `tests/native-isolation.sh`, `apps/native/Dockerfile`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-018 | `docs/guides/operations/native-package.md` | The source packager MUST exclude unstaged edits. | Inspect the file selection and extraction commands. Confirm both use the index even when the worktree differs. | INSPECTION | `tools/package-cpp.sh` |
-| OPS-019 | `docs/guides/operations/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/package-cpp.sh` |
-| OPS-020 | `docs/guides/operations/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/test-cpp-isolated.sh` |
+| OPS-018 | `docs/guides/operations/native-package.md` | The source packager MUST exclude unstaged edits. | Inspect the file selection and extraction commands. Confirm both use the index even when the worktree differs. | INSPECTION | `tools/packaging/package-cpp.sh` |
+| OPS-019 | `docs/guides/operations/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/packaging/package-cpp.sh` |
+| OPS-020 | `docs/guides/operations/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/ci/test-cpp-isolated.sh` |
 | OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/native-isolation.sh` |
 
 ## C-OPS-005 Integrated worker images
@@ -125,13 +125,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Staging writes files. A full build can fetch dependencies and load a local image. Payload verification uses a network-disabled container.
 
-**Implementation** `tools/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.py`, `components/cli/docker/verify-science.py`
+**Implementation** `tools/packaging/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.py`, `components/cli/docker/verify-science.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-022 | `docs/migration/image.md` | The image builder MUST reject stale CLI source trees. | Substitute a different CLI tree in the package index. Verify staging fails with a stale tree diagnostic. | TEST | `tests/image_test.py` |
 | OPS-023 | `docs/migration/image.md` | The image builder MUST reject changed dependency pins. | Replace the local wheel list with a nested requirement. Confirm rejection before the image build. | TEST | `tests/image_test.py` |
-| OPS-024 | `docs/migration/image.md` | WHERE staging alone is selected, the image builder MUST report `NOT_RUN`. | Inspect the stage-only branch for a `NOT_RUN` build result without Docker invocation. | INSPECTION | `tools/build_image.py` |
+| OPS-024 | `docs/migration/image.md` | WHERE staging alone is selected, the image builder MUST report `NOT_RUN`. | Inspect the stage-only branch for a `NOT_RUN` build result without Docker invocation. | INSPECTION | `tools/packaging/build_image.py` |
 | OPS-025 | `docs/migration/image.md` | The image builder MUST verify the installed payload by local image ID. | Inspect the simulated Docker invocation and confirm verification selects the inspected ID. | TEST | `tests/image_test.py` |
 
 ## C-OPS-006 CPU reference replay
@@ -150,7 +150,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The tool exports isolated sources and starts fresh processes. Keep the receipt and dependency graph together outside the checkout.
 
-**Implementation** `tools/golden_cpu.py`, `tools/portable_cpu.py`, `tools/verify_cli_import.py`, `.github/workflows/migration.yml`
+**Implementation** `tools/qualification/golden_cpu.py`, `tools/qualification/portable_cpu.py`, `tools/qualification/verify_cli_import.py`, `.github/workflows/migration.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -200,7 +200,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The launcher starts real GPU workloads. Keep raw logs private. The wrapper does not install packages or change device visibility.
 
-**Implementation** `tools/prepare_gpu.sh`, `tools/qualify_gpu.sh`, `tools/gpu_environment.py`, `tools/qualification.py`, `.github/workflows/gpu-qualification.yml`
+**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.py`, `tools/qualification/qualification.py`, `.github/workflows/gpu-qualification.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -252,7 +252,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Hardware checks allocate device memory. Export verification reads both journals and committed products after their writers stop.
 
-**Implementation** `tools/check_slim_cuda.py`, `tools/check_cudss_direct.py`, `tools/compare_sheet_exports.py`
+**Implementation** `tools/ci/check_slim_cuda.py`, `tools/ci/check_cudss_direct.py`, `tools/qualification/compare_sheet_exports.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -260,7 +260,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-045 | `docs/migration/slim.md` | The crop verifier MUST reject inverted triangles. | Reverse the fixture UV order. Confirm a decoded geometry error. | TEST | `tests/slim_cuda_check_test.py` |
 | OPS-046 | `docs/migration/slim.md` | The crop verifier MUST reject a convergence claim that contradicts the frozen stop reason. | Mark the recorded unconverged 200-step case as converged. Confirm rejection with unchanged coordinates. | TEST | `tests/slim_cuda_check_test.py` |
 | OPS-047 | `docs/migration/slim.md` | The sheet replay checker MUST reject fallback faces. | Rehash a complete export that sets faces aside. Verify the checker still rejects the product. | TEST | `tests/sheet_exports_test.py` |
-| OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/check_cudss_direct.py` |
+| OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/ci/check_cudss_direct.py` |
 
 ## C-OPS-011 Private CPU pilot recovery
 
@@ -278,14 +278,14 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The packager creates a tar, unpacks it in temporary storage and installs the bundled wheel offline. Successful recovery produces `recovery.json`.
 
-**Implementation** `tools/package_cpu.py`, `tools/test_profiles.py`, `tools/runtime_parity.py`
+**Implementation** `tools/packaging/package_cpu.py`, `tools/qualification/test_profiles.py`, `tools/qualification/runtime_parity.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-049 | `docs/migration/private-cpu.md` | The pilot packager MUST reject a profile from another revision. | Use a stale candidate in the fixture profile and check that assembly fails before output creation. | TEST | `tests/cpu_package_test.py` |
 | OPS-050 | `docs/migration/private-cpu.md` | The recovery checker MUST reject damaged generation data. | Alter a generation while retaining its original `CURRENT` pointer. Verify a checksum mismatch. | TEST | `tests/cpu_package_test.py` |
-| OPS-051 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST preserve the original paused generation. | Inspect the copy, resume and final checks. Confirm the stopped session retains its original generation after resuming the copy. | INSPECTION | `tools/package_cpu.py` |
-| OPS-052 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST require identical resumed and uninterrupted reports. | Trace the final report byte comparison for width four at budget 128. Confirm that a mismatch prevents acceptance. | INSPECTION | `tools/package_cpu.py` |
+| OPS-051 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST preserve the original paused generation. | Inspect the copy, resume and final checks. Confirm the stopped session retains its original generation after resuming the copy. | INSPECTION | `tools/packaging/package_cpu.py` |
+| OPS-052 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST require identical resumed and uninterrupted reports. | Trace the final report byte comparison for width four at budget 128. Confirm that a mismatch prevents acceptance. | INSPECTION | `tools/packaging/package_cpu.py` |
 
 ## C-OPS-012 Private remote CPU checks
 
@@ -303,7 +303,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The default probe sends a shell script. Other modes send the complete ZIP and run code in a temporary directory on the remote host.
 
-**Implementation** `tools/remote_cpu.sh`
+**Implementation** `tools/ci/remote_cpu.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -351,7 +351,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Capture runs Docker and stages generated files in a temporary directory. A successful freeze renames the directory into place.
 
-**Implementation** `tools/studio_matrix.py`, `studio/Makefile`, `studio/packages/contracts/studio_contracts/candidate.py`, `studio/packages/contracts/studio_contracts/snapshot.py`
+**Implementation** `tools/studio/studio_matrix.py`, `studio/Makefile`, `studio/packages/contracts/studio_contracts/candidate.py`, `studio/packages/contracts/studio_contracts/snapshot.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

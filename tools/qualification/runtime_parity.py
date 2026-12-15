@@ -10,9 +10,12 @@ from pathlib import Path
 
 import sprezzatura as sp
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import oracle
-from bare_runtime import bare_runtime
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from tools.oracles import oracle
+from tools.qualification.bare_runtime import bare_runtime
 
 
 def compare(binary: Path, root: Path) -> dict:

@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.check_slim_cuda import planar_energy, validate
+from tools.ci.check_slim_cuda import planar_energy, validate
 
 
 class CudaChartCriteria(unittest.TestCase):
     def test_explicit_cuda_cannot_verify_default(self):
-        from tools import check_slim_cuda
+        from tools.ci import check_slim_cuda
 
         with (
             patch.dict(os.environ, {"WINDING_SLIM_BACKEND": "cuda"}),
@@ -18,7 +18,7 @@ class CudaChartCriteria(unittest.TestCase):
             check_slim_cuda.run()
 
     def test_reject_replaced_selector(self):
-        from tools import check_slim_cuda
+        from tools.ci import check_slim_cuda
 
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "source"
@@ -61,7 +61,7 @@ class FrozenCrop(unittest.TestCase):
     def test_pinned_seed_and_support(self):
         import hashlib
 
-        from tools.check_slim_cuda import pinned_bytes, seed_mesh
+        from tools.ci.check_slim_cuda import pinned_bytes, seed_mesh
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "seed.obj"
@@ -81,7 +81,7 @@ class FrozenCrop(unittest.TestCase):
                 seed_mesh(malformed)
 
     def test_decoded_geometry_and_iteration_cap(self):
-        from tools.check_slim_cuda import compare_mesh, seed_mesh
+        from tools.ci.check_slim_cuda import compare_mesh, seed_mesh
 
         vertices, faces, seed = seed_mesh(self.obj)
         recorded = {

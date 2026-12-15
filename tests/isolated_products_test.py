@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from tools.isolated_products import installed_bytes
+from tools.qualification.isolated_products import installed_bytes
 
 
 class InstalledBytes(unittest.TestCase):

@@ -141,7 +141,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
-            for probe in ("operation_replay", "studio_loopback"):
+            for probe in ("qualification/operation_replay", "studio/studio_loopback"):
                 self.assertIn(
                     f"studio/.venv/bin/python -I -B tools/{probe}.py", commands
                 )
@@ -149,7 +149,7 @@ class WorkflowTests(unittest.TestCase):
                 '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
                 commands,
             )
-            self.assertIn("tools/operation_science.py --profile cpu", commands)
+            self.assertIn("tools/qualification/operation_science.py --profile cpu", commands)
             self.assertIn(
                 'tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
                 commands,
@@ -163,14 +163,14 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
             self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):
-                self.assertIn(f"tools/golden_cpu.py {mode} --output", commands)
+                self.assertIn(f"tools/qualification/golden_cpu.py {mode} --output", commands)
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
 
     def test_extended_gpu_wheels(self):
         pins = subprocess.check_output(
-            ["bash", str(ROOT / "tools/ci_accelerators.sh"), "--pins"], text=True
+            ["bash", str(ROOT / "tools/ci/ci_accelerators.sh"), "--pins"], text=True
         )
         names = set()
         for line in pins.replace("\\\n", " ").splitlines():
@@ -197,7 +197,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(target["default"], "preflight")
         action = load(ROOT / GUARD / "action.yml")
         self.check_steps(action["runs"]["steps"])
-        self.assertIn("tools/ci_runner.py --docker", action["runs"]["steps"][0]["run"])
+        self.assertIn("tools/ci/ci_runner.py --docker", action["runs"]["steps"][0]["run"])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from tools.tiles_oracle import SHAPE, check_views
+from tools.oracles.tiles_oracle import SHAPE, check_views
 
 
 class TileReaders(unittest.TestCase):

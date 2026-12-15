@@ -14,10 +14,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-if __package__:
-    from .build_image import ROOT, git, wheel_record
-else:
-    from build_image import ROOT, git, wheel_record
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from tools.packaging.build_image import ROOT, git, wheel_record
 
 
 def sha(data: bytes) -> str:

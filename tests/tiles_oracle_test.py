@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from tools.tiles_oracle import IDS, check_seams, compare
+from tools.oracles.tiles_oracle import IDS, check_seams, compare
 
 
 class TileComparison(unittest.TestCase):

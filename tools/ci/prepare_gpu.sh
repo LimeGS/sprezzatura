@@ -2,10 +2,10 @@
 # Prepare a new, private cu128 environment. Never update an existing install.
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{40}$ || $1 != "$(git rev-parse HEAD)" ||
       -n "$(git status --porcelain)" ]]; then
-    echo "Usage: bash tools/prepare_gpu.sh REVIEWED_SHA NEW_ABSOLUTE_DIRECTORY (clean checkout)" >&2
+    echo "Usage: bash tools/ci/prepare_gpu.sh REVIEWED_SHA NEW_ABSOLUTE_DIRECTORY (clean checkout)" >&2
     exit 1
 fi
 if [[ ! $2 =~ ^/[a-zA-Z0-9_./+-]+$ || -e $2 || -L $2 ||
@@ -40,8 +40,8 @@ if not memory["known"] or not memory["effective_headroom_bytes"]:
     raise SystemExit(f"Require a readable memory cgroup with headroom: {memory['errors']}")
 PY
     uv pip install --python "$builder" setuptools==84.2.1 wheel==0.48.0 build==1.6.1
-    "$builder" -I tools/packages.py --component core "$work/core"
-    "$builder" -I tools/packages.py --component cli "$work/cli"
+    "$builder" -I tools/packaging/packages.py --component core "$work/core"
+    "$builder" -I tools/packaging/packages.py --component cli "$work/cli"
     mkdir "$work/sdk-src"
     git archive HEAD:python/sprezzatura | tar -xf - -C "$work/sdk-src"
     "$builder" -I -m build --wheel --no-isolation -o "$work/sdk" "$work/sdk-src"
@@ -58,8 +58,8 @@ PY
         "$work/core/core/"*.whl "$work/cli/cli/"*.whl "$work/sdk/"*.whl
     uv pip install --python "$py" pytest==8.4.2 build==1.6.1
     uv pip check --python "$py"
-    "$py" -I tools/installed_identity.py --root "$PWD" > "$work/installed.json"
-    "$py" -I tools/gpu_environment.py "$work/results"
+    "$py" -I tools/qualification/installed_identity.py --root "$PWD" > "$work/installed.json"
+    "$py" -I tools/ci/gpu_environment.py "$work/results"
     if [[ $1 != "$(git rev-parse HEAD)" || -n "$(git status --porcelain)" ]]; then
         echo "Checkout changed during preparation" >&2
         exit 1
@@ -67,6 +67,6 @@ PY
     printf '%s\n' "$1" > "$work/REVISION"
     echo 'Prepared the GPU packages. Hardware execution is pending.'
     echo 'Use the default for two GPUs. Append --single to test only one GPU.'
-    printf 'Reviewed commit %s\nSCIENCE_PYTHON=%s OUT=%s/results bash tools/qualify_gpu.sh %s\n' "$1" "$py" "$work" "$1"
+    printf 'Reviewed commit %s\nSCIENCE_PYTHON=%s OUT=%s/results bash tools/ci/qualify_gpu.sh %s\n' "$1" "$py" "$work" "$1"
 }
 prepare_candidate "$1"

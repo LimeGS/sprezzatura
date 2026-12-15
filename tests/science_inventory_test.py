@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools import science_inventory as audit
+from tools.repo import science_inventory as audit
 
 
 class ScienceInventoryTest(unittest.TestCase):

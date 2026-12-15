@@ -19,7 +19,7 @@ import tomllib
 from importlib import metadata
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "python/sprezzatura"
 FIXTURES = ROOT / "fixtures/oracle"
 
@@ -216,7 +216,7 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     if bare_runtime:
         parity = json.loads(
             run(
-                python, "-I", ROOT / "tools/runtime_parity.py", native, capture=True
+                python, "-I", ROOT / "tools/qualification/runtime_parity.py", native, capture=True
             ).stdout
         )
         if (

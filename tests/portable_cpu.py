@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "components/cli/tools"))
 from verify import _digest
 
-from tools import golden_cpu as golden
-from tools import portable_cpu as portable
+from tools.qualification import golden_cpu as golden
+from tools.qualification import portable_cpu as portable
 
 
 class PortableCPU(unittest.TestCase):

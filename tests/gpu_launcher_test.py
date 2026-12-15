@@ -16,11 +16,11 @@ class GpuLauncher(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name).resolve()
         self.root = self.path / "repo"
-        (self.root / "tools").mkdir(parents=True)
+        (self.root / "tools/ci").mkdir(parents=True)
         for script in ("prepare_gpu.sh", "qualify_gpu.sh", "ci_gpu.sh"):
             shutil.copy(
-                Path(__file__).resolve().parents[1] / "tools" / script,
-                self.root / "tools",
+                Path(__file__).resolve().parents[1] / "tools/ci" / script,
+                self.root / "tools/ci",
             )
         for cmd in (
             ["init", "-q"],
@@ -48,8 +48,8 @@ class GpuLauncher(unittest.TestCase):
             "science",
             """
 case "$2" in
-    tools/installed_identity.py) exit 0 ;;
-    tools/gpu_environment.py)
+    tools/qualification/installed_identity.py) exit 0 ;;
+    tools/ci/gpu_environment.py)
         echo "$5" > "$OUT-devices"
         echo "${CUDA_VISIBLE_DEVICES-}" > "$OUT-visible"
         echo 89 ;;
@@ -61,7 +61,7 @@ esac
             "make",
             """
 test "$CUDAARCHS" = 89
-if [[ -n $CHANGE_CHECKOUT ]]; then echo changed > tools/qualify_gpu.sh; fi
+if [[ -n $CHANGE_CHECKOUT ]]; then echo changed > tools/ci/qualify_gpu.sh; fi
 echo "$1" >> "$OUT-campaigns"
 cd "$OUT"
 mkdir "$1"
@@ -79,7 +79,7 @@ if [[ $1 == test-cuda && -n $INJECT_FAILURE ]]; then exit 1; fi
 
     def launch(self, *args):
         return subprocess.run(
-            ["bash", "tools/qualify_gpu.sh", self.sha, *args],
+            ["bash", "tools/ci/qualify_gpu.sh", self.sha, *args],
             cwd=self.root,
             env=self.env,
             check=False,
@@ -108,7 +108,7 @@ esac
             "PATH": f"{self.path}:{os.environ['PATH']}",
         }
         result = subprocess.run(
-            ["bash", "tools/ci_gpu.sh", self.sha, multi],
+            ["bash", "tools/ci/ci_gpu.sh", self.sha, multi],
             cwd=self.root,
             env=env | extra,
             check=False,
@@ -187,7 +187,7 @@ esac
     def test_preparation_refuses_existing_or_internal_directories(self):
         for target in (self.path, self.root / "work", self.path / ".." / "other"):
             result = subprocess.run(
-                ["bash", "tools/prepare_gpu.sh", self.sha, target],
+                ["bash", "tools/ci/prepare_gpu.sh", self.sha, target],
                 cwd=self.root,
                 env=self.env,
                 check=False,

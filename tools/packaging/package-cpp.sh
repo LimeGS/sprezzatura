@@ -6,7 +6,7 @@ unset DESTDIR TAR_OPTIONS GZIP
 umask 022
 
 usage() {
-    echo 'Usage: bash tools/package-cpp.sh --output NEW_DIR [--build EXISTING_BUILD_DIR]'
+    echo 'Usage: bash tools/packaging/package-cpp.sh --output NEW_DIR [--build EXISTING_BUILD_DIR]'
 }
 fail() {
     echo "package-cpp: $*" >&2
@@ -37,7 +37,7 @@ done
 epoch=${SOURCE_DATE_EPOCH:-0}
 [[ $epoch =~ ^[0-9]+$ ]] || fail "invalid SOURCE_DATE_EPOCH"
 
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 parent=$(dirname -- "$output")
 mkdir -p -- "$parent"
 parent=$(realpath -e -- "$parent")

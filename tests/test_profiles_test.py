@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools import test_profiles as profiles
-from tools.bare_runtime import _libraries
+from tools.qualification import test_profiles as profiles
+from tools.qualification.bare_runtime import _libraries
 
 
 class Profiles(unittest.TestCase):

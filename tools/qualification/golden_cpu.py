@@ -14,16 +14,13 @@ import tomllib
 from importlib import metadata
 from pathlib import Path
 
-if __package__:
-    from . import portable_cpu
-    from .sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
-    from .verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
-else:
-    # The science interpreter uses -I, without the checkout on sys.path.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import portable_cpu
-    from sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
-    from verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from tools.qualification import portable_cpu
+from tools.repo.sources import ACTIVE, IMPORT, LOCK, cpu_cli_tree, current_trees, inspect
+from tools.qualification.verify_cli_import import CPU_OUTPUTS, ROOT, git, same_outputs
 
 RECORDED = ROOT / "records/evidence/20261212-cpu.json"
 RECORDED_SHA256 = "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec"
@@ -93,11 +90,11 @@ def identities() -> dict:
         "components/cli",
         "components/core",
         "provenance",
-        "tools/golden_cpu.py",
-        "tools/portable_cpu.py",
+        "tools/qualification/golden_cpu.py",
+        "tools/qualification/portable_cpu.py",
         "fixtures/oracle/uv-2.1.1.json",
-        "tools/sources.py",
-        "tools/verify_cli_import.py",
+        "tools/repo/sources.py",
+        "tools/qualification/verify_cli_import.py",
     ):
         raise ValueError("uncommitted science, provenance or verification changes")
     baseline = {}

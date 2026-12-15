@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.x509.oid import NameOID
 
-STUDIO = Path(__file__).resolve().parents[1] / "studio"
+STUDIO = Path(__file__).resolve().parents[2] / "studio"
 WEB = STUDIO / "apps/web"
 HOST = "127.0.0.1"
 
@@ -258,7 +258,7 @@ def run(root, contract, cli, postgres=None, worker_image=None):
     snapshot = contract or STUDIO / "cli-contract.snapshot.json"
     if cli:
         sys.path.insert(0, str(STUDIO.parent))
-        from tools.operation_replay import capture
+        from tools.qualification.operation_replay import capture
 
         capture(cli, root)
         snapshot = root / "contract.json"
@@ -286,7 +286,9 @@ def run(root, contract, cli, postgres=None, worker_image=None):
             NO_PROXY=HOST,
         )
         if postgres:
-            from tools.studio_postgres import check_demo, services
+            if str(STUDIO.parent) not in sys.path:
+                sys.path.insert(0, str(STUDIO.parent))
+            from tools.studio.studio_postgres import check_demo, services
 
             stack.enter_context(services(root, cli, postgres))
         from studio_api.main import app

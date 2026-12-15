@@ -298,7 +298,7 @@ the pure native CTest and introduces no runtime dependency.
 
 ```sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    python -I tools/amg_oracle.py "$exe"
+    python -I tools/oracles/amg_oracle.py "$exe"
 ```
 
 ## Multiplicative Schwarz for prepared rows
@@ -314,7 +314,7 @@ work=$(mktemp -d)
 "$exe" --block-size 4 solve "$casefile" "$work/session" 2
 "$exe" --block-size 4 resume "$casefile" "$work/session" 126
 "$exe" --block-size 4 verify "$casefile" "$work/session"
-python tools/schwarz_oracle.py "$exe"
+python tools/oracles/schwarz_oracle.py "$exe"
 ```
 
 The integration Python SDK accepts
@@ -551,7 +551,7 @@ can differ from freshly evaluated residuals and follow the original policy.
 ## Independent proof fixture
 
 With an installed Core distribution, its dependencies and Lean 4.19.0 on PATH,
-run `python -I tools/native_certificate.py "$exe"`. The checker decodes the
+run `python -I tools/qualification/native_certificate.py "$exe"`. The checker decodes the
 native checkpoint directly and binds the expected input, solver, cursor and
 four-node field to an independent exact integer specification. It checks a
 nonzero external anchor with one owner per node and requires perturbed fields

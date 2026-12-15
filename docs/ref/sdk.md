@@ -147,7 +147,7 @@ matching CLI and Core wheels. The legacy CLI installer alone omits the SDK.
 export PATH="$BUNDLE/packages/native-linux-x86_64:$PATH"
 (cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r science.txt)
 python -m pip install --no-index --no-deps "$BUNDLE"/packages/sdk/*.whl
-python -I tools/installed_identity.py --root "$PWD"
+python -I tools/qualification/installed_identity.py --root "$PWD"
 python -I tests/native_prepared.py
 ```
 

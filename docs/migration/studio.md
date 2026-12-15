@@ -15,9 +15,9 @@ the Studio import. Keep them frozen for future comparisons.
    Use only trusted source paths. The host check loads code from these paths.
 
 ```sh
-python tools/studio_matrix.py
+python tools/studio/studio_matrix.py
 python -m unittest discover -s tests -p 'studio*.py'
-python tools/studio_matrix.py --host
+python tools/studio/studio_matrix.py --host
 ```
 
 For separate reference checkouts pass `--studio PATH --cli PATH --core PATH`.

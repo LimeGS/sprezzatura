@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "components/core"
 CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
@@ -143,8 +143,8 @@ def plan(action: str, out: Path) -> list[Check]:
         )
 
     if verify:
-        add("fast", py, "tools/check.py", "check-fast")
-        add("catalog", py, "tools/catalog.py", "--check")
+        add("fast", py, "tools/repo/check.py", "check-fast")
+        add("catalog", py, "tools/repo/catalog.py", "--check")
     if cpu or resume or lean:
         add("native", "bash", "tests/native.sh", out / "native")
     if cpu:
@@ -152,7 +152,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add(
             "pcg",
             core,
-            "tools/oracle.py",
+            "tools/oracles/oracle.py",
             "--native",
             binary,
             *reference,
@@ -162,7 +162,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add(
             "schwarz",
             core,
-            "tools/schwarz_oracle.py",
+            "tools/oracles/schwarz_oracle.py",
             binary,
             *reference,
             requires=("native",),
@@ -174,7 +174,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "installed-identity",
             science,
             "-I",
-            "tools/installed_identity.py",
+            "tools/qualification/installed_identity.py",
             "--root",
             ROOT,
         )
@@ -233,7 +233,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "portable-cpu",
             science,
             "-I",
-            "tools/golden_cpu.py",
+            "tools/qualification/golden_cpu.py",
             "--portable",
             "--output",
             out / "portable-cpu",
@@ -299,7 +299,7 @@ def plan(action: str, out: Path) -> list[Check]:
             add(
                 "profiles",
                 py,
-                "tools/test_profiles.py",
+                "tools/qualification/test_profiles.py",
                 "--output",
                 out / "profiles",
                 requires=("native", "ct-build"),
@@ -317,7 +317,7 @@ def plan(action: str, out: Path) -> list[Check]:
                 "amg",
                 science,
                 "-I",
-                "tools/amg_oracle.py",
+                "tools/oracles/amg_oracle.py",
                 binary,
                 requires=("native", "installed-identity"),
             )
@@ -368,7 +368,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "tiles",
             science,
             "-I",
-            "tools/tiles_oracle.py",
+            "tools/oracles/tiles_oracle.py",
             "--reference-python",
             python_for("REFERENCE_PYTHON"),
             "--reference-cli",
@@ -379,7 +379,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add(
             "cli-reference",
             python_for("REFERENCE_PYTHON"),
-            "tools/verify_cli_import.py",
+            "tools/qualification/verify_cli_import.py",
             "--reference",
             os.environ.get("CLI", ""),
             "--output",
@@ -395,7 +395,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add(
             "profiles",
             py,
-            "tools/test_profiles.py",
+            "tools/qualification/test_profiles.py",
             "--output",
             out / "profiles",
             *(["--bare-runtime"] if release else []),
@@ -417,7 +417,7 @@ def plan(action: str, out: Path) -> list[Check]:
             cwd=CORE,
         )
     if lean or (studio and not os.environ.get("PACKAGES")):
-        add("packages", py, "tools/packages.py", dist)
+        add("packages", py, "tools/packaging/packages.py", dist)
     if lean:
         add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
         add(
@@ -512,7 +512,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-slim",
             science,
             "-I",
-            "tools/check_slim_cuda.py",
+            "tools/ci/check_slim_cuda.py",
             backend="cuda",
             requires=("installed-identity",),
         )
@@ -520,7 +520,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-cudss-direct",
             science,
             "-I",
-            "tools/check_cudss_direct.py",
+            "tools/ci/check_cudss_direct.py",
             backend="cuda",
             requires=("installed-identity",),
         )
@@ -612,7 +612,7 @@ def installed_proof(kind, dist, binary):
         )
         for script, args in [
             (CORE / "tools/smoke_installed_certification.py", []),
-            (ROOT / "tools/native_certificate.py", [binary]),
+            (ROOT / "tools/qualification/native_certificate.py", [binary]),
         ]:
             subprocess.run([interpreter, "-I", script, *args], cwd=temp, check=True)
 

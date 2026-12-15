@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import operation_science as ops
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.qualification import operation_science as ops
 
 
 class TileProduct(unittest.TestCase):

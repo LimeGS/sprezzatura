@@ -2,7 +2,7 @@
 # Run in a trusted, preprovisioned environment. Never install software here.
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 campaigns=(test-cuda test-multigpu)
 devices=2
 if [[ $# == 2 && $2 == --single ]]; then
@@ -27,8 +27,8 @@ export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
 
 # Parse the final revision check before starting long operations.
 run_campaigns() {
-    "$SCIENCE_PYTHON" -I tools/installed_identity.py --root "$PWD"
-    archs=$("$SCIENCE_PYTHON" -I tools/gpu_environment.py "$OUT" --devices "$devices")
+    "$SCIENCE_PYTHON" -I tools/qualification/installed_identity.py --root "$PWD"
+    archs=$("$SCIENCE_PYTHON" -I tools/ci/gpu_environment.py "$OUT" --devices "$devices")
     export CUDAARCHS="${CUDAARCHS:-$archs}"
     echo "Target CUDA architectures: $CUDAARCHS" >&2
     mkdir "$OUT"

@@ -14,8 +14,8 @@ the NVIDIA Container Toolkit and a compatible driver for device tests.
 
 ```sh
 make test-packages PYTHON=python OUT=/tmp/sprezzatura-dist
-python tools/build_image.py /tmp/sprezzatura-dist --variant cpu
-python tools/build_image.py /tmp/sprezzatura-dist --variant cuda
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cpu
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cuda
 ```
 
 The tool stages a temporary build context using Git objects from HEAD.
@@ -111,8 +111,8 @@ checks the immutable local image ID.
 ```sh
 make test-profiles PYTHON=python OUT="$RUN/profiles"
 make test-packages PYTHON=python OUT="$RUN/distributions"
-python tools/build_image.py "$RUN/distributions" --variant cpu --native-profile "$RUN/profiles" --stage-only "$RUN/cpu"
-python tools/build_image.py "$RUN/distributions" --variant cuda --native-profile "$RUN/profiles" --stage-only "$RUN/cuda"
+python tools/packaging/build_image.py "$RUN/distributions" --variant cpu --native-profile "$RUN/profiles" --stage-only "$RUN/cpu"
+python tools/packaging/build_image.py "$RUN/distributions" --variant cuda --native-profile "$RUN/profiles" --stage-only "$RUN/cuda"
 ```
 
 The examples stage only. For execution, omit `--stage-only` and its path on each image command.

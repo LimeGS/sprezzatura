@@ -10,7 +10,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 STUDIO = ROOT / "studio"
 MATRIX = ROOT / "records/compatibility.csv"
 HEADERS = {"X-Studio-User": "dev"}
@@ -577,7 +577,7 @@ def main():
         )
         digest, ops = capture(cli, work)
         arguments = worker_arguments(ops, work)
-        program = f"import sys;sys.path[:0]={[str(ROOT / 'tools'), str(STUDIO / 'packages/contracts')]!r};from operation_replay import replay_argv;replay_argv()"
+        program = f"import sys;sys.path[:0]={[str(ROOT), str(STUDIO / 'packages/contracts')]!r};from tools.qualification.operation_replay import replay_argv;replay_argv()"
         subprocess.run(
             [cli, "-I", "-c", program],
             input=json.dumps(arguments),

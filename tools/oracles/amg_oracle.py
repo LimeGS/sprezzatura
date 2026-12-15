@@ -109,7 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     exe = parser.parse_args().binary.resolve()
-    core = Path(__file__).resolve().parents[1] / "components/core"
+    core = Path(__file__).resolve().parents[2] / "components/core"
     project = tomllib.loads((core / "pyproject.toml").read_text())["project"]
     installed = version(project["name"])
     require(installed == project["version"], "wrong Core version")

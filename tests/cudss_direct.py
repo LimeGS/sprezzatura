@@ -15,8 +15,8 @@ from scipy.sparse.linalg import spsolve
 from winding_field.flattening import slim_cuda
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import check_cudss_direct as probe
-from tools import direct_slim as native
+from tools.ci import check_cudss_direct as probe
+from tools.ci import direct_slim as native
 
 
 class ProbeCriteria(unittest.TestCase):

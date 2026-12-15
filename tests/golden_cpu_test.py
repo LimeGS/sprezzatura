@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import golden_cpu as golden
+from tools.qualification import golden_cpu as golden
 
 
 class GoldenCPU(unittest.TestCase):

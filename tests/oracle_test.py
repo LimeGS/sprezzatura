@@ -6,8 +6,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from tools import oracle as o
-from tools.schwarz_oracle import sweep_error
+from tools.oracles import oracle as o
+from tools.oracles.schwarz_oracle import sweep_error
 
 
 class TestOracle(unittest.TestCase):

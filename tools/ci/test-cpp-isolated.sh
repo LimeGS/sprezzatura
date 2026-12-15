@@ -7,7 +7,7 @@ export LC_ALL=C
 umask 077
 fail() { echo "test-cpp-isolated: $*" >&2; exit 1; }
 usage() {
-    echo 'Usage: bash tools/test-cpp-isolated.sh --output NEW_DIR [--jobs N] [--configure-only]'
+    echo 'Usage: bash tools/ci/test-cpp-isolated.sh --output NEW_DIR [--jobs N] [--configure-only]'
 }
 
 jobs=2
@@ -40,10 +40,10 @@ if [[ ${WF_ALLOW_HOST_NETWORK:-0} == 1 ]]; then
     echo "Using host network namespace. The build still has WF_CURL=OFF." >&2
     network=()
 fi
-root=$(cd "$(dirname "$0")/.." && pwd -P)
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
 mkdir -- "$output"
 output=$(realpath -e -- "$output")
-bash "$root/tools/package-cpp.sh" --output "$output/source"
+bash "$root/tools/packaging/package-cpp.sh" --output "$output/source"
 (cd "$output/source" && sha256sum -c SHA256SUMS)
 tar -xzf "$output/source/sprezzatura-cpp-source.tar.gz" -C "$output"
 source_dir="$output/sprezzatura-cpp-source"

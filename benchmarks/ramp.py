@@ -26,7 +26,7 @@ def uid(path: Path) -> str:
 def freeze(folder: Path, core: Path, oracle_root: Path, native: Path) -> str:
     paired.require(sys.platform == "linux", "Linux RSS units required")
     paired.require(uid(core) == CORE, "unexpected API reference revision")
-    oracle = oracle_root / "tools/oracle.py"
+    oracle = oracle_root / "tools/oracles/oracle.py"
     fixtures = oracle_root / "fixtures/oracle"
     entry = Path(__file__).resolve()
     common = [entry, oracle, fixtures / "ramp.json"]
@@ -84,7 +84,11 @@ def freeze(folder: Path, core: Path, oracle_root: Path, native: Path) -> str:
 
 def adapter(script: Path, source: Path, output: Path) -> None:
     config = paired.load(script.parent / "paths.json")
-    sys.path.insert(0, str(Path(config["oracle_root"]) / "tools"))
+    oracle_root = Path(config["oracle_root"])
+    oracle_dir = oracle_root / "tools/oracles"
+    sys.path.insert(
+        0, str(oracle_dir if oracle_dir.is_dir() else oracle_root / "tools")
+    )
     import oracle
 
     role = script.name

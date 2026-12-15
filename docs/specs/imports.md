@@ -22,12 +22,12 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** The default audit reads repository data and constructs temporary indexes. Map creation is a separate operation.
 
-**Implementation** `tools/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `components/cli/LICENSE`, `studio/CONTRIBUTING.md`
+**Implementation** `tools/repo/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `components/cli/LICENSE`, `studio/CONTRIBUTING.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/sources.py` |
-| SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/sources.py` |
+| SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/repo/sources.py` |
+| SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/repo/sources.py` |
 | SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
 | SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
 | SRC-005 | `AGENTS.md` | The contributor MUST NOT commit secrets, CT data, model weights or bulk results. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |

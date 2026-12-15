@@ -17,7 +17,7 @@ import tempfile
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 MATRIX = ROOT / "records/compatibility.csv"
 CLI = ROOT / "components/cli"
 
@@ -1469,11 +1469,9 @@ def execute(profile):
     blocked = {}
     try:
         suite.identity = installed()
-        if __package__:
-            from .operation_research import BLOCKERS, GROUPS
-        else:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from operation_research import BLOCKERS, GROUPS
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from tools.qualification.operation_research import BLOCKERS, GROUPS
         blocked.update(BLOCKERS)
         groups = [*BASE, *GROUPS]
         if os.environ.get("SPREZZATURA_QUAL_MODEL"):

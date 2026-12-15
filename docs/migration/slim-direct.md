@@ -16,7 +16,7 @@ before checking the default backend. For a CPU rehearsal, run only the first com
 
 ```bash
 "$SCIENCE_PYTHON" -I tests/cudss_direct.py
-"$SCIENCE_PYTHON" -I tools/check_cudss_direct.py
+"$SCIENCE_PYTHON" -I tools/ci/check_cudss_direct.py
 ```
 
 The first command also runs in the CPU science environment. It compiles
@@ -45,7 +45,7 @@ The command fails on missing native support.
 | Curved strip with a hole | 762 | Twelve steps with early stopping disabled |
 | Rolled, corrugated sheet | 18,432 | Twelve steps with early stopping disabled |
 
-The [comparison driver](../../tools/check_cudss_direct.py) requires identical
+The [comparison driver](../../tools/ci/check_cudss_direct.py) requires identical
 iteration counts, stopping decisions, sparse sizes and backtrack counts.
 Each entry in the energy history must agree within relative error `1e-8`.
 Both outputs must retain all vertices at FP64, keep every face oriented,
@@ -77,7 +77,7 @@ common origin by subtracting the seed's coordinate minima before both runs.
 It uses 200 iterations and tolerance `1e-6`.
 
 ```bash
-"$SCIENCE_PYTHON" -I tools/check_cudss_direct.py \
+"$SCIENCE_PYTHON" -I tools/ci/check_cudss_direct.py \
   --seed "$SEED" --seed-sha256 "$SEED_SHA" --atol-um "$ATOL_UM"
 ```
 

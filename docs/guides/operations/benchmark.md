@@ -1,6 +1,6 @@
 # Stage benchmark
 
-`tools/bench.py` measures the throughput of the three heavy stages on one
+`tools/repo/bench.py` measures the throughput of the three heavy stages on one
 machine in a few minutes. Run it on each setup and compare the `bench.json`
 files. It scales each rate to a whole scroll.
 
@@ -38,13 +38,13 @@ must not exist.
 
 ```sh
 # Synthetic: no scan or recipe needed.
-python tools/bench.py --exe build/cuda/sprezzatura --output bench-synthetic-$(hostname) \
+python tools/repo/bench.py --exe build/cuda/sprezzatura --output bench-synthetic-$(hostname) \
     --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \
     --fibres-checkpoint /weights/qual-v2.pth \
     --winding-checkpoint /weights/atlas_joint_192_v4_step9000.pt
 
 # Real: a local copy of the scan and the scroll's coarse recipe.
-python tools/bench.py --mode real --exe build/cuda/sprezzatura --output bench-real-$(hostname) \
+python tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output bench-real-$(hostname) \
     --ct /data/175A.zarr/0 --air-level /data/175A.zarr/4 --spacing-um 8.64 \
     --coarse-recipe /runs/175A/coarse/recipe.json \
     --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \

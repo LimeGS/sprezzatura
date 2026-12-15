@@ -50,7 +50,7 @@ def check_files(source, installed, names):
     return hashes
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def installed_backend():

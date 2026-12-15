@@ -7,16 +7,16 @@ Run these commands at the repository root with Python 3.12 or later.
 They use only the standard library. They parse the source without loading a product or running a solver.
 
 ```sh
-python -I tools/science_inventory.py
-python -I tools/science_inventory.py --csv > /tmp/science.csv
-python -I tools/science_inventory.py --csv --kind gap
-python -I tools/science_inventory.py --csv --kind review
-python -I tools/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
-python -I tools/science_inventory.py --csv --role constraints
+python -I tools/repo/science_inventory.py
+python -I tools/repo/science_inventory.py --csv > /tmp/science.csv
+python -I tools/repo/science_inventory.py --csv --kind gap
+python -I tools/repo/science_inventory.py --csv --kind review
+python -I tools/repo/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
+python -I tools/repo/science_inventory.py --csv --role constraints
 python -m unittest discover -s tests -p science_inventory_test.py
 ```
 
-The [tool](../../tools/science_inventory.py) scans all Python source files under
+The [tool](../../tools/repo/science_inventory.py) scans all Python source files under
 `components/core/src`, `components/cli/src/winding_field` and `python/sprezzatura/src/sprezzatura`.
 The initial inventory found 3,429 definition sites in 261 files, including five overload signatures.
 The summary includes a digest of all source files and a separate digest of the selected rows.

@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools.build_image import git
-from tools.package_cpu import assemble, generation
+from tools.packaging.build_image import git
+from tools.packaging.package_cpu import assemble, generation
 
 
 def digest(data):
@@ -151,7 +151,7 @@ class CpuPackage(unittest.TestCase):
 
     def test_dirty_native_build_input_blocks_packaging(self):
         with (
-            patch("tools.package_cpu.git", return_value=b" M apps/native/main.cpp\n"),
+            patch("tools.packaging.package_cpu.git", return_value=b" M apps/native/main.cpp\n"),
             self.assertRaisesRegex(ValueError, "build inputs must be clean"),
         ):
             self.package()

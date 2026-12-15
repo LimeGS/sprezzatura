@@ -8,7 +8,7 @@ This dispatch and verification exercise supports no performance promotion.
 ## Reproduce the comparison
 
 1. Freeze the original API checkout at `3107852b06012b55603d8ffd274ead4bee573999`.
-2. Set `CORE` to that checkout and `ORACLE_ROOT` to a read-only snapshot containing `tools/oracle.py` and `fixtures/oracle`.
+2. Set `CORE` to that checkout and `ORACLE_ROOT` to a read-only snapshot containing `tools/oracles/oracle.py` and `fixtures/oracle`.
 3. Set `NATIVE` to the frozen executable. Select the CPU reference environment.
 4. Choose new `PROTOCOL` and `RUN` directories outside the repository. Use absolute paths throughout.
 5. Run the commands from the repository root.

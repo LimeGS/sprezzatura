@@ -1,7 +1,7 @@
 # Independent CPU installation check
 
 Run from the full Git checkout. Stage the intended source changes first.
-The exported archives omit `tools/test-cpp-isolated.sh`.
+The exported archives omit `tools/ci/test-cpp-isolated.sh`.
 The [archive command](native-package.md) reads the Git index. The build,
 test and installation run from the extracted archive in a separate Linux
 filesystem. No legacy application directory is mounted.
@@ -18,7 +18,7 @@ Bubblewrap namespaces. Pass a new directory under an existing writable
 parent with room for the system library copies, unpacked source and build.
 
 ```sh
-bash tools/test-cpp-isolated.sh --output /tmp/sprezzatura-isolated --jobs 2
+bash tools/ci/test-cpp-isolated.sh --output /tmp/sprezzatura-isolated --jobs 2
 ```
 
 If CMake on the host is a script, set `CMAKE` to the absolute path of

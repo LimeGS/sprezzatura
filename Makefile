@@ -15,10 +15,10 @@ export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALI
 CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
 .PHONY: $(CAMPAIGNS) test-profiles
 $(CAMPAIGNS):
-	@$(PYTHON) tools/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
+	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
+	@$(PYTHON) tools/qualification/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
 .PHONY: docs-check docs-site spec-check spec-trace spec-selftest
 # Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
@@ -33,40 +33,40 @@ docs-site: docs-check
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
 spec-check:
-	@$(PYTHON) tools/specs.py check
+	@$(PYTHON) tools/repo/specs.py check
 spec-trace:
-	@$(PYTHON) tools/specs.py trace
+	@$(PYTHON) tools/repo/specs.py trace
 spec-selftest:
-	@$(PYTHON) tools/specs.py selftest
+	@$(PYTHON) tools/repo/specs.py selftest
 
 check-fast verify-pilot: spec-check
 doctor check-fast:
-	@$(PYTHON) tools/check.py $@
+	@$(PYTHON) tools/repo/check.py $@
 affected:
-	@$(PYTHON) tools/check.py affected --base "$(or $(BASE),HEAD)"
+	@$(PYTHON) tools/repo/check.py affected --base "$(or $(BASE),HEAD)"
 sources-check:
-	@$(PYTHON) tools/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
+	@$(PYTHON) tools/repo/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
 deps-audit:
-	@$(PYTHON) tools/catalog.py --check
+	@$(PYTHON) tools/repo/catalog.py --check
 history-check:
-	@$(PYTHON) tools/studio_matrix.py $(if $(HOST),--host)
+	@$(PYTHON) tools/studio/studio_matrix.py $(if $(HOST),--host)
 baseline parity verify-pilot:
-	@$(PYTHON) tools/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
+	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
 	@bash tests/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
 test-packages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/packages.py "$(OUT)"
+	@$(PYTHON) tools/packaging/packages.py "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
 bench-stages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/bench.py --output "$(OUT)" $(ARGS)
+	@$(PYTHON) tools/repo/bench.py --output "$(OUT)" $(ARGS)
 bench-report:
 	@test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py report "$(OUT)"
 
 .PHONY: test-slim-cuda
 test-slim-cuda:
-	@$(PYTHON) -I tools/check_slim_cuda.py
+	@$(PYTHON) -I tools/ci/check_slim_cuda.py

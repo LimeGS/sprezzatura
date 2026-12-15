@@ -10,7 +10,7 @@ import tomllib
 from importlib import metadata
 from pathlib import Path
 
-CLI = Path(__file__).resolve().parents[1] / "components/cli"
+CLI = Path(__file__).resolve().parents[2] / "components/cli"
 
 
 # Keep the required inventory independent of the version sources. Otherwise
@@ -90,11 +90,10 @@ def architectures(torch, count: int) -> str:
     ):
         raise ValueError(f"Require {count} usable CUDA device(s)")
     if count == 2:
-        if __package__:
-            from .qualification import gpu_inventory
-        else:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from qualification import gpu_inventory
+        _root = Path(__file__).resolve().parents[2]
+        if str(_root) not in sys.path:
+            sys.path.insert(0, str(_root))
+        from tools.qualification.qualification import gpu_inventory
         gpu_inventory(torch)
     targets = {torch.cuda.get_device_capability(i) for i in range(count)}
     return ";".join(f"{major}{minor}" for major, minor in sorted(targets))

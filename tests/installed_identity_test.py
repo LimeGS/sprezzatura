@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import installed_identity as identity
+from tools.qualification import installed_identity as identity
 
 
 class InstalledIdentity(unittest.TestCase):

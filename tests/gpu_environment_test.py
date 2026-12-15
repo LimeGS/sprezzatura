@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import gpu_environment as gpu
+from tools.ci import gpu_environment as gpu
 
 
 class GpuEnvironment(unittest.TestCase):

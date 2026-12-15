@@ -16,7 +16,7 @@ if __name__ in ("__main__", "__mp_main__"):
     sys.path.insert(0, str(ROOT))
 
 from benchmarks import paired
-from tools import tiles_oracle as tiles
+from tools.oracles import tiles_oracle as tiles
 
 SHAPE = (5, 5, 48)
 WIDTH = 96

@@ -16,9 +16,9 @@ From the repository root, run these commands.
   npm run build
   npx --no-install playwright install chromium --only-shell
 )
-studio/.venv/bin/python -I -B tools/operation_replay.py \
+studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output operations.json
-studio/.venv/bin/python -I -B tools/studio_loopback.py \
+studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON"
 ```
 
@@ -57,7 +57,7 @@ For a native Linux PostgreSQL installation, put `initdb`, `postgres` and
 `pg_isready` on PATH. The server uses loopback TCP and a new SCRAM password.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio_loopback.py \
+studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON" --postgres local
 ```
 
@@ -76,7 +76,7 @@ To run the production worker process, set `CLI_IMAGE_ID` to the
 for the current commit. Use a dedicated local rootless daemon.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio_loopback.py \
+studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON" --postgres docker --worker-image "$CLI_IMAGE_ID"
 ```
 
@@ -97,7 +97,7 @@ Use an independent Studio environment, the installed science CLI and the
 local PostgreSQL programs listed above. Choose a new output file.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio_recovery.py \
+studio/.venv/bin/python -I -B tools/studio/studio_recovery.py \
   --cli-python "$SCIENCE_PYTHON" --output recovery.json
 ```
 

@@ -83,7 +83,7 @@ separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
-The full CPU path runs the [AMG comparison](../../tools/amg_oracle.py) and the
+The full CPU path runs the [AMG comparison](../../tools/oracles/amg_oracle.py) and the
 installed [prepared workflow](../ref/sdk.md). The `verify` and `qualify` targets also compare a
 [tile merge](../explanation/tiles.md) against reference A using REFERENCE_PYTHON and CLI.
 
@@ -114,7 +114,7 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
   `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
   from the synthetic reconstruction. This requires a readable memory cgroup
-  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification.py field-sdk`
+  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk`
   check stops at the atlas for this fixture. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
@@ -268,7 +268,7 @@ To inspect a prepared inventory without running hardware jobs, set
 `QUALIFICATION_EVIDENCE` to the campaign directory and run the following.
 
 ```sh
-python -I tools/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
+python -I tools/qualification/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
 ```
 
 The matrix command reports unresolved checks in `outstanding`. Exit 2
@@ -332,7 +332,7 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Lean | After the fast checks pass on a push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
 
-`tools/check.py affected` selects the fast checks from the changed paths.
+`tools/repo/check.py affected` selects the fast checks from the changed paths.
 A documentation-only change skips the engine build.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.

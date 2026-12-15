@@ -220,12 +220,12 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Native sessions use temporary workspaces. The tool reports results without preserving the checkpoints.
 
-**Implementation** `tools/oracle.py`
+**Implementation** `tools/oracles/oracle.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tests/oracle_test.py` |
-| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracle.py` |
+| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.py` |
 
 ## C-NUM-010 Exact-minimum witnesses
 
@@ -243,13 +243,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The harness executes native sessions and creates temporary proof archives. Keep each distribution's JSON summary with its hashes.
 
-**Implementation** `tools/native_certificate.py`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
+**Implementation** `tools/qualification/native_certificate.py`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/native_certificate.py` |
-| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/native_certificate.py` |
-| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/native_certificate.py` |
+| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
+| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
 
 ## C-NUM-011 Tile merge and initialization experiment
 
@@ -267,12 +267,12 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The reader check uses temporary files. The experiment writes per-arm checkpoints, measured samples, restart audits and a report.
 
-**Implementation** `tools/tiles_oracle.py`, `benchmarks/tiles_e2.py`
+**Implementation** `tools/oracles/tiles_oracle.py`, `benchmarks/tiles_e2.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/tiles_oracle.py` |
-| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/tiles_oracle.py` |
+| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
+| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
 | NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.py` |
 
 ## C-NUM-012 Paired CPU timing

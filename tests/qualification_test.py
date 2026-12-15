@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools import qualification as q
+from tools.qualification import qualification as q
 
 
 def gpu_measurement(head):
@@ -193,7 +193,7 @@ class Qualification(unittest.TestCase):
                 for script in q.FIELD_SUITES.values()
             ]
             with (
-                patch.object(sys, "argv", ["tools/qualification.py", "field-sdk"]),
+                patch.object(sys, "argv", ["tools/qualification/qualification.py", "field-sdk"]),
                 patch.object(q.subprocess, "run", side_effect=results) as run,
                 patch("builtins.print"),
             ):
@@ -556,7 +556,7 @@ class Qualification(unittest.TestCase):
                     (
                         "/science/bin/python",
                         "-I",
-                        "tools/installed_identity.py",
+                        "tools/qualification/installed_identity.py",
                         "--root",
                         str(q.ROOT),
                     ),

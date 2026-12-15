@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from tools.sources import IMPORT, MAP, inventory, rows
+from tools.repo.sources import IMPORT, MAP, inventory, rows
 
 
 class Records(unittest.TestCase):

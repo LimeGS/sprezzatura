@@ -61,7 +61,7 @@ jobs:
           REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           MULTI_GPU: ${{ inputs.multi_gpu }}
           OUT: ${{ runner.temp }}/gpu-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash tools/ci_gpu.sh "$REVIEWED_SHA" "$MULTI_GPU"
+        run: bash tools/ci/ci_gpu.sh "$REVIEWED_SHA" "$MULTI_GPU"
       - name: Retain private receipts only
         if: success() || failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

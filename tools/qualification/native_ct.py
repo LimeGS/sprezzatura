@@ -7,7 +7,7 @@ from pathlib import Path
 # An older installed SDK can have the same development version but no
 # sampling module. Bind the historical command to its own source revision.
 _source = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "python/sprezzatura/src/sprezzatura/sampling.py"
 )
 if _source.is_file():

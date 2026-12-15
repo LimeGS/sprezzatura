@@ -22,7 +22,7 @@ Use [import contracts](imports.md) for upstream licenses and component-specific 
 
 **Effects** Edit the integration checkout. Keep generated campaign products outside Git. Record the handoff in the migration status and state files.
 
-**Implementation** `AGENTS.md`, `Makefile`, `tools/check.py`, `docs/specification.md`
+**Implementation** `AGENTS.md`, `Makefile`, `tools/repo/check.py`, `docs/specification.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ Use [import contracts](imports.md) for upstream licenses and component-specific 
 
 **Effects** The reader inspects local files and Git metadata. It writes reports to standard output and diagnostics to standard error. It never dispatches a command from a row.
 
-**Implementation** `tools/specs.py`, `Makefile`
+**Implementation** `tools/repo/specs.py`, `Makefile`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -77,7 +77,7 @@ Use [import contracts](imports.md) for upstream licenses and component-specific 
 
 **Effects** Read bounded local JSON. Emit one report after validation. Evidence inspection starts no solver, service or device operation.
 
-**Implementation** `tools/specs.py`, `docs/specification.md`
+**Implementation** `tools/repo/specs.py`, `docs/specification.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

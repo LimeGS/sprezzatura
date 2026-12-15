@@ -6,14 +6,16 @@ import itertools
 import json
 import math
 import subprocess
+import sys
 import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-if __package__:
-    from . import oracle
-else:
-    import oracle
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from tools.oracles import oracle
 
 
 def require(ok, diagnostic):

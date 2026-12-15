@@ -1,6 +1,6 @@
 import unittest
 
-from tools.catalog import python_index, web_index
+from tools.repo.catalog import python_index, web_index
 
 
 class InventoryTests(unittest.TestCase):
@@ -50,7 +50,7 @@ class InventoryDriftTests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
 
-        from tools import catalog
+        from tools.repo import catalog
 
         with tempfile.TemporaryDirectory() as tmp:
             table = Path(tmp) / "records/inventory/dependencies.csv"

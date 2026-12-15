@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools.build_image import ROOT, build, git, stage, stage_native, verify_payload
-from tools.packages import CLI_CUDA, check_cli_payload, prepare_cli
+from tools.packaging.build_image import ROOT, build, git, stage, stage_native, verify_payload
+from tools.packaging.packages import CLI_CUDA, check_cli_payload, prepare_cli
 
 
 class CliPayload(unittest.TestCase):
@@ -109,7 +109,7 @@ class Image(unittest.TestCase):
 
     def stage(self):
         (self.root / "packages.json").write_text(json.dumps(self.index))
-        with patch("tools.build_image.verify_payload"):
+        with patch("tools.packaging.build_image.verify_payload"):
             return stage(self.root, self.dest, "cuda")
 
     def test_staged_payload(self):
@@ -137,7 +137,7 @@ class Image(unittest.TestCase):
             return git(*args)
 
         with (
-            patch("tools.build_image.git", side_effect=stale_lock),
+            patch("tools.packaging.build_image.git", side_effect=stale_lock),
             self.assertRaisesRegex(ValueError, "cli version differs from active lock"),
         ):
             self.stage()

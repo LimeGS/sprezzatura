@@ -24,7 +24,7 @@ underscores, dots, slashes, plus signs and hyphens.
 
 Run the commands on the client from the unpacked distribution.
 Replace the host alias, archive name and reference paths.
-The repository copy of `PROBAR-SSH.sh` is [remote_cpu.sh](../../../tools/remote_cpu.sh).
+The repository copy of `PROBAR-SSH.sh` is [remote_cpu.sh](../../../tools/ci/remote_cpu.sh).
 
 ```bash
 bash PROBAR-SSH.sh my-runner

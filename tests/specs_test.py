@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import specs as s
+from tools.repo import specs as s
 
 SUBJECT = "The reader MUST reject duplicate keys."
 PASS = "Parsing a repeated field yields a duplicate key error."

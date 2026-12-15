@@ -18,9 +18,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.studio_postgres import (
+from tools.studio.studio_postgres import (
     HOST,
     STUDIO,
     check_demo,
@@ -406,8 +406,8 @@ def restored_artifacts(client, path, data, files, expected, cli):
 
 
 def run(root, cli):
-    from tools import operation_replay
-    from tools.studio_loopback import certificate, issuer
+    from tools.qualification import operation_replay
+    from tools.studio.studio_loopback import certificate, issuer
 
     for key in list(os.environ):
         if key.startswith(("STUDIO_", "PG")):

@@ -199,7 +199,7 @@ class RepoPathsTest(unittest.TestCase):
         check_path = (
             ROOT / "tools/repo/check.py"
             if (ROOT / "tools/repo/check.py").is_file()
-            else ROOT / "tools/check.py"
+            else ROOT / "tools/repo/check.py"
         )
         check_mod = _load_module(check_path, "_spz_check_paths")
         for key, argv in check_mod.commands(None, None, None).items():
@@ -211,7 +211,7 @@ class RepoPathsTest(unittest.TestCase):
         qual_path = (
             ROOT / "tools/qualification/qualification.py"
             if (ROOT / "tools/qualification/qualification.py").is_file()
-            else ROOT / "tools/qualification.py"
+            else ROOT / "tools/qualification/qualification.py"
         )
         qual_mod = _load_module(qual_path, "_spz_qual_paths")
         for key, rel in qual_mod.FIELD_SUITES.items():

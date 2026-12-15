@@ -14,11 +14,12 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import check_slim_cuda as baseline
-from tools import direct_slim as native
-from tools import gpu_environment
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tools.ci import check_slim_cuda as baseline
+from tools.ci import direct_slim as native
+from tools.ci import gpu_environment
 
 XYZ = np.array([[0, 0, 0], [1, 0, 0], [0.9, 1.1, 0.2], [0, 1.3, 0]])
 FACES = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32)

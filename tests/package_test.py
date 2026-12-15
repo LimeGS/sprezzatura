@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.release_inputs import assemble
+from tools.qualification.release_inputs import assemble
 
 
 class Release(unittest.TestCase):

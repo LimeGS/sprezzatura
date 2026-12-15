@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Limit visibility to the selected, idle physical devices for this process tree.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 case "${2:-}" in
     false) indices=(0); options=(--single) ;;
     true)  indices=(0 1); options=() ;;
@@ -83,7 +83,7 @@ if [[ ${GPU_PROFILE:-science} != science ]]; then
     echo NATIVE_FIELD_PASS | tee ../receipts/result
     if [[ $GPU_PROFILE == extended ]]; then
         cd "$root"
-        bash tools/ci_accelerators.sh "${#indices[@]}"
+        bash tools/ci/ci_accelerators.sh "${#indices[@]}"
     fi
     exit 0
 fi
@@ -91,4 +91,4 @@ if command -v nvcc >/dev/null; then
     CUDACXX=$(realpath -e -- "$(command -v nvcc)")
     export CUDACXX
 fi
-exec bash tools/qualify_gpu.sh "$1" "${options[@]}"
+exec bash tools/ci/qualify_gpu.sh "$1" "${options[@]}"

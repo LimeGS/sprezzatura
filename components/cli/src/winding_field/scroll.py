@@ -776,7 +776,8 @@ def _cleanup_tile_surface_cache(run):
         item.unlink(missing_ok=True)
 
 
-def _plan_volume(root, document, name):
+def _plan_volume(root, document, name, cache=None):
+    """Open the plan's CT: the shared ``cache`` when given, honouring a planned ``--offline``."""
     from .workflow import open_volume
 
     ct = document["ct"]
@@ -785,7 +786,8 @@ def _plan_volume(root, document, name):
             source=ct["source"],
             voxel_um=ct["voxel_um"],
             level=ct["level"],
-            cache=str(Path(root) / "cache" / name),
+            cache=str(Path(cache).resolve() if cache else Path(root) / "cache" / name),
+            offline="--offline" in document.get("run_args", []),
         )
     )
 
@@ -807,13 +809,14 @@ def scroll_surface(args):
             gpus=gpus,
             executable=args.executable,
             device="cuda" if gpus else "cpu",
-            volume=None if gpus else _plan_volume(root, document, "winding-surface"),
+            volume=None if gpus else _plan_volume(root, document, "winding-surface", args.cache),
+            cache=args.cache,
         )
     if not 0 <= args.shard < args.shards:
         raise ValueError("--shard must lie in 0..--shards-1")
     import torch
 
-    volume = _plan_volume(root, document, f"winding-surface-{args.shard:03d}")
+    volume = _plan_volume(root, document, f"winding-surface-{args.shard:03d}", args.cache)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
         return winding_surface_scroll.run_shard(
@@ -856,7 +859,8 @@ def run_tiles(args):
             gpus=gpus,
             executable=executable,
             device="cpu" if on_cpu else "cuda",
-            volume=None if gpus else _plan_volume(root, document, "winding-surface"),
+            volume=None if gpus else _plan_volume(root, document, "winding-surface", args.cache),
+            cache=args.cache,
         )
         if surface["status"] != "READY":
             return dict(
@@ -1485,6 +1489,7 @@ def _parser():
     p.add_argument("plan")
     p.add_argument("--gpus", help="comma-separated GPU ids, one shard each (default: all visible)")
     p.add_argument("--executable", nargs="+", help="command prefix (default: this Python)")
+    p.add_argument("--cache", help="one CT cache shared by every shard (as scroll tiles --cache)")
     p.add_argument("--shard", type=int, help=argparse.SUPPRESS)
     p.add_argument("--shards", type=int, default=1, help=argparse.SUPPRESS)
 
@@ -1669,6 +1674,8 @@ def main(argv=None):
         return 2
     print(json.dumps(result, allow_nan=False, default=float))
     if result.get("status") == "INCOMPLETE":
+        return 3
+    if args.action == "surface" and result.get("status") not in ("DONE", "READY"):
         return 3
     if args.action == "render-ct" and render_short(result):
         print("scroll: WARNING " + render_short(result), file=sys.stderr)

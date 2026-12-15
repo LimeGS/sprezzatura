@@ -489,7 +489,7 @@ def finalize(root):
     return manifest_path
 
 
-def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, log=print):
+def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, cache=None, log=print):
     """Run every shard (one process per GPU) and publish the manifest."""
     root = Path(root)
     manifest = root / ROOT / "winding_tiles.json"
@@ -512,6 +512,8 @@ def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, log=p
             command = executable + [
                 "scroll", "surface", str(root), "--shard", str(i), "--shards", str(len(gpus)),
             ]  # fmt: skip
+            if cache:
+                command += ["--cache", str(Path(cache).resolve())]
             procs.append(
                 (
                     subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=env),

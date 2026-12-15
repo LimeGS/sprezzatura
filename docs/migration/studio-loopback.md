@@ -120,3 +120,11 @@ A new HTTPS API must still report the refused attempt and the successful
 CPU job. Each published artifact must match the restored bytes. A report
 is written only on success. The disposable archive and its database are
 removed at the end of the check. No production backup is read or retained.
+
+The local check reads the artifact list before backup and after restart.
+Each ID and canonical relative path occurs once. For each path the check
+compares the API size and SHA-256 with the corresponding payload file.
+It sorts the identities by path and compares a digest over the path, ID,
+kind, byte count, file digest and Boolean verification flag. A different
+API response order does not change the digest. The report lists unverified
+kinds separately. An unverified field receipt fails the rehearsal.

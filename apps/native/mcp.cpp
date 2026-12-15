@@ -1,3 +1,4 @@
+#include "safe_io.hpp"
 #include "wf/pipeline.hpp"
 
 #include <algorithm>
@@ -47,13 +48,7 @@ class Local {
 
     void input(const Path& path) const {
         const auto p = inside(path);
-        const auto entry = fs::symlink_status(p);
-        if (fs::is_regular_file(entry)) return;
-        require(fs::is_directory(entry), "expected local file or directory");
-        for (const auto& item : fs::recursive_directory_iterator(p)) {
-            const auto type = item.symlink_status();
-            require(fs::is_directory(type) || fs::is_regular_file(type), "link or special file in directory");
-        }
+        safe_io::walk_confined_tree(root_, p, false, {});
     }
 
     // read_recipe hashes its sources, so validate *before* calling it.
@@ -95,21 +90,24 @@ public:
         require(root_ != root_.root_path(), "select a dedicated MCP root");
         check_components(root_);
         require(fs::is_directory(root_) && fs::canonical(root_) == root_, "invalid MCP root");
+        (void)safe_io::open_dir_confined(root_, root_);
     }
 
     Recipe configuration(const std::string& name) const {
         const auto path = inside(root_ / name);
-        return recipe(read_json(path), path.parent_path());
+        return recipe(safe_io::read_confined_json(root_, path), path.parent_path());
     }
 
     Path output(const std::string& name, bool create) const {
         auto path = inside(root_ / name);
         require(path != root_ && fs::is_directory(path.parent_path()), "invalid output directory");
+        (void)safe_io::open_dir_confined(root_, path.parent_path());
         if (!create) {
             input(path);
-            const auto run = read_json(path / "RUN.json");
+            const auto run = safe_io::read_confined_json(root_, path / "RUN.json");
             const Path base = run.at("base").str();
             require(base.is_absolute() && inside(base) == base && fs::is_directory(base), "invalid run base");
+            (void)safe_io::open_dir_confined(root_, base);
             preflight(run.at("recipe"), base);
         }
         return path;
@@ -168,18 +166,23 @@ struct Tool {
     }
 };
 
-const Tool tools[]{
-    {"doctor", "Report native runtime identity."},
-    {"plan", "Read a local recipe and list workflow stages.", true},
-    {"run", "Run a local recipe into a new directory.", true, true, true},
-    {"resume", "Continue an existing workflow. Session iteration limits are absolute.", false, true, true},
-    {"verify", "Check the workflow and numerical results.", false, true},
-    {"status", "Read the stage history.", false, true}
-};
+auto available_tools() {
+    struct List {
+        Tool items[6];
+    };
+    return List{{
+        {"doctor", "Report native runtime identity."},
+        {"plan", "Read a local recipe and list workflow stages.", true},
+        {"run", "Run a local recipe into a new directory.", true, true, true},
+        {"resume", "Continue an existing workflow. Session iteration limits are absolute.", false, true, true},
+        {"verify", "Check the workflow and numerical results.", false, true},
+        {"status", "Read the stage history.", false, true}
+    }};
+}
 
 std::string list_tools() {
     std::string result;
-    for (const auto& tool : tools) {
+    for (const auto& tool : available_tools().items) {
         if (!result.empty()) result += ',';
         result += tool.schema();
     }
@@ -214,7 +217,7 @@ class Server {
         const Json empty(Json::Object{});
         const auto& args = params.has("arguments") ? params.at("arguments") : empty;
         require(args.is_object(), "expected tool arguments");
-        for (const auto& tool : tools) if (tool.name == name) {
+        for (const auto& tool : available_tools().items) if (tool.name == name) {
             std::string text;
             bool failed = false;
             try {

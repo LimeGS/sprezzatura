@@ -28,7 +28,7 @@ struct Crop {
         require(!state.use_offset || std::abs(state.gauge_offset) <= std::numeric_limits<float>::max(),
                 "invalid gauge offset");
         size_t remaining = state.completed;
-        for (int d = 2; d >= 0; --d) {
+        for (std::size_t d = 3; d-- > 0;) {
             const auto n = state.shape[d];
             require(n >= 2 && n <= static_cast<size_t>(INT64_MAX) / volume, "invalid global shape");
             volume *= n;

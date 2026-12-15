@@ -165,9 +165,10 @@ public:
         require(text && digest==std::string_view(text,64),"raw curve checksum mismatch");
         std::string description="["+std::to_string(id)+", \""+digest+"\", [";
         std::array<double,6> box{};
-        for (int j=0;j<6;++j) {
-            require(api().column_type(stmt.get(),6+j)==2,"missing curve R-tree bounds");
-            box[j]=real(stmt.get(),6+j);
+        for (std::size_t j=0;j<6;++j) {
+            const int col=6+static_cast<int>(j);
+            require(api().column_type(stmt.get(),col)==2,"missing curve R-tree bounds");
+            box[j]=real(stmt.get(),col);
             description+=(j?", ":"")+coordinate(box[j]);
         }
         hash.add(description+"]]");

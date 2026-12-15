@@ -101,7 +101,8 @@ void check_range(const Json& r,const Json& m,sqlite3* db) {
                           "JOIN vertices b ON b.id=f.b JOIN vertices c ON c.id=f.c WHERE f.level=0 AND f.key=?");
             face.bind_text(1,triangles.text(0)+":"+std::to_string(part++));
             require(face.next() && row.array().size()==3,"missing range triangle");
-            for (int k=0;k<3;++k) require(row.array()[k].str()==face.text(k),"range orientation mismatch");
+            for (std::size_t k=0;k<3;++k)
+                require(row.array()[k].str()==face.text(static_cast<int>(k)),"range orientation mismatch");
             require(!face.next(),"duplicate range triangle");
             ++n;
         }
@@ -124,7 +125,9 @@ Index count(sqlite3* db,Id level,const char* t) {
     Query q(db,("SELECT count(*) FROM "+std::string(t)+" WHERE level=?").c_str());
     q.bind_id(1,level);
     require(q.next(),"missing level count");
-    return q.integer(0);
+    const auto value=q.integer(0);
+    require(value>=0,"negative level count");
+    return static_cast<Index>(value);
 }
 void level_exists(const PatchMesh& mesh,Id level) {
     for (const auto& item : mesh.manifest.at("levels").array())
@@ -191,16 +194,17 @@ PatchLevel read_level(const PatchMesh& source,Id level,Index max_bytes) {
     const int rc=sql.prepare_v2(db.get(),"SELECT id,x,y,z FROM vertices WHERE level=? ORDER BY id",-1,&raw,nullptr);
     std::unique_ptr<sqlite3_stmt,decltype(sql.finalize)> vertices(raw,sql.finalize);
     require(!rc && raw && !sql.bind_int64(raw,1,level),"invalid mesh vertex table");
-    int status;
+    int status = 0;
     while ((status=sql.step(raw))==100) {
         const auto id=sql.column_int64(raw,0);
         require(sql.column_type(raw,0)==1 && (out.vertex_ids.empty() || id>out.vertex_ids.back()) &&
                 out.vertex_ids.size()<nv,"invalid mesh vertex ID");
         Vec v{};
-        for (int i=0;i<3;++i) {
-            const auto type=sql.column_type(raw,i+1);
+        for (std::size_t i=0;i<3;++i) {
+            const int col=static_cast<int>(i)+1;
+            const auto type=sql.column_type(raw,col);
             require(type==1 || type==2,"expected numeric coordinates");
-            v[i]=checked(real(raw,i+1));
+            v[i]=checked(real(raw,col));
         }
         out.mesh.vertices.push_back(v);
         out.vertex_ids.push_back(id);
@@ -212,11 +216,11 @@ PatchLevel read_level(const PatchMesh& source,Id level,Index max_bytes) {
         const Id id=faces.integer(0);
         require((out.face_ids.empty() || id>out.face_ids.back()) && out.face_ids.size()<nf,"invalid mesh face ID");
         Shape face{};
-        for (int i=0;i<3;++i) {
-            const auto v=faces.integer(i+1);
+        for (std::size_t i=0;i<3;++i) {
+            const auto v=faces.integer(static_cast<int>(i)+1);
             auto it=std::lower_bound(out.vertex_ids.begin(),out.vertex_ids.end(),v);
             require(it!=out.vertex_ids.end() && *it==v,"unknown vertex in mesh level");
-            face[i]=it-out.vertex_ids.begin();
+            face[i]=static_cast<std::size_t>(it-out.vertex_ids.begin());
         }
         out.mesh.faces.push_back(face);
         out.face_ids.push_back(id);

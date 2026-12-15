@@ -39,9 +39,10 @@ void Npz::add(const std::string& key, const char* descr, const std::vector<std::
     body.insert(body.end(), header.begin(), header.end());
     const auto* raw = static_cast<const std::uint8_t*>(data);
     body.insert(body.end(), raw, raw+byte_count);
-    const std::string name = key + ".npy";
-    if (body.size() > 0xfffffff0u || bytes.size() > 0xfffffff0u-body.size())
+    if (header.size() > 0xffffu || body.size() > 0xfffffff0u || bytes.size() > 0xfffffff0u-body.size())
         throw std::runtime_error("NPZ member too large");
+    const std::string name = key + ".npy";
+    if (name.size() > 0xffffu) throw std::runtime_error("NPZ member name too large");
     Member member{name, crc32(body.data(), body.size()), std::uint32_t(body.size()), std::uint32_t(bytes.size())};
     put(bytes, 0x04034b50, 4);
     put(bytes, 20, 2);
@@ -60,6 +61,7 @@ void Npz::add(const std::string& key, const char* descr, const std::vector<std::
 }
 
 std::vector<std::uint8_t> Npz::finish() {
+    if (members.size() > 0xffffu) throw std::runtime_error("too many NPZ members");
     const std::size_t start = bytes.size();
     for (const auto& m : members) {
         put(bytes, 0x02014b50, 4);
@@ -91,8 +93,10 @@ std::vector<std::uint8_t> Npz::finish() {
     put(bytes, size, 4);
     put(bytes, start, 4);
     put(bytes, 0, 2);
+    auto out = std::move(bytes);
+    bytes.clear();
     members.clear();
-    return std::move(bytes);
+    return out;
 }
 
 } // namespace wf::nn

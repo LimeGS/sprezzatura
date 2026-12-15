@@ -39,6 +39,11 @@ template<class F> __global__ void each(F kernel, std::size_t count) {
 // Device memory by size class. A released block serves the next request of its class.
 struct Pool {
     std::multimap<std::size_t, void*> spare;
+    Pool() = default;
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+    Pool(Pool&&) = delete;
+    Pool& operator=(Pool&&) = delete;
     ~Pool() { release(); }
     void release() {
         for (auto& [size, block] : spare) cudaFree(block);
@@ -71,6 +76,35 @@ struct Plan {
     int algorithm = 0;
     std::size_t workspace = 0;
     std::vector<std::pair<int, std::size_t>> others;  // further algorithms, tried if the first one fails
+    Plan() = default;
+    Plan(const Plan&) = delete;
+    Plan& operator=(const Plan&) = delete;
+    Plan(Plan&& other) noexcept
+        : x(other.x), y(other.y), algorithm(other.algorithm), workspace(other.workspace),
+          others(std::move(other.others)) {
+        other.x = nullptr;
+        other.y = nullptr;
+    }
+    Plan& operator=(Plan&& other) noexcept {
+        if (this != &other) {
+            reset();
+            x = other.x;
+            y = other.y;
+            algorithm = other.algorithm;
+            workspace = other.workspace;
+            others = std::move(other.others);
+            other.x = nullptr;
+            other.y = nullptr;
+        }
+        return *this;
+    }
+    void reset() noexcept {
+        if (x) cudnnDestroyTensorDescriptor(x);
+        if (y) cudnnDestroyTensorDescriptor(y);
+        x = nullptr;
+        y = nullptr;
+    }
+    ~Plan() { reset(); }
 };
 
 struct Convolution {
@@ -78,11 +112,13 @@ struct Convolution {
     cudnnFilterDescriptor_t filter = nullptr;
     cudnnConvolutionDescriptor_t conv = nullptr;
     std::map<std::array<std::size_t, 4>, Plan> plans;
+    Convolution() = default;
+    Convolution(const Convolution&) = delete;
+    Convolution& operator=(const Convolution&) = delete;
+    Convolution(Convolution&&) = delete;
+    Convolution& operator=(Convolution&&) = delete;
     ~Convolution() {
-        for (auto& [key, plan] : plans) {
-            cudnnDestroyTensorDescriptor(plan.x);
-            cudnnDestroyTensorDescriptor(plan.y);
-        }
+        plans.clear();
         if (filter) cudnnDestroyFilterDescriptor(filter);
         if (conv) cudnnDestroyConvolutionDescriptor(conv);
     }
@@ -106,11 +142,20 @@ struct CudaExec {
 
     explicit CudaExec(int index) : device(index) {
         cuda(cudaSetDevice(index), "select the device");
-        dnn(cudnnCreate(&dnn_handle), "start");
-        blas(cublasCreate(&blas_handle), "start");
-        if (tf32) blas(cublasSetMathMode(blas_handle, CUBLAS_TF32_TENSOR_OP_MATH), "math mode");
+        try {
+            dnn(cudnnCreate(&dnn_handle), "start");
+            blas(cublasCreate(&blas_handle), "start");
+            if (tf32) blas(cublasSetMathMode(blas_handle, CUBLAS_TF32_TENSOR_OP_MATH), "math mode");
+        } catch (...) {
+            if (blas_handle) cublasDestroy(blas_handle);
+            if (dnn_handle) cudnnDestroy(dnn_handle);
+            throw;
+        }
     }
     CudaExec(const CudaExec&) = delete;
+    CudaExec& operator=(const CudaExec&) = delete;
+    CudaExec(CudaExec&&) = delete;
+    CudaExec& operator=(CudaExec&&) = delete;
     ~CudaExec() {
         cudaDeviceSynchronize();
         workspace.reset();
@@ -242,12 +287,10 @@ struct CudaExec {
                     }
             }
             if (!chosen) {
-                cudnnDestroyTensorDescriptor(plan.x);
-                cudnnDestroyTensorDescriptor(plan.y);
                 need(false, x.half ? "cuDNN has no bfloat16 convolution on this GPU; use fp32"
                                    : "cuDNN has no algorithm for a convolution of this type and layout");
             }
-            found = state.plans.emplace(key, plan).first;
+            found = state.plans.emplace(key, std::move(plan)).first;
         }
         Plan& plan = found->second;
         const float one = 1, zero = 0;

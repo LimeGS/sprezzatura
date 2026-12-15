@@ -306,7 +306,7 @@ void add_constraints(const Grid& grid, const Region& core, const Region& crop,
         }
         outer(matrix, owned, full, weight);
         if (field.groups[r] >= 0 && weight > 0) {
-            auto& g = groups[field.groups[r]];
+            auto& g = groups[static_cast<std::size_t>(field.groups[r])];
             g.mass = checked(g.mass + weight);
             for (auto [i, v] : owned) add(g.owned, i, multiply(v, weight));
             for (auto [i, v] : full) add(g.full, i, multiply(v, weight));
@@ -900,6 +900,9 @@ class Workers {
     }
 
 public:
+    Workers() = default;
+    Workers(const Workers&) = delete;
+    Workers& operator=(const Workers&) = delete;
     void start(size_t count) {
         if (count > 1)
             for (size_t i = 0; i < count; ++i) threads.emplace_back([this] { worker(); });

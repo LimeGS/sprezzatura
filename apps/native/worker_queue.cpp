@@ -1,5 +1,6 @@
 #include "worker_queue.hpp"
 #include "worker.hpp"
+#include "safe_io.hpp"
 #include "wf/pipeline.hpp"
 #include "transactions.hpp"
 
@@ -49,11 +50,11 @@ void private_file(const Path& path) {
 
 void write_record(const Path& file,const std::string& record) {
     // Staging::publish syncs all files before publishing the directory.
-    std::ofstream out(file,std::ios::binary);
-    out.exceptions(std::ios::failbit | std::ios::badbit);
-    out<<record<<'\n';
-    out.close();
-    require(chmod(file.c_str(),0600)==0,"queue: cannot set private permissions");
+    std::string payload;
+    payload.reserve(record.size()+1);
+    payload.append(record);
+    payload.push_back('\n');
+    safe_io::write_new_file_confined(file.parent_path(),file.filename().string(),payload,0600,false);
 }
 
 bool valid_id(const std::string& name,const std::string& id) {

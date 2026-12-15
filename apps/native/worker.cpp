@@ -1,4 +1,5 @@
 #include "wf/events.hpp"
+#include "safe_io.hpp"
 #include "system_error.hpp"
 #include <iostream>
 #include "worker.hpp"
@@ -16,6 +17,7 @@
 #include <fcntl.h>
 #include <set>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace wf::flow {
@@ -30,11 +32,6 @@ void require(bool valid, const char* message) {
 
 bool present(const Path& path) {
     return fs::exists(fs::symlink_status(path));
-}
-
-void regular(const Path& path) {
-    require(fs::is_regular_file(fs::symlink_status(path)) && fs::hard_link_count(path)==1,
-            "expected a local file without links");
 }
 
 // As in the stdio server the supervisor exclusively owns the root and its
@@ -58,6 +55,7 @@ struct Scope {
     explicit Scope(const Path& path) : root(clean(path)) {
         require(root!=root.root_path() && fs::is_directory(root) && fs::canonical(root)==root,
                 "choose a dedicated worker root");
+        (void)safe_io::open_dir_confined(root,root);
     }
 
     Path inside(const Path& path) const {
@@ -92,10 +90,9 @@ struct Scope {
                     const auto path=inside(base/name);
                     tree(path,false);
                     if (key=="winding_manifest") {
-                        regular(path);
-                        const auto manifest=read_json(path);
+                        const auto manifest=safe_io::read_confined_json(root,path,true);
                         for (const auto& member:manifest.at("tiles").array())
-                            regular(inside(path.parent_path()/member.at("path").str()));
+                            (void)safe_io::open_file_confined(root,inside(path.parent_path()/member.at("path").str()),true);
                     }
                 } else sources(item,base);
             }
@@ -103,29 +100,22 @@ struct Scope {
     }
 
     Json config(const Path& file) const {
-        regular(file);
-        const auto request=read_json(file);
+        const auto request=safe_io::read_confined_json(root,file,true);
         sources(request,file.parent_path());
         return request;
     }
 
     void tree(const Path& path,bool saved) const {
-        if (!fs::is_directory(fs::symlink_status(path))) {
-            regular(path);
-            return;
-        }
-        for (const auto& member : fs::recursive_directory_iterator(path)) {
-            if (fs::is_directory(member.symlink_status())) continue;
-            const auto& file=member.path();
-            regular(file);
+        safe_io::walk_confined_tree(root,path,true,[&](const Path& file,const struct stat&,int parent_fd,const char* leaf) {
             if (saved && file.filename()=="RUN.json") {
-                const auto run=read_json(file);
+                const auto run=safe_io::read_json_at(parent_fd,leaf,file,true);
                 const Path base=run.at("base").str();
                 require(base.is_absolute() && inside(base)==base && fs::is_directory(base),
                         "invalid saved run base");
+                (void)safe_io::open_dir_confined(root,base);
                 sources(run.at("recipe"),base);
             }
-        }
+        });
     }
 };
 
@@ -172,25 +162,30 @@ struct Command {
     bool has(const std::string& key) const { return args.contains(key); }
 };
 
-std::string manifest(const Path& output) {
+std::string manifest(const Scope& scope,const Path& output) {
+    auto dir=safe_io::open_dir_confined(scope.root,output);
     std::string name;
     for (const char* file : {"RUN.json","SCROLL.json","SHEETS.json","PREPARE.json","VOLUME.json","receipt.json"}) {
-        if (!present(output/file)) continue;
+        struct stat st{};
+        if (::fstatat(dir.get(),file,&st,AT_SYMLINK_NOFOLLOW)!=0) {
+            if (errno==ENOENT) continue;
+            throw std::system_error(errno,std::generic_category(),(output/file).string());
+        }
         require(name.empty(),"ambiguous workspace");
         name=file;
     }
     require(!name.empty(),"unknown workspace");
-    regular(output/name);
+    (void)safe_io::open_file_at(dir.get(),name.c_str(),output/name,true);
     return name;
 }
 
-std::string request_stop(const Path& output) {
-    const auto file=output/"STOP";
-    const int fd=::open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+std::string request_stop(const Scope& scope,const Path& output) {
+    auto dir=safe_io::open_dir_confined(scope.root,output);
+    const int fd=::openat(dir.get(),"STOP",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if (fd>=0) wf::sys::require_io(!::close(fd),"cannot close STOP");
     else {
         require(errno==EEXIST,"cannot request stop");
-        regular(file);
+        (void)safe_io::open_file_at(dir.get(),"STOP",output/"STOP",true);
     }
     return R"({"status":"STOP_REQUESTED"})";
 }
@@ -201,10 +196,9 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                                          const std::string& binary,const std::function<bool()>& stop) {
     const Scope scope(root);
     const auto file=scope.inside(scope.root/assignment);
-    regular(file);
-    require(fs::file_size(file)<=1048576,"assignment exceeds one MiB");
-    const auto digest=file_hash(file);
-    const auto job=read_json(file);
+    const auto assignment_bytes=safe_io::read_confined_bytes(scope.root,file,true,1048576);
+    const auto digest=wf::sha256(assignment_bytes);
+    const auto job=parse_json(assignment_bytes);
     static const Names keys{"schema","attempt_id","workspace","output_path","argv",
                             "binary_sha256","config_sha256","source_sha256","manifest_sha256","env"};
     for (const auto& [key,value] : job.object()) require(keys.contains(key),"unexpected assignment field");
@@ -219,6 +213,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     const auto& op=cmd.name;
     const auto work=scope.inside(scope.root/job.at("workspace").str());
     require(!job.at("workspace").str().empty() && fs::is_directory(work),"missing workspace");
+    (void)safe_io::open_dir_confined(scope.root,work);
     RunOptions o;
     o.binary_sha256=binary;
     o.output=scope.inside(work/job.at("output_path").str());
@@ -236,14 +231,14 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     Json request;
     if (config_required) {
         config=scope.inside(work/cmd.take("--config"));
-        regular(config);
-        require(file_hash(config)==job.at("config_sha256").str(),"config digest mismatch");
+        require(safe_io::hash_confined_file(scope.root,config,true)==job.at("config_sha256").str(),
+                "config digest mismatch");
         request=scope.config(config);
     } else require(!job.has("config_sha256"),"unexpected config digest");
     if (op=="scroll run") {
         source=scope.inside(config.parent_path()/request.at("source").str());
-        regular(source);
-        require(file_hash(source)==job.at("source_sha256").str(),"volume source digest mismatch");
+        require(safe_io::hash_confined_file(scope.root,source,true)==job.at("source_sha256").str(),
+                "volume source digest mismatch");
         (void)scope.config(source);
     } else require(!job.has("source_sha256"),"unexpected volume source digest");
     if (op=="run" || op=="resume") {
@@ -261,9 +256,10 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     require(cmd.args.empty(),"unexpected argument");
     if (exists) {
         require(fs::is_directory(o.output),"invalid workspace");
-        const auto key=manifest(o.output);
-        require(file_hash(o.output/key)==job.at("manifest_sha256").str(),"workspace digest mismatch");
-        const auto saved=read_json(o.output/key);
+        const auto key=manifest(scope,o.output);
+        require(safe_io::hash_confined_file(scope.root,o.output/key,true)==job.at("manifest_sha256").str(),
+                "workspace digest mismatch");
+        const auto saved=safe_io::read_confined_json(scope.root,o.output/key,true);
         require(saved.at(key=="receipt.json" ? "binary_sha256" : "executable_sha256").str()==binary,
                 "workspace belongs to a different executable");
         const auto& schema=saved.at("schema").str();
@@ -292,9 +288,13 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         }
     } else require(!job.has("manifest_sha256"),"unexpected workspace digest");
     auto check=[&] {
-        require(file_hash(file)==digest,"assignment changed");
-        if (config_required) require(file_hash(config)==job.at("config_sha256").str(),"configuration changed");
-        if (!source.empty()) require(file_hash(source)==job.at("source_sha256").str(),"volume source changed");
+        require(safe_io::hash_confined_file(scope.root,file,true,1048576)==digest,"assignment changed");
+        if (config_required)
+            require(safe_io::hash_confined_file(scope.root,config,true)==job.at("config_sha256").str(),
+                    "configuration changed");
+        if (!source.empty())
+            require(safe_io::hash_confined_file(scope.root,source,true)==job.at("source_sha256").str(),
+                    "volume source changed");
     };
     check();
     std::string response;
@@ -302,12 +302,18 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     struct Record {
         bool open=false;
         std::string result;
+        Record(const Record&) = delete;
+        Record& operator=(const Record&) = delete;
         Record(bool wanted,const std::string& command,const RunOptions& options) {
             if (!wanted) return;
             try {
                 const auto log=events::log_path(options.output);
                 if (log.empty()) return;
-                events::open(log,command,options.binary_sha256,options.output,events::limits_from_environment());
+                auto limits=events::limits_from_environment();
+#ifdef SPREZZATURA_SDK
+                limits.install_crash_handler=false;
+#endif
+                events::open(log,command,options.binary_sha256,options.output,limits);
                 open=true;
             } catch (const std::invalid_argument&) {
                 throw;
@@ -333,7 +339,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         o.stop=[inner]{return inner() || events::stop_requested();};
     }
     try {
-    if (op=="cancel") response=request_stop(o.output);
+    if (op=="cancel") response=request_stop(scope,o.output);
     else if (build) {
         auto r=read_recipe(request,config.parent_path());
         if (op=="prepared build") {
@@ -362,10 +368,10 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     const bool paused=result.has("status") && result.at("status").str()=="PAUSED";
     const auto code=paused ? 3 : op=="scroll verify" && !result.at("global_converged").boolean() ? 4 : 0;
     record.finish(result.has("status") && result.at("status").is_string() ? result.at("status").str() : "",code);
-    const auto key=manifest(o.output);
+    const auto key=manifest(scope,o.output);
     Object completion{{"schema",Json(std::string("sprezzatura-completion-v1"))},
                       {"attempt_id",Json(id)},{"assignment_sha256",Json(digest)},
-                      {"manifest_sha256",Json(file_hash(o.output/key))},
+                      {"manifest_sha256",Json(safe_io::hash_confined_file(scope.root,o.output/key,true))},
                       {"process_identity",Json(Object{{"binary_sha256",Json(binary)},
                                                       {"argv_sha256",Json(cmd.digest)}})},
                       {"exit_code",Json(Json::Number{std::to_string(code)})},

@@ -53,6 +53,7 @@
 #include <fstream>
 #include <map>
 #include <iostream>
+#include <ostream>
 #include <set>
 #include <stdexcept>
 #ifdef __APPLE__
@@ -66,7 +67,7 @@
 #include <sstream>
 #endif
 
-int prepared_main(int, char**);
+int prepared_main(int, char**, std::ostream&, std::ostream&);
 namespace wf::flow {
 int workflow_mcp(const std::filesystem::path&,const std::string&);
 }
@@ -91,9 +92,9 @@ void signal_stop(int sig) {
     if (stopped.exchange(sig,std::memory_order_relaxed)) {
         struct sigaction dfl{};
         dfl.sa_handler=SIG_DFL;
-        sigemptyset(&dfl.sa_mask);
-        ::sigaction(sig,&dfl,nullptr);
-        ::raise(sig);
+        (void)sigemptyset(&dfl.sa_mask);
+        (void)::sigaction(sig,&dfl,nullptr);
+        (void)::raise(sig);
         errno=saved_errno;
         return;
     }
@@ -234,7 +235,9 @@ struct Args {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once") value="true";
             else {
-                if (!key.starts_with("--") || ++i>=argc || std::string_view(argv[i]).starts_with("--"))
+                if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
+                ++i;
+                if (i>=argc || std::string_view(argv[i]).starts_with("--"))
                     throw Error("expected --key value, got "+key);
                 value=argv[i];
             }
@@ -334,23 +337,30 @@ std::string demo(const Path& path) {
     return verify(o);
 }
 
-std::string reported;
-int emit(const std::string& json,int code=0) {
-    std::cout << json << '\n' << std::flush;
-    if (!std::cout) throw std::runtime_error("cannot write result");
+struct CallContext {
+    std::ostream& out;
+    std::ostream& err;
+    std::string reported;
+};
+
+int emit(CallContext& ctx,const std::string& json,int code=0) {
+    ctx.out << json << '\n' << std::flush;
+    if (!ctx.out) throw std::runtime_error("cannot write result");
     if (events::active()) {
         // Record the published status. A result without one keeps the field empty.
         try {
             const auto value=parse_json(json);
             if (value.is_object() && value.has("status") && value.at("status").is_string())
-                reported=value.at("status").str();
-        } catch (const std::exception&) {}
+                ctx.reported=value.at("status").str();
+        } catch (const std::exception&) {
+            ctx.reported.clear();
+        }
     }
     return stopped.load()?128+stopped.load():code;
 }
 
 // Monitoring must not block the science. Report a log that cannot open.
-void start_log(const std::string& command,const Path& output) {
+void start_log(const std::string& command,const Path& output,std::ostream& err) {
     try {
         const auto file=events::log_path(output);
         if (file.empty()) return;
@@ -362,27 +372,28 @@ void start_log(const std::string& command,const Path& output) {
     } catch (const std::invalid_argument&) {
         throw;
     } catch (const std::exception& e) {
-        std::cerr << "sprezzatura: " << e.what() << '\n';
+        err << "sprezzatura: " << e.what() << '\n';
     }
 }
-int dispatch(int argc,char** argv);
+int dispatch(int argc,char** argv,CallContext& ctx);
 } // namespace
 
 #ifndef SPREZZATURA_SDK
 int main(int argc,char** argv) {
+    CallContext ctx{std::cout,std::cerr,{}};
     try {
-        const int code=dispatch(argc,argv);
-        events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
+        const int code=dispatch(argc,argv,ctx);
+        events::close(code==0?"ok":code>128?"signal":"incomplete",code,ctx.reported);
         return code;
     } catch (const std::exception& e) {
         const auto kind=error_class(e), text=error_text(e);
         events::error(text,kind);
-        events::close("error",1,reported);
+        events::close("error",1,ctx.reported);
         std::cerr << "sprezzatura: " << kind << " error: " << text << '\n';
         return 1;
     } catch (...) {
         events::error("unknown failure","failure");
-        events::close("error",1,reported);
+        events::close("error",1,ctx.reported);
         std::cerr << "sprezzatura: failure error: unknown failure\n";
         return 1;
     }
@@ -390,13 +401,13 @@ int main(int argc,char** argv) {
 #endif
 
 namespace {
-int dispatch(int argc,char** argv) {
+int dispatch(int argc,char** argv,CallContext& ctx) {
     if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
-        std::cout << help;
+        ctx.out << help;
         return 0;
     }
     std::string command=argv[1];
-    if (command=="wfrows") return prepared_main(argc-1,argv+1);
+    if (command=="wfrows") return prepared_main(argc-1,argv+1,ctx.out,ctx.err);
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");
@@ -420,12 +431,12 @@ int dispatch(int argc,char** argv) {
             if (once) args.take("--once");
             args.check();
             auto [body,code]=workflow_queue(root,queue,once,binary_hash(),[]{return stopped.load()!=0;});
-            return emit(body,code);
+            return emit(ctx,body,code);
         }
         const auto job=args.take("--assignment");
         args.check();
         auto [result,code]=workflow_worker(root,job,binary_hash(),[]{return stopped.load()!=0;});
-        return emit(result,code);
+        return emit(ctx,result,code);
     }
     bool prepared=command=="prepared";
     bool scroll=command=="scroll";
@@ -474,16 +485,16 @@ int dispatch(int argc,char** argv) {
 #endif
     if (command=="doctor") {
         args.check();
-        return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
-                    +quote_json(binary_hash())+"}");
+        return emit(ctx,R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
+                        +quote_json(binary_hash())+"}");
     }
     if (command=="hash" || command=="inspect" || command=="verify-tifxyz") {
         auto path=fs::canonical(args.take("--source"));
         args.check();
-        if (command=="hash") return emit(R"({"sha256":)" +quote_json(artifact_hash(path))+"}");
-        if (command=="inspect") return emit(inspect(path));
+        if (command=="hash") return emit(ctx,R"({"sha256":)" +quote_json(artifact_hash(path))+"}");
+        if (command=="inspect") return emit(ctx,inspect(path));
         verify_tifxyz(path);
-        return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+        return emit(ctx,R"({"status":"PASS","physical_review":"unassessed"})");
     }
     if (command=="monitor" || command=="report") {
         if (args.has("--log")==args.has("--output")) throw Error("expected exactly one of --output and --log");
@@ -496,7 +507,7 @@ int dispatch(int argc,char** argv) {
         }
         if (command=="report") {
             args.check();
-            return emit(events::report(log));
+            return emit(ctx,events::report(log));
         }
         const bool once=args.has("--once");
         if (once) args.take("--once");
@@ -511,11 +522,14 @@ int dispatch(int argc,char** argv) {
             const int code=events::exit_code(view);
             const auto state=parse_json(view).at("state").str();
             const bool open=state=="running" || state=="warning" || state=="unknown";
-            if (once) return emit(view,code);
-            std::cout << events::describe(view) << '\n' << std::flush;
-            if (!std::cout) throw std::runtime_error("cannot write result");
+            if (once) return emit(ctx,view,code);
+            ctx.out << events::describe(view) << '\n' << std::flush;
+            if (!ctx.out) throw std::runtime_error("cannot write result");
             if (!open) return code;
-            for (double waited=0; waited<interval && !stopped.load(); waited+=0.05)
+            const auto deadline=std::chrono::steady_clock::now()+
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(interval));
+            while (std::chrono::steady_clock::now()<deadline && !stopped.load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             if (stopped.load()) return 128+stopped.load();
         }
@@ -523,12 +537,12 @@ int dispatch(int argc,char** argv) {
     if (scroll && command=="plan") {
         auto config=args.take("--config");
         args.check();
-        return emit(scroll_plan(config));
+        return emit(ctx,scroll_plan(config));
     }
     if (command=="plan") {
         auto r=recipe(args);
         args.check();
-        return emit(plan(r));
+        return emit(ctx,plan(r));
     }
     RunOptions o;
     const Path requested=fs::absolute(args.take("--output"));
@@ -537,50 +551,50 @@ int dispatch(int argc,char** argv) {
     o.output=fs::canonical(requested.parent_path())/requested.filename();
     // Read-only commands leave no record beside the workflow.
     if (command!="status" && command!="verify")
-        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
+        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output,ctx.err);
     if (command=="recover-field") {
         const auto config=args.take("--config");
         args.check();
-        return emit(recover_field(config,o.output,binary_hash()));
+        return emit(ctx,recover_field(config,o.output,binary_hash()));
     }
     if (command=="build-pyramid") {
         const auto dir=args.take("--component");
         args.check();
-        return emit(build_pyramid(dir,o.output));
+        return emit(ctx,build_pyramid(dir,o.output));
     }
     if (command=="decimate-obj") {
         const auto input=args.take("--input");
         const auto factor=parse_json(args.take("--factor")).size_value();
         args.check();
-        return emit(decimate_obj(input,o.output,factor));
+        return emit(ctx,decimate_obj(input,o.output,factor));
     }
     if (command=="cut-handles") {
         const auto input=args.take("--input");
         const double width=args.has("--collar")?parse_json(args.take("--collar")).number():0.25;
         args.check();
-        return emit(prepare_handles(input,o.output,width));
+        return emit(ctx,prepare_handles(input,o.output,width));
     }
     if (auto op=operations.find(command); op!=operations.end()) {
         const auto config=args.take("--config");
         args.check();
-        return emit(op->second(config,o.output));
+        return emit(ctx,op->second(config,o.output));
     }
-    if (command=="demo") { args.check(); return emit(demo(o.output)); }
-    if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }
+    if (command=="demo") { args.check(); return emit(ctx,demo(o.output)); }
+    if (command=="status") { args.check(); return emit(ctx,wf::flow::status(o.output)); }
     if (command=="fetch-zarr") {
         auto manifest=args.take("--config");
         bool online=args.has("--online");
         if (online) args.take("--online");
         args.check();
         fetch_zarr(manifest,o.output,online);
-        return emit(R"({"status":"PASS","source":"pinned-zarr"})");
+        return emit(ctx,R"({"status":"PASS","source":"pinned-zarr"})");
     }
     o.binary_sha256=binary_hash();
     o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
     if (scroll && command=="prepare") {
         auto config=args.take("--config");
         args.check();
-        return emit(scroll_prepare(config,o));
+        return emit(ctx,scroll_prepare(config,o));
     }
     if (scroll && (command=="solve" || command=="run")) {
         auto config=args.take("--config");
@@ -591,7 +605,7 @@ int dispatch(int argc,char** argv) {
             if (!*o.keep_sweeps) throw Error("--keep-sweeps must keep at least one sweep");
         }
         args.check();
-        return emit(command=="solve" ? scroll_solve(config,o) : scroll_run(config,o));
+        return emit(ctx,command=="solve" ? scroll_solve(config,o) : scroll_run(config,o));
     }
     if (command=="infer" || command=="infer-tiles") {
         const auto provider=args.take("--provider"), config=args.take("--config");
@@ -599,27 +613,27 @@ int dispatch(int argc,char** argv) {
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
         auto execute=command=="infer" ? infer : infer_tiles;
-        return emit(execute(config,provider,weights,model,device,o));
+        return emit(ctx,execute(config,provider,weights,model,device,o));
     }
     if (command=="fibres") {
         const auto provider=args.take("--provider"), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(fibre_stream(config,provider,weights,device,o));
+        return emit(ctx,fibre_stream(config,provider,weights,device,o));
     }
     if (command=="winding") {
         const auto provider=args.take("--provider"), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(winding_stream(config,provider,weights,device,o));
+        return emit(ctx,winding_stream(config,provider,weights,device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");
         if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();
         args.check();
-        return emit(scroll ? scroll_tiles(config,o) : run_sheets(config,o));
+        return emit(ctx,scroll ? scroll_tiles(config,o) : run_sheets(config,o));
     }
     if (command=="verify") {
         std::size_t chunk=0;
@@ -630,16 +644,16 @@ int dispatch(int argc,char** argv) {
         args.check();
         if (scroll) {
             auto report=verify_scroll(o.output,chunk?chunk:32,o.binary_sha256);
-            return emit(report,parse_json(report).at("global_converged").boolean()?0:4);
+            return emit(ctx,report,parse_json(report).at("global_converged").boolean()?0:4);
         }
         auto result=verify(o,chunk);
-        return emit(result,parse_json(result).at("status").str()=="COMPLETE"?0:3);
+        return emit(ctx,result,parse_json(result).at("status").str()=="COMPLETE"?0:3);
     }
     if (args.has("--iterations")) o.iterations=parse_json(args.take("--iterations")).size_value();
     if (args.has("--until")) o.until=args.take("--until");
     if (command=="resume") {
         args.check();
-        return emit(resume(o));
+        return emit(ctx,resume(o));
     }
     static const std::set<std::string> supported{"run","field","prepare","mesh","flatten","render","export-sheets"};
     if (!prepared && !scroll && !supported.contains(command)) throw Error("unknown command: "+command);
@@ -655,7 +669,7 @@ int dispatch(int argc,char** argv) {
         else if (command=="export-sheets" || command=="surfaces") o.until=r.ct?"render":"flatten";
         else o.until=command;
     }
-    return emit(run(r,o));
+    return emit(ctx,run(r,o));
 }
 } // namespace
 
@@ -675,15 +689,6 @@ char* sdk_copy(const std::string& text) {
     return p;
 }
 
-// Capture std::cout for the duration of one call and restore it on every path.
-struct Capture {
-    std::ostringstream text;
-    std::streambuf* previous;
-    Capture() : previous(std::cout.rdbuf(text.rdbuf())) {}
-    ~Capture() { std::cout.rdbuf(previous); }
-    Capture(const Capture&)=delete;
-    Capture& operator=(const Capture&)=delete;
-};
 } // namespace
 
 extern "C" {
@@ -722,9 +727,8 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
     }
     stopped.store(0);
     int code=1;
-    std::string out, failure;
+    std::string out, failure, closed_status;
     try {
-        reported.clear();
         std::vector<std::string> owned{"sprezzatura"};
         owned.reserve(count+1);
         for (size_t i=0;i<count;++i) owned.emplace_back(args[i]);
@@ -732,29 +736,31 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
         argv.reserve(owned.size()+1);
         for (auto& item:owned) argv.push_back(item.data());
         argv.push_back(nullptr);
-        Capture capture;
+        std::ostringstream out_stream, err_stream;
+        CallContext ctx{out_stream,err_stream,{}};
         try {
-            code=dispatch(static_cast<int>(owned.size()),argv.data());
-            events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
+            code=dispatch(static_cast<int>(owned.size()),argv.data(),ctx);
+            events::close(code==0?"ok":code>128?"signal":"incomplete",code,ctx.reported);
         } catch (const std::exception& e) {
             const auto kind=error_class(e), text=error_text(e);
             events::error(text,kind);
-            events::close("error",1,reported);
+            events::close("error",1,ctx.reported);
             failure=kind+" error: "+text;
             code=1;
         } catch (...) {
             events::error("unknown failure","failure");
-            events::close("error",1,reported);
+            events::close("error",1,ctx.reported);
             failure="failure error: unknown failure";
             code=1;
         }
-        out=capture.text.str();
+        closed_status=ctx.reported;
+        out=out_stream.str();
     } catch (const std::bad_alloc&) {
-        events::close("error",1,reported);
+        events::close("error",1,closed_status);
         failure="resource error: out of memory";
         code=1;
     } catch (...) {
-        events::close("error",1,reported);
+        events::close("error",1,closed_status);
         failure="resource error: cannot capture the result";
         code=1;
     }

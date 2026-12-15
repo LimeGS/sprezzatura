@@ -60,14 +60,15 @@ inline double checked(double x) {
 inline std::string encode(std::string_view path, bool keep_percent = false) {
     constexpr char digits[] = "0123456789ABCDEF";
     std::string out;
-    for (unsigned char c : path) {
+    for (const char ch : path) {
+        const auto c = static_cast<unsigned char>(ch);
         if (('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
             || c == '-' || c == '.' || c == '_' || c == '~' || c == '/' || (keep_percent && c == '%'))
             out += static_cast<char>(c);
         else {
             out += '%';
-            out += digits[c >> 4];
-            out += digits[c & 15];
+            out += digits[static_cast<std::size_t>(c >> 4)];
+            out += digits[static_cast<std::size_t>(c & 15)];
         }
     }
     return out;
@@ -93,8 +94,9 @@ inline Digest digest(const Path& path) {
     std::array<char, 65536> bytes;
     do {
         stream.read(bytes.data(), bytes.size());
-        require(!stream.bad() && (stream.good() || stream.eof()) &&
-                EVP_DigestUpdate(ctx.get(), bytes.data(), stream.gcount()) == 1,
+        const auto read_count = stream.gcount();
+        require(!stream.bad() && (stream.good() || stream.eof()) && read_count >= 0 &&
+                EVP_DigestUpdate(ctx.get(), bytes.data(), static_cast<std::size_t>(read_count)) == 1,
                 "cannot read AFV input");
     } while (!stream.eof());
     Digest hash{};
@@ -136,7 +138,7 @@ struct Library {
 
 struct SQLite {
     Library lib;
-#define WF_AFV_API(name) decltype(&sqlite3_##name) name = lib.symbol<decltype(name)>("sqlite3_" #name)
+#define WF_AFV_API(name) decltype(&sqlite3_##name) name = lib.symbol<decltype(name)>("sqlite3_" #name)  // NOLINT(bugprone-macro-parentheses)
     WF_AFV_API(open_v2);
     WF_AFV_API(close_v2);
     WF_AFV_API(db_readonly);
@@ -318,10 +320,13 @@ inline Geometry calibration(const Json& h, const AfvOptions& options) {
         source = external;
         result = g;
     }
-    require(result.has_value(), "ambiguous AFV geometry, supply --fibres-geometry");
+    if (!result.has_value()) {
+        throw std::invalid_argument("ambiguous AFV geometry, supply --fibres-geometry");
+    }
+    const auto frame = result.value();
     require(options.source.empty() || source == identity(options.source), "AFV source mismatch");
-    for (double s : result->spacing) require(s > 0, "invalid AFV voxel spacing");
-    return *result;
+    for (double s : frame.spacing) require(s > 0, "invalid AFV voxel spacing");
+    return frame;
 }
 
 // AFV point blocks contain unaligned IEEE-754 little-endian XYZ triples.

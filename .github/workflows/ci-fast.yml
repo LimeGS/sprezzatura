@@ -33,7 +33,7 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       suites: ${{ steps.plan.outputs.suites }}
     steps:
@@ -69,17 +69,35 @@ jobs:
       - name: Build the engine and run its tests
         if: steps.plan.outputs.native == 'true'
         run: |
-          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON
+          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_FUZZ=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/fast" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
-      - name: Check instrumented engine under ASan and UBSan
+      - name: Run clang-tidy static analysis
+        if: steps.plan.outputs.native == 'true'
+        run: |
+          if command -v clang-tidy >/dev/null 2>&1 || command -v clang-tidy-18 >/dev/null 2>&1; then
+            python -I tools/ci/run_clang_tidy.py --build "$RUNNER_TEMP/fast" --jobs 4
+          else
+            echo "clang-tidy not installed on runner; skipping"
+          fi
+      - name: Check instrumented engine and fuzzers under ASan and UBSan
         if: steps.plan.outputs.native == 'true'
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build "$RUNNER_TEMP/sanitized" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/sanitized" --parallel 4 --output-on-failure --no-tests=error
+          rm -rf "$RUNNER_TEMP/sanitized"
+      - name: Check concurrent native targets under ThreadSanitizer
+        if: steps.plan.outputs.native == 'true'
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build "$RUNNER_TEMP/tsan" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/tsan" -R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$' --parallel 4 --output-on-failure --no-tests=error
+          rm -rf "$RUNNER_TEMP/tsan"
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'
         run: make verify-pilot PYTHON=python

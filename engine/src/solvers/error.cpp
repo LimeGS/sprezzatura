@@ -15,7 +15,7 @@ void fail(char* error, const char* message) noexcept {
     } catch (...) {
         last.clear();
     }
-    if (error) std::snprintf(error, 256, "%s", message);
+    if (error) (void)std::snprintf(error, 256, "%s", message);
 }
 }  // namespace wf::detail
 

@@ -74,13 +74,13 @@ public:
         work.resize(size);
         roots.resize(size / 2);
         for (std::size_t k = 0; k < roots.size(); ++k)
-            roots[k] = std::polar(1.0, -2 * pi * k / size);
+            roots[k] = std::polar(1.0, -2 * pi * static_cast<double>(k) / static_cast<double>(size));
         if (size != length) {
             chirp.resize(length);
             kernel.resize(size);
             // Track k^2 modulo 2*length to avoid large angles and overflow.
             for (std::size_t k = 0, square = 0; k < length; ++k) {
-                chirp[k] = std::polar(1.0, -pi * square / length);
+                chirp[k] = std::polar(1.0, -pi * static_cast<double>(square) / static_cast<double>(length));
                 kernel[k] = std::conj(chirp[k]);
                 if (k) kernel[size - k] = kernel[k];
                 square = (square + 2 * k + 1) % (2 * length);
@@ -90,13 +90,14 @@ public:
         if (cosine) {
             phase.resize(n);
             for (std::size_t k = 0; k < n; ++k)
-                phase[k] = std::polar(std::sqrt((k == 0 ? 1.0 : 2.0) / n), -pi * k / length);
+                phase[k] = std::polar(std::sqrt((k == 0 ? 1.0 : 2.0) / static_cast<double>(n)),
+                                      -pi * static_cast<double>(k) / static_cast<double>(length));
         }
     }
 
     void apply(Vector& x, std::size_t stride, bool transpose) {
         if (n == 1) return;
-        const double normalization = std::sqrt(2.0 / (n + 1));
+        const double normalization = std::sqrt(2.0 / static_cast<double>(n + 1));
         for (std::size_t start = 0; start < x.size(); start += stride * n) {
             for (std::size_t offset = start; offset < start + stride; ++offset) {
                 std::fill(work.begin(), work.end(), Complex{});
@@ -142,7 +143,7 @@ public:
         ShapeZYX shape{input.shape_zyx[0], input.shape_zyx[1], input.shape_zyx[2]};
         if (point) {
             metadata.spectral_kind = WF_SPECTRAL_POINT;
-            anchor = std::find(fixed.begin(), fixed.end(), 1) - fixed.begin();
+            anchor = static_cast<std::size_t>(std::find(fixed.begin(), fixed.end(), 1) - fixed.begin());
         } else {
             metadata.spectral_kind = WF_SPECTRAL_FACES;
             constexpr auto mask_error = "spectral requires one fixed node, all six faces or all fixed";
@@ -165,7 +166,8 @@ public:
             stride[d] = step;
             Vector eigenvalues(n);
             for (std::size_t k = 0; k < n; ++k) {
-                const double angle = pi * (point ? k : k + 1) / (2.0 * (point ? n : n + 1));
+                const double angle = pi * static_cast<double>(point ? k : k + 1) /
+                                     (2.0 * static_cast<double>(point ? n : n + 1));
                 const double sine = std::sin(angle);
                 eigenvalues[k] = 4 * sine * sine;
             }

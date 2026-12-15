@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <openssl/evp.h>
 #include <stdexcept>
@@ -21,7 +22,9 @@ struct File {
     explicit File(const std::filesystem::path& path) : in(path, std::ios::binary) {
         require(bool(in), "cannot open the file");
         in.seekg(0, std::ios::end);
-        size = std::uint64_t(in.tellg());
+        const auto pos = in.tellg();
+        require(pos >= 0, "cannot size the file");
+        size = static_cast<std::uint64_t>(pos);
     }
     std::vector<U8> read(std::uint64_t at, std::uint64_t count) {
         require(at <= size && count <= size-at, "truncated archive");
@@ -74,18 +77,20 @@ std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> members(File& fil
         require(le(record.data(), 4) == 0x06064b50, "invalid zip64 archive");
         count = le(&record[32], 8), size = le(&record[40], 8), start = le(&record[48], 8);
     }
+    require(count <= (std::uint64_t(1) << 20) && size <= (std::uint64_t(1) << 28), "zip directory too large");
     const auto dir = file.read(start, size);
     std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> out;
     std::size_t p = 0;
     for (std::uint64_t i = 0; i < count; ++i) {
-        require(p+46 <= dir.size() && le(&dir[p], 4) == 0x02014b50, "invalid zip directory");
+        require(p <= dir.size() && dir.size()-p >= 46 && le(&dir[p], 4) == 0x02014b50, "invalid zip directory");
         const auto method = le(&dir[p+10], 2);
         std::uint64_t packed = le(&dir[p+20], 4), plain = le(&dir[p+24], 4), local = le(&dir[p+42], 4);
         const std::size_t name = le(&dir[p+28], 2), extra = le(&dir[p+30], 2), comment = le(&dir[p+32], 2);
-        require(p+46+name+extra+comment <= dir.size(), "invalid zip directory");
+        require(name <= dir.size()-p-46 && extra <= dir.size()-p-46-name &&
+                comment <= dir.size()-p-46-name-extra, "invalid zip directory");
         for (std::size_t e = p+46+name; e+4 <= p+46+name+extra;) {
             const std::size_t id = le(&dir[e], 2), length = le(&dir[e+2], 2);
-            require(e+4+length <= p+46+name+extra, "invalid zip directory");
+            require(length <= (p+46+name+extra)-(e+4), "invalid zip directory");
             if (id == 1) {
                 std::size_t q = e+4;
                 for (auto* field : {&plain, &packed, &local})
@@ -100,8 +105,10 @@ std::map<std::string, std::pair<std::uint64_t, std::uint64_t>> members(File& fil
         require(method == 0 && packed == plain, "compressed archives are not supported");
         const auto head = file.read(local, 30);
         require(le(head.data(), 4) == 0x04034b50, "invalid zip entry");
-        const std::uint64_t data = local+30+le(&head[26], 2)+le(&head[28], 2);
-        require(data <= file.size && plain <= file.size-data, "truncated archive");
+        const std::uint64_t extra_head = 30 + le(&head[26], 2) + le(&head[28], 2);
+        require(local <= file.size && extra_head <= file.size - local, "truncated archive");
+        const std::uint64_t data = local + extra_head;
+        require(plain <= file.size - data, "truncated archive");
         out[std::string(reinterpret_cast<const char*>(&dir[p+46]), name)] = {data, plain};
         p += 46+name+extra+comment;
     }
@@ -159,11 +166,13 @@ Ref unpickle(const std::vector<U8>& s) {
         auto v = make(Value::Text);
         const auto* bytes = take(n);
         v->text.assign(reinterpret_cast<const char*>(bytes), n);
+        require(stack.size() < (std::size_t(1) << 22), "pickle stack overflow");
         stack.push_back(v);
     };
     const auto whole = [&](long long x) {
         auto v = make(Value::Int);
         v->whole = x;
+        require(stack.size() < (std::size_t(1) << 22), "pickle stack overflow");
         stack.push_back(v);
     };
     const auto line = [&] {
@@ -171,12 +180,14 @@ Ref unpickle(const std::vector<U8>& s) {
         for (;;) {
             const char c = char(*take(1));
             if (c == '\n') return out;
+            require(out.size() < (std::size_t(1) << 20), "pickle line too long");
             out += c;
         }
     };
     const auto sequence = [&](std::vector<Ref> items) {
         auto v = make(Value::Sequence);
         v->items = std::move(items);
+        require(stack.size() < (std::size_t(1) << 22), "pickle stack overflow");
         stack.push_back(v);
     };
     const auto call = [&](const Ref& function, const Ref& args) {
@@ -202,6 +213,8 @@ Ref unpickle(const std::vector<U8>& s) {
     };
     for (std::size_t steps = 0;; ++steps) {
         require(steps < (std::size_t(1) << 28), "invalid pickle");
+        require(stack.size() <= (std::size_t(1) << 22) && marks.size() <= (std::size_t(1) << 22) &&
+                memo.size() <= (std::size_t(1) << 22), "invalid pickle");
         const U8 op = *take(1);
         switch (op) {
         case 0x80: take(1); break;                                   // PROTO
@@ -336,7 +349,7 @@ float half_value(std::uint16_t h) {
         while (!(m & 1024)) { m <<= 1; --e; }
         bits |= std::uint32_t(e) << 23 | std::uint32_t(m & 1023) << 13;
     }
-    float out;
+    float out = 0.0f;
     std::memcpy(&out, &bits, 4);
     return out;
 }
@@ -388,12 +401,22 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
             bool contiguous = true;
             require(v->shape.size() == v->stride.size() && v->shape.size() <= 8, "invalid tensor");
             for (std::size_t i = v->shape.size(); i--;) {
-                require(v->shape[i] <= (std::size_t(1) << 40) && count <= (std::size_t(1) << 40) &&
-                        v->stride[i] <= (std::size_t(1) << 40), "invalid tensor");
-                if (v->stride[i] != step && v->shape[i] > 1) contiguous = false;
-                if (v->shape[i]) reach += (v->shape[i]-1)*v->stride[i];
-                step *= v->shape[i];
+                require(v->shape[i] <= (std::size_t(1) << 40) && v->stride[i] <= (std::size_t(1) << 40),
+                        "invalid tensor");
+                if (v->shape[i] > 1 && v->stride[i] != step) contiguous = false;
+                if (v->shape[i] != 0) {
+                    const std::size_t max_extent = std::numeric_limits<std::size_t>::max() - reach;
+                    require(!v->stride[i] || v->shape[i] - 1 <= max_extent / v->stride[i], "invalid tensor");
+                    reach += (v->shape[i] - 1) * v->stride[i];
+                }
+                require(v->shape[i] <= (std::size_t(1) << 40) / std::max<std::size_t>(count, 1), "invalid tensor");
                 count *= v->shape[i];
+                if (v->shape[i] == 0) step = 0;
+                else {
+                    require(v->shape[i] <= std::numeric_limits<std::size_t>::max() / std::max<std::size_t>(step, 1),
+                            "invalid tensor");
+                    step *= v->shape[i];
+                }
             }
             static const std::map<std::string, std::pair<int, char>> types{
                 {"torch FloatStorage", {4, 'f'}}, {"torch DoubleStorage", {8, 'd'}}, {"torch HalfStorage", {2, 'h'}},
@@ -402,10 +425,14 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
             require(type != types.end(), "unsupported tensor type");
             const auto member = entries.find(root+"data/"+storage.text);
             require(member != entries.end(), "tensor data is missing");
-            const std::uint64_t width = std::uint64_t(type->second.first), first = std::uint64_t(v->whole)*width;
-            const std::uint64_t span = count ? (reach+1)*width : 0;
-            require(count <= (std::size_t(1) << 32) && first <= member->second.second &&
-                    span <= member->second.second-first, "tensor data is short");
+            const std::uint64_t width = static_cast<std::uint64_t>(type->second.first);
+            const std::uint64_t elem_offset = static_cast<std::uint64_t>(v->whole);
+            require(count <= (std::size_t(1) << 32), "tensor data is short");
+            require(elem_offset <= member->second.second / width, "tensor data is short");
+            const std::uint64_t first = elem_offset * width;
+            const std::uint64_t remaining = member->second.second - first;
+            require(!count || static_cast<std::uint64_t>(reach) < remaining / width, "tensor data is short");
+            const std::uint64_t span = count ? (static_cast<std::uint64_t>(reach) + 1ULL) * width : 0ULL;
             const auto raw = file.read(member->second.first+first, span);
             Array array;
             array.shape = v->shape;
@@ -424,7 +451,7 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
                 const U8* b = &raw[at*width];
                 switch (type->second.second) {
                 case 'f': std::memcpy(&array.data[i], b, 4); break;
-                case 'd': { double x; std::memcpy(&x, b, 8); array.data[i] = float(x); break; }
+                case 'd': { double x = 0.0; std::memcpy(&x, b, 8); array.data[i] = float(x); break; }
                 case 'h': array.data[i] = half_value(std::uint16_t(le(b, 2))); break;
                 case 'b': { const std::uint32_t bits = std::uint32_t(le(b, 2)) << 16; std::memcpy(&array.data[i], &bits, 4); break; }
                 case 'l': array.data[i] = float((long long)le(b, 8)); break;

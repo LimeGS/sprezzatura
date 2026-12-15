@@ -1,12 +1,14 @@
 #include "wf/session.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <new>
+#include <signal.h>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -14,21 +16,32 @@
 namespace {
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
-// A second signal ends the process at once. Committed generations stay valid.
-void request_stop(int number) {
-    if (stopped.exchange(number, std::memory_order_relaxed)) {
-        std::signal(number, SIG_DFL);
-        std::raise(number);
-    }
+#ifndef SPREZZATURA_SDK
+bool install_signal(int number, void (*handler)(int)) {
+    struct sigaction action{};
+    action.sa_handler = handler;
+    sigemptyset(&action.sa_mask);
+    return ::sigaction(number, &action, nullptr) == 0;
 }
 
-int finish(int status = 0) {
-    if (!std::cout.flush()) throw std::runtime_error("result output failed");
+// A second signal ends the process at once. Committed generations stay valid.
+void request_stop(int number) {
+    const int saved_errno = errno;
+    if (stopped.exchange(number, std::memory_order_relaxed)) {
+        install_signal(number, SIG_DFL);
+        (void)::raise(number);
+    }
+    errno = saved_errno;
+}
+#endif
+
+int finish(std::ostream& out, int status = 0) {
+    if (!out.flush()) throw std::runtime_error("result output failed");
     return status;
 }
 
 std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit) {
-    std::size_t value;
+    std::size_t value = 0;
     const auto end = text.data() + text.size();
     auto [ptr, err] = std::from_chars(text.data(), end, value);
     if (err != std::errc{} || ptr != end || value > limit)
@@ -37,7 +50,7 @@ std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit
 }
 }  // namespace
 
-static int run_prepared(int argc, char** argv) try {
+static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& err) try {
     std::size_t width = 0, workers = 0, factor = 0;
     bool spill = false, events = false, amg = false;
     while (argc > 2) {
@@ -76,8 +89,8 @@ static int run_prepared(int argc, char** argv) try {
         "sprezzatura-native verify|snapshot INPUT DIRECTORY\n";
     const std::string_view op = argc > 1 ? argv[1] : "";
     if (op == "--help") {
-        std::cout << usage;
-        return finish();
+        out << usage;
+        return finish(out);
     }
     const bool info = op == "schedule" || op == "inspect" || op == "plan" || op == "canonical";
     const bool verify = op == "verify";
@@ -89,43 +102,45 @@ static int run_prepared(int argc, char** argv) try {
         || argc != (info ? 3 : read_only ? 4 : restart ? 6 : 5)) throw std::invalid_argument(usage);
     if (events && (info || read_only || transfer))
         throw std::invalid_argument("--events requires solve or resume");
+#ifndef SPREZZATURA_SDK
     if (!info && !read_only && !transfer) {
-        if (std::signal(SIGINT, request_stop) == SIG_ERR
-            || std::signal(SIGTERM, request_stop) == SIG_ERR
-            || (events && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR))
+        if (!install_signal(SIGINT, request_stop)
+            || !install_signal(SIGTERM, request_stop)
+            || (events && !install_signal(SIGPIPE, SIG_IGN)))
             throw std::runtime_error("cannot register solver signals");
     }
+#endif
     auto problem = wf::Problem::load_file(argv[2], spill);
     if (amg) problem.use_amg();
     if (width) problem.partition(width, workers ? workers : 1, factor);
     if (op == "schedule") {
         if (!width) throw std::invalid_argument("schedule requires --block-size");
-        std::cout << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
+        out << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
         for (std::size_t i = 0; i < problem.batch_count(); ++i)
-            std::cout << (i ? "," : "") << problem.batch_end(i);
-        std::cout << "]}\n";
-        return finish();
+            out << (i ? "," : "") << problem.batch_end(i);
+        out << "]}\n";
+        return finish(out);
     }
     if (op == "canonical") {
-        problem.write_canonical(std::cout);
-        return finish();
+        problem.write_canonical(out);
+        return finish(out);
     }
-    std::cout << std::boolalpha << std::setprecision(17);
+    out << std::boolalpha << std::setprecision(17);
     auto header = [&] {
-        std::cout << R"({"backend":"cpu","precision":"float64","method":")";
-        if (width) std::cout << R"(multiplicative-schwarz","block_size":)" << width
-                             << R"(,"blocks":)" << problem.blocks();
-        else if (amg) std::cout << R"(amg-pcg","amg_levels":)" << problem.amg_levels();
-        else std::cout << R"(jacobi-pcg")";
-        if (factor) std::cout << R"(,"coarse_factor":)" << factor;
-        std::cout << R"(,"problem_sha256":")"
-                  << problem.digest() << R"(","nodes":)" << problem.nodes()
-                  << R"(,"rows":)" << problem.rows() << R"(,"rtol":)" << wf::tolerance;
+        out << R"({"backend":"cpu","precision":"float64","method":")";
+        if (width) out << R"(multiplicative-schwarz","block_size":)" << width
+                       << R"(,"blocks":)" << problem.blocks();
+        else if (amg) out << R"(amg-pcg","amg_levels":)" << problem.amg_levels();
+        else out << R"(jacobi-pcg")";
+        if (factor) out << R"(,"coarse_factor":)" << factor;
+        out << R"(,"problem_sha256":")"
+            << problem.digest() << R"(","nodes":)" << problem.nodes()
+            << R"(,"rows":)" << problem.rows() << R"(,"rtol":)" << wf::tolerance;
     };
     if (info) {
         header();
-        std::cout << "}\n";
-        return finish();
+        out << "}\n";
+        return finish(out);
     }
     auto budget = read_only || transfer ? 0 : count(argv[4]);
     std::unique_ptr<wf::Session> source;
@@ -174,10 +189,10 @@ static int run_prepared(int argc, char** argv) try {
                 published = state.iterations;
                 if (events) {
                     const char* event = width ? "SweepCommitted" : "IterationCommitted";
-                    std::cerr << R"({"event":")" << event << R"(","iterations":)" << published
-                              << R"(,"problem_sha256":")" << problem.digest()
-                              << R"(","generation_sha256":")" << generation << "\"}\n";
-                    if (!std::cerr) throw std::runtime_error("committed step notification failed");
+                    err << R"({"event":")" << event << R"(","iterations":)" << published
+                        << R"(,"problem_sha256":")" << problem.digest()
+                        << R"(","generation_sha256":")" << generation << "\"}\n";
+                    if (!err) throw std::runtime_error("committed step notification failed");
                 }
             };
             s = problem.advance_until(std::move(s), budget, [&](const S& current) {
@@ -194,37 +209,39 @@ static int run_prepared(int argc, char** argv) try {
         }();
         const auto report = problem.verify(state);
         header();
-        if (restart) std::cout << R"(,"source_generation_sha256":")" << argv[4]
-                               << R"(","source_iterations":)" << previous;
-        if (restart || op == "snapshot") std::cout << R"(,"generation_sha256":")" << generation << '"';
-        std::cout << R"(,"iterations":)" << state.iterations
-                  << R"(,"residual_norm":)" << report.residual_norm
-                  << R"(,"relative_residual":)" << report.relative_residual
-                  << R"(,"energy":)" << report.energy
-                  << R"(,"converged":)" << report.converged
-                  << R"(,"reason":")" << (report.converged ? "converged" : "maxiter")
-                  << R"(","physical_review":"unassessed","field":[)";
+        if (restart) out << R"(,"source_generation_sha256":")" << argv[4]
+                         << R"(","source_iterations":)" << previous;
+        if (restart || op == "snapshot") out << R"(,"generation_sha256":")" << generation << '"';
+        out << R"(,"iterations":)" << state.iterations
+            << R"(,"residual_norm":)" << report.residual_norm
+            << R"(,"relative_residual":)" << report.relative_residual
+            << R"(,"energy":)" << report.energy
+            << R"(,"converged":)" << report.converged
+            << R"(,"reason":")" << (report.converged ? "converged" : "maxiter")
+            << R"(","physical_review":"unassessed","field":[)";
         for (std::size_t i = 0; i < problem.nodes(); ++i)
-            std::cout << (i ? "," : "") << state.field[i];
-        std::cout << "]}\n";
-        if (const auto number = stopped.load()) return finish(128 + number);
-        return finish(verify && !report.converged ? 2 : 0);
+            out << (i ? "," : "") << state.field[i];
+        out << "]}\n";
+        if (const auto number = stopped.load()) return finish(out, 128 + number);
+        return finish(out, verify && !report.converged ? 2 : 0);
     };
     if (spill) return execute.operator()<wf::PagedState>();
     return execute.operator()<wf::State>();
 } catch (const std::bad_alloc& error) {
-    std::cerr << "out of memory (" << error.what() << ")\n";
+    err << "out of memory (" << error.what() << ")\n";
     return 1;
 } catch (const std::exception& error) {
-    std::cerr << error.what() << '\n';
+    err << error.what() << '\n';
     return 1;
 } catch (...) {
-    std::cerr << "unknown failure\n";
+    err << "unknown failure\n";
     return 1;
 }
 
 #ifdef WF_EMBED_PREPARED
-int prepared_main(int argc, char** argv) { return run_prepared(argc, argv); }
+int prepared_main(int argc, char** argv, std::ostream& out, std::ostream& err) {
+    return run_prepared(argc, argv, out, err);
+}
 #else
-int main(int argc, char** argv) { return run_prepared(argc, argv); }
+int main(int argc, char** argv) { return run_prepared(argc, argv, std::cout, std::cerr); }
 #endif

@@ -31,7 +31,7 @@ extern "C" int wf_solve_rows_v1(const char* data, size_t length, size_t budget,
         result->energy = report.energy;
         result->rtol = wf::tolerance;
         result->converged = report.converged;
-        std::snprintf(result->problem_sha256, sizeof result->problem_sha256, "%s", problem.digest().c_str());
+        (void)std::snprintf(result->problem_sha256, sizeof result->problem_sha256, "%s", problem.digest().c_str());
         std::copy(state.field.begin(), state.field.end(), field);
     });
 }

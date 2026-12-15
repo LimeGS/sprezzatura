@@ -374,6 +374,7 @@ jobs:
           "$SCIENCE_PYTHON" -I tests/native_grid.py "$RUNNER_TEMP/grid/grid_test" || status=1
           "$SCIENCE_PYTHON" -I tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
           "$SCIENCE_PYTHON" -I tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
+          "$SCIENCE_PYTHON" -I tests/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura" || status=1
           export PATH="$RUNNER_TEMP/grid:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/grid/libwf_solver.so"
           "$SCIENCE_PYTHON" -I tools/qualification.py field-sdk || status=1

@@ -1,4 +1,6 @@
 #include "wf/solve.hpp"
+#include "wf/arrays.hpp"
+#include "../../engine/src/workflow/session_grid.hpp"
 #include "wf/prepared.hpp"
 
 #include <algorithm>
@@ -81,10 +83,62 @@ void parity(const Observations& o, const Geometry& g, const Constraints& c) {
     const auto paged = root.path / "paged";
     prepare_rows(paged, o, g, c, true);
     check(read(rows) == read(paged) && read(rows) == problem.canonical(), "noncanonical prepared rows");
+    auto replay = wf::Problem::load_paged_file(rows.c_str(), false);
+    check(!problem.paged() && replay.paged() && replay.digest() == problem.digest(),
+          "paged replay changed the resident problem");
+    check(replay.verify(state).converged, "resident cursor failed replay");
     auto spilled = wf::Problem::load_file(paged.c_str(), true);
     const auto full = spilled.advance_until(spilled.initial_paged(), 400, {});
     check(spilled.verify(full).converged, "paged verification failed");
     for (std::size_t i = 0; i < state.field.size(); ++i) close(full.field[i], state.field[i]);
+}
+
+// Cross the strip boundary in each dimension. Exact equality detects
+// changes in halo ownership, gauge placement and the order of reduction.
+void test_session_grid() {
+    const Geometry geometry{{-3, 2, 7}, {0.5, 3, 1.25}};
+    const SolveOptions options{.rtol = 1e-12};
+    for (auto shape : {Shape{3,4,8193}, Shape{3,4098,2}, Shape{4098,2,2}}) {
+        Directory dir;
+        const auto prep = dir.path / "prep", out = dir.path / "out";
+        std::filesystem::create_directory(prep);
+        std::filesystem::create_directory(out);
+        const auto count = shape[0] * shape[1] * shape[2];
+        auto obs = line(count);
+        obs.weights.shape.assign(shape.begin(), shape.end());
+        obs.mask.shape = obs.target.shape = obs.weights.shape;
+        obs.target.shape.push_back(3);
+        Array values{obs.weights.shape, std::vector<double>(count)};
+        wf::PagedVector pending(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            obs.mask.data[i] = i % 7 != 2;
+            obs.weights.data[i] = 1.0 + (i % 5) / 7.0;
+            for (std::size_t d = 0; d < 3; ++d)
+                obs.target.data[3*i+d] = static_cast<double>((i+d) % 11) / 9.0 - 0.5;
+            values.data[i] = i ? static_cast<double>(i % 37) / 13 : 0.125;
+            pending[i] = values.data[i];
+        }
+        save_array(prep/"weights.npy", obs.weights);
+        save_array(prep/"target.npy", obs.target);
+        save_array(prep/"observed.npy", obs.mask, "|b1");
+        const auto expected = verify_field(obs, geometry, values, options);
+        check(expected.max_anchor_error == 0.125 && !expected.converged, "expected broken anchor");
+        auto compare = [&](const Verification& actual) {
+            check(expected.residual == actual.residual && expected.rhs_norm == actual.rhs_norm &&
+                  expected.max_anchor_error == actual.max_anchor_error && expected.scale == actual.scale &&
+                  expected.converged == actual.converged, "strip changed independent verification");
+        };
+        compare(session_grid::verify(prep, out, shape, geometry, options, &pending));
+        session_grid::save_field(out/"field.npy", shape, pending);
+        save_array(dir.path/"reference.npy", values);
+        check(read(out/"field.npy") == read(dir.path/"reference.npy"), "paged encoding differs");
+        save_array(out/"observed.npy", obs.mask, "|b1");
+        compare(session_grid::verify(prep, out, shape, geometry, options));
+        std::filesystem::remove(out/"observed.npy");
+        obs.mask.data.back() = 1 - obs.mask.data.back();
+        save_array(out/"observed.npy", obs.mask, "|b1");
+        rejects([&]{ session_grid::verify(prep, out, shape, geometry, options); }, "support changed");
+    }
 }
 
 void test_line() {
@@ -467,6 +521,7 @@ void test_rejections() {
     auto big = line(65537);
     rejects([&]{ prepare_rows(path, big, {}); }, "node limit");
     prepare_rows(path, big, {}, {}, true);
+    rejects([&]{ (void)wf::Problem::load_paged_file(path.c_str(), false); }, "invalid count");
     check(wf::Problem::load_file(path.c_str(), true).nodes() == 65537,
           "admissible spill problem failed");
 }
@@ -475,6 +530,7 @@ void test_rejections() {
 int main() {
     try {
         test_line();
+        test_session_grid();
         test_anisotropic();
         test_constraints();
         test_certificates();

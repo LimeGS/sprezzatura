@@ -117,8 +117,22 @@ box. Extrapolated values need separate physical validation.
 
 ## Scope and regression checks
 
-The CPU fit uses matrix-free conjugate gradients inside Huber iteration.
-It retains the training samples and fit rows in memory. The hard limits
+The CPU fit uses Huber iteration for both models. The lattice uses
+matrix-free conjugate gradients. The affine fit uses Givens rotations
+to factor three gradient columns and the right hand side. It eliminates
+each piece offset through weighted centering. The ridge uses the mean
+diagonal of the original three gradient columns before centering.
+
+For an affine fit, `fit.affine_rank` in `SATISFACTION.json` estimates how
+many independent gradient directions the final weighted samples constrain.
+The estimate uses complete pivoting on the three-column triangular
+factor before the ridge. It counts pivots larger than 64 times binary64
+epsilon times the largest original entry in that factor. This diagnostic
+does not select coefficients or change the gain decision. Parallel lines
+can leave two directions unconstrained even when all three coefficients
+are present in the result.
+
+The fit retains the training samples and fit rows in memory. The hard limits
 are 8,388,608 resampled fibre points, 8,388,608 combined retained samples,
 20,000 lattice nodes, 256 distinct lags and 100,000 bootstrap draws.
 Field sampling reads blocks of at most 65 nodes per axis. Application
@@ -126,7 +140,8 @@ writes bounded row blocks. Use a little-endian host for field output.
 
 Run `ctest --test-dir build -R '^workflow-correction$' --output-on-failure`
 after the [native build](native-workflow.md). The test checks known affine
-drift, a lattice with an outlier, chain bootstrap intervals, patch-only
+drift, an oblique family of parallel fibres with an analytic ridge
+solution, a lattice with an outlier, chain bootstrap intervals, patch-only
 training, replay, invalid inputs, diagnostic handling and publication.
 The pinned scientific reference supplied the expected robust fit and
 interval values in `tests/native/correction.cpp`. Floating-point results
@@ -151,8 +166,45 @@ six cases passed. The maximum absolute difference was `5.90e-13` sheets.
 
 The second command runs a strict diagnostic with parallel fibres. After
 the per-piece offsets are removed, these data cannot determine the
-transverse affine gradient. The iterative solver and the reference sparse
-factorization both use a ridge term. At 58 chains with seed zero, their
+transverse affine gradient. The QR and reference sparse
+factorizations both use a ridge term. At 58 chains with seed zero, their
 affine predictions differed by up to `1.716e-8` sheets. The comparison
 failed on 714 of 2,040 grid nodes. The other two affine cases and all
 three lattice cases passed. This difference remains open.
+
+The axial test also computes the one-dimensional Huber solution directly
+from the fixture in physical units. In the 58-chain case, QR returned zero
+for the two transverse slopes. The installed SciPy 1.18.1 reference
+returned `1.841e-9` and `2.351e-9` sheets per micrometre. The axial slopes
+agreed within `1e-15` sheets per micrometre. Across the three axial cases,
+the maximum difference between QR and the scalar field prediction was below
+`1.12e-16` sheets on Linux x86-64. The scalar check uses a `1e-12` absolute
+limit. The full-grid comparison against the installed CLI still fails at
+the original `1e-8` limit.
+
+### Parallel fibres and the pinned reference
+
+For each grid node, let D be the absolute difference between the
+installed CLI and the independent scalar solution. If a field meets
+both checks, the triangle inequality requires D ≤ 1e-8 + 1e-12 sheets.
+The axial diagnostic now reports the count above that sum and the
+lower bound on CLI error for any field that passes the scalar check.
+On the 58-chain input, D reached 1.715856529e-8 at ZYX (0, 9, 6).
+The two acceptance intervals are disjoint at 714 nodes. Changing the
+native solver alone cannot satisfy both checks on this installation.
+
+The [reference proposal](migration/parallel-affine.patch) is for review
+against the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
+It leaves the imported source, installation and default comparison intact.
+For a column constant within each piece, the piece offsets can absorb
+its full contribution at any weight. The positive ridge therefore selects
+a zero slope for that column. The proposal removes just these coordinates
+from the sparse solve after computing the original ridge on all columns.
+It uses exact equality. It does not discard small nonzero variations.
+
+To reproduce the experiment, apply the patch in an independent copy of
+the CLI source, install the resulting wheel in a separate science environment
+and repeat both comparisons above. Keep the pinned environment unchanged.
+An isolated copy passed all six axial and six helical comparisons. The
+58-chain affine discrepancy fell to 1.67e-16 sheets. This experiment
+does not close the comparison with the pinned CLI.

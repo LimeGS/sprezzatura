@@ -90,3 +90,33 @@ They compare the field receipt with the run manifest, checkpoint, API
 observation and verified PostgreSQL artifact. Physical review remains
 `UNVALIDATED`. The local identity adapter, host preview and test database
 leave deployment authentication, cross-host mounts and remote workers open.
+
+## Check refusal of a worker without its image
+
+Use an independent Studio environment, the installed science CLI and the
+local PostgreSQL programs listed above. Choose a new output file.
+
+```sh
+studio/.venv/bin/python -I -B tools/studio_recovery.py \
+  --cli-python "$SCIENCE_PYTHON" --output recovery.json
+```
+
+This command starts the HTTPS API and the unmodified worker as separate
+processes. It omits the worker image and requires an explicit launch refusal,
+a single attempt, no process identity, no receipts and no published artifacts.
+It runs the host CPU oracle as a different job after the worker has stopped.
+The report covers disposable local services. The positive container test,
+deployed identity provider and remote worker checks remain separate.
+
+Add `pg_dump` and `psql` from the same PostgreSQL installation to PATH.
+After the API stops, this check runs the Studio backup and archive verifier.
+It stops the source cluster, moves the original data directory aside and
+loads the SQL dump into a fresh PostgreSQL cluster. The check compares
+every public table by row count and ordered row content. It compares
+the restored files by relative path, size and SHA-256. The backup excludes
+`cache` and `dev`, as specified by the Studio backup tool.
+
+A new HTTPS API must still report the refused attempt and the successful
+CPU job. Each published artifact must match the restored bytes. A report
+is written only on success. The disposable archive and its database are
+removed at the end of the check. No production backup is read or retained.

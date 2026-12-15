@@ -8,8 +8,26 @@ For direct calls, hold the workflow lock. Validate input integrity,
 receipts and checkpoint identity before calling `verify_streamed`. The
 function returns JSON on success. It throws on integrity errors,
 unsupported objectives or a residual above tolerance. In the CLI, a
-persistent session also undergoes a separate checkpoint comparison that
-can load the full problem and field vectors.
+persistent session also undergoes a separate checkpoint comparison.
+With `--chunk`, the CLI pages non-AMG rows and checkpoint vectors even
+when the original solve was resident. It preserves the original admission
+limits. The comparison needs writable temporary storage. AMG still
+loads the hierarchy and its problem in memory.
+
+For quadratic PCG sessions with `spill_rows`, an implicit zero gauge
+and no extra constraints, the CLI also checks the pending field before
+publication in strips of up to 8,192 core nodes plus a one-node halo.
+It writes the NPY field directly from the paged vector. Ordinary replay
+of this profile uses the same strips. Input preparation, per-node flags
+and other session profiles can still require memory proportional to the
+grid size.
+
+Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
+release build with NumPy. The test prepares a 2 × 2 × 57,001 grid before
+applying a 44 MiB address-space limit to each native resume and verification
+process. It checks an exact nonzero solution after one Jacobi PCG step,
+both verification modes and all 891 paged windows. This limit excludes
+scratch storage and the operating system page cache.
 
 ## Numerical contract
 

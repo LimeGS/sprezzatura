@@ -3,6 +3,31 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## CPU evidence for PR 43 · 15 December 2026
+
+**Software work remains open.** The [state record](state.json) identifies
+the tested code. Earlier reports describe prior revisions.
+
+- All 82 native tests, six installed geometry tests, 69 symmetric and 52
+  ordinary fold windows passed. Six helical and five parallel fibre cases
+  passed. The pinned affine fit still fails at 58 chains. The two bounds
+  conflict at 714 nodes. The [isolated proposal](../native-correction.md)
+  preserves both bounds. It has no effect on the pinned comparison.
+- [Session recovery](../native-stream-verify.md) reproduced 228,004 exact
+  values with 44 MiB per resume and verification process. Initial preparation
+  ran outside the limit. The capacity and disk exhaustion and process kill
+  tests passed. AMG, constrained sessions and preparation retain resident data.
+- The [selected product run](evidence/selected-products-43.json) exercised
+  the twelve previously missing operations in an isolated Linux guest with
+  a memory limit and zero swap. It used the C++ SLIM test adapter for surface
+  export and the pinned historical binary for flattening. The other 47 did
+  not run in that receipt. A broader CPU attempt had missing modules and
+  no final receipt. A single 59-operation campaign remains open.
+- The [local recovery check](evidence/local-recovery-43.json) restored
+  37 PostgreSQL tables and 146 files. The restarted HTTPS API verified
+  11 artifacts. The worker refused a missing image. Deployed Docker,
+  PostgreSQL, OIDC and remote worker acceptance remain open.
+
 ## Scientific checks and paging · 14 December 2026
 
 **Software work remains open.** The [source inventory](science-inventory.md)

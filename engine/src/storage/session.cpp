@@ -143,7 +143,12 @@ std::string read_problem(const char* path) {
 
 Problem Problem::load_file(const char* path, bool spill) {
     InputBuffer in(AT_FDCWD, path, spill ? spill_byte_limit : problem_byte_limit);
-    return parse_input(in, spill);
+    return parse_input(in, spill, spill);
+}
+
+Problem Problem::load_paged_file(const char* path, bool spill_limits) {
+    InputBuffer in(AT_FDCWD, path, spill_limits ? spill_byte_limit : problem_byte_limit);
+    return parse_input(in, spill_limits, true);
 }
 
 State Problem::seed(const char* path) const {

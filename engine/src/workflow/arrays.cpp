@@ -1,4 +1,5 @@
 #include "arrays_detail.hpp"
+#include "session_grid.hpp"
 #include "system_error.hpp"
 
 #include <array>
@@ -345,14 +346,15 @@ public:
 
 } // namespace
 
-void save(const Path& path, const Array& array, const Type& type) {
+template<class Data>
+void save(const Path& path, Span shape, const Data& data, const Type& type) {
     require(!type.big && !(type.kind == 'f' && type.width == 2), "unsupported output dtype");
-    require(product(array.shape, max_values) == array.data.size(), "NPY output shape mismatch");
+    require(product(shape, max_values) == data.size(), "NPY output shape mismatch");
     std::string header = "{'descr': '" + type.name + "', 'fortran_order': False, 'shape': (";
-    for (auto n : array.shape) header += std::to_string(n) + ", ";
-    if (!array.shape.empty()) header.resize(header.size() - (array.shape.size() == 1 ? 1 : 2));
+    for (auto n : shape) header += std::to_string(n) + ", ";
+    if (!shape.empty()) header.resize(header.size() - (shape.size() == 1 ? 1 : 2));
     header += "), }";
-    if (!array.shape.empty()) header.append(21 - std::to_string(array.shape[0]).size(), ' ');
+    if (!shape.empty()) header.append(21 - std::to_string(shape[0]).size(), ' ');
     header.append(64 - (10 + header.size() + 1) % 64, ' ');
     header.push_back('\n');
     const unsigned char prefix[] = {147, 'N', 'U', 'M', 'P', 'Y', 1, 0,
@@ -362,8 +364,8 @@ void save(const Path& path, const Array& array, const Type& type) {
     file.append(header.data(), header.size());
     Bytes buffer(65536);
     std::size_t used = 0;
-    for (double value : array.data) {
-        type.encode(value, buffer.data() + used);
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        type.encode(data[i], buffer.data() + used);
         used += type.width;
         if (used == buffer.size()) {
             file.append(buffer.data(), used);
@@ -640,7 +642,11 @@ std::vector<std::string> npz_keys(const Path& path) {
 }
 
 void save_array(const Path& path, const Array& array, const std::string& dtype) {
-    arrays::save(path, array, arrays::Type(dtype));
+    arrays::save(path, array.shape, array.data, arrays::Type(dtype));
+}
+
+void session_grid::save_field(const Path& path, Shape shape, const PagedVector& values) {
+    arrays::save(path, shape, values, arrays::Type("<f8"));
 }
 
 } // namespace wf::flow

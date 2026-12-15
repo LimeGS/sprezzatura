@@ -201,18 +201,24 @@ template<class T> using Channel = stream::Channel<T>;
 class Worker : public stream::Worker {
     static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
                                             const std::string& device, const Path& stage,
-                                            const Settings& s) {
+                                            const Settings& s, const Json& implementation) {
         char spacing[64];
         const auto end = std::to_chars(spacing, spacing+sizeof spacing, s.voxel);
-        return {executable.string(), "winding-surface", device, checkpoint.string(),
+        std::vector<std::string> args{executable.string(), "winding-surface", device, checkpoint.string(),
                 stage.string(), "--stream", std::to_string(s.ratio),
                 std::string(spacing, std::size_t(end.ptr-spacing)),
                 s.invalid ? std::to_string(*s.invalid) : "none", std::to_string(s.batch), s.engine};
+        if (!implementation.is_null()) {
+            const auto& profile = implementation.at("devices").at(device);
+            if (profile.has("profile_sha256")) args.push_back(profile.at("profile_sha256").str());
+        }
+        return args;
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted)
-        : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
+           const Path& stage, const Settings& s, const Json& implementation,
+           std::function<bool()> interrupted)
+        : stream::Worker(command(executable, checkpoint, device, stage, s, implementation), std::move(interrupted),
                          "winding worker") {}
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
@@ -249,18 +255,31 @@ bool valid_sha(const std::string& value) {
     return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-// A script digest identifies only its launcher. The selected provider can
-// explicitly attest the package and precision without loading any weights.
-// Keep old scripts usable for a fresh prediction, never for cache hits.
+// Old providers can predict but cannot attest their effective precision.
+// Probe only providers that advertise the protocol. A script must opt in
+// in its header. A compiled worker retains the schema in its data section.
+bool advertises_identity(const Path& provider) {
+    constexpr std::string_view marker = "sprezzatura-winding-identity-v1";
+    std::ifstream file(provider, std::ios::binary);
+    std::array<char, 65536> buffer;
+    Index keep = 0;
+    bool first = true;
+    while (file.read(buffer.data()+keep, std::streamsize(buffer.size()-keep)) || file.gcount()) {
+        const std::string_view chunk(buffer.data(), keep+Index(file.gcount()));
+        if (first && chunk.starts_with("#!"))
+            return chunk.substr(0, 512).find("# sprezzatura-winding-identity-v1") != std::string_view::npos;
+        first = false;
+        if (chunk.find(marker) != std::string_view::npos) return true;
+        if (chunk.size() < buffer.size()) break;
+        keep = marker.size()-1;
+        std::copy_n(chunk.end()-keep, keep, buffer.begin());
+    }
+    return false;
+}
+
 Json runtime(const Path& provider, const std::set<std::string>& devices,
              const std::string& engine, const std::function<bool()>& stop) {
-    std::ifstream file(provider, std::ios::binary);
-    char header[512];
-    file.read(header, sizeof header);
-    const std::string_view prefix(header, std::size_t(file.gcount()));
-    if (!prefix.starts_with("#!")) return Json(std::string("compiled-provider"));
-    if (prefix.find("# sprezzatura-winding-identity-v1") == std::string_view::npos) return Json();
-
+    if (!advertises_identity(provider)) return Json();
     std::vector<std::string> args{provider.string(), "--winding-identity", engine};
     args.insert(args.end(), devices.begin(), devices.end());
     stream::Worker probe(std::move(args), stop, "winding provider identity");
@@ -280,6 +299,8 @@ Json runtime(const Path& provider, const std::set<std::string>& devices,
         const auto& profile = info.at("devices").at(name);
         require(!profile.at("precision").str().empty() && !profile.at("engine").str().empty(),
                 "missing winding provider precision or engine");
+        if (profile.has("profile_sha256"))
+            require(valid_sha(profile.at("profile_sha256").str()), "invalid winding profile digest");
     }
     return info;
 }
@@ -668,7 +689,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         fs::create_directories(stage);
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
-            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop));
         const auto paused = [&] { return pause(kept+done); };
         try {
             for (auto& worker : workers) worker->ready();

@@ -1,5 +1,9 @@
 # Sprezzatura Notebook Collection
 
+The [local workflow check](../tests/integration/colab_workflow.py) runs the scientific cells from the full pipeline and sweep notebooks.
+It checks synthetic CT and imported predictions, early convergence, pause and refusal of altered inputs.
+It does not run Colab, Drive or a trained model.
+
 This directory holds interactive Jupyter and Google Colab notebooks for scroll surface reconstruction.
 Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](../docs/glossary.md).
 

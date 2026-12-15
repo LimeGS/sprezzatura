@@ -253,6 +253,50 @@ against HEAD, its CUDA variant, the contract digest and the CLI and Core
 source trees. The separate Studio contract check still rebuilds the
 capture from the actual image.
 
+### Operation products
+
+The release matrix checks the [reviewed commands](../../records/compatibility.csv)
+against the deployed invocations. The [original 59](../../records/compatibility-59.csv)
+and `wf.scroll_surface` each need their own execution and scientific assessment.
+A host route replay or a host CPU product report cannot populate this gate.
+
+Use one private campaign directory. Record a nonempty `campaign` identifier
+in `state.json`. Its `operation_evidence` object holds these entries.
+
+| Entry | Required value |
+| --- | --- |
+| `matrix_sha256` | SHA-256 of the campaign's completed `compatibility.csv`. |
+| `contract_sha256` | SHA-256 of the deployed `cli-contract.snapshot.json`. |
+| `runtime_sha256` | SHA-256 of its adjacent `runtime.lock.json`. |
+| `receipts` | Map each operation ID claiming either execution or science success to an execution reference. |
+
+A reference contains a campaign-relative `path` and its lowercase `sha256`.
+The checker reads each referenced JSON document from those exact bytes.
+Each document must be a regular file of at most 16 MiB. Keep large products
+in separate files. Use unique JSON fields and canonical paths without symlinks.
+
+Both documents for an operation must agree on all of these fields.
+
+| Fields | Required values |
+| --- | --- |
+| `candidate`, `campaign`, `attempt` | Full HEAD SHA, common campaign ID, unique nonempty execution attempt ID. |
+| `operation_id`, `command`, `backend` | Operation ID, its reviewed `host_path`, effective execution backend. |
+| `image_id`, `contract_digest`, `runtime_sha256` | Immutable Docker image ID, normalized parser digest, runtime file digest. |
+| `status`, `skipped` | `"PASS"` and `false`. |
+| `products` | Nonempty map of actual product paths to SHA-256 values. Include the captured result for a read-only command. |
+
+The execution document uses `schema` value `sprezzatura-operation-execution-v1`.
+It records integer `exit` zero, `fallback` false and `requested_backend` equal to
+`backend`. Its `assessment` is a reference to a separate document with
+`schema` value `sprezzatura-operation-assessment-v1`. That document records
+`reopened` true and a nonempty `checks` map. Each named scientific check
+must have the result `"PASS"`. A missing product, stale assessment, mismatched
+attempt or skipped check leaves the operation outstanding. The gate rehashes
+the products and checks the verdict bindings. The operator must still run and
+review the scientific comparators on the actual products.
+
+### Other release checks
+
 The release matrix requires a hashed `.json` receipt for each of
 `real-scroll-qualification`, `macos-arm64`, `playwright-oidc-stack`,
 `gpu-slim-hardware` and `multigpu`. Each receipt must name the gate in

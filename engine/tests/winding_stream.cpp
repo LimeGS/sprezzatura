@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -358,6 +359,9 @@ void cases(const Path& root, const Path& self) {
     std::ofstream(root/"deny-start") << "1";
     check(reopen().at("status").str() == "READY", "published rerun");
     fs::remove(root/"deny-start");
+    check(!::setenv("WF_TEST_WINDING_PRECISION", "bf16", 1), "set test precision");
+    reject(reopen, "changed compiled provider precision");
+    check(!::unsetenv("WF_TEST_WINDING_PRECISION"), "unset test precision");
 
     // Published results are immutable, including the signs and their audit.
     std::ofstream(published) << "invalid";
@@ -477,15 +481,22 @@ void cases(const Path& root, const Path& self) {
 int main(int argc, char** argv) try {
     if (argc == 4 && std::string(argv[1]) == "--winding-identity") {
         const bool changed = fs::exists(Path(argv[0]).parent_path()/"runtime-changed");
-        const auto info = std::string(R"({"schema":"sprezzatura-winding-identity-v1","implementation_sha256":")")
-                        + std::string(64, changed ? 'a' : 'b')
-                        + R"(","devices":{"flip":{"precision":"float","engine":"eager"}}})";
+        const auto precision = std::getenv("WF_TEST_WINDING_PRECISION") ? "bf16" : "float";
+        const auto info = Json(Json::Object{
+            {"schema", Json(std::string("sprezzatura-winding-identity-v1"))},
+            {"implementation_sha256", Json(std::string(64, changed ? 'a' : 'b'))},
+            {"devices", Json(Json::Object{{argv[3], Json(Json::Object{
+                {"precision", Json(std::string(precision))}, {"engine", Json(std::string(argv[2]))},
+                {"profile_sha256", Json(std::string(64, 'd'))}})}})}}).dump();
         std::string reply;
         put(reply, info.size(), 4);
         reply += info;
         return write_all(reply.data(), reply.size()) ? 0 : 1;
     }
-    if (argc == 11 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream")
+    if (argc == 11 && std::string(argv[1]) == "winding-surface" &&
+        Path(argv[0]).filename() == "provider.native") return provider(argv);
+    if (argc == 12 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream" &&
+        std::string(argv[11]) == std::string(64, 'd'))
         return provider(argv);
     check(argc == 1, "unknown test arguments");
     Scratch root;

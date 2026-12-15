@@ -36,6 +36,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Native scientific parity, paged verification and recovery evidence (#43).
 
 ### Fixed
+- Validate winding inputs, provider profiles, window archives and signed publications before reuse or field assembly.
+- Connect reduced winding grids and physical fibre pair pages to disk sweeps. Verify the actual converged sweep from its receipt.
+- Keep WFROWS1 terminal signals and output out of the SDK host process. Return errors and cancellation status to the caller.
+- Restore the installed Studio contract and keep the 59 original operations separate from the new scroll surface operation.
 - Restore the standalone source build and package the complete [C++ SDK](docs/guides/operations/native-package.md) with separate CLI and SDK archives.
 - Keep paged AFV import within a limited address space, including long segments.
 - The mesh database binding is validated before backup and after restore (#46).

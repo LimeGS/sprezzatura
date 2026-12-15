@@ -74,15 +74,21 @@ can also import a sealed native grid. It verifies the native receipt, pinned mod
 source windows, archives and manifest and signs. It preserves the supplied global signs.
 A native product cannot satisfy a request to run the Python model.
 
-Compiled providers must identify their implementation through their executable bytes
-and device settings. A script can declare `# sprezzatura-winding-identity-v1` in its
+The host checks the provider executable digest and the identity reply separately.
+A compiled worker declares support by retaining the schema string in its binary.
+The native worker reports its effective precision, layout, input scale and backend.
+A script can declare `# sprezzatura-winding-identity-v1` in its
 first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEVICE...`
 before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes
 of UTF-8 JSON on the private socket. The reply has schema `sprezzatura-winding-identity-v1`,
 a lowercase `implementation_sha256` and a `devices` map giving `precision` and `engine`
 for each device. The bundled PyTorch script hashes its interpreter, installed model package
-and observation helper. A script without that declaration can predict once.
-The result reports `reusable: false`. An interrupted run with that script repeats all windows.
+and observation helper. A provider without that declaration can predict once.
+The result reports `reusable: false`. An interrupted run with that provider repeats all windows.
+
+When a device reports a `profile_sha256`, the host appends that digest after `ENGINE`.
+The native worker checks the actual profile before it loads the checkpoint.
+A mismatch stops inference. Keep the provider environment immutable during the run.
 
 ## Wire protocol
 

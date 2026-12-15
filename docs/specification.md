@@ -153,6 +153,14 @@ SDK-120 rejects incompatible or damaged publications.
 SDK-090 retains the rule for matching partial windows.
 The [winding regression](../engine/tests/winding_stream.cpp) covers all three checks.
 
+The requested P0 and P1 repairs retain the contract IDs from the same baseline.
+C-SDK-021 binds reusable inference to the validated provider and CT.
+C-SDK-022 separates CLI signals from library cancellation and diagnostics (SDK-121).
+C-VOL-004 covers reduced predictions and physical pair pages (VOL-069 and VOL-070).
+The [sweep checks](../engine/tests/sweeps.cpp) distinguish pauses from validated convergence (VOL-071 and VOL-072).
+OPS-093 covers the extracted source, CLI, SDK and external consumer.
+No historical operation ID, frozen reference or acceptance tolerance is retired.
+
 ## Scientific scope
 
 Identify the domain, coordinates, orientation, spacing, arrays, boundary conditions and mathematical operation.

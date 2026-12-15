@@ -575,3 +575,16 @@ def test_managed_scroll_surface_stage(client, headers, project_id, worker, monke
         assert attempt.observation["receipts"]["scroll_surface"]["tiles"] == 1
         assert attempt.observation["numerical_state"] == "UNMEASURED"
         assert db.get(Run, run_id).state == "COMPLETED"
+
+
+def test_preview_uses_only_the_configured_internal_service(tmp_path, monkeypatch):
+    from studio_api.services import artifacts
+
+    def request(url, **options):
+        assert url == settings().preview_url.rstrip("/") + "/tile"
+        assert options["trust_env"] is False
+        assert options["headers"]["X-Preview-Token"] == settings().preview_token
+        return artifacts.httpx.Response(200, content=b"preview")
+
+    monkeypatch.setattr(artifacts.httpx, "post", request)
+    assert artifacts.preview_tile(tmp_path, level="0", plane="xy", index=0, window=(0, 1, 0, 1)) == b"preview"

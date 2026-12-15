@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -904,6 +906,139 @@ def current_runtime(contract: dict, lock: Path, head: str, trees: dict) -> bool:
         return False
 
 
+def _product_path(folder: Path, name: str) -> Path:
+    path = folder / name
+    if (
+        Path(name).is_absolute()
+        or ".." in Path(name).parts
+        or Path(name).as_posix() != name
+        or path.resolve(strict=True) != path
+        or not path.is_file()
+        or not path.stat().st_size
+    ):
+        raise ValueError("invalid operation evidence path")
+    return path
+
+
+def _operation_document(folder, reference):
+    name = reference["path"]
+    path = _product_path(folder, name)
+    if path.suffix != ".json" or path.stat().st_size > 16 << 20:
+        raise ValueError("invalid operation evidence document")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != reference["sha256"]:
+        raise ValueError("operation evidence digest mismatch")
+    document = json.loads(raw, object_pairs_hook=_unique_fields)
+    if not isinstance(document, dict):
+        raise TypeError("operation evidence must be an object")
+    return document
+
+
+def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_contract):
+    """A PASS cell needs an execution, its bytes and a separate check of those bytes."""
+    claims = {
+        row["operation_id"]
+        for row in rows
+        if "PASS" in (row["C_execution"], row["C_science"])
+    }
+    if not claims:
+        return []
+    invalid = (OSError, RuntimeError, ValueError, KeyError, TypeError, RecursionError)
+    try:
+        with (ROOT / "records/compatibility.csv").open(newline="") as stream:
+            reviewed = list(csv.DictReader(stream))
+        commands = {row["operation_id"]: row["host_path"] for row in reviewed}
+        deployed = {
+            op["operation_id"]: " ".join(op["invocation"]) or op["module"]
+            for op in contract["operations"]
+        }
+        runtime = contract["runtime_identity"]
+        index = state["operation_evidence"]
+        receipts = index["receipts"]
+        campaign = state["campaign"]
+        lock = (STUDIO / "deploy/candidate/runtime.lock.json").read_bytes()
+        if not (
+            isinstance(campaign, str)
+            and campaign.strip()
+            and isinstance(receipts, dict)
+            and set(receipts) == claims
+            and {row["operation_id"] for row in rows} == set(commands)
+            and commands == deployed
+            and {row["host_digest"] for row in reviewed}
+            == {contract["contract_digest"]}
+            and index["matrix_sha256"] == hashlib.sha256(raw_matrix).hexdigest()
+            and index["contract_sha256"] == hashlib.sha256(raw_contract).hexdigest()
+            and index["runtime_sha256"] == hashlib.sha256(lock).hexdigest()
+            and json.loads(lock, object_pairs_hook=_unique_fields) == runtime
+            and re.fullmatch("sha256:[0-9a-f]{64}", runtime["image_id"])
+        ):
+            raise ValueError("invalid operation evidence inventory")
+    except invalid:
+        return ["missing or inconsistent operation evidence inventory"]
+
+    gaps = []
+    attempts = set()
+    for operation in sorted(claims):
+        try:
+            reference = receipts[operation]
+            job = _operation_document(folder, reference)
+            products = job["products"]
+            attempt = job["attempt"]
+            binding = {
+                "operation_id": operation,
+                "candidate": head,
+                "campaign": campaign,
+                "attempt": attempt,
+                "image_id": runtime["image_id"],
+                "contract_digest": contract["contract_digest"],
+                "runtime_sha256": index["runtime_sha256"],
+                "command": commands[operation],
+                "backend": job["backend"],
+                "status": "PASS",
+                "products": products,
+            }
+            if not (
+                isinstance(attempt, str)
+                and attempt.strip()
+                and attempt not in attempts
+                and job["schema"] == "sprezzatura-operation-execution-v1"
+                and all(job[key] == value for key, value in binding.items())
+                and type(job["exit"]) is int
+                and job["exit"] == 0
+                and job["skipped"] is False
+                and job["fallback"] is False
+                and isinstance(job["backend"], str)
+                and job["backend"].strip()
+                and job["backend"] == job["requested_backend"]
+                and isinstance(products, dict)
+                and products
+                and reference["path"] not in products
+                and job["assessment"]["path"] not in products
+            ):
+                raise ValueError("unverified operation execution")
+            for name, expected in products.items():
+                if digest(_product_path(folder, name)) != expected:
+                    raise ValueError("operation product changed")
+            verdict = _operation_document(folder, job["assessment"])
+            checks = verdict["checks"]
+            if not (
+                verdict["schema"] == "sprezzatura-operation-assessment-v1"
+                and all(verdict[key] == value for key, value in binding.items())
+                and verdict["reopened"] is True
+                and verdict["skipped"] is False
+                and isinstance(checks, dict)
+                and checks
+                and all(
+                    name.strip() and result == "PASS" for name, result in checks.items()
+                )
+            ):
+                raise ValueError("missing scientific assessment")
+            attempts.add(attempt)
+        except invalid:
+            gaps.append(f"{operation}:invalid operation evidence")
+    return gaps
+
+
 def matrix_gaps(folder: Path) -> list[str]:
     """The maintained release inventory must cover the current candidate."""
     folder = folder.resolve()
@@ -914,7 +1049,8 @@ def matrix_gaps(folder: Path) -> list[str]:
     except ValueError:
         return ["invalid campaign state"]
     columns = ("C_contract", "C_UI_API_MCP", "C_execution", "C_science")
-    with (folder / "compatibility.csv").open(newline="") as stream:
+    raw_matrix = (folder / "compatibility.csv").read_bytes()
+    with io.StringIO(raw_matrix.decode("utf-8"), newline="") as stream:
         reader = csv.DictReader(stream)
         headers = reader.fieldnames or []
         if len(headers) != len(set(headers)) or not {"operation_id", *columns} <= set(
@@ -932,11 +1068,8 @@ def matrix_gaps(folder: Path) -> list[str]:
     ]
     identity = STUDIO / "deploy/candidate/cli-contract.snapshot.json"
     try:
-        installed = (
-            json.loads(identity.read_bytes(), object_pairs_hook=_unique_fields)
-            if identity.is_file()
-            else {}
-        )
+        raw_contract = identity.read_bytes() if identity.is_file() else b"{}"
+        installed = json.loads(raw_contract, object_pairs_hook=_unique_fields)
     except ValueError:
         return ["invalid Studio contract"]
     if not isinstance(installed, dict):
@@ -974,6 +1107,11 @@ def matrix_gaps(folder: Path) -> list[str]:
         installed, identity.with_name("runtime.lock.json"), head, current
     ):
         gaps.append("Studio runtime does not match candidate")
+    gaps.extend(
+        _operation_evidence(
+            folder, state, installed, rows, head, raw_matrix, raw_contract
+        )
+    )
     for name in (
         "real-scroll-qualification",
         "macos-arm64",

@@ -134,6 +134,19 @@ Use the same solver on resume. The AMG receipt includes its hierarchy depth.
 An unsupported graph, spill request or partition fails explicitly.
 Use `spill_rows=True` and a block width for paged Schwarz.
 
+### Memory and solver profiles
+
+| Entry point | Supported request | Boundary |
+| --- | --- | --- |
+| Prepared WFROWS1 AMG | Anchored resident graph, at most 8,192 nodes and 32,768 rows | Reject spill, blocks, coarse factor and worker options. See [AMG](native.md) and SDK-006. |
+| Prepared Schwarz | Explicit block width, optional row spill | The prepared AMG restriction still applies. |
+| Global sweeps, CPU | FP64 windows with Jacobi or local AMG | Row pages bound the stream. The local AMG hierarchy and projections remain resident. |
+| Global sweeps, CUDA | Jacobi with the requested CUDA plugin | With row spill, CPU streams sparse rows. GPU handles grid products, PCG updates and reductions. |
+
+See [window storage](../guides/field/native-sweeps.md) for the page index and group costs.
+A page limit does not bound memory for the full process.
+Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
+
 ## Scientific NPY recipes
 
 For a checkout, first install the CPU executable as in [native.md](native.md).

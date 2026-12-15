@@ -3,6 +3,21 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged observation and anchor preparation · 15 December 2026
+
+Full NPY gradients, weights, masks and optional fixed grids now use
+[bounded staging](../native-stream-verify.md) for plain CPU spill sessions.
+The Linux release build prepared, resumed and verified both an implicit
+gauge and a hard anchor at 44 MiB per process. Each matched all 228,004
+field values and 891 windows with zero residual and zero anchor error.
+The two penalty cases passed with the limit on resume and verify only.
+
+An earlier staging build accepted subnormal inputs. The updated CLI
+rejected both the target and weight probes before publishing prepare.
+All 84 native tests and both interrupted sweep recovery probes passed.
+Reference penalty preparation, other layouts, AMG, wider parity, the
+59-operation campaign and deployment still need work.
+
 ## Whole-scroll winding-surface inference · 15 December 2026
 
 `winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.

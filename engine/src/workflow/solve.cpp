@@ -964,6 +964,65 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
     return assessment(error, finish_norm(norm), finish_norm(rhs), options.rtol);
 }
 
+void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geometry& geometry,
+                                     const ObservedGrid& grid) {
+    for (Index axis = 0; axis < 3; ++axis) {
+        checked(geometry.origin[axis]);
+        require(checked(geometry.spacing[axis]) > 0, "spacing must be positive");
+    }
+    const auto nodes = grid.weights.size();
+    Index rows = 0;
+    for (const auto axis : shape) rows += nodes - nodes / axis;
+    require(rows <= spill_rows && rows * 2 <= spill_terms, "prepared edge row budget exceeded");
+    Stage stage(output);
+    std::string line = "WFROWS1";
+    Index bytes = 0;
+    auto flush = [&] {
+        line.push_back('\n');
+        require(line.size() <= spill_byte_limit - bytes, "prepared byte limit exceeded");
+        stage.put(line);
+        bytes += line.size();
+        line.clear();
+    };
+    for (auto axis : shape) append(line, axis);
+    append(line, grid.anchors ? grid.anchors : 1);
+    append(line, rows);
+    flush();
+    // The implicit zero gauge applies only if every strip was free.
+    if (!grid.anchors) {
+        append(line, 0);
+        append(line, 0.0);
+        flush();
+    } else {
+        for (Index i = 0; i < nodes; ++i) {
+            const double value = grid.fixed[i];
+            if (std::isnan(value)) continue;
+            append(line, i);
+            append(line, value);
+            flush();
+        }
+    }
+    for (Index i = 0; i < nodes; ++i) {
+        Index stride = 1;
+        for (Index a = 0; a < 3; ++a) {
+            const auto size = shape[2-a];
+            const auto j = i + stride;
+            const bool boundary = i / stride % size == size - 1;
+            stride *= size;
+            if (boundary) continue;
+            append(line, mean(grid.weights[i], grid.weights[j]));
+            append(line, multiply(mean(grid.target[a][i], grid.target[a][j]), geometry.spacing[a]));
+            append(line, 2);
+            append(line, i);
+            append(line, -1);
+            append(line, j);
+            append(line, 1);
+            flush();
+        }
+    }
+    stage.publish(output);
+}
+
 void prepare_rows(const Path& output, const Observations& observations, const Geometry& geometry,
                   const Constraints& constraints, bool spill) {
     require(!has_lower(constraints), "WFROWS1 has no lower-bound penalties");

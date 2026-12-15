@@ -1,4 +1,55 @@
 {
+  "paged_observation_preparation": {
+    "date": "2026-12-15",
+    "base": "516fb3b3f804e265d241d067efd98a7cb91c840c",
+    "test": "tests/session_capacity.py",
+    "profile": "CPU spill session, full NPY observations, optional full NPY anchors",
+    "baseline_preparation": "std::bad_alloc",
+    "prepare_resume_verify_limit_mib": 44,
+    "nodes_per_case": 228004,
+    "windows_per_case": 891,
+    "cases": {
+      "fixed": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "9ee17ca8901f7b4a15872bb35a761edb29df2d823c7125fa1b726bb6b6451655",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "gauge": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      }
+    },
+    "penalty_limit_scope": "resume and verify only",
+    "subnormal_target_and_weight": "rejected before prepare commit",
+    "native_tests_passed": 84,
+    "recovery_faults": [
+      "ENOSPC",
+      "SIGKILL"
+    ],
+    "qualified": false,
+    "software_open": true
+  },
   "winding_stream": {
     "date": "2026-12-15",
     "contract": "C-SDK-021",

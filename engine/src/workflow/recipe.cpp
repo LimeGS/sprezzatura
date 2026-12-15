@@ -367,7 +367,7 @@ void prediction(Recipe& r,const Json& j,bool tile) {
     if (tile) keys(j,{"probability","normal","phase","lo","embedding","feather"});
     else keys(j,{"probability","normal","phase","sign","embedding","feather"});
     Predictions p{source(r,j,"probability"),source(r,j,"normal"),source(r,j,"phase"),{},
-                  source(r,j,"embedding"),source(r,j,"feather")};
+                  source(r,j,"embedding"),source(r,j,"feather"),{}};
     if (!p.probability || !p.normal || !p.phase) throw Error("incomplete winding-surface inputs");
     if (tile) p.offset = dimensions(j.at("lo"));
     else if (j.has("sign")) {

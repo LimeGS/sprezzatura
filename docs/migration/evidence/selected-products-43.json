@@ -1,0 +1,297 @@
+{
+  "counts": {
+    "BLOCKED": 0,
+    "FAIL": 0,
+    "NOT_RUN": 47,
+    "PASS": 12
+  },
+  "errors": [],
+  "guest_log_sha256": "1b8fc065ec482209097bd9c84ee4e8ff48fd2e62dd3046c9935697012689032e",
+  "guest_sha256": {
+    "/opt/helena/helena_audit_mesh_integrity.py": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6",
+    "/opt/helena/helena_tifxyz_geometry_gate.py": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+    "/opt/installed-2f89bfc9/AppRun": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+    "/opt/installed-2f89bfc9/usr/bin/flatboi": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+    "/trial/docs/migration/compatibility.csv": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+    "/trial/exercise.py": "f7ae962af9a30057b617ec614c19747bdc584e9c8a4f928122141d15e9709942",
+    "/trial/surface": "91591d4a366094155d311aa515ad98d316fc4988eb1dc672fa30031fa1e32883",
+    "/trial/tools/operation_research.py": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "/trial/tools/operation_science.py": "ad9e41959f4fd7eeb609ee57d933972bd3939ff4d17304149c66a4b043d3c85f"
+  },
+  "identity": {
+    "cli_python_sha256": "a2c002a2cb5fb4e76acc2abc5b2f21d8221641b959cb2d670bde0c8e29846fb9",
+    "core_python_sha256": "a006be0d6031a3933e75ec14d939acc5c4f5091f2ce2c43cc4423e208fb9160e",
+    "fixtures_sha256": "04b7aa3e6436a41e7a991dbf6df993956441ce5b50788c4ec36a4db60b98e3ef",
+    "python": "3.12.16",
+    "research_sha256": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "versions": {
+      "Pillow": "13.0.0",
+      "libigl": "2.6.3",
+      "matplotlib": "3.10.8",
+      "numpy": "2.4.6",
+      "scipy": "1.18.1",
+      "tifffile": "2026.12.12",
+      "torch": "2.10.0+cpu",
+      "winding-field": "2.1.1",
+      "winding-field-cli": "2.1.1"
+    }
+  },
+  "memory": {
+    "bounds": [
+      {
+        "headroom": 5054337024,
+        "limit": 5100273664,
+        "path": "/sys/fs/cgroup/science",
+        "reclaim": 114429952,
+        "usage": 160366592
+      }
+    ],
+    "effective_headroom_bytes": 4837666816,
+    "errors": [],
+    "host_available_bytes": 4837666816,
+    "known": true
+  },
+  "memory_swap_max": 0,
+  "operations": [
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "91591d4a366094155d311aa515ad98d316fc4988eb1dc672fa30031fa1e32883",
+      "exit_code": 0,
+      "host_path": "surface-atlas",
+      "operation_id": "wf.surface_atlas",
+      "status": "PASS",
+      "stdout_sha256": "5d3f073347734ac774793ff150917d68eea587c71d4130dd9a7cbfc5bfa9529f"
+    },
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "91591d4a366094155d311aa515ad98d316fc4988eb1dc672fa30031fa1e32883",
+      "exit_code": 0,
+      "host_path": "surface-probe",
+      "operation_id": "wf.surface_probe",
+      "status": "PASS",
+      "stdout_sha256": "41d4621b1bec2865e0b78d5e59773e70cfbb831f607f26f6e78dfe58e6293b36"
+    },
+    {
+      "evidence": {
+        "fold_mask_sha256": "60d35dad3d75f92a3a8977fe1e73f2c175568c3ba296df55c776b88685410242",
+        "gate_receipt_sha256": "e0601132e8efa0fd64309947f5ad865bbb033f7ab03ca13540d8c0c7f6f6047e",
+        "gate_sha256": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+        "helena_revision": "94b07965d2687446f47ce9b7274b7477193bb74c",
+        "policy_sha256": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6",
+        "source_grid_sha256": "5b963a7946c15a093e4ff1e134ea44563929b4580ea48bbbf2821cee0f842e41",
+        "valid_triangles": 112
+      },
+      "exit_code": 0,
+      "host_path": "surface-geometry-check",
+      "operation_id": "wf.surface_geometry_check",
+      "status": "PASS",
+      "stdout_sha256": "c8b2d0f242b949cd82467a047f8c41c4da4d73ba26691e56be83312e3c67c972"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet prepare",
+      "operation_id": "wf.constant_sheet_prepare",
+      "status": "PASS",
+      "stdout_sha256": "d115fdff8ea2a34747b34c97f933e975b598822a6ccbda29fe9f11eab1bda1a9"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet render",
+      "operation_id": "wf.constant_sheet_render",
+      "status": "PASS",
+      "stdout_sha256": "0f71efcc58c158b8c5c9cff12d1d2fbf29ccbedffcdc2ffc34da64876873c90e"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet validate",
+      "observed": {
+        "status": "MAP_VALIDATED_DIAGNOSTIC"
+      },
+      "operation_id": "wf.constant_sheet_validate",
+      "status": "PASS",
+      "stdout_sha256": "a2a66f3641fc7e39f6d341a8222fd4e555f66cb477b1ef1d67d3084644cb1d13"
+    },
+    {
+      "evidence": {
+        "binary_sha256": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+        "identity_sha256": "555ea237ea57a40bcb8381b36208a044cfb06a8a052bfb3544e62215cb749305",
+        "iterations": 10,
+        "latest_sha256": "6d8c65c679585e8bc2ea88c79e259083195fb5b2d97efce9d6588687d7f165ff",
+        "launcher_sha256": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+        "obj_sha256": "74407f4d08968fd7d58bf45c474a49bfab44657d403f3f991ac1fc207809e57b",
+        "recipe": "installed-2f89bfc9",
+        "runner_sha256": "575a826557e3621b55f74c4ed3e05506384fcef71773cd02971c2f7680e1d4be"
+      },
+      "exit_code": 0,
+      "host_path": "constant-sheet flatten",
+      "operation_id": "wf.constant_sheet_flatten",
+      "status": "PASS",
+      "stdout_sha256": "4b4532b7748ab72a5adeb0434072f97f1e3aa4ed8710e1abc54dced93bbf916c"
+    },
+    {
+      "evidence": {
+        "binary_sha256": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+        "identity_sha256": "555ea237ea57a40bcb8381b36208a044cfb06a8a052bfb3544e62215cb749305",
+        "import_sha256": "d219a34ed898e5d979c0be1749bd98bc73fb5cd9677e78d7bbc276c83c3a8631",
+        "imported_latest_sha256": "f02339b451448028d80195303be574b4367f603ff8c279fb55e60d962f9f81be",
+        "iterations": 10,
+        "latest_sha256": "6d8c65c679585e8bc2ea88c79e259083195fb5b2d97efce9d6588687d7f165ff",
+        "launcher_sha256": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+        "obj_sha256": "74407f4d08968fd7d58bf45c474a49bfab44657d403f3f991ac1fc207809e57b",
+        "recipe": "installed-2f89bfc9",
+        "runner_sha256": "575a826557e3621b55f74c4ed3e05506384fcef71773cd02971c2f7680e1d4be"
+      },
+      "exit_code": 0,
+      "host_path": "constant-sheet import-native",
+      "observed": {
+        "energy": 8.000151476
+      },
+      "operation_id": "wf.constant_sheet_import_native",
+      "status": "PASS",
+      "stdout_sha256": "de20816bd599f87ddbb7466ccefd61c6ac2c5eea1bd8d3ddb8895a051cc066b6"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "export-sheets",
+      "observed": {
+        "status": "UV_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.export_sheets",
+      "status": "PASS",
+      "stdout_sha256": "6d6b99532f8531c74bba7e017ce9a423fd2f90c50571f645858ce0457eca24c7"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "winding_field.flattening.patch_continue",
+      "observed": {
+        "status": "PATCHES_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.patch_continue",
+      "status": "PASS",
+      "stdout_sha256": "fb14ad1d0b7afe955fcd9f9c73b67cf7fa3dccb743c0b3207ea65cbd74bb1b3a"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "tifxyz",
+      "observed": {
+        "status": "READY"
+      },
+      "operation_id": "wf.tifxyz",
+      "status": "PASS",
+      "stdout_sha256": "d413a64fe77626b3ed0e282f34138454d17b6fa9f8963d8fefb965c5f5c3b0b9"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "verify-tifxyz",
+      "observed": {
+        "status": "TIFXYZ_VERIFIED"
+      },
+      "operation_id": "wf.verify_tifxyz",
+      "status": "PASS",
+      "stdout_sha256": "6e1ce745f1c5c3d6c425fc100d453b681358aedd33cd0dc52131c2d18ff2a5a8"
+    }
+  ],
+  "product_sha256": [
+    [
+      "surface_pair",
+      "atlas/atlas/chart-000/ct_stack.npz",
+      "9a791a08a906d22f7d9035559497df79f90dbfa6fb9f8610bf541f3bb1830389"
+    ],
+    [
+      "surface_pair",
+      "atlas/atlas/chart-000/grid.npz",
+      "5b963a7946c15a093e4ff1e134ea44563929b4580ea48bbbf2821cee0f842e41"
+    ],
+    [
+      "surface_pair",
+      "surface/ct_stack.npz",
+      "9a791a08a906d22f7d9035559497df79f90dbfa6fb9f8610bf541f3bb1830389"
+    ],
+    [
+      "surface_pair",
+      "surface/grid.npz",
+      "d118265153532c5389953f6cc922e21454fe715da479e57e1eb2843aba42ddbe"
+    ],
+    [
+      "geometry_gate",
+      "geometry/gate.json",
+      "e0601132e8efa0fd64309947f5ad865bbb033f7ab03ca13540d8c0c7f6f6047e"
+    ],
+    [
+      "geometry_gate",
+      "geometry/tifxyz/FOLD_BACK_MASK.tif",
+      "60d35dad3d75f92a3a8977fe1e73f2c175568c3ba296df55c776b88685410242"
+    ],
+    [
+      "geometry_gate",
+      "geometry/tifxyz/z.tif",
+      "37d56742ebe9ac82816633bd786e3c6c624f776fd7ca7f917e01da4276aa965b"
+    ],
+    [
+      "constant_sheet",
+      "native/LATEST.json",
+      "b9729c8c383c51a62e656ff388f8c2b5a5b9782fe44963b6245e453b76689395"
+    ],
+    [
+      "constant_sheet",
+      "prepared/PREPARED.json",
+      "4ad3fc985f4b184d1a719822df32d2565ac7e473fd9c036e5f49f325a00e7778"
+    ],
+    [
+      "constant_sheet",
+      "sheet/PREPARED.json",
+      "4ad3fc985f4b184d1a719822df32d2565ac7e473fd9c036e5f49f325a00e7778"
+    ],
+    [
+      "constant_sheet",
+      "validated/PREPARED.json",
+      "4ad3fc985f4b184d1a719822df32d2565ac7e473fd9c036e5f49f325a00e7778"
+    ],
+    [
+      "historical",
+      "import/IMPORTED.json",
+      "d219a34ed898e5d979c0be1749bd98bc73fb5cd9677e78d7bbc276c83c3a8631"
+    ],
+    [
+      "historical",
+      "import/LATEST.json",
+      "f02339b451448028d80195303be574b4367f603ff8c279fb55e60d962f9f81be"
+    ],
+    [
+      "historical",
+      "native/LATEST.json",
+      "6d8c65c679585e8bc2ea88c79e259083195fb5b2d97efce9d6588687d7f165ff"
+    ],
+    [
+      "patch_resume",
+      "continued/PATCHES.json",
+      "917318e3177013cabad3861680099d4633e7bddfe860c75ab598ab1103a241c1"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/PATCHES.json",
+      "bcac7c7c024f99415ec4fe87d72be1910a5192d25476d76419503a8e22187479"
+    ],
+    [
+      "tifxyz",
+      "direct/READY.json",
+      "188aec3d3377ba55fbb2747117cf27851d16da04dda72e4fe07e80416a77fb26"
+    ],
+    [
+      "tifxyz",
+      "direct/level-0000/z.tif",
+      "5250b258954672aab85bf493ae517883f891b69c176bebc627f367e7afeb6100"
+    ]
+  ],
+  "profile_checks_passed": false,
+  "qualified": false,
+  "reader": [
+    {
+      "extension_sha256": "12d5b123af7a754107b5936bc454624f1c8138ca5d46f3a46fe13abd21760728",
+      "libraries_sha256": {
+        "libvc_reader_native.so": "178145a205ca632c8d0731a67d22d554b0855345007e2df78053d02e6153e849"
+      }
+    }
+  ],
+  "scope": "selected Linux guest synthetic operation product checks only"
+}

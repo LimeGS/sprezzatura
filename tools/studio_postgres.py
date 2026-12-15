@@ -387,6 +387,33 @@ def container_demo(root, image, client, path, pem):
         raise RuntimeError("Worker did not complete the demo")
 
 
+def queue_demo(client, slug):
+    project = (
+        client.post("/v1/projects", json={"name": "Demo", "slug": slug})
+        .raise_for_status()
+        .json()
+    )
+    prefix = "/v1/projects/" + project["id"]
+    request = {
+        "recipe_id": "ct.demo.classical",
+        "parameters": {"device": "cpu"},
+        "input_revisions": {},
+    }
+    plan = client.post(prefix + "/plans", json=request).raise_for_status().json()
+    require(plan["state"] == "READY", f"Demo preflight failed: {plan.get('preflight')}")
+    run = (
+        client.post(
+            prefix + "/runs",
+            json=request | {"plan_id": plan["id"], "name": "CPU demo"},
+        )
+        .raise_for_status()
+        .json()
+    )
+    run_id = run["id"]
+    path = prefix + "/runs/" + run_id
+    return prefix, run_id, path
+
+
 def check_demo(root, origin, pem, bearer, cli, image):
     import httpx
     from studio_api.db import engine
@@ -399,33 +426,7 @@ def check_demo(root, origin, pem, bearer, cli, image):
         timeout=120,
     ) as client:
         client.headers["Authorization"] = f"Bearer {bearer}"
-        project = (
-            client.post(
-                "/v1/projects", json={"name": "Demo", "slug": "deployment-demo"}
-            )
-            .raise_for_status()
-            .json()
-        )
-        prefix = "/v1/projects/" + project["id"]
-        request = {
-            "recipe_id": "ct.demo.classical",
-            "parameters": {"device": "cpu"},
-            "input_revisions": {},
-        }
-        plan = client.post(prefix + "/plans", json=request).raise_for_status().json()
-        require(
-            plan["state"] == "READY", f"Demo preflight failed: {plan.get('preflight')}"
-        )
-        run = (
-            client.post(
-                prefix + "/runs",
-                json=request | {"plan_id": plan["id"], "name": "CPU demo"},
-            )
-            .raise_for_status()
-            .json()
-        )
-        run_id = run["id"]
-        path = prefix + "/runs/" + run_id
+        prefix, run_id, path = queue_demo(client, "deployment-demo")
         output = root / "data/workspaces" / run_id / "cli-output"
         if image:
             container_demo(root, image, client, path, pem)
@@ -470,6 +471,7 @@ def check_demo(root, origin, pem, bearer, cli, image):
             ),
             flush=True,
         )
+        return path
 
 
 def verify_receipts(output: Path, final: dict, image: str | None) -> tuple[str, str]:

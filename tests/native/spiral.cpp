@@ -1,4 +1,5 @@
 #include "wf/spiral.hpp"
+#include "../../engine/src/workflow/spiral_packed.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -99,7 +100,47 @@ void folded_projection() {
     }
 }
 
+// An independent direct DFT exercises odd and even lengths, every radix,
+// the Nyquist bin and the sign of the asymmetric spectrum.
+void fft_reference() {
+    using namespace spiral_fft;
+    check(padded_length(13) == 15 && padded_length(17) == 18, "incorrect real FFT padding");
+    reject([] { (void)padded_length(0); });
+    reject([] { (void)RealPlan(7); });
+    reject([] { (void)PackedPlan(15); });
+    for (Size n : {1024,1200,10240,27000,131072}) {
+        PackedPlan plan(n);
+        Spectrum x(n), scratch(n);
+        x[7] = 1.;
+        plan.transform(x,scratch,true);
+        for (Size k = 0; k <= n/2; ++k) {
+            auto expected = std::polar(1.,-2*std::numbers::pi*((7*k)%n)/n);
+            check(std::abs(x[k]-expected) < 1e-13, "packed FFT shifted impulse");
+        }
+        plan.transform(x,scratch,false);
+        for (Size j = 0; j < n; ++j)
+            check(std::abs(x[j]/double(n)-double(j==7)) < 1e-14, "packed FFT inverse");
+    }
+    for (Size n : {3,4,5,8,15,18,20,27,32,45,60,64,75,128}) {
+        RealPlan plan(n);
+        Spectrum x(n), scratch(n);
+        for (Size j = 0; j < n; ++j) x[j] = 1.0 / (j+1) - double(j%3)/5;
+        const auto input = x;
+        plan.transform(x, scratch, true);
+        for (Size k = 0; k < n; ++k) {
+            C expected{};
+            for (Size j = 0; j < n; ++j)
+                expected += input[j] * std::polar(1.0,-2*std::numbers::pi*((k*j)%n)/n);
+            check(std::abs(x[k]-expected) < 1e-12, "real FFT disagrees with direct DFT");
+        }
+        plan.transform(x, scratch, false);
+        for (Size j = 0; j < n; ++j)
+            check(std::abs(x[j]/double(n)-input[j]) < 1e-14, "real FFT inverse");
+    }
+}
+
 void run() {
+    fft_reference();
     folded_projection();
     auto o = options();
     Mesh mesh;

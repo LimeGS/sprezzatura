@@ -1,0 +1,24 @@
+{
+  "backup_sha256": "230cbc558df918bda950927c41b5689ec1571a99b7c1bc9986ada9e99bc8fd5b",
+  "container_execution": false,
+  "contract_digest": "45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8",
+  "missing_image": "EXITED_NO_RECEIPT",
+  "physical_review": "UNVALIDATED",
+  "qualified": false,
+  "remote_worker": false,
+  "restored": {
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "api_verified_count": 10,
+    "artifact_index_sha256": "9293bb86dba9d24c280781779fc82bfc5114dc1b62ba7fb3291b62a2c8198e28",
+    "artifacts": 11,
+    "bytes": 6731528,
+    "checkpoint_sha256": "1c3e0a66e02399d09a1df341a53c1831703a8d56b8fe02c0d6ab01c3bba15f8e",
+    "field_sha256": "ed9b5509013e5dacbe26a97267511bf519cfab199f9f89a26b7f971a77bc5588",
+    "files": 146,
+    "rows": 49,
+    "tables": 37
+  },
+  "scope": "local PostgreSQL, HTTPS and host CLI oracle"
+}

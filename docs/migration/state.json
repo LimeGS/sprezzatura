@@ -47,6 +47,129 @@
     "gpu": "untested",
     "qualified": false
   },
+  "paged_hard_anchors": {
+    "date": "2026-12-15",
+    "base": "79f79fd4cb8d10ddcd56eb94b210b9ffaf7d74f6",
+    "test": "tests/session_capacity.py",
+    "baseline_fixed_resume": "std::bad_alloc",
+    "resume_verify_limit_mib": 44,
+    "preparation_limited": false,
+    "nodes_per_case": 228004,
+    "windows_per_case": 891,
+    "fixed_npy": {
+      "converged": true,
+      "device": "cpu",
+      "dtype": "float64",
+      "generation_sha256": "9ee17ca8901f7b4a15872bb35a761edb29df2d823c7125fa1b726bb6b6451655",
+      "iterations": 1,
+      "max_anchor_error": 0,
+      "method": "pcg",
+      "mode": "session",
+      "preconditioner": "jacobi",
+      "residual": 0,
+      "scale": 954.9890051723108,
+      "spill_rows": true,
+      "verification_rtol": 1e-12
+    },
+    "implicit_gauge": {
+      "converged": true,
+      "device": "cpu",
+      "dtype": "float64",
+      "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+      "iterations": 1,
+      "max_anchor_error": 0,
+      "method": "pcg",
+      "mode": "session",
+      "preconditioner": "jacobi",
+      "residual": 0,
+      "scale": 954.9890051723108,
+      "spill_rows": true,
+      "verification_rtol": 1e-12
+    },
+    "qualified": false,
+    "software_open": true
+  },
+  "recovery_mesh": {
+    "date": "2026-12-15",
+    "base": "ef78e56eb5f19d627ed4fe8e32ee1125d4934687",
+    "tool_sha256": "cff13df450bfe07213740cae01659288834d8175ee427136439be1caaf69045a",
+    "receipt_sha256": "2a08b998c0e4689f448e67915372984fb8b1c8417f2fab8a871e5a3be047af27",
+    "api_artifacts_matched": 11,
+    "api_verified_count": 10,
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "cli_mesh_binding_before_and_after": true,
+    "qualified": false,
+    "software_open": true,
+    "deployed": false
+  },
+  "recovery_index": {
+    "date": "2026-12-15",
+    "base": "a6806d6ec90287a3007fdfaebdd8e84108d30daa",
+    "tool_sha256": "895da12050359e22fd1066c934702edd1c7c94639addb38c4b26b98062726a3a",
+    "receipt_sha256": "cd6c8d5bc7190aeae1eb5efe0165d7a2b4d1b082e162956212a972fea9f01653",
+    "api_artifacts_matched": 11,
+    "api_verified_count": 10,
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "qualified": false,
+    "software_open": true,
+    "deployed": false
+  },
+  "continuity_43": {
+    "date": "2026-12-15",
+    "tested_commit": "0bc5efe7bca974b6cbc57950ea65ed6a3a8586f6",
+    "qualified": false,
+    "software_open": true,
+    "native_tests_passed": 82,
+    "geometry_suites_passed": 6,
+    "symmetric_windows_passed": 69,
+    "ordinary_windows_passed": 52,
+    "helical_passed": 6,
+    "axial": {
+      "passed": 5,
+      "failed": 1,
+      "seed": 0,
+      "chains": 58,
+      "incompatible_nodes": 714,
+      "cli_bound": 1e-08,
+      "scalar_bound": 1e-12,
+      "reference_scalar_gap": 1.7158565290831262e-08,
+      "proposal_only_sha256": "0dfb643d115d26a8cb0b8867d8bdb7872589cb5db2c5efcebf00177bfb109394"
+    },
+    "session": {
+      "nodes": 228004,
+      "windows": 891,
+      "resume_and_verify_MiB": 44,
+      "preparation_limited": false,
+      "exact": true,
+      "recovery": [
+        "ENOSPC",
+        "SIGKILL"
+      ]
+    },
+    "selected_products": {
+      "passed": 12,
+      "not_run": 47,
+      "profile_checks_passed": false,
+      "sha256": "49283815860986ef7caa1ca7fa7f1e0ce0e54086c1c447ee70ec81c766f7c440"
+    },
+    "local_recovery": {
+      "postgresql": "17.12",
+      "tables": 37,
+      "artifacts": 11,
+      "sha256": "2b905715e81d2278cce0a1f869e9f5886e45e7b31fcfce5b22758dd22c7bdc5b",
+      "deployed": false
+    },
+    "open": [
+      "Pinned affine reference and wider scientific parity",
+      "Resident AMG, preparation and constrained verification",
+      "Single campaign with 59 checked products",
+      "Deployed Docker, PostgreSQL, OIDC and remote worker"
+    ]
+  },
   "cpu_integration_and_paging": {
     "date": "2026-12-14",
     "scope": "Local Linux x86-64 CPU integration. Synthetic scientific operations and one real CT crop. No release or deployed acceptance.",

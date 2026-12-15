@@ -80,6 +80,9 @@ class Problem {
 public:
     static Problem parse(std::string_view text, bool spill = false);
     static Problem load_file(const char* path, bool spill = false);
+    // Bound replay storage without raising the original WFROWS1 input limits.
+    static Problem load_paged_file(const char* path, bool spill_limits);
+    bool paged() const { return file_ != nullptr; }
     const std::string& digest() const { return digest_; }
     void write_canonical(std::ostream& out) const;
     std::string canonical() const;
@@ -119,7 +122,7 @@ private:
     struct Hierarchy;
     std::shared_ptr<const Hierarchy> amg_;
     Vector apply_amg(const Vector& residual) const;
-    static Problem parse_input(std::streambuf& input, bool spill);
+    static Problem parse_input(std::streambuf& input, bool spill_limits, bool paged);
     std::array<std::size_t, 3> shape_{};
     std::vector<bool> fixed_;
     PagedVector anchors_, diagonal_;

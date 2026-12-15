@@ -13,6 +13,7 @@ from winding_field.correction_workflow import correct_field, load_correction
 
 # Same absolute threshold as the frozen robust lattice and CI in native/correction.cpp.
 ATOL = 1e-8
+SCALAR_ATOL = 1e-12
 
 
 def pin(path: Path) -> dict:
@@ -59,6 +60,56 @@ def axial(count: int):
         for i in range(count)
     ]
     return origin, spacing, axis, field, mask, chains
+
+
+def axial_oracle(origin, spacing, field, mask, chains):
+    """Scalar Huber fit in physical units, independent of either linear solver.
+
+    At this fixture's grid nodes the field needs no interpolation. Theta is
+    constant on a vertical fibre. Eliminating piece offsets removes X, Y and
+    theta from the fit. The ridge still includes all three design columns.
+    """
+    pieces = []
+    for chain_id, line in chains:
+        if chain_id % 2:
+            continue
+        i, j, _ = np.rint((line[0] - origin) / spacing).astype(int)
+        plane = mask[:, j : j + 2, i : i + 2].all(axis=(1, 2))
+        cells = plane[:-1] & plane[1:]
+        # The last node uses the last cell, including its lower face.
+        keep = np.r_[cells, cells[-1]]
+        edges = np.flatnonzero(np.diff(np.r_[False, keep, False]))
+        for lo, hi in edges.reshape(-1, 2):
+            if hi - lo >= 2:
+                z = origin[2] + spacing[2] * np.arange(lo, hi)
+                pieces.append((line[0, :2], z, field[lo:hi, j, i] / 2))
+
+    xyz = np.vstack(
+        [np.column_stack((np.tile(xy, (z.size, 1)), z)) for xy, z, _ in pieces]
+    )
+    center = xyz.mean(axis=0)
+    radius2 = np.sum((xyz - center) ** 2, axis=1)
+    z = xyz[:, 2]
+    signal = np.concatenate([s for _, _, s in pieces])
+    piece = np.repeat(np.arange(len(pieces)), [len(s) for _, _, s in pieces])
+    weights = np.ones_like(z)
+    previous = None
+
+    def within(values, w, mass):
+        return values - (np.bincount(piece, w * values) / mass)[piece]
+
+    for _ in range(300):
+        mass = np.bincount(piece, weights)
+        dz, ds = within(z, weights, mass), within(signal, weights, mass)
+        load = 1e-9 * (weights @ radius2) / 3
+        slope = -((weights * dz) @ ds) / ((weights * dz) @ dz + load)
+        fitted = slope * (z - center[2])
+        if previous is not None and np.max(np.abs(fitted - previous)) <= 1e-5:
+            levels = origin[2] + spacing[2] * np.arange(field.shape[0])
+            return slope * (levels - center[2])[:, None, None]
+        previous = fitted
+        weights = 0.3 / np.maximum(np.abs(ds + slope * dz), 0.3)
+    raise AssertionError("Scalar Huber fit did not converge")
 
 
 def case(
@@ -167,7 +218,34 @@ def case(
                     a[key], b[key], rtol=0, atol=ATOL, err_msg=key
                 )
     a, b = expected.values(z, y, x), observed.values(z, y, x)
-    np.testing.assert_allclose(a, b, rtol=0, atol=ATOL)
+    if model == "affine":
+        check.assertEqual(right["fit"]["affine_rank"], 1 if parallel else 3)
+        if parallel:
+            scalar = axial_oracle(origin, spacing, field, mask, chains)
+            error = float(np.max(np.abs(b - scalar)))
+            # A single grid must satisfy both bounds. Measure the reference
+            # disagreement independently, even if the native comparison fails.
+            gap = np.abs(a - scalar)
+            worst = np.unravel_index(gap.argmax(), gap.shape)
+            distance = float(gap[worst])
+            print(
+                json.dumps(
+                    {
+                        "chains": count,
+                        "axial_scalar_max_abs_sheets": error,
+                        "reference_scalar_max_abs_sheets": distance,
+                        "worst_zyx": list(map(int, worst)),
+                        "incompatible_nodes": int(
+                            np.count_nonzero(gap > ATOL + SCALAR_ATOL)
+                        ),
+                        "minimum_possible_cli_error": max(0.0, distance - SCALAR_ATOL),
+                    },
+                    allow_nan=False,
+                )
+            )
+            np.testing.assert_allclose(
+                b, np.broadcast_to(scalar, b.shape), rtol=0, atol=SCALAR_ATOL
+            )
     if model == "lattice":
         np.testing.assert_array_equal(
             np.load(reference / "support.npy"), np.load(native / "support.npy")
@@ -189,6 +267,7 @@ def case(
         check.assertNotEqual(rejected.returncode, 0)
         check.assertIn(b"NO_GAIN", rejected.stderr)
         check.assertFalse(Path(args[-1]).exists())
+    np.testing.assert_allclose(a, b, rtol=0, atol=ATOL)
     return float(np.max(np.abs(a - b)))
 
 

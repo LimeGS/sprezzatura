@@ -60,7 +60,7 @@ records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 | --- | --- |
 | `models` | Set `SPREZZATURA_QUAL_MODEL` to the pinned Qual V2 checkpoint. The check compares its digest with the CLI pin. |
 | `constant-sheet flatten`, `constant-sheet import-native` | Set `SPREZZATURA_CHECKPOINT_APP` to the verified AppRun for the `installed-2f89bfc9` recipe. Use the required cgroup v2 memory and swap limits. The importer reads the fresh flattening checkpoint. |
-| `surface-geometry-check` | Supply the original tools directory in `SPREZZATURA_HELENA_TOOLS` and independently trusted pins in `SPREZZATURA_HELENA_GATE_SHA256` and `SPREZZATURA_HELENA_POLICY_SHA256`. |
+| `surface-geometry-check` | Extract the two pinned Helena scripts as described below. The check verifies their digests, the gate receipt and the fold mask on the planar chart. |
 
 The runner compares installed Core and CLI Python sources with the checkout.
 It generates temporary examples using the [CLI fixtures](../../components/cli/tests).
@@ -91,3 +91,51 @@ versions, operation IDs, per-operation outcomes and selected observations.
 A report always keeps `qualified` false. Host execution on synthetic inputs
 cannot establish candidate image dispatch, Web UI or MCP delivery, standalone
 C++ parity, or physical sheet correctness.
+
+The report keeps known refusal categories in `cause`. It records digests of
+captured command output on failure. It omits raw private paths from failure
+messages. For a group that fails before dispatch, inspect `errors` alongside
+the `NOT_RUN` rows. A resource refusal during dispatch is a failure even
+when the program describes it as blocked.
+
+## Select the external inputs for a complete replay
+
+The default checkpoint recipe is `installed-2f89bfc9`. Select the matching
+launcher and binary from the [Flatboi pins](../../components/cli/provenance/flatboi.json).
+To measure the historical AppImage separately, set
+`SPREZZATURA_CHECKPOINT_RECIPE=historical` and supply its extracted launcher.
+Both commands use the same explicit recipe. A wrong binary fails before
+dispatch. The report identifies the recipe and records the launcher,
+binary, runner, checkpoint, OBJ and import hashes. A pass applies only to
+the selected recipe. It cannot establish equivalence between the binaries.
+
+Set `HELENA_REPO` to an independent checkout of
+[LimeGS/helena-framework](https://github.com/LimeGS/helena-framework/tree/94b07965d2687446f47ce9b7274b7477193bb74c/framework/stages/04-validation/scripts).
+Supply the model and launcher from the table above. Use the same installed
+environment and CPU settings. Extract only the two original files from the
+specified commit into a fresh directory outside either checkout.
+
+```sh
+(
+  set -eu
+  unset PYTHONPATH
+  export PYTHONNOUSERSITE=1
+  : "${HELENA_REPO:?}" "${SPREZZATURA_QUAL_MODEL:?}" "${SPREZZATURA_CHECKPOINT_APP:?}"
+  rev=94b07965d2687446f47ce9b7274b7477193bb74c
+  src=framework/stages/04-validation/scripts
+  tools=$(mktemp -d "${RUNNER_TEMP:?}/helena.XXXXXXXX")
+  export SPREZZATURA_HELENA_TOOLS="$tools"
+  export SPREZZATURA_HELENA_GATE_SHA256=f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6
+  export SPREZZATURA_HELENA_POLICY_SHA256=503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6
+  for file in helena_tifxyz_geometry_gate.py helena_audit_mesh_integrity.py
+  do
+    git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
+  done
+  "$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile all \
+    --output "$RUNNER_TEMP/operation-science-all.json"
+)
+```
+
+The check rejects altered pins or files. It requires a complete measurement,
+a certified surface, zero hard defects and a verified, empty fold mask for
+this synthetic plane. Physical sheet acceptance remains `UNMEASURED`.

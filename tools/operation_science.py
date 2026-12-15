@@ -14,7 +14,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import traceback
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -65,6 +64,57 @@ def matrix():
     return routes
 
 
+def failure_cause(exc, *, stdout="", stderr="", diagnostic=None):
+    """Report a known rejection category without copying paths from private logs."""
+    try:
+        result = json.loads(stdout)
+    except (ValueError, RecursionError):
+        result = None
+    if isinstance(result, dict) and result.get("status") == "BLOCKED":
+        blocked = result.get("tifxyz_result", result)
+        reasons = blocked.get("reasons") if isinstance(blocked, dict) else None
+        if isinstance(reasons, list) and reasons and isinstance(reasons[0], dict):
+            code = reasons[0].get("code")
+            if code in (
+                "RAM_HEADROOM",
+                "DISK_HEADROOM",
+                "MEMORY_BUDGET",
+                "SCRATCH_BUDGET",
+                "RSS_OBSERVATION",
+                "CPU_AFFINITY",
+                "WORKER_RESOURCE_EXIT",
+            ):
+                return code
+    details = [str(exc), stderr]
+    if diagnostic is not None:
+        try:
+            receipt = read(diagnostic)
+        except (OSError, ValueError, RecursionError):
+            receipt = None
+        if isinstance(receipt, dict) and isinstance(receipt.get("error"), str):
+            details.append(receipt["error"])
+    for message, code in (
+        ("under effective memory limits", "MEMORY_ADMISSION"),
+        ("native process-tree RSS cap exceeded", "MEMORY_BUDGET"),
+        ("disk reserve", "DISK_HEADROOM"),
+        ("insufficient space for batch", "DISK_HEADROOM"),
+        ("MemorySwapMax", "CGROUP_LIMITS"),
+        ("regular atlas payload required: PREPARED.json", "PREPARED_MISSING"),
+        ("Flatboi binary SHA256 mismatch", "FLATBOI_BINARY_PIN"),
+        ("Flatboi launcher SHA256 mismatch", "FLATBOI_LAUNCHER_PIN"),
+        ("Flatboi launcher is not executable", "FLATBOI_LAUNCHER_MODE"),
+        ("unknown checkpoint recipe", "CHECKPOINT_RECIPE"),
+        ("checkpoint launcher required", "CHECKPOINT_LAUNCHER"),
+        ("Helena tool hash mismatch", "HELENA_TOOL_PIN"),
+        ("incomplete Helena inputs", "HELENA_INPUTS"),
+        ("native exit ", "NATIVE_EXIT"),
+        ("No such file or directory", "FILE_MISSING"),
+    ):
+        if any(message in detail for detail in details):
+            return code
+    return None
+
+
 class Replay:
     def __init__(self):
         self.routes = matrix()
@@ -76,13 +126,15 @@ class Replay:
         self.identity = {}
 
     @contextmanager
-    def run(self, name, *args):
+    def run(self, name, *args, evidence=None, diagnostic=None):
         from winding_field.cli import main
 
         row = self.rows[name]
         if row["status"] != "NOT_RUN":
             raise ValueError("duplicate operation")
         row.update(status="FAIL", reason="dispatch or product assertion failed")
+        if evidence:
+            row["evidence"] = evidence.copy()
         out, err = io.StringIO(), io.StringIO()
         argv = list(map(str, args))
         if name in {"surface-probe", "surface-atlas"}:
@@ -117,24 +169,28 @@ class Replay:
                     code = p.returncode
                 else:
                     code = main([*name.split(), *argv])
+            if type(code) is not int:
+                raise TypeError("expected an integer exit status")
+            row["exit_code"] = code
+            if code != 0:
+                row["reason"] = f"entry point returned {code}"
+                raise RuntimeError(f"{name}: {code}")
         except (SystemExit, Exception) as exc:
+            if "exit_code" not in row:
+                row["reason"] = f"entry point raised {type(exc).__name__}"
             if isinstance(exc, SystemExit):
                 row["exit_code"] = exc.code if type(exc.code) is int else 1
-            row.update(
-                reason=f"entry point raised {type(exc).__name__}",
-                stderr_sha256=hashlib.sha256(err.getvalue().encode()).hexdigest(),
-            )
-            print(err.getvalue(), file=sys.stderr)
+            for label, log in (("stdout", out), ("stderr", err)):
+                row[label + "_sha256"] = hashlib.sha256(
+                    log.getvalue().encode()
+                ).hexdigest()
+            if cause := failure_cause(
+                exc, stdout=out.getvalue(), stderr=err.getvalue(), diagnostic=diagnostic
+            ):
+                row["cause"] = cause
             raise
         content = out.getvalue()
-        row.update(
-            exit_code=code, stdout_sha256=hashlib.sha256(content.encode()).hexdigest()
-        )
-        if type(code) is not int or code != 0:
-            row["reason"] = f"entry point returned {code}"
-            row["stderr_sha256"] = hashlib.sha256(err.getvalue().encode()).hexdigest()
-            print(err.getvalue(), content[-500:], file=sys.stderr)
-            raise RuntimeError(f"{name}: {code}")
+        row["stdout_sha256"] = hashlib.sha256(content.encode()).hexdigest()
         try:
             result = json.loads(content)
         except ValueError:
@@ -143,6 +199,8 @@ class Replay:
             yield result
         except (SystemExit, Exception) as exc:
             row["reason"] = f"product check raised {type(exc).__name__}"
+            if cause := failure_cause(exc):
+                row["cause"] = cause
             raise
         if isinstance(result, dict):
             for key in (
@@ -161,6 +219,8 @@ class Replay:
             ):
                 if key in result and isinstance(result[key], (str, int, float)):
                     row.setdefault("observed", {})[key] = result[key]
+        if evidence:
+            row["evidence"] = evidence.copy()
         row.pop("reason")
         row.update(status="PASS")
         print("PASS", name, flush=True)
@@ -169,8 +229,14 @@ class Replay:
         try:
             group(self.run, directory(root / group.__name__))
         except (SystemExit, Exception) as exc:  # noqa: BLE001 - record failures and continue independent groups
-            traceback.print_exc()
-            self.errors.append({"group": group.__name__, "error": type(exc).__name__})
+            self.record_error(group.__name__, exc)
+
+    def record_error(self, group, exc):
+        error = {"group": group, "error": type(exc).__name__}
+        if cause := failure_cause(exc):
+            error["cause"] = cause
+        self.errors.append(error)
+        print("FAIL", group, type(exc).__name__, cause or "", file=sys.stderr)
 
     def report(self, profile, blocked):
         rows = []
@@ -1191,21 +1257,40 @@ def checkpoint(run, d):
     model = Path(os.environ["SPREZZATURA_QUAL_MODEL"]).resolve(strict=True)
     if not model.is_file():
         raise ValueError("Local model file required")
-    with run("models", "--prediction", "qual-v2", "--path", model) as r:
+    evidence = {}
+    with run(
+        "models", "--prediction", "qual-v2", "--path", model, evidence=evidence
+    ) as r:
         assert r["prediction"] == "qual-v2"
         assert r["sha256"] == sha(model) == QUAL_MODEL_SHA
+        evidence["model_sha256"] = r["sha256"]
+
+
+def checkpoint_recipe(environ):
+    recipe = environ.get("SPREZZATURA_CHECKPOINT_RECIPE", "installed-2f89bfc9")
+    if recipe not in ("installed-2f89bfc9", "historical"):
+        raise ValueError("unknown checkpoint recipe")
+    if not environ.get("SPREZZATURA_CHECKPOINT_APP"):
+        raise ValueError("checkpoint launcher required")
+    return recipe
 
 
 def historical(run, d):
     from winding_field.flattening import flatboi_checkpoint
+    from winding_field.flattening.patches import check_flatboi
 
+    recipe = checkpoint_recipe(os.environ)
     app = Path(os.environ["SPREZZATURA_CHECKPOINT_APP"]).resolve(strict=True)
+    native = check_flatboi(app, recipe, offline=True)
+    runner = sha(Path(flatboi_checkpoint.__file__))
+    evidence = {k: native[k] for k in ("recipe", "launcher_sha256", "binary_sha256")}
+    evidence["runner_sha256"] = runner
+    launcher = ["--app-run", app, "--native-recipe", recipe]
     prepared = d.parent / "constant_sheet/prepared"
     root = d / "native"
     with run(
         "constant-sheet flatten",
-        "--app-run",
-        app,
+        *launcher,
         "--prepared",
         prepared,
         "--iterations",
@@ -1214,32 +1299,58 @@ def historical(run, d):
         10,
         "--output",
         root,
+        evidence=evidence,
+        diagnostic=root / "STATUS.json",
     ):
         status = read(root / "STATUS.json")
         assert status["status"] == "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION"
-        latest = read(root / "LATEST.json")
-        assert latest["iterations"] > 0 and latest["obj_sha256"] == sha(
-            root / latest["obj"]
+        assert status["physical_acceptance"] is False
+        identity = read(root / "IDENTITY.json")
+        latest, obj = flatboi_checkpoint.load_checkpoint(root, identity)
+        assert latest is not None and latest == status["checkpoint"]
+        assert identity["app_sha256"] == native["launcher_sha256"]
+        assert identity["binary_sha256"] == native["binary_sha256"]
+        assert identity["runner_sha256"] == runner
+        assert identity["source_prepared_sha256"] == sha(prepared / "PREPARED.json")
+        assert identity["source_map_sha256"] == sha(prepared / "initial-map.npz")
+        assert identity["source_obj_sha256"] == sha(prepared / "inputmesh.obj")
+        assert 0 < latest["iterations"] == status["iterations"] <= 10
+        assert latest["iterations"] == 10 or latest["converged"]
+        assert latest["obj_sha256"] == sha(obj)
+        evidence.update(
+            obj_sha256=latest["obj_sha256"],
+            iterations=latest["iterations"],
+            identity_sha256=sha(root / "IDENTITY.json"),
+            latest_sha256=sha(root / "LATEST.json"),
         )
+    target = d / "import"
     with run(
         "constant-sheet import-native",
         "--prepared",
         prepared,
-        "--app-run",
-        app,
+        *launcher,
         "--native",
         root,
         "--runner-sha256",
-        sha(Path(flatboi_checkpoint.__file__)),
+        runner,
         "--output",
-        d / "import",
+        target,
+        evidence=evidence,
     ):
-        copied = read(d / "import/LATEST.json")
-        assert read(d / "import/STATUS.json")["status"] == "IMPORTED_CHECKPOINT"
-        assert (
-            sha(d / "import" / copied["obj"])
-            == latest["obj_sha256"]
-            == copied["obj_sha256"]
+        receipt = read(target / "IMPORTED.json")
+        assert receipt["source_identity_sha256"] == evidence["identity_sha256"]
+        assert receipt["source_latest_sha256"] == evidence["latest_sha256"]
+        assert receipt["checkpoint"] == latest
+        assert receipt["physical_acceptance"] is False
+        imported = dict(identity, import_sha256=sha(target / "IMPORTED.json"))
+        assert read(target / "IDENTITY.json") == imported
+        copied, copy = flatboi_checkpoint.load_checkpoint(target, imported)
+        assert copied == dict(latest, identity=imported, obj="imported/checkpoint.obj")
+        assert read(target / "STATUS.json")["status"] == "IMPORTED_CHECKPOINT"
+        assert sha(copy) == latest["obj_sha256"] == copied["obj_sha256"]
+        evidence.update(
+            import_sha256=imported["import_sha256"],
+            imported_latest_sha256=sha(target / "LATEST.json"),
         )
 
 
@@ -1288,7 +1399,10 @@ def execute(profile):
             blocked["models"] = (
                 "Requires a pinned Qual V2 checkpoint in SPREZZATURA_QUAL_MODEL."
             )
-        if os.environ.get("SPREZZATURA_CHECKPOINT_APP"):
+        if (
+            "SPREZZATURA_CHECKPOINT_APP" in os.environ
+            or "SPREZZATURA_CHECKPOINT_RECIPE" in os.environ
+        ):
             groups.append(historical)
         else:
             for operation in ("constant-sheet flatten", "constant-sheet import-native"):
@@ -1299,8 +1413,7 @@ def execute(profile):
             for group in groups:
                 suite.exercise(group, Path(tmp))
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - preserve setup failures in the mandatory report
-        traceback.print_exc()
-        suite.errors.append({"group": "setup", "error": type(exc).__name__})
+        suite.record_error("setup", exc)
     return suite.report(profile, blocked)
 
 
@@ -1315,7 +1428,13 @@ def main():
         out.write("\n")
     for row in result["operations"]:
         if row["status"] != "PASS":
-            print(row["status"], row["host_path"], row["reason"], file=sys.stderr)
+            print(
+                row["status"],
+                row["host_path"],
+                row["reason"],
+                row.get("cause", ""),
+                file=sys.stderr,
+            )
     print(json.dumps(result["counts"]))
     return 0 if result["profile_checks_passed"] else 1
 

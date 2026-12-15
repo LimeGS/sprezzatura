@@ -4,6 +4,7 @@
 #include "wf/qual.hpp"
 #include "wf/ridge.hpp"
 #include "arrays_detail.hpp"
+#include "stream_worker.hpp"
 #include "system_error.hpp"
 
 #include <algorithm>
@@ -190,182 +191,46 @@ template<class Body> void parallel(Index threads, Index count, Body&& body) {
     if (error) std::rethrow_exception(error);
 }
 
-template<class T> class Channel {
-    std::mutex guard;
-    std::condition_variable space, items;
-    std::deque<T> queue;
-    Index limit;
-    bool closed = false, broken = false;
-public:
-    explicit Channel(Index capacity) : limit(capacity) {}
-    void push(T value) {
-        std::unique_lock lock(guard);
-        space.wait(lock, [&] { return queue.size() < limit || broken; });
-        if (broken) throw std::runtime_error("fibre stream interrupted");
-        queue.push_back(std::move(value));
-        items.notify_one();
-    }
-    bool pop(std::vector<T>& out, Index most) {
-        std::unique_lock lock(guard);
-        items.wait(lock, [&] { return !queue.empty() || closed || broken; });
-        if (broken) throw std::runtime_error("fibre stream interrupted");
-        if (queue.empty()) return false;
-        while (!queue.empty() && out.size() < most) {
-            out.push_back(std::move(queue.front()));
-            queue.pop_front();
-        }
-        space.notify_all();
-        return true;
-    }
-    void close() {
-        std::lock_guard lock(guard);
-        closed = true;
-        items.notify_all();
-    }
-    void abort() {
-        std::lock_guard lock(guard);
-        broken = true;
-        items.notify_all();
-        space.notify_all();
-    }
-};
+template<class T> using Channel = stream::Channel<T>;
 
 // One worker per device loads the weights once. A private duplex socket at
 // child fd 0 carries whole batches, so no window or map touches the disk.
-class Worker {
-    int fd = -1;
-    pid_t pid = -1;
-    std::function<bool()> stop;
-
-    void receive(U8* data, Index count) {
-        for (Index done = 0; done < count;) {
-            if (stop()) throw std::runtime_error("fibre stream interrupted");
-            pollfd p{fd, POLLIN, 0};
-            const int rc = poll(&p, 1, 100);
-            if (!rc || (rc < 0 && errno == EINTR)) continue;
-            require(rc > 0, "presence worker socket failed");
-            const auto n = recv(fd, data+done, count-done, 0);
-            if (n < 0 && errno == EINTR) continue;
-            require(n > 0, "presence worker failed");
-            done += Index(n);
-        }
-    }
-    void transmit(const U8* data, Index count) {
-#ifdef MSG_NOSIGNAL
-        constexpr int flags = MSG_NOSIGNAL;
-#else
-        constexpr int flags = 0;
-#endif
-        for (Index done = 0; done < count;) {
-            if (stop()) throw std::runtime_error("fibre stream interrupted");
-            pollfd p{fd, POLLOUT, 0};
-            const int rc = poll(&p, 1, 100);
-            if (!rc || (rc < 0 && errno == EINTR)) continue;
-            require(rc > 0, "presence worker socket failed");
-            const auto n = send(fd, data+done, count-done, flags|MSG_DONTWAIT);
-            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-            require(n > 0, "presence worker unavailable");
-            done += Index(n);
-        }
+class Worker : public stream::Worker {
+    static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
+                                            const std::string& device, const Path& stage,
+                                            const Settings& s) {
+        return {executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
+                "--stream", std::to_string(s.window), std::to_string(s.border),
+                std::to_string(s.batch), s.precision, s.engine,
+                s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
            const Path& stage, const Settings& s, std::function<bool()> interrupted)
-        : stop(std::move(interrupted)) {
-        std::string a[]{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
-                        "--stream", std::to_string(s.window), std::to_string(s.border),
-                        std::to_string(s.batch), s.precision, s.engine,
-                        s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};
-        std::vector<char*> argv;
-        for (auto& text : a) argv.push_back(text.data());
-        argv.push_back(nullptr);
-        int pair[2];
-        require(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair), "cannot open worker socket");
-        // Later workers must not inherit this end, or the first never sees it close.
-        require(fcntl(pair[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0,
-                "worker socket options");
-        posix_spawn_file_actions_t actions;
-        int rc = posix_spawn_file_actions_init(&actions);
-        if (!rc) {
-            rc = posix_spawn_file_actions_addclose(&actions, pair[0]);
-            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO);
-            if (!rc) rc = posix_spawn_file_actions_addclose(&actions, pair[1]);
-            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
-            if (!rc) rc = posix_spawn(&pid, executable.c_str(), &actions, nullptr, argv.data(), environ);
-            posix_spawn_file_actions_destroy(&actions);
-        }
-        close(pair[1]);
-        if (rc) {
-            close(pair[0]);
-            throw std::runtime_error("cannot launch presence worker");
-        }
-        fd = pair[0];
-#ifndef MSG_NOSIGNAL
-        int yes = 1;
-        require(!setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "worker socket options");
-#endif
-    }
-    Worker(const Worker&) = delete;
-    Worker& operator=(const Worker&) = delete;
-    ~Worker() {
-        if (fd >= 0) close(fd);
-        if (pid > 0) {
-            kill(pid, SIGKILL);
-            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
-        }
-    }
-    // The worker reports once after it has loaded and checked the weights.
-    void ready() {
-        U8 mark = 0;
-        receive(&mark, 1);
-        require(mark == 'R', "presence worker did not start");
-    }
+        : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
+                         "presence worker") {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
-        const std::uint32_t n = std::uint32_t(count);
-        const U8 head[5]{'B', U8(n), U8(n >> 8), U8(n >> 16), U8(n >> 24)};
-        transmit(head, 5);
+        request(count);
         transmit(windows, count*window_bytes);
-        U8 mark = 0;
-        receive(&mark, 1);
-        require(mark == 'Y', "presence worker rejected a batch");
+        answered();
         receive(cores, count*core_bytes);
     }
     // Ridge nodes of both families for each window, at most `limit` per family.
     void measure(const U8* windows, Index count, Index window_bytes, Index limit,
                  std::vector<std::vector<RidgeNode>>& nodes) {
-        const std::uint32_t n = std::uint32_t(count);
-        const U8 head[5]{'B', U8(n), U8(n >> 8), U8(n >> 16), U8(n >> 24)};
-        transmit(head, 5);
+        request(count);
         transmit(windows, count*window_bytes);
-        U8 mark = 0;
-        receive(&mark, 1);
-        require(mark == 'Y', "presence worker rejected a batch");
+        answered();
         nodes.assign(2*count, {});
         for (auto& list : nodes) {
             U8 size[4];
             receive(size, 4);
             const Index length = Index(size[0]) | Index(size[1]) << 8 | Index(size[2]) << 16 | Index(size[3]) << 24;
-            require(length <= limit, "presence worker returned too many nodes");
+            fail(length <= limit, "returned too many nodes");
             list.resize(length);
             static_assert(sizeof(RidgeNode) == 40);
             if (length) receive(reinterpret_cast<U8*>(list.data()), length*sizeof(RidgeNode));
         }
-    }
-    void finish() {
-        close(fd);
-        fd = -1;
-        int status = 0;
-        for (int i = 0; i < 600; ++i) {
-            const auto child = waitpid(pid, &status, WNOHANG);
-            if (child == pid) {
-                pid = -1;
-                require(WIFEXITED(status) && !WEXITSTATUS(status), "presence worker failed on shutdown");
-                return;
-            }
-            require(child == 0 || errno == EINTR, "cannot reap presence worker");
-            usleep(50000);
-        }
-        throw std::runtime_error("presence worker shutdown timeout");
     }
 };
 
@@ -1176,7 +1041,7 @@ class Stream {
 public:
     Stream(const Settings& settings, const ArrayReader& reader, const RunOptions& run)
         : s(settings), ct(reader), options(run), core(s.window-2*s.border), half(core/2),
-          plane(s.size[1]*s.size[2]), jobs(4*s.batch), replies(2), blocks(~Index{0}) {
+          plane(s.size[1]*s.size[2]), jobs(4*s.batch, "fibre stream"), replies(2, "fibre stream"), blocks(~Index{0}, "fibre stream") {
         for (int d = 0; d < 3; ++d) {
             cells[d] = s.size[d]/2;
             windows[d] = (cells[d]+half-1)/half;

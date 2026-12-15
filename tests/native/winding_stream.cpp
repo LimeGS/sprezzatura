@@ -1,0 +1,324 @@
+#include "wf/winding_stream.hpp"
+#include "wf/arrays.hpp"
+#include "wf/json.hpp"
+
+#include <zlib.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <unistd.h>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace wf::flow;
+using U8 = unsigned char;
+using Index = std::size_t;
+
+void check(bool ok, const std::string& why) {
+    if (!ok) throw std::runtime_error(why);
+}
+template<typename F> void reject(F f, const char* what) {
+    try { f(); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error(std::string("expected winding stream refusal: ") + what);
+}
+struct Scratch {
+    Path dir;
+    Scratch() {
+        auto name = (fs::temp_directory_path()/"wf-winding-XXXXXX").string();
+        check(mkdtemp(name.data()), "scratch");
+        dir = name;
+    }
+    ~Scratch() { std::error_code ec; fs::remove_all(dir, ec); }
+};
+
+bool read_all(void* data, Index count) {
+    auto* p = static_cast<char*>(data);
+    for (Index done = 0; done < count;) {
+        const auto n = ::read(0, p+done, count-done);
+        if (n <= 0) return false;
+        done += Index(n);
+    }
+    return true;
+}
+bool write_all(const void* data, Index count) {
+    auto* p = static_cast<const char*>(data);
+    for (Index done = 0; done < count;) {
+        const auto n = ::write(0, p+done, count-done);
+        if (n <= 0) return false;
+        done += Index(n);
+    }
+    return true;
+}
+
+// --- a minimal uncompressed NPZ writer for the stand-in worker -------------------------
+
+void put(std::string& out, std::uint64_t v, int bytes) {
+    for (int b = 0; b < bytes; ++b) out.push_back(char(v >> (8*b)));
+}
+
+std::string npy(const std::string& descr, const std::vector<Index>& shape, const void* data, Index bytes) {
+    std::string dims;
+    for (auto n : shape) dims += std::to_string(n) + ", ";
+    std::string header = "{'descr': '" + descr + "', 'fortran_order': False, 'shape': (" + dims + "), }";
+    while ((10 + header.size() + 1) % 64) header.push_back(' ');
+    header.push_back('\n');
+    std::string out("\x93NUMPY\x01\x00", 8);
+    put(out, header.size(), 2);
+    out += header;
+    out.append(static_cast<const char*>(data), bytes);
+    return out;
+}
+
+std::string npz(const std::vector<std::pair<std::string,std::string>>& members) {
+    std::string out, central;
+    for (const auto& [key, body] : members) {
+        const std::string name = key + ".npy";
+        const auto crc = crc32(0, reinterpret_cast<const Bytef*>(body.data()), uInt(body.size()));
+        const auto offset = out.size();
+        put(out, 0x04034b50, 4); put(out, 20, 2); put(out, 0, 2); put(out, 0, 2);
+        put(out, 0, 2); put(out, 0, 2); put(out, crc, 4); put(out, body.size(), 4);
+        put(out, body.size(), 4); put(out, name.size(), 2); put(out, 0, 2);
+        out += name;
+        out += body;
+        put(central, 0x02014b50, 4); put(central, 20, 2); put(central, 20, 2); put(central, 0, 2);
+        put(central, 0, 2); put(central, 0, 2); put(central, 0, 2); put(central, crc, 4);
+        put(central, body.size(), 4); put(central, body.size(), 4); put(central, name.size(), 2);
+        put(central, 0, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 2);
+        put(central, 0, 4); put(central, offset, 4);
+        central += name;
+    }
+    const auto at = out.size();
+    out += central;
+    put(out, 0x06054b50, 4); put(out, 0, 2); put(out, 0, 2); put(out, members.size(), 2);
+    put(out, members.size(), 2); put(out, central.size(), 4); put(out, at, 4); put(out, 0, 2);
+    return out;
+}
+
+// The synthetic model reads the CT as phase. Probability is CT/255 and the
+// normal is the CT gradient. On device "flip" some windows (picked by a
+// coarse hash of their bytes) come out turned over; the host must undo it.
+std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio, bool air, bool flip) {
+    Index nodes[3];
+    for (int d = 0; d < 3; ++d) nodes[d] = (shape[d]+ratio-1)/ratio;
+    const Index count = nodes[0]*nodes[1]*nodes[2];
+    std::vector<float> prob(count), phase(count), normal(3*count), feather(count, 1.f);
+    std::vector<double> grad(3*count);
+    std::vector<std::uint16_t> embedding(2*count);
+    Index sum = 0;
+    for (auto c : ct) sum += c;
+    const float s = flip && (sum / 997) % 2 ? -1.f : 1.f;
+    const auto at = [&](Index z, Index y, Index x) {
+        return double(ct[(std::min(z, shape[0]-1)*shape[1] + std::min(y, shape[1]-1))*shape[2] +
+                         std::min(x, shape[2]-1)]);
+    };
+    Index i = 0;
+    for (Index z = 0; z < nodes[0]; ++z)
+        for (Index y = 0; y < nodes[1]; ++y)
+            for (Index x = 0; x < nodes[2]; ++x, ++i) {
+                if (air) continue;
+                const Index vz = z*ratio, vy = y*ratio, vx = x*ratio;
+                const double c = at(vz, vy, vx);
+                const double g[3]{at(vz, vy, vx+1) - at(vz, vy, vx ? vx-1 : 0),
+                                  at(vz, vy+1, vx) - at(vz, vy ? vy-1 : 0, vx),
+                                  at(vz+1, vy, vx) - at(vz ? vz-1 : 0, vy, vx)};
+                const double length = std::sqrt(g[0]*g[0] + g[1]*g[1] + g[2]*g[2]);
+                prob[i] = float(c/255.);
+                phase[i] = s*float(c);
+                for (int d = 0; d < 3; ++d) {
+                    grad[3*i+d] = s*g[d];
+                    normal[3*i+d] = length > 0 ? float(s*g[d]/length) : 0.f;
+                }
+            }
+    const std::vector<Index> scalar{nodes[0], nodes[1], nodes[2]};
+    const std::vector<Index> vector{nodes[0], nodes[1], nodes[2], 3}, embed{nodes[0], nodes[1], nodes[2], 2};
+    return npz({{"surface_prob", npy("<f4", scalar, prob.data(), 4*count)},
+                {"normal_xyz", npy("<f4", vector, normal.data(), 12*count)},
+                {"phase", npy("<f4", scalar, phase.data(), 4*count)},
+                {"grad_phi_xyz", npy("<f8", vector, grad.data(), 24*count)},
+                {"feather", npy("<f4", scalar, feather.data(), 4*count)},
+                {"embedding", npy("<f2", embed, embedding.data(), 4*count)}});
+}
+
+// Stand-in worker: argv = exe winding-surface DEVICE CHECKPOINT STAGE --stream
+// RATIO SPACING INVALID BATCH ENGINE.
+int provider(char** argv) {
+    const std::string device = argv[2];
+    const Index ratio = std::stoul(argv[6]), batch = std::stoul(argv[9]);
+    if (device == "fail") return 1;
+    if (!write_all("R", 1)) return 1;
+    for (;;) {
+        U8 head[5];
+        if (!read_all(head, 1)) return 0;
+        if (head[0] != 'B' || !read_all(head+1, 4)) return 1;
+        const Index count = Index(head[1]) | Index(head[2]) << 8;
+        if (!count || count > batch) return 1;
+        std::string reply("Y");
+        for (Index w = 0; w < count; ++w) {
+            std::uint32_t meta[4];
+            if (!read_all(meta, 16)) return 1;
+            const Index shape[3]{meta[0], meta[1], meta[2]};
+            std::vector<U8> ct(shape[0]*shape[1]*shape[2]);
+            if (!read_all(ct.data(), ct.size())) return 1;
+            const auto archive = reduce(ct, shape, ratio, meta[3] == 1, device == "flip");
+            put(reply, archive.size(), 8);
+            reply += archive;
+        }
+        if (!write_all(reply.data(), reply.size())) return 1;
+    }
+}
+
+constexpr Index Z = 96, Y = 80, X = 80, ratio = 2, window = 32;
+
+// Radial CT about the volume axis; zero (invalid) above z 64.
+void write_ct(const Path& root) {
+    Array ct;
+    ct.shape = {Z, Y, X};
+    ct.data.resize(Z*Y*X);
+    Index i = 0;
+    for (Index z = 0; z < Z; ++z)
+        for (Index y = 0; y < Y; ++y)
+            for (Index x = 0; x < X; ++x, ++i) {
+                const double r = std::hypot(double(x)-39.5, double(y)-39.5);
+                ct.data[i] = z >= 64 ? 0. : std::round(10. + 3.*r);
+            }
+    save_array(root/"ct.npy", ct, "|u1");
+}
+
+std::vector<Index> starts(Index extent) {
+    std::vector<Index> out{0};
+    while (out.back() + window < extent) out.push_back(std::min(out.back() + 24, extent - window));
+    return out;
+}
+
+void write_plan(const Path& root) {
+    fs::create_directories(root/"plan"/"winding-surface");
+    std::string windows;
+    const auto zs = starts(Z), ys = starts(Y), xs = starts(X);
+    for (Index a = 0; a < zs.size(); ++a)
+        for (Index b = 0; b < ys.size(); ++b)
+            for (Index c = 0; c < xs.size(); ++c) {
+                char id[64];
+                std::snprintf(id, sizeof id, "w%04zu_%04zu_%04zu", a, b, c);
+                if (!windows.empty()) windows += ",";
+                windows += std::string(R"({"id":")") + id + R"(","lo_zyx":[)" + std::to_string(zs[a]) +
+                           "," + std::to_string(ys[b]) + "," + std::to_string(xs[c]) +
+                           R"(],"shape_zyx":[32,32,32]})";
+            }
+    std::ofstream(root/"plan"/"winding-surface"/"PLAN.json")
+        << R"({"schema":"winding-surface-scroll-v1","recipe":"atlas-winding-scroll-reduced-v1",)"
+        << R"("ratio":2,"window":32,"overlap":8,"batch":3,"compile":false,"invalid_value":0,)"
+        << R"("air_max":null,"model_path":null,"voxel_spacing_um":8.0,"origin_xyz":[0,0,0],)"
+        << R"("frame":"synthetic","windows":[)" << windows << "]}";
+}
+
+Json run(const Path& root, const Path& self, const std::string& devices, const std::string& config) {
+    std::ofstream(root/"winding.json") << config;
+    std::ofstream(root/"weights.pt") << "synthetic";
+    RunOptions o;
+    o.output = root/"plan";
+    return parse_json(winding_stream(root/"winding.json", self, root/"weights.pt", devices, o));
+}
+
+void cases(const Path& root, const Path& self) {
+    write_ct(root);
+    write_plan(root);
+    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2})";
+    reject([&] { run(root, self, "cpu", R"({"schema":"other","ct":"ct.npy"})"); }, "schema");
+    reject([&] { run(root, self, "cpu", R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","x":1})"); },
+           "unknown key");
+    reject([&] { run(root, Path("relative"), "cpu", config); }, "relative provider");
+    reject([&] { run(root, self, "fail", config); }, "worker failure");
+
+    const auto first = run(root, self, "flip,flip", config);
+    check(first.at("status").str() == "READY", "first run not ready");
+    const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
+    check(first.at("windows").size_value() == total, "window count");
+    // Windows starting at z 64 hold only the invalid value.
+    const Index air = starts(Y).size()*starts(X).size();
+    check(first.at("air_windows").size_value() == air, "air windows");
+
+    const auto folder = root/"plan"/"winding-surface";
+    const auto manifest = read_json(folder/"winding_tiles.json");
+    check(manifest.at("schema").str() == "winding-tiles-v1", "manifest schema");
+    check(manifest.at("frame").str() == "synthetic", "manifest frame");
+    check(manifest.at("voxel_um").number() == 16., "manifest node spacing");
+    const auto& tiles = manifest.at("tiles").array();
+    const auto& signs = manifest.at("tile_signs").array();
+    check(tiles.size() == total && signs.size() == total, "manifest tiles");
+    check(manifest.at("sync").at("frustrated_edges").size_value() == 0, "frustrated edges");
+    check(manifest.at("sync").at("outward").at("applied").boolean(), "outward not applied");
+    std::map<std::string,int> expected;
+    for (Index i = 0; i < total; ++i) {
+        const auto& tile = tiles[i];
+        const auto id = tile.at("id").str();
+        const auto archive = folder/tile.at("path").str();
+        check(file_hash(archive) == tile.at("sha256").str(), "tile hash");
+        check(read_json(folder/"tiles"/(id+".json")).at("sha256").str() == tile.at("sha256").str(),
+              "record hash");
+        const auto prob = load_npz(archive, "surface_prob");
+        check(prob.shape == std::vector<Index>{16, 16, 16}, "tile node shape");
+        const auto phase = load_npz(archive, "phase");
+        double weighted = 0;
+        for (Index k = 0; k < prob.data.size(); ++k) weighted += prob.data[k]*phase.data[k];
+        if (weighted == 0) continue; // air
+        // The radial phase rises outward, so a turned-over window needs sign -1.
+        const int want = weighted > 0 ? 1 : -1;
+        expected[id] = want;
+        check(int(signs[i].number()) == want, "sign of " + id);
+    }
+    check(expected.size() == total-air, "every surface window was checked");
+    Index flipped = 0;
+    for (const auto& [id, sign] : expected) flipped += sign < 0;
+    check(flipped > 0 && flipped < expected.size(), "the stand-in turned some windows over");
+
+    // A published grid answers at once, even if no worker could start.
+    check(run(root, self, "fail", config).at("status").str() == "READY", "published rerun");
+
+    // Resume: only the missing window is inferred; the signs are the same.
+    const auto victim = tiles[5].at("id").str();
+    fs::remove(folder/"winding_tiles.json");
+    fs::remove(folder/"tiles"/(victim+".npz"));
+    const auto resumed = run(root, self, "flip", config);
+    check(resumed.at("windows_inferred").size_value() == 1, "resume inferred more than the gap");
+    check(resumed.at("windows_kept").size_value() == total-1, "resume kept count");
+    const auto again = read_json(folder/"winding_tiles.json").at("tile_signs").array();
+    for (Index i = 0; i < total; ++i)
+        check(again[i].number() == signs[i].number(), "resumed signs differ");
+
+    // A changed record is not trusted: the window is inferred again.
+    fs::remove(folder/"winding_tiles.json");
+    std::ofstream(folder/"tiles"/(victim+".json")) << R"({"sha256":"0","lo_zyx":[0,0,0],"shape_zyx":[32,32,32]})";
+    check(run(root, self, "flip", config).at("windows_inferred").size_value() == 1, "stale record kept");
+
+    // A window outside the CT is refused.
+    fs::remove(folder/"winding_tiles.json");
+    write_plan(root);
+    {
+        auto text = read_json(folder/"PLAN.json").dump();
+        const auto at = text.find("\"lo_zyx\":[0,0,0]");
+        check(at != std::string::npos, "plan text");
+        text.replace(at, 16, "\"lo_zyx\":[90,0,0]");
+        std::ofstream(folder/"PLAN.json", std::ios::trunc) << text;
+    }
+    reject([&] { run(root, self, "flip", config); }, "window outside the CT");
+}
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    if (argc == 11 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream")
+        return provider(argv);
+    check(argc == 1, "unknown test arguments");
+    Scratch root;
+    cases(root.dir, fs::canonical(argv[0]));
+    return 0;
+} catch (const std::exception& ex) {
+    std::cerr << ex.what() << '\n';
+    return 1;
+}

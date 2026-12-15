@@ -94,20 +94,21 @@ struct SplitHeads {
 };
 
 // Softmax weights of each row in place, not yet divided by their sum: the largest value of
-// each row in two steps over segments, then exp(x - largest) of each value.
-constexpr Size SOFTMAX_SEGMENT = 256;
+// each row in two steps, then exp(x - largest) of each value. A chunk of scores holds fewer
+// than 2^32 values, so the kernels divide 32-bit indices.
+constexpr Size SOFTMAX_LANES = 256;
 
-// Largest value of one segment: item = row*segments + segment.
-struct SegmentMax {
+// Largest value of one lane of a row, the columns lane, lane + LANES, ...: item = row*LANES + lane.
+// Neighbouring items read neighbouring values.
+struct LaneMax {
     Real rows;
-    Size width, segments;
+    Size width;
     float* partial;
     WF_NN_FN void operator()(Size i) const {
-        const Size first = i%segments*SOFTMAX_SEGMENT;
-        const Size end = first+SOFTMAX_SEGMENT < width ? first+SOFTMAX_SEGMENT : width;
-        const Size row = i/segments*width;
-        float top = rows.get(row+first);
-        for (Size j = first+1; j < end; ++j) {
+        const std::uint32_t item = std::uint32_t(i), lane = item%std::uint32_t(SOFTMAX_LANES);
+        const Size row = Size(item/std::uint32_t(SOFTMAX_LANES))*width;
+        float top = -INFINITY;
+        for (Size j = lane; j < width; j += SOFTMAX_LANES) {
             const float value = rows.get(row+j);
             if (value > top) top = value;
         }
@@ -118,12 +119,11 @@ struct SegmentMax {
 // The largest partial value of each row.
 struct RowMax {
     const float* partial;
-    Size segments;
     float* out;
     WF_NN_FN void operator()(Size row) const {
-        const float* p = partial + row*segments;
+        const float* p = partial + row*SOFTMAX_LANES;
         float value = p[0];
-        for (Size j = 1; j < segments; ++j) value = p[j] > value ? p[j] : value;
+        for (Size j = 1; j < SOFTMAX_LANES; ++j) value = p[j] > value ? p[j] : value;
         out[row] = value;
     }
 };
@@ -132,7 +132,9 @@ struct ScoreExp {
     Real rows;
     Size width;
     const float* top;
-    WF_NN_FN void operator()(Size i) const { rows.set(i, expf(rows.get(i)-top[i/width])); }
+    WF_NN_FN void operator()(Size i) const {
+        rows.set(i, expf(rows.get(i)-top[std::uint32_t(i)/std::uint32_t(width)]));
+    }
 };
 
 // Attention sums [n*heads, count, width+1] of the query rows from `first`, divided by the sum

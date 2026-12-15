@@ -1,7 +1,39 @@
 #pragma once
 #include "kernels_tokens.hpp"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
 namespace wf::nn {
+
+// Stage times of the attention, printed at exit when SPREZZATURA_NN_PROFILE is 1.
+struct AttentionTimes {
+    bool on = false;
+    double seconds[6]{};
+    std::size_t narrow = 0, wide = 0;
+    std::chrono::steady_clock::time_point last;
+    AttentionTimes() {
+        const char* text = std::getenv("SPREZZATURA_NN_PROFILE");
+        on = text && text[0] == '1' && !text[1];
+    }
+    void lap(int stage) {
+        const auto now = std::chrono::steady_clock::now();
+        if (stage >= 0) seconds[stage] += std::chrono::duration<double>(now-last).count();
+        last = now;
+    }
+    ~AttentionTimes() {
+        if (!on || !(narrow+wide)) return;
+        const char* names[6]{"split heads", "scores product", "row maximum", "exponential", "values product", "join heads"};
+        std::fprintf(stderr, "sprezzatura-nn attention stages: %zu calls with float16 scores, %zu with float32 scores\n",
+                     narrow, wide);
+        for (int i = 0; i < 6; ++i) std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
+    }
+};
+inline AttentionTimes& attention_times() {
+    static AttentionTimes times;
+    return times;
+}
 
 template<class Exec> Tensor Engine<Exec>::tokens(const Tensor& x, const Buffer& prefix, Size count) {
     const auto& s = x.shape;
@@ -54,31 +86,41 @@ Tensor Engine<Exec>::attend(const Tensor& qkv, const Buffer& q_weight, const Buf
     const Size rows = s.n*heads*tokens;
     auto q = exec.allocate(rows*width*bytes), k = exec.allocate(rows*width*bytes);
     auto v = exec.allocate(rows*(width+1)*bytes);
+    AttentionTimes& times = attention_times();
+    const auto lap = [&](int stage) { if (times.on) { exec.wait(); times.lap(stage); } };
+    lap(-1);
     exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
                                   raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
                                   eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}});
+    lap(0);
     auto y = make({s.n, heads*width, 1, 1, tokens});
     // Query rows of all heads in chunks whose scores stay near 1 GiB.
     const Size batch = s.n*heads;
     const Size chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << (narrow ? 29 : 28))/(batch*tokens)));
-    const Size segments = (tokens+op::SOFTMAX_SEGMENT-1)/op::SOFTMAX_SEGMENT;
     auto scores = exec.allocate(batch*chunk*tokens*bytes);
     auto mixed = buffer<float>(batch*chunk*(width+1));
-    auto partial = buffer<float>(batch*chunk*segments), top = buffer<float>(batch*chunk);
+    auto partial = buffer<float>(batch*chunk*op::SOFTMAX_LANES), top = buffer<float>(batch*chunk);
     const op::Real weights{scores.get(), narrow};
     const float scale = 1/std::sqrt(float(width));
     for (Size first = 0; first < tokens; first += chunk) {
         const Size count = std::min(chunk, tokens-first);
+        lap(-1);
         exec.product(static_cast<char*>(q.get())+first*width*bytes, tokens*width, k.get(), tokens*width,
                      scores.get(), count*tokens, batch, count, tokens, width, true, scale, narrow, narrow);
+        lap(1);
         const Size rows_now = batch*count;
-        exec.run(rows_now*segments, op::SegmentMax{weights, tokens, segments, raw<float>(partial.data)});
-        exec.run(rows_now, op::RowMax{raw<float>(partial.data), segments, raw<float>(top.data)});
+        exec.run(rows_now*op::SOFTMAX_LANES, op::LaneMax{weights, tokens, raw<float>(partial.data)});
+        exec.run(rows_now, op::RowMax{raw<float>(partial.data), raw<float>(top.data)});
+        lap(2);
         exec.run(rows_now*tokens, op::ScoreExp{weights, tokens, raw<float>(top.data)});
+        lap(3);
         exec.product(scores.get(), count*tokens, v.get(), tokens*(width+1), mixed.data.get(), count*(width+1), batch,
                      count, width+1, tokens, false, 1, narrow, false);
+        lap(4);
         exec.run(rows_now*width, op::JoinHeads{raw<float>(mixed.data), span(y), map(y), heads, width, count, first});
+        lap(5);
     }
+    if (times.on) ++(narrow ? times.narrow : times.wide);
     return y;
 }
 

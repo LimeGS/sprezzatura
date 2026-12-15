@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace wf::nn {
@@ -12,6 +13,7 @@ namespace {
 class Profiled final : public Backend {
     std::unique_ptr<Backend> inner_;
     std::map<std::string, std::pair<double, std::size_t>> times_;
+    std::set<std::pair<const void*, std::size_t>> seen_;
 
     // The device finishes its queue before and after each operation, so the time belongs to the operation.
     template<class F> auto timed(const char* name, F&& f) {
@@ -58,7 +60,9 @@ public:
         const bool large = x.shape.voxels() >= 96*96*96;
         const char* name = layer.transposed ? "transposed conv" : layer.kernel[0] == 1
             ? (large ? "conv 1 large" : "conv 1 small") : (large ? "conv 3+ large" : "conv 3+ small");
-        return timed(name, [&] { return inner_->apply(layer, x); });
+        // The first call of a layer on a shape holds the algorithm search of cuDNN.
+        const bool fresh = seen_.insert({layer.state.get(), x.shape.count()}).second;
+        return timed(fresh ? "conv first calls" : name, [&] { return inner_->apply(layer, x); });
     }
     void standardise(Tensor& x, float floor) override {
         timed("standardise", [&] { inner_->standardise(x, floor); return 0; });

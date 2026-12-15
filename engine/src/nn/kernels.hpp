@@ -8,6 +8,7 @@
 #include <cstring>
 
 #ifdef __CUDACC__
+#include <cuda_fp16.h>
 #define WF_NN_FN __host__ __device__ inline
 #else
 #define WF_NN_FN inline
@@ -35,6 +36,9 @@ WF_NN_FN std::uint16_t to_bf16(float value) {
 
 // Round to nearest, ties to even.
 WF_NN_FN std::uint16_t to_half(float value) {
+#ifdef __CUDA_ARCH__
+    return __half_as_ushort(__float2half(value));
+#else
     std::uint32_t x;
     memcpy(&x, &value, 4);
     const std::uint32_t sign = x >> 16 & 0x8000u;
@@ -56,9 +60,13 @@ WF_NN_FN std::uint16_t to_half(float value) {
     const std::uint32_t rest = m & 0x1fffu;
     if (rest > 0x1000u || (rest == 0x1000u && (half & 1))) ++half;
     return std::uint16_t(sign | half);
+#endif
 }
 
 WF_NN_FN float from_half(std::uint16_t bits) {
+#ifdef __CUDA_ARCH__
+    return __half2float(__ushort_as_half(bits));
+#else
     const std::uint32_t sign = std::uint32_t(bits & 0x8000u) << 16, e = bits >> 10 & 31u, m = bits & 0x3ffu;
     std::uint32_t x;
     if (e == 0) {
@@ -73,6 +81,7 @@ WF_NN_FN float from_half(std::uint16_t bits) {
     float out;
     memcpy(&out, &x, 4);
     return out;
+#endif
 }
 
 // Attention operands in float32 or float16.

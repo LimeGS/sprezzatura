@@ -6,7 +6,8 @@ add_library(wf_cpu STATIC
   src/solvers/consensus.cpp
   src/solvers/field_system.cpp)
 target_compile_features(wf_cpu PUBLIC cxx_std_20)
-target_include_directories(wf_cpu PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(wf_cpu PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:include>")
 target_link_libraries(wf_cpu PRIVATE OpenSSL::Crypto Threads::Threads)
 set_target_properties(wf_cpu PROPERTIES
   POSITION_INDEPENDENT_CODE ON
@@ -69,7 +70,10 @@ install(FILES
   include/wf/energy.h include/wf/exact.h include/wf/plan.h
   include/wf/restrict.h include/wf/checkpoint.h
   DESTINATION include/wf)
-install(TARGETS wf_cpu ARCHIVE DESTINATION lib)
+if(NOT WF_WORKFLOW)
+  install(TARGETS wf_cpu ARCHIVE DESTINATION lib)
+endif()
+set_target_properties(wf_cpu PROPERTIES EXPORT_NAME cpu)
 install(FILES
   include/wf/prepared.hpp include/wf/grid.hpp include/wf/consensus.hpp include/wf/field.hpp
   DESTINATION include/wf)

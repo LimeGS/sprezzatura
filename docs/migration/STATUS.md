@@ -3,6 +3,21 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## In-process workflow SDK · 15 December 2026
+
+`libsprezzatura` runs every command of the native executable in process
+through the C ABI `sz_*_v1` and also exports the whole host C ABI `wf_*_v1`.
+The `cpp-sdk` install component adds the CMake package `Sprezzatura`
+(`Sprezzatura::sdk`, `Sprezzatura::workflow`, `Sprezzatura::cpu`). Python
+gains `sprezzatura.workflow` and the generated `sprezzatura.commands` (67
+commands) plus bindings of `wf_robust_weights_v1`, `wf_last_error_v1`,
+`wf_cuda_get_identity_v1` and the CUDA cell solves. See
+[the workflow SDK](../ref/workflow-sdk.md) and contracts C-SDK-022 to C-SDK-024.
+On this Linux x86-64 CPU VM: Release build, CTest 88 of 88 (with the new
+`workflow-sdk` and `workflow-sdk-python`), an installed `find_package`
+consumer, `make check-fast` and `make verify-pilot`. Open: Doxygen, the CUDA
+cell and identity checks, the relation test with Core and PyTorch, macOS.
+
 ## Repository layout reorganization · 15 December 2026
 
 The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),
@@ -21,6 +36,29 @@ the rational/Schwarz pilot oracles (`make verify-pilot`), and Python-free
 `package-cpp.sh` packaging. Doxygen (`make docs-check`), Lean proofs, GPU jobs,
 and isolated qualification remain open for `gpu-1` and release runners.
 
+## Stored field residual · 15 December 2026
+
+The installed CPU runner previously accepted a change of 0.001 turns
+at one non-centre node after the test updated the hashes. The change
+preserved the observation mask, row ordering and all sheet assignments.
+The [residual check](operation-replay.md) rejects it and also rejects
+a checkpoint that changes the tolerance. For the original synthetic field
+the relative residual was `8.014705010529497e-7` at `rtol=1e-6` across
+5,119 free nodes. This separate check uses the installed CLI operator.
+Native parity, multi-tile convergence and physical acceptance remain open.
+
+The [full operation replay](../../records/evidence/scroll-residual-60.json) with the
+updated runner on the #60 base failed. It passed 46 of the 59 reviewed
+operations. The current CLI also exposes `scroll surface`, outside this
+matrix. The host contract check rejected the mismatch before recovery.
+Five failed, three were blocked and five did not run. With 19 GiB free
+on the temporary volume, sheet atlas verification passed without changing
+its disk reserve. The host lacked a visible memory controller. Four
+operations refused memory admission or headroom, and the geometry check
+lacked its upstream grid. The historical launcher requires enforced
+memory and swap limits. The pinned Qual checkpoint was unavailable.
+The surface adapter supplies no historical equivalence evidence.
+
 ## Scroll tile products · 15 December 2026
 
 The [installed CPU run](../../records/evidence/scroll-products-54.json) on the #54
@@ -35,7 +73,8 @@ The scroll test reopens the stored tile, checks all 5,120 mask entries
 and verifies 1,280 sheet centre assignments against one common origin.
 It rejects a missing or damaged payload, a rehashed empty mask, a shifted
 sheet and a single shifted row. Local tile solves passed. The sweep budget
-ended without global convergence. Physical acceptance remains open.
+ended without a global residual measurement from the solver itself.
+Physical acceptance remains open.
 
 ## Paged observation, anchor and reference preparation · 15 December 2026
 
@@ -78,7 +117,7 @@ The PyTorch worker now writes its stage times and the fibre receipt reports them
 On the CPU with small test models the native replies agree with PyTorch: Qual within one byte level in `fp32`, equal ridge node counts, winding-surface arrays within 1e-5.
 The worker also runs the upstream [winding-surface model v2](../guides/field/native-networks.md#winding-surface-v2). The model gives a band, an orientation tensor and a phase with the sheets at its integers. The worker takes the normal from the tensor and writes the same archive without the embedding. On the CPU with a test model its maps agree with the published implementation within 1.2e-5 and its field nodes within 5e-5.
 One GTX 1660 built the CUDA backend and passed the self-test of 31 operations in `fp32`. Its cuDNN has no bfloat16 convolution, so the worker falls back to `fp32` there. With the published v2 checkpoint on that GPU, four windows of PHerc. 175A at side 96 agree with PyTorch `fp32`: phase within 6.8e-4 and the same integer level on all but 5.4e-6 of the sheet voxels. No GPU ran Qual or the first winding-surface network. No timing supports a speed statement. No field was built from v2 windows.
-[Contract C-SDK-022](../specs/sdk.md#c-sdk-022-native-model-worker) adds ten requirements.
+[Contract C-SDK-025](../specs/sdk.md#c-sdk-025-native-model-worker) adds ten requirements.
 
 ## Ridge-graph fibre tracer · 14 December 2026
 

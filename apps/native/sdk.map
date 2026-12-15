@@ -1,0 +1,8 @@
+/* Exported symbols of libsprezzatura: the workflow ABI and the engine C ABI. */
+{
+  global:
+    sz_*;
+    wf_*_v1;
+  local:
+    *;
+};

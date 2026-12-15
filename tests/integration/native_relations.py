@@ -9,6 +9,7 @@ import field_constraints as core
 import numpy as np
 from field_constraints import QuadraticConstraints as Rows
 from sprezzatura import EngineError
+from sprezzatura.relations import robust_weights
 
 
 def solve(weights, target=None, **options):
@@ -33,6 +34,30 @@ def solve(weights, target=None, **options):
 
 
 class NativeRelations(unittest.TestCase):
+    def test_robust_weights_without_a_solve(self):
+        # SDK-107: the profiled weights at a field equal the solver's final factors.
+        shape = (1, 1, 5)
+        rows = Rows(np.eye(5), weights=10, groups=[0] * 5)
+        x, info = solve(
+            np.ones(shape),
+            fixed=np.array([0, 0, np.nan, 0, 10.0]).reshape(shape),
+            constraints=rows,
+            robust_delta=1,
+            outer_iterations=100,
+            rtol=1e-10,
+        )
+        effective, factors = robust_weights(x, rows, 1)
+        np.testing.assert_allclose(factors, info["robust_factors"], rtol=1e-6)
+        np.testing.assert_allclose(effective, 10 * factors, rtol=1e-12)
+        # Absolute rows: the factor is delta over the residual beyond delta.
+        absolute = Rows(np.eye(5), weights=10, groups=[-1] * 5)
+        _, factors = robust_weights(np.array([0, 0, 0, 0, 10.0]).reshape(shape), absolute, 1)
+        np.testing.assert_array_equal(factors, [1, 1, 1, 1, 0.1])
+        with self.assertRaises(ValueError):
+            robust_weights(x, rows, 1, center_weights=[1, 1])
+        with self.assertRaises(ValueError):
+            robust_weights(x, rows, 0)
+
     def test_grouped_huber_solves_the_profiled_derivative(self):
         shape = (1, 1, 5)
         pins = np.array([0, 0, np.nan, 0, 10.0]).reshape(shape)

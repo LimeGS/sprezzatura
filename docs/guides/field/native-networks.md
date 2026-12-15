@@ -186,4 +186,4 @@ PyTorch, float32, on the CPU.
 - No field was built from v2 windows. No run compared the seams of v2
   windows at side 192.
 
-[Contract C-SDK-022](../../specs/sdk.md#c-sdk-022-native-model-worker)
+[Contract C-SDK-025](../../specs/sdk.md#c-sdk-025-native-model-worker)

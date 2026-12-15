@@ -1,0 +1,238 @@
+"""In-process native workflow: every `sprezzatura` command through libsprezzatura.
+
+Set SPREZZATURA_LIBRARY to the libsprezzatura shared library built from the
+same revision. Each command takes the options of the executable as keyword
+arguments: ``keep_sweeps=2`` becomes ``--keep-sweeps 2`` and a flag such as
+``once=True`` becomes ``--once``. A ``config`` given as a mapping is written
+to a content-addressed JSON file in ``config_dir`` (default: the current
+directory), so relative input paths in it resolve from that directory, as for
+a file the caller writes. The engine refuses unknown configuration keys.
+
+Typed wrappers for each command live in :mod:`sprezzatura.commands`.
+"""
+
+from __future__ import annotations
+
+import ctypes as ct
+import hashlib
+import json
+import os
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from . import EngineError
+
+__all__ = [
+    "Result",
+    "WorkflowError",
+    "cancel",
+    "catalogue",
+    "identity",
+    "library_path",
+    "run",
+    "run_words",
+]
+
+_FLAGS = frozenset({"online", "once"})
+_INVALID, _BUSY, _NO_MEMORY = -1, -2, -3
+
+
+class WorkflowError(EngineError):
+    """A command failed (exit code 1). ``result`` holds the full outcome."""
+
+    def __init__(self, result: Result) -> None:
+        super().__init__(result.error or f"command failed with exit code {result.code}")
+        self.result = result
+
+
+@dataclass(frozen=True)
+class Result:
+    """Outcome of one command, as the executable reports it."""
+
+    code: int
+    """Exit code: 0 success, 1 failure, 3 paused, 4 field outside tolerance,
+    5 warning, 6 failed or lost run, 128 + signal after cancel()."""
+    output: str
+    """Text the command printed, usually one JSON object."""
+    error: str | None
+    """``"<class> error: <text>"`` after a failure."""
+
+    @property
+    def ok(self) -> bool:
+        return self.code == 0
+
+    @property
+    def data(self) -> Any:
+        """The printed JSON object, or None when the command printed none."""
+        text = self.output.strip()
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            # monitor follows with one text line per snapshot.
+            return None
+
+
+def library_path() -> Path:
+    """Resolve SPREZZATURA_LIBRARY to a regular file."""
+    configured = os.environ.get("SPREZZATURA_LIBRARY")
+    if not configured:
+        raise EngineError("set SPREZZATURA_LIBRARY to the matching libsprezzatura")
+    path = Path(configured).resolve(strict=True)
+    if not path.is_file():
+        raise EngineError("SPREZZATURA_LIBRARY must name a regular file")
+    return path
+
+
+@cache
+def _load(path: Path) -> ct.CDLL:
+    lib = ct.CDLL(str(path))
+    try:
+        lib.sz_abi_version_v1.restype = ct.c_uint32
+        if lib.sz_abi_version_v1() != 1:
+            raise EngineError("incompatible libsprezzatura ABI")
+        lib.sz_catalogue_v1.restype = ct.c_char_p
+        lib.sz_identity_v1.argtypes = [ct.c_char_p]
+        lib.sz_run_v1.argtypes = [
+            ct.POINTER(ct.c_char_p),
+            ct.c_size_t,
+            ct.POINTER(ct.c_void_p),
+            ct.POINTER(ct.c_void_p),
+        ]
+        lib.sz_run_v1.restype = ct.c_int
+        lib.sz_free_v1.argtypes = [ct.c_void_p]
+        lib.sz_cancel_v1.argtypes = []
+    except AttributeError as exc:
+        raise EngineError("SPREZZATURA_LIBRARY is not libsprezzatura v1") from exc
+    return lib
+
+
+def _library() -> ct.CDLL:
+    return _load(library_path())
+
+
+def catalogue() -> dict[str, Any]:
+    """The library's catalogue of commands, options and configuration guides."""
+    return json.loads(_library().sz_catalogue_v1().decode())
+
+
+def identity() -> str:
+    """SHA-256 of the loaded library; receipts of in-process runs record it."""
+    digest = ct.create_string_buffer(65)
+    if _library().sz_identity_v1(digest):
+        raise EngineError("cannot hash libsprezzatura")
+    return digest.value.decode()
+
+
+def cancel() -> None:
+    """Ask the active command to stop at its next checkpoint."""
+    _library().sz_cancel_v1()
+
+
+def run_words(words: list[str], *, check: bool = True) -> Result:
+    """Run the command words exactly as on the command line.
+
+    The call runs in a helper thread: Ctrl-C (KeyboardInterrupt) asks the
+    command to pause at its next checkpoint and waits for it. With check,
+    exit code 1 raises WorkflowError.
+    """
+    lib = _library()
+    encoded = [w.encode() for w in words]
+    if any(b"\0" in w for w in encoded):
+        raise ValueError("command words cannot contain NUL")
+    args = (ct.c_char_p * max(len(encoded), 1))(*encoded)
+    out, err = ct.c_void_p(), ct.c_void_p()
+    status: list[int] = []
+
+    def call() -> None:
+        status.append(lib.sz_run_v1(args, len(encoded), ct.byref(out), ct.byref(err)))
+
+    worker = threading.Thread(target=call, name="sprezzatura-run", daemon=True)
+    worker.start()
+    interrupted = False
+    while worker.is_alive():
+        try:
+            worker.join(0.1)
+        except KeyboardInterrupt:
+            lib.sz_cancel_v1()
+            interrupted = True
+    try:
+        output = ct.string_at(out.value).decode() if out.value else ""
+        error = ct.string_at(err.value).decode() if err.value else None
+    finally:
+        lib.sz_free_v1(out)
+        lib.sz_free_v1(err)
+    code = status[0]
+    if code == _BUSY:
+        raise EngineError(error or "another command is running in this process")
+    if code in (_INVALID, _NO_MEMORY):
+        raise EngineError(error or f"libsprezzatura call failed ({code})")
+    result = Result(code, output, error)
+    del interrupted  # a command that ends before its next checkpoint keeps its own code
+    if check and code == 1:
+        raise WorkflowError(result)
+    return result
+
+
+def _config_file(config: Mapping[str, Any], command: str, directory: str | os.PathLike[str] | None) -> str:
+    text = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    folder = Path.cwd() if directory is None else Path(directory)
+    path = folder / f"sprezzatura-{command.replace(' ', '-')}-{digest}.json"
+    if not path.exists():
+        temporary = path.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_text(text + "\n")
+        os.replace(temporary, path)
+    elif path.read_text().strip() != text:
+        raise EngineError(f"{path} exists with different content")
+    return str(path)
+
+
+def _value(value: Any) -> str:
+    if isinstance(value, bool):
+        raise TypeError("only flag options take booleans")
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, (list, tuple)):
+        return ",".join(_value(v) for v in value)
+    if isinstance(value, float):
+        return repr(value)
+    return str(value)
+
+
+def run(
+    command: str | list[str],
+    /,
+    *,
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+    **options: Any,
+) -> Result:
+    """Run a command, for example ``run("scroll solve", config=..., output=..., sweeps=10)``.
+
+    Options are keyword arguments; None leaves an option out. A list value
+    is joined with commas (``device=["cuda:0", "cuda:1"]``).
+    """
+    words = command.split() if isinstance(command, str) else list(command)
+    if not words:
+        raise ValueError("missing command")
+    label = " ".join(words)
+    for key, value in options.items():
+        if value is None:
+            continue
+        name = key.replace("_", "-")
+        if name in _FLAGS:
+            if value is not True and value is not False:
+                raise TypeError(f"{key} is a flag and takes True or False")
+            if value:
+                words.append(f"--{name}")
+            continue
+        if name == "config" and isinstance(value, Mapping):
+            value = _config_file(value, label, config_dir)
+        words += [f"--{name}", _value(value)]
+    return run_words(words, check=check)

@@ -20,7 +20,7 @@ from field_constraints import QuadraticConstraints
 from field_solver import solve_field as core_solve
 from scipy.sparse import csr_matrix
 from sprezzatura import EngineError
-from sprezzatura.field import library_digest, solve_field
+from sprezzatura.field import FieldCells, error_text, library_digest, solve_field
 
 LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
 
@@ -342,6 +342,17 @@ class Field(unittest.TestCase):
                     solve_field(self.target, self.weights, device="cuda")
                 with self.assertRaises(EngineError):
                     library_digest("cuda:0")
+
+    def test_cells_need_cuda_and_errors_keep_their_full_text(self):
+        # SDK-106: cells are a CUDA description; the CPU path refuses them before loading.
+        cells = FieldCells([0], [[1.0] * 8], [0], [0])
+        with self.assertRaises(ValueError):
+            solve_field(self.target, self.weights, cells=cells)
+        import ctypes
+
+        lib = ctypes.CDLL(str(LIBRARY))
+        short = ctypes.create_string_buffer(b"x" * 10, 256)
+        self.assertEqual(error_text(lib, short), "x" * 10)
 
     def test_pre_admission_digest_does_not_load_or_probe_cuda(self):
         # Read ordinary file bytes to ensure this path never calls dlopen.

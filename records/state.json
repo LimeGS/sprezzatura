@@ -1,4 +1,22 @@
 {
+  "workflow_sdk": {
+    "date": "2026-12-15",
+    "base": "11f66833f7fc73a70235efc338ffaad6e7394847",
+    "platform": "Linux x86-64 CPU",
+    "contracts": ["C-SDK-022", "C-SDK-023", "C-SDK-024"],
+    "checks": {
+      "workflow_ctest": 88,
+      "installed_cmake_consumer": "PASS"
+    },
+    "open_checks": [
+      "make docs-check (Doxygen unavailable on this VM)",
+      "tests/integration/cuda_field.py cell and identity checks on a GPU",
+      "tests/integration/native_relations.py with Core and PyTorch",
+      "macOS export list"
+    ],
+    "qualified": false,
+    "scope": "In-process C, C++ and Python access to every native command and the remaining host C functions. No numerical change."
+  },
   "repository_layout": {
     "date": "2026-12-15",
     "base": "aeea2d3609249d33bde00b793ef8b7c53bf17d31",
@@ -19,6 +37,42 @@
     ],
     "qualified": false,
     "scope": "Path reorganization and modular CMake only; no behavioral or numerical change."
+  },
+  "scroll_tile_residual": {
+    "date": "2026-12-15",
+    "base": "9690b1c5344c5dd23113d72215bcba7fcfae875e",
+    "receipt": "evidence/scroll-residual-60.json",
+    "receipt_sha256": "e9076a196d45f79edc1ffc230b9d7f5b5a1a0dbabfcdda20932a4901e6cef7b8",
+    "counts": {
+      "BLOCKED": 3,
+      "FAIL": 5,
+      "NOT_RUN": 5,
+      "PASS": 46
+    },
+    "profile_checks_passed": false,
+    "qualified": false,
+    "software_open": true,
+    "scope": "One complete synthetic CPU tile, installed CLI operator, float64. No native parity or deployment claim.",
+    "fibre_rows": 60,
+    "model_rows": 4096,
+    "solver_global_converged": false,
+    "independent_residual": {
+      "fixed_max_error": 0.0,
+      "fixed_storage_max_error": 0.0,
+      "free_nodes": 5119,
+      "gauge_codec_offset": null,
+      "global_converged": true,
+      "norm": "global free-node normal equations; fixed-node RHS elimination",
+      "observed_nodes": 3840,
+      "physical_acceptance": false,
+      "relative_residual": 8.014705010529497e-07,
+      "residual_l2": 0.00019658740586399044,
+      "rhs_l2": 245.28339546585852,
+      "rtol": 1e-06,
+      "status": "VERIFIED",
+      "total_nodes": 5120
+    },
+    "regression": "tests/integration/scroll_tile_product.py"
   },
   "scroll_tile_products": {
     "date": "2026-12-15",
@@ -2874,16 +2928,16 @@
   "date": "2026-12-15",
   "scope": "sprezzatura-nn serves the fibre stream and the winding stream without Python: checkpoint reader, CPU reference backend, CUDA backend, Qual V2, atlas_joint_192_v4 and winding-surface v2 networks, ridge nodes and winding nodes. The fibre receipt reports worker stage times.",
   "requirements": [
-   "SDK-100",
-   "SDK-101",
-   "SDK-102",
-   "SDK-103",
-   "SDK-104",
-   "SDK-105",
-   "SDK-106",
-   "SDK-107",
    "SDK-108",
-   "SDK-109"
+   "SDK-109",
+   "SDK-110",
+   "SDK-111",
+   "SDK-112",
+   "SDK-113",
+   "SDK-114",
+   "SDK-115",
+   "SDK-116",
+   "SDK-117"
   ],
   "cpu": "PASS",
   "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; Qual and the first winding-surface network NOT_RUN",

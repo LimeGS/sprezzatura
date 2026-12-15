@@ -34,6 +34,15 @@ endif()
 include(CTest)
 add_subdirectory(engine)
 add_subdirectory(apps/native)
+if(WF_WORKFLOW)
+  # find_package(Sprezzatura) gives Sprezzatura::sdk (libsprezzatura, C ABI),
+  # Sprezzatura::workflow (C++ engine, static) and Sprezzatura::cpu.
+  install(EXPORT SprezzaturaTargets NAMESPACE Sprezzatura::
+          DESTINATION lib/cmake/Sprezzatura COMPONENT cpp-sdk)
+  configure_file(engine/cmake/SprezzaturaConfig.cmake.in SprezzaturaConfig.cmake @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/SprezzaturaConfig.cmake"
+          DESTINATION lib/cmake/Sprezzatura COMPONENT cpp-sdk)
+endif()
 if(BUILD_TESTING)
   add_subdirectory(engine/tests)
 endif()

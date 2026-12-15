@@ -736,3 +736,8 @@ cli.scroll,scroll_surface,alternative,winding_stream.hpp,winding_stream,engine/t
 cli.winding_surface_scroll,window_grid plan_section windows_estimate,control,,,,The Python plan writes the window grid. The native stream reads PLAN.json.
 cli.winding_surface_scroll,reduce_window empty_window,control,,,,Runs inside the PyTorch worker of both routes.
 cli.winding_surface_scroll,is_air run_shard infer finalize,alternative,winding_stream.hpp,winding_stream,engine/tests/winding_stream.cpp,"Compare air marking, resumable records, tile signs and the manifest."
+sdk.commands,*,control,,,,Generated typed wrappers that run catalogue commands through libsprezzatura.
+sdk.workflow,*,control,,,,In-process dispatch of executable commands through the libsprezzatura C ABI.
+sdk.field,cuda_identity,candidate,field.h,wf_cuda_get_identity_v1,tests/integration/cuda_field.py,CUDA device identity.
+sdk.field,error_text,control,,,,Expand a bounded error buffer with wf_last_error_v1.
+sdk.relations,robust_weights,candidate,relations.h,wf_robust_weights_v1,tests/integration/native_relations.py,Profiled Huber weights without a solve.

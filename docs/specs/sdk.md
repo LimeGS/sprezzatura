@@ -560,7 +560,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Failures** An unreadable checkpoint, an unknown digest, an unsupported network, a non-finite output and a build without the named backend fail the worker.
 
-**Effects** The worker writes only the timing file. One GPU ran the CUDA self-test in `fp32`. No GPU ran a network. No timing supports a speed statement.
+**Effects** The worker writes only the timing file. One GPU ran the CUDA self-test and the published winding-surface v2 checkpoint in `fp32`. No timing supports a speed statement.
 
 **Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
 

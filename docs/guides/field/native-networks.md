@@ -7,8 +7,9 @@ networks without Python. It speaks the stream protocol of the
 `--provider`. The PyTorch worker `providers/pytorch/sprezzatura-ai`
 stays the reference and the default.
 
-The CPU backend is the tested part. One GTX 1660 built the CUDA backend
-and passed its self-test in `fp32`. No GPU has run a network.
+The CPU backend is the tested part. One GTX 1660 built the CUDA backend,
+passed its self-test in `fp32` and ran the published winding-surface v2
+checkpoint. No GPU has run the other networks.
 Read [the limits](#know-the-limits) before you rely on a speed.
 
 ## Build
@@ -149,16 +150,32 @@ not part of the repository.
 | Winding-surface v2 stream, 5 windows with zero fill and one air window | Probability within 1e-6, normal 5e-5, phase 1e-5, gradient 4e-7 of the published model with the Python reduction. |
 | `sprezzatura fibres` and `sprezzatura winding` with this worker | Both end with their products, also with a v2 test model. |
 
+### The published v2 checkpoint
+
+These runs used `wsm_v2_ckpt_025000.pt` on a host with a GTX 1660, on
+15 December 2026. The reference is the published implementation in
+PyTorch, float32, on the CPU.
+
+| Case | Result |
+| --- | --- |
+| CPU `fp32`, cubes of 32 and 64, both input scales | Band within 1.7e-4, orientation tensor 1.3e-5, phase 7.1e-4; median phase difference below 3e-6. |
+| CUDA `fp32`, the same cubes | Band within 2.2e-4, orientation tensor 1.6e-5, phase 5.6e-4. |
+| CUDA `fp32`, 4 windows of PHerc. 175A at side 96 | Phase within 6.8e-4, median below 2e-6. The integer level differs on at most 5.4e-6 of the sheet voxels. Band Dice at least 0.999997. Normal within 0.001 degrees in the median. |
+| CPU `bf16` emulation, cube of 64 | Phase within 0.048, median 1.1e-3. The integer level differs on 0.12 % of the sheet voxels. |
+
 ## Know the limits
 
 - One GTX 1660 built the CUDA backend with nvcc 13.5 and cuDNN 9.28 on
-  15 December 2026. The self-test of 22 operations passed in `fp32` in
+  15 December 2026. The self-test of 31 operations passed in `fp32` in
   both layouts. That GPU has no bfloat16 convolution in cuDNN, so
-  `bf16` did not run on a GPU. The nine operations of the surface model
-  did not run on a GPU.
-- No GPU ran a network through this worker.
-- No timing exists. PyTorch already calls cuDNN, so the expected gain
-  for Qual is small.
+  `bf16` did not run on a GPU.
+- The Qual network and the first winding-surface network did not run on
+  a GPU. Their published checkpoints did not run through this worker.
+- No timing supports a speed statement. On the GTX 1660 a v2 window of
+  side 96 took 0.99 s in `fp32` here and 0.64 s in PyTorch `bf16`. The
+  worker used 5.5 GiB of device memory there; cuDNN chose its algorithms
+  by measurement. PyTorch already calls cuDNN, so the expected gain for
+  Qual is small.
 - Attention builds the score matrix in float32 with cuBLAS. PyTorch uses
   a fused attention kernel. The winding-surface networks can be slower
   here than in PyTorch.

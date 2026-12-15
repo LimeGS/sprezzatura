@@ -77,7 +77,7 @@ On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of 
 The PyTorch worker now writes its stage times and the fibre receipt reports them as `worker_stages`. Its ridge measurement uses a closed-form eigen solution in float32.
 On the CPU with small test models the native replies agree with PyTorch: Qual within one byte level in `fp32`, equal ridge node counts, winding-surface arrays within 1e-5.
 The worker also runs the upstream [winding-surface model v2](../guides/field/native-networks.md#winding-surface-v2). The model gives a band, an orientation tensor and a phase with the sheets at its integers. The worker takes the normal from the tensor and writes the same archive without the embedding. On the CPU with a test model its maps agree with the published implementation within 1.2e-5 and its field nodes within 5e-5.
-One GTX 1660 built the CUDA backend and passed the self-test of 22 operations in `fp32`. Its cuDNN has no bfloat16 convolution, so the worker falls back to `fp32` there. No GPU ran a network. No timing exists. No field was built from v2 windows.
+One GTX 1660 built the CUDA backend and passed the self-test of 31 operations in `fp32`. Its cuDNN has no bfloat16 convolution, so the worker falls back to `fp32` there. With the published v2 checkpoint on that GPU, four windows of PHerc. 175A at side 96 agree with PyTorch `fp32`: phase within 6.8e-4 and the same integer level on all but 5.4e-6 of the sheet voxels. No GPU ran Qual or the first winding-surface network. No timing supports a speed statement. No field was built from v2 windows.
 [Contract C-SDK-022](../specs/sdk.md#c-sdk-022-native-model-worker) adds ten requirements.
 
 ## Ridge-graph fibre tracer · 14 December 2026

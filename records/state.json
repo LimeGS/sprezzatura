@@ -2886,7 +2886,7 @@
    "SDK-109"
   ],
   "cpu": "PASS",
-  "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 22 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; the nine surface model operations and the networks NOT_RUN",
+  "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; Qual and the first winding-surface network NOT_RUN",
   "checks": [
    "nn",
    "nn-selftest-fp32-first",
@@ -2895,6 +2895,6 @@
    "nn-selftest-bf16-last",
    "workflow-fibre_stream"
   ],
-  "limits": "No GPU ran a network. No timing. Agreement with PyTorch was measured by hand on small test models with random weights, for winding-surface v2 against the published implementation. No field was built from v2 windows."
+  "limits": "No timing. Agreement with PyTorch was measured by hand on small test models with random weights, for winding-surface v2 against the published implementation. No field was built from v2 windows."
  }
 }

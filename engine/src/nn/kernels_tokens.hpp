@@ -86,20 +86,61 @@ struct SplitHeads {
     }
 };
 
-// Softmax of each row in place.
-struct RowSoftmax {
+// Softmax of each row in place, in four parallel steps over segments of a row.
+constexpr Size SOFTMAX_SEGMENT = 256;
+
+// Largest value of one segment: item = row*segments + segment.
+struct SegmentMax {
+    const float* rows;
+    Size width, segments;
+    float* partial;
+    WF_NN_FN void operator()(Size i) const {
+        const Size first = i%segments*SOFTMAX_SEGMENT;
+        const Size end = first+SOFTMAX_SEGMENT < width ? first+SOFTMAX_SEGMENT : width;
+        const float* row = rows + i/segments*width;
+        float top = row[first];
+        for (Size j = first+1; j < end; ++j)
+            if (row[j] > top) top = row[j];
+        partial[i] = top;
+    }
+};
+
+// Reduces the partial values of each row: the largest value, or the reciprocal of the sum.
+struct RowReduce {
+    const float* partial;
+    Size segments;
+    bool sum;
+    float* out;
+    WF_NN_FN void operator()(Size row) const {
+        const float* p = partial + row*segments;
+        float value = p[0];
+        for (Size j = 1; j < segments; ++j) value = sum ? value+p[j] : (p[j] > value ? p[j] : value);
+        out[row] = sum ? 1/value : value;
+    }
+};
+
+// exp(x - top) of one segment in place and its sum.
+struct SegmentExp {
+    float* rows;
+    Size width, segments;
+    const float* top;
+    float* partial;
+    WF_NN_FN void operator()(Size i) const {
+        const Size first = i%segments*SOFTMAX_SEGMENT;
+        const Size end = first+SOFTMAX_SEGMENT < width ? first+SOFTMAX_SEGMENT : width;
+        float* row = rows + i/segments*width;
+        const float shift = top[i/segments];
+        float sum = 0;
+        for (Size j = first; j < end; ++j) sum += row[j] = expf(row[j]-shift);
+        partial[i] = sum;
+    }
+};
+
+struct RowScale {
     float* rows;
     Size width;
-    WF_NN_FN void operator()(Size i) const {
-        float* row = rows + i*width;
-        float top = row[0];
-        for (Size j = 1; j < width; ++j)
-            if (row[j] > top) top = row[j];
-        float sum = 0;
-        for (Size j = 0; j < width; ++j) sum += row[j] = expf(row[j]-top);
-        const float scale = 1/sum;
-        for (Size j = 0; j < width; ++j) row[j] *= scale;
-    }
+    const float* scale;
+    WF_NN_FN void operator()(Size i) const { rows[i] *= scale[i/width]; }
 };
 
 // Attention outputs [n*heads, count, width] of the query rows from `first` into the channels of their heads.

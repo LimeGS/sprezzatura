@@ -43,15 +43,23 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
                                   raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
                                   eps, raw<float>(q.data), raw<float>(k.data), raw<float>(v.data)});
     auto y = make({s.n, heads*width, 1, 1, tokens});
-    // Query rows of all heads in chunks whose scores stay near 64 MB.
-    const Size batch = s.n*heads, chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << 24)/(batch*tokens)));
+    // Query rows of all heads in chunks whose scores stay near 1 GiB.
+    const Size batch = s.n*heads, chunk = std::max<Size>(1, std::min<Size>(tokens, (Size(1) << 28)/(batch*tokens)));
+    const Size segments = (tokens+op::SOFTMAX_SEGMENT-1)/op::SOFTMAX_SEGMENT;
     auto scores = buffer<float>(batch*chunk*tokens), mixed = buffer<float>(batch*chunk*width);
+    auto partial = buffer<float>(batch*chunk*segments), reduced = buffer<float>(batch*chunk);
     const float scale = 1/std::sqrt(float(width));
     for (Size first = 0; first < tokens; first += chunk) {
         const Size count = std::min(chunk, tokens-first);
         exec.product(raw<float>(q.data)+first*width, tokens*width, raw<float>(k.data), tokens*width,
                      raw<float>(scores.data), count*tokens, batch, count, tokens, width, true, scale);
-        exec.run(batch*count, op::RowSoftmax{raw<float>(scores.data), tokens});
+        const Size rows_now = batch*count;
+        exec.run(rows_now*segments, op::SegmentMax{raw<float>(scores.data), tokens, segments, raw<float>(partial.data)});
+        exec.run(rows_now, op::RowReduce{raw<float>(partial.data), segments, false, raw<float>(reduced.data)});
+        exec.run(rows_now*segments, op::SegmentExp{raw<float>(scores.data), tokens, segments,
+                                                   raw<float>(reduced.data), raw<float>(partial.data)});
+        exec.run(rows_now, op::RowReduce{raw<float>(partial.data), segments, true, raw<float>(reduced.data)});
+        exec.run(rows_now*tokens, op::RowScale{raw<float>(scores.data), tokens, raw<float>(reduced.data)});
         exec.product(raw<float>(scores.data), count*tokens, raw<float>(v.data), tokens*width, raw<float>(mixed.data),
                      count*width, batch, count, width, tokens, false, 1);
         exec.run(batch*count*width, op::JoinHeads{raw<float>(mixed.data), span(y), map(y), heads, width, count, first});

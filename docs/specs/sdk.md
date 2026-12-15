@@ -545,3 +545,31 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-092 | `docs/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `tests/native/winding_stream.cpp` |
 | SDK-093 | `docs/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `tests/native/winding_stream.cpp` |
 | SDK-094 | `docs/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `tests/native/winding_stream.cpp` |
+
+## C-SDK-022 Native model worker
+
+**Scope** The [native model worker](../native-networks.md) `sprezzatura-nn` serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint, runs the network and reduces the output on one device.
+
+**Inputs** Supply the arguments of the stream protocol: the model name, the device, the checkpoint, the stage directory and the stream options.
+
+**Preconditions** The checkpoint is an uncompressed `torch.save` archive. Its SHA-256 is a pinned digest or the digest of `SPREZZATURA_NN_CHECKPOINT_SHA256`.
+
+**Postconditions** Each reply has the layout of the PyTorch worker for the same request. The worker writes its stage times to the stage directory when the stream closes.
+
+**Invariants** The reader evaluates no pickled call. One set of kernels defines every operation for the CPU and the CUDA backend.
+
+**Failures** An unreadable checkpoint, an unknown digest, an unsupported network, a non-finite output and a build without the named backend fail the worker.
+
+**Effects** The worker writes only the timing file. No GPU ran the CUDA backend. No published checkpoint ran through the worker. No timing supports a speed statement.
+
+**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-100 | `docs/native-fibres.md` | WHEN every worker writes its stage times, the fibre stream MUST report their sum in the receipt. | Stream with two stand-in workers that write stage times. Expect two workers and the summed seconds. Stream with a broken timing file. Expect no stage report. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-101 | `docs/native-networks.md` | The checkpoint reader MUST give each selected tensor as float32 in C order. | Read a contiguous tensor and its transposed view from a written archive. Expect both value orders and the filter result. | TEST | `tests/native/nn.cpp` |
+| SDK-102 | `docs/native-networks.md` | The checkpoint reader MUST NOT evaluate a pickled call. | Read an archive that holds a call of `os.system`. Expect no leaf for it. | TEST | `tests/native/nn.cpp` |
+| SDK-103 | `docs/native-networks.md` | IF the archive is compressed, a storage is short or the file is no archive, THEN the checkpoint reader MUST reject the file. | Supply each case. Expect three refusals. | TEST | `tests/native/nn.cpp` |
+| SDK-104 | `docs/native-networks.md` | The backend MUST compute each operation in agreement with the CPU float32 reference within 2e-4 of the largest value in `fp32` and within 4e-2 in `bf16`. | Run the self-test on the CPU in both precisions and both layouts. Expect 22 passes each. | TEST | `engine/src/nn/selftest.cpp` |
+| SDK-105 | `docs/native-networks.md` | The archive writer MUST store each array as an uncompressed NPY 1.0 member with an aligned header. | Write two arrays. Expect the member names, the header text and the data bytes. | TEST | `tests/native/nn.cpp` |
+| SDK-106 | `docs/native-networks.md` | IF the SHA-256 of the checkpoint is not accepted, THEN the model worker MUST fail before it reads a request. | Inspect the digest checks of `fibres` and `winding` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |

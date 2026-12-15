@@ -53,6 +53,14 @@ receipts and that both paths reject a changed field mask.
 [Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
 On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
 
+## Native model worker · 15 December 2026
+
+[`sprezzatura-nn`](../native-networks.md) serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint as data, runs the Qual V2 network or the winding-surface network `atlas_joint_192_v4` and reduces the output on its device. The PyTorch worker stays the default.
+The PyTorch worker now writes its stage times and the fibre receipt reports them as `worker_stages`. Its ridge measurement uses a closed-form eigen solution in float32.
+On the CPU with small test models the native replies agree with PyTorch: Qual within one byte level in `fp32`, equal ridge node counts, winding-surface arrays within 1e-5.
+No compiler built the CUDA backend for a device and no GPU ran it. No published checkpoint ran through the worker. No timing exists. The upstream winding-surface model v2 has other outputs and is not supported.
+[Contract C-SDK-022](../specs/sdk.md#c-sdk-022-native-model-worker) adds seven requirements.
+
 ## Ridge-graph fibre tracer · 14 December 2026
 
 The fibre stream has a new default tracer, the [ridge graph](../native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.

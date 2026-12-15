@@ -404,6 +404,10 @@ int command(const std::vector<std::string>& args) {
     if (args[0] == "winding-surface") return winding(args);
     if (args[0] == "inspect") return inspect(args);
     if (args[0] == "ridge") return ridge(args);
+    if (args[0] == "selftest") {
+        require(args.size() >= 2 && args.size() <= 4, "usage: selftest DEVICE [fp32|bf16] [first|last]");
+        return selftest(args[1], args.size() > 2 ? args[2] : "fp32", args.size() > 3 ? args[3] : "first");
+    }
     throw std::runtime_error("unknown command " + args[0]);
 }
 

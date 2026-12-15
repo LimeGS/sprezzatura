@@ -2848,5 +2848,29 @@
     "cpu": "PASS",
     "checks": ["workflow-fibre_pairs"],
     "limits": "Resident runs only. Weights uncalibrated. No pairs of a real scan have run."
-  }
+  },
+ "native_model_worker": {
+  "date": "2026-12-15",
+  "scope": "sprezzatura-nn serves the fibre stream and the winding stream without Python: checkpoint reader, CPU reference backend, CUDA backend source, Qual V2 and atlas_joint_192_v4 networks, ridge nodes and winding nodes. The fibre receipt reports worker stage times.",
+  "requirements": [
+   "SDK-100",
+   "SDK-101",
+   "SDK-102",
+   "SDK-103",
+   "SDK-104",
+   "SDK-105",
+   "SDK-106"
+  ],
+  "cpu": "PASS",
+  "cuda": "NOT_RUN",
+  "checks": [
+   "nn",
+   "nn-selftest-fp32-first",
+   "nn-selftest-fp32-last",
+   "nn-selftest-bf16-first",
+   "nn-selftest-bf16-last",
+   "workflow-fibre_stream"
+  ],
+  "limits": "The CUDA backend passed a Clang type check only. No published checkpoint and no GPU ran. No timing. Agreement with PyTorch was measured by hand on small test models. Winding-surface model v2 is not supported."
+ }
 }

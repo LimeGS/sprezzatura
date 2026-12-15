@@ -39,6 +39,7 @@ Tasks around the winding field.
 - [Read same-fibre pairs](native-fibre-pairs.md)
 - [Ridge-graph fibre tracer](native-ridge.md)
 - [Native whole-scroll winding-surface inference](native-winding.md)
+- [Native model worker](native-networks.md)
 - [Native scroll planning and execution](native-scroll.md)
 - [Global sweeps over a prepared grid](native-sweeps.md)
 - [Correct a winding field](native-correction.md)

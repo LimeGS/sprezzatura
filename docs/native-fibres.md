@@ -148,6 +148,7 @@ The receipt records these times in seconds.
 | `timing.read_seconds` | CT decoding, summed over layers. |
 | `timing.worker_seconds` | Round trips to the workers, summed over workers. |
 | `timing.trace_thread_seconds` | Block tracing, summed over tracer threads. |
+| `worker_stages` | Workers, batches and the seconds of each worker stage, summed over workers. Present when every worker wrote its stage times. |
 | `windows.per_second` | Predicted windows divided by the wall time. |
 
 ## Limits

@@ -13,6 +13,9 @@ classifiers = ["Private :: Do Not Upload"]
 [project.optional-dependencies]
 # The WFROWS1 solver uses only the standard library and the separately installed executable.
 solver = []
+# Match the integrated Core bounds. Neither extra installs the scientific CLI.
+arrays = ["numpy>=1.26,<3"]
+sparse = ["numpy>=1.26,<3", "scipy>=1.11,<2"]
 
 [project.scripts]
 sprezzatura = "sprezzatura.cli:main"

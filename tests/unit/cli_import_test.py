@@ -29,7 +29,12 @@ class CliAssessment(unittest.TestCase):
             assess(receipt, ["golden", "e2e-native"], "other", "base")
 
     def test_cpu_can_pass_without_claiming_other_checks(self):
-        from tools.qualification.verify_cli_import import CHECKS, CPU_CHECKS, CPU_OUTPUTS, HISTORICAL
+        from tools.qualification.verify_cli_import import (
+            CHECKS,
+            CPU_CHECKS,
+            CPU_OUTPUTS,
+            HISTORICAL,
+        )
 
         output = {name: "a" * 64 for name in CPU_OUTPUTS}
         steps = {name: {"status": "PASS"} for name in CPU_CHECKS}

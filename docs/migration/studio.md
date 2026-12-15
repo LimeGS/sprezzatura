@@ -31,9 +31,14 @@ does not qualify the [deployed contract](qualification.md#release-evidence).
 
 ## Host comparison
 
-The reviewed 2.1.1 host matrix has 39 roots and 59 operations, with
-42 unchanged, 13 changed and four added relative to B. The normalized digest
-is `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
+The reviewed 2.1.1 [host matrix](../../records/compatibility.csv) has 39 roots and
+60 operations. Relative to B, 42 are unchanged, 13 changed and five were added.
+The installed parser digest is
+`865863a26590bb1e538452b8cb077060a1e30924e1fbe9ca5a6e2a3cb7a2b5cd`.
+The [prior 59](../../records/compatibility-59.csv) retain their original bytes and
+parser digest `45fb9c497ac433837f569995a7c8f937d877e213af5657ff682bbf339b6edef8`.
+The current CLI adds whole-scroll inference as a stage of `wf.scroll_plan`.
+That plan also gained winding batch, overlap, inference, air and compiler options.
 The prior `f6451904` digest included the old 2.1.0 version. Running the
 introspector as a script also changed the default argparse program names
 and produced `99f979f8` on 2.1.1. The installed wheel and image capture

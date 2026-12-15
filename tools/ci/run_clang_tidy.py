@@ -56,7 +56,11 @@ def _repo_root() -> Path:
 
 
 def _find_clang_tidy(explicit: str | None) -> str:
-    candidates = [explicit] if explicit else ["clang-tidy", "clang-tidy-18", "clang-tidy-19", "clang-tidy-17"]
+    candidates = (
+        [explicit]
+        if explicit
+        else ["clang-tidy", "clang-tidy-18", "clang-tidy-19", "clang-tidy-17"]
+    )
     for cand in candidates:
         resolved = shutil.which(cand)
         if resolved:
@@ -79,14 +83,18 @@ def _clean_arguments(entry: dict[str, object]) -> list[str]:
             continue
         if index == 0 and Path(arg).name in {"ccache", "sccache"}:
             continue
-        if arg in _SKIP_EXACT or any(arg.startswith(prefix) for prefix in _SKIP_PREFIXES):
+        if arg in _SKIP_EXACT or any(
+            arg.startswith(prefix) for prefix in _SKIP_PREFIXES
+        ):
             continue
         cleaned.append(arg)
     return cleaned
 
 
 def _in_hardened_scope(rel: str) -> bool:
-    return rel in _HARDENED_REL_FILES or any(rel.startswith(p) for p in _HARDENED_REL_PREFIXES)
+    return rel in _HARDENED_REL_FILES or any(
+        rel.startswith(p) for p in _HARDENED_REL_PREFIXES
+    )
 
 
 def _audited_entries(
@@ -120,7 +128,9 @@ def _audited_entries(
         rel = src.relative_to(root).as_posix()
         if scope == "hardened" and not _in_hardened_scope(rel):
             continue
-        if filters is not None and not any(src == f or f in src.parents for f in filters):
+        if filters is not None and not any(
+            src == f or f in src.parents for f in filters
+        ):
             continue
 
         args = _clean_arguments(entry)
@@ -146,11 +156,31 @@ def _audited_entries(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", required=True, type=Path, help="CMake build directory with compile_commands.json")
-    parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 2)), help="Parallel workers")
+    parser.add_argument(
+        "--build",
+        required=True,
+        type=Path,
+        help="CMake build directory with compile_commands.json",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=max(1, min(4, os.cpu_count() or 2)),
+        help="Parallel workers",
+    )
     parser.add_argument("--clang-tidy", default=None, help="Explicit clang-tidy binary")
-    parser.add_argument("--scope", choices=("hardened", "all"), default="hardened", help="Translation unit scope")
-    parser.add_argument("--files", nargs="*", default=[], help="Optional subset of source files or directories")
+    parser.add_argument(
+        "--scope",
+        choices=("hardened", "all"),
+        default="hardened",
+        help="Translation unit scope",
+    )
+    parser.add_argument(
+        "--files",
+        nargs="*",
+        default=[],
+        help="Optional subset of source files or directories",
+    )
     args = parser.parse_args(argv)
 
     root = _repo_root()
@@ -160,12 +190,16 @@ def main(argv: list[str] | None = None) -> int:
 
     db_path = args.build / "compile_commands.json"
     if not db_path.is_file():
-        raise SystemExit(f"Missing {db_path} (configure CMake with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)")
+        raise SystemExit(
+            f"Missing {db_path} (configure CMake with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)"
+        )
 
     raw_db = json.loads(db_path.read_text(encoding="utf-8"))
     cleaned_db, targets = _audited_entries(raw_db, root, args.files, args.scope)
     if not targets:
-        raise SystemExit("No audited C++ translation units matched in compile_commands.json")
+        raise SystemExit(
+            "No audited C++ translation units matched in compile_commands.json"
+        )
 
     tidy_bin = _find_clang_tidy(args.clang_tidy)
 
@@ -187,14 +221,18 @@ def main(argv: list[str] | None = None) -> int:
                 "--extra-arg=-Wno-overlength-strings",
                 str(src),
             ]
-            proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+            proc = subprocess.run(
+                cmd, cwd=root, capture_output=True, text=True, check=False
+            )
             combined = (proc.stdout or "") + (proc.stderr or "")
             return label, proc.returncode, combined
 
         failures: list[tuple[str, int, str]] = []
         done = 0
         total = len(targets)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, args.jobs)
+        ) as pool:
             futures = [pool.submit(run_one, item) for item in targets]
             for fut in concurrent.futures.as_completed(futures):
                 done += 1
@@ -211,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[FAIL] {label} (exit {rc})", file=sys.stderr)
             if output.strip():
                 print(output.rstrip(), file=sys.stderr)
-        print(f"clang-tidy failed on {len(failures)}/{len(targets)} translation units", file=sys.stderr)
+        print(
+            f"clang-tidy failed on {len(failures)}/{len(targets)} translation units",
+            file=sys.stderr,
+        )
         return 1
 
     print(f"[PASS] clang-tidy checked {len(targets)} translation units (0 diagnostics)")

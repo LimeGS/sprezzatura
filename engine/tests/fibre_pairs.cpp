@@ -2,6 +2,9 @@
 #include "wf/fibre_pairs.hpp"
 #include "wf/arrays.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/prepare_grid.hpp"
+#include "wf/sweeps.hpp"
+#include "wf/stream_verify.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -152,6 +155,96 @@ void recipe(const Path& folder) {
     doc["fibres"] = parse_json(R"({"fibre_pairs":"pairs.bin"})");
     reject([&] { read_recipe(Json(doc), folder); });
 }
+
+void paged(const Path& folder) {
+    namespace fs=std::filesystem;
+    const Index n=8*8*24;
+    Array phase{{8,8,24},std::vector<double>(n)}, prob=phase;
+    Array normal{{8,8,24,3},std::vector<double>(n*3)};
+    for (Index i=0;i<n;++i) {
+        phase.data[i]=i%24;
+        prob.data[i]=1;
+        normal.data[3*i]=1;
+    }
+    prob.data[673]=0;
+    save_array(folder/"phase.npy",phase);
+    save_array(folder/"prob.npy",prob);
+    save_array(folder/"normal.npy",normal);
+    // One full page plus an off-grid pair and a fractional row crossing
+    // the two solve windows. The support hole drops the last fixture row.
+    auto pairs=fixture;
+    for (Index i=0;i<4095;++i)
+        pairs.push_back({{2,4,6},{2,6,6},.5F,2 << 8});
+    pairs.push_back({{.5F,4,6},{45.5F,4,6},.75F,2 << 8});
+    write(folder/"pairs.bin",pairs);
+    auto doc=parse_json(R"({"schema":"sprezzatura-native-v1","frame":"test","calibration":"linear",
+      "sheet_step":1,"grid":{"origin_xyz":[100,200,300],"spacing_xyz":[9,9,9],"shape_zyx":[8,8,24]},
+      "winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy"},
+      "reference":"zero.npy","reference_weight":"w.npy",
+      "fibres":{"fibre_pairs":"pairs.bin","spacing_um":[4.5,4.5,4.5],"origin_um":[100,200,300],
+                "weight":0.125,"lags":[2,3]}})").object();
+    auto r=read_recipe(Json(doc),folder);
+    const auto obs=observe(r);
+    const auto rows=constraints_for(r,obs.mask);
+    check(rows.weights.data.size()==4097 && rows.weights.data.back()==.09375,"resident fixture");
+    const auto config=folder/"prepare.json";
+    doc["solver"]=parse_json(R"({"chunk":12,"method":"schwarz","rtol":1e-10,"spill_rows":true})");
+    std::ofstream(config)<<Json(doc).dump();
+    RunOptions prep;
+    prep.binary_sha256=std::string(64,'d');
+    prep.output=folder/"prepared";
+    const auto recipe=prep.output/"complete/solve.json";
+    scroll_prepare(config,prep);
+    const auto pin=read_json(recipe).at("fibres").at("fibre_pairs");
+    check(pin.at("sha256").str()==file_hash(folder/"pairs.bin") &&
+          pin.at("path").str()==fs::canonical(folder/"pairs.bin").string() &&
+          pin.dump()==read_json(prep.output/"PREPARE.json").at("inputs").at("fibre_pairs").dump(),
+          "missing pair input pin");
+    RunOptions op=prep;
+    op.output=folder/"sweeps";
+    auto run=[&]{return parse_json(scroll_solve(recipe,op));};
+    op.iterations=0;
+    const auto paused=run();
+    check(paused.at("status").str()=="PAUSED" && paused.at("stencil_rows").size_value()==4097 &&
+          paused.at("windows").size_value()==2,"expected two windows with ordered pair pages");
+    op.iterations.reset();
+    const auto done=run();
+    check(done.at("global_converged").boolean() && done.dump()==run().dump(),"pair sweep replay");
+    const auto field=load_array(op.output/done.at("field").str());
+    check(verify_field(obs,r.geometry,field,1e-10,rows).converged,"paged pair field mismatch");
+    pairs.pop_back();
+    write(folder/"other.bin",pairs);
+    auto other=r;
+    other.fibre_pairs.path=folder/"other.bin";
+    check(!verify_field(obs,r.geometry,field,1e-10,constraints_for(other,obs.mask)).converged,
+          "the subvoxel pair did not affect the product");
+    const auto saved=folder/"field/data", input=folder/"prepare/data";
+    fs::create_directories(saved);
+    fs::create_directories(input);
+    save_array(saved/"field.npy",field);
+    save_array(saved/"observed.npy",obs.mask,"|b1");
+    save_array(input/"target.npy",obs.target);
+    save_array(input/"observed.npy",obs.mask,"|b1");
+    save_array(input/"weights.npy",obs.weights);
+    r.resources.spill_rows=true;
+    const auto audit=parse_json(verify_streamed(r,folder,12));
+    check(audit.at("paged_windows").size_value()==2 &&
+          audit.at("residual").number()==done.at("residual").number(),"streamed pair residual");
+    auto limited=read_json(recipe).object();
+    auto f=limited.at("fibres").object();
+    f["max_pairs"]=parse_json("4096");
+    limited["fibres"]=Json(f);
+    const auto limit=recipe.parent_path()/"limit.json";
+    std::ofstream(limit)<<Json(limited).dump();
+    op.output=folder/"over-limit";
+    reject([&]{scroll_solve(limit,op);});
+    fs::remove(limit);
+    check(!fs::exists(op.output),"published truncated pair solve");
+    write(folder/"pairs.bin",pairs);
+    try { scroll_prepare(config,prep); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error("preparation accepted a changed fibre input");
+}
 } // namespace
 
 int main() {
@@ -161,6 +254,7 @@ int main() {
     rows(folder);
     bad(folder);
     recipe(folder);
+    paged(folder);
     std::filesystem::remove_all(folder);
     std::cout << "fibre pair rows, counts, recipe and rejection fixtures passed\n";
 }

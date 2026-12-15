@@ -1,0 +1,1049 @@
+{
+  "browser": "NOT_RUN",
+  "container_execution": "NOT_RUN",
+  "counts": {
+    "INPUT_REQUIRED": 25,
+    "INVALID_PLAN": 45,
+    "MESH_SOURCE_REQUIRED": 1,
+    "QUEUED_AND_REPLAYED": 12
+  },
+  "extensions": {
+    "wf.scroll_surface": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "surface"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.scroll_plan": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.scroll_plan run)",
+      "rejections": {
+        "stage:wf.scroll_plan": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    }
+  },
+  "host_matrix_sha256": "f0f39bea372ebfe76f2cc6bbc7a3aad2951df101dd1f5debb1706c3ce1f3108d",
+  "operations": {
+    "wf.assemble": {
+      "cli": {
+        "invocation": [
+          "assemble"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.calibrate_spiral": {
+      "cli": {
+        "invocation": [
+          "calibrate-spiral"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "spiral.calibrate": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe spiral.calibrate",
+      "rejections": {
+        "spiral.calibrate": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_flatten": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "flatten"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.flatten": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.flatten",
+      "rejections": {
+        "constant_sheet.flatten": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_import_native": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "import-native"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.import_native": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.import_native",
+      "rejections": {
+        "constant_sheet.import_native": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_prepare": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "prepare"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.prepare": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.prepare",
+      "rejections": {
+        "constant_sheet.prepare": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_render": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "render"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.render": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.render",
+      "rejections": {
+        "constant_sheet.render": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_status": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "status"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.status": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.status",
+      "rejections": {
+        "constant_sheet.status": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.constant_sheet_validate": {
+      "cli": {
+        "invocation": [
+          "constant-sheet",
+          "validate"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "constant_sheet.validate": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe constant_sheet.validate",
+      "rejections": {
+        "constant_sheet.validate": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.correct_field": {
+      "cli": {
+        "invocation": [
+          "correct-field"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "field.correct": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe field.correct",
+      "rejections": {
+        "field.correct": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.ct_visuals": {
+      "cli": {
+        "invocation": [
+          "ct-visuals"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "ct.visuals": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe ct.visuals",
+      "rejections": {
+        "ct.visuals": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.cut_range": {
+      "cli": {
+        "invocation": [
+          "cut-range"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "range.cut": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe range.cut",
+      "rejections": {
+        "range.cut": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.demo": {
+      "cli": {
+        "invocation": [
+          "demo"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "ct.demo.classical": "INVALID_PLAN",
+        "ct.demo.sd2": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe ct.demo.classical ct.demo.sd2",
+      "rejections": {
+        "ct.demo.classical": "SERVER_OWNED_PATH",
+        "ct.demo.sd2": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.doctor": {
+      "cli": {
+        "invocation": [
+          "doctor"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "admin.doctor": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe admin.doctor",
+      "rejections": {
+        "admin.doctor": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.export_sheets": {
+      "cli": {
+        "invocation": [
+          "export-sheets"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "export.sheets.lscm.patches": "INVALID_PLAN",
+        "export.sheets.lscm.sheet": "INVALID_PLAN",
+        "export.sheets.native": "INVALID_PLAN",
+        "export.sheets.original": "INVALID_PLAN",
+        "export.sheets.patches.historical": "INVALID_PLAN",
+        "export.sheets.run": "INVALID_PLAN",
+        "export.sheets.slim.patches": "INVALID_PLAN",
+        "export.sheets.slim.sheet": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe export.sheets.lscm.patches export.sheets.lscm.sheet export.sheets.native export.sheets.original export.sheets.patches.historical export.sheets.run export.sheets.slim.patches export.sheets.slim.sheet",
+      "rejections": {
+        "export.sheets.lscm.patches": "SERVER_OWNED_PATH",
+        "export.sheets.lscm.sheet": "SERVER_OWNED_PATH",
+        "export.sheets.native": "SERVER_OWNED_PATH",
+        "export.sheets.original": "SERVER_OWNED_PATH",
+        "export.sheets.patches.historical": "SERVER_OWNED_PATH",
+        "export.sheets.run": "SERVER_OWNED_PATH",
+        "export.sheets.slim.patches": "SERVER_OWNED_PATH",
+        "export.sheets.slim.sheet": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.export_spiral_crossings": {
+      "cli": {
+        "invocation": [
+          "export-spiral-crossings"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "export.spiral_crossings": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe export.spiral_crossings",
+      "rejections": {
+        "export.spiral_crossings": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.export_uvw": {
+      "cli": {
+        "invocation": [
+          "export-uvw"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "export.uvw": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe export.uvw",
+      "rejections": {
+        "export.uvw": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.extract_range": {
+      "cli": {
+        "invocation": [
+          "extract-range"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "range.extract": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe range.extract",
+      "rejections": {
+        "range.extract": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.extract_spiral": {
+      "cli": {
+        "invocation": [
+          "extract-spiral"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "spiral.extract": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe spiral.extract",
+      "rejections": {
+        "spiral.extract": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.fibres": {
+      "cli": {
+        "invocation": [
+          "fibres"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.field": {
+      "cli": {
+        "invocation": [
+          "field"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.field_advice": {
+      "cli": {
+        "invocation": [
+          "field-advice"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.prepared_build": "QUEUED_AND_REPLAYED",
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run or wf.prepared_build run)",
+      "rejections": {
+        "stage:wf.prepared_build": "STAGE_PARAMETER_NOT_ALLOWED",
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.field_converge": {
+      "cli": {
+        "invocation": [
+          "field-converge"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "field.converge": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe field.converge",
+      "rejections": {
+        "field.converge": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.flatten": {
+      "cli": {
+        "invocation": [
+          "flatten"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.inspect": {
+      "cli": {
+        "invocation": [
+          "inspect"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "ct.inspect": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe ct.inspect",
+      "rejections": {
+        "ct.inspect": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.join_ranges": {
+      "cli": {
+        "invocation": [
+          "join-ranges"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "range.join": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe range.join",
+      "rejections": {
+        "range.join": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.mesh": {
+      "cli": {
+        "invocation": [
+          "mesh"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.models": {
+      "cli": {
+        "invocation": [
+          "models"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "admin.models": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe admin.models",
+      "rejections": {
+        "admin.models": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.patch_continue": {
+      "cli": {
+        "invocation": [],
+        "module": "winding_field.flattening.patch_continue",
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "patch.continue": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe patch.continue",
+      "rejections": {
+        "patch.continue": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.patch_visuals": {
+      "cli": {
+        "invocation": [
+          "patch-visuals"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "patch.visuals": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe patch.visuals",
+      "rejections": {
+        "patch.visuals": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.plan": {
+      "cli": {
+        "invocation": [
+          "plan"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "ct.plan": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe ct.plan",
+      "rejections": {
+        "ct.plan": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepare": {
+      "cli": {
+        "invocation": [
+          "prepare"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.prepared_build": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "build"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.build.blocks": "INVALID_PLAN",
+        "prepared.build.npy": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.build.blocks prepared.build.npy",
+      "rejections": {
+        "prepared.build.blocks": "SERVER_OWNED_PATH",
+        "prepared.build.npy": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_mesh": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "mesh"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.field.mesh": "MESH_SOURCE_REQUIRED",
+        "prepared.mesh": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.field.mesh prepared.mesh",
+      "rejections": {
+        "prepared.field.mesh": "SERVER_OWNED_PATH",
+        "prepared.mesh": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_ranges": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "ranges"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.ranges": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.ranges",
+      "rejections": {
+        "prepared.ranges": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_render": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "render"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.render": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.render",
+      "rejections": {
+        "prepared.render": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_resume": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "resume"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.resume": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.resume",
+      "rejections": {
+        "prepared.resume": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_surfaces": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "surfaces"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.field.surfaces": "INVALID_PLAN",
+        "prepared.surfaces": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.field.surfaces prepared.surfaces",
+      "rejections": {
+        "prepared.field.surfaces": "SERVER_OWNED_PATH",
+        "prepared.surfaces": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.prepared_verify": {
+      "cli": {
+        "invocation": [
+          "prepared",
+          "verify"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "prepared.verify": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe prepared.verify",
+      "rejections": {
+        "prepared.verify": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.render": {
+      "cli": {
+        "invocation": [
+          "render"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.resume": {
+      "cli": {
+        "invocation": [
+          "resume"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "resume": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions resume",
+      "rejections": {
+        "resume": "ACTION_NOT_ALLOWED"
+      }
+    },
+    "wf.run": {
+      "cli": {
+        "invocation": [
+          "run"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "ct.run.afv-lasagna.qual-v2.native": "INVALID_PLAN",
+        "ct.run.afv-lasagna.sd2.native": "INVALID_PLAN",
+        "ct.run.afv.qual-v2.native": "INVALID_PLAN",
+        "ct.run.afv.sd2.native": "INVALID_PLAN",
+        "ct.run.ct-only.classical.native": "INVALID_PLAN",
+        "ct.run.ct-only.qual-v2.native": "INVALID_PLAN",
+        "ct.run.ct-only.sd2.native": "INVALID_PLAN",
+        "ct.run.lasagna.qual-v2.native": "INVALID_PLAN",
+        "ct.run.lasagna.sd2.native": "INVALID_PLAN",
+        "ct.run.qual-v2.atlas": "INVALID_PLAN",
+        "ct.run.qual-v2.bounded.native": "INVALID_PLAN",
+        "ct.run.qual-v2.original": "INVALID_PLAN",
+        "ct.run.qual-v2.tifxyz": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe ct.run.afv-lasagna.qual-v2.native ct.run.afv-lasagna.sd2.native ct.run.afv.qual-v2.native ct.run.afv.sd2.native ct.run.ct-only.classical.native ct.run.ct-only.qual-v2.native ct.run.ct-only.sd2.native ct.run.lasagna.qual-v2.native ct.run.lasagna.sd2.native ct.run.qual-v2.atlas ct.run.qual-v2.bounded.native ct.run.qual-v2.original ct.run.qual-v2.tifxyz",
+      "rejections": {
+        "ct.run.afv-lasagna.qual-v2.native": "SERVER_OWNED_PATH",
+        "ct.run.afv-lasagna.sd2.native": "SERVER_OWNED_PATH",
+        "ct.run.afv.qual-v2.native": "SERVER_OWNED_PATH",
+        "ct.run.afv.sd2.native": "SERVER_OWNED_PATH",
+        "ct.run.ct-only.classical.native": "SERVER_OWNED_PATH",
+        "ct.run.ct-only.qual-v2.native": "SERVER_OWNED_PATH",
+        "ct.run.ct-only.sd2.native": "SERVER_OWNED_PATH",
+        "ct.run.lasagna.qual-v2.native": "SERVER_OWNED_PATH",
+        "ct.run.lasagna.sd2.native": "SERVER_OWNED_PATH",
+        "ct.run.qual-v2.atlas": "SERVER_OWNED_PATH",
+        "ct.run.qual-v2.bounded.native": "SERVER_OWNED_PATH",
+        "ct.run.qual-v2.original": "SERVER_OWNED_PATH",
+        "ct.run.qual-v2.tifxyz": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.run_watch": {
+      "cli": {
+        "invocation": [
+          "run-watch"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "run.watch": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe run.watch",
+      "rejections": {
+        "run.watch": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_counted_density": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "counted-density"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "scroll.counted_density": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe scroll.counted_density",
+      "rejections": {
+        "scroll.counted_density": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_merge": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "merge"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "scroll.merge": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe scroll.merge",
+      "rejections": {
+        "scroll.merge": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_plan": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "plan"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "scroll.plan": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe scroll.plan",
+      "rejections": {
+        "scroll.plan": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_render_ct": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "render-ct"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "scroll.render_ct": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe scroll.render_ct",
+      "rejections": {
+        "scroll.render_ct": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_site": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "site"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "scroll.site": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe scroll.site",
+      "rejections": {
+        "scroll.site": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.scroll_tiles": {
+      "cli": {
+        "invocation": [
+          "scroll",
+          "tiles"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.scroll_plan": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.scroll_plan run)",
+      "rejections": {
+        "stage:wf.scroll_plan": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.sheet_atlas_build": {
+      "cli": {
+        "invocation": [
+          "sheet-atlas",
+          "build"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "sheet_atlas.build": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe sheet_atlas.build",
+      "rejections": {
+        "sheet_atlas.build": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.sheet_atlas_query": {
+      "cli": {
+        "invocation": [
+          "sheet-atlas",
+          "query"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "sheet_atlas.query": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe sheet_atlas.query",
+      "rejections": {
+        "sheet_atlas.query": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.sheet_atlas_verify": {
+      "cli": {
+        "invocation": [
+          "sheet-atlas",
+          "verify"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "sheet_atlas.verify": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe sheet_atlas.verify",
+      "rejections": {
+        "sheet_atlas.verify": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.status": {
+      "cli": {
+        "invocation": [
+          "status"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "stage:wf.run": "QUEUED_AND_REPLAYED"
+      },
+      "endpoint": "/v1/projects/{id}/runs/{run_id}/actions stage (on a wf.run run)",
+      "rejections": {
+        "stage:wf.run": "STAGE_PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.surface_atlas": {
+      "cli": {
+        "invocation": [
+          "surface-atlas"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "surface.atlas": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe surface.atlas",
+      "rejections": {
+        "surface.atlas": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.surface_export": {
+      "cli": {
+        "invocation": [
+          "surface-export"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "surface.export": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe surface.export",
+      "rejections": {
+        "surface.export": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.surface_geometry_check": {
+      "cli": {
+        "invocation": [
+          "surface-geometry-check"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "surface.geometry_check": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe surface.geometry_check",
+      "rejections": {
+        "surface.geometry_check": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.surface_probe": {
+      "cli": {
+        "invocation": [
+          "surface-probe"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "surface.probe": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe surface.probe",
+      "rejections": {
+        "surface.probe": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.tifxyz": {
+      "cli": {
+        "invocation": [
+          "tifxyz"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "tifxyz.direct": "INPUT_REQUIRED"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe tifxyz.direct",
+      "rejections": {
+        "tifxyz.direct": "SERVER_OWNED_PATH"
+      }
+    },
+    "wf.tifxyz_build": {
+      "cli": {
+        "invocation": [],
+        "module": "winding_field.tifxyz_build",
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "admin.tifxyz_build": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe admin.tifxyz_build",
+      "rejections": {
+        "admin.tifxyz_build": "PARAMETER_NOT_ALLOWED"
+      }
+    },
+    "wf.verify_tifxyz": {
+      "cli": {
+        "invocation": [
+          "verify-tifxyz"
+        ],
+        "module": null,
+        "parser": "ACCEPTED"
+      },
+      "dispatch": {
+        "tifxyz.verify": "INVALID_PLAN"
+      },
+      "endpoint": "/v1/projects/{id}/plans recipe tifxyz.verify",
+      "rejections": {
+        "tifxyz.verify": "SERVER_OWNED_PATH"
+      }
+    }
+  },
+  "parser_digest": "865863a26590bb1e538452b8cb077060a1e30924e1fbe9ca5a6e2a3cb7a2b5cd",
+  "preflight_runtime": "OFFLINE",
+  "qualified": false,
+  "schema": "sprezzatura-host-operation-replay-v2",
+  "science": "NOT_RUN",
+  "status": "HOST_CHECKS_PASSED",
+  "web": "STATIC_CLIENT_BINDINGS"
+}

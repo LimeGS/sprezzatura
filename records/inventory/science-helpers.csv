@@ -451,6 +451,7 @@ cli.scroll_geometry,geometry,cli.scroll_geometry:decimate_bundle,_indexed_mesh
 cli.scroll_geometry,geometry,cli.scroll_geometry:decimate_arrays,_collapsible
 cli.scroll_geometry,storage,cli.scroll_geometry:prefetch_ct,prefetch_ct.fetch
 cli.scroll_merge,checkpoint,cli.scroll_merge:merge,_tile_done
+cli.scroll_merge,verification,cli.scroll_merge:merge,_check_winding_fields
 cli.scroll_merge,numerics,cli.scroll_merge:merge,_ramp _tile_sign _correction _merge_chunk _percentile
 cli.scroll_merge,encoding,cli.scroll_merge:merge,_encode
 cli.scroll_merge,storage,cli.scroll_merge:merge,_Tile.__init__
@@ -769,6 +770,13 @@ cli.scroll,dispatch,cli.scroll:scroll_surface,scroll_surface.<lambda>
 cli.winding_surface,identity,cli.winding_surface:WindingTileStore.open,_manifest _globally_synced
 cli.winding_surface_scroll,geometry,cli.winding_surface_scroll:window_grid,_axis_starts _origin
 cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:reduce_window,_feather _smooth
-cli.winding_surface_scroll,storage,cli.winding_surface_scroll:run_shard,_write _section _record_ok _ct_sha run_shard.read run_shard.store
-cli.winding_surface_scroll,control,cli.winding_surface_scroll:run_shard,run_shard.<lambda>#1 run_shard.<lambda>#2
+cli.winding_surface_scroll,storage,cli.winding_surface_scroll:run_shard,_write _section _shard.read _shard.store
+cli.winding_surface_scroll,sampling,cli.winding_surface_scroll:run_shard,_sample
+cli.winding_surface_scroll,identity,cli.winding_surface_scroll:run_shard,_identity _profile _ct_sha _record
+cli.winding_surface_scroll,checkpoint,cli.winding_surface_scroll:run_shard,_record_ok
+cli.winding_surface_scroll,control,cli.winding_surface_scroll:run_shard,_shard.<lambda>#1 _shard.<lambda>#2
+cli.winding_surface_scroll,inference,cli.winding_surface_scroll:run_shard,_shard
+cli.winding_surface_scroll,resources,cli.winding_surface_scroll:infer,_lease
+cli.winding_surface_scroll,dispatch,cli.winding_surface_scroll:infer,_infer
+cli.winding_surface_scroll,verification,cli.winding_surface_scroll:finalize,_publish
 cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:finalize,_orient_outward

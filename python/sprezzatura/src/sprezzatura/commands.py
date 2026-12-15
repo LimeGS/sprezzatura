@@ -23,7 +23,10 @@ def doctor(
     """`sprezzatura doctor`: Report engine identity.
     Guide: docs/ref/diagnostics.md.
     """
-    return _run("doctor", check=check)
+    return _run(
+        "doctor",
+        check=check,
+    )
 
 
 def plan(
@@ -86,7 +89,36 @@ def plan(
     coarse_factor: --coarse-factor. Coarse factor (inline recipe).
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     """
-    return _run("plan", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, check=check, config_dir=config_dir)
+    return _run(
+        "plan",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def run(
@@ -155,7 +187,39 @@ def run(
     until: --until. Last stage.
     iterations: --iterations. Iteration budget.
     """
-    return _run("run", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, until=until, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "run",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        until=until,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepare(
@@ -222,7 +286,38 @@ def prepare(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("prepare", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "prepare",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def field(
@@ -289,7 +384,38 @@ def field(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("field", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "field",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def mesh(
@@ -356,7 +482,38 @@ def mesh(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("mesh", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "mesh",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def flatten(
@@ -423,7 +580,38 @@ def flatten(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("flatten", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "flatten",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def render(
@@ -490,7 +678,38 @@ def render(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("render", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "render",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def export_sheets(
@@ -557,7 +776,38 @@ def export_sheets(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("export-sheets", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "export-sheets",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def resume(
@@ -574,7 +824,13 @@ def resume(
     until: --until. Last stage.
     iterations: --iterations. Iteration budget.
     """
-    return _run("resume", output=output, until=until, iterations=iterations, check=check)
+    return _run(
+        "resume",
+        output=output,
+        until=until,
+        iterations=iterations,
+        check=check,
+    )
 
 
 def verify(
@@ -589,7 +845,12 @@ def verify(
     output: --output. Existing output directory. Required.
     chunk: --chunk. Verification chunk 1..65536.
     """
-    return _run("verify", output=output, chunk=chunk, check=check)
+    return _run(
+        "verify",
+        output=output,
+        chunk=chunk,
+        check=check,
+    )
 
 
 def status(
@@ -602,7 +863,11 @@ def status(
 
     output: --output. Existing output directory. Required.
     """
-    return _run("status", output=output, check=check)
+    return _run(
+        "status",
+        output=output,
+        check=check,
+    )
 
 
 def demo(
@@ -615,7 +880,11 @@ def demo(
 
     output: --output. New output directory. Required.
     """
-    return _run("demo", output=output, check=check)
+    return _run(
+        "demo",
+        output=output,
+        check=check,
+    )
 
 
 def sheets(
@@ -634,7 +903,14 @@ def sheets(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("sheets", config=config, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "sheets",
+        config=config,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def monitor(
@@ -653,7 +929,14 @@ def monitor(
     once: --once. Print one snapshot and return.
     interval: --interval. Seconds between snapshots, 0.05..3600. Default 5.
     """
-    return _run("monitor", output=output, log=log, once=once, interval=interval, check=check)
+    return _run(
+        "monitor",
+        output=output,
+        log=log,
+        once=once,
+        interval=interval,
+        check=check,
+    )
 
 
 def report(
@@ -668,7 +951,12 @@ def report(
     output: --output. Workflow output whose log to read.
     log: --log. Event log file.
     """
-    return _run("report", output=output, log=log, check=check)
+    return _run(
+        "report",
+        output=output,
+        log=log,
+        check=check,
+    )
 
 
 def infer(
@@ -693,7 +981,17 @@ def infer(
     device: --device. Device cpu|cuda:N. Default cpu.
     output: --output. New output directory. Required.
     """
-    return _run("infer", config=config, provider=provider, checkpoint=checkpoint, model=model, device=device, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "infer",
+        config=config,
+        provider=provider,
+        checkpoint=checkpoint,
+        model=model,
+        device=device,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def infer_tiles(
@@ -718,15 +1016,25 @@ def infer_tiles(
     device: --device. Device cpu|cuda:N. Default cpu.
     output: --output. New output directory. Required.
     """
-    return _run("infer-tiles", config=config, provider=provider, checkpoint=checkpoint, model=model, device=device, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "infer-tiles",
+        config=config,
+        provider=provider,
+        checkpoint=checkpoint,
+        model=model,
+        device=device,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def fibres(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
-    provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
@@ -736,20 +1044,29 @@ def fibres(
     Guide: docs/guides/field/native-fibres.md.
 
     config: --config. Configuration JSON (fibre stream). Required.
-    provider: --provider. Absolute provider path. Required.
+    provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
     device: --device. Devices cuda:0[,cuda:1...]. Default cpu.
     output: --output. New output directory. Required.
     """
-    return _run("fibres", config=config, provider=provider, checkpoint=checkpoint, device=device, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "fibres",
+        config=config,
+        provider=provider,
+        checkpoint=checkpoint,
+        device=device,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def winding(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
-    provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
@@ -759,12 +1076,21 @@ def winding(
     Guide: docs/guides/field/native-winding.md.
 
     config: --config. Configuration JSON (winding stream). Required.
-    provider: --provider. Absolute provider path. Required.
+    provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
     device: --device. Devices cuda:0[,cuda:1...]. Default cpu.
     output: --output. Scroll plan directory. Required.
     """
-    return _run("winding", config=config, provider=provider, checkpoint=checkpoint, device=device, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "winding",
+        config=config,
+        provider=provider,
+        checkpoint=checkpoint,
+        device=device,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_plan(
@@ -779,7 +1105,12 @@ def scroll_plan(
 
     config: --config. Configuration JSON (scroll). Required.
     """
-    return _run("scroll plan", config=config, check=check, config_dir=config_dir)
+    return _run(
+        "scroll plan",
+        config=config,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_prepare(
@@ -796,7 +1127,13 @@ def scroll_prepare(
     config: --config. Configuration JSON (scroll). Required.
     output: --output. Existing output directory. Required.
     """
-    return _run("scroll prepare", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "scroll prepare",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_run(
@@ -815,7 +1152,14 @@ def scroll_run(
     output: --output. Existing output directory. Required.
     sweeps: --sweeps. Sweeps.
     """
-    return _run("scroll run", config=config, output=output, sweeps=sweeps, check=check, config_dir=config_dir)
+    return _run(
+        "scroll run",
+        config=config,
+        output=output,
+        sweeps=sweeps,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_solve(
@@ -836,7 +1180,15 @@ def scroll_solve(
     sweeps: --sweeps. Sweeps.
     keep_sweeps: --keep-sweeps. Sweeps to keep, at least 1.
     """
-    return _run("scroll solve", config=config, output=output, sweeps=sweeps, keep_sweeps=keep_sweeps, check=check, config_dir=config_dir)
+    return _run(
+        "scroll solve",
+        config=config,
+        output=output,
+        sweeps=sweeps,
+        keep_sweeps=keep_sweeps,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_tiles(
@@ -855,22 +1207,40 @@ def scroll_tiles(
     output: --output. Existing output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("scroll tiles", config=config, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "scroll tiles",
+        config=config,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_verify(
     *,
     output: str | os.PathLike[str],
+    config: str | os.PathLike[str] | Mapping[str, Any] | None = None,
     chunk: int | None = None,
     check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
-    """`sprezzatura scroll verify`: Verify a scroll field (exit 4 outside tolerance).
+    """`sprezzatura scroll verify`: Verify a merge (exit 4 outside tolerance) or global sweeps (exit 3 when paused).
+    Configuration: scroll.
     Guide: docs/guides/field/native-stream-verify.md.
 
+    config: --config. Original solve recipe for global sweeps. Omit for a merge or refinement.
     output: --output. Existing output directory. Required.
-    chunk: --chunk. Verification chunk 1..65536. Default 32.
+    chunk: --chunk. Merge or refinement verification chunk 1..65536. Incompatible with --config. Default 32.
     """
-    return _run("scroll verify", output=output, chunk=chunk, check=check)
+    return _run(
+        "scroll verify",
+        config=config,
+        output=output,
+        chunk=chunk,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def scroll_merge(
@@ -937,7 +1307,38 @@ def scroll_merge(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("scroll merge", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "scroll merge",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepared_build(
@@ -1004,7 +1405,38 @@ def prepared_build(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget (alias --native-iterations).
     """
-    return _run("prepared build", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "prepared build",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepared_mesh(
@@ -1071,7 +1503,38 @@ def prepared_mesh(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("prepared mesh", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "prepared mesh",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepared_render(
@@ -1138,7 +1601,38 @@ def prepared_render(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("prepared render", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "prepared render",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepared_surfaces(
@@ -1205,7 +1699,38 @@ def prepared_surfaces(
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
     """
-    return _run("prepared surfaces", config=config, source=source, voxel_um=voxel_um, frame=frame, sheet_step=sheet_step, calibration=calibration, threshold=threshold, level=level, pitch_um=pitch_um, flattening=flattening, fibres=fibres, fibres_geometry=fibres_geometry, device=device, preconditioner=preconditioner, dtype=dtype, method=method, mode=mode, rtol=rtol, maxiter=maxiter, workers=workers, chunk=chunk, halo=halo, block_size=block_size, coarse_factor=coarse_factor, reserve_bytes=reserve_bytes, output=output, iterations=iterations, check=check, config_dir=config_dir)
+    return _run(
+        "prepared surfaces",
+        config=config,
+        source=source,
+        voxel_um=voxel_um,
+        frame=frame,
+        sheet_step=sheet_step,
+        calibration=calibration,
+        threshold=threshold,
+        level=level,
+        pitch_um=pitch_um,
+        flattening=flattening,
+        fibres=fibres,
+        fibres_geometry=fibres_geometry,
+        device=device,
+        preconditioner=preconditioner,
+        dtype=dtype,
+        method=method,
+        mode=mode,
+        rtol=rtol,
+        maxiter=maxiter,
+        workers=workers,
+        chunk=chunk,
+        halo=halo,
+        block_size=block_size,
+        coarse_factor=coarse_factor,
+        reserve_bytes=reserve_bytes,
+        output=output,
+        iterations=iterations,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def prepared_resume(
@@ -1222,7 +1747,13 @@ def prepared_resume(
     until: --until. Last stage.
     iterations: --iterations. Iteration budget.
     """
-    return _run("prepared resume", output=output, until=until, iterations=iterations, check=check)
+    return _run(
+        "prepared resume",
+        output=output,
+        until=until,
+        iterations=iterations,
+        check=check,
+    )
 
 
 def prepared_verify(
@@ -1237,7 +1768,12 @@ def prepared_verify(
     output: --output. Existing output directory. Required.
     chunk: --chunk. Verification chunk 1..65536.
     """
-    return _run("prepared verify", output=output, chunk=chunk, check=check)
+    return _run(
+        "prepared verify",
+        output=output,
+        chunk=chunk,
+        check=check,
+    )
 
 
 def prepare_chart(
@@ -1254,7 +1790,13 @@ def prepare_chart(
     config: --config. Configuration JSON (prepare-chart). Required.
     output: --output. New output directory. Required.
     """
-    return _run("prepare-chart", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "prepare-chart",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def export_lasagna(
@@ -1271,7 +1813,13 @@ def export_lasagna(
     config: --config. Configuration JSON (export-lasagna). Required.
     output: --output. New output directory. Required.
     """
-    return _run("export-lasagna", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "export-lasagna",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def tifxyz_guide(
@@ -1288,7 +1836,13 @@ def tifxyz_guide(
     config: --config. Configuration JSON (tifxyz-guide). Required.
     output: --output. New output directory. Required.
     """
-    return _run("tifxyz-guide", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "tifxyz-guide",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def field_topology(
@@ -1305,7 +1859,13 @@ def field_topology(
     config: --config. Configuration JSON (field-topology). Required.
     output: --output. New output directory. Required.
     """
-    return _run("field-topology", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "field-topology",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def split_charts(
@@ -1322,7 +1882,13 @@ def split_charts(
     config: --config. Configuration JSON (split-charts). Required.
     output: --output. New output directory. Required.
     """
-    return _run("split-charts", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "split-charts",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def recover_chart(
@@ -1339,7 +1905,13 @@ def recover_chart(
     config: --config. Configuration JSON (recover-chart). Required.
     output: --output. New output directory. Required.
     """
-    return _run("recover-chart", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "recover-chart",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def recover_tiles(
@@ -1356,7 +1928,13 @@ def recover_tiles(
     config: --config. Configuration JSON (recover-tiles). Required.
     output: --output. New output directory. Required.
     """
-    return _run("recover-tiles", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "recover-tiles",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def build_atlas(
@@ -1373,7 +1951,13 @@ def build_atlas(
     config: --config. Configuration JSON (build-atlas). Required.
     output: --output. New output directory. Required.
     """
-    return _run("build-atlas", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "build-atlas",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def solve_arrival(
@@ -1390,7 +1974,13 @@ def solve_arrival(
     config: --config. Configuration JSON (solve-arrival). Required.
     output: --output. New output directory. Required.
     """
-    return _run("solve-arrival", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "solve-arrival",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def query_uvw(
@@ -1407,7 +1997,13 @@ def query_uvw(
     config: --config. Configuration JSON (query-uvw). Required.
     output: --output. New output directory. Required.
     """
-    return _run("query-uvw", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "query-uvw",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def split_afv(
@@ -1424,7 +2020,13 @@ def split_afv(
     config: --config. Configuration JSON (split-afv). Required.
     output: --output. New output directory. Required.
     """
-    return _run("split-afv", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "split-afv",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def export_afv(
@@ -1441,7 +2043,13 @@ def export_afv(
     config: --config. Configuration JSON (export-afv). Required.
     output: --output. New output directory. Required.
     """
-    return _run("export-afv", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "export-afv",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def split_fibres(
@@ -1458,7 +2066,13 @@ def split_fibres(
     config: --config. Configuration JSON (split-fibres). Required.
     output: --output. New output directory. Required.
     """
-    return _run("split-fibres", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "split-fibres",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def split_geometry(
@@ -1475,7 +2089,13 @@ def split_geometry(
     config: --config. Configuration JSON (split-geometry). Required.
     output: --output. New output directory. Required.
     """
-    return _run("split-geometry", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "split-geometry",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def splice_turns(
@@ -1492,7 +2112,13 @@ def splice_turns(
     config: --config. Configuration JSON (splice-turns). Required.
     output: --output. New output directory. Required.
     """
-    return _run("splice-turns", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "splice-turns",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def extract_range(
@@ -1509,7 +2135,13 @@ def extract_range(
     config: --config. Configuration JSON (extract-range). Required.
     output: --output. New output directory. Required.
     """
-    return _run("extract-range", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "extract-range",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def join_ranges(
@@ -1526,7 +2158,13 @@ def join_ranges(
     config: --config. Configuration JSON (join-ranges). Required.
     output: --output. New output directory. Required.
     """
-    return _run("join-ranges", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "join-ranges",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def cut_range(
@@ -1543,7 +2181,13 @@ def cut_range(
     config: --config. Configuration JSON (cut-range). Required.
     output: --output. New output directory. Required.
     """
-    return _run("cut-range", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "cut-range",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def recover_field(
@@ -1560,7 +2204,13 @@ def recover_field(
     config: --config. Configuration JSON (recover-field). Required.
     output: --output. New output directory. Required.
     """
-    return _run("recover-field", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "recover-field",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def spiral_quality(
@@ -1577,7 +2227,13 @@ def spiral_quality(
     config: --config. Configuration JSON (spiral-quality). Required.
     output: --output. New output directory. Required.
     """
-    return _run("spiral-quality", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "spiral-quality",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def audit_surface(
@@ -1594,7 +2250,13 @@ def audit_surface(
     config: --config. Configuration JSON (audit-surface). Required.
     output: --output. New output directory. Required.
     """
-    return _run("audit-surface", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "audit-surface",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def calibrate_spiral(
@@ -1611,7 +2273,13 @@ def calibrate_spiral(
     config: --config. Configuration JSON (calibrate-spiral). Required.
     output: --output. New output directory. Required.
     """
-    return _run("calibrate-spiral", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "calibrate-spiral",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def correct_field(
@@ -1628,7 +2296,13 @@ def correct_field(
     config: --config. Configuration JSON (correct-field). Required.
     output: --output. New output directory. Required.
     """
-    return _run("correct-field", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "correct-field",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def export_spiral_crossings(
@@ -1645,7 +2319,13 @@ def export_spiral_crossings(
     config: --config. Configuration JSON (export-spiral-crossings). Required.
     output: --output. Existing output directory. Required.
     """
-    return _run("export-spiral-crossings", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "export-spiral-crossings",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def export_uvw(
@@ -1662,7 +2342,13 @@ def export_uvw(
     config: --config. Configuration JSON (export-uvw). Required.
     output: --output. Existing output directory. Required.
     """
-    return _run("export-uvw", config=config, output=output, check=check, config_dir=config_dir)
+    return _run(
+        "export-uvw",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def cut_handles(
@@ -1679,7 +2365,13 @@ def cut_handles(
     collar: --collar. Collar width. Default 0.25.
     output: --output. New output directory. Required.
     """
-    return _run("cut-handles", input=input, collar=collar, output=output, check=check)
+    return _run(
+        "cut-handles",
+        input=input,
+        collar=collar,
+        output=output,
+        check=check,
+    )
 
 
 def build_pyramid(
@@ -1694,7 +2386,12 @@ def build_pyramid(
     component: --component. Component directory. Required.
     output: --output. New output directory. Required.
     """
-    return _run("build-pyramid", component=component, output=output, check=check)
+    return _run(
+        "build-pyramid",
+        component=component,
+        output=output,
+        check=check,
+    )
 
 
 def decimate_obj(
@@ -1711,7 +2408,13 @@ def decimate_obj(
     factor: --factor. Decimation factor. Required.
     output: --output. New output directory. Required.
     """
-    return _run("decimate-obj", input=input, factor=factor, output=output, check=check)
+    return _run(
+        "decimate-obj",
+        input=input,
+        factor=factor,
+        output=output,
+        check=check,
+    )
 
 
 def fetch_zarr(
@@ -1730,7 +2433,14 @@ def fetch_zarr(
     output: --output. Cache directory. Required.
     online: --online. Allow HTTPS staging.
     """
-    return _run("fetch-zarr", config=config, output=output, online=online, check=check, config_dir=config_dir)
+    return _run(
+        "fetch-zarr",
+        config=config,
+        output=output,
+        online=online,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def verify_tifxyz(
@@ -1743,7 +2453,11 @@ def verify_tifxyz(
 
     source: --source. tifxyz directory. Required.
     """
-    return _run("verify-tifxyz", source=source, check=check)
+    return _run(
+        "verify-tifxyz",
+        source=source,
+        check=check,
+    )
 
 
 def inspect(
@@ -1756,7 +2470,11 @@ def inspect(
 
     source: --source. Array. Required.
     """
-    return _run("inspect", source=source, check=check)
+    return _run(
+        "inspect",
+        source=source,
+        check=check,
+    )
 
 
 def hash(
@@ -1769,7 +2487,11 @@ def hash(
 
     source: --source. File or directory. Required.
     """
-    return _run("hash", source=source, check=check)
+    return _run(
+        "hash",
+        source=source,
+        check=check,
+    )
 
 
 def worker(
@@ -1789,7 +2511,14 @@ def worker(
     queue: --queue. Queue subdirectory.
     once: --once. Process one queued job.
     """
-    return _run("worker", root=root, assignment=assignment, queue=queue, once=once, check=check)
+    return _run(
+        "worker",
+        root=root,
+        assignment=assignment,
+        queue=queue,
+        once=once,
+        check=check,
+    )
 
 
 def wfrows(*words: str, check: bool = True) -> Result:

@@ -50,8 +50,10 @@ misaligned inputs.
   [winding-tiles-v1 archive](native-winding-import.md). The registration
   rules for frame, lattice and tile hashes apply. A grid may exceed
   the resident size limit. Each individual NPZ tile still has to fit in
-  memory during alignment. Only its probability, normal, phase and
-  optional feather members are needed.
+  memory during alignment. Reduced tiles supply `grad_phi_xyz` and
+  `feather` in addition to probability, normal and phase. When the
+  manifest supplies `tile_signs`, preparation preserves them even on
+  cropped tiles. It skips tiles outside the grid.
 
 Optional solver terms are top-level fields. Preparation records each
 term file's canonical absolute path and SHA-256 in both `PREPARE.json`
@@ -64,7 +66,10 @@ resumption.
   A numerical `pair_weight` requires pairs.
 * `constraints` is the grouped NPZ archive with `nodes`, `coefficients`,
   `shape_zyx`, `weights`, `targets` and `groups`.
-* `fibres` takes `qual`, an aligned two-channel probability map. Set
+* `fibres.fibre_pairs` selects [same-fibre rows](native-fibre-pairs.md)
+  from a `SPZPAIR1` stream. Supply the physical XYZ spacing and origin
+  of the source samples. The solver constructs stencils on the field grid.
+* Alternatively, `fibres` takes `qual`, an aligned two-channel probability map. Set
   `layout` to `2ZYX` (default) or `ZYX2`. Optional controls include a
   positive `weight` (default 3), `downsample` of 2 (default) or 4, and
   an aligned boolean `support` mask. Each axis needs at least twice
@@ -77,6 +82,20 @@ Preparation forwards the optional boolean `solver.spill_rows` into
 `complete/solve.json` for [paged rows](native-sweeps.md#page-the-local-rows).
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
+
+## Reproduce a combined product
+
+Use a new fixture directory in a test build. This example combines
+globally signed reduced tiles, a fibre pair and a separate rendering CT.
+
+```sh
+build/engine/tests/workflow_winding_import_test --reduced-fixture reduced
+build/sprezzatura scroll run --config reduced/volume.json --output reduced/run
+build/sprezzatura verify-tifxyz --source reduced/run/products/render/data/tifxyz
+```
+
+Expect global convergence and one stencil row. This synthetic example
+checks registration and product delivery. It does not calibrate a model.
 
 ## Execution and restart
 
@@ -91,7 +110,8 @@ across a 64-node boundary.
 For a manifest, the reader hashes the source archives, then aligns one
 tile at a time. It preserves each tile's full phase gradient and
 orientation. The reader caches these products under `aligned-N` at
-64 bytes per tile node, including overlap. Pairwise agreement reads at most
+64 bytes per tile node or 72 for reduced tiles, including overlap.
+Without global signs, pairwise agreement reads at most
 65,536 samples per tile and pass, in storage order. The global sign
 graph uses the resident synchronization algorithm and supports up to
 65,536 tiles and 262,144 nonzero overlap edges. The sign vector is in

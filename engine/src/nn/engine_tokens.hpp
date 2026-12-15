@@ -109,7 +109,9 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
     if (half && narrow_scores) {
         try {
             return attend(qkv, q_weight, k_weight, eps, r, true);
-        } catch (const std::runtime_error&) {
+        } catch (const std::runtime_error& error) {
+            (void)std::fprintf(stderr, "sprezzatura-nn: FP16 attention failed (%s), retrying scores in FP32\n",
+                               error.what());
             narrow_scores = false;
         }
     }

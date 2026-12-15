@@ -7,20 +7,27 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <locale>
 #include <new>
 #include <signal.h>
+#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
+#ifdef SPREZZATURA_SDK
+#include <pthread.h>
+#include <system_error>
+#endif
+
 namespace {
+#ifndef SPREZZATURA_SDK
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
-#ifndef SPREZZATURA_SDK
 bool install_signal(int number, void (*handler)(int)) {
     struct sigaction action{};
     action.sa_handler = handler;
-    sigemptyset(&action.sa_mask);
+    (void)sigemptyset(&action.sa_mask);
     return ::sigaction(number, &action, nullptr) == 0;
 }
 
@@ -33,12 +40,35 @@ void request_stop(int number) {
     }
     errno = saved_errno;
 }
-#endif
 
-int finish(std::ostream& out, int status = 0) {
-    if (!out.flush()) throw std::runtime_error("result output failed");
-    return status;
-}
+#else
+// A closed event pipe must not terminate the host. Block SIGPIPE only on
+// this thread for the write and consume only a newly generated signal.
+class EventPipeGuard {
+    sigset_t pipe_{}, saved_{};
+    bool pending_ = false;
+
+public:
+    EventPipeGuard() {
+        (void)sigemptyset(&pipe_);
+        (void)sigaddset(&pipe_, SIGPIPE);
+        if (int rc = pthread_sigmask(SIG_BLOCK, &pipe_, &saved_))
+            throw std::system_error(rc, std::generic_category(), "block event SIGPIPE");
+        sigset_t pending{};
+        pending_ = sigpending(&pending) != 0 || sigismember(&pending, SIGPIPE);
+    }
+    EventPipeGuard(const EventPipeGuard&) = delete;
+    EventPipeGuard& operator=(const EventPipeGuard&) = delete;
+    void consume_if_broken() const {
+        sigset_t pending{};
+        if (errno == EPIPE && !pending_ && !sigpending(&pending) && sigismember(&pending, SIGPIPE)) {
+            int number = 0;
+            (void)sigwait(&pipe_, &number);
+        }
+    }
+    ~EventPipeGuard() { (void)pthread_sigmask(SIG_SETMASK, &saved_, nullptr); }
+};
+#endif
 
 std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit) {
     std::size_t value = 0;
@@ -50,7 +80,11 @@ std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit
 }
 }  // namespace
 
-static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& err) try {
+static int run_prepared(int argc, char** argv, std::ostream& out, const std::atomic<int>& stop) {
+    auto finish = [&](int status = 0) {
+        if (!out.flush()) throw std::runtime_error("result output failed");
+        return status;
+    };
     std::size_t width = 0, workers = 0, factor = 0;
     bool spill = false, events = false, amg = false;
     while (argc > 2) {
@@ -90,7 +124,7 @@ static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& 
     const std::string_view op = argc > 1 ? argv[1] : "";
     if (op == "--help") {
         out << usage;
-        return finish(out);
+        return finish();
     }
     const bool info = op == "schedule" || op == "inspect" || op == "plan" || op == "canonical";
     const bool verify = op == "verify";
@@ -119,11 +153,11 @@ static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& 
         for (std::size_t i = 0; i < problem.batch_count(); ++i)
             out << (i ? "," : "") << problem.batch_end(i);
         out << "]}\n";
-        return finish(out);
+        return finish();
     }
     if (op == "canonical") {
         problem.write_canonical(out);
-        return finish(out);
+        return finish();
     }
     out << std::boolalpha << std::setprecision(17);
     auto header = [&] {
@@ -140,7 +174,7 @@ static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& 
     if (info) {
         header();
         out << "}\n";
-        return finish(out);
+        return finish();
     }
     auto budget = read_only || transfer ? 0 : count(argv[4]);
     std::unique_ptr<wf::Session> source;
@@ -189,15 +223,31 @@ static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& 
                 published = state.iterations;
                 if (events) {
                     const char* event = width ? "SweepCommitted" : "IterationCommitted";
-                    err << R"({"event":")" << event << R"(","iterations":)" << published
-                        << R"(,"problem_sha256":")" << problem.digest()
-                        << R"(","generation_sha256":")" << generation << "\"}\n";
-                    if (!err) throw std::runtime_error("committed step notification failed");
+                    // Format on private storage. Imbuing a stream over the host's
+                    // stderr buffer would also change that buffer's locale.
+                    std::ostringstream line;
+                    line.imbue(std::locale::classic());
+                    line << R"({"event":")" << event << R"(","iterations":)" << published
+                         << R"(,"problem_sha256":")" << problem.digest()
+                         << R"(","generation_sha256":")" << generation << "\"}\n";
+                    if (!line) throw std::runtime_error("committed step notification failed");
+                    std::ostream progress(std::cerr.rdbuf());
+#ifdef SPREZZATURA_SDK
+                    EventPipeGuard guard;
+                    errno = 0;
+#endif
+                    progress << line.str() << std::flush;
+                    if (!progress) {
+#ifdef SPREZZATURA_SDK
+                        guard.consume_if_broken();
+#endif
+                        throw std::runtime_error("committed step notification failed");
+                    }
                 }
             };
             s = problem.advance_until(std::move(s), budget, [&](const S& current) {
                 if (journal) commit(current);
-                return stopped.load() != 0;
+                return stop.load() != 0;
             });
             commit(s);
         }
@@ -222,26 +272,35 @@ static int run_prepared(int argc, char** argv, std::ostream& out, std::ostream& 
         for (std::size_t i = 0; i < problem.nodes(); ++i)
             out << (i ? "," : "") << state.field[i];
         out << "]}\n";
-        if (const auto number = stopped.load()) return finish(out, 128 + number);
-        return finish(out, verify && !report.converged ? 2 : 0);
+        if (const auto number = stop.load()) return finish(128 + number);
+        return finish(verify && !report.converged ? 2 : 0);
     };
     if (spill) return execute.operator()<wf::PagedState>();
     return execute.operator()<wf::State>();
+}
+
+#ifdef SPREZZATURA_SDK
+// Let the workflow SDK classify exceptions and own the result and stop flag.
+int prepared_sdk(int argc, char** argv, std::ostream& out, const std::atomic<int>& stop) {
+    return run_prepared(argc, argv, out, stop);
+}
+#else
+static int run_cli(int argc, char** argv) try {
+    return run_prepared(argc, argv, std::cout, stopped);
 } catch (const std::bad_alloc& error) {
-    err << "out of memory (" << error.what() << ")\n";
+    std::cerr << "out of memory (" << error.what() << ")\n";
     return 1;
 } catch (const std::exception& error) {
-    err << error.what() << '\n';
+    std::cerr << error.what() << '\n';
     return 1;
 } catch (...) {
-    err << "unknown failure\n";
+    std::cerr << "unknown failure\n";
     return 1;
 }
 
 #ifdef WF_EMBED_PREPARED
-int prepared_main(int argc, char** argv, std::ostream& out, std::ostream& err) {
-    return run_prepared(argc, argv, out, err);
-}
+int prepared_main(int argc, char** argv) { return run_cli(argc, argv); }
 #else
-int main(int argc, char** argv) { return run_prepared(argc, argv, std::cout, std::cerr); }
+int main(int argc, char** argv) { return run_cli(argc, argv); }
+#endif
 #endif

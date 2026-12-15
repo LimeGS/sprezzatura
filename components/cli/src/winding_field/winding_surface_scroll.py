@@ -22,6 +22,9 @@ model, and shards of the window list run on separate GPUs.
 from __future__ import annotations
 
 import concurrent.futures
+from contextlib import contextmanager
+import fcntl
+import hashlib
 import itertools
 import json
 import math
@@ -34,7 +37,7 @@ import time
 
 import numpy as np
 
-from .util import atomic_json, file_sha
+from .util import atomic_bytes, atomic_json, digest, file_sha
 
 SCHEMA = "winding-surface-scroll-v1"
 RECIPE = "atlas-winding-scroll-reduced-v1"
@@ -220,10 +223,14 @@ def _write(path, arrays):
     try:
         with open(tmp, "wb") as handle:
             np.savez(handle, **arrays)
+            handle.flush()
+            os.fsync(handle.fileno())
+        # A duplicate manual shard can replace the destination after our rename.
+        sha = file_sha(tmp)
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
-    return file_sha(path)
+    return sha
 
 
 # --- plan section ----------------------------------------------------------------------
@@ -279,8 +286,11 @@ def plan_section(
 def _section(root):
     path = Path(root) / ROOT / "PLAN.json"
     section = json.loads(path.read_bytes())
-    if section.get("schema") != SCHEMA:
+    if section.get("schema") != SCHEMA or section.get("recipe") != RECIPE:
         raise ValueError("not a scroll winding-surface plan")
+    ids = [w["id"] for w in section["windows"]]
+    if not ids or len(set(ids)) != len(ids) or any(Path(i).name != i or not i for i in ids):
+        raise ValueError("invalid winding window identifiers")
     return section
 
 
@@ -292,34 +302,115 @@ def _origin(section, window):
 # --- shard worker ----------------------------------------------------------------------
 
 
-def _record_ok(record_path, tile_path):
+@contextmanager
+def _lease(path, *, shared=False):
+    # Share the winding directory only while disjoint shards are running.
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        record = json.loads(record_path.read_bytes())
-    except (OSError, ValueError):
+        fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _sample(volume, window):
+    return volume.sample(
+        [np.arange(start, start + n) for start, n in zip(window["lo_zyx"], window["shape_zyx"])]
+    )
+
+
+def _identity(root, volume):
+    from .models import WINDING_SURFACE_MODEL_SHA
+    from .workflow import implementation_sha
+
+    return dict(
+        schema="winding-python-run-v2",
+        implementation_sha256=implementation_sha(),
+        interpreter_sha256=file_sha(sys.executable),
+        plan_sha256=file_sha(root / ROOT / "PLAN.json"),
+        tiles_plan_sha256=file_sha(root / "TILES.json") if (root / "TILES.json").exists() else None,
+        checkpoint_sha256=WINDING_SURFACE_MODEL_SHA,
+        volume_sha256=digest(volume.identity),
+    )
+
+
+def _profile(device, section):
+    import torch
+
+    selected = torch.device(device)
+    cuda = selected.type == "cuda"
+    if cuda and selected.index is not None:
+        torch.cuda.set_device(selected)
+    return dict(
+        device=str(selected),
+        visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES") if cuda else None,
+        hardware=torch.cuda.get_device_name(selected) if cuda else selected.type,
+        precision="bf16-autocast" if cuda and torch.cuda.is_bf16_supported() else "fp32",
+        engine="compile" if cuda and section.get("compile") else "eager",
+    )
+
+
+def _record(window, ct, run_sha, profile, sha):
+    return dict(
+        schema="winding-python-window-v2",
+        run_sha256=run_sha,
+        profile=profile,
+        id=window["id"],
+        ct_sha256=_ct_sha(ct),
+        ct_dtype=ct.dtype.str,
+        lo_zyx=window["lo_zyx"],
+        shape_zyx=window["shape_zyx"],
+        sha256=sha,
+    )
+
+
+def _record_ok(folder, window, volume, run_sha, profile):
+    path = folder / f"{window['id']}.npz"
+    sidecar = path.with_suffix(".json")
+    if path.is_symlink() or sidecar.is_symlink():
+        raise ValueError("linked winding window")
+    try:
+        saved = json.loads(sidecar.read_bytes())
+    except (FileNotFoundError, ValueError):
         return False
-    return tile_path.is_file() and file_sha(tile_path) == record.get("sha256")
+    if not isinstance(saved, dict) or saved.get("run_sha256") != run_sha or not path.is_file():
+        return False
+    return saved == _record(window, _sample(volume, window), run_sha, profile, file_sha(path))
 
 
 def run_shard(root, shard, shards, *, volume, device="cuda", stop=None, log=print):
-    """Infer this shard's windows (``windows[shard::shards]``); retained windows are kept."""
+    """Infer the assigned windows. Never replace a published grid on mismatch."""
+    if not 0 <= shard < shards:
+        raise ValueError("invalid winding shard")
+    with _lease(Path(root) / ROOT, shared=True):
+        return _shard(Path(root), shard, shards, volume, device, stop, log)
+
+
+def _shard(root, shard, shards, volume, device, stop, log):
     import torch
 
     from .models import WindingSurfaceEncoder, checkpoint
 
-    root = Path(root)
     section = _section(root)
     tiles_dir = root / ROOT / "tiles"
+    if tiles_dir.is_symlink() or (root / ROOT / "winding_tiles.json").is_symlink():
+        raise ValueError("linked winding publication")
     ratio = section["ratio"]
     spacing = [section["voxel_spacing_um"]] * 3
     invalid = section.get("invalid_value")
-    todo = [
-        w
-        for w in section["windows"][shard::shards]
-        if not _record_ok(tiles_dir / f"{w['id']}.json", tiles_dir / f"{w['id']}.npz")
-    ]
+    ckpt = checkpoint(section.get("model_path"), True, prediction="winding-surface")
+    run_sha = digest(_identity(root, volume))
+    profile = _profile(device, section)
+    todo = []
+    for w in section["windows"][shard::shards]:
+        if stop and stop():
+            return dict(status="PAUSED", windows=0)
+        if not _record_ok(tiles_dir, w, volume, run_sha, profile):
+            todo.append(w)
     if not todo:
         return dict(status="DONE", windows=0)
-    ckpt = checkpoint(section.get("model_path"), True, prediction="winding-surface")
+    if (root / ROOT / "winding_tiles.json").exists():
+        raise ValueError("incompatible published winding grid, use a new plan directory")
     encoder = WindingSurfaceEncoder(path=ckpt, device=device, offline=True)
     encoder.accelerate(channels_last=True, compile_model=section.get("compile", False))
     embed_dim = int(getattr(encoder.model, "embed_dim", 32))
@@ -331,20 +422,14 @@ def run_shard(root, shard, shards, *, volume, device="cuda", stop=None, log=prin
             batches.append(group[i : i + section["batch"]])
 
     def read(batch):
-        out = []
-        for w in batch:
-            lo = w["lo_zyx"]
-            idx = [np.arange(lo[a], lo[a] + w["shape_zyx"][a]) for a in range(3)]
-            out.append(volume.sample(idx))
-        return out
+        return [_sample(volume, w) for w in batch]
 
     def store(w, arrays, ct):
+        if any(not np.isfinite(a).all() for a in arrays.values()):
+            raise ValueError("nonfinite winding prediction")
         path = tiles_dir / f"{w['id']}.npz"
         sha = _write(path, arrays)
-        atomic_json(
-            tiles_dir / f"{w['id']}.json",
-            dict(sha256=sha, ct_sha256=_ct_sha(ct), lo_zyx=w["lo_zyx"], shape_zyx=w["shape_zyx"]),
-        )
+        atomic_json(path.with_suffix(".json"), _record(w, ct, run_sha, profile, sha))
 
     started, done, air = time.time(), 0, 0
     with (
@@ -395,8 +480,6 @@ def run_shard(root, shard, shards, *, volume, device="cuda", stop=None, log=prin
 
 
 def _ct_sha(ct):
-    import hashlib
-
     return hashlib.sha256(np.ascontiguousarray(ct).tobytes()).hexdigest()
 
 
@@ -438,24 +521,105 @@ def _orient_outward(entries, signs):
     )
 
 
-def finalize(root):
-    """Check every window, synchronise signs over the whole grid and publish the manifest."""
-    from .models import WINDING_SURFACE_MODEL_SHA
-    from .winding_surface import _synchronize_store
+def finalize(root, *, volume=None, device="cuda", gpus=None, cache=None, import_native=False):
+    """Verify the complete input, including shards produced by separate processes."""
+    from .scroll import _plan_volume
 
     root = Path(root)
+    opened = volume is None
+    with _lease(root / ROOT):
+        if opened:
+            document = json.loads((root / "TILES.json").read_bytes())
+            volume = _plan_volume(root, document, "winding-surface-verify", cache)
+        try:
+            return _publish(root, volume, device, gpus, import_native)
+        finally:
+            if opened:
+                volume.close()
+
+
+def _publish(root, volume, device, gpus, import_native):
+    from .models import WINDING_SURFACE_MODEL_SHA, checkpoint
+    from .winding_surface import _synchronize_store
+
     section = _section(root)
     manifest_path = root / ROOT / "winding_tiles.json"
-    if manifest_path.exists():
-        return manifest_path
+    receipt_path = manifest_path.with_name("winding_receipt.json")
     tiles_dir = root / ROOT / "tiles"
+    if manifest_path.is_symlink() or receipt_path.is_symlink() or tiles_dir.is_symlink():
+        raise ValueError("linked winding publication")
+    sealed = manifest_path.exists()
+    if not sealed and any((root / "tiles").glob("*/WINDING_SURFACE.json")):
+        raise ValueError("winding field tiles already exist, use a new plan directory")
+    receipt = {}
+    if sealed:
+        if not receipt_path.is_file():
+            raise ValueError("unverified legacy winding grid, use a new plan directory")
+        receipt = json.loads(receipt_path.read_bytes())
+        if not isinstance(receipt, dict) or receipt.get("manifest_sha256") != file_sha(
+            manifest_path
+        ):
+            raise ValueError("damaged winding manifest")
+    native = import_native and receipt.get("schema") == "sprezzatura-winding-receipt-v1"
+    if native:
+        # Explicit import of a sealed native product for field tiles. It cannot
+        # satisfy a request to run the integrated Python provider.
+        identity = receipt.get("identity")
+        if (
+            not isinstance(identity, dict)
+            or identity.get("schema") != "sprezzatura-winding-run-v2"
+            or identity.get("model") != RECIPE
+            or identity.get("plan_sha256") != file_sha(root / ROOT / "PLAN.json")
+            or identity.get("checkpoint_sha256") != WINDING_SURFACE_MODEL_SHA
+            or identity.get("ct_shape_zyx") != list(volume.shape)
+            or not identity.get("runtime")
+            or not identity.get("devices")
+        ):
+            raise ValueError("native winding product does not match this plan")
+        if section.get("model_path"):
+            checkpoint(section["model_path"], True, prediction="winding-surface")
+        run_sha = hashlib.sha256(
+            json.dumps(identity, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        ).hexdigest()
+    else:
+        checkpoint(section.get("model_path"), True, prediction="winding-surface")
+        identity = _identity(root, volume)
+        run_sha = digest(identity)
+        profile = None if gpus else _profile(device, section)
+    hashes = hashlib.sha256()
     spacing = section["voxel_spacing_um"] * section["ratio"]
     entries, rel = [], []
-    for w in section["windows"]:
+    for i, w in enumerate(section["windows"]):
         path = tiles_dir / f"{w['id']}.npz"
-        record = json.loads((tiles_dir / f"{w['id']}.json").read_bytes())
-        if record["lo_zyx"] != w["lo_zyx"] or record["shape_zyx"] != w["shape_zyx"]:
-            raise ValueError(f"window {w['id']} was inferred for another grid")
+        sidecar = path.with_suffix(".json")
+        if path.is_symlink() or sidecar.is_symlink():
+            raise ValueError("linked winding tile")
+        record = json.loads(sidecar.read_bytes())
+        hashes.update(file_sha(sidecar).encode())
+        if native:
+            ct = _sample(volume, w)
+            if (
+                record["schema"] != "sprezzatura-winding-window-v2"
+                or record["id"] != w["id"]
+                or record["device"] not in identity["devices"]
+                or record["run_sha256"] != run_sha
+                or record["lo_zyx"] != w["lo_zyx"]
+                or record["shape_zyx"] != w["shape_zyx"]
+                or record["sha256"] != file_sha(path)
+                or ct.dtype != np.uint8
+                or record["ct_sha256"] != _ct_sha(ct)
+            ):
+                raise ValueError("stale native winding window")
+        else:
+            if gpus:
+                # The shard checked the effective mode in its own CUDA context.
+                profile = record["profile"]
+                if profile["device"] != "cuda" or profile["visible_devices"] != str(
+                    gpus[i % len(gpus)]
+                ):
+                    raise ValueError("winding shard ran on another device")
+            if not _record_ok(tiles_dir, w, volume, run_sha, profile):
+                raise ValueError(f"window {w['id']} does not match the current winding run")
         nodes = [-(-n // section["ratio"]) for n in w["shape_zyx"]]
         entries.append(
             dict(
@@ -468,9 +632,6 @@ def finalize(root):
             )
         )
         rel.append(f"tiles/{w['id']}.npz")
-    signs, audit = _synchronize_store(entries)
-    audit = {k: v for k, v in audit.items() if k != "tile_signs"}
-    signs, audit["outward"] = _orient_outward(entries, signs)
     manifest = dict(
         schema="winding-tiles-v1",
         frame=section["frame"],
@@ -482,19 +643,66 @@ def finalize(root):
             {k: v for k, v in dict(e, path=r).items() if k != "spacing_xyz"}
             for e, r in zip(entries, rel)
         ],
-        tile_signs=[int(s) for s in signs],
-        sync=audit,
     )
-    atomic_json(manifest_path, manifest)
+    if native:
+        published = json.loads(manifest_path.read_bytes())
+        signs = published.get("tile_signs")
+        if (
+            hashes.hexdigest() != receipt.get("records_sha256")
+            or any(published.get(k) != v for k, v in manifest.items())
+            or not isinstance(signs, list)
+            or len(signs) != len(entries)
+            or any(type(s) is not int or s not in (-1, 1) for s in signs)
+        ):
+            raise ValueError("damaged native winding records")
+        return manifest_path
+    signs, audit = _synchronize_store(entries)
+    audit = {k: v for k, v in audit.items() if k != "tile_signs"}
+    signs, audit["outward"] = _orient_outward(entries, signs)
+    manifest.update(tile_signs=[int(s) for s in signs], sync=audit)
+    data = (json.dumps(manifest, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+    proof = dict(
+        schema="winding-python-receipt-v2",
+        identity=identity,
+        records_sha256=hashes.hexdigest(),
+        manifest_sha256=hashlib.sha256(data).hexdigest(),
+    )
+    if sealed:
+        if receipt != proof:
+            raise ValueError("damaged or stale winding publication")
+    else:
+        atomic_json(receipt_path, proof)
+        atomic_bytes(manifest_path, data)
     return manifest_path
 
 
-def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, cache=None, log=print):
+def infer(
+    root,
+    *,
+    gpus=None,
+    executable=None,
+    device="cuda",
+    volume=None,
+    cache=None,
+    log=print,
+    import_native=False,
+):
     """Run every shard (one process per GPU) and publish the manifest."""
-    root = Path(root)
+    with _lease(root):
+        return _infer(Path(root), gpus, executable, device, volume, cache, log, import_native)
+
+
+def _infer(root, gpus, executable, device, volume, cache, log, import_native):
     manifest = root / ROOT / "winding_tiles.json"
-    if manifest.exists():
-        return dict(status="READY", manifest=str(manifest))
+    receipt = manifest.with_name("winding_receipt.json")
+    if manifest.exists() and import_native and receipt.is_file():
+        proof = json.loads(receipt.read_bytes())
+        if isinstance(proof, dict) and proof.get("schema") == "sprezzatura-winding-receipt-v1":
+            verified = finalize(root, volume=volume, cache=cache, import_native=True)
+            return dict(status="READY", manifest=str(verified), producer="native")
+    if manifest.exists() and not gpus:
+        verified = finalize(root, volume=volume, device=device, cache=cache)
+        return dict(status="READY", manifest=str(verified))
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
     if not gpus:
@@ -508,7 +716,7 @@ def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, cache
         procs = []
         for i, gpu in enumerate(gpus):
             handle = open(logs / f"winding-surface-shard-{i:03d}.log", "ab")
-            env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu))
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), WINDING_SHARD_CUDA="1")
             command = executable + [
                 "scroll", "surface", str(root), "--shard", str(i), "--shards", str(len(gpus)),
             ]  # fmt: skip
@@ -528,7 +736,7 @@ def infer(root, *, gpus=None, executable=None, device="cuda", volume=None, cache
                 failed.append(i)
         if failed:
             return dict(status="FAILED", shards=failed, logs=str(logs))
-    path = finalize(root)
+    path = finalize(root, volume=volume, device=device, gpus=gpus, cache=cache)
     return dict(status="READY", manifest=str(path))
 
 

@@ -87,7 +87,7 @@ Keep installer and Docker tests away from production storage. An installer mock 
   Without strict mode, an unavailable runtime can yield a warning and a diagnostic run.
   `--historical-slim` or `WINDING_REQUIRE_FLATBOI=1` selects a separate comparison. Report the two results separately.
 - **Parser coverage.** The [architecture overview](../studio/docs/ARCHITECTURE.md) describes the [historical snapshot](../studio/cli-contract.snapshot.json) with 35 roots and 55 operations.
-  The [host comparison](migration/studio.md) records 39 roots and 59 operations for the candidate.
+  The [host comparison](migration/studio.md) records 39 roots and 60 operations for the candidate, including all 59 earlier invocations.
   Use the selected image for capture. Keep its lock, snapshot, inventory and capabilities together.
   Run `make contract-check` and `make client-check` in Studio. Never edit generated digests by hand.
   Keep contract capture separate from routine installation.

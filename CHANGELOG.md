@@ -9,7 +9,8 @@ The imported components keep their own logs, for example the [Core changelog](co
 ## [Unreleased]
 
 ### Changed
-- Completed Wave-2 mission-critical C++20 hardening across [CMakeLists.txt](CMakeLists.txt), [engine/cmake/upstream.cmake](engine/cmake/upstream.cmake), [engine/src/workflow/CMakeLists.txt](engine/src/workflow/CMakeLists.txt), [engine/src/nn/CMakeLists.txt](engine/src/nn/CMakeLists.txt), and CI workflows ([.github/workflows/ci-fast.yml](.github/workflows/ci-fast.yml), [.github/workflows/migration.yml](.github/workflows/migration.yml)): added `WF_TSAN` (`ThreadSanitizer`), `WF_COVERAGE` (`gcov`), `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS=ON`; eliminated global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leakage in `apps/native/`; enforced descriptor-confined `openat`/`O_NOFOLLOW`/`O_NONBLOCK`/`fstat` checks via [engine/src/workflow/safe_io.hpp](engine/src/workflow/safe_io.hpp) across MCP/worker/queue; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving `libwf_workflow.a`/`Sprezzatura::workflow` ABI compatibility; resolved `-Wconversion -Wsign-conversion -Werror` with zero numerical changes; cleared all `50/50` hardened TUs under [.clang-tidy](.clang-tidy); and hardened neural checkpoint/ZIP/CUDA/FP8 paths under `engine/src/nn/`.
+- Completed Wave-2 mission-critical C++20 hardening across [CMakeLists.txt](CMakeLists.txt), [engine/cmake/upstream.cmake](engine/cmake/upstream.cmake), [engine/src/workflow/CMakeLists.txt](engine/src/workflow/CMakeLists.txt), [engine/src/nn/CMakeLists.txt](engine/src/nn/CMakeLists.txt), and CI workflows ([.github/workflows/ci-fast.yml](.github/workflows/ci-fast.yml), [.github/workflows/migration.yml](.github/workflows/migration.yml)): added `WF_TSAN` (`ThreadSanitizer`), `WF_COVERAGE` (`gcov`), `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS=ON`; eliminated global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leakage in `apps/native/`; enforced descriptor-confined `openat`/`O_NOFOLLOW`/`O_NONBLOCK`/`fstat` checks via [engine/src/workflow/safe_io.hpp](engine/src/workflow/safe_io.hpp) across MCP/worker/queue; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving `libwf_workflow.a`/`Sprezzatura::workflow` ABI compatibility; resolved `-Wconversion -Wsign-conversion -Werror` with zero numerical changes; added `(void)`/rule-of-five/`clang-tidy` cleanups across `50` hardened TUs under [.clang-tidy](.clang-tidy); and hardened neural checkpoint/ZIP/CUDA/FP8 paths under `engine/src/nn/`.
+- Show reconstruction outputs and measured comparisons in the [README](README.md). Move installation and the CPU demo to the [quick start](docs/tutorials/quick-start.md).
 - Hardened the C++20 engine, C ABI boundaries, signal handling, and PR CI checks: guarded `sz_run_v1` and `sz_identity_v1` against uncaught exceptions and undersized digest buffers; made the crash signal handler async-signal-safe with previous handler restoration on `events::close()` and a `SPREZZATURA_SDK` opt-out restoring `C-SDK-022`; added `WF_WERROR`, `WF_HARDEN` (`-Wformat=2`, `-fstack-protector-strong`, `-D_GLIBCXX_ASSERTIONS`, Linux `_FORTIFY_SOURCE=3`, full RELRO `BIND_NOW`), and IEEE-754/little-endian `static_assert` checks; enabled `-DWF_WERROR=ON` and an ASan/UBSan gate in `ci-fast.yml`; completed RAII (`UniqueFd` with `SOCK_CLOEXEC`) and Rule of Five definitions on system handles; added `WF_NODISCARD`/`SZ_NODISCARD` across public C/C++ headers with unified `wf::detail::abi_guard`/`abi_call` translation; and enforced strict regular-file path validation for runtime `dlopen()` overrides alongside a LAPACK LP64/ILP64 ABI probe.
 
 ### Added
@@ -35,12 +36,21 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Ported scientific input, geometry and exchange APIs with public migration coverage (#37, #38).
 
 ### Changed
+- `sprezzatura fibres` and `sprezzatura winding` start the [native model worker](docs/guides/field/native-networks.md) `sprezzatura-nn` when `--provider` is absent. `SPREZZATURA_PROVIDER` names another worker. The PyTorch worker stays available through `--provider`.
 - Reorganize docs (`docs/{tutorials,guides,ref,explanation,adr}`), move generated/audit records to `records/`, group tooling into `tools/<domain>/`, split tests into `tests/{unit,integration,scripts,data,fixtures}`, and move C++ tests and modular CMake definitions under `engine/` and `apps/native/` ([ADR 0010](docs/adr/0010-repository-layout.md)).
 - The resident array limit follows usable memory (#44).
 - Hard anchors are paged during spill session publication and replay (#47).
 - Native scientific parity, paged verification and recovery evidence (#43).
 
 ### Fixed
+- Preserve host signal handlers while SDK workers log direct assignments and queued jobs.
+- Pass C++ flags to the host compiler when NVCC builds the model worker. Keep strict warnings and hardening.
+- Use the configured CA file or directory for Studio worker HTTPS requests. Keep certificate and hostname checks active and ignore proxy settings from the environment.
+- Validate winding inputs, provider profiles, window archives and signed publications before reuse or field assembly.
+- Connect reduced winding grids and physical fibre pair pages to disk sweeps. Verify the actual converged sweep from its receipt.
+- Keep WFROWS1 terminal signals and output out of the SDK host process. Return errors and cancellation status to the caller.
+- Restore the installed Studio contract and keep the 59 original operations separate from the new scroll surface operation.
+- Restore the standalone source build and package the complete [C++ SDK](docs/guides/operations/native-package.md) with separate CLI and SDK archives.
 - Keep paged AFV import within a limited address space, including long segments.
 - The mesh database binding is validated before backup and after restore (#46).
 - Artifact identities are compared across PostgreSQL and API recovery (#45).

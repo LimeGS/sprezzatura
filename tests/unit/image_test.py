@@ -12,7 +12,14 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tools.packaging.build_image import ROOT, build, git, stage, stage_native, verify_payload
+from tools.packaging.build_image import (
+    ROOT,
+    build,
+    git,
+    stage,
+    stage_native,
+    verify_payload,
+)
 from tools.packaging.packages import CLI_CUDA, check_cli_payload, prepare_cli
 
 

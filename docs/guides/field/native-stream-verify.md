@@ -110,7 +110,8 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   Each window includes every member of a touching consensus group, even
   if a row has only exterior nodes.
 - This path supports quadratic PCG and Schwarz solves. The verifier rebuilds
-  [AFV](native-afv.md) short and long pairs in pages from the saved mask.
+  [AFV](native-afv.md) short and long pairs or [SPZPAIR1](native-fibre-pairs.md)
+  stencils in pages from the saved mask.
   It retraces single-grid Qual fibres from whole NPY or Zarr channels
   in `2ZYX` or `ZYX2` layout and optional whole boolean support. The
   observed mask still filters stencil corners. Allow space in `TMPDIR`
@@ -132,6 +133,11 @@ residuals for both layouts and for empty support. The optional
 `--row-capacity` case solves and audits 524,288 pairs in one window.
 
 ## Auditing a scroll against the global observations
+
+For a workspace from `scroll solve`, run
+`sprezzatura scroll verify --config solve.json --output global-run`.
+Pass the original prepared recipe. See [sweep verification](native-sweeps.md#verify-a-sweep-workspace)
+for the checkpoint, convergence and exit rules.
 
 For a sealed scroll with explicit global observations, run
 `sprezzatura scroll verify --output scan/scroll --chunk 32`. This audit

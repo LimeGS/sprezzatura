@@ -2,9 +2,13 @@
 #include "npz.hpp"
 #include "pth.hpp"
 #include "tensor.hpp"
+#include "serve.hpp"
+#include "wf/json.hpp"
 
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <filesystem>
 #include <fstream>
@@ -104,6 +108,56 @@ bool refused(const std::filesystem::path& file) {
     return false;
 }
 
+// Exercise the probe without a checkpoint. The response is small enough for a socket buffer.
+wf::flow::Json probe() {
+    const int saved = ::dup(0);
+    int pair[2];
+    check(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "identity socket");
+    check(::dup2(pair[0], 0) == 0, "identity descriptor");
+    check(command({"--winding-identity", "compile", "cpu"}) == 0, "identity response");
+    ::close(pair[0]);
+    if (saved >= 0) {
+        check(::dup2(saved, 0) == 0, "restore stdin");
+        ::close(saved);
+    }
+    unsigned char header[4];
+    check(::recv(pair[1], header, 4, MSG_WAITALL) == 4, "identity length");
+    std::size_t n = 0;
+    for (int i = 0; i < 4; ++i) n |= std::size_t(header[i]) << (8*i);
+    check(n > 0 && n <= 65536, "bounded identity");
+    std::string data(n, '\0');
+    check(::recv(pair[1], data.data(), n, MSG_WAITALL) == static_cast<ssize_t>(n), "identity body");
+    ::close(pair[1]);
+    return wf::flow::parse_json(data);
+}
+
+void verify_identity() {
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
+    ::unsetenv("SPREZZATURA_NN_PRECISION");
+    ::unsetenv("SPREZZATURA_NN_LAYOUT");
+    ::unsetenv("SPREZZATURA_NN_SURFACE_INPUT");
+    const auto info = probe();
+    const auto& profile = info.at("devices").at("cpu");
+    check(info.at("schema").str() == "sprezzatura-winding-identity-v1" &&
+          info.at("implementation_sha256").str().size() == 64, "native identity");
+    const auto expected = profile.at("profile_sha256").str();
+    check(expected.size() == 64 && profile.at("precision").str() == "fp32" &&
+          profile.at("engine").str() == "native" && profile.at("requested_engine").str() == "compile" &&
+          profile.at("layout").str() == "first" && profile.at("surface_input").str() == "scaled" &&
+          probe().dump() == info.dump(), "stable native profile");
+    ::setenv("SPREZZATURA_NN_PRECISION", "bf16", 1);
+    check(probe().at("devices").at("cpu").at("profile_sha256").str() != expected, "profile binds precision");
+    bool rejected = false;
+    try {
+        command({"winding-surface", "cpu", "missing.pth", ".", "--stream", "2", "1", "none", "1",
+                 "compile", expected});
+    } catch (const std::runtime_error& e) {
+        rejected = std::string(e.what()) == "winding backend differs from the requested profile";
+    }
+    ::unsetenv("SPREZZATURA_NN_PRECISION");
+    check(rejected, "the live worker verifies its profile before opening the checkpoint");
+}
+
 } // namespace
 
 int main() try {
@@ -196,6 +250,7 @@ int main() try {
               near(phasor[14], 1), "pooled phasors hold the real part, the imaginary part and the means");
     }
 
+    verify_identity();
     std::filesystem::remove_all(dir);
     std::cout << "nn: PASS\n";
     return 0;

@@ -83,6 +83,7 @@ checks its recorded results. For `--chunk`, use an integer from 1 to
 | `sheets` | `--config FILE`, optional `--iterations N` | SHEETS.json |
 | `scroll tiles` | `--config FILE`, optional `--iterations N` | SCROLL.json |
 | `scroll verify` | Optional `--chunk N` | SCROLL.json |
+| `scroll verify` | `--config FILE` with the [original sweep recipe](../guides/field/native-sweeps.md#verify-a-sweep-workspace) | receipt.json |
 | `scroll merge` | `--config FILE` | RUN.json |
 | `scroll prepare` | `--config FILE` | PREPARE.json |
 | `scroll solve` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | receipt.json |

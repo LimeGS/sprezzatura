@@ -184,8 +184,14 @@ struct CudaExec {
     void wait() { cuda(cudaDeviceSynchronize(), "synchronize"); }
     std::string describe() const {
         cudaDeviceProp properties{};
-        cudaGetDeviceProperties(&properties, device);
-        return std::string("cuda:") + std::to_string(device) + " " + properties.name + ", cuDNN " +
+        int driver = 0, runtime = 0, cublas = 0;
+        cuda(cudaGetDeviceProperties(&properties, device), "read the backend device");
+        cuda(cudaDriverGetVersion(&driver), "read the driver version");
+        cuda(cudaRuntimeGetVersion(&runtime), "read the runtime version");
+        blas(cublasGetVersion(blas_handle, &cublas), "read the library version");
+        return std::string("cuda:") + std::to_string(device) + " " + properties.name +
+               ", driver API " + std::to_string(driver) + ", runtime " + std::to_string(runtime) +
+               ", cuBLAS " + std::to_string(cublas) + ", cuDNN " +
                std::to_string(cudnnGetVersion()) + (heuristic ? ", heuristic algorithms" : ", measured algorithms") +
                (tf32 ? ", TF32 allowed" : ", TF32 off");
     }

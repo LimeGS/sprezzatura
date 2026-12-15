@@ -1444,8 +1444,8 @@
     },
     "provider": {
      "type": "path",
-     "required": true,
-     "description": "Absolute provider path."
+     "required": false,
+     "description": "Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER."
     },
     "checkpoint": {
      "type": "path",
@@ -1480,8 +1480,8 @@
     },
     "provider": {
      "type": "path",
-     "required": true,
-     "description": "Absolute provider path."
+     "required": false,
+     "description": "Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER."
     },
     "checkpoint": {
      "type": "path",
@@ -1628,8 +1628,13 @@
     "scroll",
     "verify"
    ],
-   "summary": "Verify a scroll field (exit 4 outside tolerance).",
+   "summary": "Verify a merge (exit 4 outside tolerance) or global sweeps (exit 3 when paused).",
    "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Original solve recipe for global sweeps. Omit for a merge or refinement."
+    },
     "output": {
      "type": "path",
      "required": true,
@@ -1638,11 +1643,11 @@
     "chunk": {
      "type": "integer",
      "required": false,
-     "description": "Verification chunk 1..65536.",
+     "description": "Merge or refinement verification chunk 1..65536. Incompatible with --config.",
      "default": 32
     }
    },
-   "config": null,
+   "config": "scroll",
    "guide": "docs/guides/field/native-stream-verify.md"
   },
   {

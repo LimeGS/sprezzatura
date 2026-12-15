@@ -276,7 +276,9 @@ def complete(client: httpx.Client, attempt_id: str, payload: dict, patience: flo
 
 def run_agent(config: WorkerConfig | None = None) -> None:
     config = config or WorkerConfig.from_env()
-    client = httpx.Client(base_url=config.api_url, timeout=config.claim_timeout)
+    # Load SSL_CERT_FILE or SSL_CERT_DIR without sending worker credentials through ambient proxies.
+    tls = httpx.create_ssl_context(trust_env=True)
+    client = httpx.Client(base_url=config.api_url, timeout=config.claim_timeout, verify=tls, trust_env=False)
     os.environ.setdefault("STUDIO_WORKER_NAME", config.name)
     orphans = reap_orphans()
     if orphans:

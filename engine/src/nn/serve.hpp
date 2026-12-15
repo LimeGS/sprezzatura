@@ -6,7 +6,8 @@ namespace wf::nn {
 
 /// Runs one worker command. Returns the exit status.
 ///   qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT
-///   winding-surface DEVICE CHECKPOINT STAGE --stream RATIO SPACING_UM INVALID BATCH ENGINE
+///   --winding-identity ENGINE DEVICE...
+///   winding-surface DEVICE CHECKPOINT STAGE --stream RATIO SPACING_UM INVALID BATCH ENGINE [PROFILE_SHA256]
 ///   inspect CHECKPOINT
 ///   surface-maps DEVICE CHECKPOINT SIDE
 ///   selftest DEVICE

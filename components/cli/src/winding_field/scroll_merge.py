@@ -28,6 +28,30 @@ def _tile_done(run):
     return "field" in state.get("stages", {}) and (run / "FIELD.json").is_file()
 
 
+def _check_winding_fields(root, tiles):
+    """Reject an old field generation before either skipping it or blending it."""
+    folder = root / "winding-surface"
+    manifest = folder / "winding_tiles.json"
+    proof = folder / "winding_receipt.json"
+    if any(p.is_symlink() or not p.is_file() for p in (manifest, proof)):
+        raise ValueError("missing winding publication")
+    manifest_sha = file_sha(manifest)
+    if _json(proof).get("manifest_sha256") != manifest_sha:
+        raise ValueError("receipt belongs to another winding publication")
+    for tile in tiles:
+        run = root / "tiles" / tile["id"]
+        receipt = run / "WINDING_SURFACE.json"
+        if not (receipt.exists() or _tile_done(run)):
+            continue
+        if (
+            not receipt.is_file()
+            or _json(receipt).get("manifest_sha256") != manifest_sha
+            or _json(run / "RUN.json").get("winding_tiles_input", {}).get("manifest_sha256")
+            != manifest_sha
+        ):
+            raise ValueError("field tile belongs to another winding publication")
+
+
 # --- merge ------------------------------------------------------------------------------
 
 
@@ -916,6 +940,8 @@ def merge(args):
     if missing and not args.allow_missing:
         raise ValueError(f"{len(missing)} tiles have no completed field, e.g. {missing[:5]}")
     tiles = [t for t in tiles if t["id"] not in missing]
+    if document.get("winding_surface"):
+        _check_winding_fields(root, tiles)
     geometries = {}
     tasks = {}
     for tile in tiles:

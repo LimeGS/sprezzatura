@@ -94,6 +94,7 @@ def architectures(torch, count: int) -> str:
         if str(_root) not in sys.path:
             sys.path.insert(0, str(_root))
         from tools.qualification.qualification import gpu_inventory
+
         gpu_inventory(torch)
     targets = {torch.cuda.get_device_capability(i) for i in range(count)}
     return ";".join(f"{major}{minor}" for major, minor in sorted(targets))

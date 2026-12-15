@@ -151,7 +151,10 @@ class CpuPackage(unittest.TestCase):
 
     def test_dirty_native_build_input_blocks_packaging(self):
         with (
-            patch("tools.packaging.package_cpu.git", return_value=b" M apps/native/main.cpp\n"),
+            patch(
+                "tools.packaging.package_cpu.git",
+                return_value=b" M apps/native/main.cpp\n",
+            ),
             self.assertRaisesRegex(ValueError, "build inputs must be clean"),
         ):
             self.package()

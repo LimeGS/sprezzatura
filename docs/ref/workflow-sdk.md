@@ -40,6 +40,25 @@ command to stop at its next checkpoint, as the first SIGINT does for the
 executable, and the call returns 130. Receipts record the SHA-256 of the
 library (`sz_identity_v1`), so a run resumes only with the code that started it.
 
+The SDK leaves fatal signal handlers under host control throughout a command.
+This includes event logging for direct worker assignments and queued jobs.
+The [dispatcher](../../apps/native/workflow.cpp) and [worker](../../apps/native/worker.cpp)
+use the same [event limits](../../apps/native/event_limits.hpp).
+The [queue](../../apps/native/worker_queue.cpp) uses the worker for each assignment.
+
+### Prepared solver
+
+Use the same [WFROWS1 commands](native.md) after `wfrows`. Supply separate
+result and error slots. The library writes the result to a private stream.
+It preserves the host's standard output and its SIGINT, SIGTERM and SIGPIPE
+handlers. With `--events`, the library writes progress to standard error
+after each commit. If delivery fails, read the durable cursor with `snapshot`.
+
+A failed call returns code 1 and a diagnostic with its class. An unconverged
+`wfrows verify` returns code 2 with the checkpoint report. After cancellation,
+use the returned cursor or read a snapshot before resuming. Python waits for
+the native result before reading or releasing either slot after Ctrl-C.
+
 ## C and C++
 
 ```c
@@ -75,6 +94,7 @@ Set `SPREZZATURA_LIBRARY` to `libsprezzatura` from the same revision.
 from sprezzatura import commands, workflow
 
 commands.scroll_solve(config="scroll.json", output="run", sweeps=10, keep_sweeps=2)
+audit = commands.scroll_verify(config="scroll.json", output="run")
 recipe = {"schema": "sprezzatura-native-v1", "ct": "ct.npy", ...}
 result = commands.run(config=recipe, output="out", until="field")
 print(result.code, result.data)
@@ -89,6 +109,11 @@ to the current directory. Relative input paths in the mapping therefore
 resolve from that directory. Exit code 1 raises `workflow.WorkflowError` unless
 `check=False`. Other codes return in `Result.code`. Ctrl-C asks the command
 to pause, and `workflow.cancel()` does the same from another thread.
+
+Use the same library and recipe for [sweep verification](../guides/field/native-sweeps.md#verify-a-sweep-workspace).
+If `scroll_solve` used a mapping, pass that mapping and the same `config_dir`
+to `scroll_verify`. Verification reuses the existing `scroll-solve` configuration
+path. It fails if the file is missing.
 
 The same package also binds the host C functions: `relations.robust_weights`
 evaluates `wf_robust_weights_v1`, `field.cuda_identity` calls

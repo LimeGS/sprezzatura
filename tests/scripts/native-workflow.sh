@@ -18,6 +18,19 @@ reject() {
 }
 invoke doctor | grep -q '"python_required":false'
 invoke wfrows --help >"$temp/help"
+# The terminal wrapper owns diagnostics and events. An unconverged
+# checkpoint remains readable and has the prepared solver's exit code 2.
+ramp=$(dirname "$0")/../../engine/tests/ramp.rows
+reject wfrows --events solve "$temp/missing" "$temp/rows" 8
+test ! -s "$temp/out"
+grep -q '^open:' "$temp/err"
+invoke wfrows --events solve "$ramp" "$temp/rows" 1 >"$temp/checkpoint" 2>"$temp/event"
+grep -q '"event":"IterationCommitted","iterations":1,' "$temp/event"
+code=0
+invoke wfrows verify "$ramp" "$temp/rows" >"$temp/verified" || code=$?
+test "$code" = 2
+cmp "$temp/checkpoint" "$temp/verified"
+invoke wfrows resume "$ramp" "$temp/rows" 8 | grep -q '"converged":true'
 invoke demo --output "$temp/demo" | grep -q '"status":"COMPLETE"'
 d=$temp/demo
 cat >"$d/square.obj" <<'OBJ'

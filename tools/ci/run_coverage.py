@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -25,15 +23,18 @@ def _audited_rel(raw_file: str, root: Path) -> str | None:
         rel = p.resolve().relative_to(root).as_posix()
     except ValueError:
         return None
-    if rel.startswith("engine/tests/") or rel.startswith("engine/fuzz/"):
+    if rel.startswith(("engine/tests/", "engine/fuzz/")):
         return None
-    if rel.startswith("engine/") or rel.startswith("apps/native/"):
-        if rel.endswith((".h", ".hpp", ".c", ".cpp")):
-            return rel
+    if rel.startswith(("engine/", "apps/native/")) and rel.endswith(
+        (".h", ".hpp", ".c", ".cpp")
+    ):
+        return rel
     return None
 
 
-def _parse_gcov_json(payload: str, root: Path, lines_by_file: dict[str, dict[int, int]]) -> None:
+def _parse_gcov_json(
+    payload: str, root: Path, lines_by_file: dict[str, dict[int, int]]
+) -> None:
     doc = json.loads(payload)
     for file_obj in doc.get("files", []):
         rel = _audited_rel(str(file_obj.get("file", "")), root)
@@ -58,20 +59,35 @@ def _find_gcov(explicit: str | None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", required=True, type=Path, help="Coverage CMake build directory")
-    parser.add_argument("--min-line-coverage", type=float, default=0.0, help="Minimum required percentage (0-100)")
-    parser.add_argument("--json-out", type=Path, default=None, help="Optional output path for JSON summary")
+    parser.add_argument(
+        "--build", required=True, type=Path, help="Coverage CMake build directory"
+    )
+    parser.add_argument(
+        "--min-line-coverage",
+        type=float,
+        default=0.0,
+        help="Minimum required percentage (0-100)",
+    )
+    parser.add_argument(
+        "--json-out",
+        type=Path,
+        default=None,
+        help="Optional output path for JSON summary",
+    )
     parser.add_argument("--gcov", default=None, help="Explicit gcov binary")
     args = parser.parse_args(argv)
 
     root = _repo_root()
     build = args.build.resolve()
     gcda_files = sorted(
-        p for p in build.rglob("*.gcda")
+        p
+        for p in build.rglob("*.gcda")
         if "engine/tests" not in p.as_posix() and "engine/fuzz" not in p.as_posix()
     )
     if not gcda_files:
-        raise SystemExit(f"No .gcda execution data found under {build}; run CTest before coverage report")
+        raise SystemExit(
+            f"No .gcda execution data found under {build}; run CTest before coverage report"
+        )
 
     gcov_bin = _find_gcov(args.gcov)
     lines_by_file: dict[str, dict[int, int]] = {}
@@ -97,7 +113,11 @@ def main(argv: list[str] | None = None) -> int:
         total_lines += file_total
         covered_lines += file_cov
         parts = rel.split("/")
-        group = "/".join(parts[:3]) if rel.startswith("engine/src/") and len(parts) >= 3 else "/".join(parts[:2])
+        group = (
+            "/".join(parts[:3])
+            if rel.startswith("engine/src/") and len(parts) >= 3
+            else "/".join(parts[:2])
+        )
         entry = buckets.setdefault(group, [0, 0])
         entry[0] += file_cov
         entry[1] += file_total
@@ -134,7 +154,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"[PASS] Line coverage {pct:.2f}% ({covered_lines}/{total_lines} lines >= {args.min_line_coverage:.2f}%)")
+    print(
+        f"[PASS] Line coverage {pct:.2f}% ({covered_lines}/{total_lines} lines >= {args.min_line_coverage:.2f}%)"
+    )
     return 0
 
 

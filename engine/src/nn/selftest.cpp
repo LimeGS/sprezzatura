@@ -3,6 +3,7 @@
 #include "serve.hpp"
 #include "tensor.hpp"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -146,6 +147,8 @@ std::vector<std::pair<std::string, Values>> run(Backend& backend) {
 
 int selftest(const std::string& device, const std::string& precision, const std::string& layout) {
     auto reference = make_cpu_backend("fp32", "first");
+    // The float32 limit is for exact float32 products: TF32 keeps 10 bits of mantissa.
+    if (precision == "fp32") (void)::setenv("SPREZZATURA_NN_TF32", "0", 0);
     auto candidate = make_backend(device, precision, layout);
     const auto expected = run(*reference), found = run(*candidate);
     // bfloat16 keeps 8 bits of mantissa, so its limit is relative to the largest value.

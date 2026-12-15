@@ -28,6 +28,10 @@ STAGE_OPERATIONS: dict[str, dict[str, str]] = {
     "wf.scroll_plan": {"wf.scroll_tiles": "plan"},
 }
 
+# The frozen Studio B contract predates whole-scroll inference.
+if contract_path().is_file() and "wf.scroll_surface" in load_contract().operations:
+    STAGE_OPERATIONS["wf.scroll_plan"]["wf.scroll_surface"] = "plan"
+
 # consumer operation -> parameter -> operations whose completed output it may read
 # A reference names the producing run's output directory, or one file inside it
 # (run:<id>/counted.lasagna.json) where the parameter takes a file.

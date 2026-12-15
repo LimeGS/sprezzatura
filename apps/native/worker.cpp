@@ -1,4 +1,4 @@
-#include "wf/events.hpp"
+#include "event_limits.hpp"
 #include "safe_io.hpp"
 #include "system_error.hpp"
 #include <iostream>
@@ -73,7 +73,7 @@ struct Scope {
             "ct","mesh","tifxyz","field","mask","target","weights","observed",
             "probability","normal","phase","embedding","feather","validity","grad_mag","nx","ny","cos",
             "winding_manifest","prediction_receipt","prior","phase_weights","fixed","constraints",
-            "lower","afv","geometry","qual","support","pairs","reference","reference_weight","initial"
+            "lower","afv","geometry","qual","support","pairs","fibre_pairs","reference","reference_weight","initial"
         };
         if (value.is_array()) {
             for (const auto& part : value.array()) sources(part,base);
@@ -222,11 +222,13 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     o.stop=[&]{return (stop && stop()) || present(work/"STOP");};
     const bool build=op=="run" || op=="prepared build" || op=="scroll merge";
     const bool verify_job=op=="verify" || op=="scroll verify" || op=="prepared verify";
+    const bool sweep_audit=op=="scroll verify" && cmd.has("--config");
     const bool sweeps=op=="scroll solve" || op=="scroll run";
     const bool batch=sweeps || op=="sheets" || op=="scroll tiles" || op=="scroll prepare";
     const bool exists=present(o.output);
     require(build ? !exists : (batch || exists),"incompatible workspace state");
-    const bool config_required=build || batch || (op.starts_with("prepared ") && cmd.has("--config"));
+    const bool config_required=build || batch || sweep_audit ||
+                               (op.starts_with("prepared ") && cmd.has("--config"));
     Path config,source;
     Json request;
     if (config_required) {
@@ -248,8 +250,12 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         const std::string key=sweeps ? "--sweeps" : "--iterations";
         if (cmd.has(key)) o.iterations=parse_json(cmd.take(key)).size_value();
     }
+    if (op=="scroll solve" && cmd.has("--keep-sweeps")) {
+        o.keep_sweeps=parse_json(cmd.take("--keep-sweeps")).size_value();
+        require(*o.keep_sweeps>0,"--keep-sweeps must keep at least one sweep");
+    }
     std::size_t chunk=0;
-    if (verify_job && cmd.has("--chunk")) {
+    if (verify_job && !sweep_audit && cmd.has("--chunk")) {
         chunk=parse_json(cmd.take("--chunk")).size_value();
         require(chunk>=1 && chunk<=65536,"invalid verification chunk");
     }
@@ -272,15 +278,19 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                 "invalid workspace manifest");
         if (op!="cancel") {
             const auto expected=op=="sheets" ? "SHEETS.json" : op=="scroll prepare" ? "PREPARE.json" :
-                op=="scroll solve" ? "receipt.json" : op=="scroll run" ? "VOLUME.json" :
+                (op=="scroll solve" || sweep_audit) ? "receipt.json" : op=="scroll run" ? "VOLUME.json" :
                 op.starts_with("scroll ") ? "SCROLL.json" : "RUN.json";
             require(key==expected,"wrong workspace type");
             scope.tree(o.output,true);
-            if (op=="scroll verify") {
+            if (sweep_audit) {
+                require(config==saved.at("config").str() &&
+                        job.at("config_sha256").str()==saved.at("config_sha256").str(),
+                        "sweep recipe changed");
+            } else if (op=="scroll verify") {
                 const auto original=scope.inside(saved.at("config_path").str());
                 (void)scope.config(original);
             }
-            if (!batch && config_required)
+            if (!batch && !sweep_audit && config_required)
                 require(config.parent_path()==saved.at("base").str() &&
                         saved.at("recipe").dump()==request.dump(),"prepared config changed");
             if (op.starts_with("prepared "))
@@ -309,11 +319,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
             try {
                 const auto log=events::log_path(options.output);
                 if (log.empty()) return;
-                auto limits=events::limits_from_environment();
-#ifdef SPREZZATURA_SDK
-                limits.install_crash_handler=false;
-#endif
-                events::open(log,command,options.binary_sha256,options.output,limits);
+                events::open(log,command,options.binary_sha256,options.output,workflow_event_limits());
                 open=true;
             } catch (const std::invalid_argument&) {
                 throw;
@@ -356,6 +362,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     else if (op=="scroll run") response=scroll_run(config,o);
     else if (op=="scroll prepare") response=scroll_prepare(config,o);
     else if (op=="scroll solve") response=scroll_solve(config,o);
+    else if (sweep_audit) response=verify_sweeps(config,o.output,binary);
     else if (op=="scroll verify") response=verify_scroll(o.output,chunk ? chunk : 32,binary);
     else if (verify_job) response=verify(o,chunk);
     else response=resume(o);

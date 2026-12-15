@@ -16,6 +16,9 @@ The snapshot uses the **Git index**. Stage the intended source changes
 before packaging. Unstaged edits and untracked files stay out. The archive
 contains the root CMake project, C++ and CUDA sources, the native CLI,
 native tests and their fixtures, documentation and component notices.
+It includes the SDK catalogue, linker exports and package template.
+The archive runs native tests, including the C ABI test. The full checkout
+also runs the Python binding test. It requires Python 3.12 for that test.
 The packaging command itself runs from the checkout. Building from the
 archive needs neither Git nor a Python interpreter.
 
@@ -31,9 +34,9 @@ for the full CTest run. Use the same checkout where you created the package.
 mkdir dist/check
 tar -xzf dist/source/sprezzatura-cpp-source.tar.gz -C dist/check
 cmake -S dist/check/sprezzatura-cpp-source -B dist/check/build \
-  -DWF_WORKFLOW=ON -DCMAKE_BUILD_TYPE=Release
+  -DWF_WORKFLOW=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build dist/check/build --parallel 2
-ctest --test-dir dist/check/build --output-on-failure
+ctest --test-dir dist/check/build --output-on-failure --no-tests=error
 ```
 
 ## Include the CLI and SDK
@@ -42,8 +45,8 @@ Supply an existing, trusted build of the same snapshot with
 `WF_WORKFLOW=ON`. Keep the index unchanged between the source and
 binary packaging commands. The script stages CMake components `cpp`
 and `cpp-sdk` under a temporary prefix. It checks the installed public
-headers against the source snapshot. Matching headers alone cannot
-establish binary provenance.
+headers and catalogue against the source snapshot. Keep a build record.
+Agreement between headers cannot establish binary provenance.
 
 ```bash
 bash tools/packaging/package-cpp.sh --build dist/check/build --output dist/release
@@ -53,12 +56,41 @@ tar -xzf dist/release/sprezzatura-cpp.tar.gz -C dist/check
 dist/check/sprezzatura-cpp/bin/sprezzatura doctor
 ```
 
-The binary archive contains `bin/sprezzatura`, the public `include/wf`
-headers and static archives `lib/libwf_workflow.a` and `lib/libwf_cpu.a`.
+Choose the payload for the consumer. Each archive extracts into a directory
+with the same name as the archive without the `.tar.gz` suffix.
+
+| Binary archive | Payload |
+| --- | --- |
+| `sprezzatura-cli.tar.gz` | `bin/sprezzatura` and, with `WF_NN=ON`, `bin/sprezzatura-nn` |
+| `sprezzatura-sdk.tar.gz` | `lib/libsprezzatura.so`, both static libraries, headers under `include/wf` and `include/sprezzatura`, catalogue and CMake package |
+| `sprezzatura-cpp.tar.gz` | Both payloads |
+
+Set `CMAKE_PREFIX_PATH` to the extracted SDK directory.
+See the [SDK guide](../../ref/workflow-sdk.md) for the three CMake targets.
 Use a host compatible with the build's architecture, system libraries
 and C++ ABI. Additional GPU plugins and runtime dependencies are separate.
-Both archives preserve documentation and component licenses. Keep the
+All archives preserve documentation and component licenses. Keep the
 archives private. No license is asserted for the combined project.
+
+### Verify the extracted SDK
+
+Run the following check in the full Linux checkout with a C and C++ compiler.
+Use the build of the extracted source archive from the preceding example.
+
+```bash
+bash tests/scripts/check-cpp-package.sh dist/check/build "$(command -v python3.12)"
+```
+
+The check extracts all archives, compares the separate and combined payloads
+and configures the source archive with Python discovery disabled.
+An external consumer resolves `find_package(Sprezzatura)` only in the extracted
+SDK. It exercises the C ABI, the C++ interface and both static libraries.
+It compares the loaded library digest and catalogue to the extracted files.
+A separate interpreter runs the checkout's Python bindings against that library.
+The test removes its temporary directory on exit.
+
+A full Linux Git checkout with the workflow enabled also runs this check
+as `workflow-sdk-package` in CTest. Stage the relevant sources before the test.
 
 The packager sorts archive paths and checksum entries. It writes zero
 owner and group IDs. Supply `SOURCE_DATE_EPOCH` as a nonnegative decimal

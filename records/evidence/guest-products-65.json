@@ -1,0 +1,655 @@
+{
+  "build_tools": {
+    "c++": true,
+    "cc": false,
+    "clang++": false,
+    "g++": false,
+    "gcc": false
+  },
+  "cli_fixtures_tree": "1b87c645f260938df694cf6f74eadaf5da355235",
+  "cli_source_checkout_tree": "23dbecbc383399437265cd19855949685da82836",
+  "cli_src_tree": "f6be6afeb81899c7cb8c759f4a2199ad348ef1bc",
+  "cli_tree": "c03df1deaf3fe436728daadf190354bc36a50b81",
+  "core_src_tree": "e1c34deb8f953ee94c023dc59cf88d29220d98a6",
+  "core_tree": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
+  "counts": {
+    "PASS": 15,
+    "UNVERIFIED": 44
+  },
+  "errors": [
+    {
+      "error": "temporary replay driver re-entered on multiprocessing spawn. Guest stopped with exit code 130. No later product or aggregate report credited.",
+      "group": "merge"
+    }
+  ],
+  "extensions": [
+    {
+      "host_path": "scroll surface",
+      "operation_id": "wf.scroll_surface",
+      "status": "NOT_RUN"
+    }
+  ],
+  "fixture_type": "synthetic",
+  "guest_boot_sha256": "3d9966c47b61be86258c5ff93f2d9166f1dca0add35e172ff34fd8ba256a446d",
+  "guest_launcher_sha256": "575ac935b10724e22e3d821c4b4400709309c1833c6b4a1a27e68f05f3d575a4",
+  "guest_log_sha256": "5f3b67a4ce9e290cec58dc36dc5ad8281bdc7c3ccabbc102d281b390220978c8",
+  "guest_network": "none",
+  "guest_sha256": {
+    "/opt/helena/helena_audit_mesh_integrity.py": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6",
+    "/opt/helena/helena_tifxyz_geometry_gate.py": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+    "/opt/installed-2f89bfc9/AppRun": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+    "/opt/installed-2f89bfc9/usr/bin/flatboi": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+    "/opt/py/bin/python3.12": "ffa91f4fb142089dcfe1b2b874ce8641ef1a6f55c2505b8a81ca687ed7b8e796",
+    "/trial-current/exercise.py": "a606b55e97b132b2df8cc539872df7511c4a5b7ebaae67fd193f602f3fc4db08",
+    "/trial-current/records/compatibility-59.csv": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+    "/trial-current/records/compatibility.csv": "f0f39bea372ebfe76f2cc6bbc7a3aad2951df101dd1f5debb1706c3ce1f3108d",
+    "/trial-current/surface": "f120b5aa3300519ee938cc880d613cb31b6f3f2fcfd1e8f6e8803277c1a36782",
+    "/trial-current/tools/qualification/operation_research.py": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "/trial-current/tools/qualification/operation_science.py": "40fc9158d847114af9ddaed28fcd59eeb342143dd6ba7f9b101c7b3efcc3c1bf",
+    "/trial-current/winding_field-2.1.1-py3-none-any.whl": "48ec1d868cdae9549794a60f107d34ece55ed25f54c02d7a9e35ac228c915e71",
+    "/trial-current/winding_field_cli-2.1.1-py3-none-any.whl": "349243bea655147c89654d201dc8f60fd758cfd2688c5885e7f6bc6f5825f042"
+  },
+  "guest_test_sha256": "5910d9e2eeface18764a6cccad69be0b0a21eabe7f927b7c97a33f55ed6df2e2",
+  "identity": {
+    "cli_python_sha256": "40c6de54399fdf0ef177a65da433879b66812b6b98e23cebebeaaf6545a6e5ae",
+    "core_python_sha256": "28546d007d4d263ddbe9f409f670cca146f26f9b1e6dee4b5232782f3d5a2c9d",
+    "fixtures_sha256": "b922af6e48e1b0c36ac322b790f66142a9c2d9aca3913f0686de8264bae2cb80",
+    "python": "3.12.16",
+    "research_sha256": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "versions": {
+      "Pillow": "13.0.0",
+      "libigl": "2.6.3",
+      "matplotlib": "3.10.8",
+      "numpy": "2.4.6",
+      "scipy": "1.18.1",
+      "tifffile": "2026.12.12",
+      "torch": "2.10.0+cpu",
+      "winding-field": "2.1.1",
+      "winding-field-cli": "2.1.1"
+    }
+  },
+  "images_sha256": {
+    "disk.ext4": "a549ed1c719d0831d9fb2c5d94795adb4d2c9aa29e56af3aedc9d54bda847391",
+    "root/boot/vmlinuz-6.12.107+deb13-amd64": "2b2358b37674d2505350528875bb17afae2a36522a9e8a9417eaca65a7da0e08",
+    "root/usr/bin/qemu-system-x86_64": "d3c1a558ad220e77a4412048c8d96b44f8c2b41c7ad2a4ecfe522a4b122fe067",
+    "root/usr/share/seabios/bios-256k.bin": "fc6d2ea888862e6b26d53fb877ab712324726eb8f44eb6baf076c64a31f1c3fb"
+  },
+  "initrd_sha256": "b2c6dbcab6d8867f4ecf100f453e4cc24091d84cf9beec10bf3dc024a4f47906",
+  "installed_files": {
+    "winding_field-2.1.1-py3-none-any.whl": 90,
+    "winding_field_cli-2.1.1-py3-none-any.whl": 222
+  },
+  "installer_version": "26.3",
+  "local_cli_staging_commit": "2bc9062dfaf87064111e035bdb6afd4dc47d8bcd",
+  "memory": {
+    "bounds": [
+      {
+        "headroom": 5056139264,
+        "limit": 5100273664,
+        "path": "/sys/fs/cgroup/science",
+        "reclaim": 38793216,
+        "usage": 82927616
+      }
+    ],
+    "effective_headroom_bytes": 4853604352,
+    "errors": [],
+    "host_available_bytes": 4853604352,
+    "known": true
+  },
+  "memory_limit_bytes": 5100273664,
+  "memory_swap_max": 0,
+  "network": "none",
+  "operations": [
+    {
+      "exit_code": 0,
+      "host_path": "sheet-atlas build",
+      "observed": {
+        "status": "VISUAL_ATLAS_READY"
+      },
+      "operation_id": "wf.sheet_atlas_build",
+      "status": "PASS",
+      "stdout_sha256": "ac28733b38f63b04257562f9500f8af58a930cad055c1e294d5d196c7e9e9cca"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "sheet-atlas query",
+      "operation_id": "wf.sheet_atlas_query",
+      "status": "PASS",
+      "stdout_sha256": "6a8c1e24409301915413d95dc4c9a2dee59c5c8865080376cd97f52f7aadfcaa"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "sheet-atlas verify",
+      "observed": {
+        "status": "FULL_ATLAS_DELIVERY_VERIFIED"
+      },
+      "operation_id": "wf.sheet_atlas_verify",
+      "status": "PASS",
+      "stdout_sha256": "f6964160eaf37e43eeac747e65929518dfbf51f06ff62f5b999e4e86339ba864"
+    },
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "f120b5aa3300519ee938cc880d613cb31b6f3f2fcfd1e8f6e8803277c1a36782",
+      "exit_code": 0,
+      "host_path": "surface-atlas",
+      "operation_id": "wf.surface_atlas",
+      "status": "PASS",
+      "stdout_sha256": "041e66a48a0ac5e43ec64a3c3861e241a2518abf28ec8da1ec0e262d218e7ad6"
+    },
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "f120b5aa3300519ee938cc880d613cb31b6f3f2fcfd1e8f6e8803277c1a36782",
+      "exit_code": 0,
+      "host_path": "surface-probe",
+      "operation_id": "wf.surface_probe",
+      "status": "PASS",
+      "stdout_sha256": "732063282724915afe4d12c8cbf50c73fba1935d1c2faebbb2a5e761c6369077"
+    },
+    {
+      "evidence": {
+        "fold_mask_sha256": "60d35dad3d75f92a3a8977fe1e73f2c175568c3ba296df55c776b88685410242",
+        "gate_receipt_sha256": "44cb219972312980fa8d066538a19ce96117931c2c6532b5bde832075df527de",
+        "gate_sha256": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+        "helena_revision": "94b07965d2687446f47ce9b7274b7477193bb74c",
+        "policy_sha256": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6",
+        "source_grid_sha256": "5b963a7946c15a093e4ff1e134ea44563929b4580ea48bbbf2821cee0f842e41",
+        "valid_triangles": 112
+      },
+      "exit_code": 0,
+      "host_path": "surface-geometry-check",
+      "operation_id": "wf.surface_geometry_check",
+      "status": "PASS",
+      "stdout_sha256": "1d3607ecee5c2d59857470b5a42c3efdec3ec345d65a08ccc23682bf4595df06"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet prepare",
+      "operation_id": "wf.constant_sheet_prepare",
+      "status": "PASS",
+      "stdout_sha256": "dfd6f941b6c8d7b0b5cbcfa95f7d5ce663ba8fc344d71cacc795dbd9ac6e507b"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet render",
+      "operation_id": "wf.constant_sheet_render",
+      "status": "PASS",
+      "stdout_sha256": "200a0060ead32550b57163f2facff193c1efde4b0bcd279d5c7a874c7d927c67"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet validate",
+      "observed": {
+        "status": "MAP_VALIDATED_DIAGNOSTIC"
+      },
+      "operation_id": "wf.constant_sheet_validate",
+      "status": "PASS",
+      "stdout_sha256": "b07689519226d737ba8b90680664a47c77241a3f5b88636b8377fbfb64c0b4ce"
+    },
+    {
+      "evidence": {
+        "binary_sha256": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+        "identity_sha256": "121655f6378afee68d7124180a546b365510b0c675cf09ba3404817468d2e11a",
+        "iterations": 10,
+        "latest_sha256": "ace079ff2cbceb3abbcae7ae42085b99af7443a6b38aebbb43ff9837dc6cfaa0",
+        "launcher_sha256": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+        "obj_sha256": "bc02fd84f09a65893b720c28d1e5cad55cc83e9da5aab29aed3f9463df27a3bc",
+        "recipe": "installed-2f89bfc9",
+        "runner_sha256": "575a826557e3621b55f74c4ed3e05506384fcef71773cd02971c2f7680e1d4be"
+      },
+      "exit_code": 0,
+      "host_path": "constant-sheet flatten",
+      "operation_id": "wf.constant_sheet_flatten",
+      "status": "PASS",
+      "stdout_sha256": "701d369013531dab42179491f267abe27dacfb5d98f0d78ac28f50eec1c6b55e"
+    },
+    {
+      "evidence": {
+        "binary_sha256": "2f89bfc96512bebf7ef44b25de01c5afd01c7af058e452515b03bc52cf6afd6a",
+        "identity_sha256": "121655f6378afee68d7124180a546b365510b0c675cf09ba3404817468d2e11a",
+        "import_sha256": "022c7dbfc3286fc726f8168e55b4657f2978ad58ad66fff1c963fbdb184bbc21",
+        "imported_latest_sha256": "8dc2ab5e194b2c0e3512d861f3ccfc812eabd23a71b110beb98f4237253de494",
+        "iterations": 10,
+        "latest_sha256": "ace079ff2cbceb3abbcae7ae42085b99af7443a6b38aebbb43ff9837dc6cfaa0",
+        "launcher_sha256": "c1e0ca2ea1616967f6da5907c60ea3fe114e840834154ccde758856f85510517",
+        "obj_sha256": "bc02fd84f09a65893b720c28d1e5cad55cc83e9da5aab29aed3f9463df27a3bc",
+        "recipe": "installed-2f89bfc9",
+        "runner_sha256": "575a826557e3621b55f74c4ed3e05506384fcef71773cd02971c2f7680e1d4be"
+      },
+      "exit_code": 0,
+      "host_path": "constant-sheet import-native",
+      "observed": {
+        "energy": 8.000151476
+      },
+      "operation_id": "wf.constant_sheet_import_native",
+      "status": "PASS",
+      "stdout_sha256": "5351e2684abe83245452634946d68e317026bb22a7189c4f33b69a8c8d9ea973"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "export-sheets",
+      "observed": {
+        "status": "UV_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.export_sheets",
+      "status": "PASS",
+      "stdout_sha256": "ea512fa539924d2c49c55aa8e8bbf3e1919aea34da05d3de8aa24eb916885341"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "winding_field.flattening.patch_continue",
+      "observed": {
+        "status": "PATCHES_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.patch_continue",
+      "status": "PASS",
+      "stdout_sha256": "c9aa9a10eab0b6161f9c645b614622de53899450f245545b1987a25eb924d5a1"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "tifxyz",
+      "observed": {
+        "status": "READY"
+      },
+      "operation_id": "wf.tifxyz",
+      "status": "PASS",
+      "stdout_sha256": "78aac9a10a49b6eee93672dbff8b1a54b5bdeebce5c56e4073e48a02d6c8a066"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "verify-tifxyz",
+      "observed": {
+        "status": "TIFXYZ_VERIFIED"
+      },
+      "operation_id": "wf.verify_tifxyz",
+      "status": "PASS",
+      "stdout_sha256": "7dc22d57c46919dfe1f979d04819a203c746a5f63c18d918c57f621b497363d1"
+    }
+  ],
+  "packages": {
+    "cli": {
+      "bytes": 1017510,
+      "manifest_sha256": "458e7bb8eca3742d52b2ecda5c37a277ce02182c6563d369e6db7f03044999bf",
+      "sha256": "349243bea655147c89654d201dc8f60fd758cfd2688c5885e7f6bc6f5825f042",
+      "source_tree": "c03df1deaf3fe436728daadf190354bc36a50b81",
+      "wheel": "winding_field_cli-2.1.1-py3-none-any.whl"
+    },
+    "core": {
+      "bytes": 407105,
+      "manifest_sha256": "80ec7ea3986616f916148b8fb4276c91c3641cc09c108aea18aa920f8e5f6085",
+      "sha256": "48ec1d868cdae9549794a60f107d34ece55ed25f54c02d7a9e35ac228c915e71",
+      "source_tree": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
+      "wheel": "winding_field-2.1.1-py3-none-any.whl"
+    }
+  },
+  "product_sha256": [
+    [
+      "atlas",
+      "atlas/ATLAS.json",
+      "46d0e49c423bcd5def9b3d73aa9bc6da59e8ed936db82c8a0843ddb779491ddf"
+    ],
+    [
+      "atlas",
+      "atlas/MANIFEST.json",
+      "1b14ff75005db03c04e7cff40b29e82b0369b21c8f300707541d0ddf9aa8c583"
+    ],
+    [
+      "atlas",
+      "atlas/atlas.png",
+      "4a2d31adbf7ba5da8543348015aa6b496f2c8fce4897fd7232b3156d3ce0bc28"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/SHEET.json",
+      "f80859240483cd4389cd305ca05056cbf622c76635494a057b9e72b78f69bed0"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/map.npz",
+      "56f5db9bc5f180db6dad851f46c6764440fd2862f04be3d7089e09d4dd9dd665"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/render/tile-000000000-000000000/TILE.json",
+      "78bce8d0644abc628b4f5f2671638c7b12d4a65e6ac0b175ee20490c74562ab4"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/render/tile-000000000-000000002/TILE.json",
+      "d218432bd5c9aa88752b93fce0e8d4d5ce88db910f9b09b9973a7c1b1e2964f8"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/render/tile-000000002-000000000/TILE.json",
+      "1249d92a6300ac7eb0bc2b2a33c20f1d5127c11e2702cad5a5c6e2ac396fe5eb"
+    ],
+    [
+      "atlas",
+      "atlas/sheets/sheet-000/render/tile-000000002-000000002/TILE.json",
+      "5338d6f5899b93de526d98e3a47124c67db78637a78b4c51928017ff7a95e550"
+    ],
+    [
+      "atlas",
+      "source/SHEET.json",
+      "f80859240483cd4389cd305ca05056cbf622c76635494a057b9e72b78f69bed0"
+    ],
+    [
+      "atlas",
+      "source/map.npz",
+      "56f5db9bc5f180db6dad851f46c6764440fd2862f04be3d7089e09d4dd9dd665"
+    ],
+    [
+      "atlas",
+      "source/render/tile-000000000-000000000/TILE.json",
+      "78bce8d0644abc628b4f5f2671638c7b12d4a65e6ac0b175ee20490c74562ab4"
+    ],
+    [
+      "atlas",
+      "source/render/tile-000000000-000000002/TILE.json",
+      "d218432bd5c9aa88752b93fce0e8d4d5ce88db910f9b09b9973a7c1b1e2964f8"
+    ],
+    [
+      "atlas",
+      "source/render/tile-000000002-000000000/TILE.json",
+      "1249d92a6300ac7eb0bc2b2a33c20f1d5127c11e2702cad5a5c6e2ac396fe5eb"
+    ],
+    [
+      "atlas",
+      "source/render/tile-000000002-000000002/TILE.json",
+      "5338d6f5899b93de526d98e3a47124c67db78637a78b4c51928017ff7a95e550"
+    ],
+    [
+      "surface_pair",
+      "atlas/atlas/chart-000/ct_stack.npz",
+      "9a791a08a906d22f7d9035559497df79f90dbfa6fb9f8610bf541f3bb1830389"
+    ],
+    [
+      "surface_pair",
+      "atlas/atlas/chart-000/grid.npz",
+      "5b963a7946c15a093e4ff1e134ea44563929b4580ea48bbbf2821cee0f842e41"
+    ],
+    [
+      "surface_pair",
+      "surface/ct_stack.npz",
+      "9a791a08a906d22f7d9035559497df79f90dbfa6fb9f8610bf541f3bb1830389"
+    ],
+    [
+      "surface_pair",
+      "surface/grid.npz",
+      "d118265153532c5389953f6cc922e21454fe715da479e57e1eb2843aba42ddbe"
+    ],
+    [
+      "geometry_gate",
+      "geometry/gate.json",
+      "44cb219972312980fa8d066538a19ce96117931c2c6532b5bde832075df527de"
+    ],
+    [
+      "geometry_gate",
+      "geometry/tifxyz/FOLD_BACK_MASK.tif",
+      "60d35dad3d75f92a3a8977fe1e73f2c175568c3ba296df55c776b88685410242"
+    ],
+    [
+      "geometry_gate",
+      "geometry/tifxyz/z.tif",
+      "37d56742ebe9ac82816633bd786e3c6c624f776fd7ca7f917e01da4276aa965b"
+    ],
+    [
+      "constant_sheet",
+      "native/LATEST.json",
+      "3d70705778250965e93e3ab84fe167116d86ae8993508a58a5961d856af89686"
+    ],
+    [
+      "constant_sheet",
+      "prepared/PREPARED.json",
+      "990ff98aa277bc9fcf7ce4b3a90b096d9f9e7d033f0b092ec0db161a4032de49"
+    ],
+    [
+      "constant_sheet",
+      "sheet/PREPARED.json",
+      "990ff98aa277bc9fcf7ce4b3a90b096d9f9e7d033f0b092ec0db161a4032de49"
+    ],
+    [
+      "constant_sheet",
+      "sheet/SHEET.json",
+      "22917815831d893a4dc1c6e356d94fd841e5586a3379b328f1f534ad3c6b1d5f"
+    ],
+    [
+      "constant_sheet",
+      "sheet/map.npz",
+      "c280424452d63cf507abce61c6b92f3a466b57fe4cbbf5679486a387a0a9498f"
+    ],
+    [
+      "constant_sheet",
+      "sheet/render/tile-000000000-000000000/TILE.json",
+      "b6be675fd169b47b07b5de615d86ef81b23bb2f62bf1fadadfb0e97c88662cb5"
+    ],
+    [
+      "constant_sheet",
+      "validated/PREPARED.json",
+      "990ff98aa277bc9fcf7ce4b3a90b096d9f9e7d033f0b092ec0db161a4032de49"
+    ],
+    [
+      "constant_sheet",
+      "validated/map.npz",
+      "c280424452d63cf507abce61c6b92f3a466b57fe4cbbf5679486a387a0a9498f"
+    ],
+    [
+      "historical",
+      "import/IMPORTED.json",
+      "022c7dbfc3286fc726f8168e55b4657f2978ad58ad66fff1c963fbdb184bbc21"
+    ],
+    [
+      "historical",
+      "import/LATEST.json",
+      "8dc2ab5e194b2c0e3512d861f3ccfc812eabd23a71b110beb98f4237253de494"
+    ],
+    [
+      "historical",
+      "native/LATEST.json",
+      "ace079ff2cbceb3abbcae7ae42085b99af7443a6b38aebbb43ff9837dc6cfaa0"
+    ],
+    [
+      "export",
+      "uv/level-0000/flattening/map.npz",
+      "7c7de458281eae5252900d1a46295575d87f6ee3ed029718b41ecad89b2d79ac"
+    ],
+    [
+      "export",
+      "uv/level-0000/map.npz",
+      "e43b4ce958c80524d9dcac1888ec0bfc99b6f4fb8fff002f17828e6937653382"
+    ],
+    [
+      "patch_resume",
+      "continued/PATCHES.json",
+      "c7bdc1d2e7ffa18404d2aaf86efd677d279b0338747cbc5e61e64438d6db99d9"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/PATCHES.json",
+      "12145f656cf16aa48a0efeb4bb84b3254d164447daeaaa6ee5a4575ff48a6778"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/LEVEL.json",
+      "604177102ad4f77a12cc8d0e400ef02e8b2458ac9b332c72566deee00fc84c00"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/map.npz",
+      "38e14bfb6fce2a1f21713bc36f0c97b2e72e443843c41d16377d5a1f8a4c8922"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000000-000000000/TILE.json",
+      "8216e33bc68943830c6e427e6daefe49d03183ad5b79140988867ef749bffaf6"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000000-000000003/TILE.json",
+      "ef5076262c6cf223f230c985a10980a3741a5605682fdf7e40c628153531c05a"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000000-000000006/TILE.json",
+      "970473b970ec6de470b18401bd3ca2fd6de46b4ca87e261f8209bd3412403817"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000003-000000000/TILE.json",
+      "05906986430639508b662df2afd3ec1ac5dd043a4505734bb789f774b5f6d939"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000003-000000003/TILE.json",
+      "7af4ae51f586f09b7823d84878e39292f3541e539a92ba8085e3707693c5dc07"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000003-000000006/TILE.json",
+      "12c1eaa2d836369be57e425b8282c49dfad970a918344bb88b01ac7625d898d3"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000006-000000000/TILE.json",
+      "405e3e4823c2a99efbea9190216b96b4e370ea3190e44fd74d88242d2dec0516"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000006-000000003/TILE.json",
+      "80f89eb324f1b88114b99cd18e2b768933047b4561de3ad089a37a02bdd6e1b0"
+    ],
+    [
+      "patch_resume",
+      "continued/patches/level-0000/render/tile-000000006-000000006/TILE.json",
+      "9f7bc6b25c5067fafaec3ea3f8494111c6c755458fa58579f30d263767faf4f8"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/map.npz",
+      "38e14bfb6fce2a1f21713bc36f0c97b2e72e443843c41d16377d5a1f8a4c8922"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000000-000000000/TILE.json",
+      "094ee59d99cc9824d4af74c598385b1cf60ebae696db125697fce242308f5b1e"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000000-000000003/TILE.json",
+      "8fe4a18a41384e6d7315ebac91567c281aa99d28c9f9def48398f553f1f5c64b"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000000-000000006/TILE.json",
+      "0a85e5dde10acc71b93f40214c2c3f7c35a2336fcb2a4eecef910d4cb3ad78e8"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000003-000000000/TILE.json",
+      "875d5b05e20dc563f1ef4d43a923ad99c63fe50366894e5303079de49f9032e5"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000003-000000003/TILE.json",
+      "666dd4f771fc448fd74781a8f7b8658ab7c7486dd1ed8c232f8a87fcde301c14"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000003-000000006/TILE.json",
+      "42df9caa77f3a01a708d20c48348da71c6decc91d86743539fae964792f9e60b"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000006-000000000/TILE.json",
+      "ede513598618915f1207f8f5e6f53583b27f93d4e6aed298e8318be4f697d4b5"
+    ],
+    [
+      "patch_resume",
+      "original/patches/level-0000/render/tile-000000006-000000003/TILE.json",
+      "9d7e37cda5e7b7ea1ee5f4767ac8f8b0cf5c7b960db461dd23104046901fcbb2"
+    ],
+    [
+      "tifxyz",
+      "direct/READY.json",
+      "7bc6f01b93084c57a6b85172d2aa77bd4af73eb6ecc92014fe400f6ff9d88132"
+    ],
+    [
+      "tifxyz",
+      "direct/level-0000/z.tif",
+      "5250b258954672aab85bf493ae517883f891b69c176bebc627f367e7afeb6100"
+    ]
+  ],
+  "profile": "selected groups only",
+  "profile_checks_passed": false,
+  "qualified": false,
+  "reader": [
+    {
+      "extension_sha256": "12d5b123af7a754107b5936bc454624f1c8138ca5d46f3a46fe13abd21760728",
+      "libraries_sha256": {
+        "libvc_reader_native.so": "178145a205ca632c8d0731a67d22d554b0855345007e2df78053d02e6153e849"
+      }
+    }
+  ],
+  "remaining_historical_unverified": [
+    "assemble",
+    "calibrate-spiral",
+    "constant-sheet status",
+    "correct-field",
+    "ct-visuals",
+    "cut-range",
+    "demo",
+    "doctor",
+    "export-spiral-crossings",
+    "export-uvw",
+    "extract-range",
+    "extract-spiral",
+    "fibres",
+    "field",
+    "field-advice",
+    "field-converge",
+    "flatten",
+    "inspect",
+    "join-ranges",
+    "mesh",
+    "models",
+    "patch-visuals",
+    "plan",
+    "prepare",
+    "prepared build",
+    "prepared mesh",
+    "prepared ranges",
+    "prepared render",
+    "prepared resume",
+    "prepared surfaces",
+    "prepared verify",
+    "render",
+    "resume",
+    "run",
+    "run-watch",
+    "scroll counted-density",
+    "scroll merge",
+    "scroll plan",
+    "scroll render-ct",
+    "scroll site",
+    "scroll tiles",
+    "status",
+    "surface-export",
+    "winding_field.tifxyz_build"
+  ],
+  "root_drive": "discarded snapshot",
+  "scope": "selected Linux guest synthetic operation product checks only",
+  "status": "INCOMPLETE",
+  "uid": 1000,
+  "verified_groups": [
+    "atlas",
+    "surface_pair",
+    "geometry_gate",
+    "constant_sheet",
+    "historical",
+    "export",
+    "patch_resume",
+    "tifxyz"
+  ],
+  "verified_prefix_bytes": 19513,
+  "verified_prefix_sha256": "70dc0752b143c6d227ef55e6641425276e5cfce930071439270603d837a364a9",
+  "wheel_verification": "Offline pip install of CLI and core in the guest venv. Every original wheel member except the regenerated RECORD compared byte-for-byte after installation."
+}

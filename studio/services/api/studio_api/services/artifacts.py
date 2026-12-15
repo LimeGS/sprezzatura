@@ -287,6 +287,9 @@ def preview_tile(
                 "vmax": vmax,
             },
             headers={"X-Preview-Token": config.preview_token},
+            # This private RPC carries the preview token and managed file path.
+            # Use the same direct service connection as the /science client.
+            trust_env=False,
             timeout=30.0,
         )
     except httpx.HTTPError as error:

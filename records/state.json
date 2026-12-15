@@ -1,11 +1,12 @@
 {
   "engine_hardening_wave2": {
     "date": "2026-12-15",
-    "base": "8281b28bdbf42f57a614fbb42285a25f4dbccb53",
+    "base": "cf6ab21286763801c7878c4535b7c94205e17926",
     "platform": "Linux x86-64 CPU",
     "contracts": ["C-SDK-022"],
     "checks": {
-      "release_werror_fuzz_ctest": 102,
+      "release_werror_fuzz_ctest": 103,
+      "workflow_sdk_package": "PASS",
       "clang_tidy_hardened_tus": 50,
       "asan_ubsan_fuzz_targeted_ctest": 19,
       "tsan_concurrent_ctest": 10,
@@ -25,6 +26,69 @@
     ],
     "qualified": false,
     "scope": "Wave-2 mission-critical hardening: WF_TSAN, removal of global cout Capture, engine/fuzz harnesses, -Wconversion/-Wsign-conversion cleanup, .clang-tidy gate, safe_io openat/O_NOFOLLOW/O_NONBLOCK layer, modular 5-way wf_workflow partitioning, gcov coverage tooling, MISRA C++ deviation profile, and engine/src/nn hardening."
+  },
+  "architecture_65": {
+    "date": "2026-12-15",
+    "pr": 65,
+    "merged_base": "8281b28bdbf42f57a614fbb42285a25f4dbccb53",
+    "prior_main": "077466944e8717d8be461ff95c3c674c9f4c86e7",
+    "qualification": "OPEN",
+    "qualified": false,
+    "hardware_only": false,
+    "evidence": "evidence/architecture-65.json",
+    "cpu_followup": "See additional_cpu_checks for the installed notebook, optional adapters, sensitivity and bounded runs.",
+    "worker_fixes": {
+      "parent": "6fa4a7c18b530ab13b42d1a030472c63d5c04263",
+      "sdk_122": {
+        "previous_library": {
+          "direct": "FAIL",
+          "queued": "FAIL"
+        },
+        "logged_assignments": {
+          "direct": "PASS",
+          "queued": "PASS"
+        }
+      },
+      "cuda_worker": {
+        "nvcc": "13.1.115",
+        "sm": 89,
+        "release_werror_link": "PASS",
+        "cpu_model_tests_passed": 5,
+        "gpu_runtime": "NOT_RUN"
+      },
+      "studio_worker": {
+        "tests_passed": 45,
+        "https_ca_file_and_directory": "PASS",
+        "untrusted_and_wrong_hostname_rejected": true,
+        "postgresql": "16.2",
+        "local_restore": "evidence/worker-recovery-65.json",
+        "sha256": "6200d08beed85e5569fee4e3dfa8ace5a888b349653a7d714c1cbce05792fc40",
+        "container_execution": false,
+        "remote_worker": false
+      }
+    },
+    "route_operations": 60,
+    "historical_operations": 59,
+    "host_products": {
+      "BLOCKED": 3,
+      "FAIL": 6,
+      "NOT_RUN": 5,
+      "PASS": 45
+    },
+    "extension": {
+      "wf.scroll_surface": "BLOCKED"
+    },
+    "guest_products": "INCOMPLETE. Separate attempt with 15 completed products and 44 unverified. Do not combine with host results.",
+    "deployed_cells": {
+      "passed": 0,
+      "not_run": 240
+    },
+    "software_open": [
+      "Pinned model and product campaign",
+      "Installed image and independent worker deployment",
+      "Historical scientific comparisons",
+      "Remaining CUDA build matrix and device execution"
+    ]
   },
   "engine_hardening": {
     "date": "2026-12-15",
@@ -280,7 +344,7 @@
     "ctest_cases": 85,
     "gpu": "GTX 1660: native tiles bit-identical to the Python route, 0.67 windows/s",
     "real_scroll": "175A box of 4 field tiles: native field mean |dW| 2.3e-5 vs Python",
-    "native_import": "resident grids; disk workflow refuses reduced tiles",
+    "native_import": "Historical profile: resident grids only. See architecture_65 for current disk support.",
     "qualified": false
   },
   "ridge_tracer": {
@@ -288,7 +352,7 @@
     "contract": "C-SDK-020",
     "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082", "SDK-083", "SDK-084", "SDK-085", "SDK-086"],
     "block_joins": "ridge fibres cross trace blocks",
-    "pair_output": "pairs.bin with link confidence; no solver reads it",
+    "pair_output": "Historical output: pairs.bin with link confidence. See architecture_65 for current resident and disk support.",
     "default_tracer": "ridge",
     "ctest_cases": 83,
     "provider_smoke": "node case passed on CPU",
@@ -303,7 +367,15 @@
     "cli_tree": "6af52a627a1b5831d66e57b4cb02f7ab94652d78",
     "module_sha256": "957a671a1e6a24b281b71c397dc3484c069c3b704b490624f4e2c08bdb6ff602",
     "platform": "Linux x86-64, Python 3.12.16, NumPy 2.4.6, SciPy 1.18.1",
-    "comparison": "tests/correction_reference.py",
+    "comparison": "tests/integration/correction_reference.py",
+    "synthetic_drift": {
+      "revision": "84326c988fd036377ed957be0eeb34dad5f78ca8",
+      "guide": "docs/guides/field/native-correction.md#drift-on-synthetic-fibres",
+      "decision_lag_um": 1,
+      "gain": 8,
+      "insufficient_held_out_chains": 4,
+      "physical_acceptance": false
+    },
     "native_bound_sheets": 1e-08,
     "scalar_bound_sheets": 1e-12,
     "historical_58_chain_incompatible_nodes": 714,
@@ -3019,10 +3091,11 @@
       "SDK-114",
       "SDK-115",
       "SDK-116",
-      "SDK-117"
+      "SDK-117",
+      "SDK-118"
     ],
     "cpu": "PASS",
-    "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; A100, nvcc 13.0, cuDNN 9.14, fused attention: v2 checkpoint in bf16 within a median of 5.6e-3 of PyTorch bf16 in phase on four 175A windows of side 192, 0.32 s for a window against 0.33 s to 0.36 s in PyTorch; Qual and the first winding-surface network NOT_RUN",
+    "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; A100, nvcc 13.0, cuDNN 9.14, fused attention: v2 checkpoint in bf16 within a median of 5.6e-3 of PyTorch bf16 in phase on four 175A windows of side 192, 0.32 s for a window against 0.33 s to 0.36 s in PyTorch; Qual V2 checkpoint in fp32 within 1 byte level of the PyTorch worker on sixteen 175A windows of side 128, 0.048 s for a window against 0.063 s; the first winding-surface network NOT_RUN",
     "checks": [
       "nn",
       "nn-selftest-fp32-first",

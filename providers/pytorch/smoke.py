@@ -14,13 +14,6 @@ from unittest.mock import patch
 import numpy as np
 import torch
 from winding_field import models
-from winding_field._vendor import qual_model
-from winding_field._vendor.vesuvius.neural_tracing.fiber_trace_3d.model import (
-    build_fiber_trace_3d_model,
-)
-from winding_field._vendor.vesuvius.neural_tracing.winding_models.atlas_winding.model import (
-    AtlasWindingModel,
-)
 
 PROVIDER = Path(__file__).resolve().with_name("sprezzatura-ai")
 
@@ -75,7 +68,37 @@ class ProviderTest(unittest.TestCase):
                     self.invoke(name)
                 self.assertEqual(list(self.stage.iterdir()), [])
 
+    def test_winding_identity(self):
+        # A metadata request must not try to load a checkpoint.
+        args = [
+            sys.executable,
+            "-I",
+            str(PROVIDER),
+            "--winding-identity",
+            "compile",
+            "cpu",
+        ]
+        with contextlib.ExitStack() as stack:
+            host, provider = socket.socketpair()
+            stack.enter_context(host)
+            stack.enter_context(provider)
+            subprocess.run(args, stdin=provider, check=True, timeout=60)
+            provider.close()
+            with host.makefile("rb") as reply:
+                size = int.from_bytes(reply.read(4), "little")
+                self.assertTrue(0 < size <= 65536)
+                data = json.loads(reply.read(size))
+                self.assertEqual(reply.read(), b"")
+            self.assertEqual(data["schema"], "sprezzatura-winding-identity-v1")
+            self.assertRegex(data["implementation_sha256"], "^[0-9a-f]{64}$")
+            self.assertEqual(data["devices"]["cpu"]["precision"], "fp32")
+            self.assertEqual(data["devices"]["cpu"]["engine"], "eager")
+
     def test_sd2(self):
+        from winding_field._vendor.vesuvius.neural_tracing.fiber_trace_3d.model import (
+            build_fiber_trace_3d_model,
+        )
+
         config = {
             "model_3d": {"features_per_stage": [4, 8, 16]},
             "patch_shape_zyx": [32] * 3,
@@ -92,6 +115,10 @@ class ProviderTest(unittest.TestCase):
         )
 
     def test_sd2_session(self):
+        from winding_field._vendor.vesuvius.neural_tracing.fiber_trace_3d.model import (
+            build_fiber_trace_3d_model,
+        )
+
         config = {
             "model_3d": {"features_per_stage": [4, 8, 16]},
             "patch_shape_zyx": [32] * 3,
@@ -152,6 +179,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                         process.kill()
 
     def test_qual(self):
+        from winding_field._vendor import qual_model
+
         # Keep the 128-cubed CT and all seven stages, narrowing only the test model.
         plans = json.loads(
             Path(qual_model.__file__).with_name("qual_plans.json").read_bytes()
@@ -183,6 +212,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             np.testing.assert_allclose(maps["qual"][..., i], probs[i + 1])
 
     def test_qual_stream(self):
+        from winding_field._vendor import qual_model
+
         # Batches over the socket must match the pinned adapter window by window.
         plans = json.loads(
             Path(qual_model.__file__).with_name("qual_plans.json").read_bytes()
@@ -361,6 +392,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         self.assertFalse(inside.any())
 
     def test_winding(self):
+        from winding_field._vendor.vesuvius.neural_tracing.winding_models.atlas_winding.model import (
+            AtlasWindingModel,
+        )
+
         net = AtlasWindingModel(
             embed_dim=4, pretrained=False, half_res_winding_heads=True
         )

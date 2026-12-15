@@ -4,6 +4,9 @@
 #include "npz.hpp"
 #include "qual.hpp"
 #include "surface.hpp"
+#include "wf/json.hpp"
+
+#include <openssl/evp.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -242,6 +245,87 @@ bool convolves(Backend& backend) try {
     return false;
 }
 
+// The host pins the provider executable separately. Pin the runtime and
+// recheck its effective settings on the backend that will run the model.
+std::string digest(const std::string& data) {
+    unsigned char raw[32];
+    std::size_t size = 0;
+    require(EVP_Q_digest(nullptr, "SHA256", nullptr, data.data(), data.size(), raw, &size) == 1 &&
+            size == sizeof raw, "cannot hash the winding profile");
+    std::string hex;
+    for (auto b : raw) {
+        hex += "0123456789abcdef"[b >> 4];
+        hex += "0123456789abcdef"[b & 15];
+    }
+    return hex;
+}
+
+std::string setting(const char* name, const char* fallback = "") {
+    const char* text = std::getenv(name);
+    return text && *text ? text : fallback;
+}
+
+struct WindingBackend {
+    std::string precision;
+    std::unique_ptr<Backend> backend;
+
+    explicit WindingBackend(const std::string& device) {
+        // The default precision of the PyTorch worker: bf16 on CUDA, fp32 on the CPU.
+        const char* asked = std::getenv("SPREZZATURA_NN_PRECISION");
+        precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
+        backend = make_backend(device, precision, layout());
+        if (!(asked && *asked) && precision == "bf16" && !convolves(*backend)) {
+            std::cerr << "sprezzatura-nn: this GPU has no bfloat16 convolution; the network runs in fp32\n";
+            precision = "fp32";
+            backend = make_backend(device, precision, layout());
+        }
+    }
+
+    flow::Json profile(const std::string& device, const std::string& engine) const {
+        using flow::Json;
+        const auto trust_override = setting("SPREZZATURA_NN_CHECKPOINT_SHA256");
+        require(trust_override.empty() || (trust_override.size() == 64 &&
+                trust_override.find_first_not_of("0123456789abcdef") == std::string::npos),
+                "invalid winding checkpoint digest");
+        Json::Object fields{
+            {"device", Json(device)}, {"backend", Json(backend->describe())},
+            {"precision", Json(precision)}, {"layout", Json(layout())},
+            {"engine", Json(std::string("native"))}, {"requested_engine", Json(engine)},
+            {"surface_input", Json(setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled"))},
+            {"checkpoint_override", Json(trust_override)},
+            {"attention_mib", Json(setting("SPREZZATURA_NN_ATTENTION_MIB"))},
+            {"threads", Json(setting("SPREZZATURA_NN_THREADS"))}};
+        if (device != "cpu") {
+            fields.emplace("visible_devices", Json(setting("CUDA_VISIBLE_DEVICES")));
+            fields.emplace("tf32_override", Json(setting("NVIDIA_TF32_OVERRIDE")));
+            fields.emplace("cublas_workspace", Json(setting("CUBLAS_WORKSPACE_CONFIG")));
+        }
+        fields.emplace("profile_sha256", Json(digest(Json(fields).dump())));
+        return Json(std::move(fields));
+    }
+};
+
+int winding_identity(const std::vector<std::string>& a) {
+    using flow::Json;
+    require(a.size() >= 3 && (a[1] == "compile" || a[1] == "eager"), "invalid winding identity request");
+    Json::Object profiles;
+    for (std::size_t i = 2; i < a.size(); ++i) {
+        require(profiles.emplace(a[i], WindingBackend(a[i]).profile(a[i], a[1])).second,
+                "duplicate winding device");
+    }
+    Json::Object identity{{"schema", Json(std::string("sprezzatura-winding-identity-v1"))},
+                          {"devices", Json(std::move(profiles))}};
+    identity.emplace("implementation_sha256", Json(digest(Json(identity).dump())));
+    const auto data = Json(std::move(identity)).dump();
+    require(data.size() <= 65536, "winding identity too long");
+    unsigned char length[4];
+    for (std::size_t i = 0; i < 4; ++i) length[i] = static_cast<unsigned char>(data.size() >> (8*i));
+    Host host;
+    host.send(length, sizeof length);
+    host.send(data.data(), data.size());
+    return 0;
+}
+
 // A winding-surface model of either generation on its backend.
 struct Winding {
     std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the v2 phase refinement
@@ -250,7 +334,15 @@ struct Winding {
     float floor = 255;                       // least deviation of the v2 standardisation
     std::size_t channels = 0;                // embedding channels
 
-    Winding(const std::string& device, const std::string& path) {
+    Winding(const std::string& device, const std::string& path, const std::string& engine = "eager",
+            const std::string* expected = nullptr) {
+        WindingBackend selected(device);
+        if (expected) {
+            require(selected.profile(device, engine).at("profile_sha256").str() == *expected,
+                    "winding backend differs from the requested profile");
+        }
+        backend = std::move(selected.backend);
+        const auto& precision = selected.precision;
         const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
             return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
                    name.find(".all_modules.") == std::string::npos;
@@ -258,15 +350,6 @@ struct Winding {
         const bool averaged = checkpoint.tensors.count("ema_model/heads.Q.0.weight") > 0;
         const bool surface = averaged || checkpoint.tensors.count("model/heads.Q.0.weight") > 0;
         trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
-        // The default precision of the PyTorch worker: bf16 on CUDA, fp32 on the CPU.
-        const char* asked = std::getenv("SPREZZATURA_NN_PRECISION");
-        std::string precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
-        backend = make_backend(device, precision, layout());
-        if (!(asked && *asked) && precision == "bf16" && !convolves(*backend)) {
-            std::cerr << "sprezzatura-nn: this GPU has no bfloat16 convolution; the network runs in fp32\n";
-            precision = "fp32";
-            backend = make_backend(device, precision, layout());
-        }
         if (surface) {
             // The published inference code loads the averaged weights.
             const auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
@@ -282,8 +365,7 @@ struct Winding {
             const std::string text = record("pooled_phasor_max_turns", "0.55");
             const float turns = std::strtof(text.c_str(), &end);
             require(end != text.c_str() && !*end && turns > 0 && turns <= 8, "invalid phasor record");
-            const char* input = std::getenv("SPREZZATURA_NN_SURFACE_INPUT");
-            const std::string scale = input && *input ? input : "scaled";
+            const auto scale = setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled");
             require(scale == "scaled" || scale == "raw", "SPREZZATURA_NN_SURFACE_INPUT is scaled or raw");
             floor = scale == "raw" ? 1.f : 255.f;
             if (precision == "bf16") fine = make_backend(device, "fp32", layout());
@@ -365,8 +447,8 @@ struct Winding {
 };
 
 int winding(const std::vector<std::string>& a) {
-    require(a.size() == 10 && a[4] == "--stream",
-            "usage: winding-surface DEVICE CHECKPOINT STAGE --stream RATIO SPACING_UM INVALID BATCH ENGINE");
+    require((a.size() == 10 || a.size() == 11) && a[4] == "--stream",
+            "usage: winding-surface DEVICE CHECKPOINT STAGE --stream RATIO SPACING_UM INVALID BATCH ENGINE [PROFILE_SHA256]");
     const std::size_t ratio = whole(a[5], 1, 64, "invalid winding stream options");
     const std::size_t batch = whole(a[8], 1, 64, "invalid winding stream options");
     require(a[9] == "eager" || a[9] == "compile", "invalid winding stream options");
@@ -374,7 +456,7 @@ int winding(const std::vector<std::string>& a) {
     const double spacing = std::strtod(a[6].c_str(), &end);
     require(end != a[6].c_str() && !*end && std::isfinite(spacing) && spacing > 0, "invalid winding stream options");
     const int invalid = a[7] == "none" ? -1 : int(whole(a[7], 0, 255, "invalid winding stream options"));
-    const Winding model(a[1], a[2]);
+    const Winding model(a[1], a[2], a[9], a.size() == 11 ? &a[10] : nullptr);
     const auto& backend = model.backend;
     Host host;
     Stages stages(*backend, {"receive", "network", "reduce", "reply"});
@@ -524,6 +606,7 @@ int command(const std::vector<std::string>& args) {
     require(!args.empty(), "usage: sprezzatura-nn qual-v2|winding-surface|inspect|surface-maps|selftest ...");
     static_assert(sizeof(flow::RidgeNode) == 40);
     if (args[0] == "qual-v2") return fibres(args);
+    if (args[0] == "--winding-identity") return winding_identity(args);
     if (args[0] == "winding-surface") return winding(args);
     if (args[0] == "inspect") return inspect(args);
     if (args[0] == "ridge") return ridge(args);

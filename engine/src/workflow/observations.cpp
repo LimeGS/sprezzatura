@@ -624,7 +624,7 @@ double Moments::score() const {
 double feather(Shape at,Shape shape,Shape lo) { return feather_at(at,shape,lo); }
 
 void cache_tile(const WindingTile& input,const Geometry& geo,const WriteRecord& write) {
-    const auto shape=scalar_shape(input.phase);
+    const auto shape=input.gradient ? thin_shape(input.phase) : scalar_shape(input.phase);
     const auto tile=align(input,shape,geo);
     for (std::size_t i=0;i<input.phase.data.size();++i) {
         const auto& n=tile.normals[i];

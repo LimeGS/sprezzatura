@@ -10,10 +10,63 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import patch
 
-from tools.qualification.operation_science import EXTERNAL, Replay, checkpoint_recipe, main
+from tools.qualification.operation_science import (
+    BASE_MATRIX,
+    EXTERNAL,
+    MATRIX,
+    Replay,
+    checkpoint_recipe,
+    main,
+    matrix,
+)
 
 
 class OperationScienceTests(unittest.TestCase):
+    def test_active_matrix_is_an_extension_of_the_immutable_original(self):
+        original = matrix()
+        self.assertEqual(len(original), 59)
+        self.assertNotIn("scroll surface", original)
+        with TemporaryDirectory() as tmp:
+            altered = Path(tmp) / "altered.csv"
+            altered.write_bytes(BASE_MATRIX.read_bytes() + b"\n")
+            with (
+                patch("tools.qualification.operation_science.BASE_MATRIX", altered),
+                self.assertRaisesRegex(ValueError, "historical operation matrix"),
+            ):
+                matrix()
+            for name in (b"wf.scroll_surface", b"wf.scroll_plan"):
+                altered.write_bytes(MATRIX.read_bytes().replace(name, b"wf.unreviewed"))
+                with (
+                    patch("tools.qualification.operation_science.MATRIX", altered),
+                    self.assertRaisesRegex(ValueError, "candidate operation matrix"),
+                ):
+                    matrix()
+
+    def test_scroll_progress_cannot_replace_a_terminal_result(self):
+        cli = ModuleType("winding_field.cli")
+        progress = {"shard": 0, "windows": 2, "of": 2, "air": 0}
+        terminal = {"status": "READY", "manifest": "result.json"}
+        with (
+            patch.dict(sys.modules, {"winding_field.cli": cli}),
+            redirect_stdout(io.StringIO()),
+        ):
+            for first in (progress, {"status": "FAILED"}):
+
+                def invoke(*_, line=first):
+                    print(json.dumps(line))
+                    print(json.dumps(terminal))
+                    return 0
+
+                cli.main = invoke
+                suite = Replay()
+                if first == progress:
+                    with suite.run("scroll surface") as result:
+                        self.assertEqual(result, terminal)
+                else:
+                    with self.assertRaises(ValueError), suite.run("scroll surface"):
+                        self.fail("invalid progress reached verification")
+                    self.assertEqual(suite.extension["status"], "FAIL")
+
     def test_evidence_snapshots_are_independent(self):
         suite = Replay()
         cli = ModuleType("winding_field.cli")
@@ -133,7 +186,10 @@ class OperationScienceTests(unittest.TestCase):
             if name not in EXTERNAL:
                 row.update(status="PASS")
         blockers = {name: "fixture intentionally unavailable" for name in EXTERNAL}
+        self.assertFalse(suite.report("cpu", blockers)["profile_checks_passed"])
+        blockers["scroll surface"] = "missing pinned model"
         cpu = suite.report("cpu", blockers)
+        self.assertEqual(cpu["extensions"][0]["status"], "BLOCKED")
         self.assertEqual(
             cpu["counts"], {"PASS": 55, "BLOCKED": 4, "FAIL": 0, "NOT_RUN": 0}
         )
@@ -146,6 +202,21 @@ class OperationScienceTests(unittest.TestCase):
         suite.rows["run"].update(status="PASS")
         suite.rows["models"].update(status="FAIL")
         self.assertFalse(suite.report("cpu", blockers)["profile_checks_passed"])
+
+    def test_extension_is_required_for_the_full_campaign(self):
+        suite = Replay()
+        for row in suite.rows.values():
+            row.update(status="PASS")
+        for state in ("NOT_RUN", "FAIL", "PASS"):
+            suite.extension.update(status=state)
+            result = suite.report("all", {})
+            self.assertEqual(result["counts"]["PASS"], 59)
+            self.assertEqual(result["extensions"][0]["status"], state)
+            self.assertEqual(result["profile_checks_passed"], state == "PASS")
+        suite.extension.update(status="FAIL")
+        self.assertFalse(
+            suite.report("cpu", {"scroll surface": "missing"})["profile_checks_passed"]
+        )
 
     def test_success_exit_without_correct_products_fails(self):
         suite = Replay()
@@ -172,7 +243,10 @@ class OperationScienceTests(unittest.TestCase):
             path = Path(tmp) / "report.json"
             with (
                 patch.object(sys, "argv", ["probe", "--output", str(path)]),
-                patch("tools.qualification.operation_science.installed", side_effect=RuntimeError),
+                patch(
+                    "tools.qualification.operation_science.installed",
+                    side_effect=RuntimeError,
+                ),
                 redirect_stderr(io.StringIO()),
                 redirect_stdout(io.StringIO()),
             ):

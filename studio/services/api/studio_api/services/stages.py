@@ -45,6 +45,9 @@ def stage_operations(operation_id: str) -> list[str]:
 
 
 def stage_parameter_names(operation_id: str) -> list[str]:
+    if operation_id == "wf.scroll_surface":
+        # The plan, GPU assignment, internal shard, cache and executable are all server-owned.
+        return []
     parameters = get_adapter(operation_id).contract["parameters"]
     # The positional that receives the host run's output is never client-supplied.
     positional = {stages[operation_id] for stages in STAGE_OPERATIONS.values() if operation_id in stages}

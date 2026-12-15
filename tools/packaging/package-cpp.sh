@@ -48,7 +48,6 @@ mkdir "$work/release"
 cd "$root"
 
 source_dir=$work/sprezzatura-cpp-source
-binary_dir=$work/sprezzatura-cpp
 component=components/cli/src/winding_field
 
 # Read regular files from the index, never a recursive copy of the checkout.
@@ -56,7 +55,7 @@ component=components/cli/src/winding_field
 git ls-files --error-unmatch --stage -z -- CMakeLists.txt apps/native engine \
     "$component/native/predicates.cpp" "$component/native/predicates.h" "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
     "$component/flattening/slim_cuda.cu" tests/scripts/native.sh \
-    'tests/scripts/native-*.sh' tests/fixtures/oracle/coupled.rows docs/ref/native.md ':(glob)docs/**/native-*.md' \
+    'tests/scripts/native-*.sh' tests/fixtures/oracle/coupled.rows docs/ref/native.md docs/ref/workflow-sdk.md ':(glob)docs/**/native-*.md' \
     components/{cli,core}/LICENSE components/cli/THIRD_PARTY.md 'components/cli/licenses/*.txt' \
     > "$work/index"
 common=()
@@ -66,7 +65,9 @@ while IFS= read -r -d '' entry; do
     case $path in
         engine/*|apps/native/*)
             case $path in
-                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|engine/tests/ramp.rows|apps/native/README.md|apps/native/Dockerfile) ;;
+                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|engine/tests/ramp.rows) ;;
+                engine/cmake/SprezzaturaConfig.cmake.in|apps/native/catalogue.json) ;;
+                apps/native/sdk.map|apps/native/sdk.exports|apps/native/README.md|apps/native/Dockerfile) ;;
                 *) continue ;;
             esac ;;
         docs/*|*/LICENSE|*/THIRD_PARTY.md|*/licenses/*.txt) common+=("$path") ;;
@@ -75,7 +76,9 @@ while IFS= read -r -d '' entry; do
         100644|100755) ;;
         *) fail "expected a regular source file at $path" ;;
     esac
-    if [[ $path == engine/include/wf/* ]]; then headers+=("${path#engine/}"); fi
+    case $path in
+        engine/include/wf/*|engine/include/sprezzatura/*) headers+=("${path#engine/}") ;;
+    esac
     printf '%s\0' "$path"
 done < "$work/index" > "$work/files"
 mkdir "$source_dir"
@@ -106,12 +109,29 @@ if [[ -n $build ]]; then
     for header in "${headers[@]}"; do
         cmp "$install_dir/$header" "$source_dir/engine/$header"
     done
-    mkdir "$binary_dir"
-    (cd "$install_dir" && cp --parents bin/sprezzatura lib/libwf_{cpu,workflow}.a \
-        "${headers[@]}" "$binary_dir/")
-    (cd "$source_dir" && cp --parents "${common[@]}" "$binary_dir/")
-    cp "$source_dir/README.md" "$binary_dir/README.md"
-    archive "$binary_dir"
+    cmp "$install_dir/share/sprezzatura/catalogue.json" "$source_dir/apps/native/catalogue.json"
+    cmake_dir=lib/cmake/Sprezzatura
+    configs=("$install_dir/$cmake_dir"/SprezzaturaTargets-*.cmake)
+    [[ ${#configs[@]} == 1 && -s ${configs[0]} ]] || fail "expected a single CMake target configuration"
+    sdk=(lib/libwf_{cpu,workflow}.a lib/libsprezzatura.so share/sprezzatura/catalogue.json
+        "$cmake_dir"/Sprezzatura{Config,Targets}.cmake "$cmake_dir/${configs[0]##*/}" "${headers[@]}")
+
+    package() {
+        local dest=$work/$1
+        shift
+        mkdir "$dest"
+        (cd "$install_dir" && cp --parents "$@" "$dest/")
+        (cd "$source_dir" && cp --parents "${common[@]}" README.md "$dest/")
+        archive "$dest"
+    }
+    # Keep the original combined artifact and allow independent deployments.
+    cli=(bin/sprezzatura)
+    if [[ -x $install_dir/bin/sprezzatura-nn ]]; then
+        cli+=(bin/sprezzatura-nn)
+    fi
+    package sprezzatura-cpp "${cli[@]}" "${sdk[@]}"
+    package sprezzatura-cli "${cli[@]}"
+    package sprezzatura-sdk "${sdk[@]}"
 fi
 
 (cd "$work/release" && sha256sum -- *.tar.gz > SHA256SUMS)

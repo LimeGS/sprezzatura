@@ -165,6 +165,34 @@ model values and publication behaviour. It checks the field correction
 within `1e-8` sheets with zero relative tolerance. On Linux x86-64, all
 six helical cases passed. The maximum absolute difference was `5.90e-13` sheets.
 
+### Drift on synthetic fibres
+
+The [comparison fixture](https://github.com/LimeGS/sprezzatura/blob/84326c988fd036377ed957be0eeb34dad5f78ca8/tests/integration/correction_reference.py) runs two models
+on helical and parallel chains. Even-numbered chains fit the correction. Odd-numbered
+chains measure the change. The table reports the median absolute change in the
+angle-adjusted field over a 1 µm distance, in sheets, before and after correction.
+These are synthetic CPU results for the code at `84326c98`.
+
+| Fibres | Model | Total chains | Held out | Before | After | Decision |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Helical | affine | 58 | 29 | 0.012527 | 0.000927 | `NO_GAIN` |
+| Helical | affine | 60 | 30 | 0.012442 | 0.000943 | `GAIN` |
+| Helical | affine | 80 | 40 | 0.012403 | 0.001036 | `GAIN` |
+| Helical | lattice | 58 | 29 | 0.012527 | 0.004283 | `NO_GAIN` |
+| Helical | lattice | 60 | 30 | 0.012442 | 0.004108 | `GAIN` |
+| Helical | lattice | 80 | 40 | 0.012403 | 0.003216 | `GAIN` |
+| Parallel | affine | 58 | 29 | 0.060000 | 0.008168 | `NO_GAIN` |
+| Parallel | affine | 60 | 30 | 0.060000 | 0.008070 | `GAIN` |
+| Parallel | affine | 80 | 40 | 0.064000 | 0.008221 | `GAIN` |
+| Parallel | lattice | 58 | 29 | 0.060000 | 0.006742 | `NO_GAIN` |
+| Parallel | lattice | 60 | 30 | 0.060000 | 0.006026 | `GAIN` |
+| Parallel | lattice | 80 | 40 | 0.064000 | 0.006418 | `GAIN` |
+
+The eight qualifying cases reduced median drift by 67% to 92%, rounded to the nearest
+percent. The four 58-chain cases provided only 29 held-out chains. They failed the
+30-chain minimum even though the median fell. Both models use the same three chain sets per geometry.
+The comparison measures drift on synthetic data. It cannot establish physical accuracy on a real scan.
+
 ### Historical CLI comparison
 
 The original pinned CLI has a known disagreement on parallel fibres. After

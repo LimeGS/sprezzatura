@@ -148,6 +148,7 @@ def _build_literal_pattern(
         r"(?:(?<=^)|(?<=[^A-Za-z0-9_./-])|"
         r"(?<=(?:\.\./){3})|(?<=(?:\.\./){2})|(?<=\.\./)|"
         r"(?<=/src/)|(?<=\$root/)|(?<=\$ROOT/)|(?<=\$\{ROOT\}/)|"
+        r"(?<=\$GITHUB_WORKSPACE/)|(?<=\$\{GITHUB_WORKSPACE\}/)|"
         r"(?<=\$\{PROJECT_SOURCE_DIR\}/)|(?<=\$\{CMAKE_SOURCE_DIR\}/)|"
         r"(?<=HEAD:)|(?<=\{head\}:))"
     )

@@ -9,7 +9,7 @@ Run this environment's `sprezzatura --help` for the available commands.
 The standalone C++ workflow uses the same command name with a different interface.
 Use only trusted WFROWS1 inputs. Create a new private directory for each session.
 Inspect `converged` before consuming any output. The pilot supports global Jacobi PCG in float64 on CPU.
-See docs/sdk.md and docs/native.md in the repository for examples, numerical
+See docs/ref/sdk.md and docs/ref/native.md in the repository for examples, numerical
 assumptions and recovery. Keep this distribution private.
 
 For ordered multiplicative Schwarz, supply `block_size=N` to `Session` or
@@ -19,4 +19,4 @@ Use the original width on verify and resume. Omitting the option selects PCG.
 
 For durable policy decisions across complete Schwarz sweeps, start a
 fresh workspace with `Session.run_policy`. Keep the adjacent journal and
-native checkpoint together. See docs/recovery.md in the repository.
+native checkpoint together. See docs/explanation/recovery.md in the repository.

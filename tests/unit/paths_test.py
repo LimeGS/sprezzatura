@@ -42,7 +42,8 @@ PREFIXES = (
 )
 PATH_RE = re.compile(
     r"(?:(?<=^)|(?<=[\s\"'`(=,:;@])|(?<=\$\{PROJECT_SOURCE_DIR\}/)|"
-    r"(?<=\$\{CMAKE_SOURCE_DIR\}/))"
+    r"(?<=\$\{CMAKE_SOURCE_DIR\}/)|(?<=\$GITHUB_WORKSPACE/)|"
+    r"(?<=\$\{GITHUB_WORKSPACE\}/)|(?<=\$\{\{ github\.workspace \}\}/))"
     r"((?:\.\./)*(?:"
     + "|".join(re.escape(p) for p in PREFIXES)
     + r")/[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*)"
@@ -171,12 +172,25 @@ class RepoPathsTest(unittest.TestCase):
                     continue
                 for m in PATH_RE.finditer(line):
                     cand = m.group(1).rstrip(".,:;)")
+                    prefix = line[: m.start()]
+                    is_root_anchored = prefix.endswith(
+                        (
+                            "$GITHUB_WORKSPACE/",
+                            "${GITHUB_WORKSPACE}/",
+                            "${{ github.workspace }}/",
+                            "${PROJECT_SOURCE_DIR}/",
+                            "${CMAKE_SOURCE_DIR}/",
+                        )
+                    )
                     is_wd_decl = stripped.startswith("working-directory:") or (
                         bool(re.search(r"\bcd\s+" + re.escape(cand), stripped))
                     )
                     resolved = (
                         posixpath.normpath(posixpath.join(base, cand))
-                        if ((base and not is_wd_decl) or cand.startswith("../"))
+                        if (
+                            (base and not is_wd_decl and not is_root_anchored)
+                            or cand.startswith("../")
+                        )
                         else cand
                     )
                     if resolved in IGNORE_EXACT or any(

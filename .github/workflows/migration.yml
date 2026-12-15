@@ -242,7 +242,7 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m pip install pytest PyYAML ruff==0.16.9
-          python -I "$GITHUB_WORKSPACE/tests/ci_workflows.py"
+          python -I "$GITHUB_WORKSPACE/tests/integration/ci_workflows.py"
           ruff format --check .
           ruff check .
           python -m pytest -q --durations=30 -o pythonpath= .github/tests/test_ci_workflows.py tests/test_container_layout.py tests/test_install_script.py

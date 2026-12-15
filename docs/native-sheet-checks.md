@@ -95,7 +95,7 @@ The leaf budget defaults to 8 MiB. Allow extra space for one block box per
 Use `sample_volume` for a Cartesian product of three nonempty ZYX index
 lists. Repeated indices and arbitrary order are supported. The reader
 opens local NPY or Zarr v2 volumes and reads crops for the selected
-chunks. The output holds at most 67,108,864 values. Missing required
+chunks. The output must fit the [resident array limit](native-arrays.md). Missing required
 chunks fail the operation. See the [native tests](../tests/native/sheet_checks.cpp).
 
 ## Verify historical level data

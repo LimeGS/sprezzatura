@@ -128,7 +128,7 @@ void require_shape(const Array& a, const Shape& shape, bool vector=false) {
         || (vector && a.shape[3] != 3)) throw Error("array and declared grid differ");
 }
 void validate_shape(const Shape& shape, bool vectors) {
-    const auto limit = arrays::max_values / (vectors ? 3 : 1);
+    const auto limit = arrays::resident_values() / (vectors ? 3 : 1);
     std::size_t count = 1;
     for (auto n : shape) {
         if (n < 2 || n > limit / count) throw Error("invalid or oversized resident grid");
@@ -253,7 +253,7 @@ void parse_surface(Recipe& r, const Json& j) {
         if (r.field && (!r.field.key.empty() || !r.field.lo.empty() ||
                         !r.mask.key.empty() || !r.mask.lo.empty()))
             throw Error("slabs require standalone field and mask arrays");
-        if (r.shape[2]>arrays::max_values/(s.slab_cells+1)/r.shape[1])
+        if (r.shape[2]>arrays::resident_values()/(s.slab_cells+1)/r.shape[1])
             throw Error("slab exceeds input limits");
     }
     if (j.has("turn")) {

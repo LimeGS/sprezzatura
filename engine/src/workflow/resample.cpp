@@ -31,7 +31,7 @@ void validate(const Geometry& grid) {
 }
 Index volume(Shape shape, Index channels) {
     for (auto n:shape) require(n>=2,"expected nontrivial prediction grid");
-    return arrays::product(shape,arrays::max_values/channels);
+    return arrays::product(shape,arrays::resident_values()/channels);
 }
 Dims dims(Shape shape) { return {shape[0],shape[1],shape[2]}; }
 void mask_check(const Array& mask, Shape shape, Index n) {
@@ -128,7 +128,7 @@ struct Stencils {
 
     void check_array(const Array& a,bool gradient=false) const {
         require(!a.dtype.ends_with("b1") && a.shape==dims(shape) &&
-                a.data.size()==arrays::product(shape,arrays::max_values),"Lasagna scaledown shape mismatch");
+                a.data.size()==arrays::product(shape,arrays::resident_values()),"Lasagna scaledown shape mismatch");
         for (auto v:a.data)
             require(v>=0 && std::isfinite(v) && (gradient || v<=255),"invalid Lasagna product");
     }

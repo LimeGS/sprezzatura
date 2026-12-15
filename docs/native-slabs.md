@@ -53,7 +53,7 @@ monotonicity and normal tests as the resident path.
 
 The field working set per scalar input is at most
 `(slab_cells + 1) × Y × X` decoded values, subject to the
-[per-array crop limit](native-arrays.md) of 67,108,864. Each value
+[resident array limit](native-arrays.md). Each value
 uses eight bytes. Budget also for mask, Zarr chunk decoding, per-slab
 intersection keys and mesh construction. The mesh, topology checks,
 projection grids and final rendered product still have resident limits.

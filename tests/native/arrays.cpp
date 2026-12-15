@@ -1,4 +1,5 @@
 #include "wf/arrays.hpp"
+#include "../../engine/src/workflow/arrays_detail.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -184,8 +185,29 @@ void test_zarr(const Path& root) {
 }
 } // namespace
 
+// The resident limit follows usable memory between two fixed bounds.
+void test_resident_limit() {
+    using arrays::resident_values;
+    const std::size_t floor = arrays::max_values, ceiling = arrays::resident_ceiling, gib = std::size_t{1} << 30;
+    check(floor == 67108864 && ceiling == 4294967296, "resident bounds changed");
+    check(resident_values(0, nullptr) == floor && resident_values(gib, "") == floor, "small machine below the floor");
+    check(resident_values(16 * gib, nullptr) == 536870912, "quarter of 16 GiB");
+    check(resident_values(128 * gib - 1, nullptr) == 4294967295, "rounding below the ceiling");
+    check(resident_values(1024 * gib, nullptr) == ceiling, "large machine above the ceiling");
+    check(resident_values(0, "67108864") == floor && resident_values(0, "4294967296") == ceiling
+          && resident_values(1024 * gib, "100000000") == 100000000, "explicit count ignored");
+    for (const char* bad : {"67108863", "4294967297", "067108864", "1e9", " 100000000", "100000000 ", "-1", "x"})
+        reject([&] { (void)resident_values(16 * gib, bad); }, "invalid explicit count accepted");
+    check(arrays::resident_values() >= floor && arrays::resident_values() <= ceiling
+          && arrays::resident_values() == arrays::resident_values(), "process limit outside bounds");
+    // A shape one value above the limit fails before any allocation.
+    const Dims wide{arrays::resident_values() / 2 + 1, 2};
+    reject([&] { (void)arrays::product(wide, arrays::resident_values()); }, "oversized shape accepted");
+}
+
 int main() {
     try {
+        test_resident_limit();
         Directory test;
         test_npy(test.root);
         test_npz(test.root);

@@ -14,6 +14,9 @@ sprezzatura fibres --config fibres.json --device cuda:0,cuda:1 \
     --checkpoint /absolute/path/to/qual-v2.pt --output fibres
 ```
 
+Without `--provider` the command starts the
+[native model worker](native-networks.md), which needs no Python.
+
 The command starts one [trusted worker](../../../providers/pytorch/README.md#streamed-qual-v2-presence)
 for each listed device. Each worker loads the pinned checkpoint once.
 The output directory must not exist.

@@ -10,6 +10,9 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
     --checkpoint atlas_joint_192_v4_step9000.pt --device cuda:0,cuda:1 --output PLAN_DIR
 ```
 
+Without `--provider` the command starts the
+[native model worker](native-networks.md), which needs no Python.
+
 `WINDING.json`:
 
 | Key | Default | Meaning |

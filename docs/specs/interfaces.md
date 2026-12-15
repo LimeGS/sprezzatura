@@ -77,10 +77,10 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-012 | `engine/include/wf/checkpoint.h` | WHEN storage admission fails, the checkpoint API MUST return status 2. | Request two additional bytes with a one-byte cap. Check the admission status. | TEST | `tests/native/checkpoint.cpp` |
-| CLI-013 | `engine/include/wf/checkpoint.h` | The checkpoint writer MUST NOT replace an immutable chunk. | Publish the same name twice with different bytes. Check rejection and read the original manifest. | TEST | `tests/native/checkpoint.cpp` |
-| CLI-014 | `engine/include/wf/checkpoint.h` | BEFORE a resumed publication, the checkpoint writer MUST require a manifest read. | Reopen the store and attempt publication before reading. Check failure and confirm the previous manifest. | TEST | `tests/native/checkpoint.cpp` |
-| CLI-015 | `engine/include/wf/checkpoint.h` | IF the manifest changes during the lease, THEN the writer MUST reject publication. | Modify the manifest outside the writer after a commit. Check a nonzero publication result. | TEST | `tests/native/checkpoint.cpp` |
+| CLI-012 | `engine/include/wf/checkpoint.h` | WHEN storage admission fails, the checkpoint API MUST return status 2. | Request two additional bytes with a one-byte cap. Check the admission status. | TEST | `engine/tests/checkpoint.cpp` |
+| CLI-013 | `engine/include/wf/checkpoint.h` | The checkpoint writer MUST NOT replace an immutable chunk. | Publish the same name twice with different bytes. Check rejection and read the original manifest. | TEST | `engine/tests/checkpoint.cpp` |
+| CLI-014 | `engine/include/wf/checkpoint.h` | BEFORE a resumed publication, the checkpoint writer MUST require a manifest read. | Reopen the store and attempt publication before reading. Check failure and confirm the previous manifest. | TEST | `engine/tests/checkpoint.cpp` |
+| CLI-015 | `engine/include/wf/checkpoint.h` | IF the manifest changes during the lease, THEN the writer MUST reject publication. | Modify the manifest outside the writer after a commit. Check a nonzero publication result. | TEST | `engine/tests/checkpoint.cpp` |
 
 ## C-CLI-004 Managed sweep policy
 
@@ -128,9 +128,9 @@ The tables identify approved obligations. The contract fields describe the opera
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| CLI-021 | `engine/include/wf/json.hpp` | The JSON integer accessor MUST preserve representable integer values without floating-point rounding. | Parse, dump and parse 9007199254740993. Compare the signed integer result with the exact input value. | TEST | `tests/native/workflow.cpp` |
-| CLI-022 | `engine/include/wf/json.hpp` | IF input contains invalid UTF-8, THEN the JSON parser MUST reject the input. | Parse a string with an overlong sequence. Check the exception in `json_cases`. | TEST | `tests/native/workflow.cpp` |
-| CLI-023 | `engine/include/wf/json.hpp` | IF a size token contains a decimal point, THEN the size accessor MUST reject the token. | Call `size_value` on `1.0` and check rejection despite the integral numerical value. | TEST | `tests/native/workflow.cpp` |
+| CLI-021 | `engine/include/wf/json.hpp` | The JSON integer accessor MUST preserve representable integer values without floating-point rounding. | Parse, dump and parse 9007199254740993. Compare the signed integer result with the exact input value. | TEST | `engine/tests/workflow.cpp` |
+| CLI-022 | `engine/include/wf/json.hpp` | IF input contains invalid UTF-8, THEN the JSON parser MUST reject the input. | Parse a string with an overlong sequence. Check the exception in `json_cases`. | TEST | `engine/tests/workflow.cpp` |
+| CLI-023 | `engine/include/wf/json.hpp` | IF a size token contains a decimal point, THEN the size accessor MUST reject the token. | Call `size_value` on `1.0` and check rejection despite the integral numerical value. | TEST | `engine/tests/workflow.cpp` |
 
 ## C-CLI-006 Recipe and workflow execution
 
@@ -155,14 +155,14 @@ The tables identify approved obligations. The contract fields describe the opera
 | CLI-024 | `docs/tutorials/native-workflow.md` | The standalone workflow MUST support classical CT reconstruction without a Python interpreter. | Run the demo with an empty executable search path. Check completion and verify the rendered TIFXYZ product. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-025 | `docs/tutorials/native-workflow.md` | IF the requested stage is absent from the plan, THEN the workflow MUST reject the request. | Use an unknown stage for a demo recipe. Check failure and absence of the output directory. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-026 | `docs/tutorials/native-workflow.md` | IF the output already exists, THEN the workflow MUST reject creation. | Invoke `run` on the completed demo. Check the rejection from the existing-output case. | TEST | `tests/scripts/native-workflow.sh` |
-| CLI-027 | `docs/tutorials/native-workflow.md` | IF a session target precedes the committed cursor, THEN the workflow MUST reject the advance. | Pause at 3, request 1 and check rejection. Resume with the recipe budget and check completion. | TEST | `tests/native/workflow.cpp` |
-| CLI-028 | `docs/tutorials/native-workflow.md` | WHILE a session lacks convergence, the workflow MUST NOT publish the field stage. | Give the prepared gradient case a zero budget. Check `PAUSED` and absence of the field directory. | TEST | `tests/native/workflow.cpp` |
+| CLI-027 | `docs/tutorials/native-workflow.md` | IF a session target precedes the committed cursor, THEN the workflow MUST reject the advance. | Pause at 3, request 1 and check rejection. Resume with the recipe budget and check completion. | TEST | `engine/tests/workflow.cpp` |
+| CLI-028 | `docs/tutorials/native-workflow.md` | WHILE a session lacks convergence, the workflow MUST NOT publish the field stage. | Give the prepared gradient case a zero budget. Check `PAUSED` and absence of the field directory. | TEST | `engine/tests/workflow.cpp` |
 | CLI-029 | `docs/tutorials/native-workflow.md` | WHEN verification finds a valid incomplete workflow, the CLI MUST return exit code 3. | Run the demo recipe with a zero budget. Check the verification code and `PAUSED` result. | TEST | `tests/scripts/native-workflow.sh` |
 | CLI-030 | `docs/tutorials/native-workflow.md` | IF an input changes, THEN the workflow MUST reject resume. | Append bytes to the demo CT after completion. Check that resume fails. | TEST | `tests/scripts/native-workflow.sh` |
-| CLI-031 | `docs/tutorials/native-workflow.md` | IF the executable digest differs, THEN the verifier MUST reject the workspace. | Change one digit in the supplied executable digest. Check the verification exception. | TEST | `tests/native/workflow.cpp` |
-| CLI-032 | `docs/tutorials/native-workflow.md` | IF a committed stage lacks its predecessor, THEN the workflow MUST reject resume. | Move the preparation stage out of a completed run. Check rejection without regeneration. | TEST | `tests/native/workflow.cpp` |
+| CLI-031 | `docs/tutorials/native-workflow.md` | IF the executable digest differs, THEN the verifier MUST reject the workspace. | Change one digit in the supplied executable digest. Check the verification exception. | TEST | `engine/tests/workflow.cpp` |
+| CLI-032 | `docs/tutorials/native-workflow.md` | IF a committed stage lacks its predecessor, THEN the workflow MUST reject resume. | Move the preparation stage out of a completed run. Check rejection without regeneration. | TEST | `engine/tests/workflow.cpp` |
 | CLI-033 | `docs/tutorials/native-workflow.md` | WHEN the workflow sees `STOP` before a new stage, the coordinator MUST pause. | Add `STOP` after the zero-budget pause. Check reason `stop`, remove the marker and resume to the field. | TEST | `tests/scripts/native-workflow.sh` |
-| CLI-054 | `docs/tutorials/native-workflow.md` | WHEN one invocation runs preparation and the field stage, the field MUST equal the field of a run that pauses between them. | Solve the Qual case in one invocation and with a pause after preparation. Require equal field bytes. | TEST | `tests/native/qual.cpp` |
+| CLI-054 | `docs/tutorials/native-workflow.md` | WHEN one invocation runs preparation and the field stage, the field MUST equal the field of a run that pauses between them. | Solve the Qual case in one invocation and with a pause after preparation. Require equal field bytes. | TEST | `engine/tests/qual.cpp` |
 | CLI-055 | `docs/tutorials/native-workflow.md` | The workflow MUST NOT carry constraint rows from one invocation to the next. | Inspect the reset of `carried_rows` at the start of the stage loop in `run`. | INSPECTION | `engine/src/workflow/pipeline.cpp` |
 
 ## C-CLI-007 Local MCP server

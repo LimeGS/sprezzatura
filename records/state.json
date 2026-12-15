@@ -1,4 +1,25 @@
 {
+  "repository_layout": {
+    "date": "2026-12-15",
+    "base": "aeea2d3609249d33bde00b793ef8b7c53bf17d31",
+    "adr": "docs/adr/0010-repository-layout.md",
+    "path_moves": "records/path-moves.csv",
+    "platform": "Linux x86-64 CPU",
+    "upstream_snapshot_sha256": "14837a9036d4b5ec6e68d27fe3154e4f4c0f7134cc5f93cbca3f00e1f4e7276d",
+    "checks": {
+      "spec_contracts": 86,
+      "spec_requirements": 410,
+      "unit_tests": 219,
+      "pilot_ctest": 12,
+      "workflow_ctest": 86
+    },
+    "open_checks": [
+      "make docs-check (Doxygen unavailable on this VM)",
+      "GPU, Lean, and full isolated qualification on gpu-1/release runners"
+    ],
+    "qualified": false,
+    "scope": "Path reorganization and modular CMake only; no behavioral or numerical change."
+  },
   "scroll_tile_products": {
     "date": "2026-12-15",
     "base": "41ebebf69c42bc579492cf018ee85b6e44417c60",

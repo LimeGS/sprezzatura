@@ -23,4 +23,4 @@ c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -fPIC -shared \
     "$prefix/cuda_nvrtc/lib/libnvrtc.so.12" "$prefix/cuda_runtime/lib/libcudart.so.12" \
     -l:libcuda.so.1 -Wl,-z,defs -o "$build/libwf_cudss.so"
 sha256sum "$build/libwf_cudss.so"
-"$build/engine/src/workflow/workflow_slim_cpu_test" --cudss "$build/libwf_cudss.so"
+"$build/engine/tests/workflow_slim_cpu_test" --cudss "$build/libwf_cudss.so"

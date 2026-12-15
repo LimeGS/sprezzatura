@@ -86,6 +86,6 @@ the model are clamped. A lattice point needs all eight supported corners.
 ## Check the implementation
 
 Run `ctest --test-dir build -R '^workflow-traces$' --output-on-failure`.
-The [tests](../../../tests/native/traces.cpp) include planar and oblique sheets,
+The [tests](../../../engine/tests/traces.cpp) include planar and oblique sheets,
 a seam between network windows, anchor selection, tangent probes,
 a support hole and corrupt correction data.

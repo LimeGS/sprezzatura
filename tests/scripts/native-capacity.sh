@@ -2,7 +2,7 @@
 # Linux release builds only. Requires 520 MiB of free temporary space.
 set -euo pipefail
 build=$(realpath "$1")
-fixture=$build/engine/src/workflow/workflow_sweeps_test
+fixture=$build/engine/tests/workflow_sweeps_test
 t=$(mktemp -d "${2:-/tmp}/sweep-capacity-XXXXXXXX")
 trap 'rm -rf -- "$t"' EXIT
 (
@@ -66,5 +66,5 @@ cat "$t/volume"
 # tile after several geometry batches under a smaller address-space limit.
 (
     ulimit -Sv 65536
-    exec "$build/engine/src/workflow/workflow_render_test" --deep "$t/deep"
+    exec "$build/engine/tests/workflow_render_test" --deep "$t/deep"
 )

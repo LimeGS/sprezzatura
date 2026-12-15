@@ -37,12 +37,12 @@ the route replay. Use the installed Linux science environment from the
 [CPU job](../../.github/workflows/migration.yml), including pytest and the
 locked reader, plotting, AFV and geometry dependencies. Set `BUILD` to
 the CMake build directory containing the
-[surface test adapter](../../tests/native/surface_app.cpp).
+[surface test adapter](../../engine/tests/surface_app.cpp).
 Use a private temporary filesystem with more than 9 GiB free and a runner
 that exposes its effective memory limits. Keep the resource guards enabled.
 
 ```sh
-export SPREZZATURA_SURFACE_APP="$BUILD/engine/src/workflow/workflow_surface_app"
+export SPREZZATURA_SURFACE_APP="$BUILD/engine/tests/workflow_surface_app"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
 "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \

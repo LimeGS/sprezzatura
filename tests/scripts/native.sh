@@ -33,7 +33,7 @@ reject() {
         exit 1
     fi
 }
-ramp=$root/tests/native/ramp.rows
+ramp=$root/engine/tests/ramp.rows
 reject --coarse-factor 2 inspect "$ramp"
 reject --block-size 1 --coarse-factor 1 inspect "$ramp"
 reject --block-size 1 --coarse-factor 65537 inspect "$ramp"
@@ -147,7 +147,7 @@ grep -q 'checksum mismatch' "$tmp/error"
 cmp "$tmp/run/CURRENT" "$tmp/continuous/CURRENT"
 
 # Frozen output of 2c2ffb93de5cb84082484c918c9b223471b0877d. Each case ran
-# solve tests/native/ramp.rows SESSION 1 with the options below (resident).
+# solve engine/tests/ramp.rows SESSION 1 with the options below (resident).
 # Retain the original trailing spaces and generation names across upgrades.
 old=$tmp/history
 mkdir "$old"

@@ -129,7 +129,7 @@ cmake --build build/field --target field_test --parallel 2
 ctest --test-dir build/field --output-on-failure --no-tests=error -R '^field-solver$'
 ```
 
-The [native tests](../../tests/native/field.cpp) check a hand-reduced coupled
+The [native tests](../../engine/tests/field.cpp) check a hand-reduced coupled
 system at three budgets. Other cases cover anisotropic ramps, hard and soft
 anchors, grouped exterior rows, invalid buffers and extreme FP64 scales.
 One case checks a restart after rounding hides the true residual.

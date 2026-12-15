@@ -59,7 +59,7 @@ The first and last edges of the combined grid remain open.
   [TIFXYZ stack](../../ref/native-render.md) permits 64,000,000 total samples.
   If a single sheet exceeds these limits, use shorter runs.
 
-The [native test](../../../tests/native/stitch.cpp) covers both winding senses,
+The [native test](../../../engine/tests/stitch.cpp) covers both winding senses,
 reverse input order, three turns, partial and missing support, invalid
 normals, displaced nodes, coinciding radii and nonmanifold vertices.
 Run `workflow_stitch_test --fixture NEW_DIR` for OBJ round trips and

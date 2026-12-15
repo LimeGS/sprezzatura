@@ -145,7 +145,7 @@ feature channels to the [single-window outputs](native-infer.md).
 Other model contracts are unchanged. A one-shot provider cannot be used
 as a tiled worker. Unexpected files or malformed replies stop inference.
 
-The [native fixture](../../../tests/native/infer_tiles.cpp) accepts
+The [native fixture](../../../engine/tests/infer_tiles.cpp) accepts
 `--fixture NEW_DIR` to create two opposing synthetic windows, their
 historical manifest, inferred field and TIFXYZ product. The generated
 test checkpoint is valid only for the fixture's own provider.

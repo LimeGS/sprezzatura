@@ -1,7 +1,7 @@
 #include "wf/qual.hpp"
-#include "../../engine/src/workflow/qual_pages.hpp"
+#include "../src/workflow/qual_pages.hpp"
 #include "wf/arrays.hpp"
-#include "../../engine/src/workflow/qual_storage.hpp"
+#include "../src/workflow/qual_storage.hpp"
 #include "wf/pipeline.hpp"
 
 #include <algorithm>

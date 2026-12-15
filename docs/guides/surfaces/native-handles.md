@@ -32,4 +32,4 @@ The default reach for each seam is one quarter of its length.
 The solver keeps collar faces in the mesh. Use the mask to process them separately.
 
 See [the C++ API](../../../engine/include/wf/handles.hpp) and
-[tests for punctured and closed tori, two handles, invalid meshes and publication](../../../tests/native/handles.cpp).
+[tests for punctured and closed tori, two handles, invalid meshes and publication](../../../engine/tests/handles.cpp).

@@ -172,7 +172,7 @@ The receipt records these times in seconds.
 
 ## Checks
 
-`tests/native/fibre_stream.cpp` runs the coordinator with a stand-in
+`engine/tests/fibre_stream.cpp` runs the coordinator with a stand-in
 worker. `providers/pytorch/smoke.py` compares the stream worker with the
 pinned adapter on CPU. [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.

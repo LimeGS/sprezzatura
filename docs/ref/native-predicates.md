@@ -19,5 +19,5 @@ An unsupported floating point environment or invalid batch causes an exception.
 
 This API uses the pinned CPU kernel in the source distribution. CUDA acceleration
 and the historical environment manifest are outside this call.
-The [native test](../../tests/native/predicates.cpp) covers all modes, malformed
+The [native test](../../engine/tests/predicates.cpp) covers all modes, malformed
 batches and a change to the rounding mode.

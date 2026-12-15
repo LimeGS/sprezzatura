@@ -120,12 +120,12 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   certificate.
   Imported fields and merged tiles lack a solve to check.
 
-The [CPU regression test](../../../tests/native/stream_verify.cpp) compares
+The [CPU regression test](../../../engine/tests/stream_verify.cpp) compares
 four chunk sizes against the independent resident calculation on an
 anisotropic grid with partial support. It covers remote hard values,
 cross-window pairs, references and the implicit gauge. It also checks
 rejection of changed masks, invalid anchors, boundary perturbations and
-nonzero residuals with a zero RHS. The [sweep tests](../../../tests/native/sweeps.cpp)
+nonzero residuals with a zero RHS. The [sweep tests](../../../engine/tests/sweeps.cpp)
 compare the streamed and resident results for relative and absolute
 observations in a group that spans three pages. They compare Qual
 residuals for both layouts and for empty support. The optional

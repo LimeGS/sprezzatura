@@ -62,7 +62,7 @@ The [native algorithm](native-mesh.md) uses conforming tetrahedra.
 Equality to the resident implementation does not imply a Lewiner
 triangulation.
 
-The [native tests](../../../tests/native/slabs.cpp) compare vertices, face
+The [native tests](../../../engine/tests/slabs.cpp) compare vertices, face
 indices, masks, seam recovery and orientation for oblique planes,
 integer levels and tilted spirals in both winding directions. They also
 check unsupported regions, malformed late inputs and truncated Zarr
@@ -74,7 +74,7 @@ under a 128 MiB address-space limit on Linux. It reuses a zero chunk
 by hard link and checks a single planar surface on the last interval.
 
 ```sh
-(ulimit -Sv 131072 && build/engine/src/workflow/workflow_slabs_test --capacity)
+(ulimit -Sv 131072 && build/engine/tests/workflow_slabs_test --capacity)
 ```
 
 The probe measures the working-set boundary with synthetic data. It

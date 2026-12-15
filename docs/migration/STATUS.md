@@ -3,6 +3,24 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Repository layout reorganization · 15 December 2026
+
+The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),
+records (`records/{state.json,compatibility.csv,evidence,spec-reports,inventory,path-moves.csv,status-history.md}`),
+domain subpackages (`tools/{repo,qualification,oracles,ci,packaging,studio}/`),
+role-split tests (`tests/{unit,integration,scripts,data,fixtures}/`), and
+modular CMake targets (`engine/{CMakeLists.txt,cmake/upstream.cmake,tests/CMakeLists.txt}`,
+`apps/native/CMakeLists.txt`). See [ADR 0010](../adr/0010-repository-layout.md).
+
+The provenance-locked trees (`components/core`, `components/cli`, `studio`),
+historical evidence receipts, and upstream snapshot hash (`14837a90...`) remain
+byte-identical. On this Linux x86-64 CPU VM, local checks verify `make check-fast`,
+`make spec-selftest`, `make deps-audit`, static science inventory, CI workflow
+parsing, Release C++20 builds (`WF_WORKFLOW=OFF` and `WF_WORKFLOW=ON`), CTest (12 pilot and 86 workflow cases),
+the rational/Schwarz pilot oracles (`make verify-pilot`), and Python-free
+`package-cpp.sh` packaging. Doxygen (`make docs-check`), Lean proofs, GPU jobs,
+and isolated qualification remain open for `gpu-1` and release runners.
+
 ## Scroll tile products · 15 December 2026
 
 The [installed CPU run](../../records/evidence/scroll-products-54.json) on the #54

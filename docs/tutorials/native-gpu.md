@@ -112,14 +112,14 @@ full-volume reconstruction and release qualification open.
 
 ## Compare complete Schwarz sweeps
 
-The [sweep test](../../tests/native/sweeps.cpp) includes a separate throughput
+The [sweep test](../../engine/tests/sweeps.cpp) includes a separate throughput
 and equivalence check. Use a Linux Release build with `WF_WORKFLOW=ON`
 and `BUILD_TESTING=ON`. Set `build` to its absolute path. Run the CPU
 reference with a temporary directory that has 256 MiB free.
 
 ```sh
 cmake --build "$build" --target workflow_sweeps_test --parallel 2
-sweeps="$build/engine/src/workflow/workflow_sweeps_test"
+sweeps="$build/engine/tests/workflow_sweeps_test"
 "$sweeps" --benchmark-devices 0
 ```
 

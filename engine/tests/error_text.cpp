@@ -1,5 +1,5 @@
 #include "wf/error.h"
-#include "../../engine/src/solvers/error_text.hpp"
+#include "../src/solvers/error_text.hpp"
 #include "wf/coarse.h"
 
 #include <cstring>

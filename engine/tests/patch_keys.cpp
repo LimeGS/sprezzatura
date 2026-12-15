@@ -2,7 +2,7 @@
 #include "wf/arrays.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/session.hpp"
-#include "../../engine/src/workflow/afv_detail.hpp"
+#include "../src/workflow/afv_detail.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <zlib.h>

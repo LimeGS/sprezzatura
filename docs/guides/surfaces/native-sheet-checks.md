@@ -96,7 +96,7 @@ Use `sample_volume` for a Cartesian product of three nonempty ZYX index
 lists. Repeated indices and arbitrary order are supported. The reader
 opens local NPY or Zarr v2 volumes and reads crops for the selected
 chunks. The output must fit the [resident array limit](../../ref/native-arrays.md). Missing required
-chunks fail the operation. See the [native tests](../../../tests/native/sheet_checks.cpp).
+chunks fail the operation. See the [native tests](../../../engine/tests/sheet_checks.cpp).
 
 ## Verify historical level data
 

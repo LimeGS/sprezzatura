@@ -2,7 +2,7 @@
 #include "wf/split_afv.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/json.hpp"
-#include "../../engine/src/workflow/afv_detail.hpp"
+#include "../src/workflow/afv_detail.hpp"
 
 namespace {
 namespace fs=std::filesystem;

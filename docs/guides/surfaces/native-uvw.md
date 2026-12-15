@@ -98,6 +98,6 @@ It reads volume crops and rechecks source hashes before publication. Allow
 time for complete input reads, including on resume. This command does not
 fetch remote data or run GPU workers.
 
-The native test in `tests/native/uvw.cpp` checks a plane, the curved field
+The native test in `engine/tests/uvw.cpp` checks a plane, the curved field
 `W = X * Z`, ambiguous sheets, absent CT chunks, a changed request,
 interruption, resume and damaged output.

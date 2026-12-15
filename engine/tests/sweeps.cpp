@@ -1,6 +1,6 @@
 #include "wf/sweeps.hpp"
-#include "../../engine/src/workflow/row_replay.hpp"
-#include "../../engine/src/solvers/field_replay_cuda.hpp"
+#include "../src/workflow/row_replay.hpp"
+#include "../src/solvers/field_replay_cuda.hpp"
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 

@@ -144,7 +144,7 @@ drift, an oblique family of parallel fibres with an analytic ridge
 solution, a lattice with an outlier, chain bootstrap intervals, patch-only
 training, replay, invalid inputs, diagnostic handling and publication.
 The pinned scientific reference supplied the expected robust fit and
-interval values in `tests/native/correction.cpp`. Floating-point results
+interval values in `engine/tests/correction.cpp`. Floating-point results
 can differ between the iterative and direct solvers.
 
 ## Compare the installed reference

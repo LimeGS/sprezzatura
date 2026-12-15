@@ -80,7 +80,7 @@ each line to the first length divisible only by 2, 3 and 5 that covers
 the line plus its effective radius. Scratch storage scales with this length.
 Per axis, `grid_size * effective_kernel_radius` cannot exceed 4,000,000,000.
 
-[Native tests](../../../tests/native/spiral.cpp) exercise a moving axis, reversed
+[Native tests](../../../engine/tests/spiral.cpp) exercise a moving axis, reversed
 winding, folds, area and radius filters, missing columns, a shifted seam,
 invalid inputs and resuming a large batch of hits. Real scan validation,
 automatic turn segmentation and seam repair are outside this projection.

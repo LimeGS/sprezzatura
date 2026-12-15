@@ -24,6 +24,7 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Ported scientific input, geometry and exchange APIs with public migration coverage (#37, #38).
 
 ### Changed
+- Reorganize docs (`docs/{tutorials,guides,ref,explanation,adr}`), move generated/audit records to `records/`, group tooling into `tools/<domain>/`, split tests into `tests/{unit,integration,scripts,data,fixtures}`, and move C++ tests and modular CMake definitions under `engine/` and `apps/native/` ([ADR 0010](docs/adr/0010-repository-layout.md)).
 - The resident array limit follows usable memory (#44).
 - Hard anchors are paged during spill session publication and replay (#47).
 - Native scientific parity, paged verification and recovery evidence (#43).

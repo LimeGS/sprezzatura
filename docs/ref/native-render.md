@@ -51,5 +51,5 @@ mask, one batch of geometry and codec buffers. Disk use grows with the
 number of layers. The reader returns one complete geometry grid. The file
 overload avoids holding the entire CT volume. The writer needs neither
 Python nor libtiff. It uses zlib and the existing OpenSSL
-dependency. See [the native test](../../tests/native/render.cpp) for resident,
+dependency. See [the native test](../../engine/tests/render.cpp) for resident,
 NPY and Zarr comparisons, partial support, corruption and restart inputs.

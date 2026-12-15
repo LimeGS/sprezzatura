@@ -59,7 +59,7 @@ if [[ ${GPU_PROFILE:-science} != science ]]; then
     cd "$OUT/build"
     nvidia-smi --id="$visible" --query-gpu=uuid,name,driver_version,memory.free \
         --format=csv | tee ../receipts/hardware.csv
-    sweeps=engine/src/workflow/workflow_sweeps_test
+    sweeps=engine/tests/workflow_sweeps_test
     sha256sum device_replay field_cells_test libwf_solver.so libwf_cuda.so "$sweeps" > ../receipts/tools.sha256
     stdbuf -oL nvidia-smi --id="$visible" --query-gpu=timestamp,uuid,memory.used,utilization.gpu \
         --format=csv,noheader,nounits -lms 100 > ../receipts/samples.csv &

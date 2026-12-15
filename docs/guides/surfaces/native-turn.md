@@ -24,7 +24,7 @@ mesh to an angular raster. For example, use this surface in a `run` recipe.
 ```
 
 For a `sheets` batch replace `"level": 2` with `"levels": [2, 3]`.
-The [test executable](../../../tests/native/turn.cpp) accepts `--fixture NEW_DIR`
+The [test executable](../../../engine/tests/turn.cpp) accepts `--fixture NEW_DIR`
 to write both recipes and their NPY inputs. The example has a radial field
 with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
 

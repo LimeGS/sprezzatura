@@ -45,4 +45,4 @@ The default result budget is 4,194,304 points. Pass a different
 64 MiB and requires the SQLite R-tree module. The call throws instead
 of returning a partial selection.
 
-See the [native tests](../../../tests/native/retained.cpp) for examples.
+See the [native tests](../../../engine/tests/retained.cpp) for examples.

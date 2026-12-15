@@ -65,7 +65,7 @@ neither CUDA nor Python. The host links the platform dynamic loader.
 
 ## Verification
 
-The [C++ tests](../../../tests/native/slim_cpu.cpp) compare nine iterations and
+The [C++ tests](../../../engine/tests/slim_cpu.cpp) compare nine iterations and
 sample UVs to a separate dense SVD calculation. They also exercise the flip
 bound, backtracking, a stationary chart, a cylinder, a perforated curved
 sheet, gate failures and invalid arguments. Invoke the test executable with

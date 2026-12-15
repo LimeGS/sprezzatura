@@ -10,11 +10,11 @@ Omitting `map_grid` uses `grid`
 for both purposes. The optional `lasagna.sampling` object describes the
 independent source grids of encoded Lasagna products.
 
-The [CPU fixture](../../../tests/native/resample.cpp) writes the following
+The [CPU fixture](../../../engine/tests/resample.cpp) writes the following
 recipe and NPY inputs.
 
 ```sh
-build/engine/src/workflow/workflow_resample_test --fixture sample
+build/engine/tests/workflow_resample_test --fixture sample
 build/sprezzatura run --config sample/recipe.json --output result
 build/sprezzatura verify --output result --chunk 2
 ```

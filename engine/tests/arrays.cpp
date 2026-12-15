@@ -1,5 +1,5 @@
 #include "wf/arrays.hpp"
-#include "../../engine/src/workflow/arrays_detail.hpp"
+#include "../src/workflow/arrays_detail.hpp"
 
 #include <cmath>
 #include <cstdlib>

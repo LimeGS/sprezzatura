@@ -33,5 +33,5 @@ for distinct UV branches and replays the forward path. It rejects unsupported pa
 ambiguous branches and unresolved intersections. Its local search uses one quarter of the
 smallest grid spacing. A valid point gives no guarantee about global mesh injectivity.
 
-[The native test](../../../tests/native/uvw_query.cpp) checks a shifted plane, a curved path with a
+[The native test](../../../engine/tests/uvw_query.cpp) checks a shifted plane, a curved path with a
 known invariant, shared edges, duplicate branches, masks, input hashes and publication conflicts.

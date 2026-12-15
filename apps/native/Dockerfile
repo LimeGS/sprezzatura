@@ -14,7 +14,6 @@ COPY CMakeLists.txt ./
 COPY engine ./engine
 COPY apps/native ./apps/native
 COPY components/cli/src/winding_field/native ./components/cli/src/winding_field/native
-COPY tests/native ./tests/native
 COPY tests/scripts ./tests/scripts
 COPY tests/fixtures/oracle/coupled.rows ./tests/fixtures/oracle/
 ARG JOBS=2

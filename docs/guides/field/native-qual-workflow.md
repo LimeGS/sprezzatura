@@ -159,7 +159,7 @@ are outside this interface.
 
 ## Checks
 
-[Native tests](../../../tests/native/qual.cpp) cover straight and crossing traces,
+[Native tests](../../../engine/tests/qual.cpp) cover straight and crossing traces,
 anisotropy, odd dimensions, both downsampling factors, empty fields,
 exact cancellation, invalid arrays and the pair limit. During development,
 21 synthetic cases also ran against the installed CLI orchestration with

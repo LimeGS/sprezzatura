@@ -66,7 +66,7 @@ are outside this API.
 
 ## Checks
 
-[The native tests](../../tests/native/observations.cpp) exercise planar and
+[The native tests](../../engine/tests/observations.cpp) exercise planar and
 radial calibration, support thresholds, normal flips, anisotropic spacing,
 sheet scaling, tile synchronization, incomplete coverage and malformed arrays.
 A separate development comparison against installed Core and CLI 2.1.1 used

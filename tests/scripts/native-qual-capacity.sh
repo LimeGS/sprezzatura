@@ -2,7 +2,7 @@
 # Linux release build. Allow 450 MiB of free temporary space.
 set -euo pipefail
 build=$(realpath "$1")
-fixture=$build/engine/src/workflow/workflow_qual_test
+fixture=$build/engine/tests/workflow_qual_test
 t=$(mktemp -d "${2:-/tmp}/qual-capacity-XXXXXXXX")
 trap 'rm -rf -- "$t"' EXIT
 export TMPDIR="$t"

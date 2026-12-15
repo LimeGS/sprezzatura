@@ -27,7 +27,7 @@ object. It accepts only HTTP status 200.
 
 Supply SHA-256 values from trusted acquisition records. The digests cover
 the original encoded bytes, including compression and metadata whitespace.
-The following synthetic manifest matches the [offline test](../../../tests/native/fetch.cpp).
+The following synthetic manifest matches the [offline test](../../../engine/tests/fetch.cpp).
 The fixture URL does not refer to a dataset for download.
 
 ```json

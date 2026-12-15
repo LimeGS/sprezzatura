@@ -386,7 +386,7 @@ jobs:
       - name: Check scientific products from the installed operations
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         env:
-          SPREZZATURA_SURFACE_APP: ${{ runner.temp }}/grid/engine/src/workflow/workflow_surface_app
+          SPREZZATURA_SURFACE_APP: ${{ runner.temp }}/grid/engine/tests/workflow_surface_app
           TMPDIR: ${{ runner.temp }}
         run: |
           "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \

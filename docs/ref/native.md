@@ -31,7 +31,7 @@ cmake --build build/native --parallel 2
 ctest --test-dir build/native --output-on-failure
 cmake --install build/native --prefix "$PWD/build/runtime"
 exe=build/runtime/bin/sprezzatura-native
-casefile=tests/native/ramp.rows
+casefile=engine/tests/ramp.rows
 work=$(mktemp -d)
 "$exe" inspect "$casefile"
 "$exe" plan "$casefile"

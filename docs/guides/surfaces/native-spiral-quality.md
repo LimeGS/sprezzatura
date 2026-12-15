@@ -75,6 +75,6 @@ preceding radius grid in memory. Keep the report below 16 MiB.
   the published precision. It can differ from pre-encoding metrics.
 
 The [C++ API](../../../engine/include/wf/spiral_quality.hpp) returns the same
-JSON. The [regression test](../../../tests/native/spiral_quality.cpp) covers
+JSON. The [regression test](../../../engine/tests/spiral_quality.cpp) covers
 open turns, orientation, gaps, partial support, historical flips, output
 precision and damaged inputs.

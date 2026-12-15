@@ -65,7 +65,7 @@ cannot certify convergence of a global field solve. On frustrated graphs,
 the sparse sign heuristic and a dense eigensolver can select different
 local optima.
 
-The [CPU test](../../tests/native/tile_merge.cpp) uses independent dense
+The [CPU test](../../engine/tests/tile_merge.cpp) uses independent dense
 least-squares results for two tiles on a 9 × 9 × 128 grid. The fixture
 includes opposite signs, drift, missing support and a prior at half
 resolution. Absolute tolerances are `3e-7` turns for fields and `1e-7`

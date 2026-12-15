@@ -79,7 +79,7 @@ coordinates and atomically links a fresh file on a local POSIX filesystem.
 The writer never replaces an existing target. Use OBJ for geometry
 exchange only. Check the UV gate separately before using imported texture coordinates.
 
-[Native tests](../../../tests/native/mesh.cpp) cover exact and oblique planes,
+[Native tests](../../../engine/tests/mesh.cpp) cover exact and oblique planes,
 anisotropic voxels, missing support, disconnected sheets, a developable
 half cylinder, malformed objects, ambiguous mesh connectivity, inverted
 UVs and overlaps that fall between sampled pixels.

@@ -70,5 +70,5 @@ Inspect the layout before rendering. A per-chart check cannot detect
 overlap between charts. A low seam cost cannot establish physical sheet
 continuity. Keep the original vertex and face identifiers for later review.
 
-See the [native tests](../../../tests/native/patches.cpp) for a four-chart junction,
+See the [native tests](../../../engine/tests/patches.cpp) for a four-chart junction,
 unit scaling, sparse solves and rejection cases.

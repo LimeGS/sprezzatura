@@ -127,7 +127,7 @@ windings must fit signed 16-bit integers.
 
 ## Check the implementation
 
-The [native tests](../../../tests/native/crossings.cpp) check all ten NPY files
+The [native tests](../../../engine/tests/crossings.cpp) check all ten NPY files
 against the [reference cylinder fixture](../../../components/cli/tests/test_spiral_crossings.py).
 They also check physical radii, shifted Zarr data, masks, fractional seeds,
 empty output, invalid settings and checkpoint recovery.

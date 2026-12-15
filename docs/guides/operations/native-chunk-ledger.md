@@ -63,6 +63,6 @@ The operation advances the clock in `.vc_reader_cache.sqlite3` and marks the
 selected existing payloads as newest. A missing cache or payload stays absent.
 The cache budget can still evict promoted entries.
 
-[Native tests](../../../tests/native/chunk_ledger.cpp) cover concurrent writers,
+[Native tests](../../../engine/tests/chunk_ledger.cpp) cover concurrent writers,
 quota and key errors, bounded capture, durable restart, interrupted batches,
 conflicting pins, missing CT checks and cache promotion.

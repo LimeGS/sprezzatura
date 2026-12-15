@@ -1,5 +1,5 @@
 #include "wf/spiral.hpp"
-#include "../../engine/src/workflow/spiral_packed.hpp"
+#include "../src/workflow/spiral_packed.hpp"
 
 #include <algorithm>
 #include <cmath>

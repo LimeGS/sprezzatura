@@ -101,7 +101,7 @@ one intensity plane, small interpolation blocks and the current decoded
 chunks in memory. It also hashes all files
 in each source directory. Plan for this I/O on full volumes.
 
-The [native tests](../../../tests/native/surface_audit.cpp) cover an anisotropic
+The [native tests](../../../engine/tests/surface_audit.cpp) cover an anisotropic
 plane, a changing turn axis, support gaps, folds, distortion, inverted
 normals, changed inputs, wrong turns, tangencies, coplanar overlaps and
 transverse crossings. The contact check skips pairs with a common raster

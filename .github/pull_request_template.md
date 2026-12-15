@@ -14,7 +14,7 @@
 
 - [ ] `make check-fast PYTHON=python3`
 - [ ] `make docs-check` (when public headers in `engine/include/wf/` or docs change)
-- [ ] `make verify-pilot PYTHON=python3` (when `engine/`, `apps/native/`, `tests/native/`, or `fixtures/` change)
+- [ ] `make verify-pilot PYTHON=python3` (when `engine/`, `apps/native/`, `engine/tests/`, or `fixtures/` change)
 - [ ] Independent diff review completed
 
 ## Handoff checklist

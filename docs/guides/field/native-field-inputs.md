@@ -105,7 +105,7 @@ of any parent metadata files. The function rejects incompatible parents.
 `read_fibre_fit` checks the sibling audit digest and returns unique IDs.
 Missing evidence does not authorize evaluation on held-out fibres.
 
-See the [field input tests](../../../tests/native/field_inputs.cpp).
+See the [field input tests](../../../engine/tests/field_inputs.cpp).
 
 
 ## Compare against installed Core

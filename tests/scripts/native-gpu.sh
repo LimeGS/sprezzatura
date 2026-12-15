@@ -48,7 +48,7 @@ if ((!cpu_only)); then
         nvidia-smi -L > "$out/devices.txt" || echo 'Device inventory unavailable' >&2
     fi
     if [[ $cudss == true ]]; then
-        slim=$sdk/workflow_slim_cpu_test
+        slim=$build/engine/tests/workflow_slim_cpu_test
         [[ -x $slim ]] || fail "Missing test executable $slim"
         lib=$(realpath -e -- "$build/libwf_cudss.so")
         tools+=("$slim" "$lib")

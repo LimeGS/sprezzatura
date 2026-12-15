@@ -96,7 +96,7 @@ for a resident CUDA solve. Rows of two eight-slot stencils without a group
 qualify. The default remains CSR. A library without the entry points fails
 that request. Schwarz blocks and the Python SDK use CSR rows.
 
-Run the [cell row check](../../tests/native/field_cells.cpp) on the host
+Run the [cell row check](../../engine/tests/field_cells.cpp) on the host
 without arguments. Add the library and a device ordinal for the hardware
 check.
 

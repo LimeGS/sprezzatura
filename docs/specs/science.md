@@ -27,10 +27,10 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-001 | `docs/ref/grid-operators.md` | The grid gradient MUST order forward differences by Z, Y, X and then by ascending lower node index. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `tests/native/grid.cpp` |
-| NUM-002 | `docs/ref/grid-operators.md` | The grid operator MUST include every nontrivial pair occurrence in the weighted Laplacian. | Apply the line operator with duplicate and self-pairs. Expect exactly [−11, −12, 23]. | TEST | `tests/native/grid.cpp` |
-| NUM-003 | `docs/ref/grid-operators.md` | IF a required corner lacks support, THEN the interpolator MUST return no value. | Mask one contributing corner of the cube. Reject the midpoint and retain the supported endpoint value 111. | TEST | `tests/native/grid.cpp` |
-| NUM-004 | `docs/ref/grid-operators.md` | The constraint stencil MUST preserve an exact unit coefficient sum on the binary64 lattice. | In the small-corner fixture, check the positive coefficient 2⁻⁵³ and the exact sum 1. | TEST | `tests/native/grid.cpp` |
+| NUM-001 | `docs/ref/grid-operators.md` | The grid gradient MUST order forward differences by Z, Y, X and then by ascending lower node index. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `engine/tests/grid.cpp` |
+| NUM-002 | `docs/ref/grid-operators.md` | The grid operator MUST include every nontrivial pair occurrence in the weighted Laplacian. | Apply the line operator with duplicate and self-pairs. Expect exactly [−11, −12, 23]. | TEST | `engine/tests/grid.cpp` |
+| NUM-003 | `docs/ref/grid-operators.md` | IF a required corner lacks support, THEN the interpolator MUST return no value. | Mask one contributing corner of the cube. Reject the midpoint and retain the supported endpoint value 111. | TEST | `engine/tests/grid.cpp` |
+| NUM-004 | `docs/ref/grid-operators.md` | The constraint stencil MUST preserve an exact unit coefficient sum on the binary64 lattice. | In the small-corner fixture, check the positive coefficient 2⁻⁵³ and the exact sum 1. | TEST | `engine/tests/grid.cpp` |
 
 ## C-NUM-002 Quadratic consensus and restriction
 
@@ -75,11 +75,11 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-007 | `engine/include/wf/field.h` | The field solver MUST preserve all declared hard values exactly. | Run the coupled system with budgets 0, 1 and 2. Expect values 2 and −1 at the two fixed nodes for every budget. | TEST | `tests/native/field.cpp` |
-| NUM-008 | `docs/ref/field-cpu.md` | The ordinary PCG solver MUST decide convergence from a fresh free residual against the original system. | For the large initial iterate that loses residual information, expect residual 1 after one step and convergence after two. | TEST | `tests/native/field.cpp` |
-| NUM-009 | `engine/include/wf/field.h` | The mixed-precision solver MUST evaluate convergence in binary64. | On the rounded two-node case, exhaust three steps with residual 2⁻²⁸ and a false convergence flag. | TEST | `tests/native/field.cpp` |
-| NUM-010 | `engine/include/wf/field.h` | IF the spectral policy excludes the fixed mask, THEN the solver MUST reject that request. | Present the partial mask to the spectral entry point. Require nonzero status. The AMG control completes on that mask. | TEST | `tests/native/field.cpp` |
-| NUM-011 | `docs/ref/field-cpu.md` | The certified solver MUST require both residual convergence and an error bound within `field_atol` for acceptance. | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `tests/native/field.cpp` |
+| NUM-007 | `engine/include/wf/field.h` | The field solver MUST preserve all declared hard values exactly. | Run the coupled system with budgets 0, 1 and 2. Expect values 2 and −1 at the two fixed nodes for every budget. | TEST | `engine/tests/field.cpp` |
+| NUM-008 | `docs/ref/field-cpu.md` | The ordinary PCG solver MUST decide convergence from a fresh free residual against the original system. | For the large initial iterate that loses residual information, expect residual 1 after one step and convergence after two. | TEST | `engine/tests/field.cpp` |
+| NUM-009 | `engine/include/wf/field.h` | The mixed-precision solver MUST evaluate convergence in binary64. | On the rounded two-node case, exhaust three steps with residual 2⁻²⁸ and a false convergence flag. | TEST | `engine/tests/field.cpp` |
+| NUM-010 | `engine/include/wf/field.h` | IF the spectral policy excludes the fixed mask, THEN the solver MUST reject that request. | Present the partial mask to the spectral entry point. Require nonzero status. The AMG control completes on that mask. | TEST | `engine/tests/field.cpp` |
+| NUM-011 | `docs/ref/field-cpu.md` | The certified solver MUST require both residual convergence and an error bound within `field_atol` for acceptance. | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `engine/tests/field.cpp` |
 
 ## C-NUM-004 CUDA field solve and worker replay
 
@@ -104,9 +104,9 @@ A timing distribution describes the measured workload and host. None of these co
 | NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/integration/cuda_field.py` |
 | NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/integration/cuda_field.py` |
 | NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/integration/cuda_multi_field.py` |
-| NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `tests/native/field_cells.cpp` |
-| NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `tests/native/field_cells.cpp` |
-| NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `tests/native/field_cells.cpp` |
+| NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `engine/tests/field_cells.cpp` |
+| NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `engine/tests/field_cells.cpp` |
+| NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `engine/tests/field_cells.cpp` |
 
 ## C-NUM-005 C++ field workflow
 
@@ -128,10 +128,10 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-015 | `docs/ref/native-solve.md` | IF multiple Schwarz tiles have zero halo, THEN the workflow MUST reject the configuration. | Run the multiblock case in the Schwarz fixture with halo zero. Expect an exception identifying the halo. | TEST | `tests/native/solve.cpp` |
-| NUM-016 | `docs/ref/native-solve.md` | WHERE relations uses profiled Huber loss, the verifier MUST evaluate the original profiled score. | With the two-node Huber fixture, accept the solution near 3 with scale 3. Reject that field under the quadratic check. | TEST | `tests/native/solve.cpp` |
-| NUM-017 | `docs/ref/native-solve.md` | WHERE `field_atol` is positive, the verifier MUST reject fields whose error bound exceeds that tolerance. | Add 1e-6 to the certified pair solution. At `field_atol=1e-8`, expect rejection despite the passing residual. | TEST | `tests/native/solve.cpp` |
-| NUM-018 | `engine/include/wf/solve.hpp` | The prepared row writer MUST NOT replace an existing file. | Prepare the line fixture twice at one path. Require a publication error and unchanged first-file bytes. | TEST | `tests/native/solve.cpp` |
+| NUM-015 | `docs/ref/native-solve.md` | IF multiple Schwarz tiles have zero halo, THEN the workflow MUST reject the configuration. | Run the multiblock case in the Schwarz fixture with halo zero. Expect an exception identifying the halo. | TEST | `engine/tests/solve.cpp` |
+| NUM-016 | `docs/ref/native-solve.md` | WHERE relations uses profiled Huber loss, the verifier MUST evaluate the original profiled score. | With the two-node Huber fixture, accept the solution near 3 with scale 3. Reject that field under the quadratic check. | TEST | `engine/tests/solve.cpp` |
+| NUM-017 | `docs/ref/native-solve.md` | WHERE `field_atol` is positive, the verifier MUST reject fields whose error bound exceeds that tolerance. | Add 1e-6 to the certified pair solution. At `field_atol=1e-8`, expect rejection despite the passing residual. | TEST | `engine/tests/solve.cpp` |
+| NUM-018 | `engine/include/wf/solve.hpp` | The prepared row writer MUST NOT replace an existing file. | Prepare the line fixture twice at one path. Require a publication error and unchanged first-file bytes. | TEST | `engine/tests/solve.cpp` |
 
 ## C-NUM-006 Block scheduling and guarded updates
 

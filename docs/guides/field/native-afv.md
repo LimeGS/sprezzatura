@@ -142,7 +142,7 @@ prediction-based winding cuts.
 
 ## Evidence
 
-The [AFV test](../../../tests/native/afv.cpp) builds SQLite fixtures in a private
+The [AFV test](../../../engine/tests/afv.cpp) builds SQLite fixtures in a private
 temporary directory. Cases include embedded and explicit geometry, nonzero
 origins, anisotropic spacing, multi-block continuity and fractional stencils.
 The suite checks clipping in both directions, holes, winding cuts and

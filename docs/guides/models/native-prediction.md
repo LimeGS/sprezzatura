@@ -53,7 +53,7 @@ Fibre tangents are a separate product.
 
 ## CPU checks
 
-[Native tests](../../../tests/native/prediction.cpp) cover channel order, the
+[Native tests](../../../engine/tests/prediction.cpp) cover channel order, the
 threshold tie, a mask hole spanning two processing tiles, anisotropic spacing,
 support and invalid products. A development comparison against the historical
 `decode_observations` exercised all 65,536 pairs of byte-valued X and Y with

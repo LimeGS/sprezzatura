@@ -1,6 +1,6 @@
 // Cell stencil rows: the host packing, its checks against the CSR rows and
 // the kernel arithmetic, executed on the host. No device is involved.
-#include "../../engine/src/solvers/field_cells.hpp"
+#include "../src/solvers/field_cells.hpp"
 #include "wf/field.hpp"
 #include "wf/grid.hpp"
 

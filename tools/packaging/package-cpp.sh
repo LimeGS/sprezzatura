@@ -55,7 +55,7 @@ component=components/cli/src/winding_field
 # This excludes local caches, credentials, build trees and unstaged edits.
 git ls-files --error-unmatch --stage -z -- CMakeLists.txt apps/native engine \
     "$component/native/predicates.cpp" "$component/native/predicates.h" "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
-    "$component/flattening/slim_cuda.cu" tests/native tests/scripts/native.sh \
+    "$component/flattening/slim_cuda.cu" tests/scripts/native.sh \
     'tests/scripts/native-*.sh' tests/fixtures/oracle/coupled.rows docs/ref/native.md ':(glob)docs/**/native-*.md' \
     components/{cli,core}/LICENSE components/cli/THIRD_PARTY.md 'components/cli/licenses/*.txt' \
     > "$work/index"
@@ -64,9 +64,9 @@ headers=()
 while IFS= read -r -d '' entry; do
     path=${entry#*$'\t'}
     case $path in
-        engine/*|apps/native/*|tests/native/*)
+        engine/*|apps/native/*)
             case $path in
-                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|tests/native/ramp.rows|apps/native/README.md|apps/native/Dockerfile) ;;
+                */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|engine/tests/ramp.rows|apps/native/README.md|apps/native/Dockerfile) ;;
                 *) continue ;;
             esac ;;
         docs/*|*/LICENSE|*/THIRD_PARTY.md|*/licenses/*.txt) common+=("$path") ;;

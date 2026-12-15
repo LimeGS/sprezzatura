@@ -231,7 +231,7 @@ def run(root: Path) -> None:
         stencil.save(root / f"{key}-core.npz")
 
     build = Path(os.environ["WF_SOLVER_LIBRARY"]).absolute().parent
-    binary = build / "engine/src/workflow/workflow_field_inputs_test"
+    binary = build / "engine/tests/workflow_field_inputs_test"
     digest = subprocess.check_output([binary, "--exchange", root], text=True).strip()
     check_afv(root / "export/fibres.afv")
     check_splines(

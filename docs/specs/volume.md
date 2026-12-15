@@ -30,13 +30,13 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-001 | `docs/ref/native-arrays.md` | The array reader MUST return half-open crops in C order. | Crop `[0,1,1]` to `[2,2,3]` from the 2 × 2 × 3 NPY ramp. Require shape `[2,1,2]` and exact values `[4,5,10,11]`. | TEST | `tests/native/arrays.cpp` |
-| VOL-002 | `docs/ref/native-arrays.md` | IF a requested Zarr chunk is missing, THEN the reader MUST reject the read. | Remove the edge chunk. Require whole-array failure and exact value zero for the unaffected origin crop. | TEST | `tests/native/arrays.cpp` |
-| VOL-003 | `docs/ref/native-arrays.md` | IF a selected NPZ member fails integrity validation, THEN the reader MUST reject that member. | Corrupt the fixture member `nodes`. Require `load_npz` to throw for the damaged payload. | TEST | `tests/native/arrays.cpp` |
-| VOL-004 | `docs/ref/native-arrays.md` | The NPY writer MUST NOT overwrite an existing destination. | Repeat `save_array` at each occupied round-trip path. Require an exception. | TEST | `tests/native/arrays.cpp` |
-| VOL-005 | `docs/ref/native-arrays.md` | IF an integer conversion would round a value, THEN the writer MUST reject the conversion. | Save `1.2` as unsigned byte. Require rejection and no new file. | TEST | `tests/native/arrays.cpp` |
-| VOL-067 | `docs/ref/native-arrays.md` | The array reader MUST limit each array to the resident value limit of the machine. | Evaluate the memory rule at 0, 16 GiB, 128 GiB minus one byte and 1024 GiB. Require 67,108,864, 536,870,912, 4,294,967,295 and 4,294,967,296 values. Require rejection of a shape one value above the process limit. | TEST | `tests/native/arrays.cpp` |
-| VOL-068 | `docs/ref/native-arrays.md` | IF `WF_MAX_ARRAY_VALUES` is not a decimal count from 67,108,864 to 4,294,967,296, THEN the reader MUST reject the limit. | Supply eight invalid texts, including both neighbours of the bounds, a leading zero and surrounding spaces. Require rejection of each. Require acceptance of both bounds. | TEST | `tests/native/arrays.cpp` |
+| VOL-001 | `docs/ref/native-arrays.md` | The array reader MUST return half-open crops in C order. | Crop `[0,1,1]` to `[2,2,3]` from the 2 × 2 × 3 NPY ramp. Require shape `[2,1,2]` and exact values `[4,5,10,11]`. | TEST | `engine/tests/arrays.cpp` |
+| VOL-002 | `docs/ref/native-arrays.md` | IF a requested Zarr chunk is missing, THEN the reader MUST reject the read. | Remove the edge chunk. Require whole-array failure and exact value zero for the unaffected origin crop. | TEST | `engine/tests/arrays.cpp` |
+| VOL-003 | `docs/ref/native-arrays.md` | IF a selected NPZ member fails integrity validation, THEN the reader MUST reject that member. | Corrupt the fixture member `nodes`. Require `load_npz` to throw for the damaged payload. | TEST | `engine/tests/arrays.cpp` |
+| VOL-004 | `docs/ref/native-arrays.md` | The NPY writer MUST NOT overwrite an existing destination. | Repeat `save_array` at each occupied round-trip path. Require an exception. | TEST | `engine/tests/arrays.cpp` |
+| VOL-005 | `docs/ref/native-arrays.md` | IF an integer conversion would round a value, THEN the writer MUST reject the conversion. | Save `1.2` as unsigned byte. Require rejection and no new file. | TEST | `engine/tests/arrays.cpp` |
+| VOL-067 | `docs/ref/native-arrays.md` | The array reader MUST limit each array to the resident value limit of the machine. | Evaluate the memory rule at 0, 16 GiB, 128 GiB minus one byte and 1024 GiB. Require 67,108,864, 536,870,912, 4,294,967,295 and 4,294,967,296 values. Require rejection of a shape one value above the process limit. | TEST | `engine/tests/arrays.cpp` |
+| VOL-068 | `docs/ref/native-arrays.md` | IF `WF_MAX_ARRAY_VALUES` is not a decimal count from 67,108,864 to 4,294,967,296, THEN the reader MUST reject the limit. | Supply eight invalid texts, including both neighbours of the bounds, a leading zero and surrounding spaces. Require rejection of each. Require acceptance of both bounds. | TEST | `engine/tests/arrays.cpp` |
 
 ## C-VOL-002 Pinned Zarr acquisition
 
@@ -59,9 +59,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | VOL-006 | `engine/include/wf/fetch.hpp` | WHILE offline mode is active, the fetcher MUST NOT download objects. | Inspect `fetch_zarr` with its default flag. Require an empty transport in the offline branch. | INSPECTION | `engine/src/workflow/fetch.cpp` |
-| VOL-007 | `docs/guides/field/native-fetch.md` | IF the inventory contains an unnecessary chunk, THEN the fetcher MUST reject the manifest. | Stage the oversized inventory fixture. Require rejection after metadata and before any chunk request. | TEST | `tests/native/fetch.cpp` |
-| VOL-008 | `docs/guides/field/native-fetch.md` | WHEN a transfer resumes, the fetcher MUST reuse verified cached objects. | Interrupt the second fixture chunk. Repeat the request. Require `0.0.1` as the only new transfer. | TEST | `tests/native/fetch.cpp` |
-| VOL-009 | `docs/guides/field/native-fetch.md` | WHEN the destination already exists, the fetcher MUST verify its integrity without downloading objects. | Reopen the staged crop with a recording transport. Require zero requests for intact and corrupted outputs. Only the intact output passes. | TEST | `tests/native/fetch.cpp` |
+| VOL-007 | `docs/guides/field/native-fetch.md` | IF the inventory contains an unnecessary chunk, THEN the fetcher MUST reject the manifest. | Stage the oversized inventory fixture. Require rejection after metadata and before any chunk request. | TEST | `engine/tests/fetch.cpp` |
+| VOL-008 | `docs/guides/field/native-fetch.md` | WHEN a transfer resumes, the fetcher MUST reuse verified cached objects. | Interrupt the second fixture chunk. Repeat the request. Require `0.0.1` as the only new transfer. | TEST | `engine/tests/fetch.cpp` |
+| VOL-009 | `docs/guides/field/native-fetch.md` | WHEN the destination already exists, the fetcher MUST verify its integrity without downloading objects. | Reopen the staged crop with a recording transport. Require zero requests for intact and corrupted outputs. Only the intact output passes. | TEST | `engine/tests/fetch.cpp` |
 
 ## C-VOL-003 Dense and cropped CT sampling
 
@@ -83,10 +83,10 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-010 | `docs/guides/surfaces/native-ct.md` | The CT sampler MUST ignore interpolation corners with zero weight. | Sample the anisotropic uint16 ramp with its final corner masked. Require a valid bottom layer and invalid middle and top layers. | TEST | `tests/native/ct.cpp` |
-| VOL-011 | `docs/guides/surfaces/native-ct.md` | WHEN a sample lies outside the volume, the sampler MUST mark the result invalid. | Use the dense ramp at offset 3. Require NaN and a zero validity byte. | TEST | `tests/native/ct.cpp` |
-| VOL-012 | `engine/include/wf/ct.h` | IF the crop callback fails, THEN the sampler MUST return status 2. | Fail the first crop read. Require one callback and status 2. | TEST | `tests/native/ct.cpp` |
-| VOL-013 | `docs/guides/surfaces/native-ct.md` | WHEN an exact voxel lies at a chunk endpoint, the crop planner MUST avoid an unnecessary forward chunk. | On the large ramp set X to 62 with spacing 2. Require no read past index 31 and values `[36,86,136,161]`. | TEST | `tests/native/ct.cpp` |
+| VOL-010 | `docs/guides/surfaces/native-ct.md` | The CT sampler MUST ignore interpolation corners with zero weight. | Sample the anisotropic uint16 ramp with its final corner masked. Require a valid bottom layer and invalid middle and top layers. | TEST | `engine/tests/ct.cpp` |
+| VOL-011 | `docs/guides/surfaces/native-ct.md` | WHEN a sample lies outside the volume, the sampler MUST mark the result invalid. | Use the dense ramp at offset 3. Require NaN and a zero validity byte. | TEST | `engine/tests/ct.cpp` |
+| VOL-012 | `engine/include/wf/ct.h` | IF the crop callback fails, THEN the sampler MUST return status 2. | Fail the first crop read. Require one callback and status 2. | TEST | `engine/tests/ct.cpp` |
+| VOL-013 | `docs/guides/surfaces/native-ct.md` | WHEN an exact voxel lies at a chunk endpoint, the crop planner MUST avoid an unnecessary forward chunk. | On the large ramp set X to 62 with spacing 2. Require no read past index 31 and values `[36,86,136,161]`. | TEST | `engine/tests/ct.cpp` |
 
 ## C-VOL-004 Disk preparation
 
@@ -108,9 +108,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-014 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST preserve observation values across block boundaries. | Prepare the CT, presence and winding fixtures across the 64-node boundary. Require exact shapes and values against the resident CPU outputs. | TEST | `tests/native/prepare_grid.cpp` |
-| VOL-015 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST bind external solver terms to their canonical paths and SHA-256 digests. | Prepare the external terms fixture. Compare paths and hashes in `PREPARE.json` and `complete/solve.json` with the original inputs. | TEST | `tests/native/prepare_grid.cpp` |
-| VOL-016 | `docs/guides/field/native-prepare-grid.md` | IF a pinned source changes, THEN the preparer MUST reject resumption. | Modify a fixture source before replay. Require an exception. Restore the original source before continuing. | TEST | `tests/native/prepare_grid.cpp` |
+| VOL-014 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST preserve observation values across block boundaries. | Prepare the CT, presence and winding fixtures across the 64-node boundary. Require exact shapes and values against the resident CPU outputs. | TEST | `engine/tests/prepare_grid.cpp` |
+| VOL-015 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST bind external solver terms to their canonical paths and SHA-256 digests. | Prepare the external terms fixture. Compare paths and hashes in `PREPARE.json` and `complete/solve.json` with the original inputs. | TEST | `engine/tests/prepare_grid.cpp` |
+| VOL-016 | `docs/guides/field/native-prepare-grid.md` | IF a pinned source changes, THEN the preparer MUST reject resumption. | Modify a fixture source before replay. Require an exception. Restore the original source before continuing. | TEST | `engine/tests/prepare_grid.cpp` |
 
 ## C-VOL-005 Global disk sweeps
 
@@ -132,10 +132,10 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-017 | `docs/guides/field/native-sweeps.md` | The global solver MUST preserve hard anchor values exactly. | Run the constrained fixtures at successive budgets. Require zero maximum anchor error in both the saved report and the resident check. | TEST | `tests/native/sweeps.cpp` |
-| VOL-018 | `docs/guides/field/native-sweeps.md` | The solver MUST evaluate convergence on the saved global field. | Compare constrained sweep reports with independent resident checks. Require identical decisions and absolute residual and RHS norm differences below `1e-11`. | TEST | `tests/native/sweeps.cpp` |
-| VOL-019 | `docs/guides/field/native-sweeps.md` | IF the RHS is zero, THEN the solver MUST reject convergence at any nonzero residual. | Start the homogeneous fixture with a nonzero seed. Require `global_converged=false` initially and zero residual on the next sweep. | TEST | `tests/native/sweeps.cpp` |
-| VOL-020 | `docs/guides/field/native-sweeps.md` | WHEN a stop interrupts a sweep, the solver MUST retain the previous committed generation. | Interrupt the third sweep. Require the unchanged second report and no `sweep-3` directory. | TEST | `tests/native/sweeps.cpp` |
+| VOL-017 | `docs/guides/field/native-sweeps.md` | The global solver MUST preserve hard anchor values exactly. | Run the constrained fixtures at successive budgets. Require zero maximum anchor error in both the saved report and the resident check. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-018 | `docs/guides/field/native-sweeps.md` | The solver MUST evaluate convergence on the saved global field. | Compare constrained sweep reports with independent resident checks. Require identical decisions and absolute residual and RHS norm differences below `1e-11`. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-019 | `docs/guides/field/native-sweeps.md` | IF the RHS is zero, THEN the solver MUST reject convergence at any nonzero residual. | Start the homogeneous fixture with a nonzero seed. Require `global_converged=false` initially and zero residual on the next sweep. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-020 | `docs/guides/field/native-sweeps.md` | WHEN a stop interrupts a sweep, the solver MUST retain the previous committed generation. | Interrupt the third sweep. Require the unchanged second report and no `sweep-3` directory. | TEST | `engine/tests/sweeps.cpp` |
 
 ## C-VOL-006 Scroll planning and tiled execution
 
@@ -157,10 +157,10 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-021 | `docs/guides/field/native-scroll.md` | The planner MUST report CT regions with exclusive upper bounds. | Plan the example at ratio four. Require shape `[9,9,256]`, X cores 0–127 and 128–255, and CT X bounds `[3,640)` and `[387,1024)`. | TEST | `tests/native/scroll.cpp` |
-| VOL-022 | `docs/guides/field/native-scroll.md` | WHEN an unrefined batch completes, the terminal receipt MUST report null global convergence. | Finish the two-tile merge without refinement. Require `COMPLETE` and `global_converged=null`. | TEST | `tests/native/scroll.cpp` |
-| VOL-023 | `engine/include/wf/scroll.hpp` | IF a batch is incomplete, THEN the seal verifier MUST reject it without resuming execution. | Pause before the second tile. Require `verify_scroll_seal` to throw without creating that workspace. | TEST | `tests/native/scroll.cpp` |
-| VOL-024 | `docs/guides/field/native-scroll.md` | WHEN refinement passes independent verification, the terminal receipt MUST report global convergence. | Resume the anchored refinement fixture with a cross-tile pair. Require the verified terminal receipt to report `global_converged=true`. | TEST | `tests/native/scroll.cpp` |
+| VOL-021 | `docs/guides/field/native-scroll.md` | The planner MUST report CT regions with exclusive upper bounds. | Plan the example at ratio four. Require shape `[9,9,256]`, X cores 0–127 and 128–255, and CT X bounds `[3,640)` and `[387,1024)`. | TEST | `engine/tests/scroll.cpp` |
+| VOL-022 | `docs/guides/field/native-scroll.md` | WHEN an unrefined batch completes, the terminal receipt MUST report null global convergence. | Finish the two-tile merge without refinement. Require `COMPLETE` and `global_converged=null`. | TEST | `engine/tests/scroll.cpp` |
+| VOL-023 | `engine/include/wf/scroll.hpp` | IF a batch is incomplete, THEN the seal verifier MUST reject it without resuming execution. | Pause before the second tile. Require `verify_scroll_seal` to throw without creating that workspace. | TEST | `engine/tests/scroll.cpp` |
+| VOL-024 | `docs/guides/field/native-scroll.md` | WHEN refinement passes independent verification, the terminal receipt MUST report global convergence. | Resume the anchored refinement fixture with a cross-tile pair. Require the verified terminal receipt to report `global_converged=true`. | TEST | `engine/tests/scroll.cpp` |
 
 ## C-VOL-007 Tile merge
 
@@ -182,9 +182,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-025 | `docs/ref/native-tile-merge.md` | The merger MUST return the union of observed node masks. | Merge the opposed two-tile fixture. Require 10,367 observed nodes, 10,368 stored nodes and the expected hole and overlap flags. | TEST | `tests/native/tile_merge.cpp` |
-| VOL-026 | `docs/ref/native-tile-merge.md` | WHERE overlap fitting is enabled, the merger MUST fit four affine coefficients per tile. | Fit the prior-anchored drift fixture. Require absolute coefficient errors at most `1e-7` and field errors at most `3e-7` turns against the dense reference. | TEST | `tests/native/tile_merge.cpp` |
-| VOL-027 | `docs/ref/native-tile-merge.md` | WHEN a node lacks any stored value, the merger MUST mark the node unobserved. | Merge disconnected fixture tiles. Require false mask entries at indices 7 and 9 and a true mask at index 14. | TEST | `tests/native/tile_merge.cpp` |
+| VOL-025 | `docs/ref/native-tile-merge.md` | The merger MUST return the union of observed node masks. | Merge the opposed two-tile fixture. Require 10,367 observed nodes, 10,368 stored nodes and the expected hole and overlap flags. | TEST | `engine/tests/tile_merge.cpp` |
+| VOL-026 | `docs/ref/native-tile-merge.md` | WHERE overlap fitting is enabled, the merger MUST fit four affine coefficients per tile. | Fit the prior-anchored drift fixture. Require absolute coefficient errors at most `1e-7` and field errors at most `3e-7` turns against the dense reference. | TEST | `engine/tests/tile_merge.cpp` |
+| VOL-027 | `docs/ref/native-tile-merge.md` | WHEN a node lacks any stored value, the merger MUST mark the node unobserved. | Merge disconnected fixture tiles. Require false mask entries at indices 7 and 9 and a true mask at index 14. | TEST | `engine/tests/tile_merge.cpp` |
 
 ## C-VOL-008 Streamed verification and scroll audit
 
@@ -206,9 +206,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-028 | `docs/guides/field/native-stream-verify.md` | The streamed verifier MUST count each free core node once. | Use four chunk sizes on the partial-support fixture. Require the expected free count, 160 observed nodes and absolute residual difference below `1e-11` from the resident check. | TEST | `tests/native/stream_verify.cpp` |
-| VOL-029 | `docs/guides/field/native-stream-verify.md` | IF the saved support differs from the prepared mask, THEN the verifier MUST reject the field. | Change one mask in the saved solve. Require a support mismatch exception. | TEST | `tests/native/stream_verify.cpp` |
-| VOL-030 | `docs/guides/field/native-stream-verify.md` | WHEN an intact scroll exceeds tolerance, the scroll auditor MUST report `global_converged=false`. | Audit the varying-gradient two-tile merge. Require the same negative decision as the independent global calculation and an unchanged terminal receipt digest. | TEST | `tests/native/stream_verify.cpp` |
+| VOL-028 | `docs/guides/field/native-stream-verify.md` | The streamed verifier MUST count each free core node once. | Use four chunk sizes on the partial-support fixture. Require the expected free count, 160 observed nodes and absolute residual difference below `1e-11` from the resident check. | TEST | `engine/tests/stream_verify.cpp` |
+| VOL-029 | `docs/guides/field/native-stream-verify.md` | IF the saved support differs from the prepared mask, THEN the verifier MUST reject the field. | Change one mask in the saved solve. Require a support mismatch exception. | TEST | `engine/tests/stream_verify.cpp` |
+| VOL-030 | `docs/guides/field/native-stream-verify.md` | WHEN an intact scroll exceeds tolerance, the scroll auditor MUST report `global_converged=false`. | Audit the varying-gradient two-tile merge. Require the same negative decision as the independent global calculation and an unchanged terminal receipt digest. | TEST | `engine/tests/stream_verify.cpp` |
 | VOL-031 | `docs/guides/field/native-stream-verify.md` | WHEN the scroll audit reports failed convergence, the CLI MUST return exit code 4. | Inspect the `scroll verify` report branch. Require exit code 4 for false and 0 for true. | INSPECTION | `apps/native/workflow.cpp` |
 
 ## C-VOL-009 Extraction, charts and rasterization
@@ -231,11 +231,11 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-032 | `docs/guides/surfaces/native-mesh.md` | The extractor MUST exclude cells with unsupported corners. | Extract the fixture with a masked strip. Require every retained vertex to lie at Y ≤ −17 or Y ≥ −11. | TEST | `tests/native/mesh.cpp` |
-| VOL-033 | `docs/guides/surfaces/native-mesh.md` | The extractor MUST orient faces toward increasing potential. | Extract the anisotropic X-ramp planes. Require positive signed areas and total area within `1e-8` of 144. | TEST | `tests/native/mesh.cpp` |
-| VOL-034 | `docs/guides/surfaces/native-slabs.md` | The slab extractor MUST preserve the resident order of vertices and faces. | Run the plane and tilted spiral fixtures at the tested depths. Require exact vertex coordinates and ordered face indices against resident extraction. | TEST | `tests/native/slabs.cpp` |
-| VOL-035 | `engine/include/wf/mesh.hpp` | IF chart construction fails, THEN the conformal mapper MUST preserve the original UVs. | Call `flatten` with the invalid fixture. Require an exception and exact equality with the saved UV vector. | TEST | `tests/native/mesh.cpp` |
-| VOL-036 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST reject charts that fail the distortion gate. | Rasterize after the first SLIM step on the distorted fixture. Require `metric_pass=false` and a rasterization exception. | TEST | `tests/native/slim_cpu.cpp` |
+| VOL-032 | `docs/guides/surfaces/native-mesh.md` | The extractor MUST exclude cells with unsupported corners. | Extract the fixture with a masked strip. Require every retained vertex to lie at Y ≤ −17 or Y ≥ −11. | TEST | `engine/tests/mesh.cpp` |
+| VOL-033 | `docs/guides/surfaces/native-mesh.md` | The extractor MUST orient faces toward increasing potential. | Extract the anisotropic X-ramp planes. Require positive signed areas and total area within `1e-8` of 144. | TEST | `engine/tests/mesh.cpp` |
+| VOL-034 | `docs/guides/surfaces/native-slabs.md` | The slab extractor MUST preserve the resident order of vertices and faces. | Run the plane and tilted spiral fixtures at the tested depths. Require exact vertex coordinates and ordered face indices against resident extraction. | TEST | `engine/tests/slabs.cpp` |
+| VOL-035 | `engine/include/wf/mesh.hpp` | IF chart construction fails, THEN the conformal mapper MUST preserve the original UVs. | Call `flatten` with the invalid fixture. Require an exception and exact equality with the saved UV vector. | TEST | `engine/tests/mesh.cpp` |
+| VOL-036 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST reject charts that fail the distortion gate. | Rasterize after the first SLIM step on the distorted fixture. Require `metric_pass=false` and a rasterization exception. | TEST | `engine/tests/slim_cpu.cpp` |
 
 ## C-VOL-010 SLIM refinement on CPU and CUDA
 
@@ -257,11 +257,11 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-037 | `docs/guides/surfaces/native-slim-cpu.md` | The CPU refiner MUST record a strict energy decrease for each accepted step. | Run the distorted chart at `rtol=1e-6`. Require nine accepted steps and ten history entries. Compare the nine new energies to the dense calculation within `1e-10`. | TEST | `tests/native/slim_cpu.cpp` |
-| VOL-038 | `docs/guides/surfaces/native-slim-cpu.md` | IF refinement fails, THEN the refiner MUST preserve the input UVs. | Use invalid budgets, inverted UVs and invalid CUDA library paths. Require exceptions and unchanged UV arrays. | TEST | `tests/native/slim_cpu.cpp` |
-| VOL-039 | `docs/guides/surfaces/native-slim-cpu.md` | IF the CUDA library cannot load, THEN the CUDA refiner MUST NOT switch to CPU. | Use the missing absolute library path. Require an exception. This loader test does not execute CUDA kernels. | TEST | `tests/native/slim_cpu.cpp` |
+| VOL-037 | `docs/guides/surfaces/native-slim-cpu.md` | The CPU refiner MUST record a strict energy decrease for each accepted step. | Run the distorted chart at `rtol=1e-6`. Require nine accepted steps and ten history entries. Compare the nine new energies to the dense calculation within `1e-10`. | TEST | `engine/tests/slim_cpu.cpp` |
+| VOL-038 | `docs/guides/surfaces/native-slim-cpu.md` | IF refinement fails, THEN the refiner MUST preserve the input UVs. | Use invalid budgets, inverted UVs and invalid CUDA library paths. Require exceptions and unchanged UV arrays. | TEST | `engine/tests/slim_cpu.cpp` |
+| VOL-039 | `docs/guides/surfaces/native-slim-cpu.md` | IF the CUDA library cannot load, THEN the CUDA refiner MUST NOT switch to CPU. | Use the missing absolute library path. Require an exception. This loader test does not execute CUDA kernels. | TEST | `engine/tests/slim_cpu.cpp` |
 | VOL-040 | `docs/guides/surfaces/native-slim-cpu.md` | WHERE direct CUDA refinement is selected, the host MUST validate the reported stopping history. | Inspect `refine` after `wf_slim_solve_v1`. Require the accepted count to equal strict decreases and the convergence flag to match the relative rule. | INSPECTION | `engine/src/workflow/slim_cpu.cpp` |
-| VOL-041 | `engine/include/wf/slim_cpu.hpp` | WHEN `rtol` equals zero, the CUDA refiner MUST disable relative early stopping. | Run `workflow_slim_cpu_test --cudss` with the absolute library path on compatible CUDA hardware. Require 12 rolled-sheet iterations, `converged=false` and final energy within `1e-8` of 8.00051277984696. | TEST | `tests/native/slim_cpu.cpp` |
+| VOL-041 | `engine/include/wf/slim_cpu.hpp` | WHEN `rtol` equals zero, the CUDA refiner MUST disable relative early stopping. | Run `workflow_slim_cpu_test --cudss` with the absolute library path on compatible CUDA hardware. Require 12 rolled-sheet iterations, `converged=false` and final energy within `1e-8` of 8.00051277984696. | TEST | `engine/tests/slim_cpu.cpp` |
 
 ## C-VOL-011 Open spiral turns and signed recovery
 
@@ -283,9 +283,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-042 | `docs/guides/surfaces/native-turn.md` | The turn extractor MUST apply the signed angular correction. | Derive the fixture field for both winding senses. Require absolute error below `1e-12` at retained nodes against the analytic correction. | TEST | `tests/native/turn.cpp` |
-| VOL-043 | `docs/guides/surfaces/native-turn.md` | The turn extractor MUST leave the branch cut open. | Project the radial fixture into 96 columns. Require zero support in columns 0 and 95 for both winding senses. | TEST | `tests/native/turn.cpp` |
-| VOL-044 | `docs/guides/surfaces/native-turn.md` | The recovery operation MUST preserve originally supported samples. | Recover each flank of the paired fixtures. Require exact equality of original supported coordinates and normals. | TEST | `tests/native/turn.cpp` |
+| VOL-042 | `docs/guides/surfaces/native-turn.md` | The turn extractor MUST apply the signed angular correction. | Derive the fixture field for both winding senses. Require absolute error below `1e-12` at retained nodes against the analytic correction. | TEST | `engine/tests/turn.cpp` |
+| VOL-043 | `docs/guides/surfaces/native-turn.md` | The turn extractor MUST leave the branch cut open. | Project the radial fixture into 96 columns. Require zero support in columns 0 and 95 for both winding senses. | TEST | `engine/tests/turn.cpp` |
+| VOL-044 | `docs/guides/surfaces/native-turn.md` | The recovery operation MUST preserve originally supported samples. | Recover each flank of the paired fixtures. Require exact equality of original supported coordinates and normals. | TEST | `engine/tests/turn.cpp` |
 
 ## C-VOL-012 Cylindrical projection
 
@@ -307,9 +307,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-045 | `docs/guides/surfaces/native-spiral.md` | The projector MUST sample angular column centres relative to the seam. | Project the moving-axis fixture with a shifted seam. Require absolute position errors below `1e-9` µm per coordinate. | TEST | `tests/native/spiral.cpp` |
-| VOL-046 | `docs/guides/surfaces/native-spiral.md` | The projector MUST orient supported normals outward. | Reverse the fixture winding. Require positive radial dot products and absolute normal-length errors below `1e-12`. | TEST | `tests/native/spiral.cpp` |
-| VOL-047 | `docs/guides/surfaces/native-spiral.md` | The projector MUST NOT fill missing columns during smoothing. | Project the split-strip fixture. Require an unsupported column with NaN position and normal entries. | TEST | `tests/native/spiral.cpp` |
+| VOL-045 | `docs/guides/surfaces/native-spiral.md` | The projector MUST sample angular column centres relative to the seam. | Project the moving-axis fixture with a shifted seam. Require absolute position errors below `1e-9` µm per coordinate. | TEST | `engine/tests/spiral.cpp` |
+| VOL-046 | `docs/guides/surfaces/native-spiral.md` | The projector MUST orient supported normals outward. | Reverse the fixture winding. Require positive radial dot products and absolute normal-length errors below `1e-12`. | TEST | `engine/tests/spiral.cpp` |
+| VOL-047 | `docs/guides/surfaces/native-spiral.md` | The projector MUST NOT fill missing columns during smoothing. | Project the split-strip fixture. Require an unsupported column with NaN position and normal entries. | TEST | `engine/tests/spiral.cpp` |
 
 ## C-VOL-013 Multi-turn stitching
 
@@ -331,9 +331,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-048 | `docs/guides/surfaces/native-stitch.md` | The stitcher MUST order turns by winding sense. | Reverse the input order for each winding fixture. Require identical ordered vertex and face arrays. | TEST | `tests/native/stitch.cpp` |
-| VOL-049 | `docs/guides/surfaces/native-stitch.md` | The stitcher MUST keep both exterior edges open. | Join the 5 × 256 turn pair. Require an unsupported first and last column in all five rows and eight internal seam faces. | TEST | `tests/native/stitch.cpp` |
-| VOL-050 | `docs/guides/surfaces/native-stitch.md` | IF adjacent turns coincide radially, THEN the stitcher MUST reject the join. | Supply coinciding radii in the paired fixture. Require a crossing or coincidence exception. | TEST | `tests/native/stitch.cpp` |
+| VOL-048 | `docs/guides/surfaces/native-stitch.md` | The stitcher MUST order turns by winding sense. | Reverse the input order for each winding fixture. Require identical ordered vertex and face arrays. | TEST | `engine/tests/stitch.cpp` |
+| VOL-049 | `docs/guides/surfaces/native-stitch.md` | The stitcher MUST keep both exterior edges open. | Join the 5 × 256 turn pair. Require an unsupported first and last column in all five rows and eight internal seam faces. | TEST | `engine/tests/stitch.cpp` |
+| VOL-050 | `docs/guides/surfaces/native-stitch.md` | IF adjacent turns coincide radially, THEN the stitcher MUST reject the join. | Supply coinciding radii in the paired fixture. Require a crossing or coincidence exception. | TEST | `engine/tests/stitch.cpp` |
 
 ## C-VOL-014 TIFXYZ export and readback
 
@@ -355,9 +355,9 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-051 | `docs/ref/native-render.md` | The exporter MUST preserve requested depth order. | Export the anisotropic fixture. Require first-pixel values 5.5, 55.5, 105.5 and NaN in that order. | TEST | `tests/native/render.cpp` |
-| VOL-052 | `docs/ref/native-render.md` | IF no layer has support, THEN the exporter MUST reject the stack. | Export the uncovered fixture at offset 4. Require an exception and no `VERIFIED.json`. | TEST | `tests/native/render.cpp` |
-| VOL-053 | `docs/ref/native-render.md` | IF a product file changes, THEN the verifier MUST reject the product. | Corrupt the fixture files in turn. Require `verify_tifxyz` to throw for each damaged product. | TEST | `tests/native/render.cpp` |
+| VOL-051 | `docs/ref/native-render.md` | The exporter MUST preserve requested depth order. | Export the anisotropic fixture. Require first-pixel values 5.5, 55.5, 105.5 and NaN in that order. | TEST | `engine/tests/render.cpp` |
+| VOL-052 | `docs/ref/native-render.md` | IF no layer has support, THEN the exporter MUST reject the stack. | Export the uncovered fixture at offset 4. Require an exception and no `VERIFIED.json`. | TEST | `engine/tests/render.cpp` |
+| VOL-053 | `docs/ref/native-render.md` | IF a product file changes, THEN the verifier MUST reject the product. | Corrupt the fixture files in turn. Require `verify_tifxyz` to throw for each damaged product. | TEST | `engine/tests/render.cpp` |
 | VOL-054 | `docs/ref/native-render.md` | The exporter MUST use the delivered grid for CT sampling. | Inspect `render` before sampling. Require decoded coordinates and normalized directions as inputs to the layer loop. | INSPECTION | `engine/src/workflow/render.cpp` |
 
 ## C-VOL-015 Ordered sheet batches
@@ -430,7 +430,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-063 | `docs/guides/field/native-sweeps.md` | WHEN a window pages grouped rows, the solver MUST retain the weighted group projection across page boundaries. | Compare both right-hand sides, the diagonal and the matrix product exactly with the resident operator on 4,103 groups. | TEST | `tests/native/sweeps.cpp` |
-| VOL-064 | `docs/guides/field/native-sweeps.md` | WHEN a CPU window pages rows, the solver MUST use the selected local preconditioner. | For AMG and spectral fixtures compare the field digest, sweep count and residual exactly with the corresponding resident run. Reject a partial spectral mask. | TEST | `tests/native/sweeps.cpp` |
-| VOL-065 | `docs/ref/field-cuda.md` | WHEN a CUDA window pages rows, the solver MUST include the host row product in each local operator evaluation. | Run --devices on one or two matching GPUs. Require identical continuous and resumed fields. Compare with CPU and resident CUDA within 1e-9 per node. | TEST | `tests/native/sweeps.cpp` |
-| VOL-066 | `docs/guides/field/native-recovery.md` | WHEN a managed restart specifies solver resources, the importer MUST preserve those settings in the new recipe. | Recover the interrupted seed with row paging, AMG and two CPU lanes. Verify all three settings after convergence. Reject chunk overrides. | TEST | `tests/native/recovery.cpp` |
+| VOL-063 | `docs/guides/field/native-sweeps.md` | WHEN a window pages grouped rows, the solver MUST retain the weighted group projection across page boundaries. | Compare both right-hand sides, the diagonal and the matrix product exactly with the resident operator on 4,103 groups. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-064 | `docs/guides/field/native-sweeps.md` | WHEN a CPU window pages rows, the solver MUST use the selected local preconditioner. | For AMG and spectral fixtures compare the field digest, sweep count and residual exactly with the corresponding resident run. Reject a partial spectral mask. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-065 | `docs/ref/field-cuda.md` | WHEN a CUDA window pages rows, the solver MUST include the host row product in each local operator evaluation. | Run --devices on one or two matching GPUs. Require identical continuous and resumed fields. Compare with CPU and resident CUDA within 1e-9 per node. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-066 | `docs/guides/field/native-recovery.md` | WHEN a managed restart specifies solver resources, the importer MUST preserve those settings in the new recipe. | Recover the interrupted seed with row paging, AMG and two CPU lanes. Verify all three settings after convergence. Reject chunk overrides. | TEST | `engine/tests/recovery.cpp` |

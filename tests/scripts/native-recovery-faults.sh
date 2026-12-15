@@ -4,7 +4,7 @@ set -euo pipefail
 build=$(realpath "$1")
 t=$(mktemp -d /tmp/sweep-recovery-XXXXXXXX)
 trap 'rm -rf -- "$t"' EXIT
-"$build/engine/src/workflow/workflow_sweeps_test" --recovery-fixture "$t/input"
+"$build/engine/tests/workflow_sweeps_test" --recovery-fixture "$t/input"
 cli=("$build/sprezzatura" scroll solve --config "$t/input/recipe.json")
 
 # Fail during a core update, after the initial field copy and first row.

@@ -62,5 +62,5 @@ the metadata. It stores no image arrays.
 The caller owns the returned arrays. Bound the query extent if all matching
 tiles together exceed memory. For metadata-only queries, call `query_box`.
 
-See [the tests](../../../tests/native/query_checks.cpp) for root failures, tie
+See [the tests](../../../engine/tests/query_checks.cpp) for root failures, tie
 ordering, invalid support, interval bounds and tile sign handling.

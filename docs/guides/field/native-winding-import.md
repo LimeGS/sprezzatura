@@ -28,7 +28,7 @@ requires neither an inference runtime nor a model checkpoint.
 In a build with testing enabled, choose a new output directory.
 
 ```sh
-build/engine/src/workflow/workflow_winding_import_test --fixture planar
+build/engine/tests/workflow_winding_import_test --fixture planar
 build/sprezzatura run --config planar/recipe.json --output planar/run
 build/sprezzatura verify --output planar/run
 build/sprezzatura verify-tifxyz --source planar/run/render/data/tifxyz

@@ -1,6 +1,6 @@
 #include "wf/solve.hpp"
 #include "wf/arrays.hpp"
-#include "../../engine/src/workflow/session_grid.hpp"
+#include "../src/workflow/session_grid.hpp"
 #include "wf/prepared.hpp"
 
 #include <algorithm>

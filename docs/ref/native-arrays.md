@@ -69,6 +69,6 @@ unchanged while the workflow runs.
   NPZ members and streamed sweep windows keep the fixed bound of
   67,108,864 values. The API rejects non-regular array files.
 
-The [native tests](../../tests/native/arrays.cpp) cover exact round trips,
+The [native tests](../../engine/tests/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and
 Zarr edge chunks. They require no Python interpreter or network.

@@ -132,7 +132,7 @@ residual to assess convergence.
   pass. A failure leaves the historical files in place.
 
 See the [C++ entry point](../../../engine/include/wf/recovery.hpp) and
-[recovery tests](../../../tests/native/recovery.cpp).
+[recovery tests](../../../engine/tests/recovery.cpp).
 
 ## Test a native restart after an abrupt stop
 

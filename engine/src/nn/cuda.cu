@@ -279,8 +279,15 @@ struct CudaExec {
     void convolve(const Layer& layer, const Tensor& x, Tensor& y) {
         auto& state = *static_cast<Convolution*>(layer.state.get());
         if (pointwise_gemm && pointwise(layer)) {
-            pointwise_product(layer, state, x, y);
-            return;
+            try {
+                pointwise_product(layer, state, x, y);
+                return;
+            } catch (const std::exception& error) {
+                // cuBLAS can refuse the operand type. cuDNN runs these layers from here on.
+                std::fprintf(stderr, "sprezzatura-nn: no matrix product for pointwise layers (%s); cuDNN runs them\n",
+                             error.what());
+                pointwise_gemm = false;
+            }
         }
         need(x.shape.count() < (std::size_t(1) << 31) && y.shape.count() < (std::size_t(1) << 31),
              "a tensor is too large for cuDNN");

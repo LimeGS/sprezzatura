@@ -42,7 +42,11 @@ SQLite 3 at runtime through `libsqlite3.so.0` on Linux or the system SQLite
 library on macOS. SQLite needs the `trusted_schema` pragma. The importer
 opens an immutable read-only URI. It rejects nonempty write-ahead logs
 and rollback journals. The reader checks SHA-256 before and after processing
-using the engine's OpenSSL dependency.
+using the engine's OpenSSL dependency. A caller that already holds the
+digest sets `caller_confirms` in the options. The reader then computes no
+digest, and the caller compares the file again after the import. The
+workflow does this, so each run reads a large AFV for hashing at admission
+and at confirmation only.
 
 The reader validates the application ID, schema version, integrity result,
 header, calibration, inventory and JSON annotations. Each block holds

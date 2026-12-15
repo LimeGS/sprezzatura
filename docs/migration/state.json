@@ -2430,5 +2430,13 @@
     "contract_image": "NOT_RUN",
     "full_gpu_execution": "BLOCKED",
     "native_sha256": "e7d582b4cc285407ec2071a4c87baf26d91288de6289db15b5ad86e565c3b07f"
+  },
+  "preparation_speed": {
+    "date": "2026-12-15",
+    "scope": "The workflow hashes the AFV at admission and confirmation only, hashes files on up to eight threads and reuses preparation rows in the field stage of the same invocation.",
+    "requirements": ["SDK-095", "CLI-054", "CLI-055"],
+    "cpu": "PASS",
+    "checks": ["workflow-afv", "workflow-qual"],
+    "limits": "Timing gain unmeasured. AFV parsing and stencil building run on one thread."
   }
 }

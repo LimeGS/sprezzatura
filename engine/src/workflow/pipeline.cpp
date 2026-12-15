@@ -107,10 +107,19 @@ Observations saved_observations(const Path& dir) {
     return {load_array(dir/"target.npy"),load_array(dir/"weights.npy"),load_array(dir/"observed.npy")};
 }
 
+bool paged_grid(const Recipe& r);
+
+// Rows built by the prepare stage for a resident solve later in the same invocation.
+// The field stage would rebuild the same rows from the same recipe, mask and
+// sources, which the stage loop confirms unchanged after each stage.
+struct CarriedRows { std::string recipe; Constraints rows; };
+thread_local std::optional<CarriedRows> carried_rows;
+
 std::string prepare(const Recipe& r,const Path& dir) {
     Array map_support;
     auto obs=observe(r,r.save_map_support()?&map_support:nullptr);
-    const auto c=constraints_for(r,obs.mask,&map_support);
+    // The stage loop confirms every source after this stage.
+    auto c=constraints_for(r,obs.mask,&map_support,true);
     if (r.save_map_support()) save_array(dir/"map_support.npy",map_support,"|b1");
     if (r.persistent) prepare_rows(dir/"problem.rows",obs,r.geometry,c,r.resources.spill_rows);
     save_array(dir/"target.npy",obs.target);
@@ -118,9 +127,12 @@ std::string prepare(const Recipe& r,const Path& dir) {
     save_array(dir/"observed.npy",obs.mask,"|b1");
     std::string kind=r.target ? "prepared" : r.grad_mag ? "lasagna" : r.presence ? "presence" :
                        r.predictions.empty() ? "classical" : "winding-surface";
-    return R"({"source":)" + quote_json(kind) + R"(,"observed":)"
+    auto summary=R"({"source":)" + quote_json(kind) + R"(,"observed":)"
         + std::to_string(std::count(obs.mask.data.begin(),obs.mask.data.end(),1.0))
         + R"(,"stencil_rows":)" + std::to_string(c.nodes.shape.empty()?0:c.nodes.shape[0]) + "}";
+    carried_rows.reset();
+    if (!r.persistent && !paged_grid(r)) carried_rows=CarriedRows{r.digest,std::move(c)};
+    return summary;
 }
 
 void check_grid(const Recipe& r, const Array& a) {
@@ -235,10 +247,10 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation,wf:
     return execute(fresh?p.initial():session.load(p),[&]{return session.load(p,&generation);});
 }
 
-Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask) {
-    if (!r.save_map_support()) return constraints_for(r,mask);
+Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask,bool sources_confirmed=false) {
+    if (!r.save_map_support()) return constraints_for(r,mask,nullptr,sources_confirmed);
     auto source_mask=load_array(dir/"map_support.npy");
-    return constraints_for(r,mask,&source_mask);
+    return constraints_for(r,mask,&source_mask,sources_confirmed);
 }
 
 bool paged_grid(const Recipe& r) {
@@ -258,7 +270,10 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
     wf::PagedVector pending;
     if (!paged) {
         obs=saved_observations(prepared);
-        c=saved_constraints(r,prepared,obs.mask);
+        // The stage loop confirms every source after this stage.
+        if (carried_rows && carried_rows->recipe==r.digest) c=std::move(carried_rows->rows);
+        else c=saved_constraints(r,prepared,obs.mask,true);
+        carried_rows.reset();
     }
     std::string generation;
     if (!r.cuda_library.empty()) {
@@ -435,6 +450,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     if (chunk) require(read_only && r.needs_solve() && chunk<=65536,
                        "streamed verification needs a solved grid and chunk in 1..65536");
     auto list=stages(r);
+    carried_rows.reset(); // rows never pass from one invocation to the next
     auto parent=file_hash(o.output/"RUN.json");
     std::string latest,summary="null",status="COMPLETE",reason="finished";
     // Validate a contiguous history before creating anything. A gap must

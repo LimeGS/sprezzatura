@@ -13,6 +13,9 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <atomic>
+#include <future>
+#include <thread>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -391,15 +394,43 @@ std::string file_hash(const Path& path) {
     return h.finish();
 }
 
-std::string artifact_hash(const Path& path) {
-    if (!fs::is_directory(fs::symlink_status(path))) return file_hash(path);
-    std::map<std::string,std::string> files;
+namespace {
+// SHA-256 of several regular files on up to eight threads. The result order
+// follows the request and does not depend on the thread count.
+std::vector<std::string> file_hashes(const std::vector<Path>& paths) {
+    std::vector<std::string> result(paths.size());
+    const std::size_t workers=std::min<std::size_t>({paths.size(),8,
+        std::max<std::size_t>(1,std::thread::hardware_concurrency())});
+    if (workers<2) {
+        for (std::size_t i=0;i<paths.size();++i) result[i]=file_hash(paths[i]);
+        return result;
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::future<void>> jobs;
+    for (std::size_t w=0;w<workers;++w)
+        jobs.push_back(std::async(std::launch::async,[&] {
+            for (auto i=next++;i<paths.size();i=next++) result[i]=file_hash(paths[i]);
+        }));
+    // Collect every job before reporting the first failure in request order.
+    std::exception_ptr failure;
+    for (auto& job:jobs) try { job.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+    if (failure) std::rethrow_exception(failure);
+    return result;
+}
+
+std::string directory_hash(const Path& path) {
+    std::vector<std::string> keys;
+    std::vector<Path> members;
     for (const auto& it : fs::recursive_directory_iterator(path)) {
         if (it.is_symlink()) throw Error("symlinks are not valid artifact members");
         if (it.is_directory()) continue;
-        if (files.size() >= 2000000) throw Error("directory exceeds manifest limit");
-        files.emplace(it.path().lexically_relative(path).generic_string(),file_hash(it.path()));
+        if (members.size() >= 2000000) throw Error("directory exceeds manifest limit");
+        keys.push_back(it.path().lexically_relative(path).generic_string());
+        members.push_back(it.path());
     }
+    const auto digests=file_hashes(members);
+    std::map<std::string,std::string> files;
+    for (std::size_t i=0;i<keys.size();++i) files.emplace(keys[i],digests[i]);
     Hasher entries;
     entries.feed("sprezzatura-directory-v1\n");
     for (const auto& [key,digest] : files) {
@@ -408,10 +439,28 @@ std::string artifact_hash(const Path& path) {
     }
     return entries.finish();
 }
+} // namespace
+
+std::string artifact_hash(const Path& path) {
+    if (!fs::is_directory(fs::symlink_status(path))) return file_hash(path);
+    return directory_hash(path);
+}
 
 void confirm_sources(const Recipe& r) {
-    for (const auto& [path,expected] : r.inputs)
-        if (artifact_hash(path)!=expected) throw Error("input changed during operation: " + path.string());
+    // Regular files share the thread pool. A directory uses it for its members.
+    std::vector<Path> files;
+    std::vector<const std::string*> expected;
+    for (const auto& [path,digest] : r.inputs) {
+        if (fs::is_directory(fs::symlink_status(path))) {
+            if (directory_hash(path)!=digest) throw Error("input changed during operation: " + path.string());
+        } else {
+            files.push_back(path);
+            expected.push_back(&digest);
+        }
+    }
+    const auto digests=file_hashes(files);
+    for (std::size_t i=0;i<files.size();++i)
+        if (digests[i]!=*expected[i]) throw Error("input changed during operation: " + files[i].string());
 }
 
 Array Source::read() const {
@@ -739,10 +788,12 @@ Observations observe(const Recipe& r, Array* map_support) {
     return obs;
 }
 
-Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support) {
+Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support,
+                            bool sources_confirmed) {
     Constraints c;
     if (r.afv) {
         AfvOptions options;
+        options.caller_confirms=sources_confirmed;
         options.geometry_path=r.afv_geometry.path;
         options.source=r.afv_source;
         options.lags_um=r.lags_um;

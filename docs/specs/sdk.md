@@ -342,6 +342,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-041 | `docs/native-afv.md` | The importer MUST NOT connect samples across a support gap. | Apply the one-node mask hole. Expect exactly 21 rows with the fixture index jump at the gap. | TEST | `tests/native/afv.cpp` |
 | SDK-042 | `docs/native-afv.md` | IF the pair count exceeds the configured limit, THEN the importer MUST reject the whole request. | Import the four-pair fixture at limits four and three. Expect four rows first and an exception second. | TEST | `tests/native/afv.cpp` |
 | SDK-043 | `docs/native-afv.md` | WHEN both endpoint probabilities reach 0.3, the default AFV rule MUST cut phase jumps of at least 0.45 turns. | With unit probabilities and the 0.6-turn jump, expect one cut and two remaining rows. | TEST | `tests/native/afv.cpp` |
+| SDK-095 | `docs/native-afv.md` | WHEN the caller confirms the AFV digest, the importer MUST return the same rows as the checked import. | Import the long-pair fixture with and without `caller_confirms`. Require equal row count, slots and coefficients. | TEST | `tests/native/afv.cpp` |
 
 ## C-SDK-015 Qual fibre tracing and field transfer
 

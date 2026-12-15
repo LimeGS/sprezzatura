@@ -421,7 +421,8 @@ static Constraints collect(const Path& file, Shape shape, const Geometry& geomet
             options.geometry_path.native().find(char(0)) == std::string::npos, "invalid AFV path");
     auto path = std::filesystem::canonical(file);
     checkpointed(path);
-    auto hash = digest(path);
+    std::optional<Digest> hash;
+    if (!options.caller_confirms) hash = digest(path);
     std::optional<Digest> descriptor;
     if (!options.geometry_path.empty()) {
         require(std::filesystem::file_size(options.geometry_path) <= 65536, "oversized AFV geometry");
@@ -465,7 +466,7 @@ static Constraints collect(const Path& file, Shape shape, const Geometry& geomet
         flush();
     }
     db.reset();
-    require(hash == digest(path) && (!descriptor || *descriptor == digest(options.geometry_path)),
+    require((!hash || *hash == digest(path)) && (!descriptor || *descriptor == digest(options.geometry_path)),
             "AFV input changed during import");
     checkpointed(path);
     auto result = sampler.finish();

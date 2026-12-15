@@ -285,6 +285,12 @@ SHA-256 binds the executable, saved recipe, resolved paths, input contents
 and stage ancestry. The checks detect accidental corruption. They do not
 authenticate a writer.
 
+The workflow hashes input and output files on up to eight threads. A
+resident run that reaches the field stage in the invocation that prepared
+it reuses the constraint rows in memory. A resumed run, a persistent run
+and a paged grid rebuild the rows from the sources. The field is the same
+in each case.
+
 1. To request a pause, create `STOP` in the output directory. The workflow
    checks for a stop before a new stage and at session callbacks.
 2. Wait for the writer to exit. Keep the binary and original inputs.

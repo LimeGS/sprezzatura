@@ -519,6 +519,13 @@ void pipeline() {
         // The surface gradient alone gives 12 turns over the field. The
         // vertical equality rows oppose it, so omitting them changes the solve.
         check(std::abs(field.data[12*36+21]-field.data[21]-chord)<1e-6, "Qual field chord");
+        // One invocation that prepares and solves reuses the prepared rows.
+        // The resumed solve above rebuilt them. Both fields must be equal.
+        RunOptions direct = options;
+        direct.output = base/("direct-"+probability+support);
+        check(parse_json(run(recipe, direct)).at("status").str()=="COMPLETE", "Qual direct solve");
+        check(load_array(direct.output/"field/data/field.npy").data==field.data,
+              "reused rows changed the Qual field");
     };
     solve_case("dense.npy", "", &all, 468, 32, 11.46831046);
     solve_case("sparse.npy", "", &sparse, 468, 0, 12.);

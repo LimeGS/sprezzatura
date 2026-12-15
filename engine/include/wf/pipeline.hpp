@@ -124,7 +124,10 @@ std::string plan(const Recipe&);
 // For a separate map grid, pass map_support to retain the source mask.
 // Use that mask in constraints_for when Recipe::save_map_support() is true.
 Observations observe(const Recipe&, Array* map_support=nullptr);
-Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr);
+// With sources_confirmed the caller runs confirm_sources after its last use of the
+// rows, so the AFV import relies on the recipe digest and that comparison.
+Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr,
+                            bool sources_confirmed=false);
 // Return JSON with progress. A PAUSED result can include durable work.
 // On failure, inspect the workspace before you retry.
 std::string run(const Recipe&, const RunOptions&);

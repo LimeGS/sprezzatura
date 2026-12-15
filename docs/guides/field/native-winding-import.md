@@ -53,8 +53,11 @@ Each item in `tiles` must provide a unique nonblank `id`, relative `path`,
 directory. Parent traversal and symlink components are rejected. The recipe
 pins the manifest and every archive. Tile extents start at two nodes
 per axis. Tile origins must map to integer offsets within `1e-8` lattice
-units. Tiles must fit inside the prediction lattice and jointly cover
-every node. This import performs no interpolation across mismatched grids.
+units. Tiles must jointly cover every node. A tile must fit inside the
+prediction lattice unless the manifest supplies global `tile_signs`.
+Globally signed tiles require `grad_phi_xyz` and `feather`. The reader
+clips them to the lattice and skips disjoint tiles. A retained crop can
+be one node thick. This import performs no interpolation across mismatched grids.
 
 The [resident importer](../../../engine/include/wf/winding_import.hpp) checks
 coverage and decodes required members during import. The disk indexer

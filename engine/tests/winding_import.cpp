@@ -1,5 +1,6 @@
 #include "wf/prepare_grid.hpp"
 #include "wf/winding_import.hpp"
+#include "wf/volume.hpp"
 #include "wf/arrays.hpp"
 #include <zlib.h>
 
@@ -61,7 +62,7 @@ void archive(const Path& file, const std::map<std::string,Array>& members) {
         +little(members.size(),2)+little(central.size(),4)+little(local.size(),4)+little(0,2));
 }
 
-void tile(const Path& file, bool right, bool legacy) {
+void tile(const Path& file, bool right, bool legacy, bool reduced=false) {
     constexpr std::size_t n=6*8*16;
     Array probability{{6,8,16},std::vector<double>(n,.875)};
     Array phase=probability;
@@ -74,7 +75,16 @@ void tile(const Path& file, bool right, bool legacy) {
         embedding.data[2*i]=3;
         embedding.data[2*i+1]=4;
     }
-    if (legacy) {
+    if (reduced) {
+        // Stored orientation and gradients differ from local phase derivatives.
+        auto gradient=normal, feather=probability;
+        for (std::size_t i=0; i<n; ++i) {
+            gradient.data[3*i]=right ? -.5 : .125;
+            feather.data[i]=right ? .25 : .75;
+        }
+        archive(file,{{"normal_xyz",normal},{"phase",phase},{"surface_prob",probability},
+                      {"grad_phi_xyz",gradient},{"feather",feather}});
+    } else if (legacy) {
         normal.shape={3,6,8,16};
         probability.shape=phase.shape={1,6,8,16};
         probability.data[0]=0;
@@ -131,12 +141,14 @@ void validate(const Path& dir, bool legacy) {
     }
 }
 
-void streamed(const Path& dir) {
+void streamed(const Path& dir, bool global=false) {
     auto doc=read_json(dir/"recipe.json").object();
     doc.erase("surface");
     doc.erase("solver");
     doc.erase("ct");
     const auto config=dir/"prepare.json";
+    // The right reduced tile contributes just one column to this crop.
+    if (global) doc["grid"]=parse_json(R"({"shape_zyx":[6,8,9],"origin_xyz":[10,20,30],"spacing_xyz":[2,3,4]})");
     write(config,Json(doc).dump());
     RunOptions request;
     request.output=dir/"observations";
@@ -153,12 +165,67 @@ void streamed(const Path& dir) {
     const auto expected=observe(read_recipe(Json(doc),dir));
     check(measured.target.data==expected.target.data && measured.weights.data==expected.weights.data &&
           measured.mask.data==expected.mask.data,"streaming changed winding products");
-    check(read_json(request.output/"alignment/receipt.json").at("signs").dump()=="[1,-1]",
-          "sign solution changed");
+    const auto signs=read_json(request.output/"alignment/receipt.json").at("signs").dump();
+    check(signs==(global ? "[-1,1]" : "[1,-1]"),"sign solution changed");
+    if (global) {
+        check(measured.target.data.at(0)==-.125 && measured.target.data.at(3*8)==-.21875,
+              "stored gradient, feather or sign lost on thin crop");
+    }
     std::ofstream(request.output/"aligned-1/tile.npy",std::ios::app)<<"broken";
     try { launch(); }
     catch (const std::exception&) { return; }
     throw std::runtime_error("accepted damaged tile cache");
+}
+
+void volume(const Path& dir, bool run) {
+    // Use the signed prediction grid, same-fibre stencils and a separate
+    // sampling CT. Verify both the published render and input identities.
+    auto doc=read_json(dir/"recipe.json").object();
+    doc.erase("ct");
+    doc.erase("surface");
+    doc["solver"]=parse_json(R"({"method":"schwarz","chunk":32,"spill_rows":true})");
+    doc["fibres"]=parse_json(R"({"fibre_pairs":"pairs.bin","spacing_um":[2,3,4],"origin_um":[10,20,30]})");
+    write(dir/"source.json",Json(doc).dump());
+    const float pair[]{0,0,0,0,3,2,1};
+    write(dir/"pairs.bin","SPZPAIR1"+std::string(reinterpret_cast<const char*>(pair),sizeof(pair))+little(0,4));
+    const auto file=dir/"volume.json";
+    write(file,R"({"schema":"sprezzatura-volume-v1","source":"source.json","ct":"ct.npy",
+        "ct_grid":{"origin_xyz":[10,20,30],"spacing_xyz":[2,3,4]},
+        "surface":{"slab_cells":2,"level":-2.125,"pitch_um":1,"offsets_um":[-1,0,1]}})");
+    if (!run) return;
+    RunOptions op;
+    op.output=dir/"volume";
+    op.binary_sha256=std::string(64,'a');
+    const auto receipt=parse_json(scroll_run(file,op));
+    check(receipt.at("status").str()=="COMPLETE" && receipt.at("global_converged").boolean() &&
+          receipt.at("stencil_rows").size_value()==1 && scroll_run(file,op)==receipt.dump(),
+          "combined winding and fibre product replay");
+    const auto pins=read_json(op.output/"VOLUME.json").at("inputs");
+    for (const auto* name:{"pairs.bin","winding_tiles.json","tiles/left.npz","tiles/right.npz"})
+        check(pins.at(fs::canonical(dir/name).string()).str()==file_hash(dir/name),"volume input not pinned");
+    std::ofstream(dir/"pairs.bin",std::ios::app)<<"changed";
+    try { scroll_run(file,op); }
+    catch (const std::exception&) { return; }
+    throw std::runtime_error("sealed volume accepted changed fibre pairs");
+}
+
+void reduced(const Path& dir, bool global, bool run=true) {
+    fixture(dir);
+    const auto manifest=dir/"winding_tiles.json";
+    auto meta=read_json(manifest).object();
+    auto list=meta.at("tiles").array();
+    for (std::size_t i=0;i<list.size();++i) {
+        auto entry=list[i].object();
+        const auto path=dir/entry.at("path").str();
+        tile(path,i!=0,false,true);
+        entry["sha256"]=Json(file_hash(path));
+        list[i]=Json(entry);
+    }
+    meta["tiles"]=Json(list);
+    if (global) meta["tile_signs"]=parse_json("[-1,1]");
+    write(manifest,Json(meta).dump());
+    if (run) streamed(dir,global);
+    if (global) volume(dir,run);
 }
 
 void tests(const Path& dir) {
@@ -178,6 +245,8 @@ void tests(const Path& dir) {
     fixture(dir/"legacy",true);
     validate(dir/"legacy",true);
     streamed(dir/"legacy");
+    reduced(dir/"global",true);
+    reduced(dir/"reduced",false);
     auto reject=[&](const std::string& before, const std::string& after) {
         auto bad=manifest;
         bad.replace(bad.find(before),before.size(),after);
@@ -215,7 +284,11 @@ int main(int argc, char** argv) try {
         validate(argv[2],false);
         return 0;
     }
-    check(argc==1,"usage: workflow_winding_import_test [--fixture NEW_DIR]");
+    if (argc==3 && std::string(argv[1])=="--reduced-fixture") {
+        reduced(argv[2],true,false);
+        return 0;
+    }
+    check(argc==1,"usage: workflow_winding_import_test [--fixture NEW_DIR | --reduced-fixture NEW_DIR]");
     auto tmp=(fs::temp_directory_path()/"winding-test-XXXXXX").string();
     check(mkdtemp(tmp.data()),"mkdtemp");
     try { tests(Path(tmp)/"case"); }

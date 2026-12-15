@@ -147,6 +147,12 @@ Record the revision, reason, approval source and affected checks. Reserve all re
 This initial register introduced the table IDs without retiring any upstream identifiers.
 Keep the change history in Git. Compare against the previous reviewed register even if the proposed lock was regenerated.
 
+The approved winding cache integrity repair (A1, baseline `7e345515`) splits the published-grid check.
+SDK-092 keeps the no-inference guarantee for validated grids.
+SDK-120 rejects incompatible or damaged publications.
+SDK-090 retains the rule for matching partial windows.
+The [winding regression](../engine/tests/winding_stream.cpp) covers all three checks.
+
 ## Scientific scope
 
 Identify the domain, coordinates, orientation, spacing, arrays, boundary conditions and mathematical operation.

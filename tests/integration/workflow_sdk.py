@@ -6,7 +6,10 @@ Needs only the standard library and the sprezzatura package on the path.
 
 import json
 import os
+import select
 import shutil
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -69,6 +72,74 @@ class WorkflowSdk(unittest.TestCase):
         self.assertIn("stdio server", refused.error)
         with self.assertRaises(TypeError):
             commands.monitor(log="x", once="yes")
+
+    def test_wfrows_failure_and_broken_event_pipe(self):
+        with self.assertRaisesRegex(workflow.WorkflowError, "^io error: open"):
+            commands.wfrows("solve", "missing.rows", "broken", "8")
+
+        # Exercise default SIGPIPE in a separate host. The SDK must return
+        # the failed notification and keep the first checkpoint readable.
+        Path("ramp.rows").write_text("WFROWS1 1 1 2 1 1\n0 2\n1 1 2 0 -1 1 1\n")
+        script = """
+import signal
+from sprezzatura import commands
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+run = commands.wfrows("--events", "solve", "ramp.rows", "broken", "8", check=False)
+print(run.code, run.error)
+print(commands.wfrows("snapshot", "ramp.rows", "broken").data["iterations"])
+"""
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as pipe:
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                stdout=subprocess.PIPE,
+                stderr=pipe,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+        self.assertEqual(
+            result.stdout, "1 failure error: committed step notification failed\n1\n"
+        )
+
+    def test_wfrows_keyboard_interrupt(self):
+        # As in native.sh, the first durable event establishes readiness.
+        # A Ctrl-C during the wait must not release result slots too soon.
+        with Path("chain.rows").open("w") as rows:
+            print("WFROWS1 1 1 2048 1 2047\n0 2", file=rows)
+            for i in range(2047):
+                print(1, 1, 2, i, -1, i + 1, 1, file=rows)
+        script = """
+from sprezzatura import commands
+run = commands.wfrows("--events", "solve", "chain.rows", "interrupt", "256")
+print(run.code, run.data["iterations"])
+print(commands.wfrows("snapshot", "chain.rows", "interrupt").data["iterations"])
+"""
+        with subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as child:
+            try:
+                ready, _, _ = select.select([child.stderr], [], [], 30)
+                self.assertTrue(ready, "no committed event from wfrows")
+                first = json.loads(child.stderr.readline())
+                self.assertEqual(
+                    (first["event"], first["iterations"]), ("IterationCommitted", 1)
+                )
+                child.send_signal(signal.SIGINT)
+                output, errors = child.communicate(timeout=30)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        self.assertEqual(child.returncode, 0, errors[:2048])
+        code, cursor, saved = map(int, output.split())
+        self.assertEqual(code, 130)
+        self.assertEqual(cursor, saved)
+        self.assertGreaterEqual(cursor, 1)
+        self.assertLess(cursor, 256)
 
     def test_cancel_and_exclusion(self):
         # SDK-103 from Python: cancel() pauses the active command, a second caller is refused.

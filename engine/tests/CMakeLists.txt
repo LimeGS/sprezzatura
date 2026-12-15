@@ -101,10 +101,25 @@ if(TARGET sprezzatura_sdk)
   set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sdk_test)
   add_test(NAME workflow-sdk COMMAND sdk_test "${CMAKE_BINARY_DIR}/sdk-test" $<TARGET_FILE:sprezzatura_sdk>)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME workflow-sdk-python
-           COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
-                   "${CMAKE_BINARY_DIR}/sdk-python-test")
-  set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
-    "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+
+  # The standalone archive and CPU image carry only the native test harness.
+  # A full checkout requires both the binding and its test, plus the interpreter.
+  if(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/src/sprezzatura/workflow.py" OR
+       NOT EXISTS "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py")
+      message(FATAL_ERROR "Incomplete Python workflow SDK test inputs")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME workflow-sdk-python
+             COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
+                     "${CMAKE_BINARY_DIR}/sdk-python-test")
+    set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
+      "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+      add_test(NAME workflow-sdk-package COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/check-cpp-package.sh"
+               "${CMAKE_BINARY_DIR}" "${Python3_EXECUTABLE}")
+    endif()
+  else()
+    message(STATUS "Standalone native tests only. Run workflow-sdk-python from the full checkout.")
+  endif()
 endif()

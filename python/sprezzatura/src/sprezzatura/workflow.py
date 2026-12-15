@@ -54,8 +54,9 @@ class Result:
     """Outcome of one command, as the executable reports it."""
 
     code: int
-    """Exit code: 0 success, 1 failure, 3 paused, 4 field outside tolerance,
-    5 warning, 6 failed or lost run, 128 + signal after cancel()."""
+    """Exit code: 0 success, 1 failure, 2 unconverged wfrows verification,
+    3 paused, 4 field outside tolerance, 5 warning, 6 failed or lost run,
+    128 + signal after cancel()."""
     output: str
     """Text the command printed, usually one JSON object."""
     error: str | None
@@ -106,7 +107,9 @@ def _load(path: Path) -> ct.CDLL:
         ]
         lib.sz_run_v1.restype = ct.c_int
         lib.sz_free_v1.argtypes = [ct.c_void_p]
+        lib.sz_free_v1.restype = None
         lib.sz_cancel_v1.argtypes = []
+        lib.sz_cancel_v1.restype = None
     except AttributeError as exc:
         raise EngineError("SPREZZATURA_LIBRARY is not libsprezzatura v1") from exc
     return lib
@@ -148,20 +151,53 @@ def run_words(words: list[str], *, check: bool = True) -> Result:
     args = (ct.c_char_p * max(len(encoded), 1))(*encoded)
     out, err = ct.c_void_p(), ct.c_void_p()
     status: list[int] = []
+    failures: list[Exception] = []
+    launch = threading.Lock()
+    started = False
+    done = threading.Event()
 
     def call() -> None:
-        status.append(lib.sz_run_v1(args, len(encoded), ct.byref(out), ct.byref(err)))
+        # Do not start native work until Thread.start() has returned.
+        # An interrupted launch must leave no orphaned solve.
+        with launch:
+            if not started:
+                return
+        try:
+            status.append(
+                lib.sz_run_v1(args, len(encoded), ct.byref(out), ct.byref(err))
+            )
+        except (
+            ct.ArgumentError,
+            OSError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            MemoryError,
+        ) as exc:
+            failures.append(exc)
+        finally:
+            done.set()
 
     worker = threading.Thread(target=call, name="sprezzatura-run", daemon=True)
-    worker.start()
-    interrupted = False
-    while worker.is_alive():
+    # On CPython 3.12 an interrupted join() can report a live thread as
+    # stopped. Only the worker knows when the ABI has released both slots.
+    while True:
         try:
-            worker.join(0.1)
+            if not started:
+                with launch:
+                    worker.start()
+                    started = True
+            if done.wait(0.1):
+                break
         except KeyboardInterrupt:
+            if not started:
+                raise
             lib.sz_cancel_v1()
-            interrupted = True
     try:
+        if failures:
+            raise failures[0]
+        if not status:
+            raise EngineError("native worker exited without a status")
         output = ct.string_at(out.value).decode() if out.value else ""
         error = ct.string_at(err.value).decode() if err.value else None
     finally:
@@ -173,7 +209,6 @@ def run_words(words: list[str], *, check: bool = True) -> Result:
     if code in (_INVALID, _NO_MEMORY):
         raise EngineError(error or f"libsprezzatura call failed ({code})")
     result = Result(code, output, error)
-    del interrupted  # a command that ends before its next checkpoint keeps its own code
     if check and code == 1:
         raise WorkflowError(result)
     return result
@@ -185,8 +220,14 @@ def _config_file(
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     folder = Path.cwd() if directory is None else Path(directory)
-    path = folder / f"sprezzatura-{command.replace(' ', '-')}-{digest}.json"
+    # Sweep receipts bind the canonical path as well as the recipe bytes.
+    # Auditing must never recreate a missing original configuration.
+    audit = command == "scroll verify"
+    owner = "scroll-solve" if audit else command.replace(" ", "-")
+    path = folder / f"sprezzatura-{owner}-{digest}.json"
     if not path.exists():
+        if audit:
+            raise EngineError(f"missing original sweep recipe: {path}")
         temporary = path.with_suffix(f".{os.getpid()}.tmp")
         temporary.write_text(text + "\n")
         os.replace(temporary, path)

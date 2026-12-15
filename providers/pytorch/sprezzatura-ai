@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# sprezzatura-winding-identity-v1
 """Offline model inference for the explicitly selected C++ provider protocol."""
 
 import os
@@ -305,6 +306,56 @@ def stream(network, device, window, border, batch, precision, engine, output):
         sock.sendall(memoryview(result.numpy()).cast("B"))
 
 
+def winding_identity(engine, *devices):
+    """Report the installed adapter and effective inference modes without loading weights."""
+    import hashlib
+    import json
+    import socket
+
+    import torch
+    import winding_field
+    import winding_surface_observations
+
+    if engine not in ("eager", "compile") or not devices:
+        raise ValueError("invalid winding identity request")
+    root = Path(winding_field.__file__).resolve().parent
+    package = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.suffix in (".py", ".so", ".dylib") and path.is_file():
+            package.update(path.relative_to(root).as_posix().encode() + b"\0")
+            with path.open("rb") as src:
+                package.update(hashlib.file_digest(src, "sha256").digest())
+    for source in (winding_surface_observations.__file__, sys.executable):
+        with Path(source).open("rb") as src:
+            package.update(hashlib.file_digest(src, "sha256").digest())
+    profiles = {}
+    for name in devices:
+        device = torch.device(name)
+        cuda = device.type == "cuda"
+        # Match WindingSurfaceEncoder.forward_batch and .accelerate.
+        bf16 = False
+        if cuda:
+            with torch.cuda.device(device):
+                bf16 = torch.cuda.is_bf16_supported()
+        profiles[name] = {
+            "engine": engine if cuda else "eager",
+            "precision": "bf16-autocast" if bf16 else "fp32",
+            "device": torch.cuda.get_device_name(device) if cuda else device.type,
+        }
+    identity = {
+        "schema": "sprezzatura-winding-identity-v1",
+        "implementation_sha256": package.hexdigest(),
+        "devices": profiles,
+        "torch": torch.__version__,
+        "cuda": torch.version.cuda,
+        "numpy": np.__version__,
+        "python": sys.version,
+    }
+    data = json.dumps(identity, sort_keys=True).encode()
+    with socket.socket(fileno=0) as sock:
+        sock.sendall(len(data).to_bytes(4, "little") + data)
+
+
 def winding_stream(network, ratio, spacing, invalid, batch, engine):
     """Reduce whole batches of winding-surface windows to field nodes over the private socket.
 
@@ -386,6 +437,12 @@ def main(name, device, checkpoint, output, *options):
     if options not in ((), ("--tiles",)) and not streaming and not winding:
         raise ValueError("invalid provider options")
     classes = {"sd2": SD2, "qual-v2": QualV2, "winding-surface": WindingSurfaceEncoder}
+    if winding:
+        import torch
+
+        # The pinned encoder queries bf16 on the current CUDA device.
+        if torch.device(device).type == "cuda":
+            torch.cuda.set_device(torch.device(device))
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
     if winding:
         # --stream RATIO SPACING_UM INVALID BATCH ENGINE; INVALID "none" masks nothing.
@@ -416,4 +473,7 @@ def main(name, device, checkpoint, output, *options):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1:2] == ["--winding-identity"]:
+        winding_identity(*sys.argv[2:])
+    else:
+        main(*sys.argv[1:])

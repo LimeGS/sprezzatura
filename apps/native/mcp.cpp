@@ -63,7 +63,7 @@ class Local {
             "ct","mesh","tifxyz","field","mask","target","weights","observed","probability",
             "validity","grad_mag","nx","ny","cos","winding_manifest","prediction_receipt",
             "normal","phase","embedding","feather","prior","phase_weights","fixed","constraints","lower","afv",
-            "geometry","qual","support","pairs","reference","reference_weight","initial"
+            "geometry","qual","support","pairs","fibre_pairs","reference","reference_weight","initial"
         };
         if (node.is_object()) {
             for (const auto& [key, value] : node.object()) {

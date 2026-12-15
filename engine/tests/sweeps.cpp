@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <zlib.h>
 
@@ -1077,6 +1078,82 @@ void parallel_replay(const Path& dir,int devices,int chunk) {
     }
 }
 
+void audit_sweeps(const Path& base) {
+    const auto config=fixture(base);
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    o.output=base/"run";
+    o.iterations=0;
+    auto run=[&]{return parse_json(scroll_solve(config,o));};
+    auto audit=[&]{return parse_json(verify_sweeps(config,o.output,o.binary_sha256));};
+    reject(audit);
+    check(!fs::exists(o.output),"audit created a workspace");
+    const auto initial=run();
+    const auto stale=o.output/".sweep-Ab12Cd";
+    fs::create_directory(stale);
+    write(stale/"field.npy","unpublished");
+    check(audit().dump()==initial.dump() && initial.at("status").str()=="PAUSED" &&
+          !fs::exists(o.output/"sweep-1") && !fs::exists(o.output/"complete") &&
+          fs::exists(stale/"field.npy"),"audit changed a paused workspace");
+
+    o.iterations=300;
+    o.keep_sweeps=2;
+    const auto done=run();
+    const auto n=done.at("sweeps").size_value();
+    const auto field=o.output/done.at("field").str();
+    const auto receipt=field.parent_path()/"receipt.json";
+    const auto seal=o.output/"complete/receipt.json";
+    check(n>2 && n<*o.iterations && done.at("global_converged").boolean() &&
+          fs::exists(o.output/"sweep-0/PRUNED") && !fs::exists(o.output/"sweep-0/field.npy"),
+          "missing early convergence or retention fixture");
+    const auto hash=file_hash(seal);
+    check(audit().dump()==done.dump() && file_hash(seal)==hash,"wrong verified generation");
+    o.binary_sha256=std::string(64,'b');
+    reject(audit);
+    o.binary_sha256=std::string(64,'a');
+    fs::copy_file(config,base/"other.json");
+    reject([&]{verify_sweeps(base/"other.json",o.output,o.binary_sha256);});
+    fs::rename(base/"w.npy",base/"original.npy");
+    save_array(base/"w.npy",{{2,3,5},std::vector<double>(30,1)});
+    reject(audit);
+    fs::rename(base/"original.npy",base/"w.npy");
+    fs::rename(o.output/"complete",base/"saved");
+    reject(audit);
+    check(!fs::exists(o.output/"complete"),"audit repaired the seal");
+    fs::rename(base/"saved",o.output/"complete");
+    write(seal,"{}");
+    reject(audit);
+    write(seal,done.dump()+"\n");
+    check(audit().dump()==done.dump(),"restore failed");
+
+    auto rehash=[&] {
+        auto forged=done.object();
+        forged["field_sha256"]=Json(file_hash(field));
+        check(forged.at("field_sha256").str()!=done.at("field_sha256").str(),"unchanged test field");
+        for (const auto& path:{receipt,seal}) write(path,Json(forged).dump()+"\n");
+    };
+
+    // Preserve the array values but enlarge the NPY header. This remains a
+    // valid NPY file, yet restart reads FP64 row data at a fixed offset.
+    const auto values=load_array(field);
+    std::ifstream saved(field,std::ios::binary);
+    std::string raw(std::istreambuf_iterator<char>{saved},{});
+    saved.close();
+    raw.at(8)=static_cast<char>(182);
+    raw.insert(127,64,' ');
+    write(field,raw);
+    check(load_array(field).data==values.data,"layout fixture changed values");
+    rehash();
+    reject(audit);
+
+    // A matching hash and matching final receipts cannot authorize a field
+    // that violates the original objective. Keep the NPY header unchanged.
+    fs::copy_file(o.output/("sweep-"+std::to_string(n-1))/"field.npy",field,
+                  fs::copy_options::overwrite_existing);
+    rehash();
+    reject(audit);
+}
+
 void exercise(const Path& base) {
     auto config=fixture(base);
     RunOptions o;
@@ -1188,6 +1265,7 @@ int main(int argc,char** argv) try {
     parallel_replay(tmp.dir/"parallel",0,1);
     parallel_replay(tmp.dir/"ragged",0,2);
     exercise(tmp.dir);
+    audit_sweeps(tmp.dir/"audit");
     paged(tmp.dir/"paged");
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");

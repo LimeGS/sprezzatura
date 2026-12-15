@@ -144,8 +144,11 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const auto count = r.shape[0]*r.shape[1]*r.shape[2];
     disk::StencilStore archive;
-    require(!r.fibre_pairs, "fibre pairs require a resident verification");
-    if (r.constraints || r.afv || r.qual)
+    if (r.fibre_pairs)
+        require(!r.afv && !r.qual && !r.constraints && r.fibre_pairs.key.empty() &&
+                r.fibre_pairs.lo.empty() && r.fibre_pairs.hi.empty(),
+                "streamed fibre pairs require one whole SPZPAIR1 file");
+    if (r.constraints || r.afv || r.qual || r.fibre_pairs)
         archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
     std::size_t pairs = 0;
     if (r.pairs) {
@@ -158,7 +161,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const bool gauge = needs_gauge(state,fixed,penalty) && !archive.absolute(r.solver.dtype=="float32");
     const bool joined = files.mode == ObservedFiles::Mode::merge;
-    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints && !r.afv && !r.qual),
+    require(!joined || (gauge && !fixed && !reference && !r.pairs && !r.constraints && !r.afv && !r.qual && !r.fibre_pairs),
             "merged audit requires an unconstrained gradient objective");
     // A join centers the tile offsets. Its global additive constant is free,
     // whereas a saved solve has to preserve its exact stored gauge.

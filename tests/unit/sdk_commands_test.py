@@ -81,6 +81,27 @@ class GeneratedCommands(unittest.TestCase):
             ],
         )
 
+    def test_sweep_verification_reuses_the_original_mapping(self):
+        seen = []
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(
+                workflow, "run_words", lambda words, check: seen.append(words)
+            ),
+        ):
+            config = {"schema": "sprezzatura-native-v1", "observations": {}}
+            with self.assertRaises(workflow.EngineError):
+                commands.scroll_verify(config=config, config_dir=folder, output="out")
+            self.assertEqual(list(Path(folder).iterdir()), [])
+            commands.scroll_solve(config=config, config_dir=folder, output="out")
+            commands.scroll_verify(config=config, config_dir=folder, output="out")
+            self.assertEqual(seen[1], ["scroll", "verify", *seen[0][2:]])
+            self.assertEqual(len(list(Path(folder).iterdir())), 1)
+            commands.scroll_verify(output="tiles", chunk=16)
+            self.assertEqual(
+                seen[2], ["scroll", "verify", "--output", "tiles", "--chunk", "16"]
+            )
+
     def test_mapping_configuration_is_content_addressed(self):
         seen = []
         with (

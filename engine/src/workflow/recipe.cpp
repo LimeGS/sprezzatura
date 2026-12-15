@@ -3,7 +3,7 @@
 #include "wf/arrays.hpp"
 #include "arrays_detail.hpp"
 #include "wf/afv.hpp"
-#include "wf/fibre_pairs.hpp"
+#include "fibre_pair_pages.hpp"
 #include "afv_recipe.hpp"
 #include "wf/qual.hpp"
 #include "wf/prediction.hpp"
@@ -518,6 +518,33 @@ Recipe projection::preview(const Json& source,const Json& volume,const Path& ct,
     return r;
 }
 
+void parse_fibre_pairs(const Json& f, Recipe& r) {
+    keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","max_pairs"});
+    auto vec=[&](const char* key, Vec& out) {
+        const auto& values=f.at(key).array();
+        if (values.size()!=3) throw Error("expected three fibre pair values");
+        for (std::size_t k=0;k<3;++k) out[k]=values[k].number();
+    };
+    vec("spacing_um",r.fibre_pair_spacing);
+    if (f.has("origin_um")) vec("origin_um",r.fibre_pair_origin);
+    for (std::size_t k=0;k<3;++k)
+        if (!(r.fibre_pair_spacing[k]>0) || !std::isfinite(r.fibre_pair_spacing[k]) ||
+            !std::isfinite(r.fibre_pair_origin[k])) throw Error("invalid fibre pair geometry");
+    r.fibre_pair_floor=real(f,"min_weight",0.2);
+    if (!(r.fibre_pair_floor>=0 && r.fibre_pair_floor<=1)) throw Error("invalid least fibre pair weight");
+    if (f.has("lags")) {
+        for (const auto& lag:f.at("lags").array()) {
+            if (lag.size_value()>255) throw Error("invalid fibre pair lag index");
+            r.fibre_pair_lags.push_back(static_cast<unsigned>(lag.size_value()));
+        }
+        if (r.fibre_pair_lags.empty()) throw Error("expected at least one fibre pair lag");
+    }
+    r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
+    r.fibre_weight=positive(real(f,"weight",250));
+    if (!r.max_pairs || r.max_pairs>std::vector<double>().max_size()/16)
+        throw Error("invalid fibre pair limit");
+}
+
 Recipe read_recipe(const Json& input, const Path& base) {
     Recipe r;
     r.base = fs::canonical(base);
@@ -701,28 +728,8 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 parse_afv_lags(f,r);
                 r.max_pairs=count(f,"max_pairs",1U<<20);
             } else if (f.has("fibre_pairs")) {
-                keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","max_pairs"});
+                parse_fibre_pairs(f,r);
                 r.fibre_pairs=source(r,f,"fibre_pairs",false);
-                auto vec=[&](const char* key, Vec& out) {
-                    const auto& values=f.at(key).array();
-                    if (values.size()!=3) throw Error("expected three fibre pair values");
-                    for (std::size_t k=0;k<3;++k) out[k]=values[k].number();
-                };
-                vec("spacing_um",r.fibre_pair_spacing);
-                if (f.has("origin_um")) vec("origin_um",r.fibre_pair_origin);
-                for (std::size_t k=0;k<3;++k)
-                    if (!(r.fibre_pair_spacing[k]>0) || !std::isfinite(r.fibre_pair_spacing[k]) ||
-                        !std::isfinite(r.fibre_pair_origin[k])) throw Error("invalid fibre pair geometry");
-                r.fibre_pair_floor=real(f,"min_weight",0.2);
-                if (!(r.fibre_pair_floor>=0 && r.fibre_pair_floor<=1)) throw Error("invalid least fibre pair weight");
-                if (f.has("lags")) {
-                    for (const auto& lag:f.at("lags").array()) {
-                        if (lag.size_value()>255) throw Error("invalid fibre pair lag index");
-                        r.fibre_pair_lags.push_back(static_cast<unsigned>(lag.size_value()));
-                    }
-                    if (r.fibre_pair_lags.empty()) throw Error("expected at least one fibre pair lag");
-                }
-                r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
             } else {
                 keys(f,{"qual","weight","downsample","layout","support"});
                 r.qual_layout=string(f,"layout","2ZYX");
@@ -733,7 +740,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 if (!r.qual || (factor!=2 && factor!=4)) throw Error("expected Qual and downsample 2 or 4");
                 r.downsample=static_cast<int>(factor);
             }
-            r.fibre_weight=positive(real(f,"weight",r.fibre_pairs ? 250 : 3));
+            if (!r.fibre_pairs) r.fibre_weight=positive(real(f,"weight",3));
         }
         if (!r.winding_cuts && !r.winding_manifest)
             for (const auto& tile:r.predictions)
@@ -862,13 +869,8 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         c=afv_constraints(r.afv.path,r.shape,r.geometry,r.fibre_weight,options);
     }
     if (r.fibre_pairs) {
-        FibrePairOptions options;
+        auto options=fibre_pair_options(r);
         options.caller_confirms=sources_confirmed;
-        options.source_origin=r.fibre_pair_origin;
-        options.source_spacing=r.fibre_pair_spacing;
-        options.min_weight=r.fibre_pair_floor;
-        options.lags=r.fibre_pair_lags;
-        options.max_pairs=r.max_pairs;
         options.support=&support;
         c=fibre_pair_constraints(r.fibre_pairs.path,r.shape,r.geometry,r.fibre_weight,options);
     }

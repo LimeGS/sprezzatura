@@ -151,7 +151,7 @@ std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio,
 int provider(char** argv) {
     const std::string device = argv[2];
     const Index ratio = std::stoul(argv[6]), batch = std::stoul(argv[9]);
-    if (device == "fail") return 1;
+    if (device == "fail" || fs::exists(Path(argv[3]).parent_path()/"deny-start")) return 1;
     if (!write_all("R", 1)) return 1;
     for (;;) {
         U8 head[5];
@@ -177,7 +177,7 @@ int provider(char** argv) {
 constexpr Index Z = 96, Y = 80, X = 80, ratio = 2, window = 32;
 
 // Radial CT about the volume axis; zero (invalid) above z 64.
-void write_ct(const Path& root) {
+void write_ct(const Path& root, bool changed = false) {
     Array ct;
     ct.shape = {Z, Y, X};
     ct.data.resize(Z*Y*X);
@@ -188,6 +188,8 @@ void write_ct(const Path& root) {
                 const double r = std::hypot(double(x)-39.5, double(y)-39.5);
                 ct.data[i] = z >= 64 ? 0. : std::round(10. + 3.*r);
             }
+    if (changed) ct.data.front() = 11;
+    fs::remove(root/"ct.npy");
     save_array(root/"ct.npy", ct, "|u1");
 }
 
@@ -220,9 +222,10 @@ void write_plan(const Path& root) {
 
 Json run(const Path& root, const Path& self, const std::string& devices, const std::string& config) {
     std::ofstream(root/"winding.json") << config;
-    std::ofstream(root/"weights.pt") << "synthetic";
+    if (!fs::exists(root/"weights.pt")) std::ofstream(root/"weights.pt") << "synthetic";
     RunOptions o;
     o.output = root/"plan";
+    o.binary_sha256 = std::string(64, '1');
     return parse_json(winding_stream(root/"winding.json", self, root/"weights.pt", devices, o));
 }
 
@@ -288,13 +291,14 @@ void import_cases(const Path& root) {
     text.insert(at+14, "1,");
     std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << text;
     reject([&] { observe_box(root, lo, part, "bad"); }, "sign count");
-    std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << saved;
+    std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << saved << '\n';
 }
 
 void cases(const Path& root, const Path& self) {
     write_ct(root);
     write_plan(root);
-    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2})";
+    // Batch four crosses the boundary at window 27 between live CT and pure air.
+    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4})";
     reject([&] { run(root, self, "cpu", R"({"schema":"other","ct":"ct.npy"})"); }, "schema");
     reject([&] { run(root, self, "cpu", R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","x":1})"); },
            "unknown key");
@@ -325,8 +329,9 @@ void cases(const Path& root, const Path& self) {
         const auto id = tile.at("id").str();
         const auto archive = folder/tile.at("path").str();
         check(file_hash(archive) == tile.at("sha256").str(), "tile hash");
-        check(read_json(folder/"tiles"/(id+".json")).at("sha256").str() == tile.at("sha256").str(),
-              "record hash");
+        const auto record = read_json(folder/"tiles"/(id+".json"));
+        check(record.at("sha256").str() == tile.at("sha256").str(), "record hash");
+        check(record.at("device").str() == "flip", "wrong worker device");
         const auto prob = load_npz(archive, "surface_prob");
         check(prob.shape == std::vector<Index>{16, 16, 16}, "tile node shape");
         const auto phase = load_npz(archive, "phase");
@@ -345,8 +350,52 @@ void cases(const Path& root, const Path& self) {
 
     import_cases(root);
 
-    // A published grid answers at once, even if no worker could start.
-    check(run(root, self, "fail", config).at("status").str() == "READY", "published rerun");
+    const auto published = folder/"winding_tiles.json";
+    const auto receipt = folder/"winding_receipt.json";
+    const auto reopen = [&] { return run(root, self, "flip,flip", config); };
+    const auto digest = file_hash(published);
+    // A matching grid must reopen without starting a model worker.
+    std::ofstream(root/"deny-start") << "1";
+    check(reopen().at("status").str() == "READY", "published rerun");
+    fs::remove(root/"deny-start");
+
+    // Published results are immutable, including the signs and their audit.
+    std::ofstream(published) << "invalid";
+    reject(reopen, "corrupt manifest");
+    auto flipped_grid = manifest.object();
+    auto changed_signs = signs;
+    changed_signs.front() = Json(Json::Number{signs.front().number() > 0 ? "-1" : "1"});
+    flipped_grid["tile_signs"] = Json(changed_signs);
+    std::ofstream(published) << Json(flipped_grid).dump() << '\n';
+    reject(reopen, "changed valid sign");
+    std::ofstream(published) << manifest.dump() << '\n';
+    const auto proof = read_json(receipt);
+    std::ofstream(receipt) << "{}";
+    reject(reopen, "broken receipt");
+    std::ofstream(receipt) << proof.dump() << '\n';
+    write_ct(root, true);
+    reject(reopen, "changed CT");
+    write_ct(root);
+    std::ofstream(root/"weights.pt") << "other";
+    reject(reopen, "changed weights");
+    std::ofstream(root/"weights.pt") << "synthetic";
+    reject([&] { run(root, self, "cpu", config); }, "changed device");
+    const auto compiled = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","batch":4,"engine":"compile"})";
+    reject([&] { run(root, self, "flip", compiled); }, "changed inference engine");
+    std::ofstream(folder/"PLAN.json", std::ios::app) << " ";
+    reject(reopen, "changed plan");
+    write_plan(root);
+    const auto other = root/"other-provider";
+    fs::copy_file(self, other);
+    std::ofstream(other, std::ios::app) << "other";
+    reject([&] { run(root, other, "flip", config); }, "changed provider");
+    RunOptions alternate;
+    alternate.output = root/"plan";
+    alternate.binary_sha256 = std::string(64, '2');
+    reject([&] { winding_stream(root/"winding.json", self, root/"weights.pt", "flip", alternate); },
+           "changed host");
+    check(file_hash(published) == digest && reopen().at("status").str() == "READY",
+          "refusal modified a published grid");
 
     // Resume: only the missing window is inferred; the signs are the same.
     const auto victim = tiles[5].at("id").str();
@@ -364,6 +413,52 @@ void cases(const Path& root, const Path& self) {
     std::ofstream(folder/"tiles"/(victim+".json")) << R"({"sha256":"0","lo_zyx":[0,0,0],"shape_zyx":[32,32,32]})";
     check(run(root, self, "flip", config).at("windows_inferred").size_value() == 1, "stale record kept");
 
+    // A published tile with changed bytes fails. A partial grid repairs that tile.
+    std::ofstream(folder/"tiles"/(victim+".npz"), std::ios::app) << "damage";
+    reject(reopen, "damaged published tile");
+    fs::remove(published);
+    check(reopen().at("windows_inferred").size_value() == 1, "damaged partial tile retained");
+
+    // An incomplete grid reuses only windows of the current model and CT.
+    fs::remove(published);
+    write_ct(root, true);
+    const auto updated = reopen();
+    check(updated.at("windows_inferred").size_value() == 1 &&
+          updated.at("windows_kept").size_value() == total-1, "CT window identity");
+    check(read_json(published).at("tiles").array().front().at("sha256").str() !=
+          tiles.front().at("sha256").str(), "changed CT did not reach the archive");
+    fs::remove(published);
+    std::ofstream(root/"weights.pt") << "other";
+    check(reopen().at("windows_inferred").size_value() == total, "old model reused");
+    check(read_json(published).at("checkpoint_sha256").str() == file_hash(root/"weights.pt"),
+          "wrong model in manifest");
+
+    // A script can bind the runtime behind its launcher without changing
+    // the window wire protocol. A changed runtime invalidates the whole grid.
+    const auto script = root/"provider";
+    fs::create_symlink(self, root/"provider.native");
+    const auto wrapper = [&](bool declared) {
+        std::ofstream out(script);
+        out << "#!/bin/sh\n";
+        if (declared) out << "# sprezzatura-winding-identity-v1\n";
+        out << "exec \"$0.native\" \"$@\"\n";
+        out.close();
+        fs::permissions(script, fs::perms::owner_all);
+    };
+    wrapper(true);
+    const auto scripted = [&] { return run(root, script, "flip", config); };
+    fs::remove(published);
+    check(scripted().at("windows_inferred").size_value() == total &&
+          scripted().at("windows_inferred").size_value() == 0, "script identity reuse");
+    std::ofstream(root/"runtime-changed") << "1";
+    reject(scripted, "changed script package");
+    fs::remove(published);
+    check(scripted().at("windows_inferred").size_value() == total, "changed package reused");
+    wrapper(false);
+    fs::remove(published);
+    check(!scripted().at("reusable").boolean(), "unidentified script declared reusable");
+    reject(scripted, "unidentified script reuse");
+
     // A window outside the CT is refused.
     fs::remove(folder/"winding_tiles.json");
     write_plan(root);
@@ -380,6 +475,16 @@ void cases(const Path& root, const Path& self) {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if (argc == 4 && std::string(argv[1]) == "--winding-identity") {
+        const bool changed = fs::exists(Path(argv[0]).parent_path()/"runtime-changed");
+        const auto info = std::string(R"({"schema":"sprezzatura-winding-identity-v1","implementation_sha256":")")
+                        + std::string(64, changed ? 'a' : 'b')
+                        + R"(","devices":{"flip":{"precision":"float","engine":"eager"}}})";
+        std::string reply;
+        put(reply, info.size(), 4);
+        reply += info;
+        return write_all(reply.data(), reply.size()) ? 0 : 1;
+    }
     if (argc == 11 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream")
         return provider(argv);
     check(argc == 1, "unknown test arguments");

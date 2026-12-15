@@ -1,6 +1,7 @@
 #include "wf/prepare_grid.hpp"
 #include "wf/arrays.hpp"
 #include "qual_pages.hpp"
+#include "fibre_pair_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
@@ -70,11 +71,13 @@ struct Region {
 };
 
 // Stream overlapping boxes in strict ZYX order. Keep at most 65536 rows
-// of eight scalars per active tile. Each archive is decompressed only once.
+// per active tile. Reduced tiles carry a ninth value for the stored feather.
 struct Cached {
     Path data;
     Shape lo,hi,shape;
+    bool reduced;
 
+    Index width() const { return reduced ? 9 : 8; }
     Array read(Shape from,Shape until) const {
         arrays::Dims a,b;
         for (Index d=0;d<3;++d) {
@@ -82,10 +85,12 @@ struct Cached {
             b.push_back(until[d]-lo[d]);
         }
         a.push_back(0);
-        b.push_back(8);
+        b.push_back(width());
         return load_crop(data,a,b);
     }
-    double weight(Shape at) const { return prep::feather(at,shape,lo); }
+    double weight(Shape at,const double* row) const {
+        return reduced ? row[8] : prep::feather(at,shape,lo);
+    }
 };
 
 template<class Visit>
@@ -110,7 +115,7 @@ void pixels(Shape lo,Shape hi,Visit visit) {
     Index i=0;
     for (Index z=lo[0];z<hi[0];++z)
         for (Index y=lo[1];y<hi[1];++y)
-            for (Index x=lo[2];x<hi[2];++x,++i) visit(Shape{z,y,x},i*8);
+            for (Index x=lo[2];x<hi[2];++x,++i) visit(Shape{z,y,x},i);
 }
 
 double agreement(const Cached& a,const Cached& b) {
@@ -125,13 +130,15 @@ double agreement(const Cached& a,const Cached& b) {
         region_rows(lo,hi,[&](Shape start,Shape end) {
             const auto left=a.read(start,end),right=b.read(start,end);
             pixels(start,end,[&](Shape at,Index i) {
-                const double w=a.weight(at)*b.weight(at)*left.data[i+3]*right.data[i+3];
+                const auto* u=left.data.data()+i*a.width();
+                const auto* v=right.data.data()+i*b.width();
+                const double w=a.weight(at,u)*b.weight(at,v)*u[3]*v[3];
                 if (!(w>0)) return;
-                if (pass) moments.covariance(left.data[i+7],right.data[i+7],w);
+                if (pass) moments.covariance(u[7],v[7],w);
                 else {
                     prep::Record r,s;
-                    std::copy_n(left.data.data()+i,8,r.data());
-                    std::copy_n(right.data.data()+i,8,s.data());
+                    std::copy_n(u,8,r.data());
+                    std::copy_n(v,8,s.data());
                     moments.add(r,s,w);
                 }
             });
@@ -156,10 +163,10 @@ prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& sig
         region_rows(lo,hi,[&](Shape start,Shape end) {
             const auto block=t.read(start,end);
             pixels(start,end,[&](Shape at,Index j) {
-                const auto* a=block.data.data()+j;
+                const auto* a=block.data.data()+j*t.width();
                 auto& r=result[((at[0]-box.start[0])*box.extent[1]+at[1]-box.start[1])
                                *box.extent[2]+at[2]-box.start[2]];
-                const double p=a[3], w=t.weight(at);
+                const double p=a[3], w=t.weight(at,a);
                 const double projection=std::max(0.,a[4]*a[0]+a[5]*a[1]+a[6]*a[2]);
                 for (Index d=0;d<3;++d)
                     r[d]+=signs[i]*w*((1-p)*a[d+4]+p*projection*a[d]);
@@ -238,7 +245,17 @@ struct Plan {
         };
         check(j.has("ct")+j.has("presence")+j.has("winding")+j.has("winding_manifest")==1 &&
               (!j.has("threshold") || j.has("ct")),"select one preparation route");
-        if (j.has("fibres")) {
+        if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
+            check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
+            const auto& f=j.at("fibres");
+            Recipe settings;
+            parse_fibre_pairs(f,settings);
+            const auto pairs=input(f,"fibre_pairs",false);
+            check(fs::is_regular_file(pairs),"expected a fibre pair file");
+            auto fibres=f.object();
+            fibres["fibre_pairs"]=paths.at("fibre_pairs");
+            solve["fibres"]=Json(std::move(fibres));
+        } else if (j.has("fibres")) {
             check(!j.has("constraints"),"choose explicit stencils or Qual fibres");
             const auto& f=j.at("fibres");
             keys(f,{"qual","layout","weight","downsample","support"});
@@ -279,8 +296,6 @@ struct Plan {
             metadata.geometry=geo;
             index_winding(metadata,source);
             check(metadata.predictions.size()<=65536,"too many winding tiles");
-            for (const auto& p:metadata.predictions)
-                check(!p.gradient,"reduced whole-scroll winding tiles need the resident workflow");
             blobs=std::move(metadata.predictions);
             for (const auto& [path,digest]:metadata.inputs) {
                 check(!inside(path,root),"tile inside output workspace");
@@ -597,11 +612,16 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
         } else {
             check(!must_exist,"missing aligned tile");
             Stage txn(root);
-            Product output(txn.dir,"tile.npy","<f8",shape,8);
-            if (p.feather && !p.feather.key.empty()) (void)read_winding_member(p.feather);
+            const bool reduced=bool(p.gradient);
+            Product output(txn.dir,"tile.npy","<f8",shape,reduced ? 9 : 8);
+            const auto gradient=reduced ? read_winding_member(p.gradient) : Array{};
+            const auto feather=p.feather && !p.feather.key.empty() ? read_winding_member(p.feather) : Array{};
+            Index node=0;
             prep::cache_tile({read_winding_member(p.probability),read_winding_member(p.normal),
-                              read_winding_member(p.phase),{}},plan.geo,[&](const prep::Record& r){
+                              read_winding_member(p.phase),{},reduced ? &gradient : nullptr,
+                              reduced ? &feather : nullptr},plan.geo,[&](const prep::Record& r){
                 for (double v:r) output.append(v);
+                if (reduced) output.append(feather.data.at(node++));
             });
             save(txn.dir/"receipt.json",receipt(output.finish()));
             txn.publish(dir);
@@ -609,7 +629,7 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
         chain=file_hash(dir/"receipt.json");
         Shape hi{};
         for (Index d=0;d<3;++d) hi[d]=p.offset[d]+shape[d];
-        plan.tiles.push_back({path,p.offset,hi,shape});
+        plan.tiles.push_back({path,p.offset,hi,shape,bool(p.gradient)});
     }
     if (plan.blobs.empty()) return true;
     const auto dir=root/"alignment";
@@ -625,31 +645,38 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
             plan.signs.push_back(static_cast<int>(sign));
         }
         check(plan.signs.size()==plan.tiles.size(),"missing alignment signs");
+        for (Index i=0;i<plan.signs.size();++i)
+            check(!plan.blobs[i].sign || plan.blobs[i].sign==plan.signs[i],"changed global winding sign");
     } else {
         check(!must_exist,"missing sign solution");
-        std::vector<prep::Edge> edges;
-        std::vector<Index> order(plan.tiles.size());
-        std::iota(order.begin(),order.end(),0);
-        std::sort(order.begin(),order.end(),[&](Index i,Index j){
-            return plan.tiles[i].lo<plan.tiles[j].lo;
-        });
-        for (Index a=0;a<order.size();++a)
-            for (Index b=a+1;b<order.size();++b) {
-                if (plan.tiles[order[b]].lo[0]>=plan.tiles[order[a]].hi[0]) break;
-                const auto [i,j]=std::minmax(order[a],order[b]);
-                const auto& first=plan.tiles[i];
-                const auto& last=plan.tiles[j];
-                if (first.lo[1]>=last.hi[1] || last.lo[1]>=first.hi[1] ||
-                    first.lo[2]>=last.hi[2] || last.lo[2]>=first.hi[2]) continue;
-                if (stop()) return false;
-                const auto w=agreement(first,last);
-                if (w) edges.push_back({i,j,w});
-                check(edges.size()<=262144,"too many winding overlap edges");
-            }
-        std::sort(edges.begin(),edges.end(),[](const auto& a,const auto& b){
-            return a.i==b.i ? a.j<b.j : a.i<b.i;
-        });
-        plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges));
+        if (plan.blobs.front().sign) {
+            // Cropping can remove overlap edges. Preserve the whole-scroll orientation.
+            for (const auto& p:plan.blobs) plan.signs.push_back(p.sign);
+        } else {
+            std::vector<prep::Edge> edges;
+            std::vector<Index> order(plan.tiles.size());
+            std::iota(order.begin(),order.end(),0);
+            std::sort(order.begin(),order.end(),[&](Index i,Index j){
+                return plan.tiles[i].lo<plan.tiles[j].lo;
+            });
+            for (Index a=0;a<order.size();++a)
+                for (Index b=a+1;b<order.size();++b) {
+                    if (plan.tiles[order[b]].lo[0]>=plan.tiles[order[a]].hi[0]) break;
+                    const auto [i,j]=std::minmax(order[a],order[b]);
+                    const auto& first=plan.tiles[i];
+                    const auto& last=plan.tiles[j];
+                    if (first.lo[1]>=last.hi[1] || last.lo[1]>=first.hi[1] ||
+                        first.lo[2]>=last.hi[2] || last.lo[2]>=first.hi[2]) continue;
+                    if (stop()) return false;
+                    const auto w=agreement(first,last);
+                    if (w) edges.push_back({i,j,w});
+                    check(edges.size()<=262144,"too many winding overlap edges");
+                }
+            std::sort(edges.begin(),edges.end(),[](const auto& a,const auto& b){
+                return a.i==b.i ? a.j<b.j : a.i<b.i;
+            });
+            plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges));
+        }
         Json::List signs;
         for (auto sign:plan.signs) signs.push_back(number(sign));
         Stage txn(root);

@@ -61,6 +61,42 @@ CUDA lane. A file named
 `STOP` under the output directory requests a pause between blocks. Remove
 it to continue from the last complete sweep.
 
+## Verify a sweep workspace
+
+Use the original prepared recipe, executable and inputs. For example, after
+the commands above, run
+
+```sh
+sprezzatura scroll verify --config global.json --output global-run
+```
+
+For a grid from `scroll prepare`, supply its `complete/solve.json` file.
+For `scroll run` with raw input, use `--config volume/prepare/complete/solve.json`
+and `--output volume/solve`. For a volume with prepared observations,
+supply the original prepared source recipe. The audit checks the sweep
+workspace and its input arrays. It does not check upstream preparation
+or downstream surface products.
+
+The verifier acquires a shared lock. It checks the recipe, executable,
+input identities, receipt chain and retained field hashes. It reopens the
+latest committed FP64 field and recomputes the global residual and anchor
+error with the original chunk size. It requires the entire recomputed
+report to agree with the latest receipt. The audit uses the same scratch
+space and device requirements as a restart. It never advances the solver,
+removes staging files or publishes a completion seal.
+
+| Exit | Decision | Next action |
+| --- | --- | --- |
+| 0 | `COMPLETE`, globally converged, matching `complete/receipt.json` | Read `field` from the verified JSON relative to the sweep workspace. |
+| 3 | `PAUSED`, a valid checkpoint with no global convergence | Resume the original solve before using the final product. |
+| 1 | Missing data, a changed input, inconsistent evidence or another error | Inspect diagnostics and preserve the workspace for investigation. |
+
+The field can be `sweep-0/field.npy` or any earlier generation than
+the requested sweep budget. A converged field without a seal fails the
+audit. A subsequent matching solve can verify and seal an interrupted
+publication. The [merge audit](native-stream-verify.md) omits `--config`
+and accepts `--chunk`. Never combine these two options.
+
 ## Parallel windows and CUDA
 
 Keep `solver.device` at `"cpu"` for the default. To run independent windows
@@ -110,7 +146,7 @@ The recipe supports the following optional entries alongside `observations`.
 | `reference`, `reference_weight` | Finite ZYX preferred values and a nonnegative penalty stored in a scalar NPY or matching ZYX array. Supply both together. |
 | `pairs`, `pair_weight` | Integer array of shape [N,2] with flat C-order ZYX node IDs and a nonnegative scalar penalty in JSON. The default penalty is 3. |
 | `constraints` | The [native constraint NPZ](../../tutorials/native-workflow.md) containing `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets` and `groups`. Includes relative observations with an eliminated common offset per group. |
-| `fibres` | An [AFV v1 file with optional long pairs](native-afv.md) or a Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
+| `fibres` | An [AFV v1 file with optional long pairs](native-afv.md), [SPZPAIR1 rows](native-fibre-pairs.md) or a Qual probability map on the prepared grid. Choose either `fibres` or `constraints`. |
 
 For example, add the following fields to the example recipe when
 `anchors.npy` and `fibre-pairs.npy` are available.

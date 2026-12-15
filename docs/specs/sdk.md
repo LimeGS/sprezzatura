@@ -523,15 +523,15 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Inputs** Supply the scroll plan directory that holds `winding-surface/PLAN.json`, a rank-three C-order uint8 NPY or Zarr v2 source of the plan's CT level and the stream options. Supply one device for each worker.
 
-**Preconditions** Use a trusted absolute provider path. Every window lies inside the source and on the plan's field lattice.
+**Preconditions** Use a trusted absolute provider path. Supply the binary SHA-256. Keep inputs, installed code and device settings immutable during a call. Use a private local plan directory. Every window lies inside the source and on the plan's field lattice.
 
-**Postconditions** `READY` reports `winding-surface/winding_tiles.json`. The manifest lists every window as a tile with its SHA-256, origin and node shape, the tile signs in manifest order and the synchronisation audit. Each tile has a record with the SHA-256 of its archive and of its CT window.
+**Postconditions** `READY` reports `winding-surface/winding_tiles.json`. The manifest lists every window as a tile with its SHA-256, origin and node shape, the tile signs in manifest order and the synchronisation audit. Each record binds the CT window and archive SHA-256 to the worker device and run identity. A receipt binds that identity to the ordered records and the signed manifest. The last rename publishes the manifest.
 
 **Invariants** A window whose samples all equal the invalid value, or none exceeds the air limit, reaches the worker as an air window and receives the arrays of an empty window. Tile signs maximise the signed agreement of overlapping tiles. The grid is then turned so that the phase gradient points away from the probability-weighted centre in XY.
 
-**Failures** An invalid option, a window outside the source, a worker that does not start and a malformed reply fail the run. A stop request returns `PAUSED`. A rerun keeps each window whose record matches its archive and infers the rest.
+**Failures** An invalid option, a window outside the source, a worker that does not start and a malformed reply fail the run. A stop request returns `PAUSED`. Before publication, a rerun keeps each window whose record matches the run, CT and archive. After publication, a mismatch fails without replacing the grid.
 
-**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. A resident field grid imports the manifest: it skips tiles outside the grid, crops the rest to it and uses the stored gradients, feathers and signs without its own synchronisation. The disk workflow refuses such tiles. No GPU run and no real scan support these statements.
+**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. Resident and disk grids skip tiles outside the grid and crop the rest. They use the stored gradients, feathers and signs without another synchronisation. No GPU run and no real scan support these statements.
 
 **Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`, `providers/pytorch/sprezzatura-ai`
 
@@ -540,11 +540,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-087 | `docs/guides/field/native-winding.md` | The winding stream MUST publish one manifest tile for each plan window with the SHA-256 of its archive. | Stream 36 windows of the radial fixture with two workers. Expect 36 tiles, node shapes of 16 cubed and hashes that match the archives and the records. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-088 | `docs/guides/field/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-089 | `docs/guides/field/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `engine/tests/winding_stream.cpp` |
-| SDK-090 | `docs/guides/field/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, then corrupt one record. Expect one inferred window each time and the same signs. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-090 | `docs/guides/field/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, corrupt one record or change one window of CT. Expect one inferred window per case. Change the weights or script package. Expect all windows to run again. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-091 | `docs/guides/field/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `engine/tests/winding_stream.cpp` |
-| SDK-092 | `docs/guides/field/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-092 | `docs/guides/field/native-winding.md` | WHEN the published grid matches all inputs and the receipt, the winding stream MUST return READY without starting inference. | Disable the model worker and reopen the intact grid. Expect READY. A script can report its identity without loading a model. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-093 | `docs/guides/field/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-094 | `docs/guides/field/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-120 | `docs/guides/field/native-winding.md` | IF a published winding grid fails identity or integrity checks, THEN the stream MUST refuse reuse. | Change the CT, plan, weights, host, provider, device, engine, archive, sign, receipt or script package independently. Expect refusal in each case. | TEST | `engine/tests/winding_stream.cpp` |
 
 ## C-SDK-022 In-process workflow library
 
@@ -560,9 +561,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Failures** A null pointer returns `SZ_INVALID`. A second concurrent call returns `SZ_BUSY` and runs nothing. The `mcp` server fails as an input error.
 
-**Effects** The call captures standard output for its duration. `sz_cancel_v1` requests a pause at the next checkpoint. No CUDA run supports these statements.
+**Effects** The call captures command output in a private stream. `sz_cancel_v1` requests a pause at the next checkpoint. No CUDA run supports these statements.
 
-**Implementation** `apps/native/workflow.cpp`, `apps/native/catalogue.json`, `apps/native/CMakeLists.txt`, `engine/include/sprezzatura/sprezzatura.h`, `engine/include/sprezzatura/sdk.hpp`, `engine/cmake/SprezzaturaConfig.cmake.in`
+**Implementation** `apps/native/workflow.cpp`, `apps/native/main.cpp`, `apps/native/catalogue.json`, `apps/native/CMakeLists.txt`, `engine/include/sprezzatura/sprezzatura.h`, `engine/include/sprezzatura/sdk.hpp`, `engine/cmake/SprezzaturaConfig.cmake.in`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -570,6 +571,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-101 | `docs/ref/workflow-sdk.md` | The catalogue MUST list only commands that the library dispatches. | Run each catalogue command with an unknown option. Expect an input error from its own option parser each time. | TEST | `engine/tests/sdk.cpp` |
 | SDK-102 | `docs/ref/workflow-sdk.md` | The library MUST return the result, the exit code and the failure class of the executable. | Run the demo, its status, an unknown command, the MCP server and a null argument. Expect COMPLETE twice, then exit 1 with an input error twice, then SZ_INVALID. | TEST | `engine/tests/sdk.cpp` |
 | SDK-103 | `docs/ref/workflow-sdk.md` | WHILE a command runs, the library MUST refuse a second call and stop the command on `sz_cancel_v1`. | Follow an open event log. Expect SZ_BUSY for a concurrent doctor and exit 130 after the cancel. | TEST | `engine/tests/sdk.cpp` |
+| SDK-121 | `docs/ref/workflow-sdk.md` | The workflow library MUST preserve host signal handlers during prepared solves. | Install handlers for SIGINT, SIGTERM and SIGPIPE. Check all three after a missing input, at the first event, after cancellation and after resumption. | TEST | `engine/tests/sdk.cpp` |
 
 ## C-SDK-023 Python workflow commands
 

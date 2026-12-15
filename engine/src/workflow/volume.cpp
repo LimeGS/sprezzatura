@@ -54,7 +54,7 @@ std::string pause(const char* stage,bool sealed) {
 void check_input_paths(const Json& j,const Path& base,const Path& root,Object& inputs) {
     static const std::set<std::string> sources{
         "ct","qual","support","target","weights","observed","validity","normal","probability","phase",
-        "fixed","initial","pairs","reference","reference_weight","constraints","prediction_receipt","winding_manifest"
+        "fixed","initial","pairs","fibre_pairs","reference","reference_weight","constraints","prediction_receipt","winding_manifest"
     };
     for (const auto& [key,v]:j.object()) {
         if (sources.contains(key) && !v.is_number()) {

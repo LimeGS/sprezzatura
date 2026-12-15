@@ -1220,20 +1220,26 @@ def scroll_tiles(
 def scroll_verify(
     *,
     output: str | os.PathLike[str],
+    config: str | os.PathLike[str] | Mapping[str, Any] | None = None,
     chunk: int | None = None,
     check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
-    """`sprezzatura scroll verify`: Verify a scroll field (exit 4 outside tolerance).
+    """`sprezzatura scroll verify`: Verify a merge (exit 4 outside tolerance) or global sweeps (exit 3 when paused).
+    Configuration: scroll.
     Guide: docs/guides/field/native-stream-verify.md.
 
+    config: --config. Original solve recipe for global sweeps. Omit for a merge or refinement.
     output: --output. Existing output directory. Required.
-    chunk: --chunk. Verification chunk 1..65536. Default 32.
+    chunk: --chunk. Merge or refinement verification chunk 1..65536. Incompatible with --config. Default 32.
     """
     return _run(
         "scroll verify",
+        config=config,
         output=output,
         chunk=chunk,
         check=check,
+        config_dir=config_dir,
     )
 
 

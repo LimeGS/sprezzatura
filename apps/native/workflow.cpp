@@ -60,11 +60,15 @@
 #include "sprezzatura/sprezzatura.h"
 #include <dlfcn.h>
 #include <cstdlib>
+#include <limits>
+#include <locale>
 #include <mutex>
 #include <sstream>
-#endif
 
+int prepared_sdk(int, char**, std::ostream&, const std::atomic<int>&);
+#else
 int prepared_main(int, char**);
+#endif
 namespace wf::flow {
 int workflow_mcp(const std::filesystem::path&,const std::string&);
 }
@@ -146,7 +150,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
   sprezzatura scroll solve --config FILE --output DIR [--sweeps N] [--keep-sweeps K]
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
-  sprezzatura scroll verify --output DIR [--chunk N]
+  sprezzatura scroll verify --output MERGED_DIR [--chunk N]
+  sprezzatura scroll verify --config SOLVE.json --output SWEEP_DIR
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
   sprezzatura prepare-chart --config FILE --output NEW_DIR
   sprezzatura export-lasagna --config FILE --output NEW_DIR
@@ -181,7 +186,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
 All inputs are local unless explicit fetch is enabled. A run never falls back
 to another numerical backend. monitor and report read the local event log only.
 Exit 5 from monitor means an active warning and exit 6 a failed or lost run. Prepared session budgets are absolute. Exit 3
-from verify means paused. Exit 4 from scroll verify means the field failed the global tolerance. Physical review always requires separate evidence.
+from verify means paused. Exit 4 from scroll verify means a merged or refined field failed the global tolerance. Physical review always requires separate evidence.
 )";
 
 #ifdef SPREZZATURA_SDK
@@ -320,9 +325,9 @@ std::string demo(const Path& path) {
 }
 
 std::string reported;
-int emit(const std::string& json,int code=0) {
-    std::cout << json << '\n' << std::flush;
-    if (!std::cout) throw std::runtime_error("cannot write result");
+int emit_to(std::ostream& out,const std::string& json,int code) {
+    out << json << '\n' << std::flush;
+    if (!out) throw std::runtime_error("cannot write result");
     if (events::active()) {
         // Record the published status. A result without one keeps the field empty.
         try {
@@ -346,13 +351,13 @@ void start_log(const std::string& command,const Path& output) {
         std::cerr << "sprezzatura: " << e.what() << '\n';
     }
 }
-int dispatch(int argc,char** argv);
+int dispatch(int argc,char** argv,std::ostream& out);
 } // namespace
 
 #ifndef SPREZZATURA_SDK
 int main(int argc,char** argv) {
     try {
-        const int code=dispatch(argc,argv);
+        const int code=dispatch(argc,argv,std::cout);
         events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
         return code;
     } catch (const std::exception& e) {
@@ -371,13 +376,20 @@ int main(int argc,char** argv) {
 #endif
 
 namespace {
-int dispatch(int argc,char** argv) {
+int dispatch(int argc,char** argv,std::ostream& out) {
     if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
-        std::cout << help;
+        out << help;
         return 0;
     }
     std::string command=argv[1];
-    if (command=="wfrows") return prepared_main(argc-1,argv+1);
+    if (command=="wfrows") {
+#ifdef SPREZZATURA_SDK
+        return prepared_sdk(argc-1,argv+1,out,stopped);
+#else
+        return prepared_main(argc-1,argv+1);
+#endif
+    }
+    const auto emit=[&out](const std::string& json,int code=0) { return emit_to(out,json,code); };
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");
@@ -493,8 +505,8 @@ int dispatch(int argc,char** argv) {
             const auto state=parse_json(view).at("state").str();
             const bool open=state=="running" || state=="warning" || state=="unknown";
             if (once) return emit(view,code);
-            std::cout << events::describe(view) << '\n' << std::flush;
-            if (!std::cout) throw std::runtime_error("cannot write result");
+            out << events::describe(view) << '\n' << std::flush;
+            if (!out) throw std::runtime_error("cannot write result");
             if (!open) return code;
             for (double waited=0; waited<interval && !stopped.load(); waited+=0.05)
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -603,6 +615,12 @@ int dispatch(int argc,char** argv) {
         return emit(scroll ? scroll_tiles(config,o) : run_sheets(config,o));
     }
     if (command=="verify") {
+        if (scroll && args.has("--config")) {
+            const auto config=args.take("--config");
+            args.check();
+            const auto report=verify_sweeps(config,o.output,o.binary_sha256);
+            return emit(report,parse_json(report).at("global_converged").boolean()?0:3);
+        }
         std::size_t chunk=0;
         if (args.has("--chunk")) {
             chunk=parse_json(args.take("--chunk")).size_value();
@@ -642,7 +660,7 @@ int dispatch(int argc,char** argv) {
 
 #ifdef SPREZZATURA_SDK
 // In-process C ABI of the workflow. One call runs at a time in a process:
-// the cancellation flag, the event log and the result stream are shared.
+// the cancellation flag and the event log are shared.
 namespace {
 std::mutex sdk_lock;
 // Generated by CMake from apps/native/catalogue.json.
@@ -656,15 +674,6 @@ char* sdk_copy(const std::string& text) {
     return p;
 }
 
-// Capture std::cout for the duration of one call and restore it on every path.
-struct Capture {
-    std::ostringstream text;
-    std::streambuf* previous;
-    Capture() : previous(std::cout.rdbuf(text.rdbuf())) {}
-    ~Capture() { std::cout.rdbuf(previous); }
-    Capture(const Capture&)=delete;
-    Capture& operator=(const Capture&)=delete;
-};
 } // namespace
 
 extern "C" {
@@ -684,11 +693,11 @@ SZ_API int sz_identity_v1(char sha256[65]) {
     }
 }
 
-SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** error) {
+SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** error) try {
     if (!result || !error) return SZ_INVALID;
     *result=nullptr;
     *error=nullptr;
-    if (count && !args) return SZ_INVALID;
+    if (result==error || (count && !args) || count>=std::numeric_limits<int>::max()) return SZ_INVALID;
     for (size_t i=0;i<count;++i) if (!args[i]) return SZ_INVALID;
     std::unique_lock guard(sdk_lock,std::try_to_lock);
     if (!guard.owns_lock()) {
@@ -705,9 +714,10 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
     int code=1;
     std::string out, failure;
     try {
-        Capture capture;
+        std::ostringstream output;
+        output.imbue(std::locale::classic());
         try {
-            code=dispatch(static_cast<int>(owned.size()),argv.data());
+            code=dispatch(static_cast<int>(owned.size()),argv.data(),output);
             events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
         } catch (const std::exception& e) {
             const auto kind=error_class(e), text=error_text(e);
@@ -721,7 +731,7 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
             failure="failure error: unknown failure";
             code=1;
         }
-        out=capture.text.str();
+        out=std::move(output).str();
     } catch (...) {
         failure="resource error: cannot capture the result";
         code=1;
@@ -736,6 +746,10 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
         return SZ_NO_MEMORY;
     }
     return code;
+} catch (...) {
+    // No allocation failure in argument or diagnostic construction may
+    // unwind through the C ABI. Both output slots are still null.
+    return SZ_NO_MEMORY;
 }
 
 SZ_API void sz_cancel_v1(void) {

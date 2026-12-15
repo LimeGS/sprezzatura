@@ -5,6 +5,7 @@
 #include "prepare_detail.hpp"
 #include "stream_worker.hpp"
 #include "system_error.hpp"
+#include "transactions.hpp"
 
 #include <openssl/evp.h>
 
@@ -26,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <poll.h>
+#include <set>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -68,6 +70,10 @@ std::string sha256(const U8* data, Index size) {
     return hex(digest, length);
 }
 
+std::string digest(const std::string& value) {
+    return sha256(reinterpret_cast<const U8*>(value.data()), value.size());
+}
+
 Json whole(std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); }
 
 Json real(double v) {
@@ -84,14 +90,22 @@ Dims dims(const Json& j) {
     return {a[0].size_value(), a[1].size_value(), a[2].size_value()};
 }
 
-void write_text(const Path& path, const std::string& text) {
+// The record commits an archive. The manifest commits the entire signed grid.
+// Hold the directory lease throughout, including the last rename.
+void write_atomic(const Path& path, const void* data, Index size) {
     const auto partial = path.parent_path()/("."+path.filename().string()+".partial");
-    {
-        std::ofstream file(partial, std::ios::binary|std::ios::trunc);
-        file.exceptions(std::ios::failbit|std::ios::badbit);
-        file << text;
-    }
+    fs::remove(partial);
+    std::ofstream file(partial, std::ios::binary|std::ios::trunc);
+    file.exceptions(std::ios::failbit|std::ios::badbit);
+    file.write(static_cast<const char*>(data), std::streamsize(size));
+    file.close();
+    transaction::sync_path(partial);
     fs::rename(partial, path);
+    transaction::sync_path(path.parent_path());
+}
+
+void write_text(const Path& path, const std::string& text) {
+    write_atomic(path, text.data(), text.size());
 }
 
 struct Window {
@@ -144,6 +158,7 @@ Settings parse(const Path& file, const Path& root) {
     if (plan.has("air_max") && !plan.at("air_max").is_null()) s.air_max = plan.at("air_max").number();
     s.batch = plan.at("batch").size_value();
     if (plan.has("compile") && plan.at("compile").boolean()) s.engine = "compile";
+    std::set<Dims> unique;
     for (const auto& w : plan.at("windows").array()) {
         Window window{w.at("id").str(), dims(w.at("lo_zyx")), dims(w.at("shape_zyx")), {}};
         // Window ids name their grid key: wZZZZ_YYYY_XXXX.
@@ -162,13 +177,13 @@ Settings parse(const Path& file, const Path& root) {
             require(window.shape[d] >= 2*s.ratio && window.shape[d] <= 1024 &&
                     window.lo[d]%s.ratio == phase, "windows must share the field lattice");
         }
+        require(unique.insert(window.key).second, "duplicate winding window key");
         s.windows.push_back(std::move(window));
     }
     require(!s.windows.empty(), "the plan has no winding window");
 
     const auto count = [&](const char* key, Index fallback, Index low, Index high) {
-        if (!j.has(key)) return fallback;
-        const auto n = j.at(key).size_value();
+        const auto n = j.has(key) ? j.at(key).size_value() : fallback;
         require(n >= low && n <= high, std::string("winding stream value out of range: ") + key);
         return n;
     };
@@ -202,7 +217,7 @@ public:
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
                                         const std::vector<std::vector<U8>>& ct,
-                                        const std::vector<bool>& air) {
+                                        const std::vector<U8>& air) {
         const auto le32 = [](std::uint32_t v, U8* out) {
             for (int b = 0; b < 4; ++b) out[b] = U8(v >> (8*b));
         };
@@ -230,29 +245,87 @@ public:
     }
 };
 
-bool retained(const Path& tiles, const Window& w) {
+bool valid_sha(const std::string& value) {
+    return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+// A script digest identifies only its launcher. The selected provider can
+// explicitly attest the package and precision without loading any weights.
+// Keep old scripts usable for a fresh prediction, never for cache hits.
+Json runtime(const Path& provider, const std::set<std::string>& devices,
+             const std::string& engine, const std::function<bool()>& stop) {
+    std::ifstream file(provider, std::ios::binary);
+    char header[512];
+    file.read(header, sizeof header);
+    const std::string_view prefix(header, std::size_t(file.gcount()));
+    if (!prefix.starts_with("#!")) return Json(std::string("compiled-provider"));
+    if (prefix.find("# sprezzatura-winding-identity-v1") == std::string_view::npos) return Json();
+
+    std::vector<std::string> args{provider.string(), "--winding-identity", engine};
+    args.insert(args.end(), devices.begin(), devices.end());
+    stream::Worker probe(std::move(args), stop, "winding provider identity");
+    U8 head[4];
+    probe.receive(head, 4);
+    Index size = 0;
+    for (int i = 0; i < 4; ++i) size |= Index(head[i]) << (8*i);
+    require(size > 0 && size <= 65536, "invalid winding identity length");
+    std::string data(size, '\0');
+    probe.receive(reinterpret_cast<U8*>(data.data()), size);
+    probe.finish();
+    const auto info = parse_json(data);
+    require(info.at("schema").str() == "sprezzatura-winding-identity-v1" &&
+            valid_sha(info.at("implementation_sha256").str()) &&
+            info.at("devices").object().size() == devices.size(), "invalid winding provider identity");
+    for (const auto& name : devices) {
+        const auto& profile = info.at("devices").at(name);
+        require(!profile.at("precision").str().empty() && !profile.at("engine").str().empty(),
+                "missing winding provider precision or engine");
+    }
+    return info;
+}
+
+std::vector<U8> window_bytes(const ArrayReader& reader, const Window& w) {
+    std::vector<U8> bytes(w.shape[0]*w.shape[1]*w.shape[2]);
+    reader.bytes(w.lo, {w.lo[0]+w.shape[0], w.lo[1]+w.shape[1], w.lo[2]+w.shape[2]}, bytes.data());
+    return bytes;
+}
+
+Json window_record(const Window& w, const std::string& identity, const std::string& device,
+                   const std::string& ct, const std::string& archive) {
+    return Json(Json::Object{{"schema", Json(std::string("sprezzatura-winding-window-v2"))},
+        {"id", Json(w.id)}, {"lo_zyx", triple(w.lo)}, {"shape_zyx", triple(w.shape)},
+        {"device", Json(device)}, {"run_sha256", Json(identity)},
+        {"ct_sha256", Json(ct)}, {"sha256", Json(archive)}});
+}
+
+bool retained(const Path& tiles, const Window& w, const ArrayReader& reader,
+              const std::string& identity, const std::set<std::string>& devices) {
     const auto record = tiles/(w.id+".json"), archive = tiles/(w.id+".npz");
-    std::error_code ec;
-    if (!fs::is_regular_file(record, ec) || !fs::is_regular_file(archive, ec)) return false;
+    if (!fs::is_regular_file(fs::symlink_status(record)) ||
+        !fs::is_regular_file(fs::symlink_status(archive))) return false;
+    Json saved;
     try {
-        const auto j = read_json(record);
-        return dims(j.at("lo_zyx")) == w.lo && dims(j.at("shape_zyx")) == w.shape &&
-               j.at("sha256").str() == file_hash(archive);
+        saved = read_json(record);
+        if (saved.at("run_sha256").str() != identity ||
+            !devices.contains(saved.at("device").str())) return false;
     } catch (const std::exception&) {
         return false;
     }
+    const auto bytes = window_bytes(reader, w);
+    return saved.dump() == window_record(w, identity, saved.at("device").str(),
+                                         sha256(bytes.data(), bytes.size()), file_hash(archive)).dump();
 }
 
 struct Batch {
     std::vector<const Window*> windows;
     std::vector<std::vector<U8>> ct;
-    std::vector<bool> air;
+    std::vector<U8> air;
 };
 
 struct Reply {
     const Window* window = nullptr;
     std::vector<U8> archive;
-    std::string ct_sha256;
+    std::string ct_sha256, device;
 };
 
 // --- sign synchronisation over the window grid ---------------------------------------
@@ -276,7 +349,9 @@ Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Di
     const auto count = prob.data.size();
     const auto take = [&](const char* key, Index channels) {
         auto a = load_npz(archive, key);
-        require(a.data.size() == count*channels, std::string("winding tile member mismatch: ") + key);
+        auto expected = prob.shape;
+        if (channels != 1) expected.push_back(channels);
+        require(a.shape == expected, std::string("winding tile member mismatch: ") + key);
         return a;
     };
     const auto feather = take("feather", 1), phase = take("phase", 1);
@@ -287,10 +362,15 @@ Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Di
     r.normal.resize(count);
     r.gradient.resize(count);
     for (Index i = 0; i < count; ++i) {
+        require(prob.data[i] >= 0 && prob.data[i] <= 1 && feather.data[i] >= 0 &&
+                std::isfinite(float(feather.data[i])) && std::isfinite(float(phase.data[i])),
+                "invalid winding probability, feather or phase");
         r.probability[i] = float(prob.data[i]);
         r.feather[i] = float(feather.data[i]);
         r.phase[i] = float(phase.data[i]);
         for (int d = 0; d < 3; ++d) {
+            require(std::isfinite(float(normal.data[3*i+d])) && std::isfinite(gradient.data[3*i+d]),
+                    "invalid winding normal or gradient");
             r.normal[i][d] = float(normal.data[3*i+d]);
             r.gradient[i][d] = gradient.data[3*i+d];
         }
@@ -499,17 +579,17 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
 
 std::string winding_stream(const Path& config, const Path& provider, const Path& checkpoint,
                            const std::string& devices, const RunOptions& options) {
-    require(provider.is_absolute(), "the provider path must be absolute");
+    require(provider.is_absolute() && !access(provider.c_str(), X_OK),
+            "the provider must be an executable absolute path");
+    require(valid_sha(options.binary_sha256), "invalid winding caller identity");
     const auto root = fs::absolute(options.output);
-    const auto s = parse(config, root);
     const auto folder = root/"winding-surface", tiles = folder/"tiles";
-    const auto manifest = folder/"winding_tiles.json";
+    transaction::Lease lease(folder, false);
+    const auto manifest = folder/"winding_tiles.json", receipt = folder/"winding_receipt.json";
+    const bool sealed = fs::exists(fs::symlink_status(manifest));
+    const auto plan_hash = file_hash(folder/"PLAN.json"), config_hash = file_hash(config);
+    const auto s = parse(config, root);
     Json::Object result;
-    if (fs::exists(manifest)) {
-        result["status"] = Json(std::string("READY"));
-        result["manifest"] = Json(manifest.string());
-        return Json(result).dump();
-    }
     std::vector<std::string> names;
     for (std::size_t at = 0; at <= devices.size();) {
         const auto end = std::min(devices.find(',', at), devices.size());
@@ -522,16 +602,55 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     require(extent.size() == 3, "winding stream needs rank-three ZYX uint8 CT");
     for (const auto& w : s.windows)
         for (int d = 0; d < 3; ++d)
-            require(w.lo[d]+w.shape[d] <= extent[d], "winding window outside the CT");
-    fs::create_directories(tiles);
-    const auto weights = file_hash(checkpoint);
+            require(w.lo[d] <= extent[d] && w.shape[d] <= extent[d]-w.lo[d],
+                    "winding window outside the CT");
+    if (!sealed) fs::create_directories(tiles);
+    require(fs::is_directory(fs::symlink_status(tiles)), "invalid winding tile directory");
+    const auto weights = file_hash(checkpoint), launcher = file_hash(provider);
     const auto begin = Clock::now();
     const auto stop = [&] { return bool(options.stop && options.stop()); };
+    const auto pause = [&](Index completed) {
+        return Json(Json::Object{{"status", Json(std::string("PAUSED"))},
+             {"windows_done", whole(completed)}, {"windows", whole(s.windows.size())}}).dump();
+    };
+    if (stop()) return pause(0);
+    // Repeating a device only changes concurrency. Pin the distinct profiles.
+    const std::set<std::string> profiles(names.begin(), names.end());
+    Json::List devices_used;
+    for (const auto& name : profiles) devices_used.emplace_back(name);
+    Json implementation;
+    try {
+        implementation = runtime(provider, profiles, s.engine, stop);
+    } catch (...) {
+        if (stop()) return pause(0);
+        throw;
+    }
+    const bool reusable = !implementation.is_null();
+    const Json identity(Json::Object{
+        {"schema", Json(std::string("sprezzatura-winding-run-v2"))},
+        {"model", Json(std::string(recipe_name))}, {"binary_sha256", Json(options.binary_sha256)},
+        {"plan_sha256", Json(plan_hash)}, {"checkpoint_sha256", Json(weights)},
+        {"provider_sha256", Json(launcher)}, {"runtime", implementation},
+        {"devices", Json(std::move(devices_used))}, {"engine", Json(s.engine)}, {"batch", whole(s.batch)},
+        {"ct_path_sha256", Json(digest(fs::canonical(s.ct).string()))},
+        {"ct_shape_zyx", triple({extent[0], extent[1], extent[2]})}});
+    const auto run_hash = digest(identity.dump());
+    auto confirm = [&] {
+        require(file_hash(folder/"PLAN.json") == plan_hash && file_hash(config) == config_hash &&
+                file_hash(provider) == launcher && file_hash(checkpoint) == weights,
+                "winding inputs changed during inference");
+    };
 
     std::vector<const Window*> todo;
-    for (const auto& w : s.windows)
-        if (!retained(tiles, w)) todo.push_back(&w);
+    for (const auto& w : s.windows) {
+        if (stop()) return pause(0);
+        if (!reusable || !retained(tiles, w, reader, run_hash, profiles)) {
+            require(!sealed, "incompatible or damaged published winding grid, use a new plan directory");
+            todo.push_back(&w);
+        }
+    }
     const Index kept = s.windows.size()-todo.size();
+    result["reusable"] = Json(reusable);
     std::stable_sort(todo.begin(), todo.end(),
                      [](const Window* a, const Window* b) { return a->shape < b->shape; });
     std::vector<std::vector<const Window*>> batches;
@@ -550,12 +669,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
             workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
-        const auto paused = [&] {
-            result["status"] = Json(std::string("PAUSED"));
-            result["windows_done"] = whole(kept+done);
-            result["windows"] = whole(s.windows.size());
-            return Json(result).dump();
-        };
+        const auto paused = [&] { return pause(kept+done); };
         try {
             for (auto& worker : workers) worker->ready();
         } catch (...) {
@@ -580,7 +694,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                     if (stop()) break;
                     const auto t0 = Clock::now();
                     Batch b{windows, std::vector<std::vector<U8>>(windows.size()),
-                            std::vector<bool>(windows.size())};
+                            std::vector<U8>(windows.size())};
                     std::atomic<Index> next{0};
                     std::exception_ptr inner;
                     const auto read = [&] {
@@ -588,10 +702,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                             for (Index k; (k = next.fetch_add(1)) < windows.size();) {
                                 const auto& w = *windows[k];
                                 auto& bytes = b.ct[k];
-                                bytes.resize(w.shape[0]*w.shape[1]*w.shape[2]);
-                                reader.bytes({w.lo[0], w.lo[1], w.lo[2]},
-                                             {w.lo[0]+w.shape[0], w.lo[1]+w.shape[1], w.lo[2]+w.shape[2]},
-                                             bytes.data());
+                                bytes = window_bytes(reader, w);
                                 const auto [low, high] = std::minmax_element(bytes.begin(), bytes.end());
                                 const bool invalid = s.invalid && *low == *s.invalid && *high == *s.invalid;
                                 const bool dark = s.air_max && double(*high) <= *s.air_max;
@@ -616,8 +727,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         });
         std::atomic<Index> active{workers.size()};
         std::vector<std::thread> dispatchers;
-        for (auto& worker : workers)
-            dispatchers.emplace_back([&, w = worker.get()] {
+        for (Index i = 0; i < workers.size(); ++i)
+            dispatchers.emplace_back([&, w = workers[i].get(), device = names[i]] {
                 try {
                     Batch b;
                     while (ready.pop(b)) {
@@ -625,7 +736,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                         for (Index k = 0; k < b.windows.size(); ++k) {
                             if (b.air[k]) ++air;
                             written.push({b.windows[k], std::move(archives[k]),
-                                          sha256(b.ct[k].data(), b.ct[k].size())});
+                                          sha256(b.ct[k].data(), b.ct[k].size()), device});
                         }
                     }
                 } catch (...) { fail(); }
@@ -642,20 +753,10 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                         const auto t0 = Clock::now();
                         const auto& w = *r.window;
                         const auto archive = tiles/(w.id+".npz");
-                        const auto partial = tiles/("."+w.id+".npz.partial");
-                        {
-                            std::ofstream file(partial, std::ios::binary|std::ios::trunc);
-                            file.exceptions(std::ios::failbit|std::ios::badbit);
-                            file.write(reinterpret_cast<const char*>(r.archive.data()),
-                                       std::streamsize(r.archive.size()));
-                        }
-                        fs::rename(partial, archive);
-                        Json::Object record;
-                        record["sha256"] = Json(sha256(r.archive.data(), r.archive.size()));
-                        record["ct_sha256"] = Json(r.ct_sha256);
-                        record["lo_zyx"] = triple(w.lo);
-                        record["shape_zyx"] = triple(w.shape);
-                        write_text(tiles/(w.id+".json"), Json(std::move(record)).dump() + "\n");
+                        write_atomic(archive, r.archive.data(), r.archive.size());
+                        const auto record = window_record(w, run_hash, r.device, r.ct_sha256,
+                                                          sha256(r.archive.data(), r.archive.size()));
+                        write_text(tiles/(w.id+".json"), record.dump() + "\n");
                         write_ns += Index(seconds(t0)*1e9);
                         const auto count = ++done;
                         std::lock_guard lock(report_guard);
@@ -687,12 +788,19 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     auto audit = synchronise(s, tiles, signs, threads);
     const double h = s.voxel*double(s.ratio);
     Json::List items, sign_list;
+    std::string record_hashes;
     for (Index i = 0; i < s.windows.size(); ++i) {
         const auto& w = s.windows[i];
         Json::Object item;
         item["id"] = Json(w.id);
         item["path"] = Json("tiles/"+w.id+".npz");
-        item["sha256"] = Json(file_hash(tiles/(w.id+".npz")));
+        const auto record_path = tiles/(w.id+".json");
+        const auto archive_hash = file_hash(tiles/(w.id+".npz"));
+        const auto record = read_json(record_path);
+        require(record.at("sha256").str() == archive_hash && record.at("run_sha256").str() == run_hash,
+                "winding tile changed during synchronisation");
+        record_hashes += file_hash(record_path);
+        item["sha256"] = Json(archive_hash);
         item["origin_xyz"] = Json(Json::List{real(s.origin[0]+double(w.lo[2])*s.voxel),
                                              real(s.origin[1]+double(w.lo[1])*s.voxel),
                                              real(s.origin[2]+double(w.lo[0])*s.voxel)});
@@ -711,7 +819,21 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     document["tiles"] = Json(std::move(items));
     document["tile_signs"] = Json(std::move(sign_list));
     document["sync"] = audit;
-    write_text(manifest, Json(std::move(document)).dump() + "\n");
+    const auto text = Json(std::move(document)).dump() + "\n";
+    const Json proof(Json::Object{{"schema", Json(std::string("sprezzatura-winding-receipt-v1"))},
+        {"identity", identity}, {"records_sha256", Json(digest(record_hashes))},
+        {"manifest_sha256", Json(digest(text))}});
+    if (stop()) return pause(s.windows.size());
+    confirm();
+    if (sealed) {
+        require(file_hash(manifest) == digest(text) && file_hash(receipt) == digest(proof.dump() + "\n"),
+                "damaged winding manifest or receipt");
+    } else {
+        // Publish the manifest last. A crash before this point leaves only a partial grid.
+        write_text(receipt, proof.dump() + "\n");
+        write_text(manifest, text);
+    }
+    result["receipt"] = Json(receipt.string());
 
     result["status"] = Json(std::string("READY"));
     result["manifest"] = Json(manifest.string());

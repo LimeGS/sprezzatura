@@ -23,13 +23,15 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
 
 ## Flow
 
-1. The host keeps every window whose record (`tiles/<id>.json`) matches its archive.
+1. The host takes an exclusive lease on the private local plan directory.
+   It checks the run identity, CT bytes, worker device and archive against each record in `tiles/<id>.json`.
+   Only matching windows are reusable.
 2. Read threads decode the remaining windows, sorted by shape and grouped in batches. A
    window whose samples all equal the plan's `invalid_value`, or none exceeds `air_max`,
    is marked as air.
 3. One PyTorch worker per device (`sprezzatura-ai winding-surface DEVICE CHECKPOINT STAGE
-   --stream RATIO SPACING INVALID BATCH ENGINE`) runs the model in bf16 with channels-last
-   layout and reduces each window on the device with
+   --stream RATIO SPACING INVALID BATCH ENGINE`) runs the model with BF16 autocast
+   on supported CUDA devices and FP32 otherwise. It reduces each window on the device with
    `winding_surface_scroll.reduce_window`: oriented normals, phase, unsmoothed phase
    gradient, feather and embedding at every field node. Air windows get empty arrays
    without the model. The reply is one uncompressed NPZ per window, the same archive the
@@ -44,6 +46,36 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
    Field tiles of the Python scroll plan and native resident grids import it with a box
    filter.
 
+## Recovery and publication
+
+Use immutable inputs for the duration of each call. Keep the provider environment fixed.
+A run records the executable or SDK SHA-256, provider and checkpoint digests, plan digest,
+resolved CT path digest, CT shape, model, effective batch size, engine and device profiles.
+The plan fixes the window grid, CT spacing, origin, frame, reduction and air rules.
+Each version 2 record binds a window ID, box, actual device, decoded CT bytes and NPZ
+digest to that run. Unidentified legacy records do not qualify.
+
+- An interrupted run has no manifest. The host replaces each unmatched window and
+  recomputes signs across the entire grid. A changed CT sample affects every containing window.
+- The host saves `winding_receipt.json` before the final atomic rename of `winding_tiles.json`.
+  The receipt contains the run identity, SHA-256 of the ordered concatenated record digests
+  and SHA-256 of the exact manifest bytes.
+- A published grid is immutable. Reopening it reads the requested CT windows, checks the
+  archives, recomputes signs and compares the receipt and manifest before reporting `READY`.
+  This costs I/O but does not run the model. A legacy publication without the receipt fails.
+  Keep old outputs for review. Use a new plan directory for changed inputs, changed software
+  or a damaged publication. Regenerate dependent field products under that new identity.
+
+Compiled providers must identify their implementation through their executable bytes
+and device settings. A script can declare `# sprezzatura-winding-identity-v1` in its
+first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEVICE...`
+before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes
+of UTF-8 JSON on the private socket. The reply has schema `sprezzatura-winding-identity-v1`,
+a lowercase `implementation_sha256` and a `devices` map giving `precision` and `engine`
+for each device. The bundled PyTorch script hashes its interpreter, installed model package
+and observation helper. A script without that declaration can predict once.
+The result reports `reusable: false`. An interrupted run with that script repeats all windows.
+
 ## Wire protocol
 
 Request: `B`, a little-endian uint32 count, then per window four uint32 (Z, Y, X, flags;
@@ -53,11 +85,12 @@ transport and the bounded channel shared with `sprezzatura fibres`.
 
 ## Limits
 
-- Native resident field grids import the global manifest: tiles outside the grid are
-  skipped, the rest are cropped to it, and the stored gradients, feathers and signs are
-  used without another synchronisation. The disk (`scroll prepare`) workflow refuses
-  reduced tiles for now. AFV winding cuts read the cropped probability, phase,
-  embedding and feather but not the signs.
+- Resident field grids and [disk preparation](native-prepare-grid.md) import
+  global manifests. Both skip tiles outside the grid and crop the rest.
+  Both use stored gradients, feather weights and signs without another synchronisation.
+  Each retained archive still needs to fit in memory during decoding.
+  AFV winding cuts read the cropped probability, phase, embedding and feather
+  but ignore the signs.
 - Several disconnected components are turned outward together, not one by one.
 - The CT must be a local uint8 copy; remote Zarr is not read.
 - No GPU run and no real scan back these statements yet.

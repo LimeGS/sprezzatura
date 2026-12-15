@@ -38,6 +38,16 @@ attempt() {
     fi
 }
 
+# Apply the same input checks to streamed fibre rows before preparing a grid.
+"$3" --reduced-fixture "$work/paired"
+ln "$work/paired/pairs.bin" "$root/second-link.bin"
+make_job paired-grid '"sprezzatura","scroll","prepare","--config","paired/source.json"' \
+    ',"config_sha256":"'"$(hash "$work/paired/source.json")"'"'
+attempt 1
+test ! -e "$work/paired-grid"
+rm "$root/second-link.bin"
+attempt 0 COMPLETE
+
 # A trusted manifest must not bring an external hard-linked archive into the worker.
 "$3" --fixture "$work/frozen"
 ln "$work/frozen/tiles/left.npz" "$root/linked.npz"
@@ -149,6 +159,47 @@ sed 's/"mode":"session"/"method":"schwarz"/' "$work/prepared.json" > "$work/grid
 sweep=',"config_sha256":"'"$(hash "$work/grid.json")"'"'
 make_job disk '"sprezzatura","scroll","solve","--config","grid.json"' "$sweep"
 attempt 0 COMPLETE
+
+# A sweep audit requires the exact recipe and workspace manifest. It
+# cannot advance a paused solve, switch to a merge or accept --chunk.
+solver='"sprezzatura","scroll","solve","--config","grid.json"'
+audit='"sprezzatura","scroll","verify","--config","grid.json"'
+disk_pin=',"manifest_sha256":"'"$(hash "$work/disk/receipt.json")"'"'
+make_job disk "$audit" "$sweep$disk_pin"
+attempt 0 '"global_converged":true'
+make_job disk "$audit" "$sweep"
+attempt 1
+make_job disk "$audit" "$disk_pin"
+attempt 1
+make_job disk "$audit,"'"--chunk","32"' "$sweep$disk_pin"
+attempt 1
+make_job tiles "$audit" "$sweep$pin"
+attempt 1
+make_job disk '"sprezzatura","scroll","verify"' "$disk_pin"
+attempt 1
+cp "$work/grid.json" "$work/copy.json"
+make_job disk '"sprezzatura","scroll","verify","--config","copy.json"' "$sweep$disk_pin"
+attempt 1
+make_job paused "$solver,"'"--keep-sweeps","0"' "$sweep"
+attempt 1
+test ! -e "$work/paused"
+make_job paused "$solver,"'"--sweeps","0"' "$sweep"
+attempt 3 PAUSED
+paused_pin=',"manifest_sha256":"'"$(hash "$work/paused/receipt.json")"'"'
+log_hash=$(hash "$work/paused.events.jsonl")
+make_job paused "$audit" "$sweep$paused_pin"
+attempt 3 '"global_converged":false'
+test "$(hash "$work/paused.events.jsonl")" = "$log_hash"
+test ! -e "$work/paused/sweep-1"
+make_job paused "$solver,"'"--keep-sweeps","1"' "$sweep$paused_pin"
+attempt 0 COMPLETE
+test -e "$work/paused/sweep-0/PRUNED"
+test ! -e "$work/paused/sweep-0/field.npy"
+make_job paused "$audit" "$sweep$paused_pin"
+attempt 0 '"field":"sweep-1/field.npy"'
+printf x >>"$work/paused/sweep-1/field.npy"
+attempt 1
+
 printf x >>"$work/product/field/data/field.npy"
 make_job product '"sprezzatura","verify"' "$locked"
 attempt 1

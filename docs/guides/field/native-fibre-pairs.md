@@ -2,8 +2,8 @@
 
 The fibre stream writes same-fibre pairs to `pairs.bin`. Two points of one
 fibre lie on one sheet, so the field has the same winding at both. The
-reader turns each pair into one field constraint row. A resident workflow
-uses the rows in the field stage.
+reader turns each pair into one field constraint row. Both the resident field stage and
+[global disk sweeps](native-sweeps.md) consume these rows.
 
 ## Recipe
 
@@ -45,8 +45,8 @@ The reader converts each point to physical micrometres and takes the
 trilinear stencil of the field grid at that point. A row states that the
 field at the first point equals the field at the second point. The row
 weight is `weight` times the pair weight. Rows keep the record order. The
-reader converts records on up to eight threads, and the rows do not depend
-on the thread count.
+resident reader converts records on up to eight threads. The disk reader
+checks the support mask in record order using bounded crops.
 
 A pair gives no row in these cases:
 
@@ -63,10 +63,22 @@ weight outside 0 to 1, a family above 1 and nonzero high tag bytes. It
 rejects the file when the rows exceed `max_pairs`. The reader checks
 SHA-256 before and after reading. The workflow confirms the digest itself.
 
+## Disk preparation and verification
+
+Supply the same `fibres` object to [disk preparation](native-prepare-grid.md).
+The generated `complete/solve.json` pins the file path and digest.
+The disk solver rebuilds up to 4,096 rows per page from whole records.
+Each nonzero corner requires support in the saved observation mask.
+A failed import discards all pages, including pages before a row-limit error.
+Set `solver.spill_rows` to true to page the local solver rows too.
+
+Check `stencil_rows` in the solver receipt. Zero rows means no pair
+contributed. The separate `pair_rows` count covers only integer node pairs.
+[Streamed verification](native-stream-verify.md) rebuilds the same pages.
+
 ## Limits
 
-* The route needs a resident run. Paged grids, Schwarz and streamed
-  verification reject it.
+* The separate resident `solve_schwarz` route still requires discrete pairs.
 * The default weight and the least weight have no calibration on a real
   scroll.
 * No run has used a `pairs.bin` of a real scan.

@@ -6,12 +6,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,6 +26,74 @@ void expect(bool ok, const std::string& what) {
         ++failures;
         std::cerr << "FAIL: " << what << '\n';
     }
+}
+
+void host_handler(int) {}
+
+bool host_handlers() {
+    for (int signal : {SIGINT, SIGTERM, SIGPIPE}) {
+        struct sigaction action{};
+        if (sigaction(signal, nullptr, &action) || action.sa_handler != host_handler) return false;
+    }
+    return true;
+}
+
+// Cancel on the first complete event. This exercises the commit boundary
+// without relying on a timeout, file polling or a particular CPU speed.
+struct CancelAfterCommit : std::stringbuf {
+    bool cancelled = false;
+    bool reconfigured = false;
+    void imbue(const std::locale&) override { reconfigured = true; }
+    int sync() override {
+        if (!cancelled && str().ends_with('\n')) {
+            cancelled = true;
+            expect(host_handlers(), "wfrows preserves host signals during a solve");
+            sz_cancel_v1();
+        }
+        return 0;
+    }
+};
+
+void check_wfrows(const fs::path& scratch) {
+    const int signals[] = {SIGINT, SIGTERM, SIGPIPE};
+    struct sigaction saved[3]{}, action{};
+    action.sa_handler = host_handler;
+    sigemptyset(&action.sa_mask);
+    for (int i = 0; i < 3; ++i)
+        expect(sigaction(signals[i], &action, &saved[i]) == 0, "install host handler");
+
+    const auto rows = (scratch / "ramp.rows").string();
+    const auto run = (scratch / "wfrows").string();
+    const auto flags = std::cout.flags();
+    const auto precision = std::cout.precision();
+    const auto missing = sprezzatura::run({"wfrows", "--events", "solve", rows, run, "8"});
+    expect(missing.code == 1 && missing.error.starts_with("io error: open") && missing.json.empty(),
+           "wfrows returns the I/O diagnostic through the ABI");
+    expect(host_handlers(), "wfrows preserves host signals on error");
+
+    std::ofstream(rows) << "WFROWS1 1 1 4 1 3\n0 2\n1 1 2 0 -1 1 1\n1 1 2 1 -1 2 1\n1 1 2 2 -1 3 1\n";
+    CancelAfterCommit events;
+    auto* previous = std::cerr.rdbuf(&events);
+    const auto paused = sprezzatura::run({"wfrows", "--events", "solve", rows, run, "8"});
+    std::cerr.rdbuf(previous);
+    expect(!events.reconfigured, "wfrows preserves the host event buffer locale");
+    expect(events.cancelled && events.str().find("IterationCommitted") != std::string::npos,
+           "wfrows publishes a committed step");
+    expect(paused.code == 130 && paused.error.empty() && paused.json.find("\"iterations\":1,") != std::string::npos,
+           "wfrows cancellation returns a one-step result");
+    expect(host_handlers(), "wfrows preserves host signals after cancellation");
+    const auto verified = sprezzatura::run({"wfrows", "verify", rows, run});
+    expect(verified.code == 2 && verified.error.empty() && verified.json == paused.json,
+           "wfrows verify reports the paused checkpoint with code 2");
+    const auto resumed = sprezzatura::run({"wfrows", "resume", rows, run, "8"});
+    const auto direct = sprezzatura::run({"wfrows", "solve", rows, run + "-direct", "8"});
+    expect(resumed.ok() && resumed.error.empty() && direct.ok() && resumed.json == direct.json &&
+           resumed.json.find("\"converged\":true") != std::string::npos,
+           "wfrows resumes after cancellation to the uninterrupted result");
+    expect(host_handlers(), "wfrows preserves host signals after success");
+    expect(std::cout.flags() == flags && std::cout.precision() == precision, "wfrows preserves host output format");
+    for (int i = 0; i < 3; ++i)
+        expect(sigaction(signals[i], &saved[i], nullptr) == 0, "restore host handler");
 }
 
 std::string now_utc() {
@@ -72,7 +142,6 @@ int main(int argc, char** argv) {
     std::set<std::string> seen;
     for (const auto& command : commands) {
         expect(seen.insert(command).second, "catalogue command is unique: " + command);
-        if (command == "wfrows") continue;  // the standalone solver parses its own words
         std::vector<std::string> words;
         for (std::size_t a = 0, b; a < command.size(); a = b + 1) {
             b = command.find(' ', a);
@@ -107,6 +176,10 @@ int main(int argc, char** argv) {
     const char* null_word[] = {nullptr};
     expect(sz_run_v1(null_word, 1, &out, &err) == SZ_INVALID && !out && !err, "null word refused");
     expect(sz_run_v1(nullptr, 0, nullptr, &err) == SZ_INVALID, "null result refused");
+    expect(sz_run_v1(nullptr, 0, &out, &out) == SZ_INVALID && !out, "aliased result slots refused");
+    expect(sz_run_v1(null_word, SIZE_MAX, &out, &err) == SZ_INVALID && !out && !err, "invalid count refused");
+
+    check_wfrows(scratch);  // SDK-102 and SDK-103 also apply to the prepared solver.
 
     // SDK-103: cancellation pauses the active call; a concurrent call is refused.
     sprezzatura::cancel();  // idle: no effect on the next call

@@ -18,7 +18,13 @@ build/sprezzatura demo --output scan
 build/sprezzatura verify --output scan/run
 ```
 
-## Use the binary archive
+## Use the binary archives
+
+The CLI and combined archives contain the executable. The SDK and combined
+archives contain the CMake package and the shared and static libraries.
+Set `CMAKE_PREFIX_PATH` to the extracted SDK or combined directory.
+See `docs/ref/workflow-sdk.md` for the C, C++ and Python interfaces.
+Python bindings are available separately.
 
 Run `bin/sprezzatura doctor` to check executable identity. Use
 `bin/sprezzatura demo --output scan` with an unused output name.

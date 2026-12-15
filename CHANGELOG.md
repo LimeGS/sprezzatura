@@ -8,6 +8,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Changed
+- `sprezzatura fibres` and `sprezzatura winding` start the [native model worker](docs/guides/field/native-networks.md) `sprezzatura-nn` when `--provider` is absent. `SPREZZATURA_PROVIDER` names another worker. The PyTorch worker stays available through `--provider`.
+
 ### Added
 - Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) with ASD-STE100 Issue 9 documentation covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
 - In-process workflow SDK: `libsprezzatura` runs every `sprezzatura` command through the C ABI

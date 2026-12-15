@@ -9,6 +9,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 ## [Unreleased]
 
 ### Added
+- In-process workflow SDK: `libsprezzatura` runs every `sprezzatura` command through the C ABI
+  `sz_*_v1` and exports the host C ABI `wf_*_v1`. The `cpp-sdk` install ships the CMake package
+  `Sprezzatura`. Python gains `sprezzatura.workflow`, the generated `sprezzatura.commands`,
+  `relations.robust_weights`, `field.cuda_identity` and cell solves. See
+  [docs/ref/workflow-sdk.md](docs/ref/workflow-sdk.md).
 - Documentation map in [docs/README.md](docs/README.md), sorted into tutorials, how-to guides,
   reference and explanation.
 - Doxygen comments on every public engine header: the C SDK (`engine/include/wf/*.h`)

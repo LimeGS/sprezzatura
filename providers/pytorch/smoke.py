@@ -292,7 +292,32 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 finally:
                     if process.poll() is None:
                         process.kill()
-        self.assertEqual(list(self.stage.iterdir()), [])
+        # The worker leaves only its seconds per stage.
+        files = list(self.stage.iterdir())
+        self.assertTrue(files and all(f.name.startswith("timing-") for f in files))
+        timing = json.loads(files[-1].read_text())
+        self.assertEqual(set(timing), {"batches", "windows", "seconds"})
+        self.assertEqual(
+            set(timing["seconds"]),
+            {"receive", "normalize", "network", "softmax", "measure", "reply"},
+        )
+
+    def test_eigen3(self):
+        """The closed-form 3 by 3 eigen solver agrees with torch.linalg.eigh."""
+        eigen3 = runpy.run_path(str(PROVIDER), run_name="provider")["_eigen3"]
+        g = torch.Generator().manual_seed(3)
+        a = torch.randn(500, 3, 3, generator=g, dtype=torch.float64)
+        a = a @ a.transpose(-1, -2)
+        a[:50] = torch.eye(3, dtype=torch.float64) * 2  # triple root
+        a[50:100] = torch.diag(
+            torch.tensor([1.0, 1.0, 4.0], dtype=torch.float64)
+        )  # double root
+        values, vectors = eigen3(a)
+        expected = torch.linalg.eigh(a)[0]
+        self.assertLess((values - expected).abs().max().item(), 1e-9)
+        residual = a @ vectors - vectors * values.unsqueeze(-2)
+        self.assertLess(residual.abs().max().item(), 1e-8)
+        self.assertLess((vectors.norm(dim=-2) - 1).abs().max().item(), 1e-9)
 
     def test_ridge_nodes(self):
         # Crossed fibre layers: vertical fibres along Y, horizontal fibres along X.

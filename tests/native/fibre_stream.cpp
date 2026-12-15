@@ -79,9 +79,11 @@ int provider(char** argv) {
     const bool both = output_mode == "both", ridge = output_mode == "nodes";
     std::vector<U8> input(window*window*window), full(2*core*core*core), pooled(2*half*half*half);
     U8 head[5];
+    std::size_t batches = 0;
     while (read_all(head, 5)) {
         const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
         if (head[0] != 'B' || !count || count > batch) return 1;
+        ++batches;
         std::vector<U8> reply;
         for (std::size_t i = 0; i < count; ++i) {
             if (!read_all(input.data(), input.size())) return 1;
@@ -142,6 +144,10 @@ int provider(char** argv) {
         if (!write_all("Y", 1) || !write_all(reply.data(), reply.size())) return 1;
         if (mode == "short") return 0;
     }
+    // Seconds per stage, as the real worker leaves them. "untimed" leaves a broken file.
+    std::ofstream(fs::path(argv[4])/("timing-"+std::to_string(getpid())+".json"))
+        << (mode == "untimed" ? "{" : R"({"batches":)"+std::to_string(batches)+
+            R"(,"windows":0,"seconds":{"network":0.25,"reply":0.5}})");
     return 0;
 }
 
@@ -370,6 +376,10 @@ void cases(const Path& root, const Path& exe) {
               receipt.at("windows").at("predicted").size_value() == 60 &&
               receipt.at("devices").size_value() == 2 &&
               receipt.at("absent_chunk_reads").size_value() == 0, "window accounting");
+        const auto& stages = receipt.at("worker_stages");
+        check(stages.at("workers").size_value() == 2 && stages.at("batches").size_value() >= 12 &&
+              stages.at("seconds").at("network").number() == .5 &&
+              stages.at("seconds").at("reply").number() == 1, "worker stage times");
         // The unpooled maps stay packed in memory: 60 cores of two families.
         check(receipt.at("source_maps").at("plain_bytes").size_value() == 60*2*32*32*32 &&
               receipt.at("source_maps").at("held_bytes").size_value() < 60*2*32*32*32/2, "packed source maps");
@@ -610,6 +620,18 @@ void cases(const Path& root, const Path& exe) {
         RunOptions options;
         options.output = root/"run0";
         reject([&] { fibre_stream(config, exe, weights, "cpu", options); });
+    }
+    // A broken stage-time file leaves the run valid and the receipt without the times.
+    {
+        std::ofstream(root/"untimed") << "untimed";
+        std::ofstream(config) << R"({"schema":"sprezzatura-fibres-v1","spacing_xyz":[8,8,8],"ct":"ct.npy",)"
+                              << small << R"("trace_block":512})";
+        RunOptions options;
+        options.output = root/"untimed-run";
+        options.binary_sha256 = "test";
+        const auto result = parse_json(fibre_stream(config, exe, root/"untimed", "cpu", options));
+        check(result.at("status").str() == "TRACED" &&
+              !read_json(result.at("receipt").str()).has("worker_stages"), "broken stage times");
     }
     // A stop request ends the run without a receipt, also while the model loads.
     std::ofstream(root/"slow") << "slow";

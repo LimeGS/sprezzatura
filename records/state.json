@@ -20,6 +20,42 @@
     "qualified": false,
     "scope": "Path reorganization and modular CMake only; no behavioral or numerical change."
   },
+  "scroll_tile_residual": {
+    "date": "2026-12-15",
+    "base": "9690b1c5344c5dd23113d72215bcba7fcfae875e",
+    "receipt": "evidence/scroll-residual-60.json",
+    "receipt_sha256": "e9076a196d45f79edc1ffc230b9d7f5b5a1a0dbabfcdda20932a4901e6cef7b8",
+    "counts": {
+      "BLOCKED": 3,
+      "FAIL": 5,
+      "NOT_RUN": 5,
+      "PASS": 46
+    },
+    "profile_checks_passed": false,
+    "qualified": false,
+    "software_open": true,
+    "scope": "One complete synthetic CPU tile, installed CLI operator, float64. No native parity or deployment claim.",
+    "fibre_rows": 60,
+    "model_rows": 4096,
+    "solver_global_converged": false,
+    "independent_residual": {
+      "fixed_max_error": 0.0,
+      "fixed_storage_max_error": 0.0,
+      "free_nodes": 5119,
+      "gauge_codec_offset": null,
+      "global_converged": true,
+      "norm": "global free-node normal equations; fixed-node RHS elimination",
+      "observed_nodes": 3840,
+      "physical_acceptance": false,
+      "relative_residual": 8.014705010529497e-07,
+      "residual_l2": 0.00019658740586399044,
+      "rhs_l2": 245.28339546585852,
+      "rtol": 1e-06,
+      "status": "VERIFIED",
+      "total_nodes": 5120
+    },
+    "regression": "tests/integration/scroll_tile_product.py"
+  },
   "scroll_tile_products": {
     "date": "2026-12-15",
     "base": "41ebebf69c42bc579492cf018ee85b6e44417c60",

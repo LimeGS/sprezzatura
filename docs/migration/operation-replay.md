@@ -79,9 +79,14 @@ each command's products or diagnostics before it records `PASS`.
   and verifies the checkpoint and chunk hashes. It checks the complete
   observation mask and the direction of every X row. For the five known
   sheet centres, the nearest relative turn must match the sheet index
-  without ties. This discrete assignment does not establish numerical
-  parity. The receipt records the maximum turn error, global convergence
-  and physical acceptance separately. Run the corruption checks with
+  without ties. A second check evaluates the stored CPU field on all
+  5,119 free nodes. It reconstructs the observations from the prepared maps,
+  the 60 fibre rows from SQLite and the 4,096 model rows from the tile.
+  The relative residual of the normal equations must be at most `1e-6`
+  with the origin fixed at zero. The runner rejects a changed tolerance.
+  This check covers one complete chunk only. The receipt retains the solver's
+  original convergence flag alongside `independent_residual`. Neither check
+  establishes native parity or physical acceptance. Run the corruption checks with
   `"$SCIENCE_PYTHON" -I -B tests/integration/scroll_tile_product.py`.
   An independent example measures overlap
   correction on three biased tiles. A generated sheet index supplies the

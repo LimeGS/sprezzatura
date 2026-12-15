@@ -21,6 +21,29 @@ the rational/Schwarz pilot oracles (`make verify-pilot`), and Python-free
 `package-cpp.sh` packaging. Doxygen (`make docs-check`), Lean proofs, GPU jobs,
 and isolated qualification remain open for `gpu-1` and release runners.
 
+## Stored field residual · 15 December 2026
+
+The installed CPU runner previously accepted a change of 0.001 turns
+at one non-centre node after the test updated the hashes. The change
+preserved the observation mask, row ordering and all sheet assignments.
+The [residual check](operation-replay.md) rejects it and also rejects
+a checkpoint that changes the tolerance. For the original synthetic field
+the relative residual was `8.014705010529497e-7` at `rtol=1e-6` across
+5,119 free nodes. This separate check uses the installed CLI operator.
+Native parity, multi-tile convergence and physical acceptance remain open.
+
+The [full operation replay](../../records/evidence/scroll-residual-60.json) with the
+updated runner on the #60 base failed. It passed 46 of the 59 reviewed
+operations. The current CLI also exposes `scroll surface`, outside this
+matrix. The host contract check rejected the mismatch before recovery.
+Five failed, three were blocked and five did not run. With 19 GiB free
+on the temporary volume, sheet atlas verification passed without changing
+its disk reserve. The host lacked a visible memory controller. Four
+operations refused memory admission or headroom, and the geometry check
+lacked its upstream grid. The historical launcher requires enforced
+memory and swap limits. The pinned Qual checkpoint was unavailable.
+The surface adapter supplies no historical equivalence evidence.
+
 ## Scroll tile products · 15 December 2026
 
 The [installed CPU run](../../records/evidence/scroll-products-54.json) on the #54
@@ -35,7 +58,8 @@ The scroll test reopens the stored tile, checks all 5,120 mask entries
 and verifies 1,280 sheet centre assignments against one common origin.
 It rejects a missing or damaged payload, a rehashed empty mask, a shifted
 sheet and a single shifted row. Local tile solves passed. The sweep budget
-ended without global convergence. Physical acceptance remains open.
+ended without a global residual measurement from the solver itself.
+Physical acceptance remains open.
 
 ## Paged observation, anchor and reference preparation · 15 December 2026
 

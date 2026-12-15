@@ -1,4 +1,35 @@
 {
+  "architecture_65": {
+    "date": "2026-12-15",
+    "pr": 65,
+    "prior_main": "077466944e8717d8be461ff95c3c674c9f4c86e7",
+    "qualification": "OPEN",
+    "qualified": false,
+    "hardware_only": false,
+    "evidence": "evidence/architecture-65.json",
+    "route_operations": 60,
+    "historical_operations": 59,
+    "host_products": {
+      "BLOCKED": 3,
+      "FAIL": 6,
+      "NOT_RUN": 5,
+      "PASS": 45
+    },
+    "extension": {
+      "wf.scroll_surface": "BLOCKED"
+    },
+    "guest_products": "INCOMPLETE. Separate attempt with 15 completed products and 44 unverified. Do not combine with host results.",
+    "deployed_cells": {
+      "passed": 0,
+      "not_run": 240
+    },
+    "software_open": [
+      "Pinned model and product campaign",
+      "Installed image and independent worker deployment",
+      "Historical scientific comparisons",
+      "CUDA build and runtime evidence"
+    ]
+  },
   "afv_page_capacity": {
     "date": "2026-12-15",
     "base": "11f66833f7fc73a70235efc338ffaad6e7394847",
@@ -227,7 +258,7 @@
     "ctest_cases": 85,
     "gpu": "GTX 1660: native tiles bit-identical to the Python route, 0.67 windows/s",
     "real_scroll": "175A box of 4 field tiles: native field mean |dW| 2.3e-5 vs Python",
-    "native_import": "resident grids; disk workflow refuses reduced tiles",
+    "native_import": "Historical profile: resident grids only. See architecture_65 for current disk support.",
     "qualified": false
   },
   "ridge_tracer": {
@@ -235,7 +266,7 @@
     "contract": "C-SDK-020",
     "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082", "SDK-083", "SDK-084", "SDK-085", "SDK-086"],
     "block_joins": "ridge fibres cross trace blocks",
-    "pair_output": "pairs.bin with link confidence; no solver reads it",
+    "pair_output": "Historical output: pairs.bin with link confidence. See architecture_65 for current resident and disk support.",
     "default_tracer": "ridge",
     "ctest_cases": 83,
     "provider_smoke": "node case passed on CPU",

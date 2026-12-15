@@ -58,8 +58,12 @@ one more accepted digest, for a test model.
 | `SPREZZATURA_NN_ATTENTION_MIB` | 1 to 4096 | Size of the attention scores of one chunk of query rows in MiB. The default is 1024. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
 
-The worker ignores the `ENGINE` argument of the protocol. It has no
-compile step.
+The worker records the requested `ENGINE` and reports `native` as the effective engine.
+It has no Python compile step. See the [winding identity protocol](native-winding.md#recovery-and-publication).
+The CUDA profile includes the driver API, runtime, cuBLAS and cuDNN versions.
+It records the configured precision. It cannot certify the numerical behavior of each kernel.
+If FP16 attention fails, the worker reports the failure and FP32 retry on standard error.
+Keep the diagnostics with the run. Compare actual outputs before accepting a backend change.
 
 ## Read a checkpoint
 

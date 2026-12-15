@@ -934,6 +934,64 @@ def _operation_document(folder, reference):
     return document
 
 
+_OPERATION_CHECKS = ROOT / "records/operation-checks.json"
+_CONTROL_FILES = {
+    "state.json",
+    "compatibility.csv",
+    "compatibility-59.csv",
+    "operation-checks.json",
+    "cli-contract.snapshot.json",
+    "runtime.lock.json",
+    "coverage-matrix.csv",
+    "workflow-inventory.json",
+    "runtime-capabilities.json",
+    "host-routes-60.json",
+}
+
+
+def _operation_products(folder, products, reserved, metadata, used):
+    """Control files and another attempt's outputs cannot serve as the scientific result."""
+    identities = set()
+    for name, expected in products.items():
+        path = _product_path(folder, name)
+        stat = path.stat()
+        identity = stat.st_dev, stat.st_ino
+        if (
+            name in reserved
+            or path.name in _CONTROL_FILES
+            or expected in metadata
+            or identity in used
+            or identity in identities
+        ):
+            raise ValueError("reused or invalid operation product")
+        raw = path.read_bytes() if stat.st_size <= 16 << 20 else None
+        if (
+            hashlib.sha256(raw).hexdigest() if raw is not None else digest(path)
+        ) != expected:
+            raise ValueError("operation product changed")
+        # Also reject renamed host reports and unregistered control documents.
+        if raw is not None:
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                data = None
+            if isinstance(data, dict) and (
+                str(data.get("schema", "")).startswith(
+                    (
+                        "sprezzatura-operation-",
+                        "sprezzatura-host-operation-",
+                        "winding-field-studio/cli-contract",
+                    )
+                )
+                or data.get("status") == "HOST_CHECKS_PASSED"
+                or {"campaign", "checks", "integrated_candidate"} <= data.keys()
+                or {"image_id", "contract_digest", "revision"} <= data.keys()
+            ):
+                raise ValueError("campaign metadata cannot be an operation product")
+        identities.add(identity)
+    return identities
+
+
 def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_contract):
     """A PASS cell needs an execution, its bytes and a separate check of those bytes."""
     claims = {
@@ -948,6 +1006,9 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
         with (ROOT / "records/compatibility.csv").open(newline="") as stream:
             reviewed = list(csv.DictReader(stream))
         commands = {row["operation_id"]: row["host_path"] for row in reviewed}
+        required = json.loads(
+            _OPERATION_CHECKS.read_bytes(), object_pairs_hook=_unique_fields
+        )
         deployed = {
             op["operation_id"]: " ".join(op["invocation"]) or op["module"]
             for op in contract["operations"]
@@ -964,6 +1025,9 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
             and set(receipts) == claims
             and {row["operation_id"] for row in rows} == set(commands)
             and commands == deployed
+            and isinstance(required, dict)
+            and set(required) == set(commands)
+            and len(set(required.values())) == len(commands)
             and {row["host_digest"] for row in reviewed}
             == {contract["contract_digest"]}
             and index["matrix_sha256"] == hashlib.sha256(raw_matrix).hexdigest()
@@ -978,10 +1042,40 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
 
     gaps = []
     attempts = set()
+    used = set()
+    reserved = set()
+    metadata = {
+        index["runtime_sha256"],
+        index["matrix_sha256"],
+        index["contract_sha256"],
+        digest(folder / "state.json"),
+        digest(_OPERATION_CHECKS),
+        digest(ROOT / "records/compatibility.csv"),
+        digest(ROOT / "records/compatibility-59.csv"),
+        digest(ROOT / "records/evidence/host-routes-60.json"),
+    }
+    for check in state["checks"].values():
+        artifacts = check.get("artifacts") if isinstance(check, dict) else None
+        if isinstance(artifacts, dict):
+            reserved.update(artifacts)
+            metadata.update(
+                value for value in artifacts.values() if isinstance(value, str)
+            )
+    # Reserve all receipts before processing the first product. File order
+    # cannot determine whether another operation's receipt is admissible.
+    jobs = {}
     for operation in sorted(claims):
         try:
             reference = receipts[operation]
             job = _operation_document(folder, reference)
+            for document in (reference, job["assessment"]):
+                reserved.add(document["path"])
+                metadata.add(document["sha256"])
+            jobs[operation] = job
+        except invalid:
+            gaps.append(f"{operation}:invalid operation evidence")
+    for operation, job in jobs.items():
+        try:
             products = job["products"]
             attempt = job["attempt"]
             binding = {
@@ -1012,13 +1106,9 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
                 and job["backend"] == job["requested_backend"]
                 and isinstance(products, dict)
                 and products
-                and reference["path"] not in products
-                and job["assessment"]["path"] not in products
             ):
                 raise ValueError("unverified operation execution")
-            for name, expected in products.items():
-                if digest(_product_path(folder, name)) != expected:
-                    raise ValueError("operation product changed")
+            identities = _operation_products(folder, products, reserved, metadata, used)
             verdict = _operation_document(folder, job["assessment"])
             checks = verdict["checks"]
             if not (
@@ -1027,13 +1117,14 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
                 and verdict["reopened"] is True
                 and verdict["skipped"] is False
                 and isinstance(checks, dict)
-                and checks
+                and checks.get(required[operation]) == "PASS"
                 and all(
                     name.strip() and result == "PASS" for name, result in checks.items()
                 )
             ):
                 raise ValueError("missing scientific assessment")
             attempts.add(attempt)
+            used.update(identities)
         except invalid:
             gaps.append(f"{operation}:invalid operation evidence")
     return gaps

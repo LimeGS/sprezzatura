@@ -3,6 +3,39 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Architecture repairs · 15 December 2026
+
+The [CPU checks](../../records/evidence/architecture-65.json) use synthetic inputs.
+The [winding stream](../guides/field/native-winding.md) binds reusable windows to the CT,
+plan, checkpoint, executable and provider identity. Regenerate legacy publications separately.
+The integrated CLI rejects stale field inputs at tile reuse and at standalone merge.
+The [disk workflow](../guides/field/native-prepare-grid.md) accepts reduced signed gradients
+and physical SPZPAIR1 rows. Reopen the converged sweep with its exact config.
+Only the explicitly selected CT mode can omit winding predictions.
+The notebooks apply the same 0.05-sheet projection bound in both modes.
+
+The [source and SDK check](../guides/operations/native-package.md) passed on Linux CPU.
+The WFROWS1 SDK keeps host signals intact. See the [solver profiles](../ref/sdk.md#memory-and-solver-profiles)
+for prepared AMG and local window limits. The integrated correction passed all twelve cases.
+The frozen 58-chain CLI still disagrees at 714 nodes. Keep the original tolerances.
+The two fold families passed 69 symmetric and 52 margin cases.
+A separate PyTorch run passed nine CPU tests with synthetic weights.
+
+The [installed route replay](../../records/evidence/host-routes-60.json) covered all 60 commands.
+The [host product replay](../../records/evidence/host-products-65.json) failed.
+The original 59 had 45 passes, six failures, three blocked and five unexecuted.
+The extra `wf.scroll_surface` needs the pinned Atlas model.
+The [isolated guest](../../records/evidence/guest-products-65.json) checked 15 products before
+an additional multiprocessing group restarted the temporary driver. That attempt is incomplete.
+Do not combine these counts. All 240 deployed acceptance cells remain open.
+
+Next, run the [full campaign](operation-replay.md) with the pinned models, launcher,
+verified scripts, memory and swap limits, and sufficient disk.
+Check the [per-operation assertions](../../records/operation-checks.json) on reopened products.
+Retain the candidate image, execution and assessment receipts for the [release matrix](qualification.md#operation-products).
+The bare Docker comparison was blocked by the missing Docker executable.
+PostgreSQL, OIDC, independent workers, device validation and release qualification remain open.
+
 ## Bounded AFV pages · 15 December 2026
 
 On Linux x86-64 the parallel importer on 11f66833 aborted at 44 MiB.
@@ -136,7 +169,7 @@ receipts and that both paths reject a changed field mask.
 
 `winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.
 `sprezzatura winding` runs the same grid natively: read threads, air windows, one PyTorch worker per device on a private socket, resumable records, layer-by-layer sign synchronisation. The [guide](../guides/field/native-winding.md) describes it. `stream_worker.hpp` now holds the worker transport and channel of both streams.
-[Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
+[Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. At that revision, only resident grids imported reduced tiles. See the current disk profile above.
 On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
 
 ## Native model worker · 15 December 2026
@@ -160,7 +193,7 @@ On seven synthetic crops with known layers (outside this repository), a Python p
 No GPU ran the tracer. No real scan or real checkpoint supports it. The link and measuring options are constants.
 
 On 15 December 2026 the stream gained two parts of the design. It [joins the parts of a chain](../guides/field/native-ridge.md#join-the-blocks) across trace blocks, so a ridge fibre can be longer than one block. It writes [same-fibre pairs](../guides/field/native-ridge.md#write-same-fibre-pairs) at the lags of the recipe key `pair_lags_um` to `pairs.bin`. The weight of a pair is the least link confidence between its points.
-Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. No field solver reads the pairs. The weight has no calibration.
+Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. The original tracer check did not exercise a solver. Current solvers accept SPZPAIR1. Physical weight calibration remains open.
 
 ## Parallel affine correction in the integrated CLI · 15 December 2026
 

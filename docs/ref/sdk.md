@@ -140,7 +140,7 @@ Use `spill_rows=True` and a block width for paged Schwarz.
 | --- | --- | --- |
 | Prepared WFROWS1 AMG | Anchored resident graph, at most 8,192 nodes and 32,768 rows | Reject spill, blocks, coarse factor and worker options. See [AMG](native.md) and SDK-006. |
 | Prepared Schwarz | Explicit block width, optional row spill | The prepared AMG restriction still applies. |
-| Global sweeps, CPU | FP64 windows with Jacobi or local AMG | Row pages bound the stream. The local AMG hierarchy and projections remain resident. |
+| Global sweeps, CPU | FP64 windows with Jacobi, local AMG or supported spectral masks | Row pages bound the stream. The local AMG hierarchy and projections remain resident. |
 | Global sweeps, CUDA | Jacobi with the requested CUDA plugin | With row spill, CPU streams sparse rows. GPU handles grid products, PCG updates and reductions. |
 
 See [window storage](../guides/field/native-sweeps.md) for the page index and group costs.

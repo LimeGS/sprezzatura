@@ -290,10 +290,24 @@ It records integer `exit` zero, `fallback` false and `requested_backend` equal t
 `backend`. Its `assessment` is a reference to a separate document with
 `schema` value `sprezzatura-operation-assessment-v1`. That document records
 `reopened` true and a nonempty `checks` map. Each named scientific check
-must have the result `"PASS"`. A missing product, stale assessment, mismatched
-attempt or skipped check leaves the operation outstanding. The gate rehashes
-the products and checks the verdict bindings. The operator must still run and
-review the scientific comparators on the actual products.
+must have the result `"PASS"`. Include the exact assertion listed for the
+operation in [operation-checks.json](../../records/operation-checks.json).
+The first two segments identify the comparator in
+[operation_science.py](../../tools/qualification/operation_science.py) or
+[operation_research.py](../../tools/qualification/operation_research.py).
+The final segment names the required observation. For `wf.scroll_surface`,
+the assessment must record
+`operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps`.
+A dispatch result alone leaves the check outstanding.
+
+Keep each attempt's product paths separate. Read-only commands can retain their
+own captured stdout. The gate rejects reused files, including hard links, and
+reserves the campaign metadata, image lock, contract, matrix, check artifacts,
+execution receipts and assessments. These documents cannot serve as products.
+A stale assessment, mismatched attempt or skipped check leaves the operation
+outstanding. The gate rehashes the products and checks the verdict bindings.
+The operator must run and review the scientific comparators on the actual
+products. The gate cannot authenticate the observer or rerun those experiments.
 
 ### Other release checks
 

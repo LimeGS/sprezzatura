@@ -1,3 +1,4 @@
+import ast
 import csv
 import json
 import os
@@ -621,6 +622,30 @@ class Qualification(unittest.TestCase):
                     q.reference_status(data | changes, "cuda", 2), "INCONCLUSIVE"
                 )
 
+    def test_each_operation_names_a_distinct_installed_product_comparator(self):
+        checks = json.loads(
+            q._OPERATION_CHECKS.read_bytes(), object_pairs_hook=q._unique_fields
+        )
+        self.assertEqual(len(checks), 60)
+        self.assertEqual(len(set(checks.values())), 60)
+        for module in ("operation_science", "operation_research"):
+            script = q.ROOT / f"tools/qualification/{module}.py"
+            functions = {
+                item.name
+                for item in ast.parse(script.read_text()).body
+                if isinstance(item, ast.FunctionDef)
+            }
+            for check in checks.values():
+                owner, function, assertion = check.split(".")
+                self.assertIn(owner, {"operation_science", "operation_research"})
+                if owner == module:
+                    self.assertIn(function, functions)
+                    self.assertTrue(assertion)
+        self.assertEqual(
+            checks["wf.scroll_surface"],
+            "operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps",
+        )
+
     def operation_fixtures(self, state, contract, lock, operations):
         """Synthetic release-validator inputs in the test temp directory only."""
         matrix = self.root / "compatibility.csv"
@@ -632,6 +657,7 @@ class Qualification(unittest.TestCase):
             "receipts": {},
         }
         evidence = state["operation_evidence"]
+        required = json.loads(q._OPERATION_CHECKS.read_bytes())
         runtime = json.loads(lock.read_bytes())
 
         def document(name, content):
@@ -660,7 +686,7 @@ class Qualification(unittest.TestCase):
                 binding,
                 schema="sprezzatura-operation-assessment-v1",
                 reopened=True,
-                checks={"content": "PASS"},
+                checks={required[op]: "PASS"},
             )
             job = dict(
                 binding,
@@ -816,6 +842,12 @@ class Qualification(unittest.TestCase):
                 {"skipped": True},
                 {"checks": {}},
                 {"checks": {"content": "SKIP"}},
+                {"checks": {"dispatch": "PASS", "route": "PASS"}},
+                {
+                    "checks": {
+                        "operation_science.workflow.mapped_charts_in_work_database": "PASS"
+                    }
+                },
                 {"operation_id": "other"},
                 {"attempt": "prior"},
                 {"products": {"unbound": "a" * 64}},
@@ -825,6 +857,41 @@ class Qualification(unittest.TestCase):
                 execution.write_text(json.dumps(job))
                 ref["sha256"] = q.digest(execution)
                 self.assertIn(problem, gaps())
+            # Refresh the entire chain, so the product role itself must fail.
+            alias = self.root / (op + "-hardlink.bin")
+            alias.hardlink_to(self.root / "wf.assemble.bin")
+            control = self.root / (op + "-renamed.bin")
+            control.write_bytes((self.root / "compatibility.csv").read_bytes())
+            route = self.root / (op + "-report.json")
+            route.write_text(
+                json.dumps(
+                    {
+                        "schema": "sprezzatura-host-operation-replay-v2",
+                        "status": "HOST_CHECKS_PASSED",
+                    }
+                )
+            )
+            for name in (
+                "compatibility.csv",
+                "deploy/candidate/runtime.lock.json",
+                "deploy/candidate/cli-contract.snapshot.json",
+                "wf.assemble.bin",
+                "wf.assemble.job.json",
+                "wf.tifxyz.assessment.json",
+                "multigpu.json",
+                alias.name,
+                control.name,
+                route.name,
+            ):
+                products = {name: q.digest(self.root / name)}
+                verdict.write_text(
+                    json.dumps(json.loads(original_verdict) | {"products": products})
+                )
+                job["assessment"]["sha256"] = q.digest(verdict)
+                execution.write_text(json.dumps(job | {"products": products}))
+                ref["sha256"] = q.digest(execution)
+                with self.subTest(operation=op, product=name):
+                    self.assertIn(problem, gaps())
             verdict.write_bytes(original_verdict)
             execution.write_bytes(raw)
             ref["sha256"] = q.digest(execution)

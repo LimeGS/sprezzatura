@@ -1,0 +1,193 @@
+{
+  "date": "2026-12-15",
+  "scope": "Private development checks on synthetic inputs. Results belong to the named trees. Do not aggregate host and guest runs.",
+  "qualified": false,
+  "hardware_only": false,
+  "deployment": "NOT_RUN",
+  "base": "077466944e8717d8be461ff95c3c674c9f4c86e7",
+  "cpu_validation": {
+    "code_revision": "ca8032e0f9c03a70c0f5a8be74d786f9f6acbd58",
+    "git_tree": "439e8a71cfee87c99a9fa9ac8b2aa633c4f271dc",
+    "engine_tree": "52e24c2b131bb8aaf4faf29bf02d303780cbcbe7",
+    "profile": "Linux x86-64 Release CPU, WF_CT, WF_WORKFLOW and WF_NN on, CUDA and CURL off",
+    "ctest": {
+      "passed": 95,
+      "failed": 0,
+      "skipped": 0
+    },
+    "ctest_and_recovery_log_sha256": "a89cd6b91d1ab1617a6a45207c48068a5fa4cbf305637eb40e48ee489aead191",
+    "colab_science_cells": {
+      "sweep_windows": 2,
+      "sweeps_used": 1,
+      "sweeps_allowed": 8,
+      "relative_residual": 1.758854807329683e-11,
+      "checks": [
+        "synthetic CT",
+        "disk CT",
+        "imported signed predictions",
+        "pause and resume",
+        "wrong input digest refused"
+      ],
+      "tifxyz_numerical_checks": 3,
+      "physical_acceptance": false
+    },
+    "fault_recovery": [
+      "ENOSPC",
+      "SIGKILL"
+    ],
+    "session_capacity": {
+      "cpu_spill_at_44_mib": 4,
+      "verification_rtol": 1e-12
+    },
+    "method": "The installed CLI and Core supplied the reference. The historical CLI remains a distinct reference.",
+    "correction": {
+      "cases": 12,
+      "parallel_affine_58_max_abs_sheets": 1.6653345369377348e-16,
+      "pinned_cli_incompatible_nodes": 714
+    },
+    "folds": {
+      "symmetric": 69,
+      "empty_margins": 52,
+      "threshold_um": 1e-09
+    },
+    "field": {
+      "checkpoint": 10,
+      "coarse": 6,
+      "relations": 9,
+      "native_field": 16,
+      "afv_pairs": 319,
+      "rows": 1090,
+      "max_field_difference": 2.22e-16
+    },
+    "pilot": [
+      "sources",
+      "unit",
+      "history",
+      "catalog",
+      "native",
+      "oracle",
+      "schwarz"
+    ],
+    "pilot_log_sha256": "036cf2a1b4c452df5ae4c720cec13bf21a6dc810d0217fdd9c2acd102433c688",
+    "integrated_profile_followup": {
+      "engine_tree": "5122add86af5dfc940134b53f4ad5ebfa7afc62b",
+      "cpu_nn_winding_and_package_tests": 7,
+      "log_sha256": "b09382a7e2e2174fe1dc147be730c0ae52082eaa73cda686c6f1b7f67947b209",
+      "cuda": "NOT_RUN"
+    },
+    "reference_log_sha256": {
+      "geometry_reference": "f6ac032a8a447e37aabb882e96682ed0244530ce226b63c6f4f9bb6bb917f19e",
+      "correction_reference": "16daa42d8915da258bfba647b176da09759f61f68e412e83ad6838c65b9616f1",
+      "native_coarse": "6695fe2c94c47012f3800e7dca6206c9fc5b99435998cc162e5b3bde031a8594",
+      "native_checkpoint": "1bd42b383dd7f6ca4c288500eb48bb57dc83cbc4612c14ba3e617011cdadfeaf",
+      "native_field": "73ddf0fdc0323770c90cee51cfe89bd2896bd99156dd5207a35383e2a42ed66b",
+      "native_relations": "b7cc35518445f3cf9ba9028f67e4813412a710049d9123064b9adfa47e4a39c1",
+      "native_fibres": "61f1d64970250b24eac28720ff85927ec2d51e14f5d96ec9033f988f553b66b4",
+      "session_capacity": "d74ec8c268120c1ba2f1de5b537d0a9659ed8bda482b5daa4b557f8a289c3b63"
+    },
+    "source_package": {
+      "profile": "Release CPU, workflow, CT, native model worker, no Python discovery",
+      "clean_build_passed": 93,
+      "archive_sha256": "435f7a614ae7e4f0fe7104feced42f7d133c8c01d2f2f5110688e8b3dc59d3ed",
+      "verification_sha256": "c00f1471c48ee558053e5d6ba2320a60aa98be9bfda3e043ce9a0bb6abab2986",
+      "standalone_consumer_and_bindings": true,
+      "final_archive_recheck": {
+        "archive_sha256": "b018685d2731ec79113398212dfd3f81116699242bb5f216306a763e5526f9dd",
+        "verification_sha256": "018b85e4eee9853c383e445761b5a1487003889a11fecd81c599fa12a5c68265",
+        "mode": "Rebuild changed extracted files after confirming exact archive contents. CPU only.",
+        "passed": 93,
+        "external_consumer": true,
+        "bindings_passed": 5
+      }
+    }
+  },
+  "installed": {
+    "trees": {
+      "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
+      "cli": "c03df1deaf3fe436728daadf190354bc36a50b81",
+      "studio": "d5d17d7e2dd626428357b05214b5f5c3bdb0536e"
+    },
+    "wheels": {
+      "winding_field_cli-2.1.1-py3-none-any.whl": "349243bea655147c89654d201dc8f60fd758cfd2688c5885e7f6bc6f5825f042",
+      "winding_field-2.1.1-py3-none-any.whl": "48ec1d868cdae9549794a60f107d34ece55ed25f54c02d7a9e35ac228c915e71",
+      "winding_field_studio-2.0.0-py3-none-any.whl": "05abd0b1077a90fdc27873c02b0f14791aa721f456a04dda61d87d24dcdc9194"
+    },
+    "cli_winding_tests": 13,
+    "studio_historical": {
+      "passed": 995,
+      "skipped": 0,
+      "junit_sha256": "633332a91442df9c8df3a081846fb53981df568fd79bddfa6c6df50f725e58ab"
+    },
+    "studio_candidate": {
+      "passed": 93,
+      "skipped": 0,
+      "log_sha256": "0fccc8133a9d7072a56495fc35ad81bab9c0329d9c255a293c1a603204803bcc"
+    },
+    "route_checks": {
+      "path": "host-routes-60.json",
+      "sha256": "291300f70071c18e1fad4122ab7909b61cee92965c772e3ca06d4cacd0f7c48e",
+      "operations": 60,
+      "science": "NOT_RUN"
+    },
+    "host_products": {
+      "path": "host-products-65.json",
+      "sha256": "1758a17f64aa7027ad51f6f4f1baa69a828c92ef1cf58227cabba2adf39dd714",
+      "exit": 1,
+      "counts": {
+        "BLOCKED": 3,
+        "FAIL": 6,
+        "NOT_RUN": 5,
+        "PASS": 45
+      },
+      "wf.scroll_surface": "BLOCKED"
+    },
+    "operator_review_required": true,
+    "original_contract_count": 59,
+    "extension_count": 1,
+    "deployed_acceptance_cells_passed": 0,
+    "deployed_acceptance_cells_total": 240,
+    "guest_products": {
+      "path": "guest-products-65.json",
+      "sha256": "d2622731e9abb172417c92e6257d287203209ff86b91748c9be3ab761b7cbdc9",
+      "status": "INCOMPLETE",
+      "completed": 15,
+      "unverified": 44,
+      "scope": "Only eight groups before the temporary driver restarted on spawn. No scroll result from this attempt."
+    },
+    "cli_layout_and_install_host": {
+      "passed": 71,
+      "skipped": 1,
+      "omission": "test_different_ownership_is_not_shared requires a root process."
+    },
+    "isolated_ownership": {
+      "path": "guest-ownership-65.json",
+      "sha256": "bb705280a75f3b5667a1bad9a283f95343206ab711983bd2b0c8a574d9103e9b",
+      "passed": 1,
+      "skipped": 0
+    },
+    "minimal_sdk": {
+      "passed": 37,
+      "solver_binding": 5,
+      "source_tree": "a70f05e0f37f2cec6046c4080aae9c538dba68c9",
+      "status": "PASS",
+      "bare_docker_comparison": "BLOCKED: no Docker executable"
+    },
+    "python_provider": {
+      "tests": 9,
+      "skipped": 0,
+      "weights": "synthetic",
+      "environment": "Python 3.12.16, Torch 2.10.0+cpu, NumPy 2.4.6, dynamic-network-architectures 0.4.4 and einops 0.8.2 from tagged sources",
+      "log_sha256": "278a571dfe903a830427e4e476b3b25f9f0d1bfe041443d9ca3bc536fc669f2f"
+    },
+    "host_cli_inputs": {
+      "avf_wheel_sha256": "8b330c074f78d247df2aa0af25de74d5621c2a42a860c29c922397dbf036dd3a",
+      "installed_cli_sources_verified": true
+    },
+    "acceptance_registry_sha256": "2d9bea89a722de6a8bd4d5a20530e120572a4107a981feac499e60221bd5c6bf"
+  },
+  "next": [
+    "Run all historical product checks and the extension together in an isolated runner with adequate disk, memory, cgroup v2 and pinned model files.",
+    "Exercise the actual service stack and independent worker. Check the assigned image and product bytes for each attempt.",
+    "Keep historical parity and physical validation separate."
+  ]
+}

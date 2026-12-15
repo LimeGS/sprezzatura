@@ -201,7 +201,10 @@ struct Plan {
                 const auto& f=j.at("fibres");
                 if (f.has("weight")) r.fibre_weight=f.at("weight").number();
                 require(std::isfinite(r.fibre_weight) && r.fibre_weight>0,"invalid fibre weight");
-                if (f.has("afv")) {
+                if (f.has("fibre_pairs")) {
+                    parse_fibre_pairs(f,r);
+                    r.fibre_pairs.path=pin(f.at("fibre_pairs"));
+                } else if (f.has("afv")) {
                     keys(f,{"afv","geometry","source","weight","max_pairs","lags_um","long_weight"});
                     r.afv.path=pin(f.at("afv"));
                     if (f.has("geometry")) r.afv_geometry.path=pin(f.at("geometry"));
@@ -323,7 +326,7 @@ public:
     Field(const Field&)=delete;
     Field& operator=(const Field&)=delete;
 
-    void create(const Plan& p) {
+    static std::string header_for(const Plan& p) {
         std::string header("\x93NUMPY\x01\x00",8);
         header+=static_cast<char>(header_size-10);
         header+='\0';
@@ -333,6 +336,11 @@ public:
         require(header.size()<header_size,"grid header overflow");
         header.resize(header_size-1,' ');
         header+='\n';
+        return header;
+    }
+
+    void create(const Plan& p) {
+        auto header=header_for(p);
         transfer(0,reinterpret_cast<unsigned char*>(header.data()),header.size(),true);
 #ifdef __linux__
         // Reserve every block now. A full disk then fails when the sweep
@@ -620,9 +628,9 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
 
 struct Lock {
     int fd;
-    explicit Lock(const Path& root):fd(open(root.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)) {
+    Lock(const Path& root,int mode):fd(open(root.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)) {
         wf::sys::require_io(fd>=0,"invalid workspace");
-        if (flock(fd,LOCK_EX|LOCK_NB)) {
+        if (flock(fd,mode|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("sweep workspace is busy");
         }
@@ -728,28 +736,34 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
     return Json(std::move(receipt));
 }
 
-} // namespace
+Path workspace(const Path& output) {
+    require(output.has_filename() && output.filename()!="." && output.filename()!="..",
+            "invalid sweep workspace");
+    return fs::canonical(fs::absolute(output).parent_path())/output.filename();
+}
 
-std::string scroll_solve(const Path& config,const RunOptions& options) {
-    require(options.until.empty() && options.output.has_filename() &&
-            options.output.filename()!="." && options.output.filename()!="..","invalid sweep workspace");
-    const auto root=fs::canonical(fs::absolute(options.output).parent_path())/options.output.filename();
-    const auto path=fs::canonical(config);
-    const Plan p(path,root,options.binary_sha256);
-    const auto target=options.iterations.value_or(p.maxiter);
-    require(target<=wf::iteration_limit,"too many sweeps");
-    const Json identity(Object{{"schema",Json(std::string("sprezzatura-sweep-run-v1"))},
-        {"problem_sha256",Json(p.digest)},{"binary_sha256",Json(options.binary_sha256)},
+Json run_identity(const Plan& p,const Path& path,const std::string& binary) {
+    return Json(Object{{"schema",Json(std::string("sprezzatura-sweep-run-v1"))},
+        {"problem_sha256",Json(p.digest)},{"binary_sha256",Json(binary)},
         {"config",Json(path.string())},{"config_sha256",Json(p.inputs.at(path))}});
-    if (!fs::exists(fs::symlink_status(root))) Stage(root.parent_path()).publish(root,identity);
-    Lock lock(root);
+}
+
+struct History {
+    Index stored;
+    Json result;
+    std::string parent;
+    bool sealed;
+};
+
+// Both readers hold a workspace lease. This path never allocates a new
+// generation or repairs a missing completion record.
+History check_history(const Path& root,const Plan& p,const Json& identity) {
     std::string parent=file_hash(root/"receipt.json");
     require(read_json(root/"receipt.json").dump()==identity.dump(),"changed inputs or executable");
     Index stored=0;
     for (const auto& item : fs::directory_iterator(root))
         if (item.path().filename().string().starts_with("sweep-")) ++stored;
     require(stored<=wf::iteration_limit+1,"invalid sweep history");
-    const auto stop=[&]{return (options.stop && options.stop()) || fs::exists(fs::symlink_status(root/"STOP"));};
     Json result;
     for (Index n=0; n<stored; ++n) {
         const auto dir=generation(root,n);
@@ -761,16 +775,25 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         const auto receipt=file_hash(dir/"receipt.json");
         result=read_json(dir/"receipt.json");
         const auto hash=pruned ? result.at("field_sha256").str() : file_hash(dir/"field.npy");
-        require(result.at("sweeps").size_value()==n && result.at("previous_sha256").str()==parent &&
+        require(result.at("schema").str()=="sprezzatura-sweeps-v1" &&
+                result.at("field").str()==(generation({},n)/"field.npy").string() &&
+                hash.size()==64 && hash.find_first_not_of("0123456789abcdef")==std::string::npos &&
+                result.at("sweeps").size_value()==n && result.at("previous_sha256").str()==parent &&
                 result.at("problem_sha256").str()==p.digest && result.at("field_sha256").str()==hash &&
                 (n+1==stored || !result.at("global_converged").boolean()),"damaged sweep history");
         if (n+1==stored) {
+            // The continuation reader uses a fixed offset and raw C-order
+            // FP64. Reject even a rehashed NPY with a different layout.
+            const arrays::File field(dir/"field.npy");
+            const auto header=Field::header_for(p);
+            const auto bytes=field.read(0,header.size());
+            require(field.size()==Field::bytes(p) &&
+                    std::string(bytes.begin(),bytes.end())==header,"invalid sweep field layout");
             const auto state=verify_global(p,dir/"field.npy");
             require(report(p,state,n,hash,parent).dump()==result.dump(),"saved global residual changed");
         }
         parent=receipt;
     }
-    require(!options.iterations || !stored || target>=stored-1,"cannot rewind sweep cursor");
     const auto seal=root/"complete";
     const bool sealed=fs::exists(fs::symlink_status(seal));
     if (sealed) {
@@ -780,6 +803,40 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
                 read_json(seal/"receipt.json").dump()==result.dump(),"invalid completion seal");
     }
     p.confirm();
+    return {stored,std::move(result),std::move(parent),sealed};
+}
+
+} // namespace
+
+std::string verify_sweeps(const Path& config,const Path& output,const std::string& binary_sha256) {
+    const auto root=workspace(output);
+    Lock lock(root,LOCK_SH);
+    const auto path=fs::canonical(config);
+    const Plan p(path,root,binary_sha256);
+    const auto history=check_history(root,p,run_identity(p,path,binary_sha256));
+    require(history.stored,"no committed sweep");
+    const auto& result=history.result;
+    require(history.sealed==result.at("global_converged").boolean(),"missing sweep completion seal");
+    const auto dir=generation(root,history.stored-1);
+    require(file_hash(dir/"field.npy")==result.at("field_sha256").str() &&
+            file_hash(dir/"receipt.json")==history.parent,"sweep changed during audit");
+    return result.dump();
+}
+
+std::string scroll_solve(const Path& config,const RunOptions& options) {
+    require(options.until.empty(),"invalid sweep workspace");
+    const auto root=workspace(options.output);
+    const auto path=fs::canonical(config);
+    const Plan p(path,root,options.binary_sha256);
+    const auto target=options.iterations.value_or(p.maxiter);
+    require(target<=wf::iteration_limit,"too many sweeps");
+    const auto identity=run_identity(p,path,options.binary_sha256);
+    if (!fs::exists(fs::symlink_status(root))) Stage(root.parent_path()).publish(root,identity);
+    Lock lock(root,LOCK_EX);
+    auto [stored,result,parent,sealed]=check_history(root,p,identity);
+    require(!options.iterations || !stored || target>=stored-1,"cannot rewind sweep cursor");
+    const auto seal=root/"complete";
+    const auto stop=[&]{return (options.stop && options.stop()) || fs::exists(fs::symlink_status(root/"STOP"));};
     reclaim_stages(root);
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;

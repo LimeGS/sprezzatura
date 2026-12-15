@@ -162,7 +162,11 @@ def main():
     (out / "packages.json").write_text(receipt)
     if not args.component:
         subprocess.run(
-            [sys.executable, str(ROOT / "tools/qualification/release_inputs.py"), str(out)],
+            [
+                sys.executable,
+                str(ROOT / "tools/qualification/release_inputs.py"),
+                str(out),
+            ],
             check=True,
             stdout=sys.stderr,
         )

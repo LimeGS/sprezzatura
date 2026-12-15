@@ -1,3 +1,5 @@
+import ast
+import csv
 import json
 import os
 import sys
@@ -176,13 +178,22 @@ class Qualification(unittest.TestCase):
             for path in (q.ROOT / "tests/integration").glob("native_*.py")
         }
         suites = set(q.FIELD_SUITES.values())
-        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py")
         self.assertEqual(
-            q.FIELD_SUITES["field-pipeline"], "tests/integration/native_field_pipeline.py"
+            q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py"
         )
-        self.assertEqual(q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py")
-        self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py")
-        self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py")
+        self.assertEqual(
+            q.FIELD_SUITES["field-pipeline"],
+            "tests/integration/native_field_pipeline.py",
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py"
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py"
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py"
+        )
         self.assertFalse(scripts - separate - suites)
         self.assertFalse(suites & separate)
 
@@ -193,7 +204,9 @@ class Qualification(unittest.TestCase):
                 for script in q.FIELD_SUITES.values()
             ]
             with (
-                patch.object(sys, "argv", ["tools/qualification/qualification.py", "field-sdk"]),
+                patch.object(
+                    sys, "argv", ["tools/qualification/qualification.py", "field-sdk"]
+                ),
                 patch.object(q.subprocess, "run", side_effect=results) as run,
                 patch("builtins.print"),
             ):
@@ -260,7 +273,8 @@ class Qualification(unittest.TestCase):
                     self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
                     self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
                     self.assertEqual(
-                        job.argv[1:], ("-I", "tests/integration/sdk_notebook.py", "--cuda-export")
+                        job.argv[1:],
+                        ("-I", "tests/integration/sdk_notebook.py", "--cuda-export"),
                     )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):
@@ -608,6 +622,82 @@ class Qualification(unittest.TestCase):
                     q.reference_status(data | changes, "cuda", 2), "INCONCLUSIVE"
                 )
 
+    def test_each_operation_names_a_distinct_installed_product_comparator(self):
+        checks = json.loads(
+            q._OPERATION_CHECKS.read_bytes(), object_pairs_hook=q._unique_fields
+        )
+        self.assertEqual(len(checks), 60)
+        self.assertEqual(len(set(checks.values())), 60)
+        for module in ("operation_science", "operation_research"):
+            script = q.ROOT / f"tools/qualification/{module}.py"
+            functions = {
+                item.name
+                for item in ast.parse(script.read_text()).body
+                if isinstance(item, ast.FunctionDef)
+            }
+            for check in checks.values():
+                owner, function, assertion = check.split(".")
+                self.assertIn(owner, {"operation_science", "operation_research"})
+                if owner == module:
+                    self.assertIn(function, functions)
+                    self.assertTrue(assertion)
+        self.assertEqual(
+            checks["wf.scroll_surface"],
+            "operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps",
+        )
+
+    def operation_fixtures(self, state, contract, lock, operations):
+        """Synthetic release-validator inputs in the test temp directory only."""
+        matrix = self.root / "compatibility.csv"
+        state["campaign"] = "synthetic-campaign"
+        state["operation_evidence"] = {
+            "matrix_sha256": q.digest(matrix),
+            "contract_sha256": q.digest(contract),
+            "runtime_sha256": q.digest(lock),
+            "receipts": {},
+        }
+        evidence = state["operation_evidence"]
+        required = json.loads(q._OPERATION_CHECKS.read_bytes())
+        runtime = json.loads(lock.read_bytes())
+
+        def document(name, content):
+            path = self.root / name
+            path.write_text(json.dumps(content, sort_keys=True))
+            return {"path": name, "sha256": q.digest(path)}
+
+        for op in operations:
+            product = self.root / (op + ".bin")
+            product.write_bytes(op.encode())
+            binding = {
+                "candidate": runtime["revision"],
+                "campaign": state["campaign"],
+                "attempt": "test-" + op,
+                "operation_id": op,
+                "command": operations[op],
+                "backend": "test",
+                "skipped": False,
+                "image_id": runtime["image_id"],
+                "runtime_sha256": q.digest(lock),
+                "contract_digest": runtime["contract_digest"],
+                "status": "PASS",
+                "products": {product.name: q.digest(product)},
+            }
+            verdict = dict(
+                binding,
+                schema="sprezzatura-operation-assessment-v1",
+                reopened=True,
+                checks={required[op]: "PASS"},
+            )
+            job = dict(
+                binding,
+                schema="sprezzatura-operation-execution-v1",
+                exit=0,
+                fallback=False,
+                requested_backend="test",
+                assessment=document(op + ".assessment.json", verdict),
+            )
+            evidence["receipts"][op] = document(op + ".job.json", job)
+
     def test_matrix_requires_current_unique_operations_and_hashed_receipts(self):
         head = q.git("rev-parse", "HEAD")
         trees = json.loads((q.ROOT / "provenance/import.json").read_text())[
@@ -648,8 +738,13 @@ class Qualification(unittest.TestCase):
                 "revision": head,
                 "artifacts": artifacts,
             }
+        with (q.ROOT / "records/compatibility.csv").open() as current:
+            reviewed = list(csv.DictReader(current))
+        operations = {row["operation_id"]: row["host_path"] for row in reviewed}
+        self.assertEqual(len(operations), 60)
         self.root.joinpath("compatibility.csv").write_text(
-            "operation_id,C_contract,C_UI_API_MCP,C_execution,C_science\nx,PASS,PASS,PASS,PASS\n"
+            "operation_id,C_contract,C_UI_API_MCP,C_execution,C_science\n"
+            + "".join(f"{operation},PASS,PASS,PASS,PASS\n" for operation in operations)
         )
         contract = self.root / "deploy/candidate/cli-contract.snapshot.json"
         contract.parent.mkdir(parents=True)
@@ -657,7 +752,8 @@ class Qualification(unittest.TestCase):
         runtime = {
             "revision": head,
             "variant": "cuda",
-            "contract_digest": "a" * 64,
+            "contract_digest": reviewed[0]["host_digest"],
+            "image_id": "sha256:" + "a" * 64,
             "core": {"source_tree": trees["core"]},
             "cli": {"source_tree": trees["cli"]},
         }
@@ -667,9 +763,21 @@ class Qualification(unittest.TestCase):
             contract.write_text(
                 json.dumps(
                     {
-                        "operations": [{"operation_id": "x"}] * cases,
+                        "operations": [
+                            {
+                                "operation_id": op,
+                                "invocation": []
+                                if path.startswith("winding_field.")
+                                else path.split(),
+                                "module": path
+                                if path.startswith("winding_field.")
+                                else None,
+                            }
+                            for op, path in operations.items()
+                        ]
+                        * cases,
                         "runtime_identity": identity,
-                        "contract_digest": "a" * 64,
+                        "contract_digest": runtime["contract_digest"],
                     }
                 )
             )
@@ -677,6 +785,116 @@ class Qualification(unittest.TestCase):
             with patch.object(q, "STUDIO", self.root):
                 return q.matrix_gaps(self.root)
 
+        self.assertIn("missing or inconsistent operation evidence inventory", gaps())
+        self.operation_fixtures(state, contract, lock, operations)
+        self.assertEqual(gaps(), [])
+        inventory = state.pop("operation_evidence")
+        self.assertIn("missing or inconsistent operation evidence inventory", gaps())
+        state["operation_evidence"] = inventory
+        for key in ("matrix_sha256", "contract_sha256", "runtime_sha256"):
+            pinned = inventory[key]
+            inventory[key] = "0" * 64
+            self.assertIn(
+                "missing or inconsistent operation evidence inventory", gaps()
+            )
+            inventory[key] = pinned
+        for op in ("wf.scroll_surface", "wf.scroll_plan"):
+            problem = op + ":invalid operation evidence"
+            ref = inventory["receipts"][op]
+            execution = self.root / ref["path"]
+            raw = execution.read_bytes()
+            job = json.loads(raw)
+            verdict = self.root / job["assessment"]["path"]
+            original_verdict = verdict.read_bytes()
+            product = self.root / next(iter(job["products"]))
+            original_product = product.read_bytes()
+            product.write_bytes(b"changed")
+            self.assertIn(problem, gaps())
+            product.unlink()
+            alias = self.root / "alias"
+            alias.write_bytes(original_product)
+            product.symlink_to(alias)
+            self.assertIn(problem, gaps())
+            product.unlink()
+            product.write_bytes(original_product)
+            for changes in (
+                {"exit": False},
+                {"exit": 1},
+                {"status": "NOT_RUN"},
+                {"fallback": True},
+                {"skipped": True},
+                {"backend": "other"},
+                {"command": "doctor"},
+                {"campaign": "prior"},
+                {"operation_id": "other"},
+                {"image_id": "other"},
+                {"runtime_sha256": "0" * 64},
+                {"products": {}},
+                {"attempt": "test-wf.assemble"},
+            ):
+                with self.subTest(operation=op, changes=changes):
+                    execution.write_text(json.dumps(job | changes))
+                    ref["sha256"] = q.digest(execution)
+                    self.assertIn(problem, gaps())
+            for changes in (
+                {"status": "FAIL"},
+                {"reopened": False},
+                {"skipped": True},
+                {"checks": {}},
+                {"checks": {"content": "SKIP"}},
+                {"checks": {"dispatch": "PASS", "route": "PASS"}},
+                {
+                    "checks": {
+                        "operation_science.workflow.mapped_charts_in_work_database": "PASS"
+                    }
+                },
+                {"operation_id": "other"},
+                {"attempt": "prior"},
+                {"products": {"unbound": "a" * 64}},
+            ):
+                verdict.write_text(json.dumps(json.loads(original_verdict) | changes))
+                job["assessment"]["sha256"] = q.digest(verdict)
+                execution.write_text(json.dumps(job))
+                ref["sha256"] = q.digest(execution)
+                self.assertIn(problem, gaps())
+            # Refresh the entire chain, so the product role itself must fail.
+            alias = self.root / (op + "-hardlink.bin")
+            alias.hardlink_to(self.root / "wf.assemble.bin")
+            control = self.root / (op + "-renamed.bin")
+            control.write_bytes((self.root / "compatibility.csv").read_bytes())
+            route = self.root / (op + "-report.json")
+            route.write_text(
+                json.dumps(
+                    {
+                        "schema": "sprezzatura-host-operation-replay-v2",
+                        "status": "HOST_CHECKS_PASSED",
+                    }
+                )
+            )
+            for name in (
+                "compatibility.csv",
+                "deploy/candidate/runtime.lock.json",
+                "deploy/candidate/cli-contract.snapshot.json",
+                "wf.assemble.bin",
+                "wf.assemble.job.json",
+                "wf.tifxyz.assessment.json",
+                "multigpu.json",
+                alias.name,
+                control.name,
+                route.name,
+            ):
+                products = {name: q.digest(self.root / name)}
+                verdict.write_text(
+                    json.dumps(json.loads(original_verdict) | {"products": products})
+                )
+                job["assessment"]["sha256"] = q.digest(verdict)
+                execution.write_text(json.dumps(job | {"products": products}))
+                ref["sha256"] = q.digest(execution)
+                with self.subTest(operation=op, product=name):
+                    self.assertIn(problem, gaps())
+            verdict.write_bytes(original_verdict)
+            execution.write_bytes(raw)
+            ref["sha256"] = q.digest(execution)
         self.assertEqual(gaps(), [])
         stale = "Studio runtime does not match candidate"
         for change in (

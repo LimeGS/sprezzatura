@@ -1,5 +1,6 @@
 """Run explicitly against the integrated contract via make test-candidate-api."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -13,7 +14,7 @@ from studio_adapters.registry import registry
 from studio_api.db import SessionLocal
 from studio_api.models import Membership
 from studio_api.settings import settings
-from studio_contracts.digests import file_sha256
+from studio_contracts.digests import digest, file_sha256
 from studio_contracts.snapshot import load_contract
 from studio_worker.launcher import containerize, validate_cli_argv
 from test_cli_stages import _host
@@ -88,7 +89,10 @@ def test_candidate_adapter_reaches_the_correct_image_entrypoint(operation_id, tm
 
 def test_all_routes_and_schema(client, headers):
     data = client.get("/v1/operations", headers=headers).json()
-    assert len(data["operations"]) == len(data["coverage"]) == 59
+    operations = {item["operation_id"] for item in data["operations"]}
+    assert operations == {item["operation_id"] for item in data["coverage"]} == set(load_contract().operations)
+    assert len(operations - {"wf.scroll_surface"}) == 59 and "wf.scroll_surface" in operations
+    assert len(data["operations"]) == len(data["coverage"]) == len(operations)
     assert all(row["implementation_status"] == "IMPLEMENTED" and row["endpoint"] for row in data["coverage"])
     recipes = client.get("/v1/recipes", headers=headers).json()["recipes"]
     for recipe in recipes:
@@ -382,3 +386,205 @@ def test_mcp_cpu_demo_publishes_installed_cli_receipts(client, headers, project_
             ),
             flush=True,
         )
+
+
+def _scroll_fixture(root):
+    """Model the worker's file protocol only. Numerical acceptance runs in operation_science."""
+    folder = root / "winding-surface"
+    (folder / "tiles").mkdir(parents=True)
+    window = {"id": "w0000_0000_0000", "shape_zyx": [32] * 3, "lo_zyx": [0] * 3}
+    plan = {
+        "schema": "winding-scroll-plan-v1",
+        "ct": {"source": str(root.parent / "ct"), "level_spacing_um": 9.6, "identity_sha256": "a" * 64},
+        "grid": {"ratio": 2, "spacing_um": 19.2},
+        "tiles": [{"id": "000-000-000", "supported": True}],
+        "surface_model": "winding-surface",
+        "winding_surface": {
+            "windows": 1,
+            "plan": "winding-surface/PLAN.json",
+            "manifest": "winding-surface/winding_tiles.json",
+        },
+    }
+    section = {
+        "schema": "winding-surface-scroll-v1",
+        "recipe": "atlas-winding-scroll-reduced-v1",
+        "ratio": 2,
+        "frame": "b" * 64,
+        "model_path": str(root.parent / "model"),
+        "voxel_spacing_um": 9.6,
+        "origin_xyz": [0.0] * 3,
+        "windows": [window],
+    }
+    (root / "TILES.json").write_text(json.dumps(plan))
+    (folder / "PLAN.json").write_text(json.dumps(section))
+    parameters = {
+        "source": plan["ct"]["source"],
+        "device": "cpu",
+        "surface_model": "winding-surface",
+        "winding_model_path": section["model_path"],
+    }
+    attempt = {"parameters": parameters, "exit_code": 0}
+    result = registry().get("wf.scroll_plan").observe(root, attempt)
+    assert result.publication_state == "PUBLISHED" and len(result.publications) == 2
+    return {**attempt, **result.receipts}
+
+
+def _publish_surface(root):
+    folder = root / "winding-surface"
+    tile = folder / "tiles/w0000_0000_0000.npz"
+    np.savez(tile, phase=np.zeros((16, 16, 16), dtype="f4"))
+    checksum = file_sha256(tile)
+    manifest = {
+        "schema": "winding-tiles-v1",
+        "frame": "b" * 64,
+        "model": "atlas-winding-scroll-reduced-v1",
+        "checkpoint_sha256": "812916b7b79d3755b71c7185bc6e80f5b454dcc01baed17cad4da55a0db8afb9",
+        "tiles": [
+            {
+                "id": tile.stem,
+                "path": f"tiles/{tile.name}",
+                "sha256": checksum,
+                "shape_zyx": [16] * 3,
+                "origin_xyz": [0.0] * 3,
+            }
+        ],
+        "tile_signs": [1],
+        "voxel_um": 19.2,
+        "spacing_xyz": [19.2] * 3,
+    }
+    (folder / "winding_tiles.json").write_text(json.dumps(manifest))
+    identity = {
+        "schema": "winding-python-run-v2",
+        "implementation_sha256": "d" * 64,
+        "interpreter_sha256": "e" * 64,
+        "plan_sha256": file_sha256(folder / "PLAN.json"),
+        "tiles_plan_sha256": file_sha256(root / "TILES.json"),
+        "checkpoint_sha256": manifest["checkpoint_sha256"],
+        "volume_sha256": manifest["frame"],
+    }
+    tile.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "schema": "winding-python-window-v2",
+                "id": tile.stem,
+                "run_sha256": digest(identity),
+                "profile": {"device": "cpu"},
+                "lo_zyx": [0] * 3,
+                "shape_zyx": [32] * 3,
+                "ct_sha256": "c" * 64,
+                "sha256": checksum,
+            }
+        )
+    )
+    (folder / "winding_receipt.json").write_text(
+        json.dumps(
+            {
+                "schema": "winding-python-receipt-v2",
+                "identity": identity,
+                "records_sha256": hashlib.sha256(file_sha256(tile.with_suffix(".json")).encode()).hexdigest(),
+                "manifest_sha256": file_sha256(folder / "winding_tiles.json"),
+            }
+        )
+    )
+    return tile
+
+
+def test_scroll_surface_receipts_never_use_generic_success(tmp_path):
+    stage = registry().get("wf.scroll_surface")
+    (tmp_path / "RUN.json").write_text(json.dumps({"status": "COMPLETE", "config": {}, "stages": {}}))
+    attempt = _scroll_fixture(tmp_path)
+    assert stage.observe(tmp_path, attempt).execution_state == "FAILED"
+    tile = _publish_surface(tmp_path)
+    observation = stage.observe(tmp_path, attempt)
+    assert observation.publication_state == "PUBLISHED" and observation.numerical_state == "UNMEASURED"
+    for invalid in (
+        {"exit_code": 1},
+        {"killed": True},
+        {"scroll_plan": {}},
+        {"parameters": {**attempt["parameters"], "source": "other"}},
+        {"parameters": {**attempt["parameters"], "device": "cuda"}},
+        {"parameters": {**attempt["parameters"], "device": "cuda:0"}},
+    ):
+        assert stage.observe(tmp_path, {**attempt, **invalid}).publication_state == "UNVERIFIED"
+    sidecar = tile.with_suffix(".json")
+    raw = sidecar.read_bytes()
+    sidecar.write_bytes(raw + b"\n")
+    assert stage.observe(tmp_path, attempt).execution_state == "FAILED"
+    sidecar.write_bytes(raw)
+    tile.write_bytes(b"changed")
+    assert stage.observe(tmp_path, attempt).execution_state == "FAILED"
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_managed_scroll_surface_stage(client, headers, project_id, worker, monkeypatch, tamper):
+    from studio_api.models import Attempt, Run
+    from test_cli_stages import _act
+
+    for name in ("source", "fibres", "fibres_geometry", "winding_model_path"):
+        response = client.post(
+            f"/v1/projects/{project_id}/plans",
+            headers=headers,
+            json={"recipe_id": "scroll.plan", "parameters": {name: "/invalid"}, "input_revisions": {}},
+        )
+        assert response.status_code == 422 and response.json()["error"]["code"] == "SERVER_OWNED_PATH", response.text
+    run_id, output = _host(client, headers, project_id, worker, "wf.scroll_plan", "Plan")
+    original = _scroll_fixture(output)
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        run.frozen_request = {**run.frozen_request, **original["parameters"]}
+        producer = db.query(Attempt).filter_by(run_id=run_id).one()
+        producer.observation = {"receipts": {"scroll_plan": original["scroll_plan"]}}
+        db.add(Membership(project_id=project_id, subject="reader", role="viewer"))
+        db.add(Membership(project_id=project_id, subject="writer", role="operator"))
+        db.commit()
+    monkeypatch.setattr(settings(), "dev_admin", False)
+    operator = {"X-Studio-User": "writer"}
+    operation = {"operation_id": "wf.scroll_surface"}
+    for name in ("plan", "executable", "cache", "gpus", "shard", "shards", "_cli_config"):
+        bad = _act(client, operator, project_id, run_id, {**operation, "parameters": {name: "override"}})
+        assert bad.status_code == 422 and bad.json()["error"]["code"] == "STAGE_PARAMETER_NOT_ALLOWED", bad.text
+    url = f"/v1/projects/{project_id}/runs/{run_id}"
+    revision = client.get(url, headers=operator).json()["revision"]
+    body = {"action": "stage", "expected_revision": revision, "payload": operation}
+    args = {"path": {"project_id": project_id, "run_id": run_id}, "body": body}
+    assert call(client, "run_action", args, user="reader")["structuredContent"]["status"] == 403
+    queued = client.post(url + "/actions", headers=operator, json=body)
+    assert queued.status_code == 202, queued.text
+    assert call(client, "run_action", args, user="writer")["structuredContent"]["body"] == {
+        **queued.json(),
+        "replayed": True,
+    }
+    if tamper:
+        plan = output / "winding-surface/PLAN.json"
+        plan.write_text(plan.read_text() + "\n")
+        assert claim(client, worker) is None
+        assert client.get(url, headers=operator).json()["state"] == "BLOCKED"
+        return
+    job = claim(client, worker)
+    assert job and job["run_id"] == run_id and job["output_path"] == str(output)
+    assert validate_cli_argv(job["argv"]) == ["scroll", "surface", str(output), "--gpus", ""]
+    _publish_surface(output)
+    response = client.post(
+        f"/v1/workers/attempts/{job['attempt_id']}/complete",
+        headers={"X-Worker-Token": worker["X-Worker-Token"]},
+        json={"exit_code": 0, "killed": False, "process_identity": {"pid": 1}},
+    )
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        attempt = db.get(Attempt, job["attempt_id"])
+        assert attempt.observation["receipts"]["scroll_surface"]["tiles"] == 1
+        assert attempt.observation["numerical_state"] == "UNMEASURED"
+        assert db.get(Run, run_id).state == "COMPLETED"
+
+
+def test_preview_uses_only_the_configured_internal_service(tmp_path, monkeypatch):
+    from studio_api.services import artifacts
+
+    def request(url, **options):
+        assert url == settings().preview_url.rstrip("/") + "/tile"
+        assert options["trust_env"] is False
+        assert options["headers"]["X-Preview-Token"] == settings().preview_token
+        return artifacts.httpx.Response(200, content=b"preview")
+
+    monkeypatch.setattr(artifacts.httpx, "post", request)
+    assert artifacts.preview_tile(tmp_path, level="0", plane="xy", index=0, window=(0, 1, 0, 1)) == b"preview"

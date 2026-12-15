@@ -102,7 +102,10 @@ studio/.venv/bin/python -I -B tools/studio/studio_recovery.py \
 ```
 
 This command starts the HTTPS API and the unmodified worker as separate
-processes. It omits the worker image and requires an explicit launch refusal,
+processes. The worker trusts the temporary server certificate through
+`SSL_CERT_FILE`. It keeps certificate and hostname checks active and ignores
+environment proxies. A configured CA file takes precedence over `SSL_CERT_DIR`.
+The test omits the worker image and requires an explicit launch refusal,
 a single attempt, no process identity, no receipts and no published artifacts.
 It runs the host CPU oracle as a different job after the worker has stopped.
 The report covers disposable local services. The positive container test,

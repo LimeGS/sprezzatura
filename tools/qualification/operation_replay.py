@@ -45,6 +45,14 @@ def capture(cli, work):
     ops = freeze.build_operations(source)
     digest = freeze.contract_digest(freeze.normalized_contract(ops, source))
     freeze.check_host_matrix(MATRIX, ops, digest)
+    # Bind both inventories to the installed entry points, even for module commands.
+    from tools.qualification.operation_science import EXTENSION, matrix
+
+    require(
+        {(" ".join(op["invocation"]) or op["module"]): op["operation_id"] for op in ops}
+        == matrix() | EXTENSION,
+        "installed operation paths differ from the historical inventory and reviewed extension",
+    )
     contract = work / "contract.json"
     freeze.write_json(
         contract,
@@ -511,7 +519,18 @@ def replay_routes(ops, digest):
 
 
 def report(digest, ops, rows):
-    require(len(ops) == 59 and ops.keys() == rows.keys(), "incomplete host replay")
+    extension = "wf.scroll_surface"
+    require(
+        len(ops) == 60 and extension in ops and ops.keys() == rows.keys(),
+        "incomplete host replay",
+    )
+    stage = "stage:wf.scroll_plan"
+    require(
+        rows[extension]["dispatch"] == {stage: "QUEUED_AND_REPLAYED"}
+        and rows[extension]["rejections"] == {stage: "STAGE_PARAMETER_NOT_ALLOWED"}
+        and ops[extension]["invocation"] == ["scroll", "surface"],
+        "incomplete scroll.surface stage replay",
+    )
     counts = Counter()
     for op, spec in ops.items():
         row = rows[op]
@@ -519,7 +538,8 @@ def report(digest, ops, rows):
             row["rejections"] and row["rejections"].keys() == row["dispatch"].keys(),
             f"no dispatch test for {op}",
         )
-        counts.update(row["dispatch"].values())
+        if op != extension:
+            counts.update(row["dispatch"].values())
         row["cli"] = {
             "invocation": spec["invocation"],
             "module": spec["module"],
@@ -536,7 +556,7 @@ def report(digest, ops, rows):
         "route count differs: " + str(counts),
     )
     return {
-        "schema": "sprezzatura-host-operation-replay-v1",
+        "schema": "sprezzatura-host-operation-replay-v2",
         "status": "HOST_CHECKS_PASSED",
         "qualified": False,
         "browser": "NOT_RUN",
@@ -547,7 +567,8 @@ def report(digest, ops, rows):
         "parser_digest": digest,
         "host_matrix_sha256": hashlib.sha256(MATRIX.read_bytes()).hexdigest(),
         "counts": dict(counts),
-        "operations": rows,
+        "operations": {op: row for op, row in rows.items() if op != extension},
+        "extensions": {extension: rows[extension]},
     }
 
 
@@ -562,6 +583,7 @@ def main():
     for name in list(os.environ):
         if name.startswith(("STUDIO_", "WINDING_FIELD_")):
             del os.environ[name]
+    sys.path.insert(0, str(ROOT))
     for parent in ("services", "packages"):
         sys.path[:0] = [
             str(p) for p in sorted((STUDIO / parent).iterdir()) if p.is_dir()

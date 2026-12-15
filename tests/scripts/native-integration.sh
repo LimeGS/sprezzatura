@@ -115,9 +115,23 @@ cat >"$t/grid.json" <<'JSON'
  "solver":{"method":"schwarz","rtol":1e-8,"chunk":32}}
 JSON
 invoke scroll solve --config "$t/grid.json" --output "$t/sweep" --sweeps 0 | grep -q PAUSED
+audit=(scroll verify --config "$t/grid.json" --output "$t/sweep")
+code=0
+invoke "${audit[@]}" >"$t/report" || code=$?
+test "$code" = 3
+grep -q '"status":"PAUSED"' "$t/report"
+test ! -e "$t/sweep/complete"
+test ! -e "$t/sweep/sweep-1"
+reject scroll verify --config "$t/grid.json" --output "$t/refined"
+reject "${audit[@]}" --chunk 32
 invoke scroll solve --config "$t/grid.json" --output "$t/sweep" | grep -q '"global_converged":true'
 invoke scroll solve --config "$t/grid.json" --output "$t/sweep" | grep -q COMPLETE
+invoke "${audit[@]}" >"$t/report"
+cmp "$t/report" "$t/sweep/complete/receipt.json"
+grep -q '"field":"sweep-1/field.npy"' "$t/report"
+reject scroll verify --output "$t/sweep"
 printf 'changed' >>"$t/sweep/sweep-1/field.npy"
+reject "${audit[@]}"
 reject scroll solve --config "$t/grid.json" --output "$t/sweep"
 # A sweep killed before publication leaves a hidden copy that the next solve
 # removes. --keep-sweeps drops old fields and keeps the receipt chain.

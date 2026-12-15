@@ -6,6 +6,15 @@ add_test(NAME grid-operators COMMAND grid_test)
 add_test(NAME prepared-cpu COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/native.sh"
          "${CMAKE_BINARY_DIR}" $<TARGET_FILE:sprezzatura-native>)
 
+# Exercise the model worker's mixed-language flags even without cuDNN.
+# This object needs a CUDA compiler but never opens a device.
+if(WF_CUDA)
+  add_library(cuda_flags_test OBJECT cuda_flags.cu)
+  set_target_properties(cuda_flags_test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES)
+  target_include_directories(cuda_flags_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
+  wf_flags(cuda_flags_test)
+endif()
+
 if(WF_CT)
   add_executable(ct_test ct.cpp)
   target_link_libraries(ct_test PRIVATE wf_ct)
@@ -97,16 +106,32 @@ endif()
 
 if(TARGET sprezzatura_sdk)
   add_executable(sdk_test sdk.cpp)
+  target_compile_features(sdk_test PRIVATE cxx_std_20)
   target_link_libraries(sdk_test PRIVATE sprezzatura_sdk Threads::Threads)
   set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sdk_test)
   add_test(NAME workflow-sdk COMMAND sdk_test "${CMAKE_BINARY_DIR}/sdk-test" $<TARGET_FILE:sprezzatura_sdk>)
-  if(NOT WF_SANITIZE)
+
+  # The standalone archive and CPU image carry only the native test harness.
+  # A full checkout requires both the binding and its test, plus the interpreter.
+  if(WF_SANITIZE)
+    message(STATUS "Check Python bindings and extracted packages separately with the release build.")
+  elseif(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/src/sprezzatura/workflow.py" OR
+       NOT EXISTS "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py")
+      message(FATAL_ERROR "Incomplete Python workflow SDK test inputs")
+    endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME workflow-sdk-python
              COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
                      "${CMAKE_BINARY_DIR}/sdk-python-test")
     set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
       "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
+      add_test(NAME workflow-sdk-package COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/check-cpp-package.sh"
+               "${CMAKE_BINARY_DIR}" "${Python3_EXECUTABLE}")
+    endif()
+  else()
+    message(STATUS "Standalone native tests only. Run workflow-sdk-python from the full checkout.")
   endif()
 endif()

@@ -75,3 +75,26 @@ class InstalledIdentity(unittest.TestCase):
         self.dist.version = "0"
         with self.assertRaisesRegex(ValueError, "version"):
             identity.check(self.project, self.expected)
+
+
+class NotebookIdentity(unittest.TestCase):
+    def test_kernel_and_isolated_worker_reject_an_empty_checkout(self):
+        import runpy
+        import subprocess
+        import sys
+
+        script = Path(__file__).resolve().parents[2] / "tools/installed_identity.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(
+                FileNotFoundError, "components/core/pyproject.toml"
+            ):
+                runpy.run_path(str(script))["main"](root)
+            result = subprocess.run(
+                [sys.executable, "-I", script, "--root", root],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("components/core/pyproject.toml", result.stderr)

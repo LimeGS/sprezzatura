@@ -3,6 +3,7 @@
 #include "arrays_detail.hpp"
 #include "sweep_constraints.hpp"
 #include "qual_pages.hpp"
+#include "fibre_pair_pages.hpp"
 #include "wf/afv.hpp"
 #include "../solvers/gauge.hpp"
 
@@ -35,19 +36,19 @@ class StencilStore {
     Index nodes=0,rows=0,width=0;
     bool weight_scalar=false,target_scalar=false;
 
-    bool afv=false;
+    bool weighted_fibres=false;
     double qual_weight=0;
     Path shard(Index first,const char* suffix) const {
         return root/(std::to_string(first)+suffix);
     }
     Archive load(const Page& page) const {
-        if (qual_weight || afv) {
+        if (qual_weight || weighted_fibres) {
             Constraints c;
             c.nodes=load_array(shard(page.first,"-nodes.npy"));
             c.coefficients=load_array(shard(page.first,"-coefficients.npy"));
             check(c.nodes.shape==Dims{page.end-page.first,width} && c.nodes.dtype=="<i8" &&
                   c.coefficients.dtype=="<f8","invalid fibre page");
-            c.weights=afv ? load_array(shard(page.first,"-weights.npy")) : Array{{},{qual_weight}};
+            c.weights=weighted_fibres ? load_array(shard(page.first,"-weights.npy")) : Array{{},{qual_weight}};
             Archive a;
             a.decode(std::move(c),true,nodes);
             return a;
@@ -169,23 +170,17 @@ public:
         auto name=(parent/".constraints-XXXXXX").string();
         check(::mkdtemp(name.data()),"cannot create scratch directory");
         root=name;
-        if (r.afv) {
+        if (r.afv || r.fibre_pairs) {
             width=16;
             nodes=count;
-            afv=true;
+            weighted_fibres=true;
             ArrayReader mask(observed);
             check(mask.shape()==Dims(r.shape.begin(),r.shape.end()),"observation shape mismatch");
             Shape lo{},hi{};
             Array tile;
-            AfvOptions options;
-            options.geometry_path=r.afv_geometry.path;
-            options.source=r.afv_source;
-            options.max_pairs=r.max_pairs;
-            options.lags_um=r.lags_um;
-            options.long_weight=r.long_weight;
             // Cache a neighbourhood around the most recent miss. Adjacent
             // stencil corners should not thrash at regular tile boundaries.
-            options.support_at=[&](Shape p) {
+            auto support_at=[&](Shape p) {
                 for (Index d=0;d<3;++d) if (p[d]<lo[d] || p[d]>=hi[d]) {
                     for (Index k=0;k<3;++k) {
                         lo[k]=p[k]>16 ? p[k]-16 : 0;
@@ -199,15 +194,27 @@ public:
                 check(x==0 || x==1,"nonbinary observed mask");
                 return x!=0;
             };
-            afv_pages(r.afv.path,r.shape,r.geometry,r.fibre_weight,options,[&](Constraints&& c) {
+            auto emit=[&](Constraints&& c) {
                 auto n=c.weights.data.size();
-                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid AFV row count");
+                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid fibre row count");
                 save_array(shard(rows,"-nodes.npy"),c.nodes,"<i8");
                 save_array(shard(rows,"-coefficients.npy"),c.coefficients);
                 save_array(shard(rows,"-weights.npy"),c.weights);
                 record(Page{rows,rows+n},r.shape);
                 rows+=n;
-            });
+            };
+            if (r.fibre_pairs) {
+                fibre_pair_pages(r,support_at,emit);
+                return;
+            }
+            AfvOptions options;
+            options.geometry_path=r.afv_geometry.path;
+            options.source=r.afv_source;
+            options.max_pairs=r.max_pairs;
+            options.lags_um=r.lags_um;
+            options.long_weight=r.long_weight;
+            options.support_at=support_at;
+            afv_pages(r.afv.path,r.shape,r.geometry,r.fibre_weight,options,emit);
             return;
         }
         if (r.qual) {

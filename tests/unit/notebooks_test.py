@@ -59,10 +59,16 @@ def _workflow_commands() -> tuple[set[str], set[str], set[str]]:
     top.update({"prepared", "scroll", "wfrows"})
 
     scroll_m = re.search(r"scroll_commands\{([^}]+)\}", wf_src)
-    scroll_cmds = set(re.findall(r'"([a-z][a-z0-9-]+)"', scroll_m.group(1))) if scroll_m else set()
+    scroll_cmds = (
+        set(re.findall(r'"([a-z][a-z0-9-]+)"', scroll_m.group(1)))
+        if scroll_m
+        else set()
+    )
 
     prep_m = re.search(r"if\s*\(prepared\s*&&([^)]+)\)", wf_src)
-    prep_cmds = set(re.findall(r'"([a-z][a-z0-9-]+)"', prep_m.group(1))) if prep_m else set()
+    prep_cmds = (
+        set(re.findall(r'"([a-z][a-z0-9-]+)"', prep_m.group(1))) if prep_m else set()
+    )
     prep_cmds.update({"verify", "resume"})
     return top, scroll_cmds, prep_cmds
 
@@ -90,7 +96,9 @@ class NotebooksCollectionTest(unittest.TestCase):
             p.relative_to(NOTEBOOKS_DIR).as_posix()
             for p in NOTEBOOKS_DIR.rglob("*.ipynb")
         )
-        expected = sorted(list(EXPECTED_ROOT_NOTEBOOKS) + list(EXPECTED_COLAB_NOTEBOOKS))
+        expected = sorted(
+            list(EXPECTED_ROOT_NOTEBOOKS) + list(EXPECTED_COLAB_NOTEBOOKS)
+        )
         self.assertEqual(actual, expected)
 
         for name, expected_sha in EXPECTED_ROOT_NOTEBOOKS.items():
@@ -106,10 +114,12 @@ class NotebooksCollectionTest(unittest.TestCase):
                 f"notebooks/README.md missing relative link to {rel}",
             )
         for rel in EXPECTED_COLAB_NOTEBOOKS:
-            badge_url = (
-                f"https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/{rel}"
+            badge_url = f"https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/{rel}"
+            self.assertIn(
+                badge_url,
+                readme_text,
+                f"notebooks/README.md missing Colab badge for {rel}",
             )
-            self.assertIn(badge_url, readme_text, f"notebooks/README.md missing Colab badge for {rel}")
 
     def test_notebook_schema_ast_and_cli_commands(self) -> None:
         top_cmds, scroll_cmds, prep_cmds = _workflow_commands()
@@ -120,7 +130,11 @@ class NotebooksCollectionTest(unittest.TestCase):
             nb = json.loads(raw)
             self.assertEqual(nb.get("nbformat"), 4, rel)
             self.assertGreaterEqual(nb.get("nbformat_minor", 0), 5, rel)
-            self.assertEqual(nb.get("metadata", {}).get("kernelspec", {}).get("language"), "python", rel)
+            self.assertEqual(
+                nb.get("metadata", {}).get("kernelspec", {}).get("language"),
+                "python",
+                rel,
+            )
 
             cells = nb.get("cells", [])
             self.assertGreater(len(cells), 0, rel)
@@ -132,7 +146,9 @@ class NotebooksCollectionTest(unittest.TestCase):
 
             for idx, cell in enumerate(cells):
                 cid = cell.get("id", "")
-                self.assertTrue(isinstance(cid, str) and cid, f"{rel} cell {idx} missing id")
+                self.assertTrue(
+                    isinstance(cid, str) and cid, f"{rel} cell {idx} missing id"
+                )
                 self.assertNotIn(cid, seen_ids, f"{rel} duplicate cell id {cid!r}")
                 seen_ids.add(cid)
                 src = "".join(cell.get("source", []))
@@ -140,8 +156,13 @@ class NotebooksCollectionTest(unittest.TestCase):
                     all_md.append(src)
                 elif cell["cell_type"] == "code":
                     all_code.append(src)
-                    self.assertEqual(cell.get("outputs"), [], f"{rel}:{cid} must have empty outputs")
-                    self.assertIsNone(cell.get("execution_count"), f"{rel}:{cid} execution_count must be None")
+                    self.assertEqual(
+                        cell.get("outputs"), [], f"{rel}:{cid} must have empty outputs"
+                    )
+                    self.assertIsNone(
+                        cell.get("execution_count"),
+                        f"{rel}:{cid} execution_count must be None",
+                    )
                     for ln in src.splitlines():
                         self.assertFalse(
                             ln.lstrip().startswith(("!", "%")),
@@ -150,11 +171,21 @@ class NotebooksCollectionTest(unittest.TestCase):
                     tree = ast.parse(src, filename=f"{rel}:{cid}")
                     for argv in _extract_spz_invocations(tree):
                         cmd = argv[0]
-                        self.assertIn(cmd, top_cmds, f"{rel}:{cid} unknown CLI subcommand {cmd!r}")
+                        self.assertIn(
+                            cmd, top_cmds, f"{rel}:{cid} unknown CLI subcommand {cmd!r}"
+                        )
                         if cmd == "scroll" and len(argv) > 1:
-                            self.assertIn(argv[1], scroll_cmds, f"{rel}:{cid} unknown scroll subcommand {argv[1]!r}")
+                            self.assertIn(
+                                argv[1],
+                                scroll_cmds,
+                                f"{rel}:{cid} unknown scroll subcommand {argv[1]!r}",
+                            )
                         elif cmd == "prepared" and len(argv) > 1:
-                            self.assertIn(argv[1], prep_cmds, f"{rel}:{cid} unknown prepared subcommand {argv[1]!r}")
+                            self.assertIn(
+                                argv[1],
+                                prep_cmds,
+                                f"{rel}:{cid} unknown prepared subcommand {argv[1]!r}",
+                            )
                     if cell.get("metadata", {}).get("cellView") == "form":
                         has_form = True
                         self.assertIn("# @title", src, f"{rel}:{cid} missing # @title")
@@ -163,12 +194,18 @@ class NotebooksCollectionTest(unittest.TestCase):
             if is_colab:
                 md_joined = "\n".join(all_md)
                 code_joined = "\n".join(all_code)
-                expected_badge = (
-                    f"https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/{rel}"
+                expected_badge = f"https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/{rel}"
+                self.assertIn(
+                    expected_badge,
+                    md_joined,
+                    f"{rel} missing exact Open-in-Colab badge",
                 )
-                self.assertIn(expected_badge, md_joined, f"{rel} missing exact Open-in-Colab badge")
                 self.assertTrue(has_form, f"{rel} missing Colab form cell")
-                self.assertIn("SYNTHETIC_SMOKE", code_joined, f"{rel} missing SYNTHETIC_SMOKE toggle")
+                self.assertIn(
+                    "SYNTHETIC_SMOKE",
+                    code_joined,
+                    f"{rel} missing SYNTHETIC_SMOKE toggle",
+                )
 
     def test_colab_documentation_structure_and_links(self) -> None:
         link_re = re.compile(r"\]\(([^)\s]+)\)")
@@ -186,7 +223,9 @@ class NotebooksCollectionTest(unittest.TestCase):
                     href = m.group(1)
                     if href.startswith(("http://", "https://", "#")):
                         continue
-                    target = posixpath.normpath(posixpath.join(base_dir, href.split("#", 1)[0]))
+                    target = posixpath.normpath(
+                        posixpath.join(base_dir, href.split("#", 1)[0])
+                    )
                     self.assertTrue(
                         (ROOT / target).exists(),
                         f"Broken relative link in {rel_file}: {href!r} -> {target!r}",
@@ -198,14 +237,22 @@ class NotebooksCollectionTest(unittest.TestCase):
         for rel in EXPECTED_COLAB_NOTEBOOKS:
             nb = json.loads((NOTEBOOKS_DIR / rel).read_text(encoding="utf-8"))
             cells = nb["cells"]
-            self.assertEqual(cells[0]["cell_type"], "markdown", f"{rel} must start with markdown")
-            self.assertEqual(cells[0]["id"], "overview", f"{rel} first cell id must be 'overview'")
+            self.assertEqual(
+                cells[0]["cell_type"], "markdown", f"{rel} must start with markdown"
+            )
+            self.assertEqual(
+                cells[0]["id"], "overview", f"{rel} first cell id must be 'overview'"
+            )
             md_cells = [c for c in cells if c["cell_type"] == "markdown"]
-            self.assertGreaterEqual(len(md_cells), 4, f"{rel} must have >= 4 markdown cells")
+            self.assertGreaterEqual(
+                len(md_cells), 4, f"{rel} must have >= 4 markdown cells"
+            )
 
             for idx, cell in enumerate(cells):
                 if cell["cell_type"] == "code":
-                    self.assertGreater(idx, 0, f"{rel}:{cell['id']} missing preceding markdown cell")
+                    self.assertGreater(
+                        idx, 0, f"{rel}:{cell['id']} missing preceding markdown cell"
+                    )
                     self.assertEqual(
                         cells[idx - 1]["cell_type"],
                         "markdown",
@@ -213,8 +260,14 @@ class NotebooksCollectionTest(unittest.TestCase):
                     )
 
             overview_src = "".join(cells[0]["source"])
-            self.assertIn("| --- |", overview_src, f"{rel}:overview missing I/O or stage table")
-            self.assertIn("(../../docs/", overview_src, f"{rel}:overview missing ../../docs/ links")
+            self.assertIn(
+                "| --- |", overview_src, f"{rel}:overview missing I/O or stage table"
+            )
+            self.assertIn(
+                "(../../docs/",
+                overview_src,
+                f"{rel}:overview missing ../../docs/ links",
+            )
 
             rel_dir = (NOTEBOOKS_DIR / rel).parent.relative_to(ROOT).as_posix()
             for cell in md_cells:
@@ -278,8 +331,14 @@ class NotebooksCollectionTest(unittest.TestCase):
                     flush_para()
                     if s.startswith(("|", "#")):
                         cleaned = strip_prose(s)
-                        self.assertIsNone(banned_re.search(cleaned), f"{label}:L{ln_no} unapproved term in {s}")
-                        self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{ln_no} contraction in {s}")
+                        self.assertIsNone(
+                            banned_re.search(cleaned),
+                            f"{label}:L{ln_no} unapproved term in {s}",
+                        )
+                        self.assertIsNone(
+                            contraction_re.search(cleaned),
+                            f"{label}:L{ln_no} contraction in {s}",
+                        )
                     continue
                 self.assertIsNone(
                     note_imperative_re.match(s),
@@ -291,12 +350,24 @@ class NotebooksCollectionTest(unittest.TestCase):
                 else:
                     para_lines.append(strip_prose(s))
                 cleaned = strip_prose(re.sub(r"^(?:\d+\.\s+|[-*>]\s+)", "", s))
-                self.assertNotIn(";", cleaned, f"{label}:L{ln_no} semicolon in prose: {s}")
-                self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{ln_no} contraction in {s}")
-                self.assertIsNone(banned_re.search(cleaned), f"{label}:L{ln_no} unapproved term in {s}")
+                self.assertNotIn(
+                    ";", cleaned, f"{label}:L{ln_no} semicolon in prose: {s}"
+                )
+                self.assertIsNone(
+                    contraction_re.search(cleaned),
+                    f"{label}:L{ln_no} contraction in {s}",
+                )
+                self.assertIsNone(
+                    banned_re.search(cleaned),
+                    f"{label}:L{ln_no} unapproved term in {s}",
+                )
                 limit = 20 if is_proc else 25
                 for sent in re.split(r"(?<=[.!?])\s+", cleaned):
-                    words = [w for w in sent.split() if re.search(r"[A-Za-z0-9]", w) and w not in {"CODE", "MATH"}]
+                    words = [
+                        w
+                        for w in sent.split()
+                        if re.search(r"[A-Za-z0-9]", w) and w not in {"CODE", "MATH"}
+                    ]
                     self.assertLessEqual(
                         len(words),
                         limit,
@@ -310,23 +381,54 @@ class NotebooksCollectionTest(unittest.TestCase):
                 if tok.type != tokenize.COMMENT:
                     continue
                 comment = tok.string[1:].strip()
-                if not comment or comment.startswith(("@title", "@param", "@markdown", "noqa", "type:", "pylint:", "-", "=")):
+                if not comment or comment.startswith(
+                    (
+                        "@title",
+                        "@param",
+                        "@markdown",
+                        "noqa",
+                        "type:",
+                        "pylint:",
+                        "-",
+                        "=",
+                    )
+                ):
                     continue
                 is_proc = bool(re.match(r"^\d+\.\s+", comment))
-                cleaned = strip_prose(re.sub(r"https?://\S+", "URL", re.sub(r"^\d+\.\s+", "", comment)))
-                self.assertNotIn(";", cleaned, f"{label}:L{tok.start[0]} semicolon in comment: {comment}")
-                self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{tok.start[0]} contraction in comment: {comment}")
-                self.assertIsNone(banned_re.search(cleaned), f"{label}:L{tok.start[0]} unapproved term in comment: {comment}")
+                cleaned = strip_prose(
+                    re.sub(r"https?://\S+", "URL", re.sub(r"^\d+\.\s+", "", comment))
+                )
+                self.assertNotIn(
+                    ";",
+                    cleaned,
+                    f"{label}:L{tok.start[0]} semicolon in comment: {comment}",
+                )
+                self.assertIsNone(
+                    contraction_re.search(cleaned),
+                    f"{label}:L{tok.start[0]} contraction in comment: {comment}",
+                )
+                self.assertIsNone(
+                    banned_re.search(cleaned),
+                    f"{label}:L{tok.start[0]} unapproved term in comment: {comment}",
+                )
                 limit = 20 if is_proc else 25
                 for sent in re.split(r"(?<=[.!?])\s+", cleaned):
-                    words = [w for w in sent.split() if re.search(r"[A-Za-z0-9]", w) and w not in {"CODE", "MATH", "URL"}]
+                    words = [
+                        w
+                        for w in sent.split()
+                        if re.search(r"[A-Za-z0-9]", w)
+                        and w not in {"CODE", "MATH", "URL"}
+                    ]
                     self.assertLessEqual(
                         len(words),
                         limit,
                         f"{label}:L{tok.start[0]} comment sentence has {len(words)} words (limit {limit}): {sent}",
                     )
 
-        check_markdown("notebooks/README.md", (NOTEBOOKS_DIR / "README.md").read_text(encoding="utf-8"))
+        check_markdown(
+            "notebooks/README.md",
+            (NOTEBOOKS_DIR / "README.md").read_text(encoding="utf-8"),
+        )
         for rel in EXPECTED_COLAB_NOTEBOOKS:
             nb = json.loads((NOTEBOOKS_DIR / rel).read_text(encoding="utf-8"))
             for cell in nb["cells"]:
@@ -339,4 +441,3 @@ class NotebooksCollectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

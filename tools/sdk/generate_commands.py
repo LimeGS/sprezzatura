@@ -97,7 +97,9 @@ def render() -> str:
             for option, spec in entry["options"].items():
                 default = f" Default {spec['default']}." if "default" in spec else ""
                 need = " Required." if spec["required"] else ""
-                doc_lines.append(f"{ident(option)}: --{option}. {spec['description']}{need}{default}")
+                doc_lines.append(
+                    f"{ident(option)}: --{option}. {spec['description']}{need}{default}"
+                )
         lines.append('    """' + doc_lines[0])
         lines += [f"    {line}" if line else "" for line in doc_lines[1:]]
         lines.append('    """')
@@ -105,7 +107,9 @@ def render() -> str:
         call.append("check=check")
         if "config" in entry["options"]:
             call.append("config_dir=config_dir")
-        lines.append(f"    return _run({json.dumps(' '.join(words))}, {', '.join(call)})")
+        lines.extend(["    return _run(", f"        {json.dumps(' '.join(words))},"])
+        lines.extend(f"        {arg}," for arg in call)
+        lines.append("    )")
         lines.append("")
     lines += ["", "__all__ = ["] + [f'    "{n}",' for n in sorted(names)] + ["]", ""]
     text = "\n".join(lines)
@@ -118,7 +122,9 @@ def main() -> int:
     text = render()
     if sys.argv[1:] == ["--check"]:
         if MODULE.read_text() != text:
-            print(f"{MODULE.relative_to(ROOT)} is stale; run tools/sdk/generate_commands.py")
+            print(
+                f"{MODULE.relative_to(ROOT)} is stale; run tools/sdk/generate_commands.py"
+            )
             return 1
         return 0
     MODULE.write_text(text)

@@ -1,0 +1,29 @@
+{
+  "backup_sha256": "3707390e12df09feace5fe9c6b537e89246fc0657bc5b13cbb1b72887ecb9f40",
+  "container_execution": false,
+  "contract_digest": "865863a26590bb1e538452b8cb077060a1e30924e1fbe9ca5a6e2a3cb7a2b5cd",
+  "missing_image": "EXITED_NO_RECEIPT",
+  "physical_review": "UNVALIDATED",
+  "qualified": false,
+  "remote_worker": false,
+  "restored": {
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "api_verified_count": 10,
+    "artifact_index_sha256": "9318c220b4fce06d3fe32b2839b13e68e236eac562b936b8006aaf113671d1c6",
+    "artifacts": 11,
+    "bytes": 6730781,
+    "checkpoint_sha256": "f1b7cf0028edc7785dece20be048ab17d2a2ad6a1dfe27f5f9b758be69477e05",
+    "field_sha256": "012eb6276ec41cd67b9f86ad4576d63463a4aedfae3fb8ebf3f64bcb3b503799",
+    "files": 146,
+    "mesh_binding_sha256": {
+      "MESH.json": "76b993447b74e1eb433cb066e846303c3e3413dd0fb0e2783ed161a8e5467403",
+      "RUN.json": "da36c1b62841cab2e296f9e185ac7ee5e700b440fc0ae666a8d0d4be448b4656",
+      "mesh.sqlite": "a7a2b90430ff8426dc1d7b9313ac80e01690c20833e8558661ad3913feddcd88"
+    },
+    "rows": 49,
+    "tables": 37
+  },
+  "scope": "local PostgreSQL, HTTPS and host CLI oracle"
+}

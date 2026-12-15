@@ -38,7 +38,7 @@ extern "C" {
 
 /// ABI version that sz_abi_version_v1 returns.
 #define SZ_ABI_VERSION 1u
-/// sz_run_v1 received a null result or error pointer, or a null argument.
+/// sz_run_v1 received invalid output slots, an invalid count or a null argument.
 #define SZ_INVALID (-1)
 /// Another sz_run_v1 call is active in this process. Nothing ran.
 #define SZ_BUSY (-2)
@@ -59,10 +59,12 @@ SZ_NODISCARD SZ_API int sz_identity_v1(char sha256[65]);
 
 /// Run one command. args holds the words after the program name, exactly as
 /// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.
-/// On return *result holds the JSON the command printed, possibly empty, and
+/// Pass separate result and error slots. The word count must be below INT_MAX.
+/// On return *result holds the text the command printed, possibly empty, and
 /// *error holds "<class> error: <text>" after a failure or NULL. Release both
 /// with sz_free_v1. The return value is the executable's exit code (0 success,
-/// 1 failure, 3 paused, 4 field outside tolerance, 5 warning, 6 failed run,
+/// 1 failure, 2 unconverged wfrows verification, 3 paused, 4 field outside
+/// tolerance, 5 warning, 6 failed run,
 /// 128 + signal after sz_cancel_v1), or SZ_INVALID, SZ_BUSY or SZ_NO_MEMORY.
 /// The call does not install signal handlers. The `mcp` server is refused.
 SZ_NODISCARD SZ_API int sz_run_v1(const char* const* args, size_t count, char** result, char** error);

@@ -304,3 +304,147 @@ def test_scroll_plan_infers_once_and_tiles_import_global_signs(tmp_path, monkeyp
         ["tiles", str(plan_dir), "--gpus", "", "--jobs", "1"]
     ))["status"] == "TILES_DONE"  # fmt: skip
     assert stub.calls == calls
+    receipt_path = plan_dir / "tiles/000-000-000/WINDING_SURFACE.json"
+    original_receipt = receipt_path.read_bytes()
+    receipt = json.loads(original_receipt)
+    receipt["manifest_sha256"] = "0" * 64
+    receipt_path.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="another winding publication"):
+        scroll.run_tiles(
+            scroll._parser().parse_args(["tiles", str(plan_dir), "--gpus", "", "--jobs", "1"])
+        )
+
+    receipt_path.write_bytes(original_receipt)
+    # A standalone merge may occur after a different prediction was published.
+    manifest_path = plan_dir / "winding-surface/winding_tiles.json"
+    manifest["tile_signs"][0] *= -1
+    manifest_path.write_text(json.dumps(manifest))
+    proof_path = manifest_path.with_name("winding_receipt.json")
+    proof = json.loads(proof_path.read_bytes())
+    proof["manifest_sha256"] = file_sha(manifest_path)
+    proof_path.write_text(json.dumps(proof))
+    rejected = tmp_path / "stale-merge"
+    with pytest.raises(ValueError, match="another winding publication"):
+        scroll.merge(
+            scroll._parser().parse_args(
+                [
+                    "merge",
+                    str(plan_dir),
+                    "--workers",
+                    "1",
+                    "--join",
+                    "overlap",
+                    "--output",
+                    str(rejected),
+                ]
+            )
+        )
+    assert not rejected.exists()
+
+
+def test_winding_immutable_publication_and_partial_recovery(tmp_path, monkeypatch):
+    from winding_field import models
+
+    class Volume:
+        data = np.indices((8, 16, 56), dtype=np.uint8)[2]
+        identity = {"source": "fixture", "level": 0}
+
+        def sample(self, idx):
+            return self.data[np.ix_(*idx)]
+
+    volume = Volume()
+    weights = tmp_path / "weights"
+    weights.write_bytes(b"model A")
+    monkeypatch.setattr(models, "WINDING_SURFACE_MODEL_SHA", file_sha(weights))
+    stub = _StubBatchEncoder()
+    monkeypatch.setattr(models, "WindingSurfaceEncoder", lambda **kw: stub)
+    path, count = wss.plan_section(
+        tmp_path,
+        {"ratio": 2},
+        [{"supported": True, "roi": [0, 8, 0, 16, 0, 56]}],
+        volume_shape=volume.data.shape,
+        voxel_spacing_um=8.64,
+        origin_xyz=[0.0, 0.0, 0.0],
+        frame="fixture",
+        model_path=weights,
+        window=32,
+        overlap=8,
+    )
+    assert count == 2
+
+    def infer():
+        return wss.infer(tmp_path, device="cpu", volume=volume, log=lambda _: None)
+
+    assert infer()["status"] == "READY"
+    assert infer()["status"] == "READY" and stub.calls == count
+    original = path.read_bytes()
+    volume.data[:, :, 0] = 42
+    with pytest.raises(ValueError):
+        infer()
+    assert path.read_bytes() == original and stub.calls == count
+
+    path.unlink()
+    assert infer()["status"] == "READY" and stub.calls == count + 1
+    manifest = json.loads(path.read_bytes())
+    original = path.read_bytes()
+    manifest["tile_signs"][0] *= -1
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError):
+        infer()
+    path.write_bytes(original)
+    archive = path.parent / manifest["tiles"][0]["path"]
+    saved = archive.read_bytes()
+    archive.write_bytes(saved + b"broken")
+    with pytest.raises(ValueError):
+        infer()
+    archive.write_bytes(saved)
+    record = archive.with_suffix(".json")
+    saved_record = record.read_bytes()
+    record.write_text("{}")
+    with pytest.raises(ValueError):
+        infer()
+    record.write_bytes(saved_record)
+    proof = path.parent / "winding_receipt.json"
+    saved_proof = proof.read_bytes()
+    proof.unlink()
+    with pytest.raises(ValueError):
+        infer()
+    proof.write_bytes(saved_proof)
+    plan = path.parent / "PLAN.json"
+    plan.write_bytes(plan.read_bytes() + b" ")
+    with pytest.raises(ValueError):
+        infer()
+    plan.write_bytes(plan.read_bytes()[:-1])
+    volume.identity["level"] = 1
+    with pytest.raises(ValueError):
+        infer()
+    volume.identity["level"] = 0
+    weights.write_bytes(b"model B")
+    with pytest.raises(ValueError):
+        infer()
+    monkeypatch.setattr(models, "WINDING_SURFACE_MODEL_SHA", file_sha(weights))
+    with pytest.raises(ValueError):
+        infer()
+    path.unlink()
+    assert infer()["status"] == "READY" and stub.calls == 2 * count + 1
+    assert json.loads(path.read_bytes())["checkpoint_sha256"] == file_sha(weights)
+
+
+def test_window_record_hash_is_private_to_producing_shard(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    path = tmp_path / "window.npz"
+    replace = Path.replace
+    hashes = []
+
+    def compete(temp, target):
+        hashes.append(file_sha(temp))
+        result = replace(temp, target)
+        # A second, manually submitted shard publishes before this one returns.
+        target.write_bytes(b"other shard")
+        return result
+
+    monkeypatch.setattr(Path, "replace", compete)
+    actual = wss._write(path, {"surface_prob": np.array([0.75])})
+    assert hashes == [actual]
+    assert file_sha(path) != actual

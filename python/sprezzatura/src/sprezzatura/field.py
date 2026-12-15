@@ -172,7 +172,11 @@ def _run(
     error = ct.create_string_buffer(256)
     details = _Preconditioner()
     if cells is not None:
-        name = "wf_field_solve_cells_fp32_v1" if dtype == "float32" else "wf_field_solve_cells_v1"
+        name = (
+            "wf_field_solve_cells_fp32_v1"
+            if dtype == "float32"
+            else "wf_field_solve_cells_v1"
+        )
         try:
             run = getattr(lib, name)
         except AttributeError as exc:
@@ -187,7 +191,12 @@ def _run(
         ]
         run.restype = ct.c_int
         failed = run(
-            ct.byref(request), ct.byref(cells), output, request.nodes, ct.byref(report), error
+            ct.byref(request),
+            ct.byref(cells),
+            output,
+            request.nodes,
+            ct.byref(report),
+            error,
         )
     elif field_atol is not None:
         if accuracy is None:
@@ -392,12 +401,18 @@ def _library(
     return lib, digest
 
 
-def _bind_cells(cells: FieldCells, nodes: int, rows: int) -> tuple[_Cells, tuple[Any, ...]]:
+def _bind_cells(
+    cells: FieldCells, nodes: int, rows: int
+) -> tuple[_Cells, tuple[Any, ...]]:
     import numpy as np
 
     def points(value: Any, name: str, length: int | None) -> NDArray[np.uint32]:
         raw = np.asarray(_host(value))
-        if raw.ndim != 1 or raw.dtype.kind not in "iu" or (length is not None and len(raw) != length):
+        if (
+            raw.ndim != 1
+            or raw.dtype.kind not in "iu"
+            or (length is not None and len(raw) != length)
+        ):
             raise ValueError(f"cells.{name} must be a one-dimensional integer array")
         if raw.size and (raw.min() < 0 or raw.max() > CELL_NONE):
             raise ValueError(f"cells.{name} must hold uint32 values")

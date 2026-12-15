@@ -325,7 +325,8 @@ values apply to normal returns from the standalone workflow CLI.
 | `run`, `resume` and stage commands | `COMPLETE` or `PAUSED` | Inspect `reason` and `last_stage` before continuing. |
 | `status` | `COMPLETE` or `PAUSED` | `numerical_recheck` is false. |
 | `verify` | `COMPLETE` | Exit 3 means `PAUSED`. |
-| `scroll verify` | Global tolerance met | Exit 4 means the field failed the global check. |
+| `scroll verify` | Global tolerance met on a merge or refinement | Exit 4 means the field failed the global check. |
+| [`scroll verify --config`](../guides/field/native-sweeps.md#verify-a-sweep-workspace) | A sealed global sweep passed verification | Exit 3 means `PAUSED`. |
 | `wfrows verify` | Converged | Exit 2 means unconverged. See [prepared rows](../ref/native.md). |
 
 A command error returns 1 with a diagnostic on stderr. If the workflow

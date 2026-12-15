@@ -93,6 +93,16 @@ check "${answers[8]}" 'requires CPU'
 check "${answers[10]}" 'path outside MCP root'
 check "${answers[13]}" '"result":{}'
 
+# Validate a nested pair descriptor before parsing or hashing the recipe.
+printf '{"fibres":{"fibre_pairs":{"path":"%s"}}}\n' "$parent/outside.json" > "$root/pairs.json"
+"$binary" mcp --root "$root" > "$parent/answers" <<EOF
+$initialize
+$initialized
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pairs.json"}}}
+EOF
+read_answers
+check "${answers[1]}" 'path outside MCP root'
+
 # An oversized message is discarded exactly once and the next request works.
 {
     printf '%1048577s\n' x

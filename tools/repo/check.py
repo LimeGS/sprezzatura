@@ -101,7 +101,16 @@ def commands(binary, core, case):
     py = sys.executable
     return {
         "sources": [py, "tools/repo/sources.py"],
-        "unit": [py, "-m", "unittest", "discover", "-s", "tests/unit", "-p", "*_test.py"],
+        "unit": [
+            py,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tests/unit",
+            "-p",
+            "*_test.py",
+        ],
         "history": [py, "tools/studio/studio_matrix.py"],
         "host": [py, "tools/studio/studio_matrix.py", "--host"],
         "catalog": [py, "tools/repo/catalog.py", "--check"],

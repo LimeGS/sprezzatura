@@ -47,6 +47,14 @@ sprezzatura --backend cpu plan tests/fixtures/oracle/coupled.rows
 python -I tests/integration/sdk_integration.py tests/fixtures/oracle
 ```
 
+Install only the adapters you use. The base package and `[solver]` keep
+the standard-library path. Use `python -m pip install './python/sprezzatura[arrays]'`
+for NumPy buffers, block adapters and checkpoint arrays. Choose
+`python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
+when exporting a coarse matrix or spilled constraints to CSR. Both options
+require a matching native library for solver calls. Install the paired Core
+and CLI wheels separately for `Reconstruction` and `scroll`.
+
 For full-support observations, supply gradients in turns per micrometre,
 flattened with X fastest. Use positive weights and positive XYZ spacing in
 micrometres. Each edge uses the arithmetic means of endpoint weights and
@@ -133,6 +141,19 @@ Only resident anchored graphs within the [native limits](native.md) qualify.
 Use the same solver on resume. The AMG receipt includes its hierarchy depth.
 An unsupported graph, spill request or partition fails explicitly.
 Use `spill_rows=True` and a block width for paged Schwarz.
+
+### Memory and solver profiles
+
+| Entry point | Supported request | Boundary |
+| --- | --- | --- |
+| Prepared WFROWS1 AMG | Anchored resident graph, at most 8,192 nodes and 32,768 rows | Reject spill, blocks, coarse factor and worker options. See [AMG](native.md) and SDK-006. |
+| Prepared Schwarz | Explicit block width, optional row spill | The prepared AMG restriction still applies. |
+| Global sweeps, CPU | FP64 windows with Jacobi, local AMG or supported spectral masks | Row pages bound the stream. The local AMG hierarchy and projections remain resident. |
+| Global sweeps, CUDA | Jacobi with the requested CUDA plugin | With row spill, CPU streams sparse rows. GPU handles grid products, PCG updates and reductions. |
+
+See [window storage](../guides/field/native-sweeps.md) for the page index and group costs.
+A page limit does not bound memory for the full process.
+Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 
 ## Scientific NPY recipes
 

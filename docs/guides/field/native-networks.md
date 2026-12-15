@@ -61,8 +61,12 @@ one more accepted digest, for a test model.
 | `SPREZZATURA_NN_ATTENTION_MIB` | 1 to 4096 | Size of the attention scores of one chunk of query rows in MiB. The default is 1024. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
 
-The worker ignores the `ENGINE` argument of the protocol. It has no
-compile step.
+The worker records the requested `ENGINE` and reports `native` as the effective engine.
+It has no Python compile step. See the [winding identity protocol](native-winding.md#recovery-and-publication).
+The CUDA profile includes the driver API, runtime, cuBLAS and cuDNN versions.
+It records the configured precision. It cannot certify the numerical behavior of each kernel.
+If FP16 attention fails, the worker reports the failure and FP32 retry on standard error.
+Keep the diagnostics with the run. Compare actual outputs before accepting a backend change.
 
 ## Read a checkpoint
 
@@ -209,8 +213,8 @@ No run found the cause of the nodes that differ.
 - One GTX 1660 built the CUDA backend with nvcc 13.5 and cuDNN 9.28 on
   15 December 2026. The self-test of 31 operations passed in `fp32` in
   both layouts. That GPU has no bfloat16 convolution in cuDNN, so
-  `bf16` ran only on the A100 above. No run compared `bf16` on a GPU
-  with a float32 reference.
+  `bf16` ran only on the A100 above. For winding-surface v2, the A100 comparison above
+  used a PyTorch `bf16` reference.
 - The first winding-surface network did not run on a GPU. Its published
   checkpoint did not run through this worker.
 - On the A100 the `fp32` self-test with the channel order `last` needs

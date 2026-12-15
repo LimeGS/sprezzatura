@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from studio_adapters.base import Capabilities
 from studio_adapters.registry import get_adapter
+from studio_adapters.scroll_receipts import SCROLL_OPERATIONS, scroll_gpus, verify_scroll_plan
 from studio_contracts.digests import digest
 
 from ..audit import emit
@@ -255,7 +256,27 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         return None
 
     last_no = session.scalar(select(func.max(Attempt.attempt_no)).where(Attempt.run_id == run.id)) or 0
+    scroll_plan = None
     try:
+        if adapter.operation_id == "wf.scroll_surface":
+            producer = session.scalar(
+                select(Attempt)
+                .where(Attempt.run_id == run.id, Attempt.action.in_(["start", "retry"]))
+                .order_by(Attempt.attempt_no.desc())
+                .limit(1)
+            )
+            if (
+                run.operation_id != "wf.scroll_plan"
+                or parameters != {"plan": str(output)}
+                or not producer
+                or producer.state != "EXITED"
+                or producer.exit_code != 0
+            ):
+                raise ValueError("missing scroll plan producer")
+            original = (producer.observation or {}).get("receipts", {}).get("scroll_plan")
+            scroll_plan = verify_scroll_plan(output, run.frozen_request, original)
+            if (gpus := scroll_gpus(run.frozen_request)) is not None:
+                parameters["gpus"] = gpus
         compiled = adapter.compile(parameters, digest({"run": run.id}))
         if identity:
             compiled.env["STUDIO_EXPECTED_CLI_ID"] = identity["image_id"]
@@ -318,6 +339,8 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
             run.updated_at.replace(tzinfo=timezone.utc) if run.updated_at.tzinfo is None else run.updated_at
         ).timestamp(),
     }
+    if scroll_plan:
+        attempt.supervisor["scroll_plan"] = scroll_plan
     session.add(attempt)
     session.flush()
     run.state = "DISPATCHED"
@@ -506,10 +529,16 @@ def complete(
         observation = observe(
             output, Path(attempt.log_stdout), Path(frozen["config"]), frozen["__runtime_identity"], exit_code
         )
-    elif adapter_operation in MODULE_OPERATIONS:
+    elif adapter_operation in MODULE_OPERATIONS or adapter_operation in SCROLL_OPERATIONS:
         observation = adapter.observe(
             output,
-            {"status": "EXITED", "exit_code": exit_code, "killed": payload.get("killed"), "parameters": frozen},
+            {
+                "status": "EXITED",
+                "exit_code": exit_code,
+                "killed": payload.get("killed"),
+                "parameters": frozen,
+                "scroll_plan": (attempt.supervisor or {}).get("scroll_plan"),
+            },
         )
     else:
         observation = adapter.observe(output, {"status": "EXITED"})

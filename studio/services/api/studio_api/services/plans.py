@@ -353,7 +353,7 @@ def build_plan(
     from studio_adapters.stages import SPIRAL_OPERATIONS
 
     protected = {"winding_tiles", "winding_model_path", "support_mask", "correction"}
-    if recipe.operation_id in SPIRAL_OPERATIONS:
+    if recipe.operation_id in SPIRAL_OPERATIONS or recipe.operation_id == "wf.scroll_plan":
         protected.update(name for name, spec in adapter.contract["parameters"].items() if spec["value_kind"] == "path")
     if protected & set(parameters or {}):
         raise ApiError(

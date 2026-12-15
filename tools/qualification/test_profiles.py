@@ -178,8 +178,8 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     measurements = []
     for _ in range(2):
         probe = json.loads(run(python, "-I", "-B", "-c", PROBE, capture=True).stdout)
-        if "solver" not in probe["extras"]:
-            raise ValueError("missing solver extra")
+        if not {"solver", "arrays", "sparse"}.issubset(probe["extras"]):
+            raise ValueError("missing solver or array adapter extra")
         check_installed(probe, version, [d["name"] for d in bootstrap])
         start = time.monotonic()
         help_text = run(cli, "--help", capture=True).stdout
@@ -201,7 +201,11 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         )
     start = time.monotonic()
     result = run(
-        python, "-I", ROOT / "tests/integration/sdk_integration.py", FIXTURES, capture=True
+        python,
+        "-I",
+        ROOT / "tests/integration/sdk_integration.py",
+        FIXTURES,
+        capture=True,
     )
     binding = os.environ.get("WF_SOLVER_LIBRARY")
     if binding:
@@ -216,7 +220,11 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     if bare_runtime:
         parity = json.loads(
             run(
-                python, "-I", ROOT / "tools/qualification/runtime_parity.py", native, capture=True
+                python,
+                "-I",
+                ROOT / "tools/qualification/runtime_parity.py",
+                native,
+                capture=True,
             ).stdout
         )
         if (

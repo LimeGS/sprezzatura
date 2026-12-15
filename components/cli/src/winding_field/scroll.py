@@ -66,6 +66,7 @@ from .scroll_geometry import (
     prefetch_ct as prefetch_ct,
 )
 from .scroll_merge import (
+    _check_winding_fields,
     _tile_done as _tile_done,
     _ramp as _ramp,
     _encode as _encode,
@@ -816,8 +817,10 @@ def scroll_surface(args):
         raise ValueError("--shard must lie in 0..--shards-1")
     import torch
 
-    volume = _plan_volume(root, document, f"winding-surface-{args.shard:03d}", args.cache)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if os.environ.get("WINDING_SHARD_CUDA") == "1" and device != "cuda":
+        raise ValueError("the requested winding shard has no visible CUDA device")
+    volume = _plan_volume(root, document, f"winding-surface-{args.shard:03d}", args.cache)
     try:
         return winding_surface_scroll.run_shard(
             root,
@@ -856,6 +859,7 @@ def run_tiles(args):
     if document.get("winding_surface") and queue:
         surface = winding_surface_scroll.infer(
             root,
+            import_native=True,
             gpus=gpus,
             executable=executable,
             device="cpu" if on_cpu else "cuda",
@@ -873,6 +877,7 @@ def run_tiles(args):
                 FAILED=0,
                 STOPPED=0,
             )
+        _check_winding_fields(root, queue)
     per_gpu = int((document.get("tile_memory") or {}).get("jobs_per_gpu", 1))
     jobs = args.jobs or (len(gpus) * per_gpu if gpus else 1)
     # Each tile process sees one GPU; tiles go to the least loaded one.

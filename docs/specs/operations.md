@@ -108,6 +108,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-019 | `docs/guides/operations/native-package.md` | The binary packager MUST reject headers that differ from the snapshot. | Trace the public header comparison and confirm that a difference stops release assembly. | INSPECTION | `tools/packaging/package-cpp.sh` |
 | OPS-020 | `docs/guides/operations/native-isolation.md` | The isolated build MUST reject Python artifacts in the toolchain before configuration. | Inspect the executable and file scans. Confirm that a matched Python artifact stops the run before CMake configuration. | INSPECTION | `tools/ci/test-cpp-isolated.sh` |
 | OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/scripts/native-isolation.sh` |
+| OPS-093 | `docs/guides/operations/native-package.md` | The SDK archive MUST supply a relocatable CMake package for the standalone engine. | Extract in a fresh directory. Link an external C and C++ consumer against all three targets. Expect the extracted library digest and catalogue. | TEST | `tests/scripts/check-cpp-package.sh` |
 
 ## C-OPS-005 Integrated worker images
 

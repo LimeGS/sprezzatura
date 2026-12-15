@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "wf/fibre_pairs.hpp"
+#include "fibre_pair_pages.hpp"
 
 #include "afv_detail.hpp"
 #include "stencil_fold.hpp"
@@ -16,7 +16,7 @@ namespace wf::flow {
 namespace {
 using namespace afv_detail;
 
-constexpr std::size_t record_bytes = 32, batch = std::size_t(1) << 16;
+constexpr std::size_t record_bytes = 32, page_rows = 4096;
 enum class Drop : unsigned char { none, weak, lag, outside, unsupported, coincident };
 
 struct Row {
@@ -24,11 +24,11 @@ struct Row {
     double weight = 0;
     std::array<double,16> nodes{}, coefficients{};
 };
-} // namespace
 
-Constraints fibre_pair_constraints(const Path& file, Shape shape, const Geometry& geometry,
-                                   double weight, const FibrePairOptions& options,
-                                   FibrePairCounts* counts) {
+Constraints read_pairs(const Path& file, Shape shape, const Geometry& geometry, double weight,
+                       const FibrePairOptions& options, FibrePairCounts* counts,
+                       const std::function<bool(Shape)>& support_at,
+                       const std::function<void(Constraints&&)>& emit) {
     static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
     require_constraint_arithmetic();
     require(std::isfinite(weight) && weight > 0, "invalid fibre pair weight");
@@ -74,7 +74,23 @@ Constraints fibre_pair_constraints(const Path& file, Shape shape, const Geometry
     Constraints result;
     std::vector<char> bytes;
     std::vector<Row> rows;
-    const auto threads = std::min<std::size_t>(8, std::max(1U, std::thread::hardware_concurrency()));
+    // A single bounded crop backs the paged support callback. Keep its
+    // accesses ordered, without worker stacks or concurrent cache misses.
+    const auto threads = emit ? 1 : std::min<std::size_t>(8, std::max(1U, std::thread::hardware_concurrency()));
+    const std::size_t batch = emit ? page_rows : std::size_t(1) << 16;
+    auto finish = [&] {
+        const auto n = result.weights.data.size();
+        if (!n) return;
+        result.nodes.shape = result.coefficients.shape = {n, 16};
+        result.nodes.dtype = "<i8";
+        result.weights.shape = {n};
+        result.targets = {{n}, std::vector<double>(n, 0)};
+        result.groups = {{n}, std::vector<double>(n, -1), "<i8"};
+        if (emit) {
+            emit(std::move(result));
+            result = {};
+        }
+    };
 
     auto convert = [&](const char* record) {
         float values[7];
@@ -99,6 +115,11 @@ Constraints fibre_pair_constraints(const Path& file, Shape shape, const Geometry
         for (const auto* s : {&*x, &*y})
             for (const auto& term : *s) {
                 if (mask && term.coefficient && !mask->data[term.index]) row.drop = Drop::unsupported;
+                if (support_at && term.coefficient) {
+                    const auto xy = term.index / shape[2];
+                    if (!support_at({xy / shape[1], xy % shape[1], term.index % shape[2]}))
+                        row.drop = Drop::unsupported;
+                }
                 row.nodes[k] = double(term.index);
                 row.coefficients[k] = (s == &*x ? 1 : -1) * term.coefficient;
                 ++k;
@@ -146,21 +167,41 @@ Constraints fibre_pair_constraints(const Path& file, Shape shape, const Geometry
             result.coefficients.data.insert(result.coefficients.data.end(),
                                             row.coefficients.begin(), row.coefficients.end());
             result.weights.data.push_back(row.weight);
+            if (emit && result.weights.data.size() == page_rows) finish();
         }
         done += count;
     }
     stream.close();
     require(std::filesystem::file_size(path) == size && (!hash || *hash == digest(path)),
             "fibre pairs changed during import");
-    if (const auto n = std::size_t(seen.rows)) {
-        result.nodes.shape = result.coefficients.shape = {n, 16};
-        result.nodes.dtype = "<i8";
-        result.weights.shape = {n};
-        result.targets = {{n}, std::vector<double>(n, 0)};
-        result.groups = {{n}, std::vector<double>(n, -1), "<i8"};
-    }
+    finish();
     if (counts) *counts = seen;
     return result;
+}
+
+} // namespace
+
+FibrePairOptions fibre_pair_options(const Recipe& r) {
+    FibrePairOptions options;
+    options.source_origin = r.fibre_pair_origin;
+    options.source_spacing = r.fibre_pair_spacing;
+    options.min_weight = r.fibre_pair_floor;
+    options.lags = r.fibre_pair_lags;
+    options.max_pairs = r.max_pairs;
+    return options;
+}
+
+Constraints fibre_pair_constraints(const Path& file, Shape shape, const Geometry& geometry,
+                                   double weight, const FibrePairOptions& options,
+                                   FibrePairCounts* counts) {
+    return read_pairs(file, shape, geometry, weight, options, counts, {}, {});
+}
+
+void fibre_pair_pages(const Recipe& r, const std::function<bool(Shape)>& support_at,
+                      const std::function<void(Constraints&&)>& emit) {
+    require(support_at && emit, "fibre pair page callbacks required");
+    read_pairs(r.fibre_pairs.path, r.shape, r.geometry, r.fibre_weight,
+               fibre_pair_options(r), nullptr, support_at, emit);
 }
 
 } // namespace wf::flow

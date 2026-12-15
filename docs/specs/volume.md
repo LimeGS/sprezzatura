@@ -94,7 +94,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 **Inputs** Choose exactly one [source](../guides/field/native-prepare-grid.md) from CT, aligned presence, aligned winding and a registered winding manifest. Grid shape uses ZYX. Physical coordinates use XYZ micrometres.
 
-**Preconditions** Provide the frame, sheet calibration and aligned arrays. Choose at most one of explicit stencils and Qual fibres.
+**Preconditions** Provide the frame, sheet calibration and aligned arrays. Choose at most one of explicit stencils, Qual fibres and SPZPAIR1 rows.
 
 **Postconditions** `complete/solve.json` names the prepared target, weights, observed mask and optional solver terms. `COMPLETE` covers preparation only.
 
@@ -110,6 +110,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | --- | --- | --- | --- | --- | --- |
 | VOL-014 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST preserve observation values across block boundaries. | Prepare the CT, presence and winding fixtures across the 64-node boundary. Require exact shapes and values against the resident CPU outputs. | TEST | `engine/tests/prepare_grid.cpp` |
 | VOL-015 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST bind external solver terms to their canonical paths and SHA-256 digests. | Prepare the external terms fixture. Compare paths and hashes in `PREPARE.json` and `complete/solve.json` with the original inputs. | TEST | `engine/tests/prepare_grid.cpp` |
+| VOL-069 | `docs/guides/field/native-prepare-grid.md` | The preparer MUST preserve the resident observation arrays for reduced winding tiles. | Compare every value on the overlap and the globally signed one-column crop. Resume after the first tile. | TEST | `engine/tests/winding_import.cpp` |
 | VOL-016 | `docs/guides/field/native-prepare-grid.md` | IF a pinned source changes, THEN the preparer MUST reject resumption. | Modify a fixture source before replay. Require an exception. Restore the original source before continuing. | TEST | `engine/tests/prepare_grid.cpp` |
 
 ## C-VOL-005 Global disk sweeps
@@ -133,9 +134,12 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | VOL-017 | `docs/guides/field/native-sweeps.md` | The global solver MUST preserve hard anchor values exactly. | Run the constrained fixtures at successive budgets. Require zero maximum anchor error in both the saved report and the resident check. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-070 | `docs/guides/field/native-fibre-pairs.md` | The disk solver MUST preserve the SPZPAIR1 objective across page boundaries. | Resume a two-window solve with 4,097 rows. Require resident convergence at 1e-10 and rejection of the same field after removing the last subvoxel row. | TEST | `engine/tests/fibre_pairs.cpp` |
 | VOL-018 | `docs/guides/field/native-sweeps.md` | The solver MUST evaluate convergence on the saved global field. | Compare constrained sweep reports with independent resident checks. Require identical decisions and absolute residual and RHS norm differences below `1e-11`. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-019 | `docs/guides/field/native-sweeps.md` | IF the RHS is zero, THEN the solver MUST reject convergence at any nonzero residual. | Start the homogeneous fixture with a nonzero seed. Require `global_converged=false` initially and zero residual on the next sweep. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-020 | `docs/guides/field/native-sweeps.md` | WHEN a stop interrupts a sweep, the solver MUST retain the previous committed generation. | Interrupt the third sweep. Require the unchanged second report and no `sweep-3` directory. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-071 | `docs/guides/field/native-sweeps.md` | WHEN checking global sweeps, the verifier MUST recompute the latest committed residual. | Replace the final field with its unconverged predecessor. Update both final field hashes. Require rejection. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-072 | `docs/guides/field/native-sweeps.md` | The sweep verifier MUST NOT modify the workspace. | Check a paused sweep and a missing completion seal. Require unchanged staging files and no new generation or seal. | TEST | `engine/tests/sweeps.cpp` |
 
 ## C-VOL-006 Scroll planning and tiled execution
 

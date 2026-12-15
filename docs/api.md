@@ -1,7 +1,8 @@
-# C API reference
+# Engine API reference
 
-The versioned C SDK lives in [engine/include/wf](../engine/include/wf).
-Every public declaration in its `*.h` headers carries a Doxygen comment.
+The public headers live in [engine/include/wf](../engine/include/wf).
+The `*.h` headers form the versioned C SDK. The `*.hpp` headers form the C++ API.
+Every public declaration in both carries a Doxygen comment.
 
 ## Build the reference
 
@@ -12,12 +13,12 @@ make docs-check
 ```
 
 Open `build/docs/api/index.html` in a browser.
-The command fails on any undocumented C symbol or comment error, so a passing run
+The command fails on any undocumented public symbol or comment error, so a passing run
 also proves the headers are fully documented. The [fast CI checks](../.github/workflows/ci-fast.yml) run it.
 
 ## Shared conventions
 
-These rules apply to every header unless its own comment says otherwise.
+These rules apply to every C header unless its own comment says otherwise.
 
 | Topic | Rule |
 | --- | --- |
@@ -29,7 +30,7 @@ These rules apply to every header unless its own comment says otherwise.
 | Errors | An optional error buffer holds 256 bytes. `wf_last_error_v1` returns the complete text of the last failure on the thread. |
 | Backends | `libwf_solver` runs on the CPU. Only `libwf_cuda` exports the CUDA calls in `field.h` and `field_cells.h`. |
 
-## Headers
+## C headers
 
 | Header | Purpose |
 | --- | --- |
@@ -51,5 +52,9 @@ These rules apply to every header unless its own comment says otherwise.
 | [schwarz.h](../engine/include/wf/schwarz.h) | Resident two-level Schwarz field solve on the CPU. |
 | [solver.h](../engine/include/wf/solver.h) | Solve a serialized WFROWS1 problem in one call. |
 
-The C++ headers (`*.hpp`) in the same directory are not covered by `make docs-check` yet.
-Their module guides are listed in the [documentation map](README.md#reference).
+## C++ headers
+
+Each `*.hpp` header starts with a brief and a link to its guide. The C++ API lives in
+namespace `wf` (solvers and grids) and `wf::flow` (workflow, products and checks).
+Names in a `detail` namespace are internal and excluded from the reference.
+The module guides are listed in the [documentation map](README.md).

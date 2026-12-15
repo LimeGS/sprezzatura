@@ -109,9 +109,9 @@ Install, verify, run CI and recover hosts.
 
 ## Reference
 
-Interfaces, file formats and contracts. The [C++ API reference](api.md) is generated from the public headers.
+Interfaces, file formats and contracts. The [engine API reference](api.md) is generated from the public headers.
 
-- [C++ API reference](api.md)
+- [Engine API reference](api.md)
 - [Sprezzatura SDK](sdk.md)
 - [Native field solves from Python](field-sdk.md)
 - [C++ field solves in the scientific CLI](field-pipeline.md)

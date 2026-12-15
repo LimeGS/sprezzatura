@@ -21,7 +21,7 @@ const char* wf_last_error_v1(void);
 #include <cstring>
 #include <string>
 
-/// C++ helpers of the native engine.
+/// C++ API of the native engine.
 namespace wf {
 /// Expand a 256-byte error buffer to the complete text when both describe
 /// the same failure. Otherwise return the buffer unchanged.

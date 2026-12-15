@@ -21,7 +21,7 @@ test-profiles:
 	@$(PYTHON) tools/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
 .PHONY: docs-check spec-check spec-trace spec-selftest
-# Build the C API reference into build/docs/api. Any undocumented public C symbol fails.
+# Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
 	@mkdir -p build/docs

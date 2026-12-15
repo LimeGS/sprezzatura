@@ -1,38 +1,45 @@
 #pragma once
+/// @file
+/// @brief Classical and prediction-based field observations.
+///
+/// Guide: docs/native-observations.md
 
 #include "wf/workflow.hpp"
 
 namespace wf::flow {
 
-// CT and prediction lattices are ZYX. XYZ origin and spacing are in micrometres.
-// One turn spans sheet_step raw field units. The target has units of raw field
-// per micrometre. Masked-out nodes carry zero target and the background weight.
+/// CT and prediction lattices are ZYX. XYZ origin and spacing are in micrometres.
+/// One turn spans sheet_step raw field units. The target has units of raw field
+/// per micrometre. Masked-out nodes carry zero target and the background weight.
 Observations classical(const Array& ct, const Geometry& geometry, double sheet_step);
+/// Classical observations with an explicit CT threshold.
 Observations classical(const Array& ct, const Geometry& geometry, double sheet_step,
                        double threshold);
+/// Otsu threshold of a CT volume.
 double classical_threshold(const Array& ct);
 
-// Orient calibrated XYZ unit normals on a ZYX grid using the global axis.
-// The raw weights and mask carry physical density and support, respectively.
+/// Orient calibrated XYZ unit normals on a ZYX grid using the global axis.
+/// The raw weights and mask carry physical density and support, respectively.
 Observations orient_maps(Observations raw, const Geometry& geometry, double sheet_step);
 
-// Aligned, frozen winding-surface predictions. ZYX probability is dimensionless
-// in [0, 1]. ZYX phase uses turns. Normals are ZYX by 3, XYZ last.
-// Supply sign +1 or -1. The caller handles inference, resampling and embeddings.
+/// Aligned, frozen winding-surface predictions. ZYX probability is dimensionless
+/// in [0, 1]. ZYX phase uses turns. Normals are ZYX by 3, XYZ last.
+/// Supply sign +1 or -1. The caller handles inference, resampling and embeddings.
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
                      const Geometry& geometry, double sheet_step, int sign = 1);
 
+/// One aligned winding-surface prediction tile.
 struct WindingTile {
-    const Array& probability;
-    const Array& normal;
-    const Array& phase;
-    Shape offset_zyx;
+    const Array& probability;  ///< Surface probability, ZYX.
+    const Array& normal;       ///< Unit normals, ZYX by 3, XYZ last.
+    const Array& phase;        ///< Phase in turns, ZYX.
+    Shape offset_zyx;          ///< Tile origin in the output grid, ZYX.
 };
 
-// The first tile of each connected component fixes its phase gauge.
-// All tiles must lie on this same lattice and jointly cover every output node.
-// Borrowed arrays stay valid throughout the call. The optional signs vector
-// receives one sign per input tile, in input order, only after assembly succeeds.
+/// The first tile of each connected component fixes its phase gauge.
+/// All tiles must lie on this same lattice and jointly cover every output node.
+/// Borrowed arrays stay valid throughout the call. The optional signs vector
+/// receives one sign per input tile, in input order, only after assembly succeeds.
 Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shape,
                            const Geometry& geometry, double sheet_step,
                            std::vector<int>* signs = nullptr);

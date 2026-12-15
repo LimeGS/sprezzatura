@@ -97,10 +97,11 @@ Enter `sprezzatura` before running the checks.
 Use the [documentation map](docs/README.md). It sorts the guides into tutorials,
 how-to guides, reference and explanation. Add each new guide to the matching section.
 
-- Document every public C declaration in `engine/include/wf/*.h` with a `///` comment.
-  State units, ownership, buffer sizes, thread safety and status codes.
+- Document every public declaration in `engine/include/wf/*.h` and `*.hpp` with a `///`
+  comment. State units, ownership, buffer sizes, thread safety and status codes.
+  Put internal helpers in a `detail` namespace.
 - Run `make docs-check`. It builds the C API reference into `build/docs/api`
-  and fails on any undocumented C symbol or comment error. It needs Doxygen 1.9 or later.
+  and fails on any undocumented public symbol or comment error. It needs Doxygen 1.9 or later.
 - Run `make spec-check`. Among other checks, it fails on a broken local Markdown link or anchor.
 - Record each approved design decision as an architecture decision record in
   [docs/migration/decisions](docs/migration/decisions). Use the next free number.

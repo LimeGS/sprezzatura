@@ -11,8 +11,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 ### Added
 - Documentation map in [docs/README.md](docs/README.md), sorted into tutorials, how-to guides,
   reference and explanation.
-- Doxygen comments on every public C SDK header in `engine/include/wf/*.h`,
-  a [Doxyfile](docs/Doxyfile) and `make docs-check`, which fails on an undocumented C symbol.
+- Doxygen comments on every public engine header: the C SDK (`engine/include/wf/*.h`)
+  and the C++ API (`*.hpp`). Adds a [Doxyfile](docs/Doxyfile), the [API reference page](docs/api.md)
+  and `make docs-check`, which fails on an undocumented public symbol.
   The fast CI checks run it on the gpu-1 runner.
 - Root [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [MIT LICENSE](LICENSE) and this changelog.
 - CUDA field cell rows for fibre constraints (#39).

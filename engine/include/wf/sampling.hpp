@@ -1,4 +1,6 @@
 #pragma once
+/// @file
+/// @brief NumPy-compatible PCG64 generator and sampling helpers.
 
 #include <algorithm>
 #include <array>
@@ -11,8 +13,8 @@
 #include <stdexcept>
 
 namespace wf::flow {
-// SeedSequence with four pool words, followed by PCG XSL RR 128/64.
-// Keep the scalar seed and low-word-first draws compatible with NumPy PCG64.
+/// SeedSequence with four pool words, followed by PCG XSL RR 128/64.
+/// Keep the scalar seed and low-word-first draws compatible with NumPy PCG64.
 class Pcg64 {
     using U32 = std::uint32_t;
     using U64 = std::uint64_t;
@@ -34,6 +36,7 @@ class Pcg64 {
         return U32(pair);
     }
 public:
+    /// Seed like numpy.random.PCG64(seed).
     explicit Pcg64(U64 seed) {
         U32 key = 0x43b0d7e5U;
         auto hash = [&](U32 x) {
@@ -61,8 +64,9 @@ public:
         state = increment + (Wide(out[0]) << 64 | out[1]);
         next();
     }
+    /// Uniform double in [0, 1) with 53 random bits.
     double uniform() { return double(next() >> 11) * 0x1p-53; }
-    // Unbiased multiply-high bounded integer with rejection.
+    /// Unbiased multiply-high bounded integer with rejection.
     std::size_t below(std::size_t n) {
         if (!n) throw std::invalid_argument("empty sampling domain");
         if (n == 1) return 0;
@@ -78,13 +82,13 @@ public:
     }
 };
 
-// The historical reader sorts its sample after drawing without replacement.
-// Use Floyd's algorithm for sparse samples and a partial Fisher-Yates shuffle
-// for dense samples. Store only touched indices for a very large inventory.
+/// The historical reader sorts its sample after drawing without replacement.
+/// Use Floyd's algorithm for sparse samples and a partial Fisher-Yates shuffle
+/// for dense samples. Store only touched indices for a very large inventory.
 inline std::vector<std::size_t> sample_ranks(std::size_t n, std::size_t count, std::uint64_t seed) {
     Pcg64 rng(seed);
     std::vector<std::size_t> picked;
-    if (count >= n) return picked; // Empty denotes the whole inventory.
+    if (count >= n) return picked; ///< Empty denotes the whole inventory.
     if (n > 10000 && count > n/50) {
         std::unordered_map<std::size_t,std::size_t> moved;
         auto at = [&](std::size_t i) { auto it=moved.find(i); return it==moved.end()?i:it->second; };

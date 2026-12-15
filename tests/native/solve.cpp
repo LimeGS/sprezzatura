@@ -121,6 +121,22 @@ void test_session_grid() {
         save_array(prep/"weights.npy", obs.weights);
         save_array(prep/"target.npy", obs.target);
         save_array(prep/"observed.npy", obs.mask, "|b1");
+        const auto paged = dir.path / "paged";
+        std::filesystem::create_directory(paged);
+        const auto grid = session_grid::stage_grid(paged, shape, prep/"target.npy",
+                                                   prep/"weights.npy", prep/"observed.npy");
+        check(grid.observed == static_cast<std::size_t>(std::count(obs.mask.data.begin(),
+              obs.mask.data.end(), 1.0)), "paged mask count changed");
+        prepare_rows(prep/"problem.rows", obs, geometry, {}, true);
+        session_grid::prepare_grid_rows(paged/"problem.rows", shape, geometry, grid);
+        for (auto name : {"problem.rows", "target.npy", "weights.npy", "observed.npy"})
+            check(read(prep/name) == read(paged/name), "paged preparation changed payload");
+        auto invalid_weights = obs.weights;
+        invalid_weights.data.back() = 0;
+        save_array(prep/"bad.npy", invalid_weights);
+        rejects([&]{ session_grid::stage_grid(dir.path, shape, prep/"target.npy",
+                                              prep/"bad.npy", prep/"observed.npy"); },
+                "expected positive finite value");
         auto expected = verify_field(obs, geometry, values, options);
         check(expected.max_anchor_error == 0.125 && !expected.converged, "expected broken anchor");
         auto compare = [&](const Verification& actual) {

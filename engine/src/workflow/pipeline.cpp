@@ -107,7 +107,20 @@ Observations saved_observations(const Path& dir) {
     return {load_array(dir/"target.npy"),load_array(dir/"weights.npy"),load_array(dir/"observed.npy")};
 }
 
+bool paged_grid(const Recipe& r);
+
 std::string prepare(const Recipe& r,const Path& dir) {
+    auto full_npy = [](const Source& s) {
+        return s && s.key.empty() && s.lo.empty() && s.hi.empty() && !s.winding_shape[0] &&
+               s.path.extension()==".npy" && fs::is_regular_file(s.path);
+    };
+    if (paged_grid(r) && !r.legacy && !r.map_shape && !r.fixed && !r.reference &&
+        full_npy(r.target) && full_npy(r.weights) && full_npy(r.mask)) {
+        const auto grid = session_grid::stage_grid(dir,r.shape,r.target.path,r.weights.path,r.mask.path);
+        session_grid::prepare_grid_rows(dir/"problem.rows",r.shape,r.geometry,grid);
+        return R"({"source":"prepared","observed":)" + std::to_string(grid.observed)
+            + R"(,"stencil_rows":0})";
+    }
     Array map_support;
     auto obs=observe(r,r.save_map_support()?&map_support:nullptr);
     const auto c=constraints_for(r,obs.mask,&map_support);

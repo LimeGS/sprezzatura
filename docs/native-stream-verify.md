@@ -26,14 +26,21 @@ weight disables the implicit gauge for the entire grid. Each strip includes
 its fixed neighbours when evaluating the right-hand side. At a free node
 the reference adds the weight times the difference between the reference
 and field to the residual. The right-hand side uses zero for the free value.
-The verifier still checks every weight after locating the first anchor. Input preparation, per-node flags
+The verifier still checks every weight after locating the first anchor.
+
+Preparation also uses strips for non-legacy quadratic spill sessions with
+full NPY target, weights and mask inputs, no resampling and no explicit
+constraints. It stages the three gradient channels, weights and mask
+in scratch vectors. The native tests compare all four output files
+byte for byte with resident preparation across each axis. Constrained
+preparation, per-node flags
 and other session profiles can still require memory proportional to the
 grid size.
 
 Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
-release build with NumPy. The test prepares a 2 × 2 × 57,001 grid before
-applying a 44 MiB address-space limit to each native resume and verification
-process. It checks an exact nonzero solution after one Jacobi PCG step,
+release build with NumPy. The test uses a 2 × 2 × 57,001 grid and a
+44 MiB address-space limit for every resume and verification process.
+The implicit gauge case also limits initial preparation to 44 MiB. It checks an exact nonzero solution after one Jacobi PCG step,
 both verification modes and all 891 paged windows in four cases. These
 cover a positive reference weight at the last node, a scalar penalty,
 a single fixed node near the end of the grid and an implicit gauge.

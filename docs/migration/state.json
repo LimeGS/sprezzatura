@@ -1,4 +1,32 @@
 {
+  "paged_observation_preparation": {
+    "date": "2026-12-15",
+    "base": "08700e3685a2bb6171b16545683554bb38c80b43",
+    "test": "tests/session_capacity.py",
+    "profile": "full NPY observations, implicit gauge",
+    "baseline_preparation": "std::bad_alloc",
+    "prepare_resume_verify_limit_mib": 44,
+    "nodes": 228004,
+    "windows": 891,
+    "result": {
+      "converged": true,
+      "device": "cpu",
+      "dtype": "float64",
+      "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+      "iterations": 1,
+      "max_anchor_error": 0,
+      "method": "pcg",
+      "mode": "session",
+      "preconditioner": "jacobi",
+      "residual": 0,
+      "scale": 954.9890051723108,
+      "spill_rows": true,
+      "verification_rtol": 1e-12
+    },
+    "fixed_preparation_at_44_mib": "std::bad_alloc",
+    "qualified": false,
+    "software_open": true
+  },
   "paged_reference_penalties": {
     "date": "2026-12-15",
     "base": "2f842cdc26cf843cabd9efee543bfb772384ed0d",

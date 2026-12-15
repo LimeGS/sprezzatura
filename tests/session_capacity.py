@@ -74,7 +74,7 @@ def exercise(binary: Path, root: Path, mode: str) -> None:
             subprocess.check_output(
                 [binary, command, "--output", run, *args],
                 env={"PATH": "/nonexistent", "TMPDIR": str(root)},
-                preexec_fn=None if command == "run" else limit,
+                preexec_fn=limit if command != "run" or mode == "gauge" else None,
             )
         )
 

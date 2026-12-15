@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged observation preparation · 15 December 2026
+
+The [implicit gauge regression](../native-stream-verify.md) now covers
+preparation as well as resume and verification at 44 MiB per process.
+The previous run failed during preparation. The new run matched 228,004
+field values with zero residual. This covers full NPY observations only.
+A separate preparation attempt with a hard anchor still exhausted the
+same limit. Constrained preparation, AMG, scientific parity, operation
+products and deployment remain open.
+
 ## Paged reference penalties · 15 December 2026
 
 The [CPU session test](../native-stream-verify.md) reproduced an allocation

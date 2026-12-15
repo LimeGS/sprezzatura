@@ -193,7 +193,7 @@ struct Deviation {
     }
 };
 
-// y = act(weight * (x - mean) * scale + bias), in storage order.
+// y = act(weight * (x - mean) * scale + bias [+ residual]), in storage order.
 struct Normalise {
     Span x;
     Map map;
@@ -201,11 +201,13 @@ struct Normalise {
     const float *mean, *scale, *weight, *bias;
     Act act;
     float slope;
+    Span residual{nullptr, false};  // same shape and storage as x, or none
     WF_NN_FN void operator()(Size i) const {
         const Size n = i/(map.c*map.v), rest = i%(map.c*map.v);
         const Size ci = map.last ? rest%map.c : rest/map.v, group = n*groups + ci/(map.c/groups);
         float value = (x.get(i)-mean[group])*scale[group];
         if (weight) value = value*weight[ci] + bias[ci];
+        if (residual.data) value += residual.get(i);
         x.set(i, activation(value, act, slope));
     }
 };
@@ -217,6 +219,7 @@ struct ChannelNorm {
     const float *weight, *bias;
     float eps;
     Act act;
+    Span residual{nullptr, false};  // same shape and storage as x, or none
     WF_NN_FN void operator()(Size i) const {
         const Size n = i/map.v, vi = i%map.v;
         float sum = 0;
@@ -230,7 +233,9 @@ struct ChannelNorm {
         const float scale = 1/sqrtf(squares/float(map.c)+eps);
         for (Size ci = 0; ci < map.c; ++ci) {
             const Size at = map.at(n, ci, vi);
-            x.set(at, activation(weight[ci]*((x.get(at)-mean)*scale)+bias[ci], act, 0));
+            float value = weight[ci]*((x.get(at)-mean)*scale)+bias[ci];
+            if (residual.data) value += residual.get(at);
+            x.set(at, activation(value, act, 0));
         }
     }
 };

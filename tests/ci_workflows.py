@@ -24,12 +24,14 @@ WORKFLOWS = {
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
     "ci-fast": {"fast", "core", "cli", "lean"},
+    "pages": {"site"},
 }
 EVENTS = {
     "migration": {"schedule", "workflow_dispatch"},
     "lean-pilot": {"workflow_call", "schedule", "workflow_dispatch"},
     "gpu-qualification": {"workflow_dispatch"},
     "ci-fast": {"pull_request", "push", "workflow_dispatch"},
+    "pages": {"push", "workflow_dispatch"},
 }
 
 
@@ -128,6 +130,13 @@ class WorkflowTests(unittest.TestCase):
             pass
         else:
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
+        if name == "site":
+            # Only the Pages job may write, and only its own deployment.
+            self.assertEqual(
+                job["permissions"],
+                {"contents": "read", "pages": "write", "id-token": "write"},
+            )
+            self.assertEqual(job["environment"]["name"], "github-pages")
         if name == "hardware":
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":

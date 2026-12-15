@@ -15,6 +15,9 @@ The imported components keep their own logs, for example the [Core changelog](co
   and the C++ API (`*.hpp`). Adds a [Doxyfile](docs/Doxyfile), the [API reference page](docs/api.md)
   and `make docs-check`, which fails on an undocumented public symbol.
   The fast CI checks run it on the gpu-1 runner.
+- Public documentation site at <https://limegs.github.io/sprezzatura/>: MkDocs Material
+  over `docs/` plus the API reference, built by `make docs-site` and deployed from main by
+  the Pages workflow on gpu-1.
 - Root [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [MIT LICENSE](LICENSE) and this changelog.
 - CUDA field cell rows for fibre constraints (#39).
 - Streamed field constraints, geometry and fibre sampling fixes, and scientific product checks (#41).

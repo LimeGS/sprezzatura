@@ -3,6 +3,7 @@
 The documents follow the [Diátaxis](https://diataxis.fr/) structure.
 Start with the [quick start](../README.md#quick-start) in the root guide.
 Then choose the section that matches your task.
+The same guides are published at <https://limegs.github.io/sprezzatura/>.
 
 | Section | Use it to |
 | --- | --- |

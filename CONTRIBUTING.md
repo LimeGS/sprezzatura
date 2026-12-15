@@ -102,6 +102,9 @@ how-to guides, reference and explanation. Add each new guide to the matching sec
   Put internal helpers in a `detail` namespace.
 - Run `make docs-check`. It builds the C API reference into `build/docs/api`
   and fails on any undocumented public symbol or comment error. It needs Doxygen 1.9 or later.
+- To preview the published site, run `make docs-site` after installing
+  `docs/requirements.txt` (see [docs/api.md](docs/api.md#build-the-documentation-site)).
+  Main deploys it to <https://limegs.github.io/sprezzatura/>.
 - Run `make spec-check`. Among other checks, it fails on a broken local Markdown link or anchor.
 - Record each approved design decision as an architecture decision record in
   [docs/migration/decisions](docs/migration/decisions). Use the next free number.

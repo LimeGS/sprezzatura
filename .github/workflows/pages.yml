@@ -1,0 +1,58 @@
+name: Documentation site
+
+# Publish docs/ and the engine API reference to https://limegs.github.io/sprezzatura/
+# after each push to main. Settings -> Pages -> Source must be "GitHub Actions".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CUDA_VISIBLE_DEVICES: ''
+  CMAKE_BUILD_PARALLEL_LEVEL: '4'
+  MAX_JOBS: '4'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NO_MKDOCS_2_WARNING: '1'
+
+concurrency:
+  group: sprezzatura-gpu-1-pages
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  site:
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true'
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
+        with:
+          python-version: '3.12'
+      - name: Build the site
+        run: |
+          python -m pip install --require-hashes -r docs/requirements.txt
+          make docs-site PYTHON=python
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: build/site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

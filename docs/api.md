@@ -16,6 +16,22 @@ Open `build/docs/api/index.html` in a browser.
 The command fails on any undocumented public symbol or comment error, so a passing run
 also proves the headers are fully documented. The [fast CI checks](../.github/workflows/ci-fast.yml) run it.
 
+The published copy is at <https://limegs.github.io/sprezzatura/reference/>.
+
+## Build the documentation site
+
+The site at <https://limegs.github.io/sprezzatura/> serves every guide in `docs/` with
+MkDocs Material and this reference under `reference/`. Build it locally with the
+pinned tools:
+
+```sh
+python -m pip install --require-hashes -r docs/requirements.txt
+make docs-site
+```
+
+Open `build/site/index.html`. The [Pages workflow](../.github/workflows/pages.yml) runs the
+same build on gpu-1 after each push to main and deploys it.
+
 ## Shared conventions
 
 These rules apply to every C header unless its own comment says otherwise.

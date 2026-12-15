@@ -2,6 +2,7 @@
 #include "wf/arrays.hpp"
 #include "wf/json.hpp"
 #include "wf/qual.hpp"
+#include "wf/ridge.hpp"
 #include "arrays_detail.hpp"
 #include "system_error.hpp"
 
@@ -28,6 +29,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
+#include <unordered_map>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -55,6 +57,10 @@ struct Settings {
     std::string precision = "bf16", engine = "eager";
     int air = 0;
     bool source_check = true;
+    // "ridge" links measured fibre centres. "qual" integrates paths with the pinned kernel.
+    std::string tracer = "ridge";
+    bool ridge = true;
+    RidgeOptions links;
     SheetLock lock;
     std::string digest; // SHA-256 of the recipe as read
 };
@@ -72,7 +78,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock","source_check"};
+            "sheet_lock","source_check","tracer"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
@@ -129,6 +135,15 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
             "window must be a multiple of 64 with an even border below half of it");
     // No block is wider than the nominal width.
     require(s.block+2*s.halo <= 640, "trace block with halo exceeds 640 cells");
+    if (j.has("tracer")) s.tracer = j.at("tracer").str();
+    require(s.tracer == "ridge" || s.tracer == "qual", "tracer must be ridge or qual");
+    s.ridge = s.tracer == "ridge";
+    if (s.ridge) {
+        // The measuring filters read up to eight samples beyond a core. Their lengths are samples.
+        require(s.border >= 8, "the ridge tracer needs a border of at least 8 samples");
+        const auto [low, high] = std::minmax({s.spacing[0], s.spacing[1], s.spacing[2]});
+        require(high <= 1.05*low, "the ridge tracer needs an isotropic sample pitch");
+    }
     if (j.has("precision")) s.precision = j.at("precision").str();
     require(s.precision == "bf16" || s.precision == "fp32", "precision must be bf16 or fp32");
     if (j.has("engine")) s.engine = j.at("engine").str();
@@ -243,7 +258,7 @@ public:
         std::string a[]{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
                         "--stream", std::to_string(s.window), std::to_string(s.border),
                         std::to_string(s.batch), s.precision, s.engine,
-                        s.source_check ? "both" : "pooled"};
+                        s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};
         std::vector<char*> argv;
         for (auto& text : a) argv.push_back(text.data());
         argv.push_back(nullptr);
@@ -298,6 +313,27 @@ public:
         require(mark == 'Y', "presence worker rejected a batch");
         receive(cores, count*core_bytes);
     }
+    // Ridge nodes of both families for each window, at most `limit` per family.
+    void measure(const U8* windows, Index count, Index window_bytes, Index limit,
+                 std::vector<std::vector<RidgeNode>>& nodes) {
+        const std::uint32_t n = std::uint32_t(count);
+        const U8 head[5]{'B', U8(n), U8(n >> 8), U8(n >> 16), U8(n >> 24)};
+        transmit(head, 5);
+        transmit(windows, count*window_bytes);
+        U8 mark = 0;
+        receive(&mark, 1);
+        require(mark == 'Y', "presence worker rejected a batch");
+        nodes.assign(2*count, {});
+        for (auto& list : nodes) {
+            U8 size[4];
+            receive(size, 4);
+            const Index length = Index(size[0]) | Index(size[1]) << 8 | Index(size[2]) << 16 | Index(size[3]) << 24;
+            require(length <= limit, "presence worker returned too many nodes");
+            list.resize(length);
+            static_assert(sizeof(RidgeNode) == 40);
+            if (length) receive(reinterpret_cast<U8*>(list.data()), length*sizeof(RidgeNode));
+        }
+    }
     void finish() {
         close(fd);
         fd = -1;
@@ -334,11 +370,14 @@ struct Core {
 struct Reply {
     std::vector<Job> batch;
     std::unique_ptr<U8[]> result;
+    std::vector<std::vector<RidgeNode>> nodes; // ridge tracer: two lists per window
 };
 struct Layer {
     std::vector<U8> data; // two maps of depth*cells[1]*cells[2] bytes
     // With the source check: one core per predicted window.
     std::vector<Core> cores;
+    // Ridge tracer: the nodes that each window owns, vertical then horizontal.
+    std::vector<std::vector<RidgeNode>> nodes;
     Index depth = 0, pending = 0, users = 0;
     bool complete = false;
 };
@@ -394,7 +433,7 @@ class Stream {
     Channel<Reply> replies;
     Channel<Block> blocks;
     std::atomic<Index> feeding{0};
-    std::atomic<std::uint64_t> plain_bytes{0}, held_bytes{0};
+    std::atomic<std::uint64_t> plain_bytes{0}, held_bytes{0}, node_count{0};
     std::atomic<bool> failed{false};
     std::exception_ptr error;
     std::mutex error_guard, output_guard;
@@ -549,11 +588,16 @@ class Stream {
                 std::memcpy(input.data()+i*window_bytes, batch[i].data.data(), window_bytes);
                 std::vector<U8>().swap(batch[i].data);
             }
-            auto result = std::make_unique_for_overwrite<U8[]>(batch.size()*reply);
+            Reply answer;
             const auto start = Clock::now();
-            worker.predict(input.data(), batch.size(), window_bytes, result.get(), reply);
+            if (s.ridge) worker.measure(input.data(), batch.size(), window_bytes, window_bytes, answer.nodes);
+            else {
+                answer.result = std::make_unique_for_overwrite<U8[]>(batch.size()*reply);
+                worker.predict(input.data(), batch.size(), window_bytes, answer.result.get(), reply);
+            }
             predict_ns += std::uint64_t(seconds(start)*1e9);
-            replies.push(Reply{std::move(batch), std::move(result)});
+            answer.batch = std::move(batch);
+            replies.push(std::move(answer));
         }
     }
 
@@ -587,15 +631,149 @@ class Stream {
                 "invalid packed core");
     }
 
+    // Samples [first, last) of one axis that window w owns.
+    std::array<Index,2> owned_samples(int d, Index w) const {
+        return {core*w, w+1 < windows[d] ? core*(w+1) : std::min(2*cells[d], s.size[d])};
+    }
+
+    // Move the nodes of one window to selection samples. Keep those in the samples it owns.
+    void keep(const Job& job, std::vector<RidgeNode>& vertical, std::vector<RidgeNode>& horizontal) {
+        const Index at[3]{job.layer, job.y, job.x};
+        double shift[3], low[3], high[3];
+        for (int d = 0; d < 3; ++d) { // XYZ
+            const int a = 2-d;
+            shift[d] = double(origin[a][at[a]])-double(s.border);
+            const auto range = owned_samples(a, at[a]);
+            low[d] = double(range[0])-.5;
+            high[d] = double(range[1])-.5;
+        }
+        auto& slot = layers[job.layer].nodes;
+        std::uint64_t kept = 0;
+        for (int f = 0; f < 2; ++f) {
+            auto& list = f ? horizontal : vertical;
+            std::vector<RidgeNode> mine;
+            for (auto node : list) {
+                bool inside = true;
+                for (int d = 0; d < 3; ++d) {
+                    require(std::isfinite(node.position[d]) && node.position[d] >= -1 &&
+                            node.position[d] <= float(s.window) && std::isfinite(node.direction[d]) &&
+                            std::isfinite(node.normal[d]), "presence worker returned an invalid node");
+                    const double g = shift[d]+double(node.position[d]);
+                    inside = inside && g >= low[d] && g < high[d];
+                    node.position[d] = float(g);
+                }
+                require(std::isfinite(node.strength), "presence worker returned an invalid node");
+                if (inside) mine.push_back(node);
+            }
+            kept += mine.size();
+            slot[2*(job.y*windows[2]+job.x)+f] = std::move(mine);
+        }
+        node_count += kept;
+    }
+
+    // Trace one block from the nodes of its cells and its halo.
+    void ridge_block(const Block& b, const Dims& lo, const Dims& size, Totals& local, std::string& bytes) {
+        double low[3], high[3];
+        Index first[3], last[3];
+        for (int a = 0; a < 3; ++a) { // ZYX
+            low[2-a] = 2.*double(lo[a])-.5;
+            high[2-a] = 2.*double(lo[a]+size[a])-.5;
+            first[a] = std::min(2*lo[a]/core, windows[a]-1);
+            last[a] = std::min((2*(lo[a]+size[a])-1)/core, windows[a]-1);
+        }
+        std::array<std::vector<RidgeNode>,2> nodes;
+        for (Index wz = first[0]; wz <= last[0]; ++wz)
+            for (Index wy = first[1]; wy <= last[1]; ++wy)
+                for (Index wx = first[2]; wx <= last[2]; ++wx)
+                    for (int f = 0; f < 2; ++f)
+                        for (const auto& node : layers[wz].nodes[2*(wy*windows[2]+wx)+f]) {
+                            bool inside = true;
+                            for (int d = 0; d < 3; ++d)
+                                inside = inside && node.position[d] >= low[d] && node.position[d] < high[d];
+                            if (inside) nodes[f].push_back(node);
+                        }
+        local.seeds = nodes[0].size()+nodes[1].size();
+        if (!local.seeds) {
+            ++local.empty_blocks;
+            return;
+        }
+        // Physical coordinates of the source, as the Qual curves have them.
+        const auto physical = [&](const RidgeNode& node) {
+            Vec q;
+            for (int d = 0; d < 3; ++d) q[d] = (double(node.position[d])+double(s.lo[2-d]))*s.spacing[d];
+            return q;
+        };
+        std::vector<QualCurve> curves;
+        for (int f = 0; f < 2; ++f)
+            for (const auto& chain : ridge_chains(nodes[f], s.links)) {
+                QualCurve curve;
+                curve.family = f;
+                double length = 0;
+                for (const auto i : chain) {
+                    curve.points.push_back(physical(nodes[f][i]));
+                    if (curve.points.size() > 1) {
+                        const auto& p = curve.points[curve.points.size()-2];
+                        const auto& q = curve.points.back();
+                        length += std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
+                    }
+                }
+                if (length >= s.lock.min_length) curves.push_back(std::move(curve));
+            }
+        if (s.lock.enabled && s.lock.consensus && !curves.empty()) {
+            // The audit reads the normal of the nearest node within three cells of four samples.
+            constexpr double cell = 4;
+            std::unordered_map<std::uint64_t, std::vector<const RidgeNode*>> grid;
+            const auto key = [&](double x, double y, double z) {
+                const auto part = [&](double v) { return std::uint64_t(std::int64_t(std::floor(v/cell))+(1 << 20)) & 0x1fffff; };
+                return part(x) << 42 | part(y) << 21 | part(z);
+            };
+            for (const auto& family : nodes)
+                for (const auto& node : family) grid[key(node.position[0], node.position[1], node.position[2])].push_back(&node);
+            const auto normal = [&](const Vec& q, Vec& out) {
+                double p[3];
+                for (int d = 0; d < 3; ++d) p[d] = q[d]/s.spacing[d]-double(s.lo[2-d]);
+                const RidgeNode* best = nullptr;
+                double nearest = 36;
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dz = -1; dz <= 1; ++dz) {
+                            const auto found = grid.find(key(p[0]+cell*dx, p[1]+cell*dy, p[2]+cell*dz));
+                            if (found == grid.end()) continue;
+                            for (const auto* node : found->second) {
+                                double square = 0;
+                                for (int d = 0; d < 3; ++d) square += (node->position[d]-p[d])*(node->position[d]-p[d]);
+                                if (square < nearest) {
+                                    nearest = square;
+                                    best = node;
+                                }
+                            }
+                        }
+                if (!best) return false;
+                // One orientation for all normals: the largest component is positive.
+                int major = 0;
+                for (int d = 1; d < 3; ++d)
+                    if (std::abs(best->normal[d]) > std::abs(best->normal[major])) major = d;
+                const double sign = best->normal[major] < 0 ? -1 : 1;
+                for (int d = 0; d < 3; ++d) out[d] = sign*best->normal[d];
+                return true;
+            };
+            std::size_t cuts = 0;
+            curves = sheet_neighbour_cut(std::move(curves), normal, s.lock, &cuts);
+            local.consensus = cuts;
+        }
+        write_curves(b, curves, local, bytes);
+    }
+
     void store() {
         const Index reply = reply_bytes();
         z_stream stream{};
         std::vector<U8> scratch;
-        if (s.source_check) {
+        const bool pack_cores = !s.ridge && s.source_check;
+        if (pack_cores) {
             require(deflateInit2(&stream, 1, Z_DEFLATED, MAX_WBITS, 8, Z_RLE) == Z_OK, "cannot initialize deflater");
             scratch.resize(core_bytes());
         }
-        struct End { z_stream* stream; bool live; ~End() { if (live) deflateEnd(stream); } } end{&stream, s.source_check};
+        struct End { z_stream* stream; bool live; ~End() { if (live) deflateEnd(stream); } } end{&stream, pack_cores};
         std::vector<Reply> one;
         for (;;) {
             one.clear();
@@ -604,6 +782,12 @@ class Stream {
             for (Index i = 0; i < batch.size(); ++i) {
                 const auto& job = batch[i];
                 auto& layer = layers[job.layer];
+                if (s.ridge) {
+                    keep(job, one[0].nodes[2*i], one[0].nodes[2*i+1]);
+                    ++predicted;
+                    window_done(job.layer);
+                    continue;
+                }
                 const U8* answer = one[0].result.get() + i*reply;
                 if (s.source_check) {
                     // Each window has its own slot. Blocks read it after the layer completes.
@@ -659,12 +843,61 @@ class Stream {
                 }
     }
 
+    // Write the stretches of each curve that lie in the cells of the block.
+    void write_curves(const Block& b, const std::vector<QualCurve>& curves, Totals& local, std::string& bytes) const {
+        // Every point belongs to the block that owns its tracing cell.
+        const auto owned = [&](const Vec& q) {
+            for (int d = 0; d < 3; ++d) {
+                const double native = q[d]/s.spacing[d] - double(s.lo[2-d]);
+                const auto cell = Index(std::clamp(std::floor((native+.5)/2), 0.,
+                                                   double(cells[2-d]-1)));
+                if (cell < b.lo[2-d] || cell >= b.hi[2-d]) return false;
+            }
+            return true;
+        };
+        const auto emit = [&](const QualCurve& curve, Index first, Index last) {
+            if (last-first < 2) return;
+            const auto family = Index(curve.family != 0);
+            const std::uint32_t n = std::uint32_t(last-first);
+            bytes.push_back(char(family));
+            bytes.append(reinterpret_cast<const char*>(&n), 4);
+            for (Index i = first; i < last; ++i) {
+                float xyz[3];
+                for (int d = 0; d < 3; ++d) xyz[d] = float(curve.points[i][d]/s.spacing[d]);
+                bytes.append(reinterpret_cast<const char*>(xyz), 12);
+                if (i > first) {
+                    const auto& p = curve.points[i-1];
+                    const auto& q = curve.points[i];
+                    local.length[family] += std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
+                }
+            }
+            ++local.fibres[family];
+            local.points[family] += n;
+        };
+        for (const auto& curve : curves) {
+            Index first = 0;
+            for (Index i = 0; i <= curve.points.size(); ++i) {
+                if (i < curve.points.size() && owned(curve.points[i])) continue;
+                emit(curve, first, i);
+                first = i+1;
+            }
+        }
+    }
+
     void trace(const Block& b) {
         const auto start = Clock::now();
         Dims lo, size;
         for (int d = 0; d < 3; ++d) {
             lo[d] = b.lo[d] > s.halo ? b.lo[d]-s.halo : 0;
             size[d] = std::min(cells[d], b.hi[d]+s.halo)-lo[d];
+        }
+        if (s.ridge) {
+            Totals local;
+            ++local.blocks;
+            std::string bytes;
+            ridge_block(b, lo, size, local, bytes);
+            commit(b, local, bytes, start);
+            return;
         }
         const Index count = size[0]*size[1]*size[2], area = cells[1]*cells[2];
         std::vector<U8> maps(2*count);
@@ -710,44 +943,12 @@ class Stream {
             local.drift = traced.drift;
             local.consensus = traced.consensus;
             local.skipped = traced.skipped_seeds;
-            // Every point belongs to the block that owns its tracing cell.
-            const auto owned = [&](const Vec& q) {
-                for (int d = 0; d < 3; ++d) {
-                    const double native = q[d]/s.spacing[d] - double(s.lo[2-d]);
-                    const auto cell = Index(std::clamp(std::floor((native+.5)/2), 0.,
-                                                       double(cells[2-d]-1)));
-                    if (cell < b.lo[2-d] || cell >= b.hi[2-d]) return false;
-                }
-                return true;
-            };
-            const auto emit = [&](const QualCurve& curve, Index first, Index last) {
-                if (last-first < 2) return;
-                const auto family = Index(curve.family != 0);
-                const std::uint32_t n = std::uint32_t(last-first);
-                bytes.push_back(char(family));
-                bytes.append(reinterpret_cast<const char*>(&n), 4);
-                for (Index i = first; i < last; ++i) {
-                    float xyz[3];
-                    for (int d = 0; d < 3; ++d) xyz[d] = float(curve.points[i][d]/s.spacing[d]);
-                    bytes.append(reinterpret_cast<const char*>(xyz), 12);
-                    if (i > first) {
-                        const auto& p = curve.points[i-1];
-                        const auto& q = curve.points[i];
-                        local.length[family] += std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
-                    }
-                }
-                ++local.fibres[family];
-                local.points[family] += n;
-            };
-            for (const auto& curve : traced.curves) {
-                Index first = 0;
-                for (Index i = 0; i <= curve.points.size(); ++i) {
-                    if (i < curve.points.size() && owned(curve.points[i])) continue;
-                    emit(curve, first, i);
-                    first = i+1;
-                }
-            }
+            write_curves(b, traced.curves, local, bytes);
         }
+        commit(b, local, bytes, start);
+    }
+
+    void commit(const Block& b, const Totals& local, const std::string& bytes, Clock::time_point start) {
         trace_ns += std::uint64_t(seconds(start)*1e9);
         {
             std::lock_guard lock(output_guard);
@@ -773,6 +974,7 @@ class Stream {
             if (!--layers[l].users) {
                 std::vector<U8>().swap(layers[l].data);
                 std::vector<Core>().swap(layers[l].cores);
+                std::vector<std::vector<RidgeNode>>().swap(layers[l].nodes);
                 --live;
             }
         room.notify_all();
@@ -849,8 +1051,9 @@ public:
                                           [&] { return live < cap || stopped(); })) {}
                     if (stopped()) { paused = !failed; break; }
                     auto& l = layers[layer];
-                    l.data.assign(2*l.depth*cells[1]*cells[2], 0);
-                    if (s.source_check) l.cores.resize(windows[1]*windows[2]);
+                    if (s.ridge) l.nodes.assign(2*windows[1]*windows[2], {});
+                    else l.data.assign(2*l.depth*cells[1]*cells[2], 0);
+                    if (!s.ridge && s.source_check) l.cores.resize(windows[1]*windows[2]);
                     l.pending = windows[1]*windows[2];
                     ++live;
                 }
@@ -926,6 +1129,7 @@ public:
         unpooled["plain_bytes"] = whole(plain_bytes.load());
         unpooled["held_bytes"] = whole(held_bytes.load());
         report["source_maps"] = Json(unpooled);
+        report["ridge_nodes"] = whole(node_count.load());
         time["wall_seconds"] = real(wall);
         time["read_seconds"] = real(double(read_ns.load())/1e9);
         time["worker_seconds"] = real(double(predict_ns.load())/1e9);
@@ -1030,7 +1234,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["trace_block"] = whole(s.block);
     report["trace_halo"] = whole(s.halo);
     report["sheet_lock"] = Json(s.lock.enabled);
-    report["source_check"] = Json(s.source_check);
+    report["source_check"] = Json(!s.ridge && s.source_check);
+    report["tracer"] = Json(s.tracer);
     report["absent_chunk_reads"] = whole(reader->absent_chunk_reads());
     report["worker_exit"] = Json(std::string(clean ? "clean" : "failed after the last reply"));
     // Peak resident memory of the coordinator; the workers are not included.

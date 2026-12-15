@@ -1,7 +1,9 @@
 # Fibre presence and tracing in one stream
 
 `sprezzatura fibres` predicts Qual V2 fibre presence and traces the fibres
-in one run. Windows, pooled probabilities and curves stay in memory. The
+in one run. The default tracer is the [ridge graph](native-ridge.md). The
+worker measures fibre centres on its device and the coordinator links
+them. Windows, nodes and curves stay in memory. The
 run writes one fibre file and one receipt. Use it for a whole scan or for
 a selection. For frozen probability maps on disk, use
 [tiled inference](native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
@@ -45,8 +47,9 @@ distances in the same unit.
 | `tracers` | the other threads | Threads that trace blocks. |
 | `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
-| `sheet_lock` | `true` | Applies the sheet lock with its default options. |
-| `source_check` | `true` | Checks the fibre family of each segment on the unpooled probabilities also. |
+| `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
+| `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the neighbour consensus only. |
+| `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
 
 Each window keeps its core, `window - 2 * border` samples per axis. The
 cores start at the first selected sample and step by one core. The last
@@ -60,6 +63,12 @@ keeps 96. One tracing cell holds two samples per axis.
 The sum of `trace_block` and twice `trace_halo` is at most 640 cells.
 
 ## How the stream runs
+
+Steps 3 and 5 below describe the tracer `qual`. With the tracer `ridge`
+each worker returns the [ridge nodes](native-ridge.md#measure-the-nodes) of
+each window instead of probabilities. The coordinator keeps the nodes with
+the layer, and each block [links its nodes](native-ridge.md#trace-a-block).
+A node takes 40 bytes, so the memory table below does not apply.
 
 1. Reader threads decode one layer of windows at a time and decode the
    next layer in advance. An absent Zarr chunk yields zeros if the fill
@@ -121,6 +130,8 @@ coordinator takes both digests before the first window.
 | `worker_exit` | `clean`, or `failed after the last reply` if a worker failed while it closed. |
 | `peak_resident_bytes` | Peak resident memory of the coordinator without the workers. |
 | `source_maps` | Bytes of the unpooled probabilities of all predicted windows, plain and as held in memory. |
+| `tracer` | The tracer of the run. |
+| `ridge_nodes` | Nodes that the windows own, for the tracer `ridge`. `block_counters.seeds` counts the nodes that the blocks read. |
 
 The receipt records these times in seconds.
 

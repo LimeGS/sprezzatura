@@ -294,6 +294,47 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                         process.kill()
         self.assertEqual(list(self.stage.iterdir()), [])
 
+    def test_ridge_nodes(self):
+        # Crossed fibre layers: vertical fibres along Y, horizontal fibres along X.
+        ridge_nodes = runpy.run_path(str(PROVIDER), run_name="provider")["ridge_nodes"]
+        z, y, x = np.meshgrid(*(np.arange(96.0),) * 3, indexing="ij")
+
+        def tubes(lateral, normal, first):
+            lanes = np.abs((lateral - 8.0 + 6.0) % 12.0 - 6.0)
+            layers = np.abs((normal - first + 8.0) % 16.0 - 8.0)
+            return 0.9 * np.exp(-(lanes**2) / 8.0 - layers**2 / 5.12)
+
+        window = np.stack([tubes(x, z, 0.0), tubes(y, z, 8.0)]).astype(np.float32)
+        # Two vertical layers three samples apart: a contact that no node may mark.
+        contact = (x > 60) & (np.abs(z - 49.5) < 6)
+        near = 0.9 * np.exp(
+            -(np.abs((x - 8.0 + 6.0) % 12.0 - 6.0) ** 2) / 8.0
+            - np.minimum(np.abs(z - 48.0), np.abs(z - 51.0)) ** 2 / 5.12
+        )
+        window[0][contact] = near[contact]
+        window[1][contact] = 0
+        vertical, horizontal = (
+            n.numpy() for n in ridge_nodes(torch.from_numpy(window), 16)
+        )
+        self.assertGreater(len(vertical), 1000)
+        self.assertGreater(len(horizontal), 1000)
+        for nodes, lateral in ((vertical, 0), (horizontal, 1)):
+            self.assertEqual(nodes.shape[1], 10)
+            # The edge of the contact zone is a step that no scan has. Leave it out.
+            nodes = nodes[(nodes[:, 0] < 52) | (np.abs(nodes[:, 2] - 49.5) > 12)]
+            position, direction, normal = nodes[:, :3], nodes[:, 3:6], nodes[:, 6:9]
+            # Nodes lie in the core, on a lane and on a layer of their family.
+            self.assertTrue(((position > 15) & (position < 80)).all())
+            lane = np.abs((position[:, lateral] - 8.0 + 6.0) % 12.0 - 6.0)
+            layer = np.abs((position[:, 2] - 8.0 * lateral + 8.0) % 16.0 - 8.0)
+            self.assertLess(float(lane.max()), 0.2)
+            self.assertLess(float(layer.max()), 0.2)
+            self.assertGreater(float(np.abs(direction[:, 1 - lateral]).min()), 0.98)
+            self.assertGreater(float(np.abs(normal[:, 2]).min()), 0.95)
+        # The contact zone holds no vertical node.
+        inside = (vertical[:, 0] > 64) & (np.abs(vertical[:, 2] - 49.5) < 4)
+        self.assertFalse(inside.any())
+
     def test_winding(self):
         net = AtlasWindingModel(
             embed_dim=4, pretrained=False, half_res_winding_heads=True

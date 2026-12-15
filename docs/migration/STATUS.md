@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Ridge-graph fibre tracer · 14 December 2026
+
+The fibre stream has a new default tracer, the [ridge graph](../native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.
+The PyTorch worker measures ridge nodes in each window on its device: a sub-sample fibre centre, a direction, a sheet normal and a strength. It drops nodes at contacts, fused fibres and places without a normal. The dense probabilities stay in the worker.
+`ridge_chains` links two nodes only if each picks the other as its nearest admissible node. It integrates no path, bridges no gap and has no seed order. The neighbour consensus of the sheet lock audits the chains.
+[Contract C-SDK-020](../specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer) adds seven requirements.
+
+A Linux x86-64 Release build passed 83 CTest cases. The provider smoke suite passed on CPU with a new case for the nodes.
+On seven synthetic crops with known layers (outside this repository), a Python prototype gave no sheet change and 99, 113 and 115 percent of the fibre length of the Qual tracer with the sheet lock on the easy, hard and noisy sets. The rules were tuned on these crops.
+No GPU ran the tracer. No real scan or real checkpoint supports it. The link and measuring options are constants. A fibre that crosses a block face becomes two fibres.
+
 ## Fibre presence and tracing in one stream · 14 December 2026
 
 `sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../native-fibres.md) describes the recipe, the worker protocol and the output.

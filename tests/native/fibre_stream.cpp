@@ -2,6 +2,7 @@
 #include "wf/arrays.hpp"
 #include "wf/json.hpp"
 #include "wf/qual.hpp"
+#include "wf/ridge.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -75,7 +76,7 @@ int provider(char** argv) {
     if (mode == "slow") sleep(2);
     if (!write_all("R", 1)) return 1;
     const std::size_t shift = device == "shift" ? border : 0;
-    const bool both = output_mode == "both";
+    const bool both = output_mode == "both", ridge = output_mode == "nodes";
     std::vector<U8> input(window*window*window), full(2*core*core*core), pooled(2*half*half*half);
     U8 head[5];
     while (read_all(head, 5)) {
@@ -87,6 +88,32 @@ int provider(char** argv) {
             const auto sample = [&](std::size_t z, std::size_t y, std::size_t x) {
                 return input[((border+z-shift)*window + border+y-shift)*window + border+x-shift];
             };
+            if (ridge) {
+                // A node is a sample whose family value is a maximum across the fibre.
+                for (int family = 0; family < 2; ++family) {
+                    std::vector<RidgeNode> nodes;
+                    for (std::size_t z = border; z < border+core; ++z)
+                        for (std::size_t y = border; y < border+core; ++y)
+                            for (std::size_t x = border; x < border+core; ++x) {
+                                const auto value = [&](long dz, long dy, long dx) {
+                                    const U8 c = input[((z+dz)*window + y+dy)*window + x+dx];
+                                    return family ? horizontal(c) : vertical(c);
+                                };
+                                const float centre = value(0, 0, 0);
+                                const long lx = family ? 0 : 1, ly = family ? 1 : 0;
+                                if (centre > .5f && centre >= value(0, -ly, -lx) && centre > value(0, ly, lx) &&
+                                    centre >= value(-1, 0, 0) && centre > value(1, 0, 0))
+                                    nodes.push_back({{float(x), float(y), float(z)},
+                                                     {float(family), float(1-family), 0}, {0, 0, 1}, centre});
+                            }
+                    const std::uint32_t n = std::uint32_t(mode == "many" ? window*window*window+1 : nodes.size());
+                    const auto* bytes = reinterpret_cast<const U8*>(&n);
+                    reply.insert(reply.end(), bytes, bytes+4);
+                    bytes = reinterpret_cast<const U8*>(nodes.data());
+                    reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(RidgeNode));
+                }
+                continue;
+            }
             for (std::size_t z = 0; z < core; ++z)
                 for (std::size_t y = 0; y < core; ++y)
                     for (std::size_t x = 0; x < core; ++x) {
@@ -328,7 +355,8 @@ void cases(const Path& root, const Path& exe) {
               receipt.at("worker_exit").str() == "clean", "fibre stream publication");
         return std::pair(read_fibres(result.at("fibres").str()), receipt);
     };
-    const std::string small = R"("window":64,"border":16,"batch":5,"readers":3,)";
+    const std::string ridge = R"("window":64,"border":16,"batch":5,"readers":3,)";
+    const std::string small = R"("tracer":"qual",)"+ridge;
     const std::string one = R"("trace_block":512,"trace_halo":0,"tracers":1)";
     const Triple all{v.nz, v.ny, v.nx};
     // One trace block reproduces the direct trace of the pooled selection.
@@ -418,7 +446,7 @@ void cases(const Path& root, const Path& exe) {
         const auto tall = scene(448, 64, 64, 64);
         write_npy(root/"tall.npy", tall);
         const auto whole = reference(tall, {0,0,0}, {448,64,64}, 0, true);
-        const std::string plan = R"("ct":"tall.npy","window":64,"border":16,"trace_block":16,"trace_halo":8,)";
+        const std::string plan = R"("tracer":"qual","ct":"tall.npy","window":64,"border":16,"trace_block":16,"trace_halo":8,)";
         auto [first, receipt] = run(plan+R"("batch":1,"readers":1,"tracers":1)", "cpu");
         check(receipt.at("trace_blocks").size_value() == 14*2*2, "tall block plan");
         check(length(first) > .8*length(whole) && length(first) < 1.02*length(whole) &&
@@ -434,6 +462,68 @@ void cases(const Path& root, const Path& exe) {
         same(third, first, "default tracer count");
         check(last.at("tracers").size_value() >= 1, "tracer receipt");
     }
+    // The ridge tracer links the nodes that the worker measures. One block
+    // gives the chains of all nodes of the selection.
+    {
+        std::array<std::vector<RidgeNode>,2> nodes;
+        for (int family = 0; family < 2; ++family)
+            for (std::size_t z = 0; z < v.nz; ++z)
+                for (std::size_t y = 0; y < v.ny; ++y)
+                    for (std::size_t x = 0; x < v.nx; ++x) {
+                        const auto value = [&](long dz, long dy, long dx) {
+                            const U8 c = v.at(mirror(long(z)+dz, v.nz), mirror(long(y)+dy, v.ny), mirror(long(x)+dx, v.nx));
+                            return family ? horizontal(c) : vertical(c);
+                        };
+                        const float centre = value(0, 0, 0);
+                        const long lx = family ? 0 : 1, ly = family ? 1 : 0;
+                        if (centre > .5f && centre >= value(0, -ly, -lx) && centre > value(0, ly, lx) &&
+                            centre >= value(-1, 0, 0) && centre > value(1, 0, 0))
+                            nodes[family].push_back({{float(x), float(y), float(z)},
+                                                     {float(family), float(1-family), 0}, {0, 0, 1}, centre});
+                    }
+        // Chains run in either direction. Start each at its lower end.
+        const auto canonical = [](std::vector<Fibre> fibres) {
+            for (auto& f : fibres)
+                if (f.points.back() < f.points.front()) std::reverse(f.points.begin(), f.points.end());
+            std::sort(fibres.begin(), fibres.end());
+            return fibres;
+        };
+        std::vector<Fibre> expected;
+        for (int family = 0; family < 2; ++family)
+            for (const auto& chain : ridge_chains(nodes[family])) {
+                Fibre f{family, {}};
+                for (const auto i : chain) {
+                    const auto& p = nodes[family][i].position;
+                    f.points.push_back({p[0], p[1], p[2]});
+                }
+                if (f.points.size() > 19) expected.push_back(std::move(f)); // 150 micrometres at a pitch of 8
+            }
+        expected = canonical(std::move(expected));
+        check(expected.size() > 60, "ridge fixture");
+        for (bool lock : {false, true}) {
+            auto [fibres, receipt] = run(R"("ct":"ct.zarr",)"+ridge+one+R"(,"sheet_lock":)"+(lock ? "true" : "false"),
+                                         "cpu,cpu");
+            same(canonical(fibres), expected, "ridge stream differs from the chains of all nodes");
+            check(receipt.at("tracer").str() == "ridge" && !receipt.at("source_check").boolean() &&
+                  receipt.at("ridge_nodes").size_value() == nodes[0].size()+nodes[1].size() &&
+                  receipt.at("windows").at("predicted").size_value() == 60 &&
+                  receipt.at("block_counters").at("consensus").size_value() == 0, "ridge receipt");
+        }
+        // An offset selection of odd size keeps source coordinates and each node once.
+        {
+            auto [fibres, receipt] = run(R"("ct":{"path":"ct.npy","lo":[1,2,3],"hi":[94,127,122]},)"+ridge+one, "cpu");
+            check(worst_distance(fibres, expected) < 1e-3 && !repeated(fibres) &&
+                  length(fibres) > .85*length(expected), "ridge offset selection");
+        }
+        // Several blocks cut the chains at block faces and keep each node once.
+        auto [blocks, receipt] = run(R"("ct":"ct.npy",)"+ridge+R"("trace_block":32,"trace_halo":16,"tracers":4)", "cpu");
+        check(receipt.at("trace_blocks").size_value() == 12, "ridge block plan");
+        check(length(blocks) > .8*length(expected) && length(blocks) <= length(expected)+1e-3 &&
+              worst_distance(blocks, expected) < 1e-3 && !repeated(blocks), "ridge blocks");
+        auto [again, other] = run(R"("ct":"ct.npy","window":64,"border":16,"batch":2,"readers":1,"trace_block":32,"trace_halo":16,"tracers":1)",
+                                  "cpu,cpu,cpu");
+        same(canonical(again), canonical(blocks), "ridge stream depends on the schedule");
+    }
     const auto refuse = [&](const std::string& body, const Path& worker, const Path& file) {
         std::ofstream(config) << R"({"schema":"sprezzatura-fibres-v1","spacing_xyz":[8,8,8],"ct":"ct.npy",)"
                               << small << body << "}";
@@ -447,6 +537,19 @@ void cases(const Path& root, const Path& exe) {
     refuse(R"("trace_block":512,"precision":"fp16")", exe, weights);
     refuse(R"("trace_block":400,"trace_halo":128)", exe, weights);
     refuse(R"("trace_block":512)", "relative-worker", weights);
+    // The ridge tracer needs eight border samples and one pitch on all axes.
+    const auto refuse_ridge = [&](const std::string& body, const std::string& spacing, const Path& file) {
+        std::ofstream(config) << R"({"schema":"sprezzatura-fibres-v1","ct":"ct.npy","spacing_xyz":)" << spacing << "," << body << "}";
+        RunOptions options;
+        options.output = root/("run"+std::to_string(serial++));
+        reject([&] { fibre_stream(config, exe, file, "cpu", options); });
+    };
+    refuse_ridge(R"("window":64,"border":16,"tracer":"other")", "[8,8,8]", weights);
+    refuse_ridge(R"("window":64,"border":4)", "[8,8,8]", weights);
+    refuse_ridge(R"("window":64,"border":16)", "[8,8,9]", weights);
+    // A worker that announces more nodes than a window has samples fails the run.
+    std::ofstream(root/"many") << "many";
+    refuse_ridge(R"("window":64,"border":16)", "[8,8,8]", root/"many");
     // A failed start and a short reply both stop the run.
     std::ofstream(root/"fail") << "fail";
     refuse(R"("trace_block":512)", exe, root/"fail");

@@ -1,4 +1,16 @@
 {
+  "ridge_tracer": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-020",
+    "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082"],
+    "default_tracer": "ridge",
+    "ctest_cases": 83,
+    "provider_smoke": "node case passed on CPU",
+    "synthetic_crops": "7, no sheet change; rules tuned on these crops",
+    "gpu": "untested",
+    "real_scroll": "pending",
+    "qualified": false
+  },
   "fibre_stream": {
     "date": "2026-12-14",
     "contract": "C-SDK-019",

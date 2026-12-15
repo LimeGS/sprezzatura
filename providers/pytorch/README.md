@@ -82,7 +82,11 @@ many uint8 windows in ZYX order. The reply is one ASCII `Y`, then for each
 window the vertical and the horizontal fibre probability of its core,
 mean-pooled by two and scaled to uint8. With the output `both` the unpooled
 uint8 probabilities of the core come first for each window. The output
-`pooled` omits them. The worker exits when the host closes the socket. It
+`pooled` omits them. With the output `nodes` the reply holds, for each
+window and each family, a little-endian uint32 count and that many
+[ridge nodes](../../docs/native-ridge.md#measure-the-nodes) of ten FP32
+values: position in window samples, direction, normal and strength in XYZ
+order. The worker exits when the host closes the socket. It
 writes no file.
 
 The worker normalizes each window as the pinned adapter does and runs the

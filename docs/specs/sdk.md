@@ -479,3 +479,31 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-073 | `docs/native-fibres.md` | WHERE the source check is on, the fibre stream MUST check the family of each segment on the unpooled probabilities. | Stream the layered fixture with and without `source_check`. Expect the curves of `qual_lattice_curves` with and without the unpooled maps. Expect the held unpooled maps below half of their plain size. | TEST | `tests/native/fibre_stream.cpp` |
 | SDK-074 | `docs/native-fibres.md` | The fibre stream MUST return fibres that do not depend on the run schedule. | Stream a selection of 448 by 64 by 64 samples in 56 blocks with one reader, one tracer and one device. Repeat with four readers, five tracers, batches of seven and three devices. Expect the same fibres. | TEST | `tests/native/fibre_stream.cpp` |
 | SDK-075 | `docs/native-fibres.md` | The fibre stream MUST pass the sample pitch of each axis to the sheet lock in XYZ order. | Stream the layered fixture with a pitch of 8, 11 and 23. Expect the curves of the direct trace with that pitch. | TEST | `tests/native/fibre_stream.cpp` |
+
+## C-SDK-020 Ridge-graph fibre tracer
+
+**Scope** The [ridge-graph tracer](../native-ridge.md) measures fibre centres in each window and links them into chains. It is the default tracer of the fibre stream.
+
+**Inputs** Supply ridge nodes with a position in samples, a unit direction, a unit sheet normal and a strength. The stream worker measures them from the two Qual V2 fibre probabilities.
+
+**Preconditions** Node values are finite. The sample pitch of the three axes agrees within 5 percent. The window border holds at least 8 samples.
+
+**Postconditions** `ridge_chains` returns the node indices of each chain of two or more nodes. The fibre stream writes the chains as fibres in source sample coordinates.
+
+**Invariants** A link exists only if both nodes pick each other. Each node has at most one link on each side. No link is longer than the reach. No step joins two chain ends.
+
+**Failures** Invalid options and nonfinite nodes fail `ridge_chains`. A node reply that is malformed or too long fails the stream.
+
+**Effects** The dense probabilities stay in the worker. The coordinator holds 40 bytes for each node. No GPU run and no real scan support these statements.
+
+**Implementation** `engine/src/workflow/ridge.cpp`, `engine/include/wf/ridge.hpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-076 | `docs/native-ridge.md` | The ridge graph MUST link two nodes only if each node picks the other. | Supply four straight fibres, 1.5 samples apart along the normal and 2 samples apart laterally. Expect four chains, each with the nodes of one fibre in order. | TEST | `tests/native/ridge.cpp` |
+| SDK-077 | `docs/native-ridge.md` | The ridge graph MUST NOT link nodes across a gap wider than the reach. | Remove three nodes from a straight fibre. Expect two chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-078 | `docs/native-ridge.md` | IF a link leaves the sheet plane, THEN the ridge graph MUST end the chain. | Shift half of a fibre by 0.5 samples along the normal, then turn the normal of half of a fibre by 0.5 radians. Expect two chains each time. Expect one chain for a slope of 0.05. | TEST | `tests/native/ridge.cpp` |
+| SDK-079 | `docs/native-ridge.md` | The ridge graph MUST return chains that do not depend on the node order. | Shuffle the nodes of 24 fibres with gaps and reverse the sign of directions and normals. Expect the same chains. | TEST | `tests/native/ridge.cpp` |
+| SDK-080 | `docs/native-ridge.md` | WHERE the tracer is `ridge`, the fibre stream MUST return the chains of the nodes that the workers measure. | Stream the layered fixture in one block with the node stand-in worker, with and without the lock. Expect the chains of `ridge_chains` on all nodes. Stream an offset selection and blocks of 32 cells. Expect each node at most once, on those chains. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-081 | `docs/native-ridge.md` | IF the ridge tracer receives an unsupported recipe or an oversized node reply, THEN the fibre stream MUST fail. | Supply an unknown tracer, a border of 4 samples and a pitch of 8, 8 and 9. Use the stand-in worker that announces too many nodes. Expect a failure each time. | TEST | `tests/native/fibre_stream.cpp` |
+| SDK-082 | `providers/pytorch/README.md` | The stream worker MUST measure ridge nodes on the centre lines of separated fibre layers. | Measure a window of crossed synthetic layers with one contact zone. Expect each node within 0.2 samples of its lane and layer, with its direction and normal. Expect no node in the contact zone. | TEST | `providers/pytorch/smoke.py` |

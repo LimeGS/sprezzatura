@@ -1,0 +1,146 @@
+#include "wf/ridge.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace wf::flow;
+
+namespace {
+
+void check(bool ok, const std::string& text) {
+    if (!ok) throw std::runtime_error(text);
+}
+
+// A node on a fibre along X in a sheet with normal Z.
+RidgeNode node(double x, double y, double z, float strength = 1) {
+    return {{float(x), float(y), float(z)}, {1, 0, 0}, {0, 0, 1}, strength};
+}
+
+std::vector<RidgeNode> line(double y, double z, int first, int last) {
+    std::vector<RidgeNode> out;
+    for (int x = first; x < last; ++x) out.push_back(node(x, y, z));
+    return out;
+}
+
+// Chains as sorted sets of rounded positions, so that the node order does not matter.
+std::set<std::vector<std::array<int,3>>> shape(const std::vector<RidgeNode>& nodes,
+                                               const std::vector<std::vector<std::uint32_t>>& chains) {
+    std::set<std::vector<std::array<int,3>>> out;
+    for (const auto& chain : chains) {
+        std::vector<std::array<int,3>> points;
+        for (const auto i : chain)
+            points.push_back({int(std::lround(4*nodes[i].position[0])), int(std::lround(4*nodes[i].position[1])),
+                              int(std::lround(4*nodes[i].position[2]))});
+        std::sort(points.begin(), points.end());
+        out.insert(points);
+    }
+    return out;
+}
+
+template<class Call> void reject(Call&& call) {
+    try { call(); } catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error("invalid request accepted");
+}
+
+void run() {
+    // One fibre gives one chain in order.
+    {
+        const auto nodes = line(0, 0, 0, 40);
+        const auto chains = ridge_chains(nodes);
+        check(chains.size() == 1 && chains[0].size() == 40, "single fibre");
+        for (std::size_t i = 1; i < chains[0].size(); ++i)
+            check(std::abs(int(chains[0][i])-int(chains[0][i-1])) == 1, "chain order");
+    }
+    // Fibres on neighbouring sheets and neighbouring lanes never link.
+    {
+        auto nodes = line(0, 0, 0, 40);
+        for (const auto& extra : {line(0, 1.5, 0, 40), line(2, 0, 0, 40), line(0, -1.5, 3, 37)})
+            nodes.insert(nodes.end(), extra.begin(), extra.end());
+        const auto chains = ridge_chains(nodes);
+        check(chains.size() == 4, "neighbouring fibres");
+        for (const auto& chain : chains)
+            for (const auto i : chain)
+                check(nodes[i].position[1] == nodes[chain[0]].position[1] &&
+                      nodes[i].position[2] == nodes[chain[0]].position[2], "link between fibres");
+    }
+    // A gap wider than the reach ends the fibre. No link bridges it.
+    {
+        auto nodes = line(0, 0, 0, 20);
+        const auto rest = line(0, 0, 23, 40);
+        nodes.insert(nodes.end(), rest.begin(), rest.end());
+        const auto chains = ridge_chains(nodes);
+        check(chains.size() == 2 && chains[0].size()+chains[1].size() == 37, "gap");
+    }
+    // A fibre that leaves the sheet plane ends there: 0.5 samples along the normal in one step.
+    {
+        auto nodes = line(0, 0, 0, 20);
+        for (int x = 20; x < 40; ++x) nodes.push_back(node(x, 0, .5));
+        check(ridge_chains(nodes).size() == 2, "off-plane step");
+        // A slope of 0.05 per sample stays one fibre.
+        std::vector<RidgeNode> slope;
+        for (int x = 0; x < 40; ++x) slope.push_back(node(x, 0, .05*x));
+        check(ridge_chains(slope).size() == 1, "gentle slope");
+    }
+    // A turn of the direction or of the normal beyond its limit ends the fibre.
+    {
+        auto nodes = line(0, 0, 0, 40);
+        for (int x = 20; x < 40; ++x) {
+            nodes[x].normal[0] = 0; nodes[x].normal[1] = float(std::sin(.5)); nodes[x].normal[2] = float(std::cos(.5));
+        }
+        check(ridge_chains(nodes).size() == 2, "normal turn");
+    }
+    // Thinning keeps the stronger of two nodes that nearly coincide.
+    {
+        auto nodes = line(0, 0, 0, 40);
+        nodes.push_back(node(10.2, .1, 0, .5f));
+        const auto chains = ridge_chains(nodes);
+        check(chains.size() == 1 && chains[0].size() == 40, "thinning");
+        for (const auto i : chains[0]) check(i != 40, "weaker node kept");
+    }
+    // The chains do not depend on the order of the nodes. Signs of the axes are arbitrary.
+    {
+        std::vector<RidgeNode> nodes;
+        std::mt19937 random(7);
+        std::uniform_real_distribution<double> jitter(-.05, .05);
+        for (int lane = 0; lane < 6; ++lane)
+            for (int layer = 0; layer < 4; ++layer)
+                for (int x = 0; x < 60; ++x)
+                    if ((x+7*lane+3*layer)%23 > 2) // gaps of three nodes
+                        nodes.push_back(node(x+jitter(random), 3*lane+jitter(random), 2.5*layer+jitter(random),
+                                             float(1+jitter(random))));
+        const auto expected = shape(nodes, ridge_chains(nodes));
+        check(expected.size() > 24, "fixture chains");
+        auto mixed = nodes;
+        std::shuffle(mixed.begin(), mixed.end(), random);
+        for (std::size_t i = 0; i < mixed.size(); i += 2)
+            for (int d = 0; d < 3; ++d) {
+                mixed[i].direction[d] *= -1;
+                if (i%3 == 0) mixed[i].normal[d] *= -1;
+            }
+        check(shape(mixed, ridge_chains(mixed)) == expected, "node order changes the chains");
+    }
+    check(ridge_chains({}).empty(), "empty input");
+    reject([] { RidgeOptions o; o.reach = 0; ridge_chains(std::vector<RidgeNode>{}, o); });
+    reject([] { RidgeOptions o; o.thin = 3; ridge_chains(std::vector<RidgeNode>{}, o); });
+    reject([] {
+        auto nodes = line(0, 0, 0, 3);
+        nodes[1].position[0] = std::nanf("");
+        ridge_chains(nodes);
+    });
+}
+
+} // namespace
+
+int main() try {
+    run();
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

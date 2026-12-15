@@ -466,18 +466,11 @@ Report solve(Field p, const Settings options, double* output, wf_schwarz_callbac
 
 int run(const Field* input, const Settings* options, double* output, size_t capacity,
         Report* report, wf_schwarz_callback_v1 callback, wf_schwarz_history_v1 receive,
-        void* context, char error[256]) {
-    if (error) *error = 0;
-    try {
+        void* context, char error[256]) noexcept {
+    return wf::detail::abi_call(error, "unknown Schwarz solve failure", [&] {
         require(input && options && output && report && capacity >= input->nodes, "invalid Schwarz buffers");
         *report = solve(*input, *options, output, callback, receive, context);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown Schwarz solve failure");
-    }
-    return 1;
+    });
 }
 }  // namespace
 

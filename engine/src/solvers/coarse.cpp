@@ -26,17 +26,8 @@ using Sparse = Matrix::value_type;
 using Rows = std::vector<std::vector<Term>>;
 using Stencil = std::array<double, 27>;
 
-template<class F> int guarded(char* error, F operation) {
-    if (error) *error = 0;
-    try {
-        operation();
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown coarse solver failure");
-    }
-    return 1;
+template<class F> int guarded(char* error, F operation) noexcept {
+    return wf::detail::abi_call(error, "unknown coarse solver failure", operation);
 }
 
 Index triple(const size_t* data) {

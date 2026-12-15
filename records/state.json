@@ -1,4 +1,30 @@
 {
+  "engine_hardening": {
+    "date": "2026-12-15",
+    "base": "7e3455151c879e6edd359145cf0eba727bff03bb",
+    "platform": "Linux x86-64 CPU",
+    "contracts": ["C-SDK-022"],
+    "checks": {
+      "release_werror_ctest": 88,
+      "asan_ubsan_ctest_batched": 87,
+      "elf_relro_bind_now_stack_protector": "PASS",
+      "check_fast": "PASS",
+      "ci_workflows": "PASS",
+      "spec_selftest": "PASS",
+      "deps_audit": "PASS",
+      "sources_check": "PASS",
+      "package_cpp": "PASS",
+      "post_merge_afv_sdk_release_ctest": 4,
+      "post_merge_afv_asan_ubsan_ctest": 1
+    },
+    "open_checks": [
+      "make docs-check (Doxygen 1.9+ unavailable on this VM)",
+      "CUDA build and tests (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests"
+    ],
+    "qualified": false,
+    "scope": "C++20 engine, C ABI exception/signal safety, RAII/Rule of Five, WF_NODISCARD, strict dlopen path checks, and PR ASan/UBSan CI gating (items 1-6). No numerical change."
+  },
   "afv_page_capacity": {
     "date": "2026-12-15",
     "base": "11f66833f7fc73a70235efc338ffaad6e7394847",

@@ -64,6 +64,7 @@ set_target_properties(wf_solver PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BIN
 wf_flags(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)
 install(FILES
+  include/wf/attributes.h include/wf/error.h
   include/wf/solver.h include/wf/grid.h include/wf/consensus.h include/wf/field.h
   include/wf/field_cells.h include/wf/blocks.h include/wf/schwarz.h
   include/wf/relations.h include/wf/global.h include/wf/coarse.h

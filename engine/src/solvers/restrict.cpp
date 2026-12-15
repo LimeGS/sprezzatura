@@ -28,16 +28,7 @@ using Point = std::array<Index, 3>;
 
 template<class F> int guarded(char* error, F operation) noexcept {
     if (!error) return 1;
-    error[0] = '\0';
-    try {
-        operation();
-        return 0;
-    } catch (const std::exception& ex) {
-        wf::detail::fail(error, ex.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown stencil error");
-    }
-    return 1;
+    return wf::detail::abi_call(error, "unknown stencil error", operation);
 }
 
 struct Domain {

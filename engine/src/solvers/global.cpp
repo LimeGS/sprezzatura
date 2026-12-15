@@ -15,15 +15,7 @@ using wf::arithmetic::require;
 using Point = std::array<size_t, 3>;
 
 template<class F> int checked(char* error, F operation) noexcept {
-    if (error) error[0] = '\0';
-    try {
-        return operation();
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "global residual calculation failed");
-    }
-    return 1;
+    return wf::detail::abi_call(error, "global residual calculation failed", operation);
 }
 
 struct Crop {

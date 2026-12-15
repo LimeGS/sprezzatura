@@ -122,6 +122,9 @@ struct Library {
         if (!handle) throw std::runtime_error("AFV requires the SQLite 3 shared library");
     }
     Library(const Library&) = delete;
+    Library& operator=(const Library&) = delete;
+    Library(Library&&) = delete;
+    Library& operator=(Library&&) = delete;
     ~Library() { dlclose(handle); }
 
     template<class T> T symbol(const char* name) const {

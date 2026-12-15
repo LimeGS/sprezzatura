@@ -24,7 +24,7 @@ struct Result {
     std::string json;    ///< Text the command printed, usually one JSON object.
     std::string error;   ///< "<class> error: <text>" after a failure, else empty.
     /// True when the command finished with exit code 0.
-    bool ok() const { return code == 0; }
+    [[nodiscard]] bool ok() const { return code == 0; }
 };
 
 /// A failure of the call itself: invalid arguments, a busy SDK or no memory.
@@ -33,14 +33,14 @@ public:
     /// Store the SDK status and its message.
     Error(int status, const std::string& message) : std::runtime_error(message), status_(status) {}
     /// SZ_INVALID, SZ_BUSY or SZ_NO_MEMORY.
-    int status() const { return status_; }
+    [[nodiscard]] int status() const { return status_; }
 
 private:
     int status_;
 };
 
 /// Run the command words exactly as on the command line, without the program name.
-inline Result run(const std::vector<std::string>& words) {
+[[nodiscard]] inline Result run(const std::vector<std::string>& words) {
     std::vector<const char*> args;
     args.reserve(words.size());
     for (const auto& w : words) args.push_back(w.c_str());
@@ -55,8 +55,8 @@ inline Result run(const std::vector<std::string>& words) {
 
 /// Run a command given as its words and a map of options. Each key is an option
 /// name without the leading dashes. Flag options take the value "true".
-inline Result run(const std::vector<std::string>& command,
-                  const std::map<std::string, std::string>& options) {
+[[nodiscard]] inline Result run(const std::vector<std::string>& command,
+                                const std::map<std::string, std::string>& options) {
     auto words = command;
     for (const auto& [key, value] : options) {
         words.push_back("--" + key);
@@ -70,10 +70,10 @@ inline Result run(const std::vector<std::string>& command,
 inline void cancel() { sz_cancel_v1(); }
 
 /// JSON catalogue of commands, options and configuration schemas.
-inline std::string catalogue() { return sz_catalogue_v1(); }
+[[nodiscard]] inline std::string catalogue() { return sz_catalogue_v1(); }
 
 /// SHA-256 of the loaded library, which receipts record.
-inline std::string identity() {
+[[nodiscard]] inline std::string identity() {
     char digest[65] = {};
     if (sz_identity_v1(digest) != 0) throw Error(SZ_INVALID, "cannot hash the SDK library");
     return digest;

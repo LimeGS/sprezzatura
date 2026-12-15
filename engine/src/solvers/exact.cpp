@@ -296,15 +296,8 @@ wf_exact_report_v1 verify(const Input& in) {
 
 extern "C" int wf_exact_verify_v1(const wf_exact_input_v1* input, wf_exact_report_v1* report,
                                   char error[256]) {
-    if (error) error[0] = '\0';
-    try {
+    return wf::detail::abi_call(error, "unknown exact verification failure", [&] {
         require(input && report, "invalid exact verification arguments");
         *report = verify(*input);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown exact verification failure");
-    }
-    return 1;
+    });
 }

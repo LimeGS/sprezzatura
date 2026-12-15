@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## C++20 engine and C ABI hardening · 15 December 2026
+
+Implemented mission-critical hardening items 1–6 against `base` `7e3455151c879e6edd359145cf0eba727bff03bb` without touching `components/`, `studio/`, `provenance/`, or `docs/specification.lock.json`. Changes cover C ABI exception/digest-length guards in `sz_run_v1`/`sz_identity_v1`, async-signal-safe crash handling with restoration on `events::close()` and `SPREZZATURA_SDK` handler opt-out restoring `C-SDK-022`, compiler/linker hardening (`WF_WERROR`, `WF_HARDEN`) plus IEEE-754/endianness `static_assert`s, a PR ASan+UBSan gate in `ci-fast.yml`, `UniqueFd`/`SOCK_CLOEXEC` RAII and Rule of Five completion, `WF_NODISCARD`/`SZ_NODISCARD` annotations plus unified `wf::detail::abi_guard`/`abi_call` translation, and strict runtime `dlopen()` path validation plus a LAPACK LP64/ILP64 ABI probe.
+
+- Verified checks: Release build with `-DWF_WERROR=ON -DWF_CT=ON` (`88/88` CTest, plus ELF `GNU_RELRO`/`BIND_NOW`/`__stack_chk_fail`; post-edit `engine/tests/sdk.cpp` `<regex>` removal syntax-checked under `-O3 -Werror` and executed in `RelWithDebInfo` ASan+UBSan `workflow-sdk`), `RelWithDebInfo` `-DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON` (`87/87` CTest passed across batched runs due to the 10-minute VM command limit with `workflow-sdk-python` gated off under sanitizers), post-merge against `35e1cdb` (`workflow-afv`, `workflow-afv-bounded-pages` at 44 MiB, `workflow-sdk`, and `workflow-sdk-python` `4/4` in Release `-DWF_WERROR=ON`; `workflow-afv` `1/1` under `RelWithDebInfo` ASan+UBSan), `make check-fast`, `tests/integration/ci_workflows.py` (`3/3`), `make spec-selftest`, `make deps-audit`, `make sources-check`, and `tools/packaging/package-cpp.sh`.
+- Open checks: `make docs-check` (Doxygen 1.9+ unavailable on this VM), CUDA builds (`-DWF_CUDA=ON`), and macOS `arm64`.
+
 ## Bounded AFV pages · 15 December 2026
 
 On Linux x86-64 the parallel importer on 11f66833 aborted at 44 MiB.

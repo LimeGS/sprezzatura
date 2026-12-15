@@ -5,6 +5,8 @@
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
 
+#include "wf/attributes.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -25,7 +27,7 @@ typedef struct {
 } wf_cuda_identity_v1;
 
 /// Fill result for the device at a visible CUDA ordinal. See wf_cuda_identity_v1.
-int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result, char error[256]);
+WF_NODISCARD int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result, char error[256]);
 
 /// One field solve. Caller owns all contiguous host buffers until
 /// return. Flatten ZYX in C order. All node arrays have nodes entries except
@@ -75,15 +77,16 @@ typedef struct {
 /// Zero on success, including budget exhaustion. On failure return nonzero
 /// and discard outputs. Output buffers must not overlap inputs or each other.
 /// capacity is measured in doubles. A non-NULL error buffer holds 256 bytes.
-int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
-                      size_t capacity, wf_field_report_v1* report, char error[256]);
+WF_NODISCARD int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
+                                   size_t capacity, wf_field_report_v1* report, char error[256]);
 
 /// Same buffer contract. Jacobi-PCG uses binary32 for the reduced iterate,
 /// preconditioner, operator application and vector updates. Binary64 setup,
 /// reductions and a fresh binary64 residual check bind convergence to the
 /// original system. Outputs are doubles to preserve hard anchors exactly.
-int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
-                           size_t capacity, wf_field_report_v1* report, char error[256]);
+WF_NODISCARD int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
+                                        size_t capacity, wf_field_report_v1* report,
+                                        char error[256]);
 
 /// Optional CPU-only choices. The Jacobi ABI above stays unchanged on both
 /// backends. A spectral solve needs one fixed point, all six faces or all
@@ -109,9 +112,11 @@ typedef struct {
 
 /// Same buffer and error contract as wf_field_solve_v1. The metadata pointer
 /// must be non-NULL. Unknown choices and unsupported masks fail explicitly.
-int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
-                                     double* output, size_t capacity, wf_field_report_v1* report,
-                                     wf_field_preconditioner_v1* metadata, char error[256]);
+WF_NODISCARD int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
+                                                  double* output, size_t capacity,
+                                                  wf_field_report_v1* report,
+                                                  wf_field_preconditioner_v1* metadata,
+                                                  char error[256]);
 
 /// CPU-only absolute field-error gate. Report the ordinary residual test and
 /// the extra gate independently. The field passes only if both gates pass.
@@ -128,10 +133,11 @@ typedef struct {
     int accepted;           ///< Nonzero if PCG converged and error_upper <= field_atol.
 } wf_field_accuracy_v1;
 /// Preconditioned solve with the absolute field-error gate described above.
-int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy, double field_atol,
-                                double* output, size_t capacity, wf_field_report_v1* report,
-                                wf_field_preconditioner_v1* metadata, wf_field_accuracy_v1* accuracy,
-                                char error[256]);
+WF_NODISCARD int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy,
+                                             double field_atol, double* output, size_t capacity,
+                                             wf_field_report_v1* report,
+                                             wf_field_preconditioner_v1* metadata,
+                                             wf_field_accuracy_v1* accuracy, char error[256]);
 
 #ifdef __cplusplus
 }

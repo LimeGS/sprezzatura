@@ -33,6 +33,10 @@ struct Device {
         check(cudaGetDevice(&previous));
         check(cudaSetDevice(ordinal));
     }
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+    Device(Device&&) = delete;
+    Device& operator=(Device&&) = delete;
     ~Device() { cudaSetDevice(previous); }
 };
 

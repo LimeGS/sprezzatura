@@ -424,8 +424,7 @@ void solve(const Field& p, const Field* lower, double delta, double atol, Index 
 extern "C" int wf_robust_weights_v1(const Field* field, const double* x, Index nodes,
                                      double delta, const double* center_weights, Index center_count,
                                      double* effective, double* factors, Index capacity, char* error) {
-    if (error) *error = 0;
-    try {
+    return wf::detail::abi_call(error, "native robust weighting failed", [&] {
         require(field && field->device == -1 && x && nodes && nodes == field->nodes &&
                 nodes <= Vector().max_size(), "invalid robust field");
         require(checked(delta) > 0, "expected a positive Huber threshold");
@@ -436,36 +435,23 @@ extern "C" int wf_robust_weights_v1(const Field* field, const double* x, Index n
         for (Index i = 0; i < nodes; ++i) checked(x[i]);
         for (Index i = 0; i < center_count; ++i)
             require(checked(center_weights[i]) >= 0, "negative center weight");
-        if (!field->rows) return 0;
+        if (!field->rows) return;
         auto d = rows.deviations(x, center_weights ? 0 : delta, nullptr, center_weights);
         std::fill_n(factors, field->rows, 1.0);
         rows.reweight(d, delta, factors);
         std::copy(rows.effective.begin(), rows.effective.end(), effective);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "native robust weighting failed");
-    }
-    return 1;
+    });
 }
 
 extern "C" int wf_relations_solve_v1(const Field* field, const Field* lower, double delta, double field_atol,
                                      Index outer_iterations, int policy, double* output, Index capacity,
                                      double* factors, Index factor_count, wf_relation_iteration_v1* history,
                                      Index history_count, wf_relation_report_v1* report, char* error) {
-    if (error) *error = 0;
-    try {
+    return wf::detail::abi_call(error, "native relation solve failed", [&] {
         require(field && output && history && report && capacity >= field->nodes &&
                 (!field->rows || factors) && factor_count >= field->rows &&
                 history_count >= outer_iterations, "invalid relation output buffers");
         *report = {};
         solve(*field, lower, delta, field_atol, outer_iterations, policy, output, factors, history, *report);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "native relation solve failed");
-    }
-    return 1;
+    });
 }

@@ -4,6 +4,8 @@
 ///
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
+#include "wf/attributes.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -29,11 +31,11 @@ enum wf_ct_type {
 /// Express points, offsets, origin and spacing in the same world units.
 /// A sample needs support at every corner with positive interpolation weight.
 /// Success is 0. Discard outputs on invalid input (1).
-int wf_ct_stack_v1(const void* ct, int type, const size_t* shape_zyx,
-                   const uint8_t* support, const double* origin_xyz,
-                   const double* spacing_xyz, const double* xyz, const double* normals,
-                   size_t pixels, const double* offsets, size_t layers,
-                   float* values, uint8_t* valid);
+WF_NODISCARD int wf_ct_stack_v1(const void* ct, int type, const size_t* shape_zyx,
+                                const uint8_t* support, const double* origin_xyz,
+                                const double* spacing_xyz, const double* xyz, const double* normals,
+                                size_t pixels, const double* offsets, size_t layers,
+                                float* values, uint8_t* valid);
 
 /// Fill one C-order ZYX box [lo, hi) with native Float64 values. Each extent
 /// is in [1,33]. The callback can use NaN for a missing voxel. It runs
@@ -48,12 +50,12 @@ typedef int (*wf_ct_read_v1)(void* context, const size_t* lo, const size_t* hi,
 /// Each shape axis is in [2,2^52], and each chunk extent must be nonzero.
 /// Returns 0 on success, 1 for invalid input, 2 on reader failure, or 3 for
 /// scratch allocation failure. Discard both outputs on any nonzero status.
-int wf_ct_crop_stack_v1(wf_ct_read_v1 read, void* context,
-                        const size_t* shape_zyx, const size_t* chunks_zyx,
-                        const double* origin_xyz, const double* spacing_xyz,
-                        const double* xyz, const double* normals, size_t pixels,
-                        const double* offsets, size_t layers, float* values,
-                        uint8_t* valid);
+WF_NODISCARD int wf_ct_crop_stack_v1(wf_ct_read_v1 read, void* context,
+                                     const size_t* shape_zyx, const size_t* chunks_zyx,
+                                     const double* origin_xyz, const double* spacing_xyz,
+                                     const double* xyz, const double* normals, size_t pixels,
+                                     const double* offsets, size_t layers, float* values,
+                                     uint8_t* valid);
 #ifdef __cplusplus
 }
 #endif

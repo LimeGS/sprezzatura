@@ -42,13 +42,14 @@ typedef struct {
 /// and report contract of wf_field_solve_v1 and wf_field_solve_fp32_v1. The
 /// device evaluates search products of the described rows from the points.
 /// The host evaluates each fresh binary64 residual from the CSR arrays.
-int wf_field_solve_cells_v1(const wf_field_input_v1* input, const wf_field_cells_v1* cells,
-                            double* output, size_t capacity, wf_field_report_v1* report,
-                            char error[256]);
+WF_NODISCARD int wf_field_solve_cells_v1(const wf_field_input_v1* input, const wf_field_cells_v1* cells,
+                                         double* output, size_t capacity,
+                                         wf_field_report_v1* report, char error[256]);
 /// Binary32 variant of wf_field_solve_cells_v1, as for wf_field_solve_fp32_v1.
-int wf_field_solve_cells_fp32_v1(const wf_field_input_v1* input, const wf_field_cells_v1* cells,
-                                 double* output, size_t capacity, wf_field_report_v1* report,
-                                 char error[256]);
+WF_NODISCARD int wf_field_solve_cells_fp32_v1(const wf_field_input_v1* input,
+                                              const wf_field_cells_v1* cells, double* output,
+                                              size_t capacity, wf_field_report_v1* report,
+                                              char error[256]);
 
 #ifdef __cplusplus
 }

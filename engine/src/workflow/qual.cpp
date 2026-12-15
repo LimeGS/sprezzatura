@@ -104,6 +104,15 @@ public:
         library = dlopen("liblapack.so.3", RTLD_LOCAL | RTLD_NOW);
 #endif
         if (library) solve = reinterpret_cast<Solve>(dlsym(library, "dsyevd_"));
+        if (solve) {
+            int n[2]{1, 0}, lwork[2]{-1, -1}, liwork[2]{-1, -1};
+            int iwork[2]{0, 0x5A5A5A5A}, info[2]{0x12345678, 0x5A5A5A5A};
+            double a[1]{1.0}, w[1]{0.0}, work[2]{0.0, 0.0};
+            solve("V", "L", n, a, n, w, work, lwork, iwork, liwork, info, 1, 1);
+            if (info[0] != 0 || info[1] != 0x5A5A5A5A || iwork[0] < 1 || iwork[1] != 0x5A5A5A5A ||
+                !(work[0] >= 1.0))
+                solve = nullptr;
+        }
         if (!solve) {
             if (library) dlclose(library);
             throw std::runtime_error("Qual axes require LP64 LAPACK dsyevd_ (liblapack.so.3 or Accelerate)");

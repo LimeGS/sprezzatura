@@ -4,6 +4,8 @@
 ///
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
+#include "wf/attributes.h"
+
 #include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
@@ -28,9 +30,9 @@ typedef struct {
 
 /// Width zero selects PCG. For Schwarz, factor zero disables the coarse pass.
 /// Returns zero after true residual verification (also on budget exhaustion).
-int wf_solve_rows_v1(const char* data, size_t length, size_t budget,
-                     size_t width, size_t workers, size_t factor, int amg,
-                     double* field, size_t capacity, wf_report_v1* report);
+WF_NODISCARD int wf_solve_rows_v1(const char* data, size_t length, size_t budget,
+                                  size_t width, size_t workers, size_t factor, int amg,
+                                  double* field, size_t capacity, wf_report_v1* report);
 
 #ifdef __cplusplus
 }

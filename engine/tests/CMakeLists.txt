@@ -101,10 +101,12 @@ if(TARGET sprezzatura_sdk)
   set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sdk_test)
   add_test(NAME workflow-sdk COMMAND sdk_test "${CMAKE_BINARY_DIR}/sdk-test" $<TARGET_FILE:sprezzatura_sdk>)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME workflow-sdk-python
-           COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
-                   "${CMAKE_BINARY_DIR}/sdk-python-test")
-  set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
-    "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+  if(NOT WF_SANITIZE)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME workflow-sdk-python
+             COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
+                     "${CMAKE_BINARY_DIR}/sdk-python-test")
+    set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
+      "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+  endif()
 endif()

@@ -611,6 +611,9 @@ void test_rejections() {
     rejects([&]{ bad({.rtol = 0}); }, "positive");
     unsetenv("WF_CUDA_LIBRARY");
     rejects([&]{ bad({.device = "cuda:0"}); }, "WF_CUDA_LIBRARY");
+    setenv("WF_CUDA_LIBRARY", "relative-cuda.so", 1);
+    rejects([&]{ bad({.device = "cuda:0"}); }, "WF_CUDA_LIBRARY");
+    unsetenv("WF_CUDA_LIBRARY");
     o.mask.data[0] = 2;
     rejects([&]{ bad({}); }, "mask");
     o.mask.data[0] = 1;

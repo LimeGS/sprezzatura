@@ -8,9 +8,6 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
-### Changed
-- `sprezzatura fibres` and `sprezzatura winding` start the [native model worker](docs/guides/field/native-networks.md) `sprezzatura-nn` when `--provider` is absent. `SPREZZATURA_PROVIDER` names another worker. The PyTorch worker stays available through `--provider`.
-
 ### Added
 - Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) with ASD-STE100 Issue 9 documentation covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
 - In-process workflow SDK: `libsprezzatura` runs every `sprezzatura` command through the C ABI
@@ -33,6 +30,7 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Ported scientific input, geometry and exchange APIs with public migration coverage (#37, #38).
 
 ### Changed
+- `sprezzatura fibres` and `sprezzatura winding` start the [native model worker](docs/guides/field/native-networks.md) `sprezzatura-nn` when `--provider` is absent. `SPREZZATURA_PROVIDER` names another worker. The PyTorch worker stays available through `--provider`.
 - Reorganize docs (`docs/{tutorials,guides,ref,explanation,adr}`), move generated/audit records to `records/`, group tooling into `tools/<domain>/`, split tests into `tests/{unit,integration,scripts,data,fixtures}`, and move C++ tests and modular CMake definitions under `engine/` and `apps/native/` ([ADR 0010](docs/adr/0010-repository-layout.md)).
 - The resident array limit follows usable memory (#44).
 - Hard anchors are paged during spill session publication and replay (#47).

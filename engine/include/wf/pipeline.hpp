@@ -1,4 +1,8 @@
 #pragma once
+/// @file
+/// @brief Recipes and the run, resume, verify and status entry points of a workflow.
+///
+/// Guide: docs/native-workflow.md
 #include "wf/json.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
@@ -10,140 +14,196 @@
 
 namespace wf::flow {
 
-// A descriptor stores a path and digest. Keep the input unchanged.
-// For a crop, lo is inclusive and hi is exclusive in storage order.
-// For an NPZ member, set key and omit both crop bounds.
+/// A descriptor stores a path and digest. Keep the input unchanged.
+/// For a crop, lo is inclusive and hi is exclusive in storage order.
+/// For an NPZ member, set key and omit both crop bounds.
 struct Source {
-    Path path;
-    std::string digest, key;
-    std::vector<std::size_t> lo, hi;
-    // Winding members: the node shape read. With `lo` set, the member is the
-    // crop [lo, lo+winding_shape) of a stored tile whose node shape is `hi`.
+    Path path;  ///< Input file.
+    std::string digest;  ///< Expected SHA-256 of the file.
+    std::string key;  ///< NPZ member name, or empty.
+    std::vector<std::size_t> lo;  ///< Inclusive crop start in storage order, or empty.
+    std::vector<std::size_t> hi;  ///< Exclusive crop end in storage order, or empty.
+    /// Winding members: the node shape read. With `lo` set, the member is the
+    /// crop [lo, lo+winding_shape) of a stored tile whose node shape is `hi`.
     Shape winding_shape{};
+    /// True when a path is set.
     explicit operator bool() const { return !path.empty(); }
+    /// Read the described array after checking its digest.
     Array read() const;
 };
+/// Aligned prediction arrays of one tile.
 struct Predictions {
-    Source probability, normal, phase;
-    Shape offset{};
-    Source embedding, feather;
-    // Reduced whole-scroll tiles: the stored phase gradient and the global sign.
-    Source gradient;
-    int sign = 0;
+    Source probability;  ///< Surface probability.
+    Source normal;  ///< Unit normal, XYZ.
+    Source phase;  ///< Winding phase.
+    Shape offset{};  ///< Tile offset in the solver grid, ZYX.
+    Source embedding;  ///< Optional AFV embedding for winding cuts.
+    Source feather;  ///< Optional feather weights for winding cuts.
+    Source gradient;  ///< Stored phase gradient of a reduced whole-scroll tile.
+    int sign = 0;  ///< Global sign (+1 or -1) of a reduced whole-scroll tile, or 0.
 };
+/// One tile of a merge recipe.
 struct TileInput {
-    Shape lo;
-    Source field, mask;
+    Shape lo;  ///< Tile origin in the merged grid, ZYX.
+    Source field;  ///< Tile field.
+    Source mask;  ///< Optional binary tile mask.
 };
+/// Execution resources of a run.
 struct ResourcePolicy {
-    std::size_t workers = 1, block_size = 0, coarse_factor = 0;
-    bool spill_rows = false;
-    std::size_t reserve_bytes = 0;
+    std::size_t workers = 1;  ///< Worker threads.
+    std::size_t block_size = 0;  ///< Block edge in nodes. Zero selects a resident solve.
+    std::size_t coarse_factor = 0;  ///< Coarse factor of a block solve. Zero disables the coarse level.
+    bool spill_rows = false;  ///< Store prepared constraint rows on disk.
+    std::size_t reserve_bytes = 0;  ///< Bytes that must stay free on the output volume.
 };
+/// The `surface` section of a recipe: which sheet to extract and how to flatten and sample it.
 struct SurfaceRecipe {
-    std::optional<double> level;
-    double pitch_um = 0;
-    std::size_t width = 0, height = 0;
-    std::vector<double> offsets_um{0.0};
-    std::string flattening = "lscm";
-    std::string seed = "lscm";
-    std::size_t iterations = 200;
-    double rtol = 1e-6;
-    Path cudss;
-    std::optional<SpiralOptions> spiral;
-    std::optional<TurnOptions> turn;
-    double cut_tolerance=0;
-    bool recover_head=false, recover_tail=false;
-    std::size_t slab_cells=0;
+    std::optional<double> level;  ///< Field level of the sheet. Empty selects no surface.
+    double pitch_um = 0;  ///< Output pixel pitch in micrometres.
+    std::size_t width = 0;  ///< Output width in pixels. Zero derives it.
+    std::size_t height = 0;  ///< Output height in pixels. Zero derives it.
+    std::vector<double> offsets_um{0.0};  ///< CT sampling offsets along the normal, in micrometres.
+    std::string flattening = "lscm";  ///< Flattening method.
+    std::string seed = "lscm";  ///< Seed parameterization of the flattening.
+    std::size_t iterations = 200;  ///< Flattening iteration budget.
+    double rtol = 1e-6;  ///< Flattening relative tolerance.
+    Path cudss;  ///< Optional cuDSS library for GPU SLIM.
+    std::optional<SpiralOptions> spiral;  ///< Spiral extraction options.
+    std::optional<TurnOptions> turn;  ///< Open turn extraction options.
+    double cut_tolerance=0;  ///< Tolerance of the cut along the sheet seam.
+    bool recover_head=false;  ///< Recover the head of a turn.
+    bool recover_tail=false;  ///< Recover the tail of a turn.
+    std::size_t slab_cells=0;  ///< Cells per Z slab for bounded extraction. Zero disables slabs.
 };
+/// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.
 struct Recipe {
-    Shape shape{};
-    Geometry geometry, ct_geometry;
-    double sheet_step = 1;
-    Source ct, target, weights, mask, field, mesh, tifxyz;
-    Source fixed, constraints, lower, pairs, reference, reference_weight, initial;
-    double pair_weight = 3;
-    std::optional<double> threshold;
-    std::vector<Predictions> predictions;
-    int sign = 1;
-    std::vector<TileInput> tiles;
-    Source prior, phase_weights;
-    Source afv, afv_geometry, qual;
-    Source fibre_pairs; // `pairs.bin` of the fibre stream
-    Vec fibre_pair_origin{0,0,0}, fibre_pair_spacing{0,0,0};
-    double fibre_pair_floor = 0.2;
-    std::vector<unsigned> fibre_pair_lags;
-    Source winding_manifest, presence, validity, grad_mag, nx, ny, cosine;
-    double encode_scale = 0, grad_mag_factor = 0;
-    std::string qual_layout = "2ZYX";
-    std::string afv_source;
-    double fibre_weight = 3;
-    int downsample = 2;
-    std::size_t max_pairs = 1U<<20;
-    bool winding_cuts = false;
-    double cut_phase_turns = 0.45, cut_min_cosine = 0.25;
-    std::optional<Geometry> prior_geometry;
-    std::string join = "overlap";
-    std::size_t overlap = 0;
-    bool align_signs = true;
-    double coarse_sigma_mm = 0.5;
-    SolveOptions solver;
-    ResourcePolicy resources;
-    SurfaceRecipe surface;
-    bool persistent = false, legacy = false;
-    std::map<Path,std::string> inputs;
-    std::vector<Path> ordered_sources;
-    Path cuda_library;
-    std::string frame, calibration, requested, digest;
-    Path base;
-    std::optional<Shape> map_shape;
-    Geometry map_geometry;
-    std::optional<LasagnaSampling> lasagna_sampling;
-    Source lasagna_presence, qual_support;
-    std::vector<double> lags_um{};
-    double long_weight = 1;
+    Shape shape{};  ///< Solver grid shape (`grid.shape_zyx`).
+    Geometry geometry;  ///< Solver grid placement (`grid`).
+    Geometry ct_geometry;  ///< CT grid placement (`ct_grid`).
+    double sheet_step = 1;  ///< Physical distance between sheets (`sheet_step`).
+    Source ct;  ///< CT volume (`ct`).
+    Source target;  ///< Observed target gradient.
+    Source weights;  ///< Observation weights.
+    Source mask;  ///< Binary mask of the imported field (`mask`).
+    Source field;  ///< Imported field (`field`).
+    Source mesh;  ///< Triangle mesh OBJ (`mesh`).
+    Source tifxyz;  ///< TIFXYZ grid to resample (`tifxyz`).
+    Source fixed;  ///< Fixed values (`fixed`).
+    Source constraints;  ///< Explicit constraint stencils (`constraints`).
+    Source lower;  ///< Lower-bound rows (`lower`).
+    Source pairs;  ///< Node pairs (`pairs`).
+    Source reference;  ///< Reference field (`reference`).
+    Source reference_weight;  ///< Reference weights (`reference_weight`).
+    Source initial;  ///< Starting field (`initial`).
+    double pair_weight = 3;  ///< Weight of each pair (`pair_weight`).
+    std::optional<double> threshold;  ///< CT threshold for classical observations. Empty selects Otsu.
+    std::vector<Predictions> predictions;  ///< Aligned predictions, one entry per tile.
+    int sign = 1;  ///< Prediction sign, 1 or -1.
+    std::vector<TileInput> tiles;  ///< Tiles of a merge recipe (`merge.tiles`).
+    Source prior;  ///< Coarse prior field of a merge.
+    Source phase_weights;  ///< Phase weights of a merge.
+    Source afv;  ///< AFV fibre archive (`fibres.afv`).
+    Source afv_geometry;  ///< Geometry of the AFV archive (`fibres.geometry`).
+    Source qual;  ///< Qual fibre map (`fibres.qual`).
+    Source fibre_pairs;  ///< `pairs.bin` of the fibre stream.
+    Vec fibre_pair_origin{0,0,0};   ///< XYZ origin of the fibre pair grid in micrometres (`origin_um`).
+    Vec fibre_pair_spacing{0,0,0};  ///< XYZ spacing of the fibre pair grid in micrometres (`spacing_um`).
+    double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
+    std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
+    Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
+    Source presence;  ///< Presence probability map.
+    Source validity;  ///< Validity mask of the prediction maps.
+    Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).
+    Source nx;  ///< Encoded normal X component (`lasagna.nx`).
+    Source ny;  ///< Encoded normal Y component (`lasagna.ny`).
+    Source cosine;  ///< Encoded cosine (`lasagna.cos`).
+    double encode_scale = 0;  ///< Decoding scale of the encoded maps (`encode_scale`).
+    double grad_mag_factor = 0;  ///< Gradient magnitude factor (`grad_mag_factor`).
+    std::string qual_layout = "2ZYX";  ///< Qual array layout, `2ZYX` or `ZYX2` (`fibres.layout`).
+    std::string afv_source;  ///< Source label of the AFV archive (`fibres.source`).
+    double fibre_weight = 3;  ///< Weight of fibre constraints (`fibres.weight`).
+    int downsample = 2;  ///< Qual downsample factor, 2 or 4 (`fibres.downsample`).
+    std::size_t max_pairs = 1U<<20;  ///< Largest number of AFV pairs (`fibres.max_pairs`).
+    bool winding_cuts = false;  ///< Cut AFV pairs at suspected winding changes (`fibres.winding_cuts`).
+    double cut_phase_turns = 0.45;  ///< Phase difference in turns that cuts a pair (`fibres.cut_phase_turns`).
+    double cut_min_cosine = 0.25;  ///< Smallest embedding cosine that keeps a pair (`fibres.cut_min_cosine`).
+    std::optional<Geometry> prior_geometry;  ///< Geometry of the prior field.
+    std::string join = "overlap";  ///< Merge join: `overlap`, `coarse` or `none` (`merge.join`).
+    std::size_t overlap = 0;  ///< Tile overlap in nodes (`merge.overlap`).
+    bool align_signs = true;  ///< Synchronize tile signs over overlaps (`merge.align_signs`).
+    double coarse_sigma_mm = 0.5;  ///< Smoothing of the coarse join in millimetres (`merge.coarse_sigma_mm`).
+    SolveOptions solver;  ///< Solver options (`solver`).
+    ResourcePolicy resources;  ///< Execution resources.
+    SurfaceRecipe surface;  ///< Surface options (`surface`).
+    bool persistent = false;  ///< True for a prepared session (`solver.mode` = `session`).
+    bool legacy = false;  ///< True for the historical winding-field-run-v1 schema.
+    std::map<Path,std::string> inputs;  ///< SHA-256 of each input file, by resolved path.
+    std::vector<Path> ordered_sources;  ///< Input paths in the order that the recipe digest uses.
+    Path cuda_library;  ///< Resolved CUDA library for GPU solves.
+    std::string frame;  ///< Coordinate frame label (`frame`).
+    std::string calibration;  ///< Calibration label (`calibration`).
+    std::string requested;  ///< The recipe JSON as supplied.
+    std::string digest;  ///< Recipe identity: SHA-256 of the JSON, base and input digests.
+    Path base;  ///< Directory that resolves relative paths.
+    std::optional<Shape> map_shape;  ///< Shape of a separate map grid (`map_grid`), ZYX.
+    Geometry map_geometry;  ///< Placement of the separate map grid.
+    std::optional<LasagnaSampling> lasagna_sampling;  ///< Lasagna sampling options (`lasagna.sampling`).
+    Source lasagna_presence;  ///< Lasagna presence map (`lasagna.presence`).
+    Source qual_support;  ///< Support mask of the Qual map (`fibres.support`).
+    std::vector<double> lags_um{};  ///< Lags of long AFV pairs in micrometres (`fibres.lags_um`).
+    double long_weight = 1;  ///< Weight of long AFV pairs (`fibres.long_weight`).
+    /// True when the run must save the Qual support of a separate map grid.
     bool save_map_support() const { return map_shape && qual && !qual_support; }
+    /// Shape of the grid that the sources use.
     const Shape& source_shape() const { return map_shape ? *map_shape : shape; }
+    /// Placement of the grid that the sources use.
     const Geometry& source_geometry() const { return map_shape ? map_geometry : geometry; }
+    /// True when the recipe needs a field solve.
     bool needs_solve() const { return !field && !mesh && !tifxyz && tiles.empty(); }
 };
 
-// Use a new path for run and the published path for resume or verify.
-// Supply the executable SHA-256 as 64 lowercase hexadecimal digits.
-// An empty until selects the full plan. For prepared CPU sessions,
-// iterations is an absolute target. The default is the recipe budget.
-// A true stop result requests a pause at a supported boundary.
+/// Use a new path for run and the published path for resume or verify.
+/// Supply the executable SHA-256 as 64 lowercase hexadecimal digits.
+/// An empty until selects the full plan. For prepared CPU sessions,
+/// iterations is an absolute target. The default is the recipe budget.
+/// A true stop result requests a pause at a supported boundary.
 struct RunOptions {
-    Path output;
-    std::string binary_sha256;
-    std::string until;
-    std::optional<std::size_t> iterations;
-    std::function<bool()> stop;
-    // scroll solve: keep the field of only this many latest sweeps.
+    Path output;  ///< Run directory.
+    std::string binary_sha256;  ///< SHA-256 of the executable.
+    std::string until;  ///< Last stage to run. Empty runs the full plan.
+    std::optional<std::size_t> iterations;  ///< Absolute iteration target of a prepared CPU session.
+    std::function<bool()> stop;  ///< Polled at supported boundaries. True requests a pause.
+    /// scroll solve: keep the field of only this many latest sweeps.
     std::optional<std::size_t> keep_sweeps;
 };
 
-// Resolve relative paths from base. Keep the returned recipe unchanged.
-// Validation and I/O failures propagate as exceptions.
+/// Resolve relative paths from base. Keep the returned recipe unchanged.
+/// Validation and I/O failures propagate as exceptions.
 Recipe read_recipe(const Json&, const Path& base);
+/// SHA-256 of a file, as lowercase hexadecimal.
 std::string file_hash(const Path&);
+/// SHA-256 of a file or directory artifact.
 std::string artifact_hash(const Path&);
+/// Check every recipe input against its recorded digest. Throws on a mismatch.
 void confirm_sources(const Recipe&);
+/// Describe the stages that run would execute, as JSON.
 std::string plan(const Recipe&);
-// For a separate map grid, pass map_support to retain the source mask.
-// Use that mask in constraints_for when Recipe::save_map_support() is true.
+/// For a separate map grid, pass map_support to retain the source mask.
+/// Use that mask in constraints_for when Recipe::save_map_support() is true.
 Observations observe(const Recipe&, Array* map_support=nullptr);
-// With sources_confirmed the caller runs confirm_sources after its last use of the
-// rows, so the AFV import relies on the recipe digest and that comparison.
+/// Build the constraints of a recipe on the given support mask.
+/// With sources_confirmed the caller runs confirm_sources after its last use of the
+/// rows, so the AFV import relies on the recipe digest and that comparison.
 Constraints constraints_for(const Recipe&, const Array& support, const Array* map_support=nullptr,
                             bool sources_confirmed=false);
-// Return JSON with progress. A PAUSED result can include durable work.
-// On failure, inspect the workspace before you retry.
+/// Return JSON with progress. A PAUSED result can include durable work.
+/// On failure, inspect the workspace before you retry.
 std::string run(const Recipe&, const RunOptions&);
+/// Continue a paused run in options.output.
 std::string resume(const RunOptions&);
-// A positive chunk selects windowed residual checks on a solved grid.
-// Zero selects the default checks. Neither verify nor status advances work.
+/// A positive chunk selects windowed residual checks on a solved grid.
+/// Zero selects the default checks. Neither verify nor status advances work.
 std::string verify(const RunOptions&, std::size_t chunk = 0);
-// Check the stored history only. Use verify to recheck numerical results.
+/// Check the stored history only. Use verify to recheck numerical results.
 std::string status(const Path& output);
 } // namespace wf::flow

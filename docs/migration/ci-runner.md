@@ -41,7 +41,7 @@ apt-get install --no-install-recommends \
   libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
   libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
   libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1 \
-  fonts-liberation fonts-noto-color-emoji
+  fonts-liberation fonts-noto-color-emoji doxygen
 ```
 
 Only the [GPU workflow](gpu-runner.md) needs `nvidia-smi`, CUDA and a prepared

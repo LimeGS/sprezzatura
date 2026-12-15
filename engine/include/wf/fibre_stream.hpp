@@ -1,12 +1,17 @@
 #pragma once
+/// @file
+/// @brief Streamed Qual V2 fibre inference and tracing.
+///
+/// Guide: docs/native-fibres.md
+
 #include "wf/pipeline.hpp"
 
 namespace wf::flow {
-// Streams uint8 CT through trusted Qual V2 workers and traces fibres from the
-// pooled probabilities while later windows are predicted. Windows, pooled maps
-// and curves stay in memory. Only `fibres.bin` and `fibres.json` reach the
-// new output directory. Give one device per worker, separated by commas.
-// The JSON result reports TRACED or STOPPED. A stopped run cannot resume.
+/// Streams uint8 CT through trusted Qual V2 workers and traces fibres from the
+/// pooled probabilities while later windows are predicted. Windows, pooled maps
+/// and curves stay in memory. Only `fibres.bin` and `fibres.json` reach the
+/// new output directory. Give one device per worker, separated by commas.
+/// The JSON result reports TRACED or STOPPED. A stopped run cannot resume.
 std::string fibre_stream(const Path& config,const Path& provider,const Path& checkpoint,
                          const std::string& devices,const RunOptions&);
 } // namespace wf::flow

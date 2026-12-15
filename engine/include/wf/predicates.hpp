@@ -1,19 +1,28 @@
 #pragma once
+/// @file
+/// @brief Filter bounded geometry batches on the CPU.
+///
+/// Guide: docs/native-predicates.md
 
 #include <cstdint>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
-// The source package builds the pinned native CPU kernel into wf_workflow.
+/// The source package builds the pinned native CPU kernel into wf_workflow.
 extern "C" int wf_cpu_filter(int mode, int n, const double* rows, std::int8_t* output);
 
 namespace wf::flow {
-enum class Predicate { coverage=0, orientation=1, contact=2 };
+/// Geometry test of classify_predicates.
+enum class Predicate {
+    coverage=0,     ///< Point coverage by a triangle.
+    orientation=1,  ///< Triangle orientation.
+    contact=2       ///< Contact between triangles.
+};
 
-// A flat FP64 buffer of 1..65536 rows, 24 columns per row. See
-// docs/native-predicates.md for the fields of each mode. Preserve -1 for
-// unresolved rows. A downstream caller needs an exact test for these rows.
+/// A flat FP64 buffer of 1..65536 rows, 24 columns per row. See
+/// docs/native-predicates.md for the fields of each mode. Preserve -1 for
+/// unresolved rows. A downstream caller needs an exact test for these rows.
 inline std::vector<std::int8_t> classify_predicates(Predicate mode, std::span<const double> rows) {
     constexpr std::size_t columns=24;
     if (rows.empty() || rows.size()%columns || rows.size()>65536*columns)

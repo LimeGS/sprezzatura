@@ -1,7 +1,7 @@
 PYTHON ?= python3
 .PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
 help:
-	@echo "spec-check spec-trace spec-selftest"
+	@echo "spec-check spec-trace spec-selftest docs-check docs-site"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
@@ -20,7 +20,18 @@ test-profiles:
 	@test -n "$(OUT)"
 	@$(PYTHON) tools/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
-.PHONY: spec-check spec-trace spec-selftest
+.PHONY: docs-check docs-site spec-check spec-trace spec-selftest
+# Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
+docs-check:
+	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
+	@mkdir -p build/docs
+	@doxygen docs/Doxyfile
+# Build the Pages site into build/site: docs/ with MkDocs, the API reference under reference/.
+# Install the tools first: pip install --require-hashes -r docs/requirements.txt
+docs-site: docs-check
+	@$(PYTHON) -m mkdocs build --clean --config-file mkdocs.yml
+	@rm -rf build/site/reference
+	@cp -R build/docs/api build/site/reference
 spec-check:
 	@$(PYTHON) tools/specs.py check
 spec-trace:

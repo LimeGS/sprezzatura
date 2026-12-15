@@ -277,36 +277,40 @@ if __name__ == "__main__":
     parser.add_argument(
         "--axial",
         action="store_true",
-        help="Probe parallel chains with the same absolute bound",
+        help="Run only parallel chains (default: both helical and parallel)",
     )
     options = parser.parse_args()
     failures = []
-    for model in ("affine", "lattice"):
-        for seed, count in [(0, 58), (42, 60), (2**32 + 1, 80)]:
-            with tempfile.TemporaryDirectory() as tmp:
-                try:
-                    error = case(
-                        Path(tmp),
-                        options.binary.resolve(strict=True),
-                        model,
-                        seed,
-                        count,
-                        options.axial,
+    profiles = (True,) if options.axial else (False, True)
+    for parallel in profiles:
+        profile = "parallel" if parallel else "helical"
+        for model in ("affine", "lattice"):
+            for seed, count in [(0, 58), (42, 60), (2**32 + 1, 80)]:
+                with tempfile.TemporaryDirectory() as tmp:
+                    try:
+                        error = case(
+                            Path(tmp),
+                            options.binary.resolve(strict=True),
+                            model,
+                            seed,
+                            count,
+                            parallel,
+                        )
+                    except AssertionError as exc:
+                        exc.add_note(f"{profile} {model} seed={seed} chains={count}")
+                        failures.append(exc)
+                        continue
+                    print(
+                        json.dumps(
+                            {
+                                "profile": profile,
+                                "model": model,
+                                "seed": seed,
+                                "chains": count,
+                                "max_abs_sheets": error,
+                            }
+                        )
                     )
-                except AssertionError as exc:
-                    exc.add_note(f"{model} seed={seed} chains={count}")
-                    failures.append(exc)
-                    continue
-                print(
-                    json.dumps(
-                        {
-                            "model": model,
-                            "seed": seed,
-                            "chains": count,
-                            "max_abs_sheets": error,
-                        }
-                    )
-                )
     if failures:
         raise ExceptionGroup(
             "Drift corrections outside the comparison contract", failures

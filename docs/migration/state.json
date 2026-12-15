@@ -25,6 +25,157 @@
     "real_scroll": "pending",
     "qualified": false
   },
+  "integrated_affine_correction": {
+    "date": "2026-12-15",
+    "base": "516fb3b3f804e265d241d067efd98a7cb91c840c",
+    "cli_tree": "6af52a627a1b5831d66e57b4cb02f7ab94652d78",
+    "module_sha256": "957a671a1e6a24b281b71c397dc3484c069c3b704b490624f4e2c08bdb6ff602",
+    "platform": "Linux x86-64, Python 3.12.16, NumPy 2.4.6, SciPy 1.18.1",
+    "comparison": "tests/correction_reference.py",
+    "native_bound_sheets": 1e-08,
+    "scalar_bound_sheets": 1e-12,
+    "historical_58_chain_incompatible_nodes": 714,
+    "integrated_results": [
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 5.412337245047638e-16
+      },
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 4.440892098500626e-16
+      },
+      {
+        "profile": "helical",
+        "model": "affine",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 5.828670879282072e-16
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 3.6983610618435137e-13
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 5.899010663626414e-13
+      },
+      {
+        "profile": "helical",
+        "model": "lattice",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 3.3602981508451535e-13
+      },
+      {
+        "chains": 58,
+        "axial_scalar_max_abs_sheets": 1.1102230246251565e-16,
+        "reference_scalar_max_abs_sheets": 5.551115123125783e-17,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 1.6653345369377348e-16
+      },
+      {
+        "chains": 60,
+        "axial_scalar_max_abs_sheets": 0.0,
+        "reference_scalar_max_abs_sheets": 4.440892098500626e-16,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 4.440892098500626e-16
+      },
+      {
+        "chains": 80,
+        "axial_scalar_max_abs_sheets": 5.551115123125783e-17,
+        "reference_scalar_max_abs_sheets": 2.7755575615628914e-16,
+        "worst_zyx": [
+          0,
+          0,
+          0
+        ],
+        "incompatible_nodes": 0,
+        "minimum_possible_cli_error": 0.0
+      },
+      {
+        "profile": "parallel",
+        "model": "affine",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 2.220446049250313e-16
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 0,
+        "chains": 58,
+        "max_abs_sheets": 4.750089210858732e-13
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 42,
+        "chains": 60,
+        "max_abs_sheets": 5.810650786959993e-13
+      },
+      {
+        "profile": "parallel",
+        "model": "lattice",
+        "seed": 4294967297,
+        "chains": 80,
+        "max_abs_sheets": 9.751221097947793e-13
+      }
+    ],
+    "correction_tests_passed": 29,
+    "symmetric_windows_passed": 69,
+    "ordinary_windows_passed": 52,
+    "cli_verification": {
+      "core_matches_pin": true,
+      "status": "FAIL",
+      "review": "PASS",
+      "flags": "PASS",
+      "golden": "FAIL",
+      "e2e-demo": "PASS",
+      "cross-version": "WARN",
+      "limitations": [
+        "Missing Numba metadata for historical CLI",
+        "Memory admission without visible cgroup limits"
+      ]
+    },
+    "qualified": false,
+    "software_open": true
+  },
   "fibre_stream": {
     "date": "2026-12-14",
     "contract": "C-SDK-019",

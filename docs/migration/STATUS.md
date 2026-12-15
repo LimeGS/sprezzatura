@@ -3,6 +3,21 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## In-process workflow SDK · 15 December 2026
+
+`libsprezzatura` runs every command of the native executable in process
+through the C ABI `sz_*_v1` and also exports the whole host C ABI `wf_*_v1`.
+The `cpp-sdk` install component adds the CMake package `Sprezzatura`
+(`Sprezzatura::sdk`, `Sprezzatura::workflow`, `Sprezzatura::cpu`). Python
+gains `sprezzatura.workflow` and the generated `sprezzatura.commands` (67
+commands) plus bindings of `wf_robust_weights_v1`, `wf_last_error_v1`,
+`wf_cuda_get_identity_v1` and the CUDA cell solves. See
+[the workflow SDK](../ref/workflow-sdk.md) and contracts C-SDK-022 to C-SDK-024.
+On this Linux x86-64 CPU VM: Release build, CTest 88 of 88 (with the new
+`workflow-sdk` and `workflow-sdk-python`), an installed `find_package`
+consumer, `make check-fast` and `make verify-pilot`. Open: Doxygen, the CUDA
+cell and identity checks, the relation test with Core and PyTorch, macOS.
+
 ## Repository layout reorganization · 15 December 2026
 
 The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),

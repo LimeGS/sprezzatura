@@ -1,0 +1,68 @@
+#pragma once
+/// @file
+/// @brief In-process C ABI of the Sprezzatura workflow (libsprezzatura).
+///
+/// Part of the versioned C SDK. libsprezzatura runs every command of the
+/// `sprezzatura` executable inside the calling process, with the same options,
+/// configuration files, results and exit codes. sz_catalogue_v1 lists the
+/// commands, their options and the configuration each one reads.
+///
+/// One call runs at a time in a process. A second concurrent call returns
+/// SZ_BUSY. Receipts bind the SHA-256 of the shared library, not that of an
+/// executable, so a run resumes only with the code that started it.
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// Marks an exported symbol of libsprezzatura.
+#if defined(__GNUC__) || defined(__clang__)
+#define SZ_API __attribute__((visibility("default")))
+#else
+#define SZ_API
+#endif
+
+/// ABI version that sz_abi_version_v1 returns.
+#define SZ_ABI_VERSION 1u
+/// sz_run_v1 received a null result or error pointer, or a null argument.
+#define SZ_INVALID (-1)
+/// Another sz_run_v1 call is active in this process. Nothing ran.
+#define SZ_BUSY (-2)
+/// The library could not allocate the result. The command may have run.
+#define SZ_NO_MEMORY (-3)
+
+/// Return SZ_ABI_VERSION.
+SZ_API uint32_t sz_abi_version_v1(void);
+
+/// Return the static JSON catalogue of commands. The library owns the text.
+/// Each entry has the command words, its options with type, requirement and
+/// default, the configuration schema it reads and its guide.
+SZ_API const char* sz_catalogue_v1(void);
+
+/// Write the lowercase hexadecimal SHA-256 of the loaded library and a
+/// terminating NUL into sha256. Return 0, or -1 when the library cannot be read.
+SZ_API int sz_identity_v1(char sha256[65]);
+
+/// Run one command. args holds the words after the program name, exactly as
+/// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.
+/// On return *result holds the JSON the command printed, possibly empty, and
+/// *error holds "<class> error: <text>" after a failure or NULL. Release both
+/// with sz_free_v1. The return value is the executable's exit code (0 success,
+/// 1 failure, 3 paused, 4 field outside tolerance, 5 warning, 6 failed run,
+/// 128 + signal after sz_cancel_v1), or SZ_INVALID, SZ_BUSY or SZ_NO_MEMORY.
+/// The call does not install signal handlers. The `mcp` server is refused.
+SZ_API int sz_run_v1(const char* const* args, size_t count, char** result, char** error);
+
+/// Ask the active sz_run_v1 call to stop at its next checkpoint, as the first
+/// SIGINT does for the executable. Safe from any thread. No effect when idle.
+SZ_API void sz_cancel_v1(void);
+
+/// Release a string returned by sz_run_v1. NULL is ignored.
+SZ_API void sz_free_v1(char* text);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,9 @@
+# Package configuration of the installed Sprezzatura C and C++ SDK.
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+find_dependency(OpenSSL)
+find_dependency(ZLIB)
+if(@WF_CURL@)
+  find_dependency(CURL)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/SprezzaturaTargets.cmake")

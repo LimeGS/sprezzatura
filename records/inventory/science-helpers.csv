@@ -696,7 +696,7 @@ sdk.energy,binding,sdk.energy:Verification.check,Verification.__init__
 sdk.exact,encoding,sdk.exact:verify,_display
 sdk.field,dispatch,sdk.field:library_digest,_run _probe
 sdk.field,identity,sdk.field:library_digest,_stamp _identity
-sdk.field,binding,sdk.field:solve_field,_load _library _host _bind_rows
+sdk.field,binding,sdk.field:solve_field,_load _library _host _bind_rows _bind_cells _bind_cells.points
 sdk.field,validation,sdk.field:solve_field,_ordinal _real _real.scalar _indices
 sdk.field,constraints,sdk.field:solve_field,_no_exterior
 sdk.global_residual,binding,sdk.global_residual:verify,_bind
@@ -734,6 +734,7 @@ sdk.problem,resources,sdk.problem:FieldProblem.prepared,_grid_budget
 sdk.relations,binding,sdk.relations:solve_with_relations,_bind
 sdk.relations,validation,sdk.relations:solve_with_relations,_finite _positive
 sdk.relations,constraints,sdk.relations:solve_with_relations,_grid_terms
+sdk.relations,binding,sdk.relations:robust_weights,_bind_robust
 sdk.restrict,binding,sdk.restrict:restrict,_bind _buffer
 sdk.restrict,validation,sdk.restrict:restrict,_indices _triple _doubles
 sdk.restrict,encoding,sdk.restrict:restrict,_archive

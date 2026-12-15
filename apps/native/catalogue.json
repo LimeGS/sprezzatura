@@ -1,0 +1,3113 @@
+{
+ "schema": "sprezzatura-sdk-catalogue-v1",
+ "note": "Every command reads its configuration strictly: unknown keys are refused. Each guide documents the keys.",
+ "excluded": [
+  {
+   "command": [
+    "mcp"
+   ],
+   "reason": "stdio server; run it with the executable"
+  }
+ ],
+ "commands": [
+  {
+   "command": [
+    "doctor"
+   ],
+   "summary": "Report engine identity.",
+   "options": {},
+   "config": null,
+   "guide": "docs/ref/diagnostics.md"
+  },
+  {
+   "command": [
+    "plan"
+   ],
+   "summary": "Plan a recipe without running it.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "run"
+   ],
+   "summary": "Run a recipe up to a stage.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "until": {
+     "type": "string",
+     "required": false,
+     "description": "Last stage.",
+     "enum": [
+      "prepare",
+      "field",
+      "mesh",
+      "flatten",
+      "render"
+     ]
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "prepare"
+   ],
+   "summary": "Run a recipe up to prepare.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "field"
+   ],
+   "summary": "Run a recipe up to field.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "mesh"
+   ],
+   "summary": "Run a recipe up to mesh.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "flatten"
+   ],
+   "summary": "Run a recipe up to flatten.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "render"
+   ],
+   "summary": "Run a recipe up to render.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "export-sheets"
+   ],
+   "summary": "Run a recipe up to export-sheets.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "resume"
+   ],
+   "summary": "Resume a workflow.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "until": {
+     "type": "string",
+     "required": false,
+     "description": "Last stage.",
+     "enum": [
+      "prepare",
+      "field",
+      "mesh",
+      "flatten",
+      "render"
+     ]
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "verify"
+   ],
+   "summary": "Verify a workflow (exit 3 when paused).",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Verification chunk 1..65536."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "status"
+   ],
+   "summary": "Report workflow status.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "demo"
+   ],
+   "summary": "Run and verify the synthetic demo.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-volume.md"
+  },
+  {
+   "command": [
+    "sheets"
+   ],
+   "summary": "Extract sheets.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (sheets recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sheets",
+   "guide": "docs/guides/surfaces/native-sheets.md"
+  },
+  {
+   "command": [
+    "monitor"
+   ],
+   "summary": "Follow the event log (exit 5 warning, 6 failed).",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": false,
+     "description": "Workflow output whose log to read."
+    },
+    "log": {
+     "type": "path",
+     "required": false,
+     "description": "Event log file."
+    },
+    "once": {
+     "type": "flag",
+     "required": false,
+     "description": "Print one snapshot and return."
+    },
+    "interval": {
+     "type": "number",
+     "required": false,
+     "description": "Seconds between snapshots, 0.05..3600.",
+     "default": 5
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/operations/native-events.md"
+  },
+  {
+   "command": [
+    "report"
+   ],
+   "summary": "Summarise the event log.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": false,
+     "description": "Workflow output whose log to read."
+    },
+    "log": {
+     "type": "path",
+     "required": false,
+     "description": "Event log file."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/operations/native-events.md"
+  },
+  {
+   "command": [
+    "infer"
+   ],
+   "summary": "Model inference.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (recipe)."
+    },
+    "provider": {
+     "type": "path",
+     "required": true,
+     "description": "Absolute provider path."
+    },
+    "checkpoint": {
+     "type": "path",
+     "required": true,
+     "description": "Model checkpoint."
+    },
+    "model": {
+     "type": "string",
+     "required": true,
+     "description": "Model.",
+     "enum": [
+      "winding-surface",
+      "qual-v2",
+      "sd2"
+     ]
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Device cpu|cuda:N.",
+     "default": "cpu"
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/guides/models/native-infer.md"
+  },
+  {
+   "command": [
+    "infer-tiles"
+   ],
+   "summary": "Tiled model inference.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (recipe)."
+    },
+    "provider": {
+     "type": "path",
+     "required": true,
+     "description": "Absolute provider path."
+    },
+    "checkpoint": {
+     "type": "path",
+     "required": true,
+     "description": "Model checkpoint."
+    },
+    "model": {
+     "type": "string",
+     "required": true,
+     "description": "Model.",
+     "enum": [
+      "winding-surface",
+      "qual-v2",
+      "sd2"
+     ]
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Device cpu|cuda:N.",
+     "default": "cpu"
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/guides/models/native-infer-tiles.md"
+  },
+  {
+   "command": [
+    "fibres"
+   ],
+   "summary": "Streamed fibre presence and tracing.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (fibre stream)."
+    },
+    "provider": {
+     "type": "path",
+     "required": true,
+     "description": "Absolute provider path."
+    },
+    "checkpoint": {
+     "type": "path",
+     "required": true,
+     "description": "Model checkpoint."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Devices cuda:0[,cuda:1...].",
+     "default": "cpu"
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "fibre-stream",
+   "guide": "docs/guides/field/native-fibres.md"
+  },
+  {
+   "command": [
+    "winding"
+   ],
+   "summary": "Streamed whole-scroll winding-surface inference.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (winding stream)."
+    },
+    "provider": {
+     "type": "path",
+     "required": true,
+     "description": "Absolute provider path."
+    },
+    "checkpoint": {
+     "type": "path",
+     "required": true,
+     "description": "Model checkpoint."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Devices cuda:0[,cuda:1...].",
+     "default": "cpu"
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Scroll plan directory."
+    }
+   },
+   "config": "winding-stream",
+   "guide": "docs/guides/field/native-winding.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "plan"
+   ],
+   "summary": "Plan a scroll.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (scroll)."
+    }
+   },
+   "config": "scroll",
+   "guide": "docs/guides/field/native-scroll.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "prepare"
+   ],
+   "summary": "Prepare a scroll grid.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (scroll)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    }
+   },
+   "config": "scroll",
+   "guide": "docs/guides/field/native-prepare-grid.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "run"
+   ],
+   "summary": "Run a scroll volume.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (volume)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "sweeps": {
+     "type": "integer",
+     "required": false,
+     "description": "Sweeps."
+    }
+   },
+   "config": "volume",
+   "guide": "docs/tutorials/native-volume.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "solve"
+   ],
+   "summary": "Solve a prepared scroll.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (scroll)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "sweeps": {
+     "type": "integer",
+     "required": false,
+     "description": "Sweeps."
+    },
+    "keep-sweeps": {
+     "type": "integer",
+     "required": false,
+     "description": "Sweeps to keep, at least 1."
+    }
+   },
+   "config": "scroll",
+   "guide": "docs/guides/field/native-prepare-grid.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "tiles"
+   ],
+   "summary": "Solve scroll tiles.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (scroll)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "scroll",
+   "guide": "docs/guides/field/native-scroll.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "verify"
+   ],
+   "summary": "Verify a scroll field (exit 4 outside tolerance).",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Verification chunk 1..65536.",
+     "default": 32
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/field/native-stream-verify.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "merge"
+   ],
+   "summary": "Merge tiles with a merge recipe.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/guides/field/native-scroll.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "build"
+   ],
+   "summary": "Build a prepared session from observations.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget (alias --native-iterations)."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "mesh"
+   ],
+   "summary": "Prepared mesh.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "render"
+   ],
+   "summary": "Prepared render.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "surfaces"
+   ],
+   "summary": "Prepared surfaces.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": false,
+     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
+    },
+    "source": {
+     "type": "path",
+     "required": false,
+     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
+    },
+    "voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic voxel size in micrometres (inline recipe)."
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Frame name (inline recipe)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Sheet step (inline recipe)."
+    },
+    "calibration": {
+     "type": "string",
+     "required": false,
+     "description": "Calibration text (inline recipe)."
+    },
+    "threshold": {
+     "type": "number",
+     "required": false,
+     "description": "CT threshold (inline recipe)."
+    },
+    "level": {
+     "type": "number",
+     "required": false,
+     "description": "Surface level (inline recipe)."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
+    },
+    "flattening": {
+     "type": "string",
+     "required": false,
+     "description": "Surface flattening route (inline recipe, needs --level)."
+    },
+    "fibres": {
+     "type": "path",
+     "required": false,
+     "description": "AFV fibre file (inline recipe)."
+    },
+    "fibres-geometry": {
+     "type": "path",
+     "required": false,
+     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
+    },
+    "device": {
+     "type": "string",
+     "required": false,
+     "description": "Solver device (inline recipe)."
+    },
+    "preconditioner": {
+     "type": "string",
+     "required": false,
+     "description": "Solver preconditioner (inline recipe)."
+    },
+    "dtype": {
+     "type": "string",
+     "required": false,
+     "description": "Solver precision (inline recipe)."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Solver method (inline recipe)."
+    },
+    "mode": {
+     "type": "string",
+     "required": false,
+     "description": "Solver mode session|resident (inline recipe)."
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Solver relative tolerance (inline recipe)."
+    },
+    "maxiter": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver iteration limit (inline recipe)."
+    },
+    "workers": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver workers (inline recipe)."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver chunk (inline recipe)."
+    },
+    "halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Solver halo (inline recipe)."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Schwarz block size (inline recipe)."
+    },
+    "coarse-factor": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse factor (inline recipe)."
+    },
+    "reserve-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Reserved bytes (inline recipe)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": "sprezzatura-native-v1",
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "resume"
+   ],
+   "summary": "Resume a prepared session.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "until": {
+     "type": "string",
+     "required": false,
+     "description": "Last stage.",
+     "enum": [
+      "prepare",
+      "field",
+      "mesh",
+      "flatten",
+      "render"
+     ]
+    },
+    "iterations": {
+     "type": "integer",
+     "required": false,
+     "description": "Iteration budget."
+    }
+   },
+   "config": null,
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepared",
+    "verify"
+   ],
+   "summary": "Verify a prepared session.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    },
+    "chunk": {
+     "type": "integer",
+     "required": false,
+     "description": "Verification chunk 1..65536."
+    }
+   },
+   "config": null,
+   "guide": "docs/ref/native.md"
+  },
+  {
+   "command": [
+    "prepare-chart"
+   ],
+   "summary": "Prepare a chart.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (prepare-chart)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "prepare-chart",
+   "guide": "docs/guides/surfaces/native-disk.md"
+  },
+  {
+   "command": [
+    "export-lasagna"
+   ],
+   "summary": "Export Lasagna products.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (export-lasagna)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "export-lasagna",
+   "guide": "docs/guides/surfaces/native-product-export.md"
+  },
+  {
+   "command": [
+    "tifxyz-guide"
+   ],
+   "summary": "Project a tifxyz guide.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (tifxyz-guide)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "tifxyz-guide",
+   "guide": "docs/guides/surfaces/native-guide.md"
+  },
+  {
+   "command": [
+    "field-topology"
+   ],
+   "summary": "Field topology.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (field-topology)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "field-topology",
+   "guide": "docs/guides/surfaces/native-topology.md"
+  },
+  {
+   "command": [
+    "split-charts"
+   ],
+   "summary": "Split surface charts.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (split-charts)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "split-charts",
+   "guide": "docs/guides/surfaces/native-surface-charts.md"
+  },
+  {
+   "command": [
+    "recover-chart"
+   ],
+   "summary": "Recover a chart checkpoint.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (recover-chart)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "recover-chart",
+   "guide": "docs/guides/surfaces/native-chart-recovery.md"
+  },
+  {
+   "command": [
+    "recover-tiles"
+   ],
+   "summary": "Continue a tile export.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (recover-tiles)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "recover-tiles",
+   "guide": "docs/guides/surfaces/native-chart-recovery.md"
+  },
+  {
+   "command": [
+    "build-atlas"
+   ],
+   "summary": "Build an atlas.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (build-atlas)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "build-atlas",
+   "guide": "docs/guides/surfaces/native-atlas.md"
+  },
+  {
+   "command": [
+    "solve-arrival"
+   ],
+   "summary": "Solve arrival times.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (solve-arrival)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "solve-arrival",
+   "guide": "docs/guides/models/native-arrival.md"
+  },
+  {
+   "command": [
+    "query-uvw"
+   ],
+   "summary": "Query UVW coordinates.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (query-uvw)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "query-uvw",
+   "guide": "docs/guides/surfaces/native-uvw-query.md"
+  },
+  {
+   "command": [
+    "split-afv"
+   ],
+   "summary": "Split an AFV file.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (split-afv)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "split-afv",
+   "guide": "docs/guides/field/native-split-afv.md"
+  },
+  {
+   "command": [
+    "export-afv"
+   ],
+   "summary": "Export AFV.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (export-afv)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "export-afv",
+   "guide": "docs/guides/surfaces/native-product-export.md"
+  },
+  {
+   "command": [
+    "split-fibres"
+   ],
+   "summary": "Split fibres for evaluation.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (split-fibres)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "split-fibres",
+   "guide": "docs/guides/models/native-evaluation.md"
+  },
+  {
+   "command": [
+    "split-geometry"
+   ],
+   "summary": "Split geometry for evaluation.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (split-geometry)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "split-geometry",
+   "guide": "docs/guides/models/native-evaluation.md"
+  },
+  {
+   "command": [
+    "splice-turns"
+   ],
+   "summary": "Splice spiral turns.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (splice-turns)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "splice-turns",
+   "guide": "docs/guides/surfaces/native-splice.md"
+  },
+  {
+   "command": [
+    "extract-range"
+   ],
+   "summary": "Extract a W range.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (extract-range)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "extract-range",
+   "guide": "docs/guides/surfaces/native-range.md"
+  },
+  {
+   "command": [
+    "join-ranges"
+   ],
+   "summary": "Join W ranges.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (join-ranges)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "join-ranges",
+   "guide": "docs/guides/surfaces/native-range.md"
+  },
+  {
+   "command": [
+    "cut-range"
+   ],
+   "summary": "Cut a W range.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (cut-range)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "cut-range",
+   "guide": "docs/guides/surfaces/native-range.md"
+  },
+  {
+   "command": [
+    "recover-field"
+   ],
+   "summary": "Recover a field.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (recover-field)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "recover-field",
+   "guide": "docs/guides/field/native-recovery.md"
+  },
+  {
+   "command": [
+    "spiral-quality"
+   ],
+   "summary": "Spiral quality.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (spiral-quality)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "spiral-quality",
+   "guide": "docs/guides/surfaces/native-spiral-quality.md"
+  },
+  {
+   "command": [
+    "audit-surface"
+   ],
+   "summary": "Audit a surface.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (audit-surface)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "audit-surface",
+   "guide": "docs/guides/surfaces/native-surface-audit.md"
+  },
+  {
+   "command": [
+    "calibrate-spiral"
+   ],
+   "summary": "Calibrate a spiral.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (calibrate-spiral)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "calibrate-spiral",
+   "guide": "docs/guides/surfaces/native-calibration.md"
+  },
+  {
+   "command": [
+    "correct-field"
+   ],
+   "summary": "Correct a field.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (correct-field)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "correct-field",
+   "guide": "docs/guides/field/native-correction.md"
+  },
+  {
+   "command": [
+    "export-spiral-crossings"
+   ],
+   "summary": "Export spiral crossings.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (export-spiral-crossings)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    }
+   },
+   "config": "export-spiral-crossings",
+   "guide": "docs/guides/surfaces/native-crossings.md"
+  },
+  {
+   "command": [
+    "export-uvw"
+   ],
+   "summary": "Export UVW.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (export-uvw)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Existing output directory."
+    }
+   },
+   "config": "export-uvw",
+   "guide": "docs/guides/surfaces/native-uvw.md"
+  },
+  {
+   "command": [
+    "cut-handles"
+   ],
+   "summary": "Cut mesh handles.",
+   "options": {
+    "input": {
+     "type": "path",
+     "required": true,
+     "description": "Input mesh."
+    },
+    "collar": {
+     "type": "number",
+     "required": false,
+     "description": "Collar width.",
+     "default": 0.25
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/surfaces/native-handles.md"
+  },
+  {
+   "command": [
+    "build-pyramid"
+   ],
+   "summary": "Build a pyramid.",
+   "options": {
+    "component": {
+     "type": "path",
+     "required": true,
+     "description": "Component directory."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/surfaces/native-pyramid.md"
+  },
+  {
+   "command": [
+    "decimate-obj"
+   ],
+   "summary": "Decimate an OBJ mesh.",
+   "options": {
+    "input": {
+     "type": "path",
+     "required": true,
+     "description": "Input OBJ."
+    },
+    "factor": {
+     "type": "integer",
+     "required": true,
+     "description": "Decimation factor."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/surfaces/native-pyramid.md"
+  },
+  {
+   "command": [
+    "fetch-zarr"
+   ],
+   "summary": "Stage pinned Zarr chunks.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (fetch manifest)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Cache directory."
+    },
+    "online": {
+     "type": "flag",
+     "required": false,
+     "description": "Allow HTTPS staging."
+    }
+   },
+   "config": "fetch-zarr",
+   "guide": "docs/guides/field/native-fetch.md"
+  },
+  {
+   "command": [
+    "verify-tifxyz"
+   ],
+   "summary": "Verify a tifxyz directory.",
+   "options": {
+    "source": {
+     "type": "path",
+     "required": true,
+     "description": "tifxyz directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-volume.md"
+  },
+  {
+   "command": [
+    "inspect"
+   ],
+   "summary": "Report an array shape.",
+   "options": {
+    "source": {
+     "type": "path",
+     "required": true,
+     "description": "Array."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "hash"
+   ],
+   "summary": "SHA-256 of a file or directory.",
+   "options": {
+    "source": {
+     "type": "path",
+     "required": true,
+     "description": "File or directory."
+    }
+   },
+   "config": null,
+   "guide": "docs/tutorials/native-workflow.md"
+  },
+  {
+   "command": [
+    "worker"
+   ],
+   "summary": "Run one worker assignment or a queue.",
+   "options": {
+    "root": {
+     "type": "path",
+     "required": true,
+     "description": "Worker root."
+    },
+    "assignment": {
+     "type": "path",
+     "required": false,
+     "description": "Job JSON."
+    },
+    "queue": {
+     "type": "string",
+     "required": false,
+     "description": "Queue subdirectory."
+    },
+    "once": {
+     "type": "flag",
+     "required": false,
+     "description": "Process one queued job."
+    }
+   },
+   "config": "worker",
+   "guide": "docs/ref/native-worker.md"
+  },
+  {
+   "command": [
+    "wfrows"
+   ],
+   "summary": "Standalone WFROWS1 prepared solver; pass its own arguments after the word.",
+   "options": {},
+   "config": null,
+   "guide": "docs/ref/native.md"
+  }
+ ]
+}

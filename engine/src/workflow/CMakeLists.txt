@@ -26,6 +26,7 @@ if(WF_CURL)
   target_compile_definitions(wf_workflow PRIVATE WF_CURL=1)
   target_link_libraries(wf_workflow PRIVATE CURL::libcurl)
 endif()
+set_target_properties(wf_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
 wf_flags(wf_workflow)
 # The imported exact predicate uses the GNU and Clang 128-bit integer extension.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -33,5 +34,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     PROPERTIES COMPILE_OPTIONS "-Wno-pedantic")
 endif()
 
-install(TARGETS wf_cpu wf_workflow ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/engine/include/wf" DESTINATION include COMPONENT cpp-sdk)
+install(TARGETS wf_cpu wf_workflow EXPORT SprezzaturaTargets ARCHIVE DESTINATION lib COMPONENT cpp-sdk)
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/engine/include/wf" "${PROJECT_SOURCE_DIR}/engine/include/sprezzatura"
+        DESTINATION include COMPONENT cpp-sdk)

@@ -1257,21 +1257,40 @@ def checkpoint(run, d):
     model = Path(os.environ["SPREZZATURA_QUAL_MODEL"]).resolve(strict=True)
     if not model.is_file():
         raise ValueError("Local model file required")
-    with run("models", "--prediction", "qual-v2", "--path", model) as r:
+    evidence = {}
+    with run(
+        "models", "--prediction", "qual-v2", "--path", model, evidence=evidence
+    ) as r:
         assert r["prediction"] == "qual-v2"
         assert r["sha256"] == sha(model) == QUAL_MODEL_SHA
+        evidence["model_sha256"] = r["sha256"]
+
+
+def checkpoint_recipe(environ):
+    recipe = environ.get("SPREZZATURA_CHECKPOINT_RECIPE", "installed-2f89bfc9")
+    if recipe not in ("installed-2f89bfc9", "historical"):
+        raise ValueError("unknown checkpoint recipe")
+    if not environ.get("SPREZZATURA_CHECKPOINT_APP"):
+        raise ValueError("checkpoint launcher required")
+    return recipe
 
 
 def historical(run, d):
     from winding_field.flattening import flatboi_checkpoint
+    from winding_field.flattening.patches import check_flatboi
 
+    recipe = checkpoint_recipe(os.environ)
     app = Path(os.environ["SPREZZATURA_CHECKPOINT_APP"]).resolve(strict=True)
+    native = check_flatboi(app, recipe, offline=True)
+    runner = sha(Path(flatboi_checkpoint.__file__))
+    evidence = {k: native[k] for k in ("recipe", "launcher_sha256", "binary_sha256")}
+    evidence["runner_sha256"] = runner
+    launcher = ["--app-run", app, "--native-recipe", recipe]
     prepared = d.parent / "constant_sheet/prepared"
     root = d / "native"
     with run(
         "constant-sheet flatten",
-        "--app-run",
-        app,
+        *launcher,
         "--prepared",
         prepared,
         "--iterations",
@@ -1280,32 +1299,58 @@ def historical(run, d):
         10,
         "--output",
         root,
+        evidence=evidence,
+        diagnostic=root / "STATUS.json",
     ):
         status = read(root / "STATUS.json")
         assert status["status"] == "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION"
-        latest = read(root / "LATEST.json")
-        assert latest["iterations"] > 0 and latest["obj_sha256"] == sha(
-            root / latest["obj"]
+        assert status["physical_acceptance"] is False
+        identity = read(root / "IDENTITY.json")
+        latest, obj = flatboi_checkpoint.load_checkpoint(root, identity)
+        assert latest is not None and latest == status["checkpoint"]
+        assert identity["app_sha256"] == native["launcher_sha256"]
+        assert identity["binary_sha256"] == native["binary_sha256"]
+        assert identity["runner_sha256"] == runner
+        assert identity["source_prepared_sha256"] == sha(prepared / "PREPARED.json")
+        assert identity["source_map_sha256"] == sha(prepared / "initial-map.npz")
+        assert identity["source_obj_sha256"] == sha(prepared / "inputmesh.obj")
+        assert 0 < latest["iterations"] == status["iterations"] <= 10
+        assert latest["iterations"] == 10 or latest["converged"]
+        assert latest["obj_sha256"] == sha(obj)
+        evidence.update(
+            obj_sha256=latest["obj_sha256"],
+            iterations=latest["iterations"],
+            identity_sha256=sha(root / "IDENTITY.json"),
+            latest_sha256=sha(root / "LATEST.json"),
         )
+    target = d / "import"
     with run(
         "constant-sheet import-native",
         "--prepared",
         prepared,
-        "--app-run",
-        app,
+        *launcher,
         "--native",
         root,
         "--runner-sha256",
-        sha(Path(flatboi_checkpoint.__file__)),
+        runner,
         "--output",
-        d / "import",
+        target,
+        evidence=evidence,
     ):
-        copied = read(d / "import/LATEST.json")
-        assert read(d / "import/STATUS.json")["status"] == "IMPORTED_CHECKPOINT"
-        assert (
-            sha(d / "import" / copied["obj"])
-            == latest["obj_sha256"]
-            == copied["obj_sha256"]
+        receipt = read(target / "IMPORTED.json")
+        assert receipt["source_identity_sha256"] == evidence["identity_sha256"]
+        assert receipt["source_latest_sha256"] == evidence["latest_sha256"]
+        assert receipt["checkpoint"] == latest
+        assert receipt["physical_acceptance"] is False
+        imported = dict(identity, import_sha256=sha(target / "IMPORTED.json"))
+        assert read(target / "IDENTITY.json") == imported
+        copied, copy = flatboi_checkpoint.load_checkpoint(target, imported)
+        assert copied == dict(latest, identity=imported, obj="imported/checkpoint.obj")
+        assert read(target / "STATUS.json")["status"] == "IMPORTED_CHECKPOINT"
+        assert sha(copy) == latest["obj_sha256"] == copied["obj_sha256"]
+        evidence.update(
+            import_sha256=imported["import_sha256"],
+            imported_latest_sha256=sha(target / "LATEST.json"),
         )
 
 
@@ -1354,7 +1399,10 @@ def execute(profile):
             blocked["models"] = (
                 "Requires a pinned Qual V2 checkpoint in SPREZZATURA_QUAL_MODEL."
             )
-        if os.environ.get("SPREZZATURA_CHECKPOINT_APP"):
+        if (
+            "SPREZZATURA_CHECKPOINT_APP" in os.environ
+            or "SPREZZATURA_CHECKPOINT_RECIPE" in os.environ
+        ):
             groups.append(historical)
         else:
             for operation in ("constant-sheet flatten", "constant-sheet import-native"):

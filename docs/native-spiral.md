@@ -109,7 +109,7 @@ The ramp uses the native triangulation for both LSCM solvers.
 The two extractors can return different faces. No general topology equivalence
 or physical acceptance follows.
 
-### Unresolved symmetric folds
+### Symmetric folds
 
 Run the separate strict comparison for folds with nearly equal radial
 errors. The command returns a failure for any node over the same
@@ -122,7 +122,7 @@ errors. The command returns a failure for any node over the same
 Here the 110 µm sheet spans Z from 0 to 5 and the 180 µm sheet spans Z
 from 3 to 6, in µm. At Z = 4 the smoothed estimate can land within a few
 floating point steps of the midpoint. A different winner moves the
-output by 70 µm. These are observed discrepancies on Linux x86-64 with
+output by 70 µm. The following table records discrepancies before the direct-kernel correction on Linux x86-64 with
 NumPy 2.4.6 and SciPy 1.18.1. Counts can vary with CPU math routines.
 
 | Smoothing width (µm) | Nodes differing out of 224 |
@@ -143,3 +143,49 @@ to FFT convolution along Z. The native projector still uses direct
 convolution with combined tails. The exact radial ordering and
 component-area tiebreak remain in force. The ordinary comparisons do
 not establish parity for these near ties.
+
+The C++ implementation now matches the direct Gaussian and angle rounding
+used by NumPy 2.4.6 on Linux x86-64-v4. Other hosts use scalar math.
+The new direct comparisons cover all eight integral widths from 1 through
+8 at 32, 45, 64, 127 and 256 columns. The FFT cases remain open.
+
+## Numerical notices
+
+The [angle and exponential coefficients](../engine/src/workflow/spiral_math.hpp)
+follow the high-accuracy Intel SVML tables distributed in NumPy 2.4.6,
+`numpy/_core/src/umath/svml/linux/avx512`. The C++ scalar implementation
+does not load NumPy. The source distribution's `svml/LICENSE` follows.
+
+```text
+Copyright 1996-2023 Intel Corporation.
+Copyright (c) 2005-2021, NumPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+       copyright notice, this list of conditions and the following
+       disclaimer in the documentation and/or other materials provided
+       with the distribution.
+
+    * Neither the name of the NumPy Developers nor the names of any
+       contributors may be used to endorse or promote products derived
+       from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

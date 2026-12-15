@@ -10,10 +10,44 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import patch
 
-from tools.operation_science import EXTERNAL, Replay, main
+from tools.operation_science import EXTERNAL, Replay, checkpoint_recipe, main
 
 
 class OperationScienceTests(unittest.TestCase):
+    def test_evidence_snapshots_are_independent(self):
+        suite = Replay()
+        cli = ModuleType("winding_field.cli")
+        cli.main = lambda argv: 0
+        evidence = {"recipe": "historical"}
+        with (
+            patch.dict(sys.modules, {"winding_field.cli": cli}),
+            redirect_stdout(io.StringIO()),
+        ):
+            with suite.run("run", evidence=evidence):
+                evidence["obj_sha256"] = "f" * 64
+            with (
+                self.assertRaises(AssertionError),
+                suite.run("status", evidence=evidence),
+            ):
+                evidence["import_sha256"] = "c" * 64
+                raise AssertionError("bad import")
+        for name in ("run", "status"):
+            self.assertEqual(suite.rows[name]["evidence"]["obj_sha256"], "f" * 64)
+            self.assertNotIn("import_sha256", suite.rows[name]["evidence"])
+        self.assertEqual(suite.rows["run"]["status"], "PASS")
+        self.assertEqual(suite.rows["status"]["status"], "FAIL")
+
+    def test_checkpoint_recipe_does_not_infer_from_filename(self):
+        app = {"SPREZZATURA_CHECKPOINT_APP": "/cache/historical/AppRun"}
+        self.assertEqual(checkpoint_recipe(app), "installed-2f89bfc9")
+        key = "SPREZZATURA_CHECKPOINT_RECIPE"
+        self.assertEqual(checkpoint_recipe({**app, key: "historical"}), "historical")
+        for bad in ("", "auto", "historical-preview64", "installed"):
+            with self.assertRaisesRegex(ValueError, "unknown checkpoint recipe"):
+                checkpoint_recipe({**app, key: bad})
+        with self.assertRaisesRegex(ValueError, "launcher required"):
+            checkpoint_recipe({key: "historical"})
+
     def test_resource_refusal_records_category_without_leaking_raw_logs(self):
         suite = Replay()
         cli = ModuleType("winding_field.cli")

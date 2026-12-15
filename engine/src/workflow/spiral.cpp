@@ -1,4 +1,5 @@
 #include "wf/spiral.hpp"
+#include "spiral_math.hpp"
 
 #include <algorithm>
 #include <array>
@@ -96,7 +97,7 @@ struct Projection {
             const double dx = v[0]-a[0], dy = v[1]-a[1];
             check(std::isfinite(dx) && std::isfinite(dy) && (dx != 0 || dy != 0),
                   "undefined azimuth at axis");
-            auto angle = std::fmod(std::atan2(dy, dx) - seam, tau);
+            auto angle = std::fmod(spiral_math::azimuth(dy, dx) - seam, tau);
             if (angle < 0) angle += tau;
             u.push_back(angle / tau * o.columns - 0.5);
             w.push_back((v[2] - o.z_start) / o.z_step);
@@ -196,7 +197,7 @@ struct Weighted {
 Values direct_kernel(Size radius, double sigma) {
     Values kernel(radius+1);
     const double factor = -0.5 / (sigma*sigma);
-    for (Size i = 0; i <= radius; ++i) kernel[i] = std::exp(factor * (i*i));
+    for (Size i = 0; i <= radius; ++i) kernel[i] = spiral_math::gaussian(factor * (i*i));
     const auto tap = [&](Size i) { return kernel[i < radius ? radius-i : i-radius]; };
     std::array<double,8> lanes{};
     const Size count = 2*radius+1;

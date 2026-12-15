@@ -90,3 +90,20 @@ They compare the field receipt with the run manifest, checkpoint, API
 observation and verified PostgreSQL artifact. Physical review remains
 `UNVALIDATED`. The local identity adapter, host preview and test database
 leave deployment authentication, cross-host mounts and remote workers open.
+
+## Check refusal of a worker without its image
+
+Use an independent Studio environment, the installed science CLI and the
+local PostgreSQL programs listed above. Choose a new output file.
+
+```sh
+studio/.venv/bin/python -I -B tools/studio_recovery.py \
+  --cli-python "$SCIENCE_PYTHON" --output recovery.json
+```
+
+This command starts the HTTPS API and the unmodified worker as separate
+processes. It omits the worker image and requires an explicit launch refusal,
+a single attempt, no process identity, no receipts and no published artifacts.
+It runs the host CPU oracle as a different job after the worker has stopped.
+The report covers disposable local services. The positive container test,
+deployed identity provider and remote worker checks remain separate.

@@ -37,3 +37,18 @@ The native test reads the published OBJ and NPY files. It checks the
 five charts on the square grid and the six on the grid with a hole.
 The isolated source faces are 85 on the square and 14 and 105 on the
 grid with a hole. The check covers the source index at each corner.
+
+For an independent comparison, run the installed scientific CLI environment
+against the compiled executable.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/chart_reference.py build/sprezzatura
+```
+
+The comparison adds a disconnected island to the perforated grid. It also
+checks the three coordinate planes, a reflection and a curved grid.
+It compares the ordered face IDs, per-corner source IDs and XYZ positions
+exactly. It verifies the receipt digests against the published files.
+Repeated eigenvalues in three dimensions and arbitrary near-ties remain
+outside this evidence. A matching partition does not establish physical
+sheet identity or the absence of self-intersections.

@@ -148,6 +148,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(
                 'tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
             )
+            self.assertIn(
+                'tests/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+            )
             self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
             self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):

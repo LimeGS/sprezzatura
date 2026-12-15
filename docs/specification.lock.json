@@ -1404,6 +1404,10 @@
       "MUST",
       "168beefaef995893e1fa24006d143cb450a27ce50e4dc070b34d5f82675b7953"
     ],
+    "SDK-122": [
+      "MUST",
+      "2a29b19b1c474a3fe698f8dafe8b8e61642bc04333c8676253b606d36fe8c088"
+    ],
     "SRC-001": [
       "MUST",
       "c0d314402b453dcbfbd3ba778c100ab6b9dfe1503bd902022e773188ccdcebfc"

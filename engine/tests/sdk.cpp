@@ -9,6 +9,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -102,6 +103,51 @@ bool is_sha256(const std::string& text) {
     return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+// A worker can install and restore crash handlers before its caller returns.
+// Sample the disposition while a real assignment is running in the SDK.
+void check_worker_handler(const fs::path& root, const std::string& identity) {
+    const auto recipe = (root / "demo" / "recipe.json").string();
+    const auto digest = sprezzatura::run({"hash", "--source", recipe});
+    const std::string prefix = R"({"sha256":")";
+    if (!digest.ok() || !digest.json.starts_with(prefix)) {
+        expect(false, "worker recipe digest");
+        return;
+    }
+    const auto sha = digest.json.substr(prefix.size(), 64);
+    expect(is_sha256(sha), "worker assignment config digest");
+    fs::permissions(root, fs::perms::owner_all);
+    const std::vector<std::string> queue{"worker", "--root", fs::canonical(root).string(), "--queue", "pending", "--once"};
+    expect(sprezzatura::run(queue).ok(), "initialize the private queue");
+    auto exercise = [&](const fs::path& job, const std::string& output, const std::vector<std::string>& args) {
+        std::ofstream(job)
+            << R"({"schema":"sprezzatura-attempt-v1","attempt_id":"sdk-signals","workspace":"demo",)"
+            << R"("binary_sha256":")" << identity << R"(","config_sha256":")" << sha << R"(",)"
+            << R"("output_path":")" << output << R"(","argv":["sprezzatura","run","--config","recipe.json",)"
+            << R"("--output",")" << output << R"("]})";
+        fs::permissions(job, fs::perms::owner_read | fs::perms::owner_write);
+        std::atomic<bool> done{false};
+        sprezzatura::Result result;
+        std::thread worker([&] {
+            result = sprezzatura::run(args);
+            done.store(true);
+        });
+        bool preserved = true;
+        do {
+            struct sigaction current {};
+            if (::sigaction(SIGFPE, nullptr, &current) != 0 || current.sa_handler != sdk_signal_sentinel)
+                preserved = false;
+            std::this_thread::yield();
+        } while (!done.load());
+        worker.join();
+        expect(result.ok() && fs::exists(root / "demo" / (output + ".events.jsonl")),
+               "logged SDK worker assignment " + output + ": " + result.error);
+        expect(preserved, output + " temporarily replaced the host SIGFPE handler");
+    };
+    exercise(root / "sdk-job.json", "direct-worker",
+             {"worker", "--root", fs::canonical(root).string(), "--assignment", "sdk-job.json"});
+    exercise(root / "pending" / "inbox" / "sdk-signals.json", "queued-worker", queue);
+}
+
 std::string now_utc() {
     const auto t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     char text[32];
@@ -141,6 +187,7 @@ int main(int argc, char** argv) {
         std::cerr << "usage: sdk_test SCRATCH_DIR LIBRARY\n";
         return 2;
     }
+    expect(::unsetenv("SPREZZATURA_EVENTS") == 0, "use private event logs for the SDK tests");
     const fs::path scratch = argv[1];
     fs::remove_all(scratch);
     fs::create_directories(scratch);
@@ -185,6 +232,7 @@ int main(int argc, char** argv) {
     expect(demo.ok() && demo.json.find("\"status\":\"COMPLETE\"") != std::string::npos, "demo completes");
     expect(::sigaction(SIGFPE, nullptr, &after_sigfpe) == 0 && after_sigfpe.sa_handler == sdk_signal_sentinel,
            "libsprezzatura modified host SIGFPE handler");
+    check_worker_handler(scratch, identity);
     expect(::sigaction(SIGFPE, &previous_sigfpe, nullptr) == 0, "restore SIGFPE handler");
     auto status = sprezzatura::run({"status"}, {{"output", (scratch / "demo" / "run").string()}});
     expect(status.ok() && status.json.find("COMPLETE") != std::string::npos, "status reads the run");

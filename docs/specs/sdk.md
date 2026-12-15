@@ -572,6 +572,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-102 | `docs/ref/workflow-sdk.md` | The library MUST return the result, the exit code and the failure class of the executable. | Run the demo, its status, an unknown command, the MCP server and a null argument. Expect COMPLETE twice, then exit 1 with an input error twice, then SZ_INVALID. | TEST | `engine/tests/sdk.cpp` |
 | SDK-103 | `docs/ref/workflow-sdk.md` | WHILE a command runs, the library MUST refuse a second call and stop the command on `sz_cancel_v1`. | Follow an open event log. Expect SZ_BUSY for a concurrent doctor and exit 130 after the cancel. | TEST | `engine/tests/sdk.cpp` |
 | SDK-121 | `docs/ref/workflow-sdk.md` | The workflow library MUST preserve host signal handlers during prepared solves. | Install handlers for SIGINT, SIGTERM and SIGPIPE. Check all three after a missing input, at the first event, after cancellation and after resumption. | TEST | `engine/tests/sdk.cpp` |
+| SDK-122 | `docs/ref/workflow-sdk.md` | The SDK MUST preserve host signal handlers while a worker logs an assignment. | Install a SIGFPE handler. Check it during a direct assignment and a queued assignment. Verify both logs exist. | TEST | `engine/tests/sdk.cpp` |
 
 ## C-SDK-023 Python workflow commands
 

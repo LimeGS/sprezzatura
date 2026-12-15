@@ -1,4 +1,4 @@
-#include "wf/events.hpp"
+#include "event_limits.hpp"
 #include "system_error.hpp"
 #include <iostream>
 #include "worker.hpp"
@@ -317,7 +317,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
             try {
                 const auto log=events::log_path(options.output);
                 if (log.empty()) return;
-                events::open(log,command,options.binary_sha256,options.output,events::limits_from_environment());
+                events::open(log,command,options.binary_sha256,options.output,workflow_event_limits());
                 open=true;
             } catch (const std::invalid_argument&) {
                 throw;

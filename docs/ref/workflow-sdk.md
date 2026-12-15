@@ -40,6 +40,12 @@ command to stop at its next checkpoint, as the first SIGINT does for the
 executable, and the call returns 130. Receipts record the SHA-256 of the
 library (`sz_identity_v1`), so a run resumes only with the code that started it.
 
+The SDK leaves fatal signal handlers under host control throughout a command.
+This includes event logging for direct worker assignments and queued jobs.
+The [dispatcher](../../apps/native/workflow.cpp) and [worker](../../apps/native/worker.cpp)
+use the same [event limits](../../apps/native/event_limits.hpp).
+The [queue](../../apps/native/worker_queue.cpp) uses the worker for each assignment.
+
 ### Prepared solver
 
 Use the same [WFROWS1 commands](native.md) after `wfrows`. Supply separate

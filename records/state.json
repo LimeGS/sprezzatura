@@ -9,6 +9,36 @@
     "hardware_only": false,
     "evidence": "evidence/architecture-65.json",
     "cpu_followup": "See additional_cpu_checks for the installed notebook, optional adapters, sensitivity and bounded runs.",
+    "worker_fixes": {
+      "parent": "6fa4a7c18b530ab13b42d1a030472c63d5c04263",
+      "sdk_122": {
+        "previous_library": {
+          "direct": "FAIL",
+          "queued": "FAIL"
+        },
+        "logged_assignments": {
+          "direct": "PASS",
+          "queued": "PASS"
+        }
+      },
+      "cuda_worker": {
+        "nvcc": "13.1.115",
+        "sm": 89,
+        "release_werror_link": "PASS",
+        "cpu_model_tests_passed": 5,
+        "gpu_runtime": "NOT_RUN"
+      },
+      "studio_worker": {
+        "tests_passed": 45,
+        "https_ca_file_and_directory": "PASS",
+        "untrusted_and_wrong_hostname_rejected": true,
+        "postgresql": "16.2",
+        "local_restore": "evidence/worker-recovery-65.json",
+        "sha256": "6200d08beed85e5569fee4e3dfa8ace5a888b349653a7d714c1cbce05792fc40",
+        "container_execution": false,
+        "remote_worker": false
+      }
+    },
     "route_operations": 60,
     "historical_operations": 59,
     "host_products": {
@@ -29,7 +59,7 @@
       "Pinned model and product campaign",
       "Installed image and independent worker deployment",
       "Historical scientific comparisons",
-      "CUDA build and runtime evidence"
+      "Remaining CUDA build matrix and device execution"
     ]
   },
   "engine_hardening": {

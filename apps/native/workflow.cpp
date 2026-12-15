@@ -1,5 +1,5 @@
 #include "wf/pipeline.hpp"
-#include "wf/events.hpp"
+#include "event_limits.hpp"
 #include "wf/calibration.hpp"
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
@@ -358,11 +358,7 @@ void start_log(const std::string& command,const Path& output) {
     try {
         const auto file=events::log_path(output);
         if (file.empty()) return;
-        auto limits=events::limits_from_environment();
-#ifdef SPREZZATURA_SDK
-        limits.install_crash_handler=false;
-#endif
-        events::open(file,command,binary_hash(),output,limits);
+        events::open(file,command,binary_hash(),output,workflow_event_limits());
     } catch (const std::invalid_argument&) {
         throw;
     } catch (const std::exception& e) {

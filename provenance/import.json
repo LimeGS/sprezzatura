@@ -4,7 +4,7 @@
   "active_trees": {
     "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
     "cli": "c03df1deaf3fe436728daadf190354bc36a50b81",
-    "studio": "d5d17d7e2dd626428357b05214b5f5c3bdb0536e"
+    "studio": "762d6e3a4ae34467f79ce3fc72b4361a0b496cef"
   },
   "adaptations": {
     "studio": [
@@ -116,6 +116,7 @@
       "studio/tests/unit/test_service_profiles.py",
       "studio/tests/unit/test_settings.py",
       "studio/tests/unit/test_smoke_auth.py",
+      "studio/tests/unit/test_worker_claim_timeout.py",
       "studio/tests/unit/test_worker_telemetry.py",
       "studio/tools/backup.py",
       "studio/tools/check_docker_backup.py",

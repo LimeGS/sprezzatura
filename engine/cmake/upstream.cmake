@@ -7,12 +7,18 @@ set(WF_UPSTREAM_SLIM_CUDA "${PROJECT_SOURCE_DIR}/components/cli/src/winding_fiel
 
 function(wf_flags target)
   set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
-  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wformat=2 -fno-fast-math -ffp-contract=off)
+  # A mixed target compiles each source with its own driver. NVCC parses
+  # -Werror itself, and its generated host stubs use GNU line markers.
+  set(nvcc "$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>")
+  set(host "$<${nvcc}:-Xcompiler=>")
+  target_compile_options(${target} PRIVATE
+    "${host}-Wall" "${host}-Wextra" "$<$<NOT:${nvcc}>:-Wpedantic>" "${host}-Wformat=2"
+    "${host}-fno-fast-math" "${host}-ffp-contract=off")
   if(WF_WERROR)
-    target_compile_options(${target} PRIVATE -Werror)
+    target_compile_options(${target} PRIVATE "${host}-Werror" "$<${nvcc}:-Werror=all-warnings>")
   endif()
   if(WF_HARDEN)
-    target_compile_options(${target} PRIVATE -fstack-protector-strong -D_GLIBCXX_ASSERTIONS)
+    target_compile_options(${target} PRIVATE "${host}-fstack-protector-strong" -D_GLIBCXX_ASSERTIONS)
     if(NOT WF_SANITIZE)
       target_compile_options(${target} PRIVATE
         "$<$<AND:$<PLATFORM_ID:Linux>,$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=3>")
@@ -23,7 +29,9 @@ function(wf_flags target)
     endif()
   endif()
   if(WF_SANITIZE)
-    target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    # NVCC splits comma-separated -Xcompiler values into separate flags.
+    target_compile_options(${target} PRIVATE
+      "${host}-fsanitize=address" "${host}-fsanitize=undefined" "${host}-fno-omit-frame-pointer")
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   endif()
 endfunction()

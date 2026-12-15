@@ -3,6 +3,23 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Worker fixes after #66 · 15 December 2026
+
+The [SDK-122 regression](../../engine/tests/sdk.cpp) detected temporary replacement
+of the host SIGFPE handler in both direct and queued work on the previous library.
+Both paths passed with event logging enabled after the fix.
+
+NVCC 13.1.115 compiled the model worker for SM 89 with warnings as errors.
+The CUDA executable linked with cuDNN and cuBLAS. All five CPU model checks passed.
+The [compile check](../../engine/tests/cuda_flags.cu) also builds without cuDNN.
+Device execution and numerical comparison remain open.
+
+The installed Studio worker used the configured CA to reach the API over HTTPS.
+It rejected unknown certificates and incorrect hostnames. The [local PostgreSQL 16.2
+restore](../../records/evidence/worker-recovery-65.json) recovered 37 tables and
+49 rows. The API verified 10 of 11 artifacts. The unknown receipt stayed unverified.
+This run used a local worker and the host CLI. Container and remote checks remain open.
+
 ## Architecture repairs · 15 December 2026
 
 The [CPU checks](../../records/evidence/architecture-65.json) use synthetic inputs.
@@ -41,7 +58,7 @@ verified scripts, memory and swap limits, and sufficient disk.
 Check the [per-operation assertions](../../records/operation-checks.json) on reopened products.
 Retain the candidate image, execution and assessment receipts for the [release matrix](qualification.md#operation-products).
 The bare Docker comparison was blocked by the missing Docker executable.
-PostgreSQL, OIDC, independent workers, device validation and release qualification remain open.
+Deployed PostgreSQL, OIDC, independent workers, device validation and release qualification remain open.
 
 ## C++20 engine and C ABI hardening · 15 December 2026
 

@@ -39,6 +39,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Native scientific parity, paged verification and recovery evidence (#43).
 
 ### Fixed
+- Preserve host signal handlers while SDK workers log direct assignments and queued jobs.
+- Pass C++ flags to the host compiler when NVCC builds the model worker. Keep strict warnings and hardening.
+- Use the configured CA file or directory for Studio worker HTTPS requests. Keep certificate and hostname checks active and ignore proxy settings from the environment.
 - Validate winding inputs, provider profiles, window archives and signed publications before reuse or field assembly.
 - Connect reduced winding grids and physical fibre pair pages to disk sweeps. Verify the actual converged sweep from its receipt.
 - Keep WFROWS1 terminal signals and output out of the SDK host process. Return errors and cancellation status to the caller.

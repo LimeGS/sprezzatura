@@ -6,6 +6,15 @@ add_test(NAME grid-operators COMMAND grid_test)
 add_test(NAME prepared-cpu COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/native.sh"
          "${CMAKE_BINARY_DIR}" $<TARGET_FILE:sprezzatura-native>)
 
+# Exercise the model worker's mixed-language flags even without cuDNN.
+# This object needs a CUDA compiler but never opens a device.
+if(WF_CUDA)
+  add_library(cuda_flags_test OBJECT cuda_flags.cu)
+  set_target_properties(cuda_flags_test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES)
+  target_include_directories(cuda_flags_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
+  wf_flags(cuda_flags_test)
+endif()
+
 if(WF_CT)
   add_executable(ct_test ct.cpp)
   target_link_libraries(ct_test PRIVATE wf_ct)

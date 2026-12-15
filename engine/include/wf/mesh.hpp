@@ -28,4 +28,6 @@ bool check_chart(const Mesh& mesh, bool enforce_distortion = true);
 // Unsupported nodes retain NaN XYZ and normal values.
 Grid rasterize(const Mesh& mesh, std::size_t width, std::size_t height);
 Grid rasterize(const Mesh& mesh, double pitch);
+// The first covering triangle wins on a shared edge. A hole has row -1.
+Grid rasterize_faces(const Mesh& mesh, double pitch, Array& face_rows);
 } // namespace wf::flow

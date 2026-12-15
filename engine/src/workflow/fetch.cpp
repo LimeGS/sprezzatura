@@ -1,4 +1,5 @@
 #include "wf/fetch.hpp"
+#include "system_error.hpp"
 #include "wf/arrays.hpp"
 #include "wf/json.hpp"
 
@@ -79,7 +80,7 @@ Shape coordinate(const Json& value) {
 
 struct File {
     int fd;
-    explicit File(int value) : fd(value) { require(fd >= 0, "cannot open fetch object"); }
+    explicit File(int value) : fd(value) { wf::sys::require_io(fd >= 0, "cannot open fetch object"); }
     ~File() { ::close(fd); }
     File(const File&) = delete;
     File& operator=(const File&) = delete;
@@ -106,7 +107,7 @@ std::string contents(const Path& path, std::size_t limit) {
 }
 
 void sync(const Path& directory) {
-    require(::fsync(folder(directory).fd) == 0, "cannot sync fetch directory");
+    wf::sys::require_io(::fsync(folder(directory).fd) == 0, "cannot sync fetch directory");
 }
 
 void ensure_directory(const Path& path) {
@@ -127,10 +128,10 @@ void publish(const Path& cache, const Path& target, std::string_view bytes) {
     while (!bytes.empty()) {
         const auto n = ::write(file.fd, bytes.data(), bytes.size());
         if (n < 0 && errno == EINTR) continue;
-        require(n > 0, "cannot write fetched data");
+        wf::sys::require_io(n > 0, "cannot write fetched data");
         bytes.remove_prefix(static_cast<std::size_t>(n));
     }
-    require(::fsync(file.fd) == 0 && ::link(name.c_str(), target.c_str()) == 0,
+    wf::sys::require_io(::fsync(file.fd) == 0 && ::link(name.c_str(), target.c_str()) == 0,
             "failed to publish fetched object");
     sync(target.parent_path());
 }

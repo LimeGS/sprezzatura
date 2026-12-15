@@ -67,11 +67,14 @@ resumption.
 * `fibres` takes `qual`, an aligned two-channel probability map. Set
   `layout` to `2ZYX` (default) or `ZYX2`. Optional controls include a
   positive `weight` (default 3), `downsample` of 2 (default) or 4, and
-  an aligned boolean `support` mask. The solver traces the entire map
-  in memory. Each axis needs at least twice the downsampling factor.
-  The map can have up to 16,777,216 nodes. Choose either `fibres` or
-  `constraints` when supplying these rows.
+  an aligned boolean `support` mask. Each axis needs at least twice
+  the downsampling factor. The [disk solver](native-sweeps.md) reads
+  blocks and stores the pooled grid in scratch files. Check its axis and pooled
+  cell limits before preparation. Choose either `fibres` or `constraints`
+  when supplying these rows.
 
+Preparation forwards the optional boolean `solver.spill_rows` into
+`complete/solve.json` for [paged rows](native-sweeps.md#page-the-local-rows).
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

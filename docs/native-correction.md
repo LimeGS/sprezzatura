@@ -131,3 +131,28 @@ training, replay, invalid inputs, diagnostic handling and publication.
 The pinned scientific reference supplied the expected robust fit and
 interval values in `tests/native/correction.cpp`. Floating-point results
 can differ between the iterative and direct solvers.
+
+## Compare the installed reference
+
+Use the installed science environment with NumPy, SciPy and the CLI.
+The comparison invokes the native executable with an empty search path.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/correction_reference.py build/sprezzatura
+"$SCIENCE_PYTHON" -I tests/correction_reference.py build/sprezzatura --axial
+```
+
+The first command tests affine and lattice correction on helical fibres.
+Each model has three held-out splits. The test compares the gain decision,
+training and holdout counts, lag diagnostics, bootstrap intervals, support,
+model values and publication behaviour. It checks the field correction
+within `1e-8` sheets with zero relative tolerance. On Linux x86-64, all
+six cases passed. The maximum absolute difference was `5.90e-13` sheets.
+
+The second command runs a strict diagnostic with parallel fibres. After
+the per-piece offsets are removed, these data cannot determine the
+transverse affine gradient. The iterative solver and the reference sparse
+factorization both use a ridge term. At 58 chains with seed zero, their
+affine predictions differed by up to `1.716e-8` sheets. The comparison
+failed on 714 of 2,040 grid nodes. The other two affine cases and all
+three lattice cases passed. This difference remains open.

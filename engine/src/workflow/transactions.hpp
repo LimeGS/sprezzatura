@@ -1,9 +1,11 @@
 #pragma once
 #include "wf/json.hpp"
+#include "system_error.hpp"
 #include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -16,10 +18,10 @@ inline void require(bool valid,const char* reason) {
 
 inline void sync_path(const Path& path) {
     const int fd = open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-    require(fd>=0,"cannot open for synchronization");
+    wf::sys::require_io(fd>=0,"cannot open for synchronization",path);
     int synced=fsync(fd);
     int closed=close(fd);
-    require(!synced && !closed,"cannot sync workflow transaction");
+    wf::sys::require_io(!synced && !closed,"cannot sync workflow transaction",path);
 }
 
 inline void save_json(const Path& path, const std::string& json) {
@@ -43,6 +45,21 @@ struct Lease {
     Lease(const Lease&)=delete;
     Lease& operator=(const Lease&)=delete;
 };
+
+// Remove staging directories that a killed writer left behind. Call this
+// only while holding the exclusive lease on dir, so no live writer owns
+// them. Return the number removed.
+inline std::size_t remove_stale(const Path& dir,std::string_view prefix) {
+    std::size_t removed=0;
+    for (const auto& entry:fs::directory_iterator(dir)) {
+        const auto name=entry.path().filename().string();
+        if (!name.starts_with(prefix) || name.size()!=prefix.size()+6) continue;
+        if (!fs::is_directory(fs::symlink_status(entry.path()))) continue;
+        fs::remove_all(entry.path());
+        ++removed;
+    }
+    return removed;
+}
 
 // A receipt and all payloads become visible together via a single directory
 // rename. A stopped writer may leave a hidden temporary directory, never a

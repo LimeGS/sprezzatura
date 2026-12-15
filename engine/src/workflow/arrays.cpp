@@ -1,4 +1,5 @@
 #include "arrays_detail.hpp"
+#include "system_error.hpp"
 
 #include <array>
 #include <bit>
@@ -314,7 +315,7 @@ public:
         require(path.native().find('\0') == std::string::npos, "invalid output path");
         std::string location = filename.string();
         fd = ::mkstemp(location.data());
-        require(fd >= 0, "cannot stage NPY output");
+        wf::sys::require_io(fd >= 0, "cannot stage NPY output");
         filename = location;
     }
     ~Output() {
@@ -328,16 +329,16 @@ public:
         while (size) {
             const auto n = ::write(fd, p, size);
             if (n < 0 && errno == EINTR) continue;
-            require(n > 0, "cannot write NPY output");
+            wf::sys::require_io(n > 0, "cannot write NPY output");
             size -= static_cast<std::size_t>(n);
             p += n;
         }
     }
     void publish(const Path& path) {
-        require(::fsync(fd) == 0, "cannot synchronize NPY file");
+        wf::sys::require_io(::fsync(fd) == 0, "cannot synchronize NPY file");
         const auto rc = ::close(fd);
         fd = -1;
-        require(rc == 0, "cannot close NPY file");
+        wf::sys::require_io(rc == 0, "cannot close NPY file");
         require(::link(filename.c_str(), path.c_str()) == 0, "cannot publish NPY file without replacement");
     }
 };
@@ -558,6 +559,23 @@ Array load_crop(const Path& path, std::span<const std::size_t> lo, std::span<con
     const arrays::File file(path);
     return arrays::decode_npy(arrays::npy(file), lo, hi,
         [&](std::size_t start, std::size_t count) { return file.read(start, count); });
+}
+
+void arrays::npy_bytes(const Path& path, Span lo, Span hi, unsigned char* output) {
+    const File file(path);
+    const auto h = npy(file);
+    require(h.shape.size() == 3 && !h.fortran && h.type.kind == 'u' && h.type.width == 1,
+            "expected a C-order rank-three uint8 NPY array");
+    const Box box(h.shape, lo, hi);
+    if (!box.count) return;
+    const auto row = box.shape[1]*h.shape[2];
+    for (std::size_t z = box.lo[0]; z < box.hi[0]; ++z) {
+        // One read per plane covers the selected rows at full width.
+        const auto block = file.read(h.offset + (z*h.shape[1]+box.lo[1])*h.shape[2], row);
+        for (std::size_t y = 0; y < box.shape[1]; ++y)
+            std::copy_n(block.data() + y*h.shape[2] + box.lo[2], box.shape[2],
+                        output + ((z-box.lo[0])*box.shape[1]+y)*box.shape[2]);
+    }
 }
 
 Array load_crop(const Path& path, Shape lo, Shape hi) {

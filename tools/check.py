@@ -28,6 +28,17 @@ IMPACT = {
     "apps/native/": ("native", "oracle", "schwarz"),
     "fixtures/": ("oracle",),
 }
+# Component test suites that ci-fast.yml adds when their sources change.
+# Lean certifies the bridged Core and the native solvers, so it follows those paths.
+SUITES = {
+    "components/core/": ("core", "lean"),
+    "components/cli/": ("cli",),
+    "engine/include/": ("lean",),
+    "engine/src/solvers/": ("lean",),
+    "apps/native/": ("lean",),
+    "tools/native_certificate.py": ("lean",),
+    ".github/workflows/lean-pilot.yml": ("lean",),
+}
 
 
 def plan(paths):
@@ -41,6 +52,18 @@ def plan(paths):
         )
         jobs.extend(match)
     return list(dict.fromkeys(jobs))
+
+
+def suites(paths):
+    return sorted(
+        {
+            s
+            for path in paths
+            for k, v in SUITES.items()
+            if path.startswith(k)
+            for s in v
+        }
+    )
 
 
 def doctor():
@@ -137,6 +160,7 @@ def main():
                 {
                     "paths": sorted(paths),
                     "pilot_checks": plan(sorted(paths)),
+                    "suites": suites(paths),
                     "release_checks": "NOT_RUN",
                 }
             )

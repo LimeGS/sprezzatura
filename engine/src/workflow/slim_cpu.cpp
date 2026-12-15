@@ -160,9 +160,12 @@ class CPU {
     Chart rhs, step, candidate, product, residual, direction, z;
     std::vector<Symmetric> diag;
 
+    std::size_t pin_a=n, pin_b=n;
     void apply(const Chart& x) {
-        for (std::size_t i = 0; i < n; ++i) product[i] = {proximal*x[i][0],proximal*x[i][1]};
+        const double shift=pin_a==n ? proximal : 0;
+        for (std::size_t i = 0; i < n; ++i) product[i] = {shift*x[i][0],shift*x[i][1]};
         for (const auto& tri : terms.faces) tri.scatter(tri.jacobian(x),product);
+        if (pin_a<n) product[pin_a]=product[pin_b]=UV{};
     }
 
 public:
@@ -214,6 +217,29 @@ public:
             }
         }
         throw std::runtime_error("SLIM global solve iteration limit exceeded");
+    }
+    void arap_step(std::size_t a,std::size_t b) {
+        pin_a=a;
+        pin_b=b;
+        std::fill(rhs.begin(),rhs.end(),UV{});
+        std::fill(diag.begin(),diag.end(),Symmetric{});
+        for (auto& tri : terms.faces) {
+            const auto [u,v,w,t]=tri.jacobian(current);
+            const double length=std::hypot(u+t,w-v);
+            require(length>0 && std::isfinite(length),"singular ARAP rotation");
+            const double c=(u+t)/length, s=(w-v)/length;
+            tri.q={1,0,1};
+            tri.scatter({c-u,-s-v,s-w,c-t},rhs);
+            for (int k=0;k<3;++k) {
+                const auto [x,y]=tri.gradient[k];
+                diag[tri.face[k]].add_scaled(tri.q,tri.area2*(x*x+y*y));
+            }
+        }
+        rhs[a]=rhs[b]=UV{};
+        for (auto& block : diag) block=block.inverse();
+        solve();
+        for (std::size_t i=0;i<n;++i) if (i!=a && i!=b)
+            for (int axis=0;axis<2;++axis) current[i][axis]+=step[i][axis];
     }
     double bound() const {
         double result = 1;
@@ -335,6 +361,35 @@ SlimReport refine(Mesh& mesh, std::size_t iterations, double rtol, const Path* l
     return report;
 }
 } // namespace
+
+// Solve the element ARAP global step with both pinned displacements
+// eliminated. Each local matrix is the closest proper 2D rotation.
+std::array<std::size_t,2> refine_arap(Mesh& mesh,std::span<const std::size_t> boundary) {
+    check_chart(mesh,false);
+    require(boundary.size()>=3,"ARAP requires a disk boundary");
+    for (auto i:boundary) require(i<mesh.uv.size(),"invalid ARAP boundary");
+    const auto& uv=mesh.uv;
+    const auto left=*std::min_element(boundary.begin(),boundary.end(),[&](auto i,auto j) {
+        return uv[i]==uv[j] ? i<j : uv[i]<uv[j];
+    });
+    const auto distance=[&](auto i) {
+        const auto d=delta(uv[i],uv[left]);
+        return d[0]*d[0]+d[1]*d[1];
+    };
+    const auto far=*std::max_element(boundary.begin(),boundary.end(),[&](auto i,auto j) {
+        return distance(i)==distance(j) ? i>j : distance(i)<distance(j);
+    });
+    require(far!=left && std::isfinite(distance(far)),"invalid ARAP pins");
+    GeometryTerms terms(mesh);
+    Chart current=uv;
+    CPU backend(terms,current);
+    for (int k=0;k<20;++k) backend.arap_step(left,far);
+    require(current[left]==uv[left] && current[far]==uv[far],"ARAP pins changed");
+    mesh.uv.swap(current);
+    try { check_chart(mesh,false); }
+    catch (...) { mesh.uv.swap(current); throw; }
+    return {left,far};
+}
 
 SlimReport refine_slim(Mesh& mesh, std::size_t iterations, double rtol) {
     return refine(mesh,iterations,rtol,nullptr);

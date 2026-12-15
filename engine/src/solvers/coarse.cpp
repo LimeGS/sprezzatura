@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/coarse.h"
 #include "wf/field.hpp"
 
@@ -31,9 +32,9 @@ template<class F> int guarded(char* error, F operation) {
         operation();
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown coarse solver failure");
+        wf::detail::fail(error, "unknown coarse solver failure");
     }
     return 1;
 }

@@ -1,5 +1,7 @@
 # Native SLIM refinement
 
+See [chart preparation](native-disk.md) for the optional `surface.seed` setting.
+
 The [C++20 entry points](../engine/include/wf/slim_cpu.hpp) refine UVs on
 an oriented triangle mesh. Supply one UV per vertex. If the mesh lacks
 UVs, run `seed_lscm` from the [native mesh API](native-mesh.md) first.

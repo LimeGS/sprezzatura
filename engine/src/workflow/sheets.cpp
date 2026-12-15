@@ -1,4 +1,5 @@
 #include "projection.hpp"
+#include "system_error.hpp"
 #include "wf/sheets.hpp"
 #include "wf/prepared.hpp"
 #include "wf/arrays.hpp"
@@ -38,7 +39,7 @@ struct Lease {
     int fd;
     explicit Lease(const Path& root)
         : fd(open(root.c_str(), O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)) {
-        require(fd >= 0, "expected private output directory");
+        wf::sys::require_io(fd >= 0, "expected private output directory");
         if (flock(fd, LOCK_EX|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("sheets: output directory is busy");
@@ -51,9 +52,9 @@ struct Lease {
 
 void sync(const Path& path) {
     int fd = open(path.c_str(), O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    require(fd >= 0, "cannot open for sync");
+    wf::sys::require_io(fd >= 0, "cannot open for sync",path);
     const int result = fsync(fd);
-    require(!close(fd) && !result, "sync failed");
+    wf::sys::require_io(!close(fd) && !result, "sync failed",path);
 }
 
 // Commit the batch identity before the first run and the terminal receipt
@@ -61,7 +62,7 @@ void sync(const Path& path) {
 using Producer = std::function<void(const Path&,Json::Object&)>;
 Json publish(const Path& dir, const char* filename, Json data, const Producer& prepare={}) {
     auto tmp = (dir.parent_path() / ".sheets-XXXXXX").string();
-    require(mkdtemp(tmp.data()), "cannot stage manifest");
+    wf::sys::require_io(mkdtemp(tmp.data()), "cannot stage manifest");
     const Path stage(tmp);
     try {
         if (prepare) {
@@ -78,10 +79,10 @@ Json publish(const Path& dir, const char* filename, Json data, const Producer& p
         sync(path);
         sync(stage);
 #ifdef __linux__
-        require(!renameat2(AT_FDCWD, stage.c_str(), AT_FDCWD, dir.c_str(), RENAME_NOREPLACE),
+        wf::sys::require_io(!renameat2(AT_FDCWD, stage.c_str(), AT_FDCWD, dir.c_str(), RENAME_NOREPLACE),
                 "cannot publish without replacing data");
 #elif defined(__APPLE__)
-        require(!renamex_np(stage.c_str(), dir.c_str(), RENAME_EXCL),
+        wf::sys::require_io(!renamex_np(stage.c_str(), dir.c_str(), RENAME_EXCL),
                 "cannot publish without replacing data");
 #else
         throw std::runtime_error("sheets: atomic publication unavailable");

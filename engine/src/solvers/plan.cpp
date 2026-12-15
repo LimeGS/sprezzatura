@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/plan.h"
 
 #include "arithmetic.hpp"
@@ -27,9 +28,9 @@ template<class F> int checked(char* error, F operation) noexcept {
     } catch (const Stop&) {
         return 2;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown block scheduler failure");
+        wf::detail::fail(error, "unknown block scheduler failure");
     }
     return 1;
 }

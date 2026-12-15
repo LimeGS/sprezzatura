@@ -1,3 +1,4 @@
+#include "../solvers/error_text.hpp"
 #include "wf/checkpoint.h"
 #include "wf/session.hpp"
 
@@ -34,7 +35,7 @@ struct Budget : std::runtime_error {
 
 template<class F> int invoke(char* error, F fn) noexcept {
     auto failure = [error](int status, const char* message) {
-        if (error) std::snprintf(error, 256, "%s", message);
+        wf::detail::fail(error, message);
         return status;
     };
     try {

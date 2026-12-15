@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.check import plan
+from tools.check import plan, suites
 from tools.packages import prepare_cli
 
 
@@ -12,6 +12,15 @@ class PilotChecks(unittest.TestCase):
         self.assertEqual(len(jobs), len(set(jobs)))
         self.assertTrue({"native", "oracle", "host", "catalog"} <= set(jobs))
         self.assertIn("oracle", plan(["unexpected"]))
+
+    def test_component_suites_follow_changed_paths(self):
+        self.assertEqual(suites(["engine/src/a.cpp", "docs/x.md"]), [])
+        self.assertEqual(
+            suites(["components/cli/src/a.py", "components/core/src/b.py"]),
+            ["cli", "core", "lean"],
+        )
+        self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
+        self.assertNotIn("native", plan(["docs/native-events.md"]))
 
     def test_build_rejects_drifted_requirement(self):
         with tempfile.TemporaryDirectory() as td:

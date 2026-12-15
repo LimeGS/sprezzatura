@@ -85,7 +85,7 @@ checks its recorded results. For `--chunk`, use an integer from 1 to
 | `scroll verify` | Optional `--chunk N` | SCROLL.json |
 | `scroll merge` | `--config FILE` | RUN.json |
 | `scroll prepare` | `--config FILE` | PREPARE.json |
-| `scroll solve` | `--config FILE`, optional `--sweeps N` | receipt.json |
+| `scroll solve` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | receipt.json |
 | `scroll run` | `--config FILE`, optional `--sweeps N` | VOLUME.json |
 | `cancel` | No other arguments | Any manifest above |
 
@@ -181,12 +181,15 @@ checkpoints.
 | `events/ID/event.json` | Atomic claim receipt binding the assignment digest |
 | `results/ID/event.json` | Terminal status, exit code and SHA-256 of the result file |
 | `results/ID/result.json` | One-shot completion record or bounded failure diagnostic |
+| `rejected/NAME/` | An inbox entry that was never claimed, with `event.json` giving the reason and the moved `entry` |
 
 Both terminal files become visible together by exclusive directory rename.
 A single poll prints the terminal `sprezzatura-queue-event-v1` event for
 one attempt or one reconciliation. Continuous mode saves individual
-results and continues after job failures. Queue integrity and publication
-errors stop the process. An exit code of 1 alone cannot distinguish a
+results and continues after job failures. An inbox entry with an invalid
+name, a link, a mode other than 0600, more than one MiB or a reused ID
+moves to `rejected/` with its reason, and polling continues. Queue
+integrity and publication errors stop the process. An exit code of 1 alone cannot distinguish a
 job failure from a queue error. Check stderr and the terminal directory.
 
 | Single poll outcome | Code | Supervisor action |
@@ -197,6 +200,7 @@ job failure from a queue error. Check stderr and the terminal directory.
 | `PAUSED` | 3 | Check the manifest and stop markers before resuming. |
 | `AUDIT_FAILED` | 4 | Inspect the scroll residual and tolerance. |
 | `RECONCILIATION_REQUIRED` | 5 | Follow interruption recovery below. |
+| `REJECTED` | 6 | Read `rejected/NAME/event.json`. Fix the entry and publish it again. |
 
 ### Recover an interrupted queue
 

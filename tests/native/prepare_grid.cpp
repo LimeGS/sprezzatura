@@ -156,6 +156,27 @@ void external(const Path& root,RunOptions op) {
           "constraint forwarding changed solve");
     const auto field=load_array(solve.output/result.at("field").str());
     check(field.data.back()==2.75,"anchor lost");
+    {
+        auto alternate=request.object();
+        auto solver=alternate.at("solver").object();
+        auto prepare=op;
+        prepare.output=root/"external-paged";
+        auto spill=[&](const Json& value) {
+            solver["spill_rows"]=value;
+            alternate["solver"]=Json(solver);
+            std::ofstream(root/"paged.json")<<Json(alternate).dump();
+            scroll_prepare(root/"paged.json",prepare);
+        };
+        reject([&]{spill(parse_json("1"));});
+        check(!fs::exists(prepare.output),"invalid row replay option created a workspace");
+        spill(Json(true));
+        auto paged=solve;
+        paged.output=root/"external-paged-solve";
+        const auto replay=parse_json(scroll_solve(prepare.output/"complete/solve.json",paged));
+        check(replay.at("spill_rows").boolean() &&
+              replay.at("field_sha256").str()==result.at("field_sha256").str(),
+              "row replay request lost or prepared field changed");
+    }
     grouped(root,nx-1);
     reject(run);
     op.output=root/"invalid-grid";
@@ -235,7 +256,9 @@ void fibres(const Path& root,RunOptions op) {
     }
     configure(R"("qual":"first.npy")",8,R"(,"constraints":"rows.npz")");
     reject(run,"choose explicit stencils or Qual fibres");
-    for (int z:{3,262145}) {
+    configure(R"("qual":"first.npy")",262145);
+    reject(run,"Qual probability shape mismatch");
+    for (int z:{3,16777217}) {
         configure(R"("qual":"first.npy")",z);
         reject(run,"outside Qual tracing limits");
     }

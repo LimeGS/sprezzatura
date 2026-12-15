@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cctype>
 #include <chrono>
+#include <optional>
 #include <sys/stat.h>
 #include <thread>
 
@@ -54,18 +56,28 @@ void write_record(const Path& file,const std::string& record) {
     require(chmod(file.c_str(),0600)==0,"queue: cannot set private permissions");
 }
 
-std::vector<std::string> pending(const Path& directory) {
+bool valid_id(const std::string& name,const std::string& id) {
+    return name==id+".json" && !id.empty() && id.size()<=128 && id.find_first_not_of(
+        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-")==std::string::npos;
+}
+
+// Names that fail the ID rule are returned in invalid when the caller can
+// quarantine them. Otherwise they are a queue integrity error.
+std::vector<std::string> pending(const Path& directory,std::vector<std::string>* invalid=nullptr) {
     std::vector<std::string> ids;
     for (const auto& item : fs::directory_iterator(directory)) {
         const auto name=item.path().filename().string();
         if (name.starts_with('.')) continue; // Producer still staging.
         const auto id=item.path().stem().string();
-        require(name==id+".json" && !id.empty() && id.size()<=128 && id.find_first_not_of(
-                "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-")==std::string::npos,
-                "queue: invalid assignment filename");
+        if (!valid_id(name,id)) {
+            require(invalid!=nullptr,"queue: invalid assignment filename");
+            invalid->push_back(name);
+            continue;
+        }
         ids.push_back(id);
     }
     std::sort(ids.begin(),ids.end());
+    if (invalid) std::sort(invalid->begin(),invalid->end());
     return ids;
 }
 
@@ -77,6 +89,53 @@ Object event(const std::string& id,const std::string& digest,const std::string& 
 std::string completed_status(int code) {
     require(code==0 || code==3 || code==4,"queue: invalid completion code");
     return code==0 ? "SUCCEEDED" : code==3 ? "PAUSED" : "AUDIT_FAILED";
+}
+
+// Move one unusable inbox entry aside with its reason, so a single bad
+// file cannot stop the consumer. The entry itself is moved, never followed.
+std::string printable(std::string text,std::size_t limit) {
+    if (text.size()>limit) text.resize(limit);
+    for (char& c : text) if (c<' ' || c>'~') c='?';
+    return text;
+}
+
+Outcome reject(const Path& queue,const std::string& name,const std::string& reason) {
+    const auto rejected=queue/"rejected";
+    std::string base;
+    const auto stem=name.ends_with(".json") ? name.substr(0,name.size()-5) : name;
+    for (char c : stem.substr(0,96))
+        base+=std::isalnum(static_cast<unsigned char>(c)) || c=='_' || c=='-' ? c : '_';
+    if (base.empty()) base="entry";
+    const auto source=queue/"inbox"/name;
+    Object record{{"schema",Json(std::string("sprezzatura-queue-event-v1"))},
+                  {"entry",Json(printable(name,256))},{"status",Json(std::string("REJECTED"))},
+                  {"exit_code",Json(Json::Number{"6"})},{"error",Json(printable(reason,1024))}};
+    const auto dump=Json(std::move(record)).dump();
+    Path target;
+    for (int n=0;;++n) {
+        target=rejected/(n ? base+"-"+std::to_string(n) : base);
+        if (!present(target)) break;
+        require(n<100000,"queue: too many rejected entries with one name");
+    }
+    {
+        transaction::Staging stage(rejected);
+        write_record(stage.path()/"event.json",dump);
+        stage.publish(target);
+    }
+    // Move the entry after the record. A loss in between leaves the entry in
+    // the inbox, where the next poll rejects it again.
+#ifdef __linux__
+    require(renameat2(AT_FDCWD,source.c_str(),AT_FDCWD,(target/"entry").c_str(),RENAME_NOREPLACE)==0,
+            "queue: cannot move rejected entry");
+#elif defined(__APPLE__)
+    require(renamex_np(source.c_str(),(target/"entry").c_str(),RENAME_EXCL)==0,
+            "queue: cannot move rejected entry");
+#else
+    throw std::runtime_error("queue: atomic no-replace rename unavailable");
+#endif
+    sync_path(target);
+    sync_path(source.parent_path());
+    return {dump,6};
 }
 
 struct Attempt {
@@ -173,8 +232,7 @@ struct Attempt {
     }
 
     Outcome failure(const std::string& status,int code,std::string message) const {
-        if (message.size()>1024) message.resize(1024);
-        for (char& c : message) if (c<' ' || c>'~') c='?';
+        message=printable(std::move(message),1024);
         auto error=event(id,digest,status);
         error["error"]=Json(std::move(message));
         return publish(status,code,Json(std::move(error)).dump());
@@ -210,7 +268,7 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
     require(!queue_arg.empty() && queue.parent_path()==root,"queue: expected a direct child of root");
     private_directory(queue,true);
     transaction::Lease owner(queue,false);
-    for (const auto& name : {"inbox","claimed","events","results"}) private_directory(queue/name,true);
+    for (const auto& name : {"inbox","claimed","events","results","rejected"}) private_directory(queue/name,true);
     auto stopping=[&]{ return (stop && stop()) || present(queue/"STOP"); };
     if (stopping()) return {R"({"status":"STOPPED"})",0};
     const auto ids_claimed=pending(queue/"claimed");
@@ -231,15 +289,30 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
         if (once) return result;
     }
     while (!stopping()) {
-        const auto ids=pending(queue/"inbox");
+        std::vector<std::string> invalid;
+        const auto ids=pending(queue/"inbox",&invalid);
+        for (const auto& name : invalid) {
+            auto result=reject(queue,name,"queue: invalid assignment filename");
+            if (once) return result;
+        }
         if (ids.empty()) {
             if (once) return {R"({"status":"IDLE"})",0};
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
             continue;
         }
         for (const auto& id : ids) {
-            const Attempt attempt(queue,id,false);
             if (stopping()) return {R"({"status":"STOPPED"})",0};
+            std::optional<Attempt> checked;
+            try {
+                checked.emplace(queue,id,false);
+            } catch (const std::exception& error) {
+                // A linked, shared, oversized or duplicate entry never
+                // reaches claimed/. Earlier records stay untouched.
+                auto result=reject(queue,id+".json",error.what());
+                if (once) return result;
+                continue;
+            }
+            const auto& attempt=*checked;
             attempt.claim();
             auto result=attempt.run(root,queue,binary,stopping);
             if (once) return result;

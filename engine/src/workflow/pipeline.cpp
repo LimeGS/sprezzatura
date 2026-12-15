@@ -1,9 +1,11 @@
 #include "transactions.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/events.hpp"
 #include "wf/arrays.hpp"
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
 #include "wf/mesh.hpp"
+#include "wf/disk.hpp"
 #include "wf/slabs.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
@@ -197,6 +199,7 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
         auto remaining=budget-last;
         state=p.advance_until(std::move(state),remaining,[&](const auto& step) {
             const auto checkpoint=stop(o);
+            if (step.iterations!=last) events::progress("field",step.iterations,budget);
             if (step.iterations!=last && (p.block_size() || checkpoint || step.iterations%32==0)) {
                 session.publish(p,step);
                 last=step.iterations;
@@ -345,7 +348,15 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
     } else {
         if (s.flattening=="slim" || s.flattening=="cuda-slim") {
-            seed_lscm(mesh);
+            if (s.seed=="lscm") seed_lscm(mesh);
+            else if (s.seed=="existing") check_chart(mesh,false);
+            else {
+                auto disk=prepare_disk(mesh,s.seed);
+                mesh=std::move(disk.mesh);
+                save_array(dir/"parent.npy",{{disk.parent.size()},
+                    std::vector<double>(disk.parent.begin(),disk.parent.end())},"<i8");
+            }
+            if (s.seed!="lscm") report << R"(,"seed":)" << quote_json(s.seed);
             if (!s.cudss.empty())
                 require(file_hash(s.cudss)==r.inputs.at(s.cudss),"cuDSS library changed");
             auto metrics=s.cudss.empty()?refine_slim(mesh,s.iterations,s.rtol):
@@ -422,12 +433,14 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             auto data=txn.path()/"data";
             fs::create_directory(data);
             bool paused=false;
+            events::Stage watched(name);
             if (name=="prepare") summary=prepare(r,data);
             else if (name=="field") summary=r.needs_solve() ? solve_stage(r,o,data,paused) : external_field(r,data);
             else if (name=="mesh") summary=mesh_stage(r,o,data);
             else if (name=="flatten") summary=flatten_stage(r,o,data);
             else if (name=="render") summary=render_stage(r,o,data);
             if (paused) {
+                watched.done("paused");
                 status="PAUSED";
                 reason=stop(o)?"stop":"iteration_limit";
                 break;
@@ -439,6 +452,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             save_json(txn.path()/"receipt.json",receipt);
             save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
             txn.publish(dir);
+            watched.done();
         }
         parent=identity(dir,name,parent);
         if (present) {
@@ -530,6 +544,9 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
 
 std::string resume(const RunOptions& o) {
     Lease lease(o.output,false);
+    // A stage killed before publication leaves only a hidden staging copy.
+    if (const auto n=transaction::remove_stale(o.output,".flow-"))
+        events::warning("stale_staging","removed "+std::to_string(n)+" unpublished stage copies");
     auto r=recover(o);
     validate_request(r,o);
     return process(r,o,false);

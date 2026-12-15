@@ -5,6 +5,11 @@ build=$(realpath "$1")
 fixture=$build/engine/src/workflow/workflow_sweeps_test
 t=$(mktemp -d "${2:-/tmp}/sweep-capacity-XXXXXXXX")
 trap 'rm -rf -- "$t"' EXIT
+(
+    ulimit -Sv 131072
+    export TMPDIR="$t" OPENBLAS_NUM_THREADS=1
+    exec "$fixture" --row-capacity
+)
 "$fixture" --capacity "$t/input"
 run() (
     ulimit -Sv 131072

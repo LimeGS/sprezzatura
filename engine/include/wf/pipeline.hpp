@@ -41,6 +41,7 @@ struct SurfaceRecipe {
     std::size_t width = 0, height = 0;
     std::vector<double> offsets_um{0.0};
     std::string flattening = "lscm";
+    std::string seed = "lscm";
     std::size_t iterations = 200;
     double rtol = 1e-6;
     Path cudss;
@@ -90,6 +91,8 @@ struct Recipe {
     Geometry map_geometry;
     std::optional<LasagnaSampling> lasagna_sampling;
     Source lasagna_presence, qual_support;
+    std::vector<double> lags_um{};
+    double long_weight = 1;
     bool save_map_support() const { return map_shape && qual && !qual_support; }
     const Shape& source_shape() const { return map_shape ? *map_shape : shape; }
     const Geometry& source_geometry() const { return map_shape ? map_geometry : geometry; }
@@ -107,6 +110,8 @@ struct RunOptions {
     std::string until;
     std::optional<std::size_t> iterations;
     std::function<bool()> stop;
+    // scroll solve: keep the field of only this many latest sweeps.
+    std::optional<std::size_t> keep_sweeps;
 };
 
 // Resolve relative paths from base. Keep the returned recipe unchanged.

@@ -39,6 +39,7 @@ Paths start at the archive or repository root.
 | Check global residuals | `docs/native-stream-verify.md` |
 | Process CT on disk through sheet rendering | `docs/native-volume.md` |
 | Render a batch of sheets | `docs/native-sheets.md` |
+| Monitor a run from its local event log | `docs/native-events.md` |
 | Use a private job queue | `docs/native-worker.md` |
 | Connect a local MCP client | `docs/native-mcp.md` |
 | Deploy the CPU container | `docs/native-package.md` |

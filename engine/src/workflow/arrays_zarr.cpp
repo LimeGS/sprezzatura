@@ -1,6 +1,7 @@
 #include "arrays_detail.hpp"
 #include "wf/json.hpp"
 
+#include <atomic>
 #include <dlfcn.h>
 #include <zlib.h>
 
@@ -15,6 +16,7 @@ struct Layout {
     std::string codec, separator;
     bool fortran;
     std::size_t bytes;
+    bool zero_fill = false; // an absent chunk holds zeros
 };
 
 Dims dimensions(const Json& input) {
@@ -54,7 +56,10 @@ Layout metadata(const Path& root) {
         require(codec == "zlib" || codec == "gzip" || codec == "blosc" || codec == "zstd",
                 "unsupported Zarr compressor");
     }
-    return {type, std::move(shape), std::move(chunks), codec, separator, order == "F", n * type.width};
+    const bool zero_fill = !meta.has("fill_value") || meta.at("fill_value").is_null() ||
+        (meta.at("fill_value").is_number() && meta.at("fill_value").number() == 0);
+    return {type, std::move(shape), std::move(chunks), codec, separator, order == "F", n * type.width,
+            zero_fill};
 }
 
 // These two codecs are optional on hosts that only process NumPy files.
@@ -197,6 +202,66 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
     return array;
 }
 
+// Writers omit chunks that hold only the fill value. Accept that for zero
+// fill only, and only on this byte path.
+static bool chunk_present(const Path& root, const Layout& layout, const Dims& index) {
+    Path file = root;
+    std::string name;
+    for (auto number : index) {
+        if (!name.empty()) {
+            if (layout.separator == ".") name += '.';
+            else {
+                file /= name;
+                name.clear();
+            }
+        }
+        name += std::to_string(number);
+    }
+    // Only a missing entry means an omitted chunk. Any other failure is an error.
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(file / name, ec);
+    if (status.type() == std::filesystem::file_type::not_found) return false;
+    require(!ec, "cannot inspect Zarr chunk: " + (file / name).string());
+    return true;
+}
+
+static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
+                       unsigned char* output, std::atomic<std::size_t>& absent) {
+    require(layout.shape.size() == 3 && !layout.fortran && layout.type.kind == 'u' &&
+            layout.type.width == 1, "expected a C-order rank-three uint8 Zarr array");
+    const Box box(layout.shape, lo, hi);
+    if (!box.count) return;
+    Dims first(3), last(3), start(3), low(3), high(3);
+    for (std::size_t d = 0; d < 3; ++d) {
+        first[d] = box.lo[d] / layout.chunks[d];
+        last[d] = 1 + (box.hi[d] - 1) / layout.chunks[d];
+    }
+    auto chunk = first;
+    do {
+        for (std::size_t d = 0; d < 3; ++d) {
+            start[d] = chunk[d] * layout.chunks[d];
+            low[d] = std::max(box.lo[d], start[d]);
+            high[d] = std::min(box.hi[d], start[d] + layout.chunks[d]);
+        }
+        const auto width = high[2] - low[2];
+        const bool present = !layout.zero_fill || chunk_present(path, layout, chunk);
+        if (!present) ++absent;
+        const Bytes bytes = present ? read_chunk(path, layout, chunk) : Bytes{};
+        for (auto z = low[0]; z < high[0]; ++z)
+            for (auto y = low[1]; y < high[1]; ++y) {
+                auto* dst = output + ((z-box.lo[0])*box.shape[1] + (y-box.lo[1]))*box.shape[2]
+                          + (low[2]-box.lo[2]);
+                if (!present) {
+                    std::fill_n(dst, width, static_cast<unsigned char>(0));
+                    continue;
+                }
+                const auto src = ((z-start[0])*layout.chunks[1] + (y-start[1]))*layout.chunks[2]
+                               + (low[2]-start[2]);
+                std::copy_n(bytes.data() + src, width, dst);
+            }
+    } while (advance(chunk, first, last));
+}
+
 Array zarr_crop(const Path& path, Span lo, Span hi) {
     Cache cache;
     return zarr_read(path, metadata(path), lo, hi, cache);
@@ -211,6 +276,7 @@ struct ArrayReader::Impl {
     arrays::Dims extent, chunks;
     std::unique_ptr<arrays::Layout> zarr;
     arrays::Cache cache;
+    mutable std::atomic<std::size_t> absent{0};
     explicit Impl(const Path& input) : path(input) {
         if (std::filesystem::is_directory(path)) {
             zarr = std::make_unique<arrays::Layout>(arrays::metadata(path));
@@ -223,6 +289,12 @@ ArrayReader::ArrayReader(const Path& path) : impl_(std::make_unique<Impl>(path))
 ArrayReader::~ArrayReader() = default;
 const arrays::Dims& ArrayReader::shape() const { return impl_->extent; }
 const arrays::Dims& ArrayReader::chunks() const { return impl_->chunks; }
+void ArrayReader::bytes(Shape lo, Shape hi, unsigned char* output) const {
+    if (!impl_->zarr) arrays::npy_bytes(impl_->path, arrays::Span(lo), arrays::Span(hi), output);
+    else arrays::zarr_bytes(impl_->path, *impl_->zarr, arrays::Span(lo), arrays::Span(hi), output,
+                            impl_->absent);
+}
+std::size_t ArrayReader::absent_chunk_reads() const { return impl_->absent.load(); }
 Array ArrayReader::crop(Shape lo, Shape hi) const {
     if (!impl_->zarr) return load_crop(impl_->path, lo, hi);
     return arrays::zarr_read(impl_->path, *impl_->zarr, lo, hi, impl_->cache);

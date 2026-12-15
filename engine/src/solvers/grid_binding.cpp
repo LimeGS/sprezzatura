@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/grid.h"
 #include "wf/grid.hpp"
 
@@ -23,9 +24,9 @@ template<class F> int guarded(char* error, F operation) {
     try {
         return operation();
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "unknown native grid failure");
+        wf::detail::fail(error, "unknown native grid failure");
     }
     return 1;
 }

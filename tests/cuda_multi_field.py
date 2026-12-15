@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Barrier, Lock
 from types import CodeType
 
 import numpy as np
@@ -42,15 +42,31 @@ def observations(root: Path) -> NpyObservations:
 
 
 @contextmanager
-def receipts() -> Iterator[list[dict]]:
+def receipts(workers: int) -> Iterator[list[dict]]:
     # Monitor actual SDK returns on all worker threads. Neither probes nor
     # failed calls return through solve_field, so neither counts as a solve.
     monitor = sys.monitoring
     tool = monitor.PROFILER_ID
     event = monitor.events.PY_RETURN
+    start = monitor.events.PY_START
     code = sdk.solve_field.__code__
     calls: list[dict] = []
     lock = Lock()
+
+    # The imported pool creates workers on demand. Slow block preparation can
+    # otherwise let one worker drain every job, even with two idle GPUs.
+    # Leave the first, serial warm-up alone. The next two solves belong to
+    # the same colour and must reach the SDK together before either proceeds.
+    ready = Barrier(workers, timeout=30)
+    started = 0
+
+    def coordinate(_code: CodeType, _offset: int) -> None:
+        nonlocal started
+        with lock:
+            started += 1
+            rendezvous = 1 < started <= 1 + workers
+        if rendezvous:
+            ready.wait()
 
     def record(_code: CodeType, _offset: int, result: tuple) -> None:
         with lock:
@@ -59,11 +75,18 @@ def receipts() -> Iterator[list[dict]]:
     monitor.use_tool_id(tool, "native-field-hardware-check")
     try:
         monitor.register_callback(tool, event, record)
-        monitor.set_local_events(tool, code, event)
+        if workers > 1:
+            monitor.register_callback(tool, start, coordinate)
+            event_mask = event | start
+        else:
+            event_mask = event
+        monitor.set_local_events(tool, code, event_mask)
         yield calls
     finally:
         monitor.set_local_events(tool, code, 0)
         monitor.register_callback(tool, event, None)
+        if workers > 1:
+            monitor.register_callback(tool, start, None)
         monitor.free_tool_id(tool)
 
 
@@ -86,7 +109,7 @@ def run(
         sweeps.append(event.sweep)
         return pause and event.sweep == 1
 
-    with receipts() as calls:
+    with receipts(len(devices)) as calls:
         result = solve_blocks(
             root,
             shape=SHAPE,

@@ -2,6 +2,8 @@
 
 #include "arrays_detail.hpp"
 #include "sweep_constraints.hpp"
+#include "qual_pages.hpp"
+#include "wf/afv.hpp"
 #include "../solvers/gauge.hpp"
 
 #include <cstdlib>
@@ -33,7 +35,23 @@ class StencilStore {
     Index nodes=0,rows=0,width=0;
     bool weight_scalar=false,target_scalar=false;
 
+    bool afv=false;
+    double qual_weight=0;
+    Path shard(Index first,const char* suffix) const {
+        return root/(std::to_string(first)+suffix);
+    }
     Archive load(const Page& page) const {
+        if (qual_weight || afv) {
+            Constraints c;
+            c.nodes=load_array(shard(page.first,"-nodes.npy"));
+            c.coefficients=load_array(shard(page.first,"-coefficients.npy"));
+            check(c.nodes.shape==Dims{page.end-page.first,width} && c.nodes.dtype=="<i8" &&
+                  c.coefficients.dtype=="<f8","invalid fibre page");
+            c.weights=afv ? load_array(shard(page.first,"-weights.npy")) : Array{{},{qual_weight}};
+            Archive a;
+            a.decode(std::move(c),true,nodes);
+            return a;
+        }
         const Dims start{page.first},end{page.end};
         const Dims lower{page.first,0},upper{page.end,width};
         Constraints c;
@@ -99,6 +117,24 @@ class StencilStore {
         return false;
     }
 
+    void record(Page page,Shape shape) {
+        const auto a=load(page);  // Validate even rows outside every crop.
+        for (auto group:a.groups) if (group>=0) {
+            page.minimum=std::min(page.minimum,group);
+            page.maximum=std::max(page.maximum,group);
+        }
+        for (Index i=0;i<a.nodes.size();++i) if (a.original[i]) {
+            Index n=a.nodes[i];
+            for (Index d=3;d--;) {
+                const auto x=n%shape[d];
+                n/=shape[d];
+                page.lo[d]=std::min(page.lo[d],x);
+                page.hi[d]=std::max(page.hi[d],x+1);
+            }
+        }
+        pages.push_back(page);
+    }
+
 public:
     StencilStore()=default;
     StencilStore(const StencilStore&)=delete;
@@ -108,6 +144,11 @@ public:
         if (!root.empty()) std::filesystem::remove_all(root,ec);
     }
     Index size() const { return rows; }
+    bool grouped() const {
+        if (pages.empty()) return std::any_of(resident.groups.begin(),resident.groups.end(),
+                                              [](Label label){return label>=0;});
+        return std::any_of(pages.begin(),pages.end(),[](const Page& p){return p.maximum>=0;});
+    }
     bool absolute(bool fp32=false) const {
         if (pages.empty()) return resident.absolute(fp32);
         if (fp32) {
@@ -124,15 +165,66 @@ public:
         return false;
     }
 
-    void read(const Recipe& r,const Array& support,Index count,const Path& parent) {
-        if (r.qual) {
-            resident.decode(constraints_for(r,support),true,count);
-            rows=resident.groups.size();
-            return;
-        }
+    void read(const Recipe& r,const Path& observed,Index count,const Path& parent) {
         auto name=(parent/".constraints-XXXXXX").string();
         check(::mkdtemp(name.data()),"cannot create scratch directory");
         root=name;
+        if (r.afv) {
+            width=16;
+            nodes=count;
+            afv=true;
+            ArrayReader mask(observed);
+            check(mask.shape()==Dims(r.shape.begin(),r.shape.end()),"observation shape mismatch");
+            Shape lo{},hi{};
+            Array tile;
+            AfvOptions options;
+            options.geometry_path=r.afv_geometry.path;
+            options.source=r.afv_source;
+            options.max_pairs=r.max_pairs;
+            options.lags_um=r.lags_um;
+            options.long_weight=r.long_weight;
+            // Cache a neighbourhood around the most recent miss. Adjacent
+            // stencil corners should not thrash at regular tile boundaries.
+            options.support_at=[&](Shape p) {
+                for (Index d=0;d<3;++d) if (p[d]<lo[d] || p[d]>=hi[d]) {
+                    for (Index k=0;k<3;++k) {
+                        lo[k]=p[k]>16 ? p[k]-16 : 0;
+                        hi[k]=std::min(r.shape[k],lo[k]+32);
+                    }
+                    tile=mask.crop(lo,hi);
+                    break;
+                }
+                auto y=(p[0]-lo[0])*(hi[1]-lo[1])+p[1]-lo[1];
+                double x=tile.data[y*(hi[2]-lo[2])+p[2]-lo[2]];
+                check(x==0 || x==1,"nonbinary observed mask");
+                return x!=0;
+            };
+            afv_pages(r.afv.path,r.shape,r.geometry,r.fibre_weight,options,[&](Constraints&& c) {
+                auto n=c.weights.data.size();
+                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid AFV row count");
+                save_array(shard(rows,"-nodes.npy"),c.nodes,"<i8");
+                save_array(shard(rows,"-coefficients.npy"),c.coefficients);
+                save_array(shard(rows,"-weights.npy"),c.weights);
+                record(Page{rows,rows+n},r.shape);
+                rows+=n;
+            });
+            return;
+        }
+        if (r.qual) {
+            width=16;
+            nodes=count;
+            qual_weight=r.fibre_weight;
+            trace_qual(r.qual.path,r.qual_layout=="ZYX2",observed,r.qual_support.path,r.shape,
+                       r.geometry,qual_weight,r.downsample,[&](QualResult&& q) {
+                const auto n=q.weights.data.size();
+                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid Qual row count");
+                save_array(shard(rows,"-nodes.npy"),q.nodes,"<i8");
+                save_array(shard(rows,"-coefficients.npy"),q.coefficients);
+                record(Page{rows,rows+n},r.shape);
+                rows+=n;
+            },root);
+            return;
+        }
         arrays::unpack_npz(r.constraints.path,root,
                            {"nodes","coefficients","groups","weights","targets","shape_zyx"});
         check(array_shape(root/"shape_zyx.npy")==Dims{3},"invalid constraint grid");
@@ -161,21 +253,7 @@ public:
         }
         for (Index start=0;start<rows;start+=batch) {
             Page page{start,std::min(rows,start+batch)};
-            const auto a=load(page);  // Validate even rows outside every crop.
-            for (auto group:a.groups) if (group>=0) {
-                page.minimum=std::min(page.minimum,group);
-                page.maximum=std::max(page.maximum,group);
-            }
-            for (Index i=0;i<a.nodes.size();++i) if (a.original[i]) {
-                Index n=a.nodes[i];
-                for (Index d=3;d--;) {
-                    const auto x=n%r.shape[d];
-                    n/=r.shape[d];
-                    page.lo[d]=std::min(page.lo[d],x);
-                    page.hi[d]=std::max(page.hi[d],x+1);
-                }
-            }
-            pages.push_back(page);
+            record(page,r.shape);
         }
     }
 

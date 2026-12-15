@@ -1,5 +1,6 @@
 #include "wf/infer_tiles.hpp"
-#include "wf/qual.hpp"
+#include "system_error.hpp"
+#include "qual_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "arrays_detail.hpp"
 
@@ -63,7 +64,7 @@ void regular(const Path& file) {
 }
 void sync_path(const Path& path) {
     const auto fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    require(fd>=0,"cannot sync prediction output");
+    wf::sys::require_io(fd>=0,"cannot sync prediction output");
     const auto rc=fsync(fd);
     require(close(fd)==0 && rc==0,"prediction sync failed");
 }
@@ -79,10 +80,10 @@ void write_json(const Path& path,const Json& value) {
 void publish(const Path& from,const Path& dest) {
     sync_path(from);
 #ifdef __linux__
-    require(!renameat2(AT_FDCWD,from.c_str(),AT_FDCWD,dest.c_str(),RENAME_NOREPLACE),
+    wf::sys::require_io(!renameat2(AT_FDCWD,from.c_str(),AT_FDCWD,dest.c_str(),RENAME_NOREPLACE),
             "cannot publish inference directory");
 #elif defined(__APPLE__)
-    require(!renamex_np(from.c_str(),dest.c_str(),RENAME_EXCL),"cannot publish inference directory");
+    wf::sys::require_io(!renamex_np(from.c_str(),dest.c_str(),RENAME_EXCL),"cannot publish inference directory");
 #else
     throw std::runtime_error("atomic publication unavailable");
 #endif
@@ -92,7 +93,7 @@ struct Stage {
     Path dir;
     explicit Stage(const Path& parent) {
         auto pattern=(parent/".prediction-XXXXXX").string();
-        require(mkdtemp(pattern.data()),"cannot stage predictions");
+        wf::sys::require_io(mkdtemp(pattern.data()),"cannot stage predictions");
         dir=pattern;
     }
     Stage(const Stage&)=delete;
@@ -106,7 +107,7 @@ struct Stage {
 struct Lock {
     int fd;
     explicit Lock(const Path& root):fd(open(root.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY)) {
-        require(fd>=0,"invalid inference directory");
+        wf::sys::require_io(fd>=0,"invalid inference directory");
         if (flock(fd,LOCK_EX|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("busy inference workspace");
@@ -218,7 +219,7 @@ struct Plan {
         shape=dimensions(grid.at("shape_zyx"));
         for (auto n:shape) require(n>=2 && n<=(1ULL<<48),"invalid prediction extent");
         const auto total=arrays::product(shape,(INT64_MAX-256)/8);
-        resident=total<=arrays::max_values/3;
+        resident=total<=arrays::max_values/3 && (!qual || qual_grid_supported(shape,2));
         Object spec=request.object();
         spec.erase("inference_tiles");
         if (!resident) {
@@ -293,7 +294,7 @@ struct Plan {
                     tiles.push_back(std::move(tile));
                 }
     }
-    bool supports_fibres() const { return qual_grid_supported(shape,2); }
+    bool supports_fibres() const { return disk::qual_supported(shape,2); }
 
     Json original_ct_grid() const {
         List origin;
@@ -311,7 +312,8 @@ struct Plan {
     }
 
     Json qual_status() const {
-        if (supports_fibres()) return word("INCLUDED");
+        if (qual_grid_supported(shape,2)) return word("INCLUDED");
+        if (supports_fibres()) return word("DISK_ONLY");
         return word(*std::min_element(shape.begin(),shape.end())<4 ?
                     "AXIS_OUT_OF_RANGE" : "VOLUME_OUT_OF_RANGE");
     }

@@ -2,9 +2,9 @@
   "snapshot": "6413a51647ddc15fd644cb1b91fb347265f32d90",
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
-    "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
-    "cli": "20ff9dfc344a35d8eea354c3e1e481310b334375",
-    "studio": "b158d2f68db38c3be131688fb4999dd895c66c36"
+    "core": "8cb8a06b39195005009e66d7d05da8f1778491e1",
+    "cli": "78f07fcf32b1e91efdbb9979d85f9f28db5add62",
+    "studio": "d99c441b8976fbd7a95ab4ae254af2ba1a80f69a"
   },
   "adaptations": {
     "studio": [
@@ -68,6 +68,7 @@
       "studio/services/api/studio_api/services/artifacts.py",
       "studio/services/api/studio_api/services/capabilities.py",
       "studio/services/api/studio_api/services/experiments.py",
+      "studio/services/api/studio_api/services/failure.py",
       "studio/services/api/studio_api/services/flattening.py",
       "studio/services/api/studio_api/services/mesh_extraction.py",
       "studio/services/api/studio_api/services/paths.py",
@@ -93,6 +94,7 @@
       "studio/tests/integration/test_native_prepared.py",
       "studio/tests/integration/test_oidc_mcp.py",
       "studio/tests/integration/test_public_ct_assets.py",
+      "studio/tests/integration/test_run_lifecycle.py",
       "studio/tests/integration/test_sqlite_recovery.py",
       "studio/tests/unit/test_candidate_identity.py",
       "studio/tests/unit/test_capabilities.py",
@@ -101,6 +103,7 @@
       "studio/tests/unit/test_docker_backup.py",
       "studio/tests/unit/test_docker_deployment.py",
       "studio/tests/unit/test_exited_observation.py",
+      "studio/tests/unit/test_failure_diagnosis.py",
       "studio/tests/unit/test_freeze_image.py",
       "studio/tests/unit/test_install_script.py",
       "studio/tests/unit/test_lasagna_runtime.py",
@@ -190,7 +193,6 @@
       "components/cli/src/winding_field/geometry_native.py",
       "components/cli/src/winding_field/global_pairs.py",
       "components/cli/src/winding_field/global_residual.py",
-      "components/cli/src/winding_field/models.py",
       "components/cli/src/winding_field/native/geometry.cpp",
       "components/cli/src/winding_field/native/qual_spline.cpp",
       "components/cli/src/winding_field/native_mesh.py",
@@ -220,7 +222,6 @@
       "components/cli/src/winding_field/surface_sources.py",
       "components/cli/src/winding_field/tool_settings.py",
       "components/cli/src/winding_field/winding_surface.py",
-      "components/cli/src/winding_field/winding_surface_scroll.py",
       "components/cli/src/winding_field/workflow.py",
       "components/cli/src/winding_field/workflow_plan.py",
       "components/cli/src/winding_field/workflow_products.py",
@@ -254,8 +255,6 @@
       "components/cli/tests/test_surface_sources.py",
       "components/cli/tests/test_verify_tool.py",
       "components/cli/tests/test_wf_wrapper.py",
-      "components/cli/tests/test_winding_surface_cli.py",
-      "components/cli/tests/test_winding_surface_scroll.py",
       "components/cli/tools/bench_solver.py",
       "components/cli/tools/flatboi-recovery/slim-cuda.md",
       "components/cli/tools/install-runtime.sh",
@@ -302,7 +301,7 @@
   },
   "active_file_counts": {
     "core": 213,
-    "cli": 566,
-    "studio": 417
+    "cli": 564,
+    "studio": 419
   }
 }

@@ -1,7 +1,9 @@
+#include "error_text.hpp"
 #include "wf/global.h"
 #include "wf/field.hpp"
 
 #include "arithmetic.hpp"
+#include "field_replay.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,9 +19,9 @@ template<class F> int checked(char* error, F operation) noexcept {
     try {
         return operation();
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "global residual calculation failed");
+        wf::detail::fail(error, "global residual calculation failed");
     }
     return 1;
 }
@@ -56,7 +58,7 @@ struct Crop {
 
 void accumulate(wf_global_v1& state, const wf_field_input_v1& p,
                 const wf_field_input_v1& reference, const uint8_t* observed,
-                size_t count, wf_global_norm_v1& region) {
+                size_t count, wf_global_norm_v1& region,const wf::detail::FieldReplay* extra=nullptr) {
     const Crop crop(state);
     require(state.completed < crop.blocks && p.fixed && p.initial && observed &&
             count == crop.nodes && p.nodes == count && reference.nodes == count &&
@@ -72,8 +74,8 @@ void accumulate(wf_global_v1& state, const wf_field_input_v1& p,
         require(std::isfinite(p.initial[i]) && !std::isinf(p.fixed[i]), "invalid residual values");
         if (std::isfinite(p.fixed[i])) fixed[i] = p.fixed[i];
     }
-    const auto residual = wf::field_residual(p, {p.initial, count});
-    const auto rhs = wf::field_residual(reference, fixed);
+    const auto residual = wf::detail::replay_residual(p,{p.initial,count},extra,false);
+    const auto rhs = wf::detail::replay_residual(reference,fixed,extra,true);
     region = {};
     for (size_t z = crop.begin[0]; z < crop.end[0]; ++z)
         for (size_t y = crop.begin[1]; y < crop.end[1]; ++y)
@@ -110,6 +112,14 @@ void accumulate(wf_global_v1& state, const wf_field_input_v1& p,
                       total.norm <= state.rtol * total.rhs_norm;
 }
 }  // namespace
+
+void wf::detail::replay_global(wf_global_v1& state,const wf_field_input_v1& input,
+                               const uint8_t* observed,size_t count,wf_global_norm_v1& region,
+                               const FieldReplay& extra) {
+    auto next=state;
+    accumulate(next,input,input,observed,count,region,&extra);
+    state=next;
+}
 
 extern "C" int wf_global_next_v1(const wf_global_v1* state, size_t key[3], size_t lo[3],
                                  size_t hi[3], char error[256]) {

@@ -8,14 +8,14 @@
     "C-CLI-006": "a11a0ffde3bd2f496467174e24cfbc6d84221310680fedfa95ccc42fb69a170c",
     "C-CLI-007": "a06c7d8608e667fd863d4ed3220b6a270905249ad26e20af0931abdd5af2f564",
     "C-CLI-008": "68f8c64c6e01a91b0d22599d05e07311bb2ddd65ef9ee596dda564cc28cde584",
-    "C-CLI-009": "ec66c88465ba7892198facff3ca4f4e7735d229736c36d5cc0b466585e39f78c",
+    "C-CLI-009": "9ddd9540b6caa992454acc00ea0ffdc44ac5bfdaefc5c94e1841d2643415ace7",
     "C-GOV-001": "1a80f0495a10ea3459878f5c6d04c92c25e9bb3b5292089aba06a1936c7b635d",
     "C-GOV-002": "67db9ad2ba4ccaf7b146f9aaeec53da5faac2f3a7cb17bd0fb5660ff482bebfd",
     "C-GOV-003": "e3f333926088c7c4e88d0fdc1a5283b0549fae49c8d49ce288ce1e469b24fcf6",
     "C-NUM-001": "14c34e70f3a03e529c3950d6e4fcdc55b26097303c11469bbc7ca167251599ab",
     "C-NUM-002": "ca7f9ea9e6bae776fedfff98b0eaae304f74901c5b82f87eed02e8f7446d42bc",
     "C-NUM-003": "517d77bf00d3ab59e1497a3a8a252b32485efb8ec822921bc298b52c68e38fc5",
-    "C-NUM-004": "1d9e3dda77638413157c51af702ef2d85599fb184b73e13af19342d4b455ca57",
+    "C-NUM-004": "bbb19cfddb82d5fd9e1fbf04073228becab3cb32e4c93b75a028946e4e4c544f",
     "C-NUM-005": "7a3d97c606d3b3c0a744f324d8fa989ddb451ccf4629697986880596578ff729",
     "C-NUM-006": "a9091357366b1772aafb46ae30572122ff145291ee45b92ae662889c554fc89e",
     "C-NUM-007": "936476d1419aca89feaaae8e7338b3acee22755a3924a46e5535c326411860b9",
@@ -38,6 +38,10 @@
     "C-OPS-012": "80cebb1df00c88486f0f24a2b56bf33175a0ec47f1c6fe7d3846d8e2a6a638ef",
     "C-OPS-013": "246e605bf379da95356a4294de1a52eaaeb121e297eff432496b34418296b665",
     "C-OPS-014": "5566b16c9edc6ffcadd72a5258c4e6c6f4994150a3ace5b5e46a086edc61d0f1",
+    "C-OPS-015": "dc87797b36540b3737827dcb23a3a028f4f13cc8f4373b68f55b448409367f4c",
+    "C-OPS-016": "aa8eb18142f903813040fd5dd99426f15cf386052e1df88a8af649bd083c0047",
+    "C-OPS-017": "132af4de476617e277ca3e5c653dda5d13ebac814fd1b5ec4ca46db54b1a03ec",
+    "C-OPS-018": "5e5055667621f7dec0bffbf6a3d02651edeb0bfd1ad51feb4b11732fc3c589fc",
     "C-SDK-001": "7aff5e802e79cb2b41eec32f98ec10a617dc10b700dcab3e016c9434ff7dd623",
     "C-SDK-002": "ee8445b1fae09e0b1d1cc8aa4ae473aca253c22c8698c35851b4ed583db8fbfb",
     "C-SDK-003": "1373a5ed2b071d813cb1c5c9eab4bf196a470ffef90960a4bdf229ddaf4147f3",
@@ -52,10 +56,12 @@
     "C-SDK-012": "9fa490a4c31166a2d88a6799a72c38df72ff28a5ca2d00a5fbdeb4137809c003",
     "C-SDK-013": "0e23bffd931307c0bae2c363411b144fcb1a00ed9b1c91e358f47e997581b898",
     "C-SDK-014": "16f3b27eb13ab740140383a3550f3edb537ba53aaa60c2180b904503f6418561",
-    "C-SDK-015": "a2c5b4cb64d5e9775b9d2dd220cd8fa4e4cde1c2f90b187b5a4b25cb1664c5f7",
+    "C-SDK-015": "1b49e15f07305cad95fa4b6832cf32c8bb24887410dc962818a0e4c97b8e7baa",
     "C-SDK-016": "16d200650a5eb3ffa703c99c00df2bb6531f9534cfdf4e56dcebcc93c982166d",
     "C-SDK-017": "47a42411dfafc0a99282f6a3720fdbde4fbd4640b93725e327c775a7d7e21320",
     "C-SDK-018": "44be83897823ea9e43321d6ea130481fcca17f9104d6c43ca364997a34bfc865",
+    "C-SDK-019": "a79ea64b720cc97df8d734b2c2d58825baa46d66b4374975f29e636f1811b3c1",
+    "C-SDK-020": "c185d297a81a6cfe79db5076540d4f1ad702731255dcb939b8977f495f35a6d9",
     "C-SRC-001": "dcd771e92d6a20fc0aafc7e979a2dcd9f7a278ab6966d75a46f787ddfa0c6dd4",
     "C-SRC-002": "84c15ed126ac535ee1fefe8b9750648b24ee9c0e1a9b47e92e99a5be4744e2dd",
     "C-SRC-003": "a48d6303413877b32b944927830354e7e44df34bc204f049f158dff8751441a0",
@@ -77,7 +83,8 @@
     "C-VOL-013": "3e218220988981f130cb56b54435ae0cf111ac789e706d3dcb02c9aec696d901",
     "C-VOL-014": "a43def5a5050d6d6dcb29aa2d929983868b76029fe70ee7ff7690c8e110b2d7e",
     "C-VOL-015": "fa1c18bb22cdfb46031af88598250097d4d87456134569a5390a4bbecbaacac6",
-    "C-VOL-016": "9ffdb7722a5a6691875fe960aca4705b7405b67bbee99582b8b29f6911cd9098"
+    "C-VOL-016": "9ffdb7722a5a6691875fe960aca4705b7405b67bbee99582b8b29f6911cd9098",
+    "C-VOL-017": "5afd0b49ba7c92b7834512d99ee1380971195feb15f04a71be508d18874d8d0d"
   },
   "requirements": {
     "CLI-001": [
@@ -266,11 +273,11 @@
     ],
     "CLI-047": [
       "MUST",
-      "57463b36af3e189b31489b9f74da2a91581e098126081be0232937d3d8b22db6"
+      "3edb8ee5f1c4b346733f9f2bebd4becabaa78f86601ddbc9a03dde4a11e18aa4"
     ],
     "CLI-048": [
       "MUST",
-      "f2b33173b5d335eae64741b7034f11fd6b3d101d0025b71abb42f738c60c081f"
+      "552bfa51255e40a4316f9d22673581ce1ec992c5f69c452b1dc20bac3e5aac7f"
     ],
     "CLI-049": [
       "MUST",
@@ -287,6 +294,10 @@
     "CLI-052": [
       "MUST",
       "5a698961038d24d17f02237f427f8dc6332602474fa59ad927a815ed578d3195"
+    ],
+    "CLI-053": [
+      "MUST",
+      "ee14811b770de227d013e7e5567060bdf36dd543c5bc2edcb0803f1bf4a68bc7"
     ],
     "GOV-001": [
       "MUST",
@@ -519,6 +530,18 @@
     "NUM-036": [
       "MUST NOT",
       "fab05545e2e21d2aebc2fa13119dd682e6b21bc4a690422f526e1d4966a5eed9"
+    ],
+    "NUM-037": [
+      "MUST",
+      "7343a50968f5d598c6aaa07cbe2d81b12aff5636345a31723b8ffd5cf501bcdc"
+    ],
+    "NUM-038": [
+      "MUST",
+      "ba1be51b228883b3d17872419085db773ab8850ce87879c6b4290971b414b938"
+    ],
+    "NUM-039": [
+      "MUST",
+      "b3abb6b16d553bf2c042b4bbcd0fa45ed71507d593142f4bbeada24dfc01818e"
     ],
     "OPS-001": [
       "MUST",
@@ -768,6 +791,126 @@
       "MUST",
       "c784e141a04d41946f85a9d11959bd6c7df5c08ac9d2d191a19a7836ccb266d7"
     ],
+    "OPS-063": [
+      "MUST",
+      "ad2db39f2094477462e9cdde43df469ba3f77fbd5afe476dfb7ad8c2dfe3d894"
+    ],
+    "OPS-064": [
+      "MUST",
+      "d8c986db1996c4cc6868525b9a09e708777efa81f963ba2d061052e9a389a7f5"
+    ],
+    "OPS-065": [
+      "MUST",
+      "e372a419639d8a8b4f969e8c94e93d14d963452738ad12ba54021f415500b418"
+    ],
+    "OPS-066": [
+      "MUST",
+      "0f7a8ed3fbb3b57570486df3185242b73399c23b6e9ac2c6dab262543484d66e"
+    ],
+    "OPS-067": [
+      "MUST",
+      "ad0782efa6c0e3b8b2745fa7637ac4315193d81514e0bc158d05d005a69073d3"
+    ],
+    "OPS-068": [
+      "MUST",
+      "6a18152556b362432ef34b3c8f6e87e70a6687ddb886cf9cbde0d92c9637bd96"
+    ],
+    "OPS-069": [
+      "MUST",
+      "5cea41d493e52d1eb1dbb0360b67009816d75209291acdb4b53c77dbc5b0f821"
+    ],
+    "OPS-070": [
+      "MUST",
+      "8e14b088a382046b1ff0319d1f0dab7365b295945b155032a0f65e327a88751b"
+    ],
+    "OPS-071": [
+      "MUST NOT",
+      "cf161b9761efe6a180b2c3fed555fc2bd062d9161ef22a4592c9f050484dbac4"
+    ],
+    "OPS-072": [
+      "MUST",
+      "9dab70cb5003bc1180dabb0410116f9560f5f22b3837caf89d9564c76b3b33b9"
+    ],
+    "OPS-073": [
+      "MUST",
+      "05d89ad995de7ac74b8e2a3492f2f35578c96383b3300db4321c1d75333a5608"
+    ],
+    "OPS-074": [
+      "MUST",
+      "8be8d28e98083b33e2f37758bd8f5478b72aa76834fa225e23ed30341d22aa50"
+    ],
+    "OPS-075": [
+      "MUST",
+      "05bc2882719290c2cfe32c693b207d7d4cccd1d752273055f9d68cdeba28dda2"
+    ],
+    "OPS-076": [
+      "MUST NOT",
+      "e5ef2431df0527173fbfad6a9d1a580d8e799a6d154c8b7e49af3cd559ecf166"
+    ],
+    "OPS-077": [
+      "MUST",
+      "8c99363ca71e7a98dd947ec52dd1b20aa80e4d7e5c6af072402ee625eba0e155"
+    ],
+    "OPS-078": [
+      "MUST NOT",
+      "b1eaba723fce507874c7ab7794b932f6941fb1f23e46fbceb239e8990e5ad283"
+    ],
+    "OPS-079": [
+      "MUST",
+      "91ffa709581cd32995f2e290b1c5944a466593955224b05fd955683b255ec85c"
+    ],
+    "OPS-080": [
+      "MUST",
+      "a2e6cf72c586ccabcb54522a611e112976137c7c46ec8f4f984afd5e27887b18"
+    ],
+    "OPS-081": [
+      "MUST",
+      "7115a68513e48270e0230b12491ab487f2fe6f095ff02cae72a759687c071046"
+    ],
+    "OPS-082": [
+      "MUST",
+      "d70385d22bf9567d86435c77c39b3994d30fe8d77ee28f618dd3b4bea94ba376"
+    ],
+    "OPS-083": [
+      "MUST",
+      "83f87bcf34929cf48cb1d51782329f34871ad22f7bef33a4ef54d5bb70bb74e7"
+    ],
+    "OPS-084": [
+      "MUST",
+      "5fca62a23ae19e66dc6319e52589da73f756cd94c02a92c3ff4f0fdceec3c107"
+    ],
+    "OPS-085": [
+      "MUST",
+      "bf877321eac413ef638d0175b423c9a7e29daaaae4485484605ae19a58403c11"
+    ],
+    "OPS-086": [
+      "MUST",
+      "a623c802cc0b62b1cf78e192a983e6491a5faa2ea4db7059b9eaf590e0e99c01"
+    ],
+    "OPS-087": [
+      "MUST",
+      "2d1054a4c91439bdd29cc4005453035d4cf762173afc76327380e51074b09bfb"
+    ],
+    "OPS-088": [
+      "MUST",
+      "79f181db971d7818e05b91a5ae8390e699322773c881cdc77771b62fe65107d1"
+    ],
+    "OPS-089": [
+      "MUST",
+      "cb28aff9ab711b8d6b1c3bcef177add7e5ff49c007793f9a77c94bbacee0692e"
+    ],
+    "OPS-090": [
+      "MUST",
+      "b5ab599c12688c1aad70377e445da4031e94ecaaef86797f6f2623e09b3c5fda"
+    ],
+    "OPS-091": [
+      "MUST",
+      "474a38d91ef891e000d82995f97bd90677a105e387629ef31232f1c5d7acd608"
+    ],
+    "OPS-092": [
+      "MUST",
+      "3692e5368fd1281bc5755f07e3f3e889c59dd8f6a1767ec3607c67955ff6d3ab"
+    ],
     "SDK-001": [
       "MUST",
       "9059839acf0fe4f2ff197cd15a668bf963fa11b047b7ef909ed240e3588056a4"
@@ -987,6 +1130,130 @@
     "SDK-055": [
       "MUST NOT",
       "0e93b0d078ee36a0815783bfeeca66dd69f9d0d7f0879e5dc3813f190c3bb4f6"
+    ],
+    "SDK-056": [
+      "MUST",
+      "015c258dddf96fa87d6a71c2b4eefce109725015729f56be9274a8034bc559c5"
+    ],
+    "SDK-057": [
+      "MUST NOT",
+      "dda0c8ef9bb9112a95e0441cfc0fb8f4e19d63384b3b2f40ccf8427fe8a70926"
+    ],
+    "SDK-058": [
+      "MUST NOT",
+      "6b708b954ea4ebdd73fe001f62b842ad532ae6eb120dcc72e96d6bea31a7bb48"
+    ],
+    "SDK-059": [
+      "MUST",
+      "b9d2c0fd59653ca1358c12e77c02b732cc2acd446e649778b15fd7073d960ff7"
+    ],
+    "SDK-060": [
+      "MUST",
+      "997289fea1cc43d7161510936e2c64dafa1e3c9da0916468dd1b922993bff59f"
+    ],
+    "SDK-061": [
+      "MUST",
+      "97f6f1e8f094baeca2f572d565c7336ed7e64e4e94207be07d291109f06f828b"
+    ],
+    "SDK-062": [
+      "MUST",
+      "9dfb74ab06868ce61aeb7901d13b0b83a85e918a4855ed1701fe8891f0ab54b5"
+    ],
+    "SDK-063": [
+      "MUST",
+      "33f624996224f026c4b0adff9c321f0c53fd199939c6fd768a65a6f21347386a"
+    ],
+    "SDK-064": [
+      "MUST",
+      "479cf381e7c910a3e39067c452f2e08cc7d3caa37a71865c0a46d2a6e8e8e640"
+    ],
+    "SDK-065": [
+      "MUST",
+      "f8c68dd5000b6acdf0041c9e44dd42aaafa4e00a96fa4f23a769b48d9366f64a"
+    ],
+    "SDK-066": [
+      "MUST NOT",
+      "9e5bf62b78d2cb32341be4b0a1239a130f5cf6f332a3cdb764526b801a0399c9"
+    ],
+    "SDK-067": [
+      "MUST",
+      "838c939a531c82be82bd933d60fce629c643fe1dfee7a3b9fcef7907a906e4c3"
+    ],
+    "SDK-068": [
+      "MUST",
+      "9447070c8155a652b88321e916733e1a3435e65fa983db435acb6be011e91b62"
+    ],
+    "SDK-069": [
+      "MUST",
+      "009b8a9d1272017de6406644df848779d96bc8332e27176402f49e0aeafc1c63"
+    ],
+    "SDK-070": [
+      "MUST",
+      "127ef31480f244cda4e8debb0bea5f50d223f976abd3047f4cec93725de324ee"
+    ],
+    "SDK-071": [
+      "MUST",
+      "2791c9715c890f2b9a8e831d2b6783a767844a661deb7a558f0412da0cf97559"
+    ],
+    "SDK-072": [
+      "MUST",
+      "490fdfb467c49c8e913623d089d9f4d0b995e95e4dff2611f735a25b799154f0"
+    ],
+    "SDK-073": [
+      "MUST",
+      "2af1651dab00e22ec611bbea9ef8a21213fb221abbb88a01e482fe6658763ab5"
+    ],
+    "SDK-074": [
+      "MUST",
+      "2d42d2d1930cf0b629e9643547d179579cc619a874ad675e97e43382a22cafad"
+    ],
+    "SDK-075": [
+      "MUST",
+      "015add9e149bf7c80f1d7fa8e72fd45ad4bc9f142aa6c5a90f6d243a2a1cbbbf"
+    ],
+    "SDK-076": [
+      "MUST",
+      "20b3bd5e67cc6cdb274f55888e6c11114f91e09a0d04794ab82c8f0570bf7eca"
+    ],
+    "SDK-077": [
+      "MUST NOT",
+      "3e1235eb7d0f8f3a0f40e96adfc00a69d5b11825b7fa657b627255c32e42ea45"
+    ],
+    "SDK-078": [
+      "MUST",
+      "ae73ac865d29f4258dc7283614529469d7a25cced1b65d33b0613a87752de0d0"
+    ],
+    "SDK-079": [
+      "MUST",
+      "d5ca3eb012ff01d090031773d67b7071ff9e93355bb31534de93a556a1cc575d"
+    ],
+    "SDK-080": [
+      "MUST",
+      "c2452edabb0708fb56f3120b0823543fe64ea4981bcdc91ffc8f29423ca608ec"
+    ],
+    "SDK-081": [
+      "MUST",
+      "b80d340f99134fa4a5c691f84fc6e6ae5459e54fac33b07f642ae523206ec2dd"
+    ],
+    "SDK-082": [
+      "MUST",
+      "5682cf71484d5a3e3344363f6d90b96f7f444c9ce61f666eb1430e2a0dc19ef2"
+    ],
+    "SDK-083": [
+      "MUST",
+      "081c065600e817a48f7382636c8f5919f320a45eb11abd1b76d45b6dcda87346"
+    ],
+    "SDK-084": [
+      "MUST",
+      "93ed4374e81cbcd3516d1dfe75004014196aa634e2a2dd4b2f2359613f35afcc"
+    ],
+    "SDK-085": [
+      "MUST",
+      "5da620e5d66f41c7a894de61e25e2d3b61dec5027064c5a96323290588ed4730"
+    ],
+    "SDK-086": [
+      "MUST",
+      "01fbd0eaf4e98af8ce07b27a14a46460ebe7ef7e1e6145daebce96ea8cfad1cb"
     ],
     "SRC-001": [
       "MUST",
@@ -1375,6 +1642,22 @@
     "VOL-062": [
       "MUST",
       "f34fff6c612259e1dd356b040fc019dea84d8ac3a708b07c1aa3d7b51921f715"
+    ],
+    "VOL-063": [
+      "MUST",
+      "c958ce563b3b21e3e73a40ea485060cacf0708b30095cc5de3df13c880c1bba3"
+    ],
+    "VOL-064": [
+      "MUST",
+      "72ea498f0875d3267f9e33b070b957640c9b13b78e1ae73176d335defc6f64c2"
+    ],
+    "VOL-065": [
+      "MUST",
+      "a8c8c05eee97b7aee2eddc4bcb84a9cc611b9cf1ef15fd4c73cdebb9143d049d"
+    ],
+    "VOL-066": [
+      "MUST",
+      "3b9648ab14db6fbc39adec78e3448900d55dbf4a5c56a57c824a64efb61103c9"
     ]
   },
   "schema": "sprezzatura-spec-1"

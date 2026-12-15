@@ -65,6 +65,10 @@ invalid block sizes, discontinuous segments and mismatched repeated endpoints.
    endpoints through physical coordinates before testing for cuts.
 4. The reader samples each retained edge uniformly in physical space,
    including both endpoints. The step never exceeds the minimum grid pitch.
+   The [short-edge sampler](native-product-inputs.md#sample-physical-fibre-paths)
+   divides the sample index by the interval count before scaling the
+   displacement when any coordinate has a zero step. This can change the
+   last bits of older short-pair weights. Rebuild cached rows after upgrading.
    Each pair yields one 16-slot row. The first eight slots hold the first
    endpoint's weights. The remaining slots negate the second endpoint's
    weights. Binary64 stencil normalization preserves the constant-field
@@ -80,8 +84,52 @@ sets the cosine threshold in [−1, 1]. The reader writes the optional
 
 The default maximum is 1,048,576 pairs. Exceeding the configured budget
 fails the whole call. A fully clipped input produces empty constraint arrays.
-The reader keeps the resulting rows in memory. It saves no imported curves,
-prediction embeddings, fibre labels or import resume ledger.
+The resident reader keeps the resulting rows in memory.
+
+## Global pairs and long pairs
+
+The resident solver and [disk sweeps](native-sweeps.md) accept this recipe
+fragment. The AFV file in this example contains its own calibration.
+
+```json
+{
+  "fibres": {
+    "afv": "scan.afv",
+    "weight": 3,
+    "lags_um": [90, 180],
+    "long_weight": 1,
+    "max_pairs": 1048576
+  }
+}
+```
+
+Omit `lags_um` and `long_weight` for short pairs only. To add long pairs,
+give 1 to 64 positive distances in micrometres. The default long weight is 1.
+The pair budget covers short and long rows together.
+
+The reader samples the entire prepared grid before a sweep. It emits short
+pairs first. A second pass visits each continuous supported run in fibre
+order. It restarts the distance at each support gap, grid exit or winding
+cut. AFV blocks of one fibre must share an exact endpoint. For each lag in
+request order, a pair starts at zero and then at steps of half the lag.
+The other endpoint is one lag farther along the piecewise linear curve.
+Interpolation computes the segment slope before multiplying by the
+distance from the segment start. Reversing this order changed the
+binary64 weights on an angled [comparison fibre](../tests/native_fibres.py).
+Regenerate long-pair rows when comparing against an older executable.
+Both endpoints must fit on the run. Their straight-line distance must reach
+the minimum grid pitch. Long pairs are experimental.
+
+The C++ function `afv_pages` sends up to 4,096 rows per call to a sink.
+Discard all pages if the function throws. Each supported run for long
+pairs can contain up to 1,048,576 vertices. Disk sweeps cache a support
+region of at most 32 nodes per axis and write private stencil pages.
+A window can use a row through either endpoint. The solver reads the far
+endpoint from the global iterate. For dense CPU or CUDA windows, use
+[`solver.spill_rows`](native-sweeps.md#page-the-local-rows) to page the local matrix.
+Sweeps rebuild the pages on restart. They accept AFV v1 directly and do
+not read historical Python pair catalogs. Use a resident recipe for
+prediction-based winding cuts.
 
 ## Evidence
 
@@ -89,6 +137,7 @@ The [AFV test](../tests/native/afv.cpp) builds SQLite fixtures in a private
 temporary directory. Cases include embedded and explicit geometry, nonzero
 origins, anisotropic spacing, multi-block continuity and fractional stencils.
 The suite checks clipping in both directions, holes, winding cuts and
-invalid inputs. It independently verifies a constrained CPU solve.
+invalid inputs. It checks lag interpolation on a bend, paging, sweep restart,
+streamed verification and agreement with a resident CPU solve.
 After building the workflow tests, run
 `ctest --test-dir build -R '^workflow-afv$' --output-on-failure`.

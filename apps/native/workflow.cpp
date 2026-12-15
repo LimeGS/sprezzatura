@@ -1,8 +1,27 @@
 #include "wf/pipeline.hpp"
+#include "wf/events.hpp"
 #include "wf/calibration.hpp"
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
 #include "wf/uvw.hpp"
+#include "wf/spiral_quality.hpp"
+#include "wf/surface_audit.hpp"
+#include "wf/recovery.hpp"
+#include "wf/range.hpp"
+#include "wf/disk.hpp"
+#include "wf/lasagna_export.hpp"
+#include "wf/guide.hpp"
+#include "wf/topology.hpp"
+#include "wf/surface_charts.hpp"
+#include "wf/handles.hpp"
+#include "wf/chart_checkpoint.hpp"
+#include "wf/atlas.hpp"
+#include "wf/pyramid.hpp"
+#include "wf/arrival.hpp"
+#include "wf/uvw_query.hpp"
+#include "wf/split_afv.hpp"
+#include "wf/evaluation.hpp"
+#include "wf/splice.hpp"
 #include "wf/arrays.hpp"
 #include "wf/fetch.hpp"
 #include "wf/render.hpp"
@@ -12,6 +31,7 @@
 #include "wf/stream_verify.hpp"
 #include "wf/inference.hpp"
 #include "wf/infer_tiles.hpp"
+#include "wf/fibre_stream.hpp"
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
 #include "worker.hpp"
@@ -20,8 +40,15 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
+#include <thread>
+#include <cerrno>
 #include <csignal>
+#include <cstring>
+#include <system_error>
+#include <unistd.h>
 #include <fstream>
+#include <map>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -38,7 +65,47 @@ using namespace wf::flow;
 namespace fs=std::filesystem;
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
-void signal_stop(int sig) { stopped.store(sig,std::memory_order_relaxed); }
+// The first SIGINT or SIGTERM requests a pause at the next checkpoint. A
+// second one ends the process at once: staged work is never published, so
+// committed checkpoints stay valid.
+void signal_stop(int sig) {
+    if (stopped.exchange(sig,std::memory_order_relaxed)) {
+        std::signal(sig,SIG_DFL);
+        std::raise(sig);
+        return;
+    }
+    static constexpr char note[]=
+        "sprezzatura: stopping at the next checkpoint; send the signal again to exit now\n";
+    [[maybe_unused]] auto n=::write(2,note,sizeof(note)-1);
+}
+
+// Classify a failure for the event log and stderr. The exit code stays 1.
+// resource: out of memory, disk or descriptors; free them and resume.
+// io: another system or file error. input: a rejected argument or input.
+std::string error_class(const std::exception& e) {
+    if (dynamic_cast<const std::bad_alloc*>(&e)) return "resource";
+    if (dynamic_cast<const std::ios_base::failure*>(&e)) return "io";
+    if (const auto* s=dynamic_cast<const std::system_error*>(&e)) {
+        const auto& c=s->code();
+        if (c.category()==std::generic_category() || c.category()==std::system_category())
+            switch (c.value()) {
+                case ENOSPC: case EDQUOT: case ENOMEM: case EMFILE: case ENFILE: return "resource";
+                default: break;
+            }
+        return "io";
+    }
+    if (dynamic_cast<const std::invalid_argument*>(&e)) return "input";
+    return "failure";
+}
+
+std::string error_text(const std::exception& e) {
+    std::string text=e.what();
+    if (dynamic_cast<const std::bad_alloc*>(&e)) text="out of memory ("+text+")";
+    // A stream reports only "iostream error". Add the last system error.
+    if (dynamic_cast<const std::ios_base::failure*>(&e) && errno)
+        text+=" (last system error: "+std::string(std::strerror(errno))+")";
+    return text;
+}
 
 constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura doctor
@@ -56,15 +123,40 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
   sprezzatura [prepared] verify --output DIR [--chunk N]
   sprezzatura status --output DIR
+  sprezzatura monitor --output DIR | --log FILE [--once] [--interval SECONDS]
+  sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
+  sprezzatura fibres --config FIBRES.json --provider ABS_PATH --checkpoint FILE
+                     [--device cuda:0[,cuda:1...]] --output NEW_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
-  sprezzatura scroll solve --config FILE --output DIR [--sweeps N]
+  sprezzatura scroll solve --config FILE --output DIR [--sweeps N] [--keep-sweeps K]
   sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
   sprezzatura scroll verify --output DIR [--chunk N]
   sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
+  sprezzatura prepare-chart --config FILE --output NEW_DIR
+  sprezzatura export-lasagna --config FILE --output NEW_DIR
+  sprezzatura tifxyz-guide --config FILE --output NEW_DIR
+  sprezzatura field-topology --config FILE --output NEW_DIR
+  sprezzatura split-charts --config FILE --output NEW_DIR
+  sprezzatura cut-handles --input FILE --output NEW_DIR [--collar F]
+  sprezzatura recover-chart --config FILE --output NEW_DIR
+  sprezzatura recover-tiles --config FILE --output NEW_DIR
+  sprezzatura build-atlas --config FILE --output NEW_DIR
+  sprezzatura build-pyramid --component DIR --output NEW_DIR
+  sprezzatura decimate-obj --input FILE --factor N --output NEW_DIR
+  sprezzatura solve-arrival --config FILE --output NEW_DIR
+  sprezzatura query-uvw --config FILE --output NEW_DIR
+  sprezzatura split-afv --config FILE --output NEW_DIR
+  sprezzatura export-afv --config FILE --output NEW_DIR
+  sprezzatura split-fibres --config FILE --output NEW_DIR
+  sprezzatura split-geometry --config FILE --output NEW_DIR
+  sprezzatura splice-turns --config FILE --output NEW_DIR
+  sprezzatura extract-range|join-ranges|cut-range --config FILE --output NEW_DIR
+  sprezzatura recover-field --config FILE --output NEW_DIR
+  sprezzatura spiral-quality|audit-surface --config FILE --output NEW_DIR
   sprezzatura calibrate-spiral|correct-field --config FILE --output NEW_DIR
   sprezzatura export-spiral-crossings|export-uvw --config FILE --output DIR
   sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
@@ -75,7 +167,8 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura wfrows --help
 
 All inputs are local unless explicit fetch is enabled. A run never falls back
-to another numerical backend. Prepared session budgets are absolute. Exit 3
+to another numerical backend. monitor and report read the local event log only.
+Exit 5 from monitor means an active warning and exit 6 a failed or lost run. Prepared session budgets are absolute. Exit 3
 from verify means paused. Exit 4 from scroll verify means the field failed the global tolerance. Physical review always requires separate evidence.
 )";
 
@@ -195,20 +288,63 @@ std::string demo(const Path& path) {
     RunOptions o;
     o.output=path/"run";
     o.binary_sha256=binary_hash();
-    o.stop=[] { return stopped.load()!=0; };
+    o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
     auto result=run(read_recipe(parse_json(request),path),o);
     if (parse_json(result).at("status").str()!="COMPLETE") return result;
     return verify(o);
 }
 
+std::string reported;
 int emit(const std::string& json,int code=0) {
     std::cout << json << '\n' << std::flush;
     if (!std::cout) throw std::runtime_error("cannot write result");
+    if (events::active()) {
+        // Record the published status. A result without one keeps the field empty.
+        try {
+            const auto value=parse_json(json);
+            if (value.is_object() && value.has("status") && value.at("status").is_string())
+                reported=value.at("status").str();
+        } catch (const std::exception&) {}
+    }
     return stopped.load()?128+stopped.load():code;
 }
+
+// Monitoring must not block the science. Report a log that cannot open.
+void start_log(const std::string& command,const Path& output) {
+    try {
+        const auto file=events::log_path(output);
+        if (file.empty()) return;
+        events::open(file,command,binary_hash(),output,events::limits_from_environment());
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::exception& e) {
+        std::cerr << "sprezzatura: " << e.what() << '\n';
+    }
+}
+int dispatch(int argc,char** argv);
 } // namespace
 
-int main(int argc,char** argv) try {
+int main(int argc,char** argv) {
+    try {
+        const int code=dispatch(argc,argv);
+        events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
+        return code;
+    } catch (const std::exception& e) {
+        const auto kind=error_class(e), text=error_text(e);
+        events::error(text,kind);
+        events::close("error",1,reported);
+        std::cerr << "sprezzatura: " << kind << " error: " << text << '\n';
+        return 1;
+    } catch (...) {
+        events::error("unknown failure","failure");
+        events::close("error",1,reported);
+        std::cerr << "sprezzatura: failure error: unknown failure\n";
+        return 1;
+    }
+}
+
+namespace {
+int dispatch(int argc,char** argv) {
     if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
         std::cout << help;
         return 0;
@@ -252,6 +388,36 @@ int main(int argc,char** argv) try {
             throw Error("unsupported prepared command");
     }
     Args args(argc,argv,prepared||scroll?3:2);
+    using Operation=std::string (*)(const Path&,const Path&);
+    static const std::map<std::string,Operation> operations{
+        {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
+        {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
+        {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
+        {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
+        {"prepare-chart",prepare_chart},
+        {"export-lasagna",export_lasagna},
+        {"tifxyz-guide",project_guide},
+        {"field-topology",field_topology},
+        {"split-charts",split_charts},
+        {"recover-chart",import_checkpoint},
+        {"recover-tiles",continue_export},
+        {"build-atlas",build_atlas},
+        {"solve-arrival",solve_arrival},
+        {"query-uvw",query_uvw},
+        {"split-afv",split_afv},
+        {"export-afv",export_afv},
+        {"split-fibres",split_fibres},
+        {"split-geometry",split_geometry},
+        {"splice-turns",splice_turns},
+    };
+    // Config operations are atomic. Keep the default interrupt action for
+    // them and for commands that do not support a pause checkpoint.
+    static const std::set<std::string> no_checkpoint{
+        "build-pyramid","decimate-obj","cut-handles","recover-field","fetch-zarr",
+        "hash","inspect","verify-tifxyz","doctor","plan","status"};
+    if (!scroll && !prepared && (operations.contains(command) || no_checkpoint.contains(command)) &&
+        (std::signal(SIGINT,SIG_DFL)==SIG_ERR || std::signal(SIGTERM,SIG_DFL)==SIG_ERR))
+        throw std::runtime_error("cannot configure cancellation");
     if (command=="doctor") {
         args.check();
         return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
@@ -264,6 +430,41 @@ int main(int argc,char** argv) try {
         if (command=="inspect") return emit(inspect(path));
         verify_tifxyz(path);
         return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+    }
+    if (command=="monitor" || command=="report") {
+        if (args.has("--log")==args.has("--output")) throw Error("expected exactly one of --output and --log");
+        Path log;
+        if (args.has("--log")) log=fs::absolute(args.take("--log"));
+        else {
+            const Path requested=fs::absolute(args.take("--output"));
+            log=events::log_path(fs::weakly_canonical(requested.parent_path())/requested.filename());
+            if (log.empty()) throw Error("the event log is disabled, use --log");
+        }
+        if (command=="report") {
+            args.check();
+            return emit(events::report(log));
+        }
+        const bool once=args.has("--once");
+        if (once) args.take("--once");
+        double interval=5;
+        if (args.has("--interval")) {
+            interval=parse_json(args.take("--interval")).number();
+            if (!(interval>=0.05 && interval<=3600)) throw Error("expected interval in 0.05..3600 seconds");
+        }
+        args.check();
+        for (;;) {
+            const auto view=events::snapshot(log);
+            const int code=events::exit_code(view);
+            const auto state=parse_json(view).at("state").str();
+            const bool open=state=="running" || state=="warning" || state=="unknown";
+            if (once) return emit(view,code);
+            std::cout << events::describe(view) << '\n' << std::flush;
+            if (!std::cout) throw std::runtime_error("cannot write result");
+            if (!open) return code;
+            for (double waited=0; waited<interval && !stopped.load(); waited+=0.05)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (stopped.load()) return 128+stopped.load();
+        }
     }
     if (scroll && command=="plan") {
         auto config=args.take("--config");
@@ -280,14 +481,35 @@ int main(int argc,char** argv) try {
     if (requested.filename()=="." || requested.filename()==".." || !requested.has_filename())
         throw Error("expected a named output directory");
     o.output=fs::canonical(requested.parent_path())/requested.filename();
-    if (command=="calibrate-spiral" || command=="correct-field" ||
-        command=="export-spiral-crossings" || command=="export-uvw") {
+    // Read-only commands leave no record beside the workflow.
+    if (command!="status" && command!="verify")
+        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
+    if (command=="recover-field") {
         const auto config=args.take("--config");
         args.check();
-        if (command=="calibrate-spiral") return emit(calibrate_spiral(config,o.output));
-        if (command=="correct-field") return emit(correct_field(config,o.output));
-        if (command=="export-spiral-crossings") return emit(export_spiral_crossings(config,o.output));
-        return emit(export_uvw(config,o.output));
+        return emit(recover_field(config,o.output,binary_hash()));
+    }
+    if (command=="build-pyramid") {
+        const auto dir=args.take("--component");
+        args.check();
+        return emit(build_pyramid(dir,o.output));
+    }
+    if (command=="decimate-obj") {
+        const auto input=args.take("--input");
+        const auto factor=parse_json(args.take("--factor")).size_value();
+        args.check();
+        return emit(decimate_obj(input,o.output,factor));
+    }
+    if (command=="cut-handles") {
+        const auto input=args.take("--input");
+        const double width=args.has("--collar")?parse_json(args.take("--collar")).number():0.25;
+        args.check();
+        return emit(prepare_handles(input,o.output,width));
+    }
+    if (auto op=operations.find(command); op!=operations.end()) {
+        const auto config=args.take("--config");
+        args.check();
+        return emit(op->second(config,o.output));
     }
     if (command=="demo") { args.check(); return emit(demo(o.output)); }
     if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }
@@ -300,7 +522,7 @@ int main(int argc,char** argv) try {
         return emit(R"({"status":"PASS","source":"pinned-zarr"})");
     }
     o.binary_sha256=binary_hash();
-    o.stop=[] { return stopped.load()!=0; };
+    o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
     if (scroll && command=="prepare") {
         auto config=args.take("--config");
         args.check();
@@ -309,6 +531,11 @@ int main(int argc,char** argv) try {
     if (scroll && (command=="solve" || command=="run")) {
         auto config=args.take("--config");
         if (args.has("--sweeps")) o.iterations=parse_json(args.take("--sweeps")).size_value();
+        if (args.has("--keep-sweeps")) {
+            if (command!="solve") throw Error("--keep-sweeps applies to scroll solve");
+            o.keep_sweeps=parse_json(args.take("--keep-sweeps")).size_value();
+            if (!*o.keep_sweeps) throw Error("--keep-sweeps must keep at least one sweep");
+        }
         args.check();
         return emit(command=="solve" ? scroll_solve(config,o) : scroll_run(config,o));
     }
@@ -319,6 +546,13 @@ int main(int argc,char** argv) try {
         args.check();
         auto execute=command=="infer" ? infer : infer_tiles;
         return emit(execute(config,provider,weights,model,device,o));
+    }
+    if (command=="fibres") {
+        const auto provider=args.take("--provider"), config=args.take("--config");
+        const auto weights=args.take("--checkpoint");
+        const auto device=args.has("--device")?args.take("--device"):"cpu";
+        args.check();
+        return emit(fibre_stream(config,provider,weights,device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");
@@ -361,7 +595,5 @@ int main(int argc,char** argv) try {
         else o.until=command;
     }
     return emit(run(r,o));
-} catch (const std::exception& e) {
-    std::cerr << "sprezzatura: " << e.what() << '\n';
-    return 1;
 }
+} // namespace

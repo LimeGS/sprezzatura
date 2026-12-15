@@ -38,6 +38,9 @@ struct AfvOptions {
     std::size_t* cuts = nullptr; // optional output, written only on success
     Shape winding_shape{};
     const Geometry* winding_grid = nullptr; // separate calibrated map grid
+    std::vector<double> lags_um{}; // optional same-fibre arc lengths in request order
+    double long_weight = 1;
+    std::function<bool(Shape)> support_at{}; // alternative to support, in grid ZYX
 };
 
 // Keep the AFV v1 database, masks, tiles and callbacks valid and unchanged
@@ -48,5 +51,9 @@ struct AfvOptions {
 // nonnegative weight. A pair limit violation throws without returning rows.
 Constraints afv_constraints(const Path& file, Shape shape, const Geometry& grid,
                             double weight = 1.0, const AfvOptions& options = {});
+
+// Streams at most 4096 rows at a time. Discard every page if the call throws.
+void afv_pages(const Path& file, Shape shape, const Geometry& grid, double weight,
+               const AfvOptions& options, const std::function<void(Constraints&&)>& emit);
 
 } // namespace wf::flow

@@ -1,101 +1,16 @@
 #include "wf/afv.hpp"
+#include "wf/arrays.hpp"
+#include "wf/sweeps.hpp"
+#include "wf/stream_verify.hpp"
 
 #include <bit>
 #include <chrono>
 #include <cmath>
-#include <cstdint>
-#include <dlfcn.h>
-#include <fstream>
-#include <iostream>
-#include <stdexcept>
+#include "afv_fixture.hpp"
 
-struct sqlite3;
 namespace {
-using namespace wf::flow;
-using Index = std::size_t;
 constexpr Shape shape{8,8,24};
 constexpr Geometry grid{{100,200,300},{9,9,9}};
-
-void check(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
-}
-template<class F> void reject(F run) {
-    try { run(); } catch (const std::invalid_argument&) { return; }
-    throw std::runtime_error("invalid AFV accepted");
-}
-
-struct Fixture {
-    Path folder = std::filesystem::temp_directory_path() /
-        ("wf-afv-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    Path path = folder / "sample ?#%23.afv", frame = folder / "geometry.json";
-#ifdef __APPLE__
-    void* lib = dlopen("/usr/lib/libsqlite3.dylib", RTLD_NOW | RTLD_LOCAL);
-#else
-    void* lib = dlopen("libsqlite3.so.0", RTLD_NOW | RTLD_LOCAL);
-#endif
-    Fixture() {
-        check(lib && std::filesystem::create_directory(folder), "cannot create AFV test fixture");
-    }
-    ~Fixture() {
-        dlclose(lib);
-        std::error_code ec;
-        std::filesystem::remove_all(folder, ec);
-    }
-    void exec(const std::string& sql) const {
-        using Callback = int(*)(void*,int,char**,char**);
-        auto open = reinterpret_cast<int(*)(const char*,sqlite3**)>(dlsym(lib, "sqlite3_open"));
-        auto run = reinterpret_cast<int(*)(sqlite3*,const char*,Callback,void*,char**)>(
-            dlsym(lib, "sqlite3_exec"));
-        auto close = reinterpret_cast<int(*)(sqlite3*)>(dlsym(lib, "sqlite3_close"));
-        check(open && close && run, "cannot load SQLite test helpers");
-        sqlite3* db = nullptr;
-        int result = open(path.c_str(), &db);
-        if (!result) result = run(db, sql.c_str(), nullptr, nullptr, nullptr);
-        check(!close(db) && !result, "cannot write AFV test fixture");
-    }
-    static std::string blob(std::initializer_list<Vec> points) {
-        std::string bytes = "X'";
-        constexpr char hex[] = "0123456789ABCDEF";
-        for (auto p : points) for (double value : p) {
-            auto word = std::bit_cast<std::uint64_t>(value);
-            for (int j = 0; j < 8; ++j) {
-                bytes += hex[(word >> 4) & 15];
-                bytes += hex[word & 15];
-                word >>= 8;
-            }
-        }
-        return bytes + "'";
-    }
-    void make(bool embedded = false) const {
-        std::filesystem::remove(path);
-        exec(R"(
-            PRAGMA application_id=1447249475;
-            PRAGMA user_version=1;
-            CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-            CREATE TABLE fibers(id INTEGER PRIMARY KEY,point_count INTEGER,annotation TEXT);
-            CREATE TABLE blocks(id INTEGER PRIMARY KEY,fiber_id INTEGER,first_segment INTEGER,
-                                points BLOB,UNIQUE(fiber_id,first_segment));
-            INSERT INTO metadata VALUES
-              ('root','{"coordinate_order":"XYZ","coordinate_units":"voxel","coordinate_base_shape_zyx":[8,8,24],"vc_open_data_source_coordinate_level":0,"source":"s3://scan/data set"}'),
-              ('complete','true'),('fiber_count','1'),('block_count','2'),('point_count','3');
-            INSERT INTO fibers VALUES (7,3,'{}');
-            INSERT INTO blocks VALUES (1,7,0,)" + blob({{1,2,3},{3,2,3}}) +
-            "),(2,7,1," + blob({{3,2,3},{5,2,3}}) + ");");
-        if (embedded) exec(R"(INSERT INTO metadata VALUES ('frame',
-            '{"coordinate_order":"XYZ","units":"selected-source voxels","level":0,
-              "origin_xyz_um":[100,200,300],"spacing_xyz_um":[9,9,9],
-              "source":{"source":"s3://scan/data set","level":0,"shape":[8,8,24],
-              "origin_xyz":[100,200,300],"spacing_xyz":[9,9,9]}}');)");
-        std::ofstream(frame) <<
-            R"({"source":"s3://scan/data set","origin_xyz_um":[100,200,300],"spacing_xyz_um":[9,9,9]})";
-    }
-    void single_edge(Vec a, Vec b) const {
-        exec("DELETE FROM blocks; UPDATE fibers SET point_count=2;"
-             "UPDATE metadata SET value='1' WHERE key='block_count';"
-             "UPDATE metadata SET value='2' WHERE key='point_count';"
-             "INSERT INTO blocks VALUES(1,7,0," + blob({a,b}) + ");");
-    }
-};
 
 void expect_row(const Constraints& c, Index row, Index start) {
     for (Index k = 0; k < 16; ++k) {
@@ -104,6 +19,149 @@ void expect_row(const Constraints& c, Index row, Index start) {
         check(c.coefficients.data.at(i) == expected, "wrong integral constraint");
         if (expected) check(c.nodes.data.at(i) == start + k/8, "wrong endpoint node");
     }
+}
+
+void long_pairs(const Fixture& f) {
+    f.make(true);
+    AfvOptions o;
+    o.lags_um={18,36};
+    o.long_weight=7;
+    const auto rows=afv_constraints(f.path,shape,grid,3,o);
+    check(rows.weights.data==std::vector<double>{3,3,3,3,7,7,7,7},"AFV lag weights/count");
+    Index base=(3*8+2)*24+1;
+    for (Index i=0;i<4;++i) {
+        expect_row(rows,i,base+i);
+        Index k=(i+4)*16, start=base+(i==3 ? 0 : i);
+        check(rows.nodes.data[k]==start && rows.nodes.data[k+8]==start+(i==3 ? 4 : 2) &&
+              rows.coefficients.data[k]==1 && rows.coefficients.data[k+8]==-1,
+              "AFV lag or order");
+    }
+    o.max_pairs=7;
+    reject([&]{afv_constraints(f.path,shape,grid,3,o);});
+    o.max_pairs=8;
+    o.support_at=[&](Shape p){return p[2]!=3;};
+    check(afv_constraints(f.path,shape,grid,3,o).weights.data==std::vector<double>{3,3},
+          "AFV long pair crossed an unsupported cell");
+    o.support_at={};
+    o.lags_um={0};
+    reject([&]{afv_constraints(f.path,shape,grid,3,o);});
+    o.lags_um={36};
+    f.exec("UPDATE blocks SET points="+Fixture::blob({{3,2,3},{1,2,3}})+" WHERE id=2");
+    check(afv_constraints(f.path,shape,grid,3,o).weights.data.size()==4,"short chord accepted");
+    f.make(true);
+    f.exec("UPDATE blocks SET points="+Fixture::blob({{3,2,3},{3,4,3}})+" WHERE id=2");
+    o.lags_um={22.5};
+    const auto bend=afv_constraints(f.path,shape,grid,3,o);
+    check(bend.weights.data.size()==6,"bent fibre count");
+    auto endpoint=[&](Index start,double sign) {
+        Vec p{};
+        for (Index k=start;k<start+8;++k) {
+            auto node=Index(bend.nodes.data[k]);
+            for (Index j=0;j<3;++j) {
+                p[j]+=sign*bend.coefficients.data[k]*(node%shape[2-j]);
+                node/=shape[2-j];
+            }
+        }
+        return p;
+    };
+    check(endpoint(72,-1)==Vec{3,2.5,3} && endpoint(80,1)==Vec{2.25,2,3} &&
+          endpoint(88,-1)==Vec{3,3.75,3},"arc interpolation or stride");
+    f.single_edge({1,2,3},{5,2,3});
+    o.max_pairs=8192;
+    o.lags_um={18};
+    const Geometry fine{{100,200,300},{9./1024,9,9}};
+    Index total=0;
+    afv_pages(f.path,{8,8,8192},fine,3,o,[&](Constraints&& c) {
+        auto n=c.weights.data.size();
+        check(n==(total==0 ? 4096 : 3) && c.nodes.shape==std::vector<Index>{n,16} &&
+              c.weights.data.front()==(total ? 7 : 3),"invalid AFV page");
+        total+=n;
+    });
+    check(total==4099,"incomplete AFV pages");
+
+    // Frozen from winding_field.long_pairs.chain_pairs and Core's
+    // constraint_stencils. Interpolating the distance ratio first loses bits.
+    f.make();
+    f.single_edge({0,1,2},{2.75,2.75,1});
+    std::ofstream(f.frame)<<
+        R"({"source":"scan","origin_xyz_um":[10,-2,4],"spacing_xyz_um":[1,2,0.5]})";
+    o.geometry_path=f.frame;
+    o.lags_um={1};
+    const auto angled=afv_constraints(f.path,{4,5,7},{{10,-2,4},{1,2,.5}},2,o);
+    const auto j=(9+4)*16+8; // Nine short rows, then the pair from 2 to 3 μm.
+    check(angled.nodes.data.at(j)==50 && angled.coefficients.data.at(j)==-0x1.6720c6e1d9e50p-4,
+          "AFV long-pair interpolation order");
+    f.single_edge({0,1,2},{2.5625,1,2});
+    const auto axis=afv_constraints(f.path,{4,5,7},{{10,-2,4},{1,2,.5}},2,{f.frame});
+    check(axis.coefficients.data.at(4*16+8)==-0x1.baaaaaaaaaaa0p-1,
+          "AFV stationary-axis interpolation order");
+}
+
+void paged_solve(const Fixture& f) {
+    f.make(true);
+    auto doc=parse_json(R"({"schema":"sprezzatura-native-v1","frame":"test","calibration":"linear",
+      "sheet_step":1,"grid":{"origin_xyz":[100,218,327],"spacing_xyz":[9,9,9],"shape_zyx":[2,2,8]},
+      "observations":{"target":"g.npy","weights":"w.npy","observed":"m.npy"},
+      "reference":"zero.npy","reference_weight":"w.npy",
+      "fibres":{"afv":"sample ?#%23.afv","weight":3,"lags_um":[18,36],"long_weight":7}})").object();
+    Array target{{2,2,8,3},std::vector<double>(96)};
+    for (Index i=0;i<32;++i) target.data[i*3]=1;
+    save_array(f.folder/"g.npy",target);
+    Array mask{{2,2,8},std::vector<double>(32,1)};
+    save_array(f.folder/"w.npy",mask);
+    save_array(f.folder/"m.npy",mask,"|b1");
+    save_array(f.folder/"zero.npy",{{2,2,8},std::vector<double>(32)});
+    auto resident=read_recipe(Json(doc),f.folder);
+    auto obs=observe(resident);
+    auto rows=constraints_for(resident,obs.mask);
+    check(rows.weights.data==std::vector<double>{3,3,3,3,7,7,7,7},"AFV resident recipe");
+    doc["solver"]=parse_json(R"({"method":"schwarz","chunk":2,"rtol":1e-10,"maxiter":300})");
+    auto file=f.folder/"grid.json";
+    std::ofstream(file)<<Json(doc).dump();
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    o.output=f.folder/"scroll";
+    auto run=[&]{return parse_json(scroll_solve(file,o));};
+    o.iterations=1;
+    auto early=run();
+    check(early.at("stencil_rows").size_value()==8,"AFV missing paged rows");
+    auto field=load_array(o.output/early.at("field").str());
+    const auto residual=verify_field(obs,resident.geometry,field,resident.solver,rows);
+    check(std::abs(residual.residual-early.at("residual").number())<1e-10,"AFV global residual");
+    o.iterations.reset();
+    auto end=run();
+    check(end.at("global_converged").boolean() && end.dump()==run().dump(),"AFV restart");
+    field=load_array(o.output/end.at("field").str());
+    auto oracle=solve(obs,resident.geometry,SolveOptions{.rtol=1e-12},rows);
+    check(oracle.converged,"AFV oracle convergence");
+    for (Index i=0;i<32;++i)
+        check(std::abs(field.data[i]-oracle.field.data[i])<1e-8,"AFV resident and paged fields differ");
+    const auto prep=f.folder/"prepare/data",saved=f.folder/"field/data";
+    std::filesystem::create_directories(prep);
+    std::filesystem::create_directories(saved);
+    save_array(prep/"target.npy",obs.target);
+    save_array(prep/"weights.npy",obs.weights);
+    save_array(prep/"observed.npy",obs.mask,"|b1");
+    save_array(saved/"observed.npy",obs.mask,"|b1");
+    save_array(saved/"field.npy",field);
+    auto audit=parse_json(verify_streamed(resident,f.folder,1));
+    check(std::abs(audit.at("residual").number()-end.at("residual").number())<1e-10,
+          "AFV streamed audit");
+    auto solver=doc.at("solver").object();
+    solver["spill_rows"]=Json(true);
+    doc["solver"]=Json(solver);
+    std::ofstream(file)<<Json(doc).dump();
+    o.output=f.folder/"replay";
+    const auto replay=run();
+    check(replay.at("spill_rows").boolean() &&
+          replay.at("field_sha256").str()==end.at("field_sha256").str() &&
+          replay.at("residual").number()==end.at("residual").number(),"AFV row replay");
+    mask.data[3]=0;
+    std::filesystem::remove(f.folder/"m.npy");
+    save_array(f.folder/"m.npy",mask,"|b1");
+    o.output=f.folder/"masked";
+    o.iterations=1;
+    check(run().at("stencil_rows").size_value()==2,"paged AFV crossed a support gap");
 }
 
 void chain_selection(const Fixture& f) {
@@ -245,6 +303,9 @@ void winding_cuts(const Fixture& f) {
     phase.data[2] = 0.6;
     phase.data[4] = 0.7;
     check(rows() == 2 && cuts == 1, "phase jump ignored");
+    options.lags_um={36};
+    check(rows()==2 && cuts==1,"long pair crossed phase cut or cut counted twice");
+    options.lags_um.clear();
     phase.data[2] = 0.3;
     phase.data[4] = 0.3;
     check(rows() == 4 && !cuts, "zero embedding triggered a cut");
@@ -346,6 +407,8 @@ void bad_inputs(const Fixture& f) {
 int main() {
     Fixture f;
     chain_selection(f);
+    long_pairs(f);
+    paged_solve(f);
     basic(f);
     fractional(f);
     clipping(f);

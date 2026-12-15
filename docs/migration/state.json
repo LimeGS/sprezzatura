@@ -1,4 +1,319 @@
 {
+  "ridge_tracer": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-020",
+    "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082", "SDK-083", "SDK-084", "SDK-085", "SDK-086"],
+    "block_joins": "ridge fibres cross trace blocks",
+    "pair_output": "pairs.bin with link confidence; no solver reads it",
+    "default_tracer": "ridge",
+    "ctest_cases": 83,
+    "provider_smoke": "node case passed on CPU",
+    "synthetic_crops": "7, no sheet change; rules tuned on these crops",
+    "gpu": "untested",
+    "real_scroll": "pending",
+    "qualified": false
+  },
+  "fibre_stream": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-019",
+    "requirements": ["SDK-064", "SDK-065", "SDK-066", "SDK-067", "SDK-068", "SDK-069", "SDK-070", "SDK-071", "SDK-072", "SDK-073", "SDK-074", "SDK-075"],
+    "command": "sprezzatura fibres",
+    "logic_review": "mirrored borders, last window moved back, family check on unpooled probabilities",
+    "synthetic_crops": "7, no sheet change, one block within 0.1 percent of the resident length",
+    "ctest_cases": 82,
+    "thread_sanitizer": "no report on the stream test",
+    "provider_smoke": "two Qual cases passed on CPU",
+    "end_to_end": "CPU, narrow synthetic network, FP32 and BF16 autocast",
+    "gpu": "untested",
+    "real_scroll": "pending",
+    "one_hour_target": "unmeasured",
+    "resume": "unsupported",
+    "afv_export": "unsupported",
+    "qualified": false
+  },
+  "qual_sheet_lock": {
+    "date": "2026-12-14",
+    "contract": "C-SDK-015",
+    "requirements": ["SDK-056", "SDK-057", "SDK-058", "SDK-059", "SDK-060", "SDK-061", "SDK-062", "SDK-063"],
+    "ctest_cases": 81,
+    "worker_result": "independent of the worker count",
+    "thread_sanitizer": "no report on the Qual test",
+    "timing": "shared cloud host, not a production measurement",
+    "default": "unchanged",
+    "synthetic_crops": 7,
+    "synthetic_sheet_changes_locked": 0,
+    "paged_grid": "unsupported",
+    "real_scroll": "pending",
+    "gpu": "untested",
+    "qualified": false
+  },
+  "cpu_integration_and_paging": {
+    "date": "2026-12-14",
+    "scope": "Local Linux x86-64 CPU integration. Synthetic scientific operations and one real CT crop. No release or deployed acceptance.",
+    "source_inventory": {
+      "definitions": 3429,
+      "unclassified": 0,
+      "helpers": 1713,
+      "public_names": {
+        "ai": 17,
+        "alternative": 373,
+        "candidate": 302,
+        "control": 408,
+        "reference": 111,
+        "signature": 5,
+        "vendor": 153
+      },
+      "entries_sha256": "4c522aff498df412fb9015cd74a331445c484b625f98e33caeee9b2120a56f74",
+      "source_sha256": "8df60774fb04b4c630014e8555abc39ce3c9d054bb8ec2290e48a4ad91c943f4"
+    },
+    "cpu": {
+      "native_tests": 82,
+      "field_sdk_suites": 18,
+      "qual_geometry_adapter_tests": 40,
+      "amg_comparisons": 12,
+      "max_fibre_field_difference": 2.22e-16,
+      "correction_helical_cases": 6,
+      "ordinary_fold_windows": 52,
+      "address_space_MiB": 128,
+      "spill_pairs": 524288,
+      "real_crop": "PHerc0139-w035-rectified",
+      "crop_max_error_sheets": 0.002646745530829886,
+      "crop_acceptance": "numerical only",
+      "standalone_archive_tests": 81,
+      "isolated_cli_mcp": true,
+      "core_pytest": {
+        "passed": 1720,
+        "groups": 11,
+        "coverage": "unmeasured",
+        "gpu": "unmeasured"
+      },
+      "resume": {
+        "steps": 5,
+        "core_passed": 171,
+        "cli_passed": 103
+      },
+      "selected_cli": {
+        "passed": 437,
+        "failed_after_flatboi_provisioning": 2
+      },
+      "historical_slim": {
+        "passed": 10,
+        "failed": 6
+      },
+      "fault_recovery": [
+        "ENOSPC",
+        "SIGKILL"
+      ],
+      "capacity": {
+        "iterative": {
+          "nodes": 7077888,
+          "windows": 216,
+          "stencil_rows": 524288,
+          "max_absolute_error": 5.07991e-13
+        },
+        "stationary_qual": {
+          "nodes": 16842752,
+          "windows": 576,
+          "stencil_rows": 12166,
+          "relative_residual": 0
+        }
+      }
+    },
+    "toolkit": {
+      "sm": 75,
+      "nvcc": "13.0.88",
+      "device_replay": "compiled",
+      "hardware_validation": false
+    },
+    "operations": {
+      "routes_checked": 59,
+      "scientific_profile": "all",
+      "counts": {
+        "BLOCKED": 3,
+        "FAIL": 4,
+        "NOT_RUN": 5,
+        "PASS": 47
+      },
+      "profile_checks_passed": false,
+      "matrix_sha256": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+      "runner_sha256": "2df4da79f48aae23e874a2632e0fe5e0856d02ad65c31e2c4d2e7b6108596cc9",
+      "identity": {
+        "cli_python_sha256": "a2c002a2cb5fb4e76acc2abc5b2f21d8221641b959cb2d670bde0c8e29846fb9",
+        "core_python_sha256": "a006be0d6031a3933e75ec14d939acc5c4f5091f2ce2c43cc4423e208fb9160e",
+        "fixtures_sha256": "04b7aa3e6436a41e7a991dbf6df993956441ce5b50788c4ec36a4db60b98e3ef",
+        "python": "3.12.16",
+        "research_sha256": "3dcc77245e1a828dfa11466651cad00d0a99eeabb11872db508f7bb87d69790a",
+        "versions": {
+          "Pillow": "13.0.0",
+          "libigl": "2.6.3",
+          "matplotlib": "3.10.8",
+          "numpy": "2.4.6",
+          "scipy": "1.18.1",
+          "tifffile": "2026.10.15",
+          "torch": "2.10.0+cpu",
+          "winding-field": "2.1.1",
+          "winding-field-cli": "2.1.1"
+        }
+      },
+      "open": {
+        "FAIL": [
+          "constant-sheet prepare",
+          "export-sheets",
+          "surface-probe",
+          "tifxyz"
+        ],
+        "NOT_RUN": [
+          "constant-sheet render",
+          "constant-sheet validate",
+          "winding_field.flattening.patch_continue",
+          "surface-atlas",
+          "verify-tifxyz"
+        ],
+        "BLOCKED": [
+          "constant-sheet flatten",
+          "constant-sheet import-native",
+          "surface-geometry-check"
+        ]
+      },
+      "initial_counts": {
+        "BLOCKED": 4,
+        "FAIL": 5,
+        "NOT_RUN": 5,
+        "PASS": 45
+      },
+      "qual_model_sha256": "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967",
+      "report_sha256": "c3249f87254b39e5ba5ec995e8bc38f49c2a6d1cf98992eed2c5f96475a28bb5",
+      "resource_refusals": {
+        "constant-sheet prepare": "native process-tree observation",
+        "export-sheets": "mesh numeric read",
+        "surface-probe": "native OBJ binding arrays",
+        "tifxyz": "RAM_HEADROOM"
+      }
+    },
+    "loopback": {
+      "postgresql": "17.12",
+      "cli_demo_artifacts": 11,
+      "auth": "local OIDC authorization code with PKCE",
+      "browser_cases_per_database": 4,
+      "docker": false,
+      "remote_worker": false
+    },
+    "open": [
+      "373 alternatives and wider reference comparisons",
+      "Symmetric fold selection failed at six of thirteen widths",
+      "Parallel affine fit failed at 58 chains and seed zero",
+      "Portable CPU matrix and installed operation evidence incomplete",
+      "Resident AMG hierarchy, full-crop memory and verification outside supported paging profiles",
+      "Deployed image and remote worker checks",
+      "Physical review, CUDA device tests, representative scale and macOS ARM64"
+    ],
+    "qualified": false,
+    "only_hardware_remaining": false,
+    "tested_tree": "bf204251dd900d4a643ec35cf037a77ce5481630",
+    "merge_commit": "85b207ee2513221c52b06b10430efe148c47e6e3"
+  },
+  "cuda_cell_rows": {
+    "date": "2026-12-14",
+    "scope": "Optional cell row entry points of the CUDA field library for resident solves. Host packing, CSR comparison and kernel arithmetic on a CPU. NVCC 12.0 compile and link for compute capability 7.5.",
+    "abi": "wf_field_solve_cells_v1",
+    "cpu": "PASS",
+    "hardware": "PASS",
+    "hardware_revision": "7cf0d758655f24f24d888260e653facc806aedf0",
+    "hardware_scope": "Manual run of field_cells_test with libwf_cuda on one GTX 1660, NVCC 13.5.37. FP64 and FP32, 210 nodes, 64 described rows.",
+    "checks": [
+      "field-cell-rows"
+    ],
+    "limits": "Device memory and solve time on a production grid are unmeasured. No workflow run with WF_CUDA_CELL_ROWS=1. The workflow default remains CSR rows."
+  },
+  "product_exchange": {
+    "date": "2026-12-14",
+    "native_cpu_tests": 81,
+    "public_definition_sites": 1369,
+    "public_candidate": 286,
+    "public_alternative": 389,
+    "deployed_acceptance": false,
+    "qualified": false
+  },
+  "public_entry_review": {
+    "date": "2026-12-14",
+    "inventory": "docs/migration/science-map.csv",
+    "definitions": 3429,
+    "public_names_unclassified": 0,
+    "qualified": false
+  },
+  "native_data_routes": {
+    "date": "2026-12-14",
+    "guide": "docs/native-workflow.md",
+    "crop": "PHerc0139 CPU",
+    "physical_review": "unassessed",
+    "qualified": false
+  },
+  "science_and_routes": {
+    "date": "2026-12-14",
+    "inventory": "docs/migration/science-map.csv",
+    "operation_replay": "docs/migration/operation-replay.md",
+    "local_https": "docs/migration/studio-loopback.md",
+    "deployed_acceptance": false,
+    "qualified": false
+  },
+  "failure_handling": {
+    "date": "2026-12-14",
+    "contract": "C-OPS-018",
+    "requirements": ["OPS-087", "OPS-088", "OPS-089", "OPS-090", "OPS-091", "OPS-092", "CLI-053"],
+    "ctest_cases": 54,
+    "studio_tree_pin": "updated",
+    "real_scroll": "pending",
+    "full_disk": "untested",
+    "studio_redeploy": "untested"
+  },
+  "concurrent_recovery": {
+    "date": "2026-12-14",
+    "contract": "OPS-072",
+    "processes_per_destination": 8,
+    "destinations": 25,
+    "event_attempts": 200,
+    "exact_fields_published": 25,
+    "busy_log_timeout_seconds": 2
+  },
+  "scientific_replay": {
+    "date": "2026-12-14",
+    "historical_recovery": "exact field and mask, fresh solve in 24 sweeps",
+    "qual_stationary_nodes": 16842752,
+    "qual_stationary_rows": 12166,
+    "address_limit_mib": 128,
+    "crop": "PHerc0139 w035",
+    "cpu_relative_residual": 9.222831275899681e-11,
+    "observed_vertices": 4800,
+    "triangle_centers": 9188,
+    "centers_without_full_support": 1,
+    "physical_acceptance": false,
+    "extended_gpu": {
+      "revision": "ac717883cac835d24a8b13818e13183e80d2d9ac",
+      "run": 49326484215,
+      "result": "failed",
+      "passed": ["native", "native-e2e", "real-crop", "oracle-0", "oracle-1", "slim", "triton"],
+      "failed": ["multi-sdk"],
+      "cuda_sweeps": 11,
+      "cuda_max_abs_cpu": 8.881784197001252e-16,
+      "crop_single_max_abs_cpu": 8.981704269217516e-14,
+      "crop_split_max_abs_cpu": 2.6645352591003757e-15,
+      "crop_split_converged": false
+    },
+    "complete_scroll": "deferred to larger hardware"
+  },
+  "local_event_log": {
+    "date": "2026-12-14",
+    "guide": "docs/native-events.md",
+    "contracts": ["C-OPS-015", "C-OPS-016", "C-OPS-017"],
+    "schema": "schemas/events.json",
+    "readers": ["monitor", "report"],
+    "writers": ["standalone command", "worker"],
+    "ctest_cases": 50,
+    "sanitizers": "ASan, UBSan and TSan on the event writer and reader test only",
+    "real_scroll": "pending",
+    "gpu_counters": "stand-in library only, no hardware",
+    "cuda_plugin_error_limit_bytes": 255
+  },
   "field_workflows": {
     "date": "2026-12-14",
     "commands": ["calibrate-spiral", "correct-field", "export-spiral-crossings", "export-uvw"],
@@ -11,7 +326,13 @@
     "date": "2026-12-14",
     "profile": "native",
     "scope": "two analytic field blocks, FP32 and FP64",
-    "hardware": "pending"
+    "hardware": "PASS",
+    "run": 49315164114,
+    "attempt": 2,
+    "revision": "a86397569fabadbe93ea47f5a9f788421e0a61d6",
+    "devices": ["GTX 1660", "GTX 1660"],
+    "precision": ["fp32", "fp64"],
+    "three_sweep_convergence": false
   },
   "linux_cpu_replay": {
     "date": "2026-12-14",
@@ -34,7 +355,13 @@
     "host_preflight": "NOT_RUN",
     "linux_and_lean": "NOT_RUN",
     "gpu": "NOT_RUN",
-    "macos_arm64": "NOT_RUN"
+    "macos_arm64": "NOT_RUN",
+    "tiers": {
+      "fast": "pull_request, push main: ci-fast.yml",
+      "lean": "after fast checks on push main with Core or solver paths; nightly",
+      "linux": "nightly 06:00 UTC; manual",
+      "fast_on_gpu_1": "NOT_RUN"
+    }
   },
   "readme_verification": {
     "date": "2026-12-14",

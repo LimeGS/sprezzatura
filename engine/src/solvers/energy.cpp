@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/energy.h"
 
 #include "arithmetic.hpp"
@@ -28,9 +29,9 @@ template<class F> int call(char* error, F work) noexcept {
         work();
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "native field energy failure");
+        wf::detail::fail(error, "native field energy failure");
     }
     return 1;
 }

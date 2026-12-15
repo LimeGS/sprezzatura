@@ -97,13 +97,16 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** CUDA allocates device workspace and transfers data. The host coordinator publishes block checkpoints. A build or CPU run supplies no CUDA execution evidence.
 
-**Implementation** `engine/backends/cuda/field.cu`, `engine/include/wf/field.h`, `python/sprezzatura/src/sprezzatura/field.py`
+**Implementation** `engine/backends/cuda/field.cu`, `engine/src/solvers/field_cells.hpp`, `engine/include/wf/field.h`, `engine/include/wf/field_cells.h`, `python/sprezzatura/src/sprezzatura/field.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-012 | `docs/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/cuda_field.py` |
 | NUM-013 | `docs/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/cuda_field.py` |
 | NUM-014 | `docs/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/cuda_multi_field.py` |
+| NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `tests/native/field_cells.cpp` |
+| NUM-038 | `docs/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `tests/native/field_cells.cpp` |
+| NUM-039 | `docs/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `tests/native/field_cells.cpp` |
 
 ## C-NUM-005 C++ field workflow
 

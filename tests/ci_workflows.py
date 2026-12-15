@@ -23,6 +23,13 @@ WORKFLOWS = {
     },
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
+    "ci-fast": {"fast", "core", "cli", "lean"},
+}
+EVENTS = {
+    "migration": {"schedule", "workflow_dispatch"},
+    "lean-pilot": {"workflow_call", "schedule", "workflow_dispatch"},
+    "gpu-qualification": {"workflow_dispatch"},
+    "ci-fast": {"pull_request", "push", "workflow_dispatch"},
 }
 
 
@@ -46,16 +53,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertCountEqual([path.stem for path in paths], WORKFLOWS)
         for path in paths:
             workflow = load(path)
-            events = {"workflow_dispatch"}
-            if path.stem != "gpu-qualification":
-                events.add("push")
-                self.assertEqual(workflow["on"]["push"], {"branches": ["main"]})
-            self.assertEqual(set(workflow["on"]), events)
+            self.assertEqual(set(workflow["on"]), EVENTS[path.stem])
+            if "push" in workflow["on"]:
+                self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             concurrency = workflow["concurrency"]
             self.assertIn("sprezzatura-gpu-1", concurrency["group"])
-            self.assertEqual(concurrency["queue"], "max")
-            self.assertEqual(concurrency["cancel-in-progress"], "false")
+            if path.stem == "ci-fast":
+                # Only a newer commit of the same change replaces a queued fast run.
+                self.assertIn("pull_request.number || github.ref", concurrency["group"])
+                self.assertEqual(concurrency["cancel-in-progress"], "true")
+            else:
+                self.assertEqual(concurrency["queue"], "max")
+                self.assertEqual(concurrency["cancel-in-progress"], "false")
             env = workflow["env"]
             self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "")
             for key in ("CMAKE_BUILD_PARALLEL_LEVEL", "MAX_JOBS"):
@@ -68,14 +78,32 @@ class WorkflowTests(unittest.TestCase):
                     self.check_job(name, job)
 
     def check_job(self, name: str, job: dict) -> None:
+        if name == "lean":
+            # Lean starts only after the fast job passes on a push to main.
+            self.assertEqual(job["uses"], "./.github/workflows/lean-pilot.yml")
+            self.assertEqual(job["needs"], "fast")
+            self.assertIn("github.event_name == 'push'", job["if"])
+            self.assertIn("'lean'", job["if"])
+            return
         self.assertGreater(int(job["timeout-minutes"]), 0)
         predicate = job["if"]
-        for clause in (
+        clauses = [
             "github.repository == 'LimeGS/sprezzatura'",
             "github.event.repository.private",
-            "github.ref == 'refs/heads/main'",
-        ):
+        ]
+        if name not in WORKFLOWS["ci-fast"]:
+            clauses.append("github.ref == 'refs/heads/main'")
+        for clause in clauses:
             self.assertIn(clause, predicate)
+        if name == "fast":
+            # Pull requests from forks never reach the private runner.
+            self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
+            self.assertIn(
+                "github.event.pull_request.head.repo.full_name == github.repository",
+                predicate,
+            )
+        if name in {"core", "cli"}:
+            self.assertEqual(job["needs"], "fast")
         checkout, setup, *_ = job["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
@@ -96,24 +124,60 @@ class WorkflowTests(unittest.TestCase):
         if name == "preflight":
             self.assertIn("github.event_name == 'workflow_dispatch'", predicate)
             self.assertIn("inputs.target == 'preflight'", predicate)
+        elif name in {"core", "cli"}:
+            pass
         else:
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
         if name == "hardware":
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
+            for probe in ("operation_replay", "studio_loopback"):
+                self.assertIn(
+                    f"studio/.venv/bin/python -I -B tools/{probe}.py", commands
+                )
+            self.assertIn(
+                '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
+                commands,
+            )
+            self.assertIn("tools/operation_science.py --profile cpu", commands)
+            self.assertIn(
+                'tests/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
+                commands,
+            )
+            self.assertIn(
+                'tests/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+            )
+            self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
+            self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):
                 self.assertIn(f"tools/golden_cpu.py {mode} --output", commands)
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
 
+    def test_extended_gpu_wheels(self):
+        pins = subprocess.check_output(
+            ["bash", str(ROOT / "tools/ci_accelerators.sh"), "--pins"], text=True
+        )
+        names = set()
+        for line in pins.replace("\\\n", " ").splitlines():
+            requirement, *hashes = line.split()
+            self.assertRegex(requirement, r"^[a-z0-9-]+==[\w.+]+$")
+            name = requirement.split("==")[0]
+            self.assertNotIn(name, names)
+            names.add(name)
+            self.assertTrue(hashes)
+            for digest in hashes:
+                self.assertRegex(digest, r"^--hash=sha256:[0-9a-f]{64}$")
+        self.assertTrue({"torch", "triton", "nvidia-cudss-cu12"} <= names)
+
     def test_dispatch_defaults_and_guard(self):
         directory = ROOT / ".github/workflows"
         gpu = load(directory / "gpu-qualification.yml")
         profile = gpu["on"]["workflow_dispatch"]["inputs"]["profile"]
         self.assertEqual(profile["default"], "science")
-        self.assertEqual(profile["options"], ["science", "native"])
+        self.assertEqual(profile["options"], ["science", "native", "extended"])
         mode = gpu["on"]["workflow_dispatch"]["inputs"]["multi_gpu"]
         self.assertEqual((mode["type"], mode["default"]), ("boolean", "false"))
         migration = load(directory / "migration.yml")

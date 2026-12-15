@@ -1,7 +1,10 @@
 #include "wf/field.hpp"
+#include "wf/field_cells.h"
 
 #include "../../src/solvers/arithmetic.hpp"
+#include "../../src/solvers/field_cells.hpp"
 #include "../../src/solvers/gauge.hpp"
+#include "../../src/solvers/field_replay_cuda.hpp"
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
@@ -10,6 +13,7 @@
 #include <cstdio>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <type_traits>
 
 namespace {
@@ -239,19 +243,27 @@ struct Operator {
     const double *weights, *reference;
     const uint8_t* fixed;
     const size_t *pair_ptr, *neighbor, *col_ptr, *row;
-    const double *coefficient, *values;
+    const double *coefficient, *values, *replayed;
     double lambda;
 };
 
+// Weighted products of the cell rows. The transpose gathers them in apply.
+template<class Real>
+__global__ void project_cells(size_t rows, wf::cells::View<Real> a, const Real* x) {
+    for (auto i = first(); i < rows; i += step()) a.values[i] = wf::cells::row_value(a, i, x);
+}
+
 template<class Math, class Real>
-__global__ void apply(Operator a, const Real* x, double* out) {
+__global__ void apply(Operator a, wf::cells::View<Real> cells, const Real* x, double* out) {
     for (auto i = first(); i < a.n; i += step()) {
         Math sum = 0;
         const Math xi = x[i];
         auto stride = a.n;
+        bool low[3];
         for (int d = 0; d < 3; ++d) {
             stride /= a.shape[d];
             const auto position = (i / stride) % a.shape[d];
+            low[d] = position != 0;
             for (int side = 0; side < 2; ++side) {
                 if (side ? !position : position + 1 == a.shape[d]) continue;
                 const auto j = side ? i - stride : i + stride;
@@ -269,6 +281,9 @@ __global__ void apply(Operator a, const Real* x, double* out) {
                                                             Math(a.values[a.row[k]])));
             sum = valid(sum + contribution);
         }
+        if (a.replayed) sum = valid(sum + Math(a.replayed[i]));
+        if (cells.cell_ptr)
+            sum = valid(sum + Math(wf::cells::gather(cells, i, low[0], low[1], low[2])));
         if (a.reference) sum = valid(sum + product(operand<Math>(a.reference[i]), xi));
         out[i] = a.fixed[i] && isfinite(sum) ? 0 : sum;
     }
@@ -338,11 +353,18 @@ __global__ void residual(size_t n, const double* rhs, const Real* inverse,
     reduce(value, partials);
 }
 
+// With cell rows, a holds only the rows kept in CSR form. The host system
+// keeps every original row for the right-hand side and the fresh residual.
 template<class Real>
-wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host, double* out) {
+wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells_v1* described,
+                         const wf::FieldSystem& host, double* out,
+                         const wf::detail::FieldReplay* replay = nullptr) {
     using wf::arithmetic::checked;
     using wf::arithmetic::divide;
-    const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(a, host);
+    const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(original, host);
+    std::optional<wf::cells::Packed<Real>> packed;
+    if (described) packed.emplace(original, *described);
+    const auto& a = packed ? packed->remainder : original;
     const Sparse sparse(a, std::is_same_v<Real, float>);
     const auto n = a.nodes;
     const auto count = blocks(n);
@@ -355,14 +377,39 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
     Buffer<double> mass(sparse.mass), coefficient(sparse.coefficient);
     Buffer<float> mass32(sparse.mass32);
     Buffer<double> grid(n, a.weights), reference(host.reference_weight);
-    Buffer<double> rhs(host.rhs), ap(n);
+    Buffer<double> rhs(host.rhs), ap(n), replayed(replay ? n : 0);
+    wf::Vector replay_input(replay ? n : 0);
     auto inverse = upload<Real>(host.inverse);
     auto x = upload<Real>(host.initial);
     Buffer<Real> r(n), p(n);
     Buffer<Sums> partials(count), total(1);
+    const size_t cell_rows = packed ? packed->rows() : 0;
+    // Upload from the host layout without another host copy, then release it.
+    using Layout = wf::cells::Packed<Real>;
+    auto count_of = [&](auto member) { return packed ? ((*packed).*member).size() : size_t{0}; };
+    auto data_of = [&](auto member) { return packed ? ((*packed).*member).data() : nullptr; };
+    Buffer<uint32_t> cell_ptr(count_of(&Layout::cell_ptr), data_of(&Layout::cell_ptr));
+    Buffer<uint32_t> cell_base(count_of(&Layout::base), data_of(&Layout::base));
+    Buffer<uint32_t> as_first(count_of(&Layout::as_first), data_of(&Layout::as_first));
+    Buffer<uint32_t> as_second(count_of(&Layout::as_second), data_of(&Layout::as_second));
+    Buffer<uint32_t> cell_first(count_of(&Layout::first), data_of(&Layout::first));
+    Buffer<uint32_t> cell_second(count_of(&Layout::second), data_of(&Layout::second));
+    Buffer<Real> cell_weights(count_of(&Layout::weights), data_of(&Layout::weights));
+    Buffer<Real> cell_row_weights(count_of(&Layout::row_weights), data_of(&Layout::row_weights));
+    if (packed) {
+        for (auto* v : {&packed->cell_ptr, &packed->base, &packed->as_first, &packed->as_second,
+                        &packed->first, &packed->second}) std::vector<uint32_t>().swap(*v);
+        std::vector<Real>().swap(packed->weights);
+        std::vector<Real>().swap(packed->row_weights);
+    }
+    Buffer<Real> cell_values(cell_rows);
+    const wf::cells::View<Real> cells{a.shape_zyx[1] * a.shape_zyx[2], a.shape_zyx[2], cell_ptr.get(),
+                                      cell_base.get(), as_first.get(), as_second.get(), cell_weights.get(),
+                                      cell_first.get(), cell_second.get(), cell_row_weights.get(),
+                                      cell_values.get()};
     const Operator op{n, {a.shape_zyx[0], a.shape_zyx[1], a.shape_zyx[2]},
                       grid.get(), reference.get(), fixed.get(), pair_ptr.get(), neighbor.get(),
-                      col_ptr.get(), row.get(), coefficient.get(), values.get(), a.pair_weight};
+                      col_ptr.get(), row.get(), coefficient.get(), values.get(), replayed.get(), a.pair_weight};
 
     auto matvec = [&](const Real* input, auto group_mass) {
         using Math = std::remove_pointer_t<decltype(group_mass)>;
@@ -377,8 +424,29 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
                                                       weights.get(), values.get());
             check(cudaGetLastError());
         }
-        apply<Math><<<count, threads>>>(op, input, ap.get());
+        if (cell_rows) {
+            // Cell rows use the iteration precision. The fresh residual never takes this path.
+            project_cells<<<blocks(cell_rows), threads>>>(cell_rows, cells, input);
+            check(cudaGetLastError());
+        }
+        // The grid, reduction and Krylov vectors stay on device. Transfer
+        // one crop and its centered row product, independent of row count.
+        if constexpr (std::is_same_v<Real, double>) {
+            if (replay) {
+                check(cudaMemcpy(replay_input.data(), input, n * sizeof(double), cudaMemcpyDeviceToHost));
+                const auto result = replay->matvec(replay_input);
+                check(cudaMemcpy(replayed.get(), result.data(), n * sizeof(double), cudaMemcpyHostToDevice));
+            }
+        }
+        apply<Math><<<count, threads>>>(op, cells, input, ap.get());
         check(cudaGetLastError());
+    };
+    // Fresh product of the original binary64 rows on the host.
+    auto host_product = [&]() {
+        wf::Vector iterate(n);
+        download(x, iterate.data(), n);
+        const auto product = host.matvec(iterate);
+        check(cudaMemcpy(ap.get(), product.data(), n * sizeof(double), cudaMemcpyHostToDevice));
     };
     auto search_product = [&]() {
         if constexpr (std::is_same_v<Real, float>) matvec(p.get(), mass32.get());
@@ -398,7 +466,10 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
     };
     auto update = [&](double alpha) {
         // A zero alpha requests the true residual, never a recurrence step.
-        if (!alpha) matvec(x.get(), mass.get());
+        if (!alpha) {
+            if (cell_rows) host_product();
+            else matvec(x.get(), mass.get());
+        }
         residual<<<count, threads>>>(n, rhs.get(), inverse.get(), ap.get(), alpha ? p.get() : nullptr,
                                      scalar<Real>(alpha), x.get(), r.get(), partials.get());
         return collect(std::is_same_v<Real, float>);
@@ -447,13 +518,15 @@ wf_field_report_v1 solve(const wf_field_input_v1& a, const wf::FieldSystem& host
 
 template<class Real>
 int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
-             wf_field_report_v1* report, char error[256]) {
+             wf_field_report_v1* report, char error[256], const wf_field_cells_v1* cells = nullptr,
+             bool described = false) {
     if (error) error[0] = '\0';
     try {
         require(input && output && report && capacity >= input->nodes, "invalid CUDA field buffers");
         require(input->device >= 0, "CUDA field requires an explicit device ordinal");
+        require(!described || cells, "missing cell row description");
         Device selected(input->device);
-        *report = solve<Real>(*input, wf::FieldSystem(*input), output);
+        *report = solve<Real>(*input, cells, wf::FieldSystem(*input), output);
         return 0;
     } catch (const std::exception& e) {
         if (error) std::snprintf(error, 256, "%s", e.what());
@@ -464,6 +537,29 @@ int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
 }
 }  // namespace
 
+extern "C" int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result, char error[256]) {
+    if (error) error[0] = '\0';
+    try {
+        require(ordinal >= 0 && result, "invalid CUDA identity request");
+        cudaDeviceProp properties{};
+        check(cudaGetDeviceProperties(&properties, ordinal));
+        wf_cuda_identity_v1 info{};
+        static_assert(sizeof(info.uuid) == sizeof(properties.uuid.bytes));
+        std::copy_n(properties.uuid.bytes, sizeof(info.uuid), info.uuid);
+        info.major = properties.major;
+        info.minor = properties.minor;
+        check(cudaRuntimeGetVersion(&info.runtime_version));
+        check(cudaDriverGetVersion(&info.driver_version));
+        *result = info;
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown CUDA identity failure");
+    }
+    return 1;
+}
+
 extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
                                  size_t capacity, wf_field_report_v1* report, char error[256]) {
     return dispatch<double>(input, output, capacity, report, error);
@@ -472,4 +568,35 @@ extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
 extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
                                       size_t capacity, wf_field_report_v1* report, char error[256]) {
     return dispatch<float>(input, output, capacity, report, error);
+}
+
+extern "C" int wf_field_solve_cells_v1(const wf_field_input_v1* input, const wf_field_cells_v1* cells,
+                                       double* output, size_t capacity, wf_field_report_v1* report,
+                                       char error[256]) {
+    return dispatch<double>(input, output, capacity, report, error, cells, true);
+}
+
+extern "C" int wf_field_solve_cells_fp32_v1(const wf_field_input_v1* input, const wf_field_cells_v1* cells,
+                                            double* output, size_t capacity, wf_field_report_v1* report,
+                                            char error[256]) {
+    return dispatch<float>(input, output, capacity, report, error, cells, true);
+}
+
+extern "C" int wf_field_solve_replay_v1(const wf_field_input_v1* input, const void* source,
+                                        wf_replay_visit_v1 visit, double* output, size_t capacity,
+                                        wf_field_report_v1* report, char error[256]) {
+    if (error) error[0] = 0;
+    try {
+        require(input && output && report && capacity >= input->nodes, "invalid CUDA replay buffers");
+        require(input->device >= 0 && !input->rows && !input->nnz, "expected CUDA with external rows");
+        const wf::detail::PluginReplay replay(source, visit, input->nodes);
+        Device selected(input->device);
+        *report = solve<double>(*input, nullptr, replay.prepare(*input), output, &replay);
+        return 0;
+    } catch (const std::exception& e) {
+        if (error) std::snprintf(error, 256, "%s", e.what());
+    } catch (...) {
+        if (error) std::snprintf(error, 256, "unknown CUDA replay failure");
+    }
+    return 1;
 }

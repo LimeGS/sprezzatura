@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/relations.h"
 
 #include "accuracy.hpp"
@@ -182,7 +183,8 @@ struct Rows {
         return checked(median + shift);
     }
 
-    Vector deviations(const double* x, double delta, Vector* centers = nullptr) const {
+    Vector deviations(const double* x, double delta, Vector* centers = nullptr,
+                      const double* center_weights = nullptr) const {
         Vector d(weights.size());
         for (Index i = 0; i < d.size(); ++i) d[i] = checked(apply(i, x) - targets[i]);
         for (const auto& [group, rows] : members) {
@@ -193,8 +195,9 @@ struct Rows {
             } else {
                 double sum = 0, mass = 0;
                 for (auto i : rows) {
-                    sum = checked(sum + multiply(weights[i], d[i]));
-                    mass = checked(mass + weights[i]);
+                    const double w = center_weights ? center_weights[i] : weights[i];
+                    sum = checked(sum + multiply(w, d[i]));
+                    mass = checked(mass + w);
                 }
                 if (mass) {
                     double mean = divide(sum, mass);
@@ -418,6 +421,35 @@ void solve(const Field& p, const Field* lower, double delta, double atol, Index 
 }
 }  // namespace
 
+extern "C" int wf_robust_weights_v1(const Field* field, const double* x, Index nodes,
+                                     double delta, const double* center_weights, Index center_count,
+                                     double* effective, double* factors, Index capacity, char* error) {
+    if (error) *error = 0;
+    try {
+        require(field && field->device == -1 && x && nodes && nodes == field->nodes &&
+                nodes <= Vector().max_size(), "invalid robust field");
+        require(checked(delta) > 0, "expected a positive Huber threshold");
+        require(center_count == (center_weights ? field->rows : 0), "invalid center weight count");
+        require(capacity >= field->rows && (!field->rows || (effective && factors && effective != factors)),
+                "invalid robust output buffers");
+        Rows rows(*field, nullptr);
+        for (Index i = 0; i < nodes; ++i) checked(x[i]);
+        for (Index i = 0; i < center_count; ++i)
+            require(checked(center_weights[i]) >= 0, "negative center weight");
+        if (!field->rows) return 0;
+        auto d = rows.deviations(x, center_weights ? 0 : delta, nullptr, center_weights);
+        std::fill_n(factors, field->rows, 1.0);
+        rows.reweight(d, delta, factors);
+        std::copy(rows.effective.begin(), rows.effective.end(), effective);
+        return 0;
+    } catch (const std::exception& e) {
+        wf::detail::fail(error, e.what());
+    } catch (...) {
+        wf::detail::fail(error, "native robust weighting failed");
+    }
+    return 1;
+}
+
 extern "C" int wf_relations_solve_v1(const Field* field, const Field* lower, double delta, double field_atol,
                                      Index outer_iterations, int policy, double* output, Index capacity,
                                      double* factors, Index factor_count, wf_relation_iteration_v1* history,
@@ -431,9 +463,9 @@ extern "C" int wf_relations_solve_v1(const Field* field, const Field* lower, dou
         solve(*field, lower, delta, field_atol, outer_iterations, policy, output, factors, history, *report);
         return 0;
     } catch (const std::exception& e) {
-        if (error) std::snprintf(error, 256, "%s", e.what());
+        wf::detail::fail(error, e.what());
     } catch (...) {
-        if (error) std::snprintf(error, 256, "native relation solve failed");
+        wf::detail::fail(error, "native relation solve failed");
     }
     return 1;
 }

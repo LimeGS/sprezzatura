@@ -3,6 +3,308 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Ridge-graph fibre tracer · 14 December 2026
+
+The fibre stream has a new default tracer, the [ridge graph](../native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.
+The PyTorch worker measures ridge nodes in each window on its device: a sub-sample fibre centre, a direction, a sheet normal and a strength. It drops nodes at contacts, fused fibres and places without a normal. The dense probabilities stay in the worker.
+`ridge_chains` links two nodes only if each picks the other as its nearest admissible node. It integrates no path, bridges no gap and has no seed order. The neighbour consensus of the sheet lock audits the chains.
+[Contract C-SDK-020](../specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer) adds seven requirements.
+
+A Linux x86-64 Release build passed 83 CTest cases. The provider smoke suite passed on CPU with a new case for the nodes.
+On seven synthetic crops with known layers (outside this repository), a Python prototype gave no sheet change and 99, 113 and 115 percent of the fibre length of the Qual tracer with the sheet lock on the easy, hard and noisy sets. The rules were tuned on these crops.
+No GPU ran the tracer. No real scan or real checkpoint supports it. The link and measuring options are constants.
+
+On 15 December 2026 the stream gained two parts of the design. It [joins the parts of a chain](../native-ridge.md#join-the-blocks) across trace blocks, so a ridge fibre can be longer than one block. It writes [same-fibre pairs](../native-ridge.md#write-same-fibre-pairs) at the lags of the recipe key `pair_lags_um` to `pairs.bin`. The weight of a pair is the least link confidence between its points.
+Requirements SDK-083 to SDK-086 cover the joins, the pairs, the confidence and the refusals. The 83 CTest cases passed. No field solver reads the pairs. The weight has no calibration.
+
+## Fibre presence and tracing in one stream · 14 December 2026
+
+`sprezzatura fibres` predicts Qual V2 presence and traces sheet-locked fibres in one run. The [guide](../native-fibres.md) describes the recipe, the worker protocol and the output.
+The coordinator decodes CT by window layers, skips air windows and sends batches to one PyTorch worker per device over a private socket. Windows and pooled maps do not reach the disk.
+Each window keeps a core of 96 samples from 128. The tiled route keeps 48. The worker runs the segmentation head only, with optional BF16 autocast, and returns pooled uint8 probabilities.
+Tracer threads trace blocks of the pooled lattice while the workers predict later layers. `qual_lattice_curves` traces one block. `ArrayReader::bytes` reads uint8 crops without the FP64 copy.
+[Contract C-SDK-019](../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing) adds twelve requirements. The pinned Qual kernels and the model adapter in `components/cli` did not change.
+
+A Linux x86-64 Release build passed 82 CTest cases. A ThreadSanitizer build of the stream test reported no race. The two Qual cases of the provider smoke suite passed on CPU.
+The native command ran end to end on CPU with the PyTorch worker and a narrow synthetic network, in FP32 and under BF16 autocast.
+No GPU ran this command. No real scan, real checkpoint or whole scroll exercised it. The target of one hour per scroll has no measurement.
+A stopped run cannot resume. A fibre that crosses a block face becomes two fibres. The command writes no AFV database.
+
+A logic review before the first GPU run compared the stream with the villa and fibrs predictors and the reference Qual tracer. It changed three behaviours.
+Window borders now mirror the selection as the reference predictors do. The last window of an axis now ends at the last tracing cell. Blocks now check the fibre family on the unpooled probabilities also, through `source_check`.
+The review also fixed a default of zero tracer threads on hosts with few threads, silent zeros for unreadable Zarr chunks, a stop during the model load and a discarded result after a late worker failure. The digests are now taken before the run.
+On seven synthetic crops with known layers (outside this repository), one block gave the fibre length of the resident trace within 0.1 percent and no sheet change. Blocks of 64 cells kept 95 to 97 percent of that length with no sheet change.
+With the source check, ten live layers of a scan of 8,000 by 8,000 samples would hold about 140 GB of plain unpooled maps. The coordinator now packs each core as a run-length deflate stream on a store thread.
+The packing ratio was 2.2 to 2.8 on noisy synthetic maps. The seven synthetic crops gave the same fibres with packing. No output of the real model supports a ratio.
+
+## Sheet lock for Qual traces · 14 December 2026
+
+`wf::flow::qual_curves` and a new `qual_constraints` overload accept a `SheetLock` option and a worker count. The default leaves every existing route unchanged.
+With the lock, the facade estimates a sheet normal from the vertical and horizontal fibre evidence alone, removes path stretches that leave the sheet plane or lack a normal, and cuts a curve where its neighbours of the same family shift along the normal. It reads no field, surface or Lasagna input.
+The workers prepare the lattices in parallel, trace the two families at the same time and trace seed windows ahead of an ordered commit. The curves and rows do not depend on the worker count.
+The pinned Qual kernels in `components/cli` did not change. The rules live in `engine/src/workflow/qual_sheet.hpp`.
+[Contract C-SDK-015](../specs/sdk.md#c-sdk-015-qual-fibre-tracing-and-field-transfer) adds eight requirements. The [Qual guide](../native-qual-workflow.md#lock-traces-to-a-sheet) describes the options.
+
+A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make verify-pilot` passed. A ThreadSanitizer build of the Qual test reported no race.
+On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
+With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
+The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
+
+## Scientific checks and paging · 14 December 2026
+
+**Software work remains open.** The [source inventory](science-inventory.md)
+covers 3,429 definitions. The [helper map](science-helpers.csv) now traces
+the 1,713 previously unclassified sites. Of 1,369 public sites, 302 have
+candidate counterparts and 373 have alternatives. Classification alone
+does not establish equivalence. Earlier entries below describe prior cuts.
+
+### Evidence from this Linux CPU integration
+
+The following checks used code from [PR 41](https://github.com/LimeGS/sprezzatura/pull/41).
+The [state record](state.json) identifies the tested tree. Counts from
+different campaigns can overlap.
+
+- The clean standalone source archive passed 81 tests. The installed
+  CLI and MCP checks passed with a competing executable on the search path.
+  Recovery preserved the previous checkpoint after disk exhaustion and
+  forced process termination.
+- The single-process Core run with coverage and an initial CLI batch
+  exited with code 137. Eleven smaller Core runs passed all 1,720 distinct
+  cases without coverage. Triton used the CPU interpreter. The five-step
+  restart campaign passed, including 171 Core and 103 CLI tests.
+- Of 439 selected CLI cases, 437 passed. The two skipped spiral turns
+  failed on rerun with the verified historical Flatboi image. The chart
+  records show memory admission errors. A separate historical SLIM suite
+  passed 10 tests and failed 6. These failures remain open.
+- All 82 native tests passed with CT and HTTP enabled. The 18 installed
+  field and SDK suites, 40 Qual and geometry adapter checks, 12 AMG cases
+  and the five steps of the CT campaign passed. The installed Python
+  payloads matched this checkout. The local dependency versions differ
+  from the release lock. The [state record](state.json) lists the versions.
+- [Fibre assembly](../native-afv.md) matched the reference on 319 AFV pairs
+  and 1,090 stacked rows. The maximum field difference was `2.22e-16`.
+  Checks include original slots, replacement targets, spline sampling and
+  a CLI catalog built from SQLite.
+- The [ordinary fold comparison](../native-spiral.md) passed 52 windows.
+  A separate strict test failed at 6 of 13 symmetric widths. A different
+  selected sheet displaced a node by up to 70 µm. All six helical
+  [correction cases](../native-correction.md) passed. Parallel fibres
+  failed one affine case with a maximum difference of `1.716e-8` sheets
+  against a `1e-8` limit. Both diagnostics retain their original bounds.
+- The real PHerc0139 w035 CPU crop converged. The maximum projection
+  error was 0.002647 sheets against a 0.003 limit. Physical review remains
+  open. The packaged C++ executable replayed a historical field byte for
+  byte and completed the demo and verification without Python on PATH.
+
+### Scope of memory and deployment checks
+
+The [paged solver](../native-sweeps.md) and [streamed audit](../native-stream-verify.md)
+handled 524,288 pairs under a 128 MiB address-space limit. This excludes
+disk and the OS page cache. The iterative case used 216 windows and
+7,077,888 observed nodes. The maximum absolute error was `5.08e-13`.
+A stationary Qual input used 576 windows and 16,842,752 observed nodes
+under the same limit. Both checks replayed identically.
+
+The solver streams grouped rows. It keeps a window and group metadata
+in memory. AMG also retains the sparse matrix and hierarchy.
+The FP64 [CUDA replay](../field-cuda.md#paged-schwarz-rows) uses Jacobi
+and host row projections. NVCC 13.0.88 built the sm_75 library. Execution
+on a device is pending. Persistent sessions and checks outside the
+quadratic, aligned-grid audit can still load the full problem.
+
+All 59 [host routes](operation-replay.md) passed contract checks.
+The installed CLI product campaign on synthetic data reached 45 passes
+on its first run. A retry exited with code 137. The final run used a
+larger scratch volume and the verified Qual V2 checkpoint. Atlas
+verification and the model digest check both passed. The campaign
+still failed with the following results.
+
+| Result | Count | Scope |
+| --- | ---: | --- |
+| Passed | 47 | Products or command diagnostics checked |
+| Failed | 4 | Memory admission refused constant-sheet preparation, sheet export, surface probe and TIFXYZ with no visible cgroup mount |
+| Unexecuted | 5 | Setup or prerequisite failures |
+| Blocked | 3 | Two operations with historical AppRun and enforced cgroup limits, original Helena tools and pins |
+
+The portable CPU matrix also failed memory admission. Resource guards
+remain active. The [local service rehearsal](studio-loopback.md) exercised
+PostgreSQL 17.12, SQLite, HTTPS, competing claims and publication of
+11 CPU demo artifacts. A separate local OIDC provider completed the
+authorization code flow with PKCE. Container and remote worker acceptance,
+production-scale performance and macOS ARM64 remain open.
+
+## CUDA cell rows · 14 December 2026
+
+The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for
+resident solves. A fibre row is described as the difference of two cell
+stencils. Array sizes give 44 bytes per point and 16 bytes per row in FP32.
+The CSR form needs 24 bytes per row and 32 bytes per nonzero entry.
+The host packing, its checks and the kernel arithmetic passed on a CPU.
+NVCC 12.0 compiled and linked the library for compute capability 7.5.
+A manual run at revision 7cf0d75 passed the hardware check on one GTX 1660
+with NVCC 13.5. CSR and cell rows took 56 iterations in FP64 and 40 in FP32.
+The largest field difference was 1.0e-15 in FP64 and 4.8e-7 in FP32.
+This fixture has 210 nodes. Device memory and solve time on a production
+grid remain unmeasured. The workflow keeps CSR rows unless
+`WF_CUDA_CELL_ROWS=1` selects cell rows.
+The native GPU profile now runs the hardware check after a merge to main.
+
+## Public entry review and product exchange · 14 December 2026
+
+All 1,369 public-name definition sites in the three selected Python trees
+have a review category. The index includes 286 possible direct counterparts
+and 389 alternatives among those sites. Alternatives can have API, algorithm,
+format and memory differences. The remaining public categories include
+orchestration, optional AI, reference, vendor and signature rows. A total
+of 1,713 non-public or nested sites lacked a classification at that cut.
+The absence of an explicit gap row cannot establish functional parity.
+
+The integrated CPU build passed 81 native tests. A separate local comparison
+matched the decoded values in 48 sets of Lasagna channels. An AFV test
+preserved 300 points and an integer ID above 2^53 across two blocks.
+See [product export](../native-product-export.md) and the
+[scientific library guide](../native-workflow.md#c-interface).
+
+The 59 host operation checks verify contracts and routing. The 71 empty
+project plans report missing inputs or invalid plans by design. These checks
+do not populate the deployed acceptance matrix. Run the [release campaign](qualification.md)
+on the final revision. Keep field recovery, scientific parity, physical
+review and hardware evidence separate.
+
+## Native coverage and limits · 14 December 2026
+
+The [inventory](science-inventory.md) now classifies every public name in the
+selected modules. Review the [documented differences](science-map.csv) before choosing
+a migration path. The later helper map covers private and nested definitions.
+A native alternative can change file formats, numerics or memory limits.
+
+The standalone source archive passed 71 CPU tests. The packaged binary
+replayed a historical field and 25 groups of eight competing recoveries.
+The experimental independent-row CPU path handled 524,288 pairs in one
+window with a 128 MiB address-space limit. This excludes the operating
+system page cache and scratch storage. That test covered only independent CPU rows.
+See [coherence](../native-coherence.md), [predicates](../native-predicates.md) and
+[patch assembly](../native-patches.md) for the native library interfaces.
+
+## Native data and geometry routes · 14 December 2026
+
+The [command table](../native-workflow.md) includes physical AFV tiles,
+arrival fields, evaluation splits, UVW queries, atlas replay and mesh reduction.
+CPU comparisons covered 80 fibre and 70 spatial split manifests, 25 arrival
+fields, 128 Huber examples and 125 Deep Zoom cases. One real PHerc0139
+crop passed in CPU mode. Mesh reduction can produce different triangles.
+A historical chart restart uses the UV map and rebuilds solver state.
+These observations do not establish physical acceptance or deployed parity.
+
+## Scientific migration and local interface checks · 14 December 2026
+
+The [definition inventory](science-inventory.md) identifies possible replacements
+and missing cases. A matching symbol cannot establish numerical equivalence.
+The [operation replay](operation-replay.md) checks the installed CLI, plans
+and argument routing. The [local browser run](studio-loopback.md) checks
+sessions, worker claims and the same operation catalog over HTTPS.
+
+CPU checks covered interrupted historical restarts, bounded Qual pooling,
+[disk parameterization](../native-disk.md) and [turn splicing](../native-splice.md).
+On the local mesh comparison, Python used a fixed 64 MiB memory report.
+All 12 MVC and nine valid ARAP maps agreed within 2e-9. Three historical
+ARAP maps had boundary crossings. Native validation rejected all three.
+The candidate still needs per-operation execution, deployment checks,
+physical review and release receipts on the same revision.
+
+## Failure handling · 14 December 2026
+
+Failures now carry a class (`resource`, `io`, `input` or `failure`) in the [event log](../native-events.md) and on standard error. System call errors carry errno text and, at file, sync and publication calls, the path.
+`scroll solve` checks free space and reserves each new field before a sweep, removes stale staging copies, and accepts `--keep-sweeps K`.
+A second interrupt ends a command at once. Commands without checkpoints keep the default signal action.
+An unusable queue entry moves to `rejected/` instead of stopping the consumer.
+The Studio worker no longer kills a job when the API is unreachable. It pauses after 900 s, and the API reattaches the original process by its fencing token. Failed attempts record the engine error from the event log or stderr.
+[Contract C-OPS-018](../specs/operations.md#c-ops-018-failure-handling-in-the-standalone-command) adds six requirements. The Studio tree pin in `provenance/import.json` records the reviewed changes.
+
+A Linux x86-64 Release build passed 54 CTest cases. `make check-fast` and `make verify-pilot` passed.
+Studio's new and lifecycle tests passed. The full Studio suite showed the same 113 environment failures on this branch and on main (no `winding_field` in the container).
+No real scan, GPU, full disk or Studio redeploy exercised these paths.
+
+## Tiered CI · 14 December 2026
+
+Pull requests and pushes to `main` run the [fast checks](../../.github/workflows/ci-fast.yml) on `gpu-1`.
+Core and CLI suites run only when their sources change. The heavy Linux suites run nightly.
+Lean runs on its own paths. See [incremental CI](qualification.md#incremental-ci).
+Hosted runners are unavailable for this account. The fast checks have not run on `gpu-1` yet.
+
+## Extended two-card replay · 14 December 2026
+
+[Run 49326484215](https://github.com/LimeGS/sprezzatura/actions/runs/49326484215)
+on `ac71788` failed its final SDK check. The CPU producer fed all 32
+small jobs to one worker. The test now synchronizes two real calls after
+the serial warm-up. It still requires successful solves on both cards.
+A delayed input reader reproduced the original failure in a CPU harness.
+
+The preceding checks passed on two GTX 1660 cards.
+
+* The 209,475-node case converged in 11 sweeps. The maximum difference
+  from CPU was 8.89e-16 or less. One GPU and two GPUs produced the
+  same sequence of field hashes in both repeats.
+* On PHerc0139, one CUDA window converged. Its field differed from CPU
+  by at most 8.99e-14. The split case tested two sweeps and restart.
+  Its maximum difference was 2.67e-15. It did not reach convergence.
+* Both field oracles, the native demo, cuDSS and 42 Triton tests passed.
+
+The event reader now groups interleaved records by attempt. The CLI
+reads the backend diagnostic after the call returns. An injected failure
+previously gave an empty message and now returns the original text.
+
+## Concurrent recovery and event logs · 14 December 2026
+
+Eight simultaneous recovery commands could reuse an attempt number in
+the same log. The [writer](../native-events.md) now locks the log until
+it publishes the start record. A test with 25 groups of eight processes
+produced 200 distinct attempts across 25 logs. Each group published one
+field. All fields matched the reference. Holding an external lock
+prevented logging but did not prevent recovery. The new regression test
+failed on the previous writer and passed with the lock.
+
+## Scientific workflows and device replay · 14 December 2026
+
+* P04. Use [spiral-quality](../native-spiral-quality.md) to check turn continuity.
+  The native diagnostic matched 25 historical test cases.
+  [Range extraction](../native-range.md) matched roots and coordinates
+  in 36 comparisons with the historical implementation.
+* P05. [recover-field](../native-recovery.md) restored a stopped historical
+  field and observation mask exactly. A fresh native solve converged in 24
+  sweeps. Recovery does not reproduce an interrupted inner iteration.
+* P07. The [Qual probe](../native-sweeps.md#optional-capacity-probes)
+  checked 16,842,752 observed nodes and 12,166 generated rows across 576
+  windows under 128 MiB. This stationary case exercises acquisition and
+  residual evaluation. The separate 192³ case exercises an update.
+* P08. [Attempt 2](https://github.com/LimeGS/sprezzatura/actions/runs/49315164114/attempts/2)
+  passed on two GTX 1660 cards at `a863975`. The one-card and two-card
+  hashes matched across three repeats in each precision. The three-sweep
+  check tested replay without convergence. Repeat the
+  [extended profile](ci-runner.md#extended-gpu-checks) for the new code.
+* P09. The [PHerc0139 crop](../native-real-crop.md) converged on CPU.
+  [audit-surface](../native-surface-audit.md) checked 4,800 vertices and
+  9,188 triangle centers. One center lacked full observed support. The
+  crop permits one exception. The default permits none. All 2,730
+  nonlocal candidate pairs were disjoint.
+
+These results cover bounded numerical cases. Full scans need a larger host.
+Review physical sheet identity on the original scan. The release remains open.
+
+## Local event log · 14 December 2026
+
+The standalone command and the worker write a [local event log](../native-events.md) beside each output path.
+A watchdog thread records heartbeats and warnings for stalls, residuals, disk, memory and idle GPUs.
+The `monitor` and `report` commands read that log alone. `wf_last_error_v1` returns complete solver error text.
+Contracts C-OPS-015 to C-OPS-017 in the [operations register](../specs/operations.md) add 24 requirements.
+
+A clean Linux x86-64 Release build passed 50 CTest cases, including five new cases.
+The event test also passed under ASan, UBSan and TSan in a separate single-test build.
+`make check-fast` and `make verify-pilot` passed. No real scan, GPU or long run exercised the log.
+A stand-in library supplied the GPU counters. No NVIDIA driver was present.
+The CUDA plugin and cuDSS keep their bounded error text. No CUDA toolkit was available to rebuild them.
+The imported Python command and Studio do not use this format. Their sources are pinned imports.
+
 ## Field workflows and recovery · 14 December 2026
 
 The [native CLI and SDK](../native-workflow.md#work-with-an-existing-field)
@@ -16,9 +318,8 @@ CPU fixtures covered historical prepared formats, concurrent writers,
 two complete synthetic grids under 128 MiB and a 245-layer stack under
 64 MiB. The [first device job](https://github.com/LimeGS/sprezzatura/actions/runs/49313120804)
 failed during toolkit discovery. The native job now invokes the resolved
-compiler directly. Verify it on hardware before accepting any GPU result.
-Real scans, historical application imports and full release qualification
-remain open.
+compiler directly. See the later two-card result above. Full-volume scans,
+historical application imports and full release qualification remain open.
 
 ## Native device replay · 14 December 2026
 
@@ -100,7 +401,7 @@ tests/native-gpu.sh --build build --output /tmp/native-smoke --cpu-only
 
 | Path | Available in this revision | Remaining boundary |
 | --- | --- | --- |
-| [Preparation](../native-prepare-grid.md) and [global solve](../native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Each archive, sparse rows and Qual have resident limits |
+| [Preparation](../native-prepare-grid.md) and [global solve](../native-sweeps.md) | CT, presence and winding maps or manifests, hard values, initial field, references, nonlocal pairs, grouped rows and Qual | CPU Schwarz for the quadratic objective. Budget for the pooled Qual grid, seed order and the local matrix in each active window |
 | [Calibrated maps](../native-resample.md) | Mixed Lasagna scales, physical map-to-grid interpolation and source-lattice Qual tracing | Axis-aligned inputs in one reference frame. Qual supports up to 16,777,216 input nodes |
 | [Volume](../native-volume.md) and [slabs](../native-slabs.md) | Restart, residual verification, direct slab extraction, single and multiple levels, cut recovery, stitching and TIFXYZ | Final mesh, raster and depth stack still use RAM. Real scroll topology needs review |
 | [Tiled inference](../native-infer-tiles.md) | Reusable external AI provider for SD2, Qual and Winding. Frozen inputs use the C++ executable alone | Validate trained checkpoints, edges and preprocessing on real scans |

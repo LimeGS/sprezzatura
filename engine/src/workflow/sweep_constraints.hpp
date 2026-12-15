@@ -1,9 +1,12 @@
 #pragma once
 
+#include "wf/error.h"
 #include "wf/arrays.hpp"
 #include "wf/field.h"
 #include "wf/pipeline.hpp"
 #include "../solvers/restrict_page.hpp"
+#include "row_replay.hpp"
+#include "stencil_fold.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,33 +31,6 @@ inline Index node(double value,Index count) {
     check(value>=0 && value<=0x1p53 && std::trunc(value)==value &&
           static_cast<Index>(value)<count,"node outside grid");
     return static_cast<Index>(value);
-}
-
-// Match the resident solver's exact coalescing contract before deciding
-// whether any absolute term constrains a uniform shift.
-inline double exact_sum(std::span<const double> terms) {
-    Values parts;
-    for (double x:terms) {
-        Index keep=0;
-        for (double y:parts) {
-            if (std::abs(x)<std::abs(y)) std::swap(x,y);
-            const double sum=x+y;
-            check(std::isfinite(sum),"coefficient overflow");
-            if (const auto low=y-(sum-x)) parts[keep++]=low;
-            x=sum;
-        }
-        parts.resize(keep);
-        if (x) parts.push_back(x);
-    }
-    double sum=0;
-    for (auto i=parts.rbegin();i!=parts.rend();++i) {
-        double y=*i;
-        if (std::abs(y)>std::abs(sum)) std::swap(y,sum);
-        const auto next=sum+y;
-        check(std::isfinite(next) && y==next-sum,"inexact repeated coefficient");
-        sum=next;
-    }
-    return sum;
 }
 
 // One page, or one restriction. Keep original support and reduced coefficients for
@@ -91,18 +67,8 @@ struct Archive {
             check(std::isfinite(weights[i]) && weights[i]>=0 && std::isfinite(targets[i]),
                   "invalid stencil weight or target");
             groups.push_back(static_cast<Label>(label));
-            std::map<Label,std::pair<Index,Values>> slots;
-            for (Index j=i*width;j<(i+1)*width;++j) {
-                check(std::isfinite(original[j]),"invalid coefficient");
-                if (!original[j]) continue;
-                auto& [first,values]=slots[nodes[j]];
-                if (values.empty()) first=j;
-                values.push_back(original[j]);
-            }
-            for (const auto& entry:slots) {
-                const auto& [first,values]=entry.second;
-                coefficients[first]=values.size()==1 ? values.front() : exact_sum(values);
-            }
+            stencil_detail::fold(nodes,original,i*width,width,
+                [&](Index,Index first,double sum) { coefficients[first]=sum; });
         }
     }
 
@@ -127,8 +93,9 @@ struct Archive {
         char error[256]{};
         const auto ordered=gauge_values();
         const auto gauge=fp32 ? wf_constraint_gauge_fp32_v1 : wf_constraint_gauge_v1;
-        check(!gauge(groups.size(),width,ordered.size(),nullptr,ordered.data(),
-                     weights.data(),groups.data(),&anchored,error),error);
+        const auto status_code=gauge(groups.size(),width,ordered.size(),nullptr,ordered.data(),
+                     weights.data(),groups.data(),&anchored,error);
+        check(!status_code,wf::error_text(error).c_str());
         return anchored!=0;
     }
 };
@@ -176,10 +143,15 @@ struct Crop {
 
 // Two target vectors share a local CSR. This is essential when a pair or
 // consensus row touches a free node beyond the one-node gradient halo.
-struct Rows {
-    Dims starts{0},columns;
-    Values coefficients,weights,current,rhs;
-    std::vector<Label> groups;
+struct Rows : RowPage {
+    std::unique_ptr<RowReplay> replay;
+    // A streamed audit can start in memory. Allocate scratch only when
+    // the first page fills or the recipe explicitly requires row replay.
+    Index audit_nodes=0;
+    void stream_audit(Index nodes,bool force) {
+        audit_nodes=nodes;
+        if (force) replay=std::make_unique<RowReplay>(std::filesystem::temp_directory_path(),nodes);
+    }
 
     void finish(double weight,double target,double origin,Label label=-1) {
         starts.push_back(columns.size());
@@ -187,6 +159,10 @@ struct Rows {
         current.push_back(target);
         rhs.push_back(origin);
         groups.push_back(label);
+        if ((replay || audit_nodes) && (weights.size()==4096 || columns.size()>=65536)) {
+            if (!replay) stream_audit(audit_nodes,true);
+            replay->append(*this);
+        }
     }
 
     void add(Index a,double weight,double target,double origin,Index b=SIZE_MAX) {
@@ -199,26 +175,54 @@ struct Rows {
         finish(weight,target,origin);
     }
 
-    void pairs(const Crop& crop,const Path& path,Index count,Index nodes,double weight,Index local_nodes) {
-        const auto before=weights.size();
-        for (Index start=0;start<count;) {
-            const auto end=start+std::min<Index>(count-start,4096);
-            const auto list=load_crop(path,Dims{start,0},Dims{end,2});
-            check(list.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
-            for (Index i=0;i<list.data.size();i+=2) {
-                const auto u=node(list.data[i],nodes),v=node(list.data[i+1],nodes);
-                const auto a=crop.local(u),b=crop.local(v);
-                if (a==b || !weight) continue;
-                check(weights.size()-before<std::max<Index>(65536,8*local_nodes),
-                      "too many pairs in window");
-                if (a!=SIZE_MAX && b!=SIZE_MAX) add(std::min(a,b),weight,0,0,std::max(a,b));
-                else {
-                    const auto [x,pin]=crop.outside(a==SIZE_MAX ? u : v);
-                    add(std::min(a,b),weight,x,pin);
+    void pairs(const Crop& crop,const Path& path,Index count,Index nodes,double weight) {
+        auto scan=[&](auto accept) {
+            for (Index start=0;start<count;) {
+                const auto end=start+std::min<Index>(count-start,4096);
+                const auto list=load_crop(path,Dims{start,0},Dims{end,2});
+                check(list.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
+                for (Index i=0;i<list.data.size();i+=2) {
+                    const auto u=node(list.data[i],nodes),v=node(list.data[i+1],nodes);
+                    const auto a=crop.local(u),b=crop.local(v);
+                    if (a==b || !weight) continue;
+                    accept(std::min(a,b),std::max(a,b),a==SIZE_MAX ? u : v);
                 }
+                start=end;
             }
-            start=end;
+        };
+        // Large tables can be sparse in this crop. Reserve only the touching
+        // rows and avoid doubling seven buffers as a dense crop grows.
+        if (!replay && !audit_nodes && count>65536 && weight) {
+            Index rows=0,slots=0;
+            scan([&](Index,Index b,Index) {
+                const Index width=b==SIZE_MAX ? 1 : 2;
+                check(rows<starts.max_size()-starts.size() &&
+                      width<=columns.max_size()-columns.size()-slots,"pair CSR size overflow");
+                ++rows;
+                slots+=width;
+            });
+            starts.reserve(starts.size()+rows);
+            columns.reserve(columns.size()+slots);
+            coefficients.reserve(coefficients.size()+slots);
+            weights.reserve(weights.size()+rows);
+            current.reserve(current.size()+rows);
+            rhs.reserve(rhs.size()+rows);
+            groups.reserve(groups.size()+rows);
         }
+        // The exterior is immutable during restriction of this one crop.
+        // Reuse its last point read, never fold or reorder duplicate terms.
+        Index previous=SIZE_MAX;
+        double x=0,pin=0;
+        scan([&](Index a,Index b,Index exterior) {
+            if (b!=SIZE_MAX) add(a,weight,0,0,b);
+            else {
+                if (previous!=exterior) {
+                    std::tie(x,pin)=crop.outside(exterior);
+                    previous=exterior;
+                }
+                add(a,weight,x,pin);
+            }
+        });
     }
 
     void stencils(const Crop& crop,const Archive& a,const wf::StencilLabels* labels=nullptr) {
@@ -241,7 +245,8 @@ struct Rows {
         wf_stencil_plan_v1* plan=nullptr;
         wf_stencil_view_v1 view{};
         char error[256]{};
-        check(!wf::restrict_page(&archive,low,high,labels,&plan,&view,error),error);
+        const auto status_code=wf::restrict_page(&archive,low,high,labels,&plan,&view,error);
+        check(!status_code,wf::error_text(error).c_str());
         std::unique_ptr<wf_stencil_plan_v1,decltype(&wf_stencil_plan_free_v1)>
             hold(plan,wf_stencil_plan_free_v1);
         if (!view.rows) return;

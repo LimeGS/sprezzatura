@@ -56,11 +56,80 @@ Inspect `info["dtype"]` to identify the selected arithmetic. Each precision
 has its own device probe. An older library without the FP32 entry point
 fails an explicit FP32 request.
 
+## Cell rows
+
+A fibre row is the difference of two interpolation stencils. Each stencil
+has eight coefficients on one grid cell. The CSR form stores each row twice
+with 64-bit indices and binary64 coefficients. On the device, one such row
+needs 24 bytes and 32 bytes per nonzero entry. The
+[cell row entry points](../engine/include/wf/field_cells.h) accept a second
+description of these rows. A point holds one cell and its eight
+coefficients. A row names its two points. Consecutive rows of one fibre
+share a point.
+
+The CSR arrays remain the definition of every row. The solver compares each
+described row with its CSR row on the host and rejects any difference.
+The device evaluates search products from the points in the iteration
+precision. The host evaluates each fresh binary64 residual from the CSR
+rows. The stopping decision therefore uses the original system. Each
+residual check transfers the iterate and one product. Rows without a
+description stay in CSR form on the device.
+
+Let N be the node count, P the point count and R the described row count.
+Device storage for nodes and cell rows is as follows.
+
+| Precision | Bytes per node | Bytes per point | Bytes per row |
+| --- | --- | --- | --- |
+| FP32 | 45 | 44 | 16 |
+| FP64 | 61 | 76 | 24 |
+
+A reference penalty adds 8 bytes per node. Pair constraints and CSR rows
+keep their previous cost. These values follow from the array sizes. They
+are not device measurements. Node, point and row counts each stay below
+2^32 - 1 in a description. The transpose gathers in a fixed order without
+atomic updates. Results can differ in rounding from the CSR entry points.
+In FP32 the device rounds each point coefficient separately. The CSR form
+rounds the difference of two coefficients on a shared node once.
+
+The C++ workflow requests cell rows when `WF_CUDA_CELL_ROWS=1` selects them
+for a resident CUDA solve. Rows of two eight-slot stencils without a group
+qualify. The default remains CSR. A library without the entry points fails
+that request. Schwarz blocks and the Python SDK use CSR rows.
+
+Run the [cell row check](../tests/native/field_cells.cpp) on the host
+without arguments. Add the library and a device ordinal for the hardware
+check.
+
+```sh
+build/cuda/field_cells_test
+build/cuda/field_cells_test "$WF_CUDA_LIBRARY" 0
+```
+
 The ordinal is relative to the visible devices in the current process.
 The SDK returns a host NumPy array and a report.
 Check `info["converged"]` before using the field. A completed iteration
 budget can return an unconverged iterate. Failure to load, select,
 allocate or run on CUDA raises an error. There is no CPU fallback.
+
+## Paged Schwarz rows
+
+For [disk sweeps](native-sweeps.md#page-the-local-rows) with a CUDA
+device and `solver.spill_rows` enabled, use a matching library with
+`wf_field_solve_replay_v1`. This private FP64 entry point accepts a
+synchronous host callback for the row operator. The host computes the
+weighted row means, diagonal, right-hand side and sparse products from
+disk pages. The GPU computes the grid stencil, sums the row contribution,
+applies the fixed mask and updates the Krylov vectors. The grid and
+vectors must fit on the selected device. Each product adds one binary64
+vector on the device and transfers two crop vectors across the host link.
+The sparse matrix stays on disk. Throughput depends on scratch I/O and
+transfer bandwidth. A callback failure aborts the local solve.
+
+Run `workflow_sweeps_test --devices 1` with the selected plugin to compare
+a restarted grouped run with a continuous run, CPU and resident CUDA.
+Use `--devices 2` on two matching devices to check both schedules.
+These checks require actual GPUs. The CPU-only tests exercise the callback
+and its failure propagation.
 
 ## Arithmetic and scope
 
@@ -72,7 +141,7 @@ of sparse rows the device subtracts the weighted mean contribution
 before the transpose. Empty rows still affect a group's fitted offset.
 Absolute rows use group `-1`. Dense nodal reference weights are supported.
 
-The device holds the iterative vectors and operator inputs throughout
+For resident rows the device holds the iterative vectors and operator inputs throughout
 PCG. A matrix-free six-neighbor stencil, pair lists and a sparse transpose
 gather contributions in fixed order. A thread processes each group
 in row order. Two-stage reductions use fixed 256-thread trees without

@@ -20,6 +20,7 @@ from ..errors import ApiError
 from ..models import ActionRequest, Attempt, Run, Worker
 from ..settings import Settings
 from . import artifacts as artifacts_service
+from .failure import diagnose_failure
 from .paths import MODULE_OPERATIONS, mesh_output_path, run_output_path
 from .runs import child_log_offsets, resume_operation
 
@@ -354,10 +355,49 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
     }
 
 
+def _reattach(session: Session, attempt: Attempt, payload: dict) -> bool:
+    """Return a stale attempt to RUNNING when its own process reports again.
+
+    Reconciliation marks an attempt whose heartbeats stopped, for example
+    while the API was being redeployed. The same worker, carrying the same
+    fencing token, proves that the original process is still the only
+    writer, provided no other attempt of the run has started since.
+    """
+    if attempt.state != "RECONCILIATION_REQUIRED" or not attempt.fencing_token:
+        return False
+    if payload.get("fencing_token") != attempt.fencing_token:
+        return False
+    run = session.get(Run, attempt.run_id)
+    if run is None or run.state != "RECONCILIATION_REQUIRED":
+        return False
+    other = session.scalar(
+        select(Attempt).where(
+            Attempt.run_id == attempt.run_id,
+            Attempt.id != attempt.id,
+            Attempt.created_at > attempt.created_at,
+        )
+    )
+    if other is not None:
+        return False
+    attempt.state = "RUNNING"
+    run.state = "RUNNING"
+    run.execution_state = "RUNNING"
+    emit(
+        session,
+        project_id=run.project_id,
+        run_id=run.id,
+        attempt_id=attempt.id,
+        type="run.reattached",
+        payload={"reason": "the original worker process reported again with its fencing token"},
+    )
+    return True
+
+
 def heartbeat(session: Session, *, worker: Worker, attempt_id: str, payload: dict) -> dict:
     attempt = session.get(Attempt, attempt_id)
     if attempt is None or attempt.worker_id != worker.id:
         raise ApiError(404, "ATTEMPT_NOT_FOUND", "attempt is not assigned to this worker")
+    _reattach(session, attempt, payload)
     if attempt.state not in {"CLAIMED", "RUNNING"}:
         raise ApiError(409, "ATTEMPT_CLOSED", f"attempt is {attempt.state}")
     attempt.heartbeat_at = _utcnow()
@@ -435,6 +475,8 @@ def complete(
     attempt = session.get(Attempt, attempt_id)
     if attempt is None or attempt.worker_id != worker.id:
         raise ApiError(404, "ATTEMPT_NOT_FOUND", "attempt is not assigned to this worker")
+    # A job that finished while the API was away still reports its result.
+    _reattach(session, attempt, payload)
     if attempt.state not in {"CLAIMED", "RUNNING"}:
         return {"state": attempt.state, "idempotent": True}
     attempt.state = "KILLED" if payload.get("killed") else "EXITED"
@@ -493,9 +535,30 @@ def complete(
 
             publish_mesh_assets(session, run)
             schedule(session, run, attempt, settings=config, correlation_id=f"mesh-followup:{run.id}")
-    if run.state in {"STOPPED", "STOP_REQUESTED"} or run.stop_requested or payload.get("killed"):
+    reason = payload.get("stop_reason")
+    if reason:
+        attempt.supervisor = {**(attempt.supervisor or {}), "stop_reason": str(reason)[:64]}
+    user_stop = run.stop_requested or reason in {None, "user", "force_kill"}
+    if run.state in {"STOPPED", "STOP_REQUESTED"} or run.stop_requested or (payload.get("killed") and user_stop):
         run.state = "STOPPED"
         run.execution_state = "STOPPED"
+    elif payload.get("killed"):
+        # The worker paused the job because it lost the API or was shutting
+        # down, and the grace period ran out. Nobody asked for a stop, so
+        # ask a person to check the workspace before resuming.
+        run.state = "RECONCILIATION_REQUIRED"
+        run.execution_state = "RECONCILIATION_REQUIRED"
+    failure = (
+        diagnose_failure(output, attempt.log_stderr, exit_code)
+        if exit_code not in (0, None) or payload.get("killed")
+        else None
+    )
+    if failure:
+        observed = {**(attempt.observation or {}), "failure": failure}
+        # The adapter's own reason only says that no receipt came back.
+        if run.state in {"FAILED", "EXITED_NO_RECEIPT", "RECONCILIATION_REQUIRED"}:
+            observed["reason"] = failure["message"][:2000]
+        attempt.observation = observed
     emit(
         session,
         project_id=run.project_id,
@@ -508,6 +571,8 @@ def complete(
             "publication_state": run.publication_state,
             "numerical_state": run.numerical_state,
             "exit_code": exit_code,
+            "stop_reason": reason,
+            "failure": failure,
             **recorded,
         },
     )

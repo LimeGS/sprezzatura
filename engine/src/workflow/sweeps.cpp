@@ -1,12 +1,17 @@
+#include "wf/error.h"
+#include "system_error.hpp"
 #include "wf/sweeps.hpp"
+#include "wf/events.hpp"
 #include "wf/arrays.hpp"
-#include "wf/qual.hpp"
+#include "qual_pages.hpp"
 #include "wf/field.h"
 #include "wf/global.h"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "sweep_archive.hpp"
+#include "afv_recipe.hpp"
 #include "cuda_field.hpp"
+#include "../solvers/field_replay_cuda.hpp"
 #include <future>
 
 #include <algorithm>
@@ -18,6 +23,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <system_error>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -56,14 +62,18 @@ struct Plan {
     Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
     double rtol=1e-8, local_rtol=1e-12;
     Path target,weights,mask,pairs;
+    Path scratch;
     Index pair_count=0,hard_count=0;
     double pair_weight=3;
-    bool gauge=true;
+    bool gauge=true,spill_rows=false;
+    int policy=WF_FIELD_JACOBI;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
+    Json::List hardware;
     std::vector<int> devices{-1};
     std::unique_ptr<void,device::CloseLibrary> cuda;
     device::Solver solve=wf_field_solve_v1;
+    decltype(&wf_field_solve_replay_v1) cuda_replay=nullptr;
     disk::StencilStore archive;
     std::map<Path,std::string> inputs;
     std::string digest;
@@ -72,6 +82,7 @@ struct Plan {
         require(binary.size()==64 && binary.find_first_not_of("0123456789abcdef")==std::string::npos,
                 "invalid binary identity");
         require(!inside(config,root),"configuration in workspace");
+        scratch=root.parent_path();
         inputs[config]=file_hash(config);
         const auto j=read_json(config);
         keys(j,{"schema","frame","calibration","sheet_step","grid","observations","solver",
@@ -98,14 +109,21 @@ struct Plan {
         if (j.has("solver")) {
             const auto& s=j.at("solver");
             keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
-                    "rtol","maxiter","local_rtol","local_maxiter"});
+                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows"});
             auto expect=[&](const char* key,const char* value) {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
             expect("method","schwarz");
             devices=device::sweep_devices(s);
+            if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
             expect("dtype","float64");
-            expect("preconditioner","jacobi");
+            if (s.has("preconditioner")) {
+                const auto& name=s.at("preconditioner").str();
+                if (name=="amg") policy=WF_FIELD_AMG;
+                else if (name=="spectral") policy=WF_FIELD_SPECTRAL;
+                else require(name=="jacobi","unknown local preconditioner");
+            }
+            require(devices.front()<0 || policy==WF_FIELD_JACOBI,"CUDA windows require Jacobi");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
             if (s.has("chunk")) chunk=s.at("chunk").size_value();
             if (s.has("maxiter")) maxiter=s.at("maxiter").size_value();
@@ -176,34 +194,33 @@ struct Plan {
             Recipe r;
             r.shape=shape;
             r.geometry={origin,spacing};
-            Array support;
             if (j.has("constraints")) r.constraints.path=pin(j.at("constraints"));
             else {
                 // Trace once over the entire aligned map. Cropping per
                 // window would change ridge seeds and cut crossing curves.
                 const auto& f=j.at("fibres");
-                keys(f,{"qual","layout","weight","downsample","support"});
-                if (f.has("layout")) r.qual_layout=f.at("layout").str();
                 if (f.has("weight")) r.fibre_weight=f.at("weight").number();
-                const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
-                require((r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2") &&
-                        std::isfinite(r.fibre_weight) && r.fibre_weight>0 &&
-                        (factor==2 || factor==4),"invalid Qual options");
-                r.downsample=static_cast<int>(factor);
-                require(count<=arrays::max_values/2,"Qual probability map exceeds resident limit");
-                require(qual_grid_supported(shape,r.downsample),"invalid Qual map extent");
-                r.qual.path=pin(f.at("qual"));
-                auto axes=dims;
-                axes.insert(r.qual_layout=="2ZYX" ? axes.begin() : axes.end(),2);
-                require(array_shape(r.qual.path)==axes,"Qual map shape mismatch");
-                if (f.has("support")) {
-                    r.qual_support.path=pin(f.at("support"));
-                    require(array_shape(r.qual_support.path)==dims,"Qual support shape mismatch");
+                require(std::isfinite(r.fibre_weight) && r.fibre_weight>0,"invalid fibre weight");
+                if (f.has("afv")) {
+                    keys(f,{"afv","geometry","source","weight","max_pairs","lags_um","long_weight"});
+                    r.afv.path=pin(f.at("afv"));
+                    if (f.has("geometry")) r.afv_geometry.path=pin(f.at("geometry"));
+                    if (f.has("source")) r.afv_source=f.at("source").str();
+                    if (f.has("max_pairs")) r.max_pairs=f.at("max_pairs").size_value();
+                    parse_afv_lags(f,r);
+                } else {
+                    keys(f,{"qual","layout","weight","downsample","support"});
+                    if (f.has("layout")) r.qual_layout=f.at("layout").str();
+                    const auto factor=f.has("downsample") ? f.at("downsample").size_value() : 2;
+                    require((r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2") &&
+                            (factor==2 || factor==4),"invalid Qual options");
+                    r.downsample=static_cast<int>(factor);
+                    require(disk::qual_supported(shape,r.downsample),"invalid Qual map extent");
+                    r.qual.path=pin(f.at("qual"));
+                    if (f.has("support")) r.qual_support.path=pin(f.at("support"));
                 }
-                support=load_array(mask);
-                for (auto v:support.data) require(v==0 || v==1,"nonbinary observed mask");
             }
-            archive.read(r,support,count,root.parent_path());
+            archive.read(r,mask,count,root.parent_path());
         }
 
         // A single remote prior or hard point fixes the constant mode
@@ -230,7 +247,34 @@ struct Plan {
             require(lib && Path(lib).is_absolute() && fs::canonical(lib)==Path(lib) &&
                     fs::is_regular_file(lib) && !inside(lib,root),"expected canonical WF_CUDA_LIBRARY");
             inputs[lib]=file_hash(lib);
-            for (int ordinal:devices) solve=device::cuda_solver(false,ordinal,cuda);
+            for (int ordinal:devices) {
+                solve=device::cuda_solver(false,ordinal,cuda);
+                const auto query=reinterpret_cast<decltype(&wf_cuda_get_identity_v1)>(
+                    dlsym(cuda.get(),"wf_cuda_get_identity_v1"));
+                require(query,"rebuild the CUDA plugin to enable device-bound checkpoints");
+                wf_cuda_identity_v1 card{};
+                char error[256]{};
+                require(query(ordinal,&card,error)==0,error);
+                std::string uuid;
+                for (unsigned byte:card.uuid) {
+                    constexpr char hex[]="0123456789abcdef";
+                    uuid+=hex[byte>>4];
+                    uuid+=hex[byte&15];
+                }
+                require(uuid.find_first_not_of('0')!=std::string::npos && card.major>0 &&
+                        card.minor>=0 && card.runtime_version>0 && card.driver_version>0,
+                        "incomplete CUDA identity");
+                for (const auto& seen:hardware)
+                    require(seen.at("uuid").str()!=uuid,"CUDA ordinals refer to the same device");
+                hardware.emplace_back(Object{{"uuid",Json(uuid)},{"major",number(card.major)},
+                    {"minor",number(card.minor)},{"runtime",number(card.runtime_version)},
+                    {"driver_api",number(card.driver_version)}});
+            }
+            if (spill_rows) {
+                cuda_replay=reinterpret_cast<decltype(cuda_replay)>(dlsym(cuda.get(),"wf_field_solve_replay_v1"));
+                require(cuda_replay,"CUDA plugin lacks FP64 row replay");
+            }
+            identity+=Json(hardware).dump();
             require(inputs.at(lib)==file_hash(lib),"CUDA library changed during probe");
         }
         for (const auto& [path,hash] : inputs) identity+=quote_json(path.string())+hash;
@@ -253,10 +297,11 @@ struct Plan {
     }
 };
 
-// One private, sparse NPY per sweep. Every write replaces complete FP64
-// row fragments. No mapping or buffer scales with the full volume size.
+// One private NPY per sweep. Every write replaces complete FP64 row
+// fragments. No mapping or buffer scales with the full volume size.
 class Field {
     int fd;
+    Path path_;
     static constexpr Index header_size=128;
     const arrays::Type type{"<f8"};
 
@@ -264,15 +309,15 @@ class Field {
         while (bytes) {
             auto n=writing ? ::pwrite(fd,data,bytes,pos) : ::pread(fd,data,bytes,pos);
             if (n<0 && errno==EINTR) continue;
-            require(n>0,"field IO failure");
+            wf::sys::require_io(n>0,writing ? "cannot write sweep field" : "cannot read sweep field",path_);
             bytes-=n;
             data+=n;
             pos+=n;
         }
     }
 public:
-    explicit Field(const Path& path):fd(::open(path.c_str(),O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600)) {
-        require(fd>=0,"cannot stage field");
+    explicit Field(const Path& path):fd(::open(path.c_str(),O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600)),path_(path) {
+        wf::sys::require_io(fd>=0,"cannot stage field",path);
     }
     ~Field(){ ::close(fd); }
     Field(const Field&)=delete;
@@ -289,8 +334,19 @@ public:
         header.resize(header_size-1,' ');
         header+='\n';
         transfer(0,reinterpret_cast<unsigned char*>(header.data()),header.size(),true);
-        require(!::ftruncate(fd,header_size+p.count*8),"cannot size field");
+#ifdef __linux__
+        // Reserve every block now. A full disk then fails when the sweep
+        // starts, not hours later in the middle of it.
+        if (const int rc=::posix_fallocate(fd,0,static_cast<off_t>(header_size+p.count*8))) {
+            errno=rc;
+            wf::sys::require_io(false,"cannot reserve sweep field",path_);
+        }
+#else
+        wf::sys::require_io(!::ftruncate(fd,header_size+p.count*8),"cannot size field",path_);
+#endif
     }
+
+    static Index bytes(const Plan& p) { return header_size+p.count*8; }
 
     void write(Index index, std::span<const double> values) {
         arrays::Bytes bytes(8*values.size());
@@ -347,7 +403,7 @@ public:
             transfer(header_size+start*8,bytes.data(),8*n,true);
         }
     }
-    void sync() const { require(!::fsync(fd),"cannot sync staged field"); }
+    void sync() const { wf::sys::require_io(!::fsync(fd),"cannot sync staged field",path_); }
 };
 
 struct Window {
@@ -380,6 +436,7 @@ struct Window {
         }
         if (p.fixed) fixed=p.fixed->crop(lo,hi).data;
         else fixed.assign(x.size(),std::numeric_limits<double>::quiet_NaN());
+        if (p.spill_rows) rows.replay=std::make_unique<disk::RowReplay>(p.scratch,x.size());
         if (p.reference) {
             const auto prior=p.reference->crop(lo,hi);
             auto lambda=p.penalty ? p.penalty->crop(lo,hi).data : Values(x.size(),*p.scalar_penalty);
@@ -390,9 +447,10 @@ struct Window {
         }
         if (p.pair_count || p.archive.size()) {
             const disk::Crop crop(p.shape,lo,hi,field,p.fixed ? &*p.fixed : nullptr);
-            rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight,x.size());
+            rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight);
             p.archive.restrict_to(crop,rows);
         }
+        if (rows.replay) rows.replay->append(rows);
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
             // neighbour whose outer face lies on the physical boundary.
@@ -427,14 +485,42 @@ struct Window {
         Values result(in.nodes);
         wf_field_report_v1 report{};
         char error[256]{};
-        require(!p.solve(&in,result.data(),result.size(),&report,error),error);
-        require(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
-                std::isfinite(report.residual_scale) && report.residual_scale>0 &&
-                report.residual_norm<=in.rtol*report.residual_scale,"local PCG budget exhausted");
+        // Name the window and lane, so a failure in a long sweep can be found.
+        const auto where=[&] {
+            std::string text=" (window at z="+std::to_string(lo[0])+" y="+std::to_string(lo[1])+
+                " x="+std::to_string(lo[2])+" on ";
+            return text+(device_id<0 ? std::string("cpu") : "cuda:"+std::to_string(device_id))+")";
+        };
+        auto failed=[&] {
+            error[sizeof(error)-1]=0;
+            return std::runtime_error((device_id<0 ? wf::error_text(error) : std::string(error))+where());
+        };
+        if (rows.replay && device_id>=0) {
+            const wf::detail::ReplaySource source{*rows.replay,in.nodes};
+            require(p.cuda_replay,"missing CUDA replay solver");
+            if (p.cuda_replay(&in,&source,wf::detail::ReplaySource::visit,result.data(),
+                              result.size(),&report,error))
+                throw failed();
+        } else if (rows.replay) {
+            try {
+                report=wf::detail::replay_solve(in,result.data(),*rows.replay,p.policy,
+                    [&](const auto& visit) { rows.replay->visit_rows(visit); });
+            } catch (const std::exception& e) { throw std::runtime_error(std::string(e.what())+where()); }
+        } else if (p.policy!=WF_FIELD_JACOBI) {
+            wf_field_preconditioner_v1 metadata{};
+            if (wf_field_solve_preconditioned_v1(&in,p.policy,result.data(),result.size(),&report,&metadata,error))
+                throw failed();
+        } else if (p.solve(&in,result.data(),result.size(),&report,error))
+            throw failed();
+        if (!(report.converged && std::isfinite(report.residual_norm) && report.residual_norm>=0 &&
+              std::isfinite(report.residual_scale) && report.residual_scale>0 &&
+              report.residual_norm<=in.rtol*report.residual_scale))
+            throw std::runtime_error("local PCG budget exhausted after "+std::to_string(report.iterations)+
+                                     " iterations"+where());
         if (device_id>=0)
             for (Index i=0;i<result.size();++i)
-                require(std::isfinite(result[i]) && (std::isnan(fixed[i]) || fixed[i]==result[i]),
-                        "invalid CUDA field or altered fixed value");
+                if (!(std::isfinite(result[i]) && (std::isnan(fixed[i]) || fixed[i]==result[i])))
+                    throw std::runtime_error("invalid CUDA field or altered fixed value"+where());
         return result;
     }
 
@@ -456,6 +542,8 @@ struct Window {
 template<class Stop>
 bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
     const auto lanes=p.devices.size();
+    Index total=1, finished=0;
+    for (Index d=0;d<3;++d) total*=(p.shape[d]-1)/p.chunk+1;
     if (lanes==1 || p.pair_count || p.archive.size()) {
         Index slot=0;
         for (Index z=0; z<p.shape[0]; z+=p.chunk)
@@ -464,6 +552,7 @@ bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
                     if (stop()) return false;
                     Window window(p,path,{z/p.chunk,y/p.chunk,x/p.chunk},true);
                     window.commit(p,file,window.compute(p,p.devices[slot++%lanes]));
+                    events::progress("windows",++finished,total);
                 }
         return true;
     }
@@ -474,6 +563,8 @@ bool update_windows(const Plan& p,const Path& path,Field& file,Stop stop) {
     std::vector<std::future<Values>> results;
     auto flush=[&] {
         for (Index i=0;i<results.size();++i) windows[i].commit(p,file,results[i].get());
+        finished+=results.size();
+        if (!results.empty()) events::progress("windows",finished,total);
         results.clear();
         windows.clear();
     };
@@ -511,14 +602,16 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
         char error[256]{};
         auto rc=wf_global_next_v1(&state,key.data(),lo.data(),hi.data(),error);
         if (rc==2) break;
-        require(!rc,error);
+        require(!rc,wf::error_text(error).c_str());
         const Window zone(p,field,key,false);
         require(lo==zone.lo && hi==zone.hi,"wrong verification window");
         const auto in=zone.input(p);
         auto rhs=in;
         zone.rows.bind(rhs,true);
         wf_global_norm_v1 region{};
-        require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
+        if (zone.rows.replay)
+            wf::detail::replay_global(state,in,zone.support.data(),zone.support.size(),region,*zone.rows.replay);
+        else require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
     }
     require(state.fixed_error==0 && state.total.free_nodes==p.count-p.hard_count-Index(p.gauge),
             "invalid global anchors");
@@ -528,7 +621,7 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
 struct Lock {
     int fd;
     explicit Lock(const Path& root):fd(open(root.c_str(),O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)) {
-        require(fd>=0,"invalid workspace");
+        wf::sys::require_io(fd>=0,"invalid workspace");
         if (flock(fd,LOCK_EX|LOCK_NB)) {
             close(fd);
             throw std::runtime_error("sweep workspace is busy");
@@ -541,16 +634,16 @@ struct Lock {
 
 void sync_path(const Path& path) {
     int fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    require(fd>=0,"cannot open for sync");
+    wf::sys::require_io(fd>=0,"cannot open for sync",path);
     auto result=fsync(fd);
-    require(!close(fd) && !result,"cannot sync checkpoint");
+    wf::sys::require_io(!close(fd) && !result,"cannot sync checkpoint",path);
 }
 
 struct Stage {
     Path dir;
     explicit Stage(const Path& root) {
         auto path=(root/".sweep-XXXXXX").string();
-        require(mkdtemp(path.data()),"cannot stage sweep");
+        wf::sys::require_io(mkdtemp(path.data()),"cannot stage sweep");
         dir=path;
     }
     ~Stage(){
@@ -569,10 +662,10 @@ struct Stage {
         sync_path(path);
         sync_path(dir);
 #ifdef __linux__
-        require(!renameat2(AT_FDCWD,dir.c_str(),AT_FDCWD,destination.c_str(),RENAME_NOREPLACE),
+        wf::sys::require_io(!renameat2(AT_FDCWD,dir.c_str(),AT_FDCWD,destination.c_str(),RENAME_NOREPLACE),
                 "cannot publish sweep");
 #elif defined(__APPLE__)
-        require(!renamex_np(dir.c_str(),destination.c_str(),RENAME_EXCL),"cannot publish sweep");
+        wf::sys::require_io(!renamex_np(dir.c_str(),destination.c_str(),RENAME_EXCL),"cannot publish sweep");
 #else
         throw std::runtime_error("atomic directory publication unavailable");
 #endif
@@ -580,6 +673,27 @@ struct Stage {
         sync_path(destination.parent_path());
     }
 };
+
+// A killed writer can leave a full-size unpublished copy. Only reclaim
+// private stage files after the caller has validated the entire workspace.
+void reclaim_stages(const Path& root) {
+    for (const auto& entry:fs::directory_iterator(root)) {
+        const auto name=entry.path().filename().string();
+        if (!name.starts_with(".sweep-") || name.size()!=13 ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",7)
+                !=std::string::npos ||
+            !fs::is_directory(entry.symlink_status())) continue;
+        const auto known=[](const fs::directory_entry& item) {
+            const auto file=item.path().filename();
+            return (file=="field.npy" || file=="receipt.json") && fs::is_regular_file(item.symlink_status());
+        };
+        if (!std::all_of(fs::directory_iterator(entry.path()),fs::directory_iterator{},known)) continue;
+        fs::remove(entry.path()/"field.npy");
+        fs::remove(entry.path()/"receipt.json");
+        fs::remove(entry.path());
+        events::warning("stale_staging","removed unpublished sweep copy "+name);
+    }
+}
 
 Path generation(const Path& root,Index sweep) {
     return root/("sweep-"+std::to_string(sweep));
@@ -599,10 +713,15 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"observed_nodes",number(state.total.observed_nodes)},{"rtol",number(p.rtol)},
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
+    if (p.spill_rows) receipt["spill_rows"]=Json(true);
+    if (p.policy!=WF_FIELD_JACOBI)
+        receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" : "spectral"));
+    if (p.cuda_replay) receipt["row_operator"]=Json(std::string("host-paged-fp64"));
     if (p.devices.front()>=0 || p.devices.size()>1) {
         Json::List lanes;
         for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));
         receipt["lanes"]=Json(std::move(lanes));
+        if (!p.hardware.empty()) receipt["cuda_identity"]=Json(p.hardware);
         receipt["schedule"]=Json(std::string(p.devices.size()>1 && !p.pair_count && !p.archive.size()
             ? "wavefront":"zyx"));
     }
@@ -635,8 +754,13 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
     for (Index n=0; n<stored; ++n) {
         const auto dir=generation(root,n);
         require(fs::is_directory(fs::symlink_status(dir)),"missing or invalid sweep generation");
-        const auto hash=file_hash(dir/"field.npy"), receipt=file_hash(dir/"receipt.json");
+        // --keep-sweeps removes old fields after writing PRUNED. The receipt
+        // chain still binds their hashes. The latest field always stays.
+        const bool pruned=n+1<stored && !fs::exists(fs::symlink_status(dir/"field.npy")) &&
+                          fs::is_regular_file(fs::symlink_status(dir/"PRUNED"));
+        const auto receipt=file_hash(dir/"receipt.json");
         result=read_json(dir/"receipt.json");
+        const auto hash=pruned ? result.at("field_sha256").str() : file_hash(dir/"field.npy");
         require(result.at("sweeps").size_value()==n && result.at("previous_sha256").str()==parent &&
                 result.at("problem_sha256").str()==p.digest && result.at("field_sha256").str()==hash &&
                 (n+1==stored || !result.at("global_converged").boolean()),"damaged sweep history");
@@ -656,8 +780,19 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
                 read_json(seal/"receipt.json").dump()==result.dump(),"invalid completion seal");
     }
     p.confirm();
+    reclaim_stages(root);
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;
+        {
+            // Fail before the sweep, not hours into it.
+            const auto need=Field::bytes(p);
+            const auto free=fs::space(root).available;
+            if (free<need)
+                throw std::system_error(ENOSPC,std::generic_category(),
+                    "sweep "+std::to_string(n)+" needs "+std::to_string(need)+" bytes, "+
+                    std::to_string(free)+" free in "+root.string()+
+                    (options.keep_sweeps ? "" : " (use --keep-sweeps to drop old sweep fields)"));
+        }
         Stage stage(root);
         const auto path=stage.dir/"field.npy";
         {
@@ -680,12 +815,25 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         }
         const auto state=verify_global(p,path);
         result=report(p,state,n,file_hash(path),parent);
+        events::progress("sweeps",n,target,state.relative<0 ? std::optional<double>{} : state.relative);
         p.confirm();
         require(parent==file_hash((n ? generation(root,n-1) : root)/"receipt.json"),
                 "checkpoint changed during sweep");
         auto dir=generation(root,n);
         stage.publish(dir,result);
         parent=file_hash(dir/"receipt.json");
+        if (options.keep_sweeps)
+            for (Index m=0; m+*options.keep_sweeps<=n; ++m) {
+                const auto old=generation(root,m);
+                if (!fs::exists(fs::symlink_status(old/"field.npy"))) continue;
+                std::ofstream marker(old/"PRUNED");
+                marker.exceptions(std::ios::failbit|std::ios::badbit);
+                marker << "field removed by --keep-sweeps; receipt.json keeps its sha256\n";
+                marker.close();
+                sync_path(old/"PRUNED");
+                fs::remove(old/"field.npy");
+                sync_path(old);
+            }
     }
     if (result.at("global_converged").boolean() && !sealed) Stage(root).publish(seal,result);
     return result.dump();

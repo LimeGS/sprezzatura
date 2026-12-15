@@ -7,7 +7,9 @@ quadratic field solve. The C++20 entry point is
 For direct calls, hold the workflow lock. Validate input integrity,
 receipts and checkpoint identity before calling `verify_streamed`. The
 function returns JSON on success. It throws on integrity errors,
-unsupported objectives or a residual above tolerance.
+unsupported objectives or a residual above tolerance. In the CLI, a
+persistent session also undergoes a separate checkpoint comparison that
+can load the full problem and field vectors.
 
 ## Numerical contract
 
@@ -22,12 +24,13 @@ entire domain. For explicit stencils, the gauge test uses the precision
 of the original solve and the same column order as the resident solver.
 The residual calculation uses FP64.
 
-The checker invokes `wf_global_add_v1` for both the decoded field and a
-field with the same fixed anchors and zero free values. The second
-evaluation gives the right-hand side (RHS) norm. A pair crossing a window
-boundary uses the exterior field value for the first evaluation and the
-exterior anchor or zero for the second. Both endpoint equations contribute
-once, each in the window owning that endpoint.
+The checker uses the global residual accumulator behind `wf_global_add_v1`
+for both the decoded field and a field with the same fixed anchors and
+zero free values. The second evaluation gives the right-hand side (RHS)
+norm. A pair crossing a window boundary uses the exterior field value
+for the first evaluation and the exterior anchor or zero for the second.
+Both endpoint equations contribute once, each in the window owning
+that endpoint.
 
 The nominal FP64 acceptance rule is
 `residual <= rtol * rhs_norm`. For a zero RHS, only zero
@@ -35,7 +38,8 @@ residual passes. The resident verifier uses a unit scale fallback.
 This check supplies no outward-rounded certificate. The JSON report
 contains `global_converged`, `residual`, `rhs_norm`, `relative`,
 `max_anchor_error`, `implicit_gauge`, `free_nodes`, `observed_nodes`,
-`chunk`, `windows` and `max_window_nodes`.
+`chunk`, `windows`, `paged_windows` and `max_window_nodes`.
+`paged_windows` counts windows evaluated through row replay.
 
 ## Scope and limits
 
@@ -43,20 +47,32 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   Grid buffers contain at most `(chunk + 2)^3` nodes each. Account for
   three target components, the solver temporaries and each source's
   decoded chunk when sizing the run. The [array limits](native-arrays.md)
-  apply to every crop.
+  apply to every crop. A chunk covering the domain loads the entire
+  grid in that window.
 - NPY and Zarr hard values and nodal references accept full grids and
   rectangular crops. A reference penalty can also be scalar. Explicit
   pairs use a whole integer array of shape `[N,2]`. Verification scans
-  this array in batches of up to 4096 pairs for each window. The local
-  sparse buffer allows at most `max(65536, 8 * window_nodes)` active
-  pair rows per window. Large pair lists can increase I/O considerably.
+  this array in batches of up to 4096 pairs for each window.
+- Streamed verification switches a window to disk replay when the local
+  sparse matrix reaches 4096 rows or 65,536 entries. Each page ends at
+  a complete row. An original solve with `spill_rows: true` activates
+  replay in every window. Allow temporary disk for the largest local
+  sparse matrix and expect repeated reads. A scratch error fails the
+  check. Memory still scales with the crop, the widest row, the archive
+  page index and the number of consensus labels touching the crop.
 - Explicit six-member NPZ constraints use the [paged stencil reader](native-sweeps.md).
   Set `TMPDIR` to a directory with space for all six uncompressed members.
   Each window includes every member of a touching consensus group, even
-  if a row has only exterior nodes. Allow RAM for the local sparse matrix.
-- This path supports quadratic PCG and Schwarz solves. Use the resident
-  check for AFV or Qual constraints, nonlinear relations, lower bounds
-  or a requested field-error certificate.
+  if a row has only exterior nodes.
+- This path supports quadratic PCG and Schwarz solves. The verifier rebuilds
+  [AFV](native-afv.md) short and long pairs in pages from the saved mask.
+  It retraces single-grid Qual fibres from whole NPY or Zarr channels
+  in `2ZYX` or `ZYX2` layout and optional whole boolean support. The
+  observed mask still filters stencil corners. Allow space in `TMPDIR`
+  for the [paged trace](native-sweeps.md) and generated stencils.
+  Use the resident check for AFV winding cuts, mixed-grid or cropped Qual
+  inputs, nonlinear relations, lower bounds or a requested field-error
+  certificate.
   Imported fields and merged tiles lack a solve to check.
 
 The [CPU regression test](../tests/native/stream_verify.cpp) compares
@@ -66,7 +82,9 @@ cross-window pairs, references and the implicit gauge. It also checks
 rejection of changed masks, invalid anchors, boundary perturbations and
 nonzero residuals with a zero RHS. The [sweep tests](../tests/native/sweeps.cpp)
 compare the streamed and resident results for relative and absolute
-observations in a group that spans three pages.
+observations in a group that spans three pages. They compare Qual
+residuals for both layouts and for empty support. The optional
+`--row-capacity` case solves and audits 524,288 pairs in one window.
 
 ## Auditing a scroll against the global observations
 

@@ -1,12 +1,17 @@
 #include "wf/qual.hpp"
+#include "../../engine/src/workflow/qual_pages.hpp"
 #include "wf/arrays.hpp"
+#include "../../engine/src/workflow/qual_storage.hpp"
 #include "wf/pipeline.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 using namespace wf::flow;
@@ -268,6 +273,178 @@ struct Scratch {
     ~Scratch() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
 };
 
+// Force two complete seed spills plus a final partial run. The records
+// share priorities and centralities across runs, with reverse input order.
+void seed_merge() {
+    Scratch scratch;
+    disk::qual::Seeds order(scratch.dir);
+    constexpr int count=600003;
+    auto priority=[](int i){return 1+i%2;};
+    auto level=[](int i){return static_cast<std::uint16_t>(i%13*5000);};
+    for (int i=count-1;i>=0;--i) order.add(i,priority(i),level(i));
+    check(order.size()==count,"seed count");
+    std::array<int,2> visits{};
+    int previous=-1;
+    order.each([&](int i,int rank){
+        check(i>=0 && i<count && rank==priority(i),"bad seed value");
+        if (previous>=0) {
+            const auto before=std::tuple(priority(previous),level(previous),-previous);
+            check(before>std::tuple(rank,level(i),-i),"seed order");
+        }
+        previous=i;
+        ++visits[rank-1];
+    });
+    check(visits[0]+visits[1]==count && std::filesystem::is_empty(scratch.dir),"lost or leaked seeds");
+}
+
+// A 192 x 256 x 256 pooled lattice previously required 132 MiB before
+// the seed vector. A fibre follows a four-tile corner through six Z tiles.
+void lattice_capacity() {
+    Scratch scratch;
+    const auto p=scratch.dir/"fibres.npy",mask=scratch.dir/"mask.npy";
+    for (const auto& file:{p,mask}) {
+        std::ofstream out(file,std::ios::binary);
+        std::string header=file==p
+             ? "{'descr':'|u1','fortran_order':False,'shape':(2,384,512,512),}"
+             : "{'descr':'|b1','fortran_order':False,'shape':(384,512,512),}";
+        header.resize(117,' ');
+        out.write("\x93NUMPY\1\0\x76\0",10);
+        out<<header<<'\n';
+        out.seekp(128+(file==p?2:1)*384*512*512-1);
+        out.put(0);
+        const std::string row(8,1);
+        for (int z=0;z<384;++z) for (int y=252;y<260;++y) {
+            out.seekp(128+(z*512+y)*512+252);
+            out.write(row.data(),row.size());
+        }
+        out.close();
+        check(bool(out),"sparse Qual fixture");
+    }
+    std::size_t rows=0;
+    disk::trace_qual(p,false,mask,{},{384,512,512},geo,3.,2,[&](QualResult&& page){
+        rows+=page.weights.data.size();
+    });
+    check(rows>0,"missing seam-crossing Qual fibre");
+}
+
+void capacity(const Path& dir) {
+    check(std::filesystem::create_directory(dir),"new capacity directory required");
+    constexpr std::size_t n=257*256*256;
+    save_array(dir/"g.npy",{{257,256,256,3},std::vector<double>(n*3)},"|u1");
+    save_array(dir/"mask.npy",{{257,256,256},std::vector<double>(n,1)},"|b1");
+    save_array(dir/"w.npy",{{257,256,256},std::vector<double>(n,1)},"|u1");
+    auto p=fixture(257,256,256);
+    for (std::size_t i=0;i<n;++i)
+        p.data[i]=std::exp(-(sq(i%256-14.5)+sq(i/256%256-14.5))/10.);
+    save_array(dir/"p.npy",p,"<f4");
+    std::ofstream out(dir/"grid.json");
+    out<<R"({"schema":"sprezzatura-native-v1","frame":"test/large-qual",
+      "calibration":"spacing","sheet_step":1,"grid":{"origin_xyz":[1,2,3],
+      "spacing_xyz":[1,1.5,48],"shape_zyx":[257,256,256]},
+      "observations":{"target":"g.npy","weights":"w.npy","observed":"mask.npy"},
+      "fibres":{"qual":"p.npy"},
+      "solver":{"method":"schwarz","chunk":32,"local_rtol":1e-12,"maxiter":3,"rtol":1e-8}})";
+    out.close();
+    check(bool(out),"capacity config write");
+}
+
+void count_pages(const Path& dir) {
+    std::size_t count=0;
+    disk::trace_qual(dir/"p.npy",false,dir/"mask.npy",{},{257,256,256},
+                     {{1,2,3},{1,1.5,4400}},3.,2,[&](QualResult&& page) {
+        const auto n=page.weights.data.size();
+        check(n && n<=4096 && count%4096==0,"invalid Qual page boundary");
+        count+=n;
+    });
+    check(count>1048576,"disk trace retained the resident row limit");
+}
+
+// The second page boundary evicts the first cache slot on every axis.
+// Cross both families through clipped pages and compare every committed row.
+void evictions() {
+    Scratch scratch;
+    constexpr Shape dims{133,131,129};
+    constexpr auto n=dims[0]*dims[1]*dims[2];
+    auto p=fixture(dims[0],dims[1],dims[2]);
+    for (std::size_t i=0;i<n;++i) {
+        const double z=i/129/131,y=i/129%131,x=i%129;
+        p.data[i]=float(std::exp(-(sq(y-63.5+2*std::sin(.1*z))+sq(x-68+z*.07))/10.));
+        p.data[n+i]=float(std::exp(-(sq(z-61-.1*x)+sq(y-64.5))/10.));
+    }
+    const auto q=qual_constraints(p,geo,2.5,2);
+    check(q.curves>=2 && !q.weights.data.empty(),"crossing fixture");
+    save_array(scratch.dir/"p.npy",p,"<f4");
+    save_array(scratch.dir/"mask.npy",{{133,131,129},std::vector<double>(n,1)},"|b1");
+    std::size_t pages=0;
+    disk::trace_qual(scratch.dir/"p.npy",false,scratch.dir/"mask.npy",{},dims,geo,2.5,2,
+        [&](QualResult&& page) {
+            ++pages;
+            check(page.nodes.data==q.nodes.data && page.coefficients.data==q.coefficients.data &&
+                  page.weights.data==q.weights.data,"eviction changed Qual constraints");
+        },scratch.dir);
+    check(pages==1,"missing crossing constraints");
+}
+
+void paged() {
+    Scratch scratch;
+    const auto& dir=scratch.dir;
+    constexpr Shape shape{131,35,35};
+    constexpr std::size_t n=shape[0]*shape[1]*shape[2];
+    check(disk::qual_supported({257,256,256},2),"disk Qual retained resident limit");
+    check(!disk::qual_supported({8192,8192,8192},4),"pooled offset overflow");
+    check(!disk::qual_supported({16777217,4,4},2),"acquisition offset overflow");
+    check(!disk::qual_supported(shape,3),"unknown pooling factor");
+    const Geometry stretched{{1,2,3},{1,1.5,48}};
+    Array seen{{131,35,35},std::vector<double>(n,1)};
+    save_array(dir/"all.npy",seen,"|b1");
+    std::fill_n(seen.data.begin()+64*35*35,35*35,0.);
+    save_array(dir/"mask.npy",seen,"|b1");
+    auto p=fixture(131,35,35);
+    Array last{{131,35,35,2},std::vector<double>(2*n)};
+    for (std::size_t i=0;i<n;++i)
+        last.data[i*2]=p.data[i]=float(std::exp(-(sq(i%35-14.5)+sq(i/35%35-14.5))/10.));
+    save_array(dir/"first.npy",p,"<f4");
+    save_array(dir/"last.npy",last,"<f4");
+    for (int factor:{2,4}) {
+        const auto q=qual_constraints(p,stretched,2.5,factor);
+        check(q.weights.data.size()>4096,"fixture must generate multiple pages");
+        for (bool trailing:{false,true}) {
+            std::size_t row=0,pages=0;
+            auto skip=[&] {
+                while (row<q.weights.data.size()) {
+                    int j=0;
+                    while (j<16 && (!q.coefficients.data[16*row+j] || seen.data[q.nodes.data[16*row+j]])) ++j;
+                    if (j==16) break;
+                    ++row;
+                }
+            };
+            disk::trace_qual(dir/(trailing?"last.npy":"first.npy"),trailing,dir/"mask.npy",
+                             dir/"all.npy",shape,stretched,2.5,factor,[&](QualResult&& page) {
+                ++pages;
+                check(!page.weights.data.empty() && page.weights.data.size()<=4096,"bad page size");
+                for (std::size_t i=0;i<page.weights.data.size();++i) {
+                    skip();
+                    check(row<q.weights.data.size() && page.weights.data[i]==q.weights.data[row],"row mismatch");
+                    for (int j=0;j<16;++j) {
+                        check(page.nodes.data[16*i+j]==q.nodes.data[16*row+j],"node mismatch");
+                        check(page.coefficients.data[16*i+j]==q.coefficients.data[16*row+j],"coefficient mismatch");
+                    }
+                    ++row;
+                }
+            });
+            skip();
+            check(row==q.weights.data.size() && pages>1,"incomplete disk trace");
+        }
+    }
+    // Even a masked high fringe omitted by pooling must be validated.
+    p.data.back()=-1.;
+    seen.data.back()=0;
+    save_array(dir/"bad.npy",p,"<f4");
+    save_array(dir/"hole.npy",seen,"|b1");
+    rejects([&] { disk::trace_qual(dir/"bad.npy",false,dir/"hole.npy",{},shape,geo,3.,2,
+                                   [](QualResult&&){throw std::runtime_error("partial trace");}); });
+}
+
 void pipeline() {
     const Scratch scratch;
     const auto& base = scratch.dir;
@@ -360,11 +537,228 @@ void pipeline() {
 
 } // namespace
 
-int main() {
+// Alternating layers: channel 1 runs along X at z 8, 24, 40 and channel 0
+// along Y at z 16, 32. With a relay, one X fibre of the top layer comes down
+// onto the fibre below it and ends, and the layer between them is missing.
+const Geometry iso{{0.,0.,0.}, {8.,8.,8.}};
+
+Array layered(bool relay, int nx = 128) {
+    const int nz = 48, ny = 64;
+    auto p = fixture(nz,ny,nx);
+    const auto tube = [](double lateral, double normal) {
+        return .9*std::exp(-sq(lateral)/8.-sq(normal)/5.12);
+    };
+    const auto ramp = [](double x) { // height of the descending fibre above z 24
+        const double u = std::clamp((x-30.)/26., 0., 1.);
+        return 2.+14.*(.5+.5*std::cos(3.14159265358979323846*u));
+    };
+    for (int z = 0; z < nz; ++z)
+        for (int y = 0; y < ny; ++y)
+            for (int x = 0; x < nx; ++x) {
+                double v = 0, h = 0;
+                for (int layer : {16,32})
+                    for (int lane = 8; lane < nx; lane += 12) v = std::max(v, tube(x-lane, z-layer));
+                for (int layer : {8,24,40})
+                    for (int lane = 8; lane < ny; lane += 12) {
+                        if (relay && lane == 32 && layer == 40) {
+                            if (x <= 72) h = std::max(h, tube(y-lane, z-24-ramp(x)));
+                        } else if (relay && lane == 32 && layer == 24) {
+                            if (x >= 56) h = std::max(h, tube(y-lane, z-layer));
+                        } else h = std::max(h, tube(y-lane, z-layer));
+                    }
+                if (relay) {
+                    const double along = std::clamp(double(x), 30., 80.)-x;
+                    v *= 1-std::exp(-(sq(along)+sq(y-32.)+sq(z-32.))/162.);
+                }
+                const auto i = (std::size_t(z)*ny+y)*nx+x;
+                p.data[i] = v;
+                p.data[i+std::size_t(nz)*ny*nx] = h;
+            }
+    return p;
+}
+
+double span_z(const QualCurve& c) {
+    double lo = c.points[0][2], hi = lo;
+    for (const auto& q : c.points) {
+        lo = std::min(lo, q[2]);
+        hi = std::max(hi, q[2]);
+    }
+    return hi-lo;
+}
+
+double length(const std::vector<QualCurve>& curves) {
+    double sum = 0;
+    for (const auto& c : curves)
+        for (std::size_t i = 1; i < c.points.size(); ++i)
+            sum += std::hypot(c.points[i][0]-c.points[i-1][0], c.points[i][1]-c.points[i-1][1],
+                              c.points[i][2]-c.points[i-1][2]);
+    return sum;
+}
+
+void sheet_lock() {
+    SheetLock lock;
+    lock.enabled = true;
+    // Regular layers: the lock keeps the fibres and no curve leaves its layer.
+    {
+        const auto p = layered(false);
+        const auto plain = qual_curves(p, iso);
+        auto fine = lock;
+        fine.normal_step = 1;
+        const auto locked = qual_curves(p, iso, 2, fine);
+        check(plain.no_normal+plain.off_plane+plain.drift+plain.consensus == 0 &&
+              plain.normal_coverage == 0, "disabled sheet lock reported cuts");
+        check(locked.seeds == plain.seeds && plain.curves.size() == 35, "layered fixture trace");
+        check(locked.off_plane+locked.drift+locked.consensus == 0, "sheet lock cut a regular layer");
+        check(locked.normal_coverage > .7 && length(locked.curves) > .8*length(plain.curves),
+              "sheet lock removed regular fibres");
+        // The default lattice has one normal per two tracing cells. It keeps
+        // every layer except the one that lies 3.5 tracing cells from the
+        // upper face, which loses its normal.
+        const auto coarse = qual_curves(p, iso, 2, lock);
+        check(coarse.off_plane+coarse.drift+coarse.consensus == 0, "coarse normals cut a regular layer");
+        check(coarse.normal_coverage > .7 && coarse.curves.size() == 30 &&
+              length(coarse.curves) > .75*length(plain.curves), "coarse normals removed regular fibres");
+        for (const auto& c : coarse.curves) check(c.points.front()[2] < 300, "upper layer kept");
+    }
+    // Relay: without the lock one curve changes layer (16 voxels of 8 units).
+    {
+        const auto p = layered(true);
+        const auto plain = qual_curves(p, iso);
+        const auto locked = qual_curves(p, iso, 2, lock);
+        double widest = 0;
+        for (const auto& c : plain.curves) widest = std::max(widest, span_z(c));
+        check(widest > 96, "relay fixture no longer changes layer");
+        check(!locked.curves.empty() && locked.no_normal > 0, "sheet lock did not act on the relay");
+        for (const auto& c : locked.curves) {
+            check(c.family == 0 || c.family == 1, "curve family");
+            check(span_z(c) < 16, "locked curve changed layer");
+        }
+        // The same curves become field rows.
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto rows = qual_constraints(p, iso, shape, iso, 2.5, 2, lock);
+        check(rows.curves == locked.curves.size() && rows.seeds == locked.seeds, "locked row counts");
+        check_rows(rows, rows.weights.data.size(), shape, iso);
+        check(!rows.weights.data.empty(), "locked rows missing");
+    }
+    // One family alone has no layering: nothing can be placed on a sheet.
+    {
+        const auto p = straight_probability();
+        check(qual_curves(p, geo).curves.size() == 1, "straight curve");
+        const auto locked = qual_curves(p, geo, 2, lock);
+        check(locked.curves.empty() && locked.skipped_seeds > 0 && locked.normal_coverage == 0,
+              "sheet lock traced without a normal");
+        // A disabled lock leaves the rows unchanged.
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto a = qual_constraints(p, geo, shape, geo, 2.5, 2);
+        const auto b = qual_constraints(p, geo, shape, geo, 2.5, 2, SheetLock{});
+        check(a.curves == b.curves && a.seeds == b.seeds && a.nodes.data == b.nodes.data &&
+              a.coefficients.data == b.coefficients.data && a.weights.data == b.weights.data,
+              "disabled sheet lock changed the rows");
+    }
+    // Neighbour consensus on five parallel fibres 100 apart. The middle one
+    // climbs 80 along the normal near x 1000. Only that fibre is cut there.
+    {
+        std::vector<QualCurve> curves(5);
+        for (int k = 0; k < 5; ++k)
+            for (int i = 0; i <= 200; ++i) {
+                const double x = 10.*i;
+                const double step = k == 2 ? 80.*std::clamp((x-950.)/100., 0., 1.) : 0.;
+                curves[k].points.push_back({x, 100.*k, step});
+            }
+        const auto up = [](const Vec&, Vec& n) {
+            n = {0,0,1};
+            return true;
+        };
+        std::size_t cuts = 0;
+        const auto out = sheet_neighbour_cut(curves, up, lock, &cuts);
+        check(cuts == 1 && out.size() == 6, "consensus cut count");
+        std::size_t whole = 0;
+        for (const auto& c : out) {
+            if (c.points.size() == 201) {
+                ++whole;
+                continue;
+            }
+            check(c.points.front()[1] == 200 && span_z(c) == 0, "consensus kept the shifted stretch");
+            check(c.points.back()[0] < 950 || c.points.front()[0] > 1050, "consensus cut position");
+        }
+        check(whole == 4, "consensus cut a neighbour");
+        // Without a normal the curves pass unchanged.
+        const auto none = [](const Vec&, Vec&) { return false; };
+        check(sheet_neighbour_cut(curves, none, lock, &cuts).size() == 5 && cuts == 0,
+              "consensus cut without a normal");
+        auto bad = lock;
+        bad.shift = 0;
+        rejects([&] { sheet_neighbour_cut(curves, up, bad); });
+        bad = lock;
+        bad.min_points = 1;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+        bad = lock;
+        bad.normal_step = 0;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+        bad.normal_step = 9;
+        rejects([&] { qual_curves(straight_probability(), geo, 2, bad); });
+    }
+    // One normal per tracing cell gives the same guarantee on the relay.
+    {
+        auto fine = lock;
+        fine.normal_step = 1;
+        fine.seed_normal = false;
+        const auto locked = qual_curves(layered(true), iso, 2, fine);
+        check(!locked.curves.empty() && locked.no_normal > 0, "fine normals did not act on the relay");
+        for (const auto& c : locked.curves) check(span_z(c) < 16, "fine normals changed layer");
+    }
+    // Worker lanes: the same curves and rows for any count. The wide fixture
+    // has more than 128 tracing cells on X, so its tensors run in blocks.
+    {
+        const auto same = [](const QualCurves& a, const QualCurves& b) {
+            if (a.curves.size() != b.curves.size() || a.seeds != b.seeds ||
+                a.no_normal != b.no_normal || a.off_plane != b.off_plane || a.drift != b.drift ||
+                a.consensus != b.consensus || a.skipped_seeds != b.skipped_seeds ||
+                a.normal_coverage != b.normal_coverage)
+                return false;
+            for (std::size_t i = 0; i < a.curves.size(); ++i)
+                if (a.curves[i].family != b.curves[i].family || a.curves[i].points != b.curves[i].points)
+                    return false;
+            return true;
+        };
+        for (const int nx : {128, 280}) {
+            const auto p = layered(true, nx);
+            for (const bool enabled : {false, true}) {
+                auto rules = lock;
+                rules.enabled = enabled;
+                const auto one = qual_curves(p, iso, 2, rules);
+                check(!one.curves.empty(), "worker fixture has no curve");
+                for (const std::size_t workers : {2, 3, 8})
+                    check(same(one, qual_curves(p, iso, 2, rules, workers)),
+                          "worker count changed the curves");
+            }
+        }
+        const auto p = layered(true);
+        const Shape shape{p.shape[1],p.shape[2],p.shape[3]};
+        const auto a = qual_constraints(p, iso, shape, iso, 2.5, 2);
+        const auto b = qual_constraints(p, iso, shape, iso, 2.5, 2, SheetLock{}, 4);
+        check(a.curves == b.curves && a.seeds == b.seeds && a.nodes.data == b.nodes.data &&
+              a.coefficients.data == b.coefficients.data && a.weights.data == b.weights.data,
+              "worker count changed the rows");
+        rejects([&] { qual_curves(p, iso, 2, lock, 0); });
+        rejects([&] { qual_curves(p, iso, 2, lock, 65); });
+    }
+}
+
+int main(int argc,char** argv) {
+
+    if (argc==2 && std::string_view(argv[1])=="--lattice") { lattice_capacity(); return 0; }
+    if (argc==3 && std::string_view(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
+    if (argc==3 && std::string_view(argv[1])=="--count-pages") { count_pages(argv[2]); return 0; }
+    check(argc==1,"invalid Qual fixture command");
+    seed_merge();
+    evictions();
+    paged();
     validation();
     straight();
     crossing();
     factor_four();
+    sheet_lock();
     long_fibre(2,0,0,163,398,{5220.630797386169,6096.398676872253,128079.11188149452});
     long_fibre(2,1,1,162,398,{6100.431319236755,128117.27253890038,5221.075345993042});
     long_fibre(4,2,1,162,796,{511755.1411848068,21691.035194396973,25205.56623840332});

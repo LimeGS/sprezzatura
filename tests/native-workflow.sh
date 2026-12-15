@@ -20,7 +20,53 @@ invoke doctor | grep -q '"python_required":false'
 invoke wfrows --help >"$temp/help"
 invoke demo --output "$temp/demo" | grep -q '"status":"COMPLETE"'
 d=$temp/demo
+cat >"$d/square.obj" <<'OBJ'
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+f 1 2 3
+f 1 3 4
+OBJ
+echo '{"schema":"sprezzatura-chart-v1","mesh":"square.obj","method":"mvc"}' >"$d/chart.json"
+invoke prepare-chart --config "$d/chart.json" --output "$d/chart" | grep -q '"physical_acceptance":false'
+test -s "$d/chart/parent.npy"
+test -s "$d/chart/boundary.npy"
+for bad in 's/chart-v1/chart-v2/' 's/mvc/bad/'; do
+    sed "$bad" "$d/chart.json" >"$d/bad.json"
+    reject prepare-chart --config "$d/bad.json" --output "$d/invalid"
+done
+cat >"$d/seed.json" <<'JSON'
+{
+  "schema":"sprezzatura-native-v1","frame":"synthetic/plane",
+  "calibration":"Unit square","sheet_step":1,
+  "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[2,2,2]},
+  "mesh":"square.obj","surface":{"flattening":"slim","seed":"mvc","pitch_um":0.5}
+}
+JSON
+invoke run --config "$d/seed.json" --output "$d/seed" >"$temp/result"
+invoke verify --output "$d/seed" >"$temp/result"
+sed 's/"slim"/"lscm"/' "$d/seed.json" >"$d/bad.json"
+reject plan --config "$d/bad.json"
 original=$d/run
+cat >"$d/audit.json" <<'JSON'
+{
+  "schema":"sprezzatura-surface-audit-v1",
+  "tifxyz":"run/render/data/tifxyz",
+  "ct":"ct.npy",
+  "field":"run/field/data/field.npy",
+  "mask":"run/field/data/observed.npy",
+  "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+  "level":2.15,"sheet_step":1,"pitch_um":1,
+  "max_error_sheets":0.001,"max_stretch":1.01
+}
+JSON
+invoke audit-surface --config "$d/audit.json" --output "$d/audit" >"$temp/audit"
+test -s "$temp/audit"
+for operation in spiral-quality audit-surface recover-field extract-range join-ranges cut-range; do
+    reject "$operation" --config "$d/audit.json" --output "$d/rejected" --unknown
+    test ! -e "$d/rejected"
+done
 
 # Exercise the public field interfaces with an empty PATH. The explicit
 # axis tests the configuration and turn handoff on a small planar volume.

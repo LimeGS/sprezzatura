@@ -2,6 +2,7 @@
 
 #include "arithmetic.hpp"
 #include "gauge.hpp"
+#include "field_replay.hpp"
 
 #include <algorithm>
 
@@ -69,9 +70,13 @@ void add(Vector& out, const Vector& term, double sign = 1) {
 }
 }  // namespace
 
-FieldSystem::FieldSystem(const wf_field_input_v1& p)
+FieldSystem::FieldSystem(const wf_field_input_v1& p) : FieldSystem(p,nullptr) {}
+
+FieldSystem::FieldSystem(const wf_field_input_v1& p, const detail::FieldReplay* extra)
     : grid(make_solver_grid(p)), constraints(make_constraints(p)), fixed(p.nodes), fixed_values(p.nodes),
       rhs(gradient_rhs(grid, p)), inverse(grid.diagonal()), initial(p.nodes) {
+    require(!extra || !constraints,"conflicting field row sources");
+    if (extra) add(rhs,extra->rhs(false));
     if (constraints) add(rhs, constraints->rhs());
     if (p.reference_weight) reference_weight.resize(p.nodes);
     bool anchored = false, nonzero_fixed = false;
@@ -98,9 +103,9 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p)
         const auto row = [&](size_t i) {
             return std::span(p.data, p.nnz).subspan(p.indptr[i], p.indptr[i + 1] - p.indptr[i]);
         };
-        require(constraints && absolute_witness(p.rows, p.row_weights, p.groups, row),
+        require(extra ? extra->anchor() : constraints && absolute_witness(p.rows, p.row_weights, p.groups, row),
                 "missing or unresolved absolute constraint gauge");
-        const auto response = constraints->matvec(Vector(p.nodes, 1));
+        const auto response = extra ? extra->matvec(Vector(p.nodes,1)) : constraints->matvec(Vector(p.nodes, 1));
         require(std::any_of(response.begin(), response.end(), [](double x) { return x != 0; }),
                 "absolute constraint gauge lost in normal equations");
     }
@@ -109,8 +114,10 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p)
     // The reference diagonal has no off-diagonal entries to eliminate.
     if (nonzero_fixed) {
         add(rhs, grid.matvec(fixed_values), -1);
+        if (extra) add(rhs,extra->matvec(fixed_values),-1);
         if (constraints) add(rhs, constraints->matvec(fixed_values), -1);
     }
+    if (extra) add(inverse,extra->diagonal());
     if (constraints) add(inverse, constraints->diagonal());
     for (std::size_t i = 0; i < p.nodes; ++i) {
         if (fixed[i]) {
@@ -124,6 +131,11 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p)
 }
 
 Vector field_residual(const wf_field_input_v1& p, std::span<const double> values) {
+    return detail::replay_residual(p,values,nullptr,false);
+}
+
+Vector detail::replay_residual(const wf_field_input_v1& p,std::span<const double> values,
+                               const FieldReplay* extra,bool fixed_only) {
     require(!p.reference && !p.pair_count && values.size() == p.nodes, "invalid crop residual input");
     const auto grid = make_grid(p);
     auto rhs = gradient_rhs(grid, p);
@@ -132,14 +144,23 @@ Vector field_residual(const wf_field_input_v1& p, std::span<const double> values
         add(rhs, rows->rhs());
         add(product, rows->matvec(values));
     }
+    if (extra) {
+        add(rhs,extra->rhs(fixed_only));
+        add(product,extra->matvec(values));
+    }
     add(rhs, product, -1);
     return rhs;
 }
 
 Vector FieldSystem::matvec(std::span<const double> x) const {
+    return matvec(x,nullptr);
+}
+
+Vector FieldSystem::matvec(std::span<const double> x, const detail::FieldReplay* extra) const {
     require(fixed.size() == x.size() && (reference_weight.empty() || reference_weight.size() == x.size()),
             "inconsistent field vector size");
     auto result = grid.matvec(x);
+    if (extra) add(result,extra->matvec(x));
     if (constraints) add(result, constraints->matvec(x));
     for (std::size_t i = 0; i < x.size(); ++i) {
         if (!reference_weight.empty())

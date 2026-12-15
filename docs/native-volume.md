@@ -90,9 +90,11 @@ A numerical tolerance alone cannot establish segmentation accuracy.
 
 Observation preparation, field updates and field reads are blockwise.
 Budget disk for staging, preparation and solver generations. Reading a
-compressed archive can still require one complete tile in RAM. Sparse
-stencils, bounded Qual tracing, the resulting mesh, raster and depth
-stack have separate resident limits. Plan slab depth with the full XY
+compressed archive can still require one complete tile in RAM. The [global solver](native-sweeps.md#objective-and-limits) reads sparse
+constraints and Qual inputs in pages. Allow disk space for pooled coverage
+and sorted seed runs. Allow memory for the page cache and all local
+terms in each active window. The resulting mesh
+and raster still need memory. The renderer samples one layer in batches. Plan slab depth with the full XY
 plane size. A large Z dimension alone does not require a resident field.
 Inspect the [tests](../tests/native-volume.sh) for corruption, restart
 and calibration cases. Real scrolls require independent physical review.

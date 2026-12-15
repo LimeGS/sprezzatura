@@ -37,7 +37,8 @@ struct Gated {
     }
 };
 
-// Queries, keys and values of one token of one head as float32 [n, heads, tokens, width].
+// Queries, keys and values of one token of one head as [n, heads, tokens, width]; the values
+// carry one more column of ones, so that the product with the weights also gives their sum.
 // Queries and keys are RMS normalised and rotated by the position of the token.
 struct SplitHeads {
     Span x;       // fused [n, 3*heads*width, tokens]
@@ -45,7 +46,7 @@ struct SplitHeads {
     Size heads, width, prefix, gd, gh, gw;
     const float *q_weight, *k_weight, *frequencies;  // frequencies [heads, width/2, 3]
     float eps;
-    float *q, *k, *v;
+    Real q, k, v;
     WF_NN_FN void operator()(Size i) const {
         const Size t = i%map.v, head = i/map.v%heads, n = i/(map.v*heads), pairs = width/2;
         float coords[3]{0, 0, 0};
@@ -59,7 +60,8 @@ struct SplitHeads {
         for (int which = 0; which < 2; ++which) {
             const Size first = (Size(which)*heads+head)*width;
             const float* weight = which ? k_weight : q_weight;
-            float* out = (which ? k : q) + i*width;
+            const Real out = which ? k : q;
+            const Size at = i*width;
             float squares = 0;
             for (Size j = 0; j < width; ++j) {
                 const float value = x.get(map.at(n, first+j, t));
@@ -70,88 +72,79 @@ struct SplitHeads {
                 const float a = x.get(map.at(n, first+j, t))*scale*weight[j];
                 const float b = x.get(map.at(n, first+pairs+j, t))*scale*weight[pairs+j];
                 if (!rotate) {
-                    out[j] = a;
-                    out[pairs+j] = b;
+                    out.set(at+j, a);
+                    out.set(at+pairs+j, b);
                     continue;
                 }
                 const float* f = frequencies + (head*pairs+j)*3;
                 const float phase = 6.283185307179586f*(coords[0]*f[0]+coords[1]*f[1]+coords[2]*f[2]);
                 const float sine = sinf(phase), cosine = cosf(phase);
-                out[j] = a*cosine - b*sine;
-                out[pairs+j] = b*cosine + a*sine;
+                out.set(at+j, a*cosine - b*sine);
+                out.set(at+pairs+j, b*cosine + a*sine);
             }
         }
         const Size first = (2*heads+head)*width;
-        for (Size j = 0; j < width; ++j) v[i*width+j] = x.get(map.at(n, first+j, t));
+        for (Size j = 0; j < width; ++j) {
+            float value = x.get(map.at(n, first+j, t));
+            if (v.half) value = value > 65504 ? 65504 : value < -65504 ? -65504 : value;
+            v.set(i*(width+1)+j, value);
+        }
+        v.set(i*(width+1)+width, 1);
     }
 };
 
-// Softmax of each row in place, in four parallel steps over segments of a row.
+// Softmax weights of each row in place, not yet divided by their sum: the largest value of
+// each row in two steps over segments, then exp(x - largest) of each value.
 constexpr Size SOFTMAX_SEGMENT = 256;
 
 // Largest value of one segment: item = row*segments + segment.
 struct SegmentMax {
-    const float* rows;
+    Real rows;
     Size width, segments;
     float* partial;
     WF_NN_FN void operator()(Size i) const {
         const Size first = i%segments*SOFTMAX_SEGMENT;
         const Size end = first+SOFTMAX_SEGMENT < width ? first+SOFTMAX_SEGMENT : width;
-        const float* row = rows + i/segments*width;
-        float top = row[first];
-        for (Size j = first+1; j < end; ++j)
-            if (row[j] > top) top = row[j];
+        const Size row = i/segments*width;
+        float top = rows.get(row+first);
+        for (Size j = first+1; j < end; ++j) {
+            const float value = rows.get(row+j);
+            if (value > top) top = value;
+        }
         partial[i] = top;
     }
 };
 
-// Reduces the partial values of each row: the largest value, or the reciprocal of the sum.
-struct RowReduce {
+// The largest partial value of each row.
+struct RowMax {
     const float* partial;
     Size segments;
-    bool sum;
     float* out;
     WF_NN_FN void operator()(Size row) const {
         const float* p = partial + row*segments;
         float value = p[0];
-        for (Size j = 1; j < segments; ++j) value = sum ? value+p[j] : (p[j] > value ? p[j] : value);
-        out[row] = sum ? 1/value : value;
+        for (Size j = 1; j < segments; ++j) value = p[j] > value ? p[j] : value;
+        out[row] = value;
     }
 };
 
-// exp(x - top) of one segment in place and its sum.
-struct SegmentExp {
-    float* rows;
-    Size width, segments;
-    const float* top;
-    float* partial;
-    WF_NN_FN void operator()(Size i) const {
-        const Size first = i%segments*SOFTMAX_SEGMENT;
-        const Size end = first+SOFTMAX_SEGMENT < width ? first+SOFTMAX_SEGMENT : width;
-        float* row = rows + i/segments*width;
-        const float shift = top[i/segments];
-        float sum = 0;
-        for (Size j = first; j < end; ++j) sum += row[j] = expf(row[j]-shift);
-        partial[i] = sum;
-    }
-};
-
-struct RowScale {
-    float* rows;
+struct ScoreExp {
+    Real rows;
     Size width;
-    const float* scale;
-    WF_NN_FN void operator()(Size i) const { rows[i] *= scale[i/width]; }
+    const float* top;
+    WF_NN_FN void operator()(Size i) const { rows.set(i, expf(rows.get(i)-top[i/width])); }
 };
 
-// Attention outputs [n*heads, count, width] of the query rows from `first` into the channels of their heads.
+// Attention sums [n*heads, count, width+1] of the query rows from `first`, divided by the sum
+// of their weights in the last column, into the channels of their heads.
 struct JoinHeads {
     const float* rows;
     Span y;
     Map map;
     Size heads, width, count, first;
     WF_NN_FN void operator()(Size i) const {
-        const Size j = i%width, row = i/width%count, head = i/(width*count)%heads, n = i/(width*count*heads);
-        y.set(map.at(n, head*width+j, first+row), rows[i]);
+        const Size j = i%width, at = i/width, row = at%count, head = at/count%heads, n = at/(count*heads);
+        y.set(map.at(n, head*width+j, first+row), rows[at*(width+1)+j]/rows[at*(width+1)+width]);
     }
 };
 

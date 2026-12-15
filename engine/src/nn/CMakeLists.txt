@@ -1,6 +1,6 @@
 # Native model worker: runs the published networks without Python.
 # The CPU reference backend needs no GPU. WF_CUDA adds the cuDNN backend when cuDNN is found.
-add_library(wf_nn STATIC pth.cpp cpu.cpp layers.cpp backbone.cpp qual.cpp atlas.cpp surface.cpp npz.cpp serve.cpp
+add_library(wf_nn STATIC pth.cpp cpu.cpp profile.cpp layers.cpp backbone.cpp qual.cpp atlas.cpp surface.cpp npz.cpp serve.cpp
   selftest.cpp)
 target_include_directories(wf_nn PUBLIC ${PROJECT_SOURCE_DIR}/engine/include ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(wf_nn PUBLIC cxx_std_20)

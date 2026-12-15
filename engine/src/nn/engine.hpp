@@ -17,6 +17,7 @@ template<class Exec> class Engine : public Backend {
 protected:
     Exec exec;
     bool half, last;
+    bool narrow_scores = true;  // float16 attention scores in bfloat16 storage, until the device refuses them
     using Size = std::size_t;
 
     Tensor make(Shape shape) {
@@ -211,6 +212,8 @@ public:
     Tensor tokens(const Tensor& x, const Buffer& prefix, Size count) override;
     Tensor grid(const Tensor& tokens, Size prefix, std::array<Size, 3> size) override;
     Tensor gated(const Tensor& x) override;
+    Tensor attend(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps, const Rotary& rotary,
+                  bool narrow);
     Tensor attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                      const Rotary& rotary) override;
     Tensor resize(const Tensor& x, std::array<Size, 3> size) override;

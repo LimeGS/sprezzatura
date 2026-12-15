@@ -280,15 +280,26 @@ struct CudaExec {
 
     // Row-major c[m, n] = alpha * a[m, k] * b for each matrix of the batch. In
     // the column-major terms of cuBLAS every operand is its own transpose.
-    void product(const float* a, std::size_t a_stride, const float* b, std::size_t b_stride, float* c,
+    // `narrow` operands and results are float16; the sums are float32.
+    void product(const void* a, std::size_t a_stride, const void* b, std::size_t b_stride, void* c,
                  std::size_t c_stride, std::size_t batch, std::size_t m, std::size_t n, std::size_t k,
-                 bool transposed, float alpha) {
+                 bool transposed, float alpha, bool narrow, bool narrow_result) {
         const float zero = 0;
-        blas(cublasSgemmStridedBatched(blas_handle, transposed ? CUBLAS_OP_T : CUBLAS_OP_N, CUBLAS_OP_N, int(n),
-                                       int(m), int(k), &alpha, b, transposed ? int(k) : int(n),
-                                       (long long)b_stride, a, int(k), (long long)a_stride, &zero, c, int(n),
-                                       (long long)c_stride, int(batch)),
-             "matrix product");
+        const cublasOperation_t first = transposed ? CUBLAS_OP_T : CUBLAS_OP_N;
+        const int lead = transposed ? int(k) : int(n);
+        if (!narrow && !narrow_result) {
+            blas(cublasSgemmStridedBatched(blas_handle, first, CUBLAS_OP_N, int(n), int(m), int(k), &alpha,
+                                           static_cast<const float*>(b), lead, (long long)b_stride,
+                                           static_cast<const float*>(a), int(k), (long long)a_stride, &zero,
+                                           static_cast<float*>(c), int(n), (long long)c_stride, int(batch)),
+                 "matrix product");
+            return;
+        }
+        const cudaDataType_t in = narrow ? CUDA_R_16F : CUDA_R_32F, out = narrow_result ? CUDA_R_16F : CUDA_R_32F;
+        blas(cublasGemmStridedBatchedEx(blas_handle, first, CUBLAS_OP_N, int(n), int(m), int(k), &alpha, b, in, lead,
+                                        (long long)b_stride, a, in, int(k), (long long)a_stride, &zero, c, out, int(n),
+                                        (long long)c_stride, int(batch), CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
+             "float16 matrix product");
     }
 };
 

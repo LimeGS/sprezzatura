@@ -5,31 +5,6 @@
 
 namespace wf::nn::op {
 
-// Round to nearest, ties to even.
-WF_NN_FN std::uint16_t to_half(float value) {
-    std::uint32_t x;
-    memcpy(&x, &value, 4);
-    const std::uint32_t sign = x >> 16 & 0x8000u;
-    x &= 0x7fffffffu;
-    if (x >= 0x7f800000u) return std::uint16_t(sign | (x > 0x7f800000u ? 0x7e00u : 0x7c00u));
-    const int e = int(x >> 23)-127+15;
-    std::uint32_t m = x & 0x7fffffu;
-    if (e >= 31) return std::uint16_t(sign | 0x7c00u);
-    if (e <= 0) {
-        if (e < -10) return std::uint16_t(sign);
-        m |= 0x800000u;
-        const int shift = 14-e;
-        std::uint32_t half = m >> shift;
-        const std::uint32_t rest = m & ((1u << shift)-1), middle = 1u << (shift-1);
-        if (rest > middle || (rest == middle && (half & 1))) ++half;
-        return std::uint16_t(sign | half);
-    }
-    std::uint32_t half = std::uint32_t(e) << 10 | m >> 13;
-    const std::uint32_t rest = m & 0x1fffu;
-    if (rest > 0x1000u || (rest == 0x1000u && (half & 1))) ++half;
-    return std::uint16_t(sign | half);
-}
-
 // One window of a batch: `n` in the padded maps and its own size.
 struct Window {
     Size n, d, h, w, ph, pw;  // padded height and width; the window starts at the origin

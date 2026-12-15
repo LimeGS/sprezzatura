@@ -119,28 +119,30 @@ struct CpuExec {
         });
     }
     // For each of `batch` matrices: c[m, n] = alpha * a[m, k] * b, with b as [n, k] (transposed) or [k, n].
-    // The matrices of one operand lie `stride` elements apart.
-    void product(const float* a, std::size_t a_stride, const float* b, std::size_t b_stride, float* c,
+    // The matrices of one operand lie `stride` elements apart. `narrow` operands and results are float16.
+    void product(const void* a_data, std::size_t a_stride, const void* b_data, std::size_t b_stride, void* c_data,
                  std::size_t c_stride, std::size_t batch, std::size_t m, std::size_t n, std::size_t k,
-                 bool transposed, float alpha) const {
+                 bool transposed, float alpha, bool narrow, bool narrow_result) const {
+        const op::Real a{const_cast<void*>(a_data), narrow}, b{const_cast<void*>(b_data), narrow}, c{c_data, narrow_result};
         ranges(batch*m, 1, [&](std::size_t first, std::size_t end) {
+            std::vector<float> left(k), row(n);
             for (std::size_t item = first; item < end; ++item) {
-                const std::size_t i = item%m, at = item/m;
-                const float *left = a + at*a_stride + i*k, *right = b + at*b_stride;
-                float* row = c + at*c_stride + i*n;
+                const std::size_t i = item%m, at = item/m, right = at*b_stride;
+                for (std::size_t t = 0; t < k; ++t) left[t] = a.get(at*a_stride + i*k + t);
                 if (transposed) {
                     for (std::size_t j = 0; j < n; ++j) {
                         float sum = 0;
-                        for (std::size_t t = 0; t < k; ++t) sum += left[t]*right[j*k+t];
+                        for (std::size_t t = 0; t < k; ++t) sum += left[t]*b.get(right+j*k+t);
                         row[j] = alpha*sum;
                     }
                 } else {
-                    std::fill(row, row+n, 0.f);
+                    std::fill(row.begin(), row.end(), 0.f);
                     for (std::size_t t = 0; t < k; ++t) {
                         const float scale = alpha*left[t];
-                        for (std::size_t j = 0; j < n; ++j) row[j] += scale*right[t*n+j];
+                        for (std::size_t j = 0; j < n; ++j) row[j] += scale*b.get(right+t*n+j);
                     }
                 }
+                for (std::size_t j = 0; j < n; ++j) c.set(at*c_stride + i*n + j, row[j]);
             }
         });
     }
@@ -154,8 +156,10 @@ std::unique_ptr<Backend> make_cpu_backend(const std::string& precision, const st
     return std::make_unique<Engine<CpuExec>>(precision == "bf16", layout == "last");
 }
 
-std::unique_ptr<Backend> make_backend(const std::string& device, const std::string& precision,
-                                      const std::string& layout) {
+std::unique_ptr<Backend> profiled(std::unique_ptr<Backend> inner);
+
+static std::unique_ptr<Backend> plain_backend(const std::string& device, const std::string& precision,
+                                              const std::string& layout) {
     if (device == "cpu") return make_cpu_backend(precision, layout);
     need(device.rfind("cuda:", 0) == 0 && device.size() > 5 && device.size() <= 8 &&
          device.find_first_not_of("0123456789", 5) == std::string::npos, "device is cpu or cuda:N");
@@ -165,6 +169,13 @@ std::unique_ptr<Backend> make_backend(const std::string& device, const std::stri
     need(false, "this build has no CUDA backend");
     return nullptr;
 #endif
+}
+
+std::unique_ptr<Backend> make_backend(const std::string& device, const std::string& precision,
+                                      const std::string& layout) {
+    auto backend = plain_backend(device, precision, layout);
+    const char* profile = std::getenv("SPREZZATURA_NN_PROFILE");
+    return profile && std::string(profile) == "1" ? profiled(std::move(backend)) : std::move(backend);
 }
 
 } // namespace wf::nn

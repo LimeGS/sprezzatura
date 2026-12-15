@@ -33,6 +33,61 @@ WF_NN_FN std::uint16_t to_bf16(float value) {
     return std::uint16_t(bits >> 16);
 }
 
+// Round to nearest, ties to even.
+WF_NN_FN std::uint16_t to_half(float value) {
+    std::uint32_t x;
+    memcpy(&x, &value, 4);
+    const std::uint32_t sign = x >> 16 & 0x8000u;
+    x &= 0x7fffffffu;
+    if (x >= 0x7f800000u) return std::uint16_t(sign | (x > 0x7f800000u ? 0x7e00u : 0x7c00u));
+    const int e = int(x >> 23)-127+15;
+    std::uint32_t m = x & 0x7fffffu;
+    if (e >= 31) return std::uint16_t(sign | 0x7c00u);
+    if (e <= 0) {
+        if (e < -10) return std::uint16_t(sign);
+        m |= 0x800000u;
+        const int shift = 14-e;
+        std::uint32_t half = m >> shift;
+        const std::uint32_t rest = m & ((1u << shift)-1), middle = 1u << (shift-1);
+        if (rest > middle || (rest == middle && (half & 1))) ++half;
+        return std::uint16_t(sign | half);
+    }
+    std::uint32_t half = std::uint32_t(e) << 10 | m >> 13;
+    const std::uint32_t rest = m & 0x1fffu;
+    if (rest > 0x1000u || (rest == 0x1000u && (half & 1))) ++half;
+    return std::uint16_t(sign | half);
+}
+
+WF_NN_FN float from_half(std::uint16_t bits) {
+    const std::uint32_t sign = std::uint32_t(bits & 0x8000u) << 16, e = bits >> 10 & 31u, m = bits & 0x3ffu;
+    std::uint32_t x;
+    if (e == 0) {
+        const float small = float(m)*5.9604644775390625e-8f;  // m * 2^-24
+        memcpy(&x, &small, 4);
+        x |= sign;
+    } else if (e == 31) {
+        x = sign | 0x7f800000u | m << 13;
+    } else {
+        x = sign | (e+112) << 23 | m << 13;
+    }
+    float out;
+    memcpy(&out, &x, 4);
+    return out;
+}
+
+// Attention operands in float32 or float16.
+struct Real {
+    void* data;
+    bool half;
+    WF_NN_FN float get(Size i) const {
+        return half ? from_half(static_cast<const std::uint16_t*>(data)[i]) : static_cast<const float*>(data)[i];
+    }
+    WF_NN_FN void set(Size i, float value) const {
+        if (half) static_cast<std::uint16_t*>(data)[i] = to_half(value);
+        else static_cast<float*>(data)[i] = value;
+    }
+};
+
 // Activations in float32 or bfloat16 storage.
 struct Span {
     void* data;

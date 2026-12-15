@@ -259,7 +259,7 @@ bool paged_grid(const Recipe& r) {
         r.fixed.hi.empty() && !r.fixed.winding_shape[0] && r.fixed.path.extension()==".npy");
     return r.persistent && r.resources.spill_rows && pins && !r.reference &&
            !r.reference_weight && !r.pairs && !r.constraints && !r.lower && !r.afv &&
-           !r.qual && !r.initial && !r.winding_cuts && !r.solver.robust_delta && !r.solver.field_atol;
+           !r.fibre_pairs && !r.qual && !r.initial && !r.winding_cuts && !r.solver.robust_delta && !r.solver.field_atol;
 }
 
 std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool& paused) {

@@ -1141,6 +1141,22 @@
       "MUST",
       "fe5c123b05ea60e56bcaba64822f1a0634d93229c5ce395f86e02ec56dcea004"
     ],
+    "SDK-096": [
+      "MUST",
+      "868bc639d1355104b3b2458fb390d791393d416edbdcb8ea759174cb30565879"
+    ],
+    "SDK-097": [
+      "MUST NOT",
+      "08859a26979f1ed49fcd712706ed824bdf15fd0cc0ac020839e92bee704d0830"
+    ],
+    "SDK-098": [
+      "MUST",
+      "7d37284b84df50a326c6bdc5aed1fe7de66e344fb32c51ad65acd0914b9a72aa"
+    ],
+    "SDK-099": [
+      "MUST",
+      "c982692b7ec90b53e63758089826f1ac724a9cdc66ddcf19823493b1df43d3b0"
+    ],
     "SRC-001": [
       "MUST",
       "2a1fb7cb78010686dc2f8136a0d1cd6cb92cc849b73cb0209a32c1157d623ed2"

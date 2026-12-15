@@ -50,6 +50,9 @@ and at confirmation only. The importer computes the rows of the fibre
 segments on up to eight threads and appends them in file order, so the
 rows do not depend on the thread count.
 
+The fibre stream writes a second fibre source. See
+[same-fibre pairs](native-fibre-pairs.md).
+
 The reader validates the application ID, schema version, integrity result,
 header, calibration, inventory and JSON annotations. Each block holds
 2 through 257 finite little-endian binary64 XYZ points. The reader rejects

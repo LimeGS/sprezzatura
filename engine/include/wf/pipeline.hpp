@@ -64,6 +64,10 @@ struct Recipe {
     std::vector<TileInput> tiles;
     Source prior, phase_weights;
     Source afv, afv_geometry, qual;
+    Source fibre_pairs; // `pairs.bin` of the fibre stream
+    Vec fibre_pair_origin{0,0,0}, fibre_pair_spacing{0,0,0};
+    double fibre_pair_floor = 0.2;
+    std::vector<unsigned> fibre_pair_lags;
     Source winding_manifest, presence, validity, grad_mag, nx, ny, cosine;
     double encode_scale = 0, grad_mag_factor = 0;
     std::string qual_layout = "2ZYX";

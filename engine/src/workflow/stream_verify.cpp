@@ -144,6 +144,7 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const auto count = r.shape[0]*r.shape[1]*r.shape[2];
     disk::StencilStore archive;
+    require(!r.fibre_pairs, "fibre pairs require a resident verification");
     if (r.constraints || r.afv || r.qual)
         archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
     std::size_t pairs = 0;

@@ -170,6 +170,14 @@ the reuse. The gain on that slab and on a production grid is unmeasured.
 The importer builds segment rows on up to eight threads in file order.
 AFV reading and long pairs still run on one thread.
 
+## Same-fibre pairs · 15 December 2026
+
+The field can read the [same-fibre pairs](../native-fibre-pairs.md) of the
+fibre stream. The recipe key `fibres.fibre_pairs` names a `pairs.bin` file.
+Each kept pair gives one row with weight 250 times the pair weight. The
+route needs a resident run. The weights have no calibration, and no run has
+used the pairs of a real scan.
+
 ## CUDA cell rows · 14 December 2026
 
 The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for

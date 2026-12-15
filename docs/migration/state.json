@@ -2438,5 +2438,13 @@
     "cpu": "PASS",
     "checks": ["workflow-afv", "workflow-qual"],
     "limits": "Timing gain unmeasured. AFV reading and long pairs run on one thread."
+  },
+  "fibre_pairs": {
+    "date": "2026-12-15",
+    "scope": "A resident recipe reads same-fibre pairs (SPZPAIR1) as field constraint rows.",
+    "requirements": ["SDK-096", "SDK-097", "SDK-098", "SDK-099"],
+    "cpu": "PASS",
+    "checks": ["workflow-fibre_pairs"],
+    "limits": "Resident runs only. Weights uncalibrated. No pairs of a real scan have run."
   }
 }

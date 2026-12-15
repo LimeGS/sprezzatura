@@ -354,7 +354,8 @@ for the CPU comparison and optional cuDSS check.
 
 ## Scope and remaining work
 
-The resident array reader admits at most 67,108,864 values per array.
+The resident array reader admits arrays up to the
+[resident limit](native-arrays.md), which follows the usable memory.
 Each XYZ vector needs three values. An in-memory session problem admits
 up to 65,536 nodes and 131,072 rows. The spill profile admits up to 16,777,216 nodes
 within its separate byte, row and term budgets. See the

@@ -6,8 +6,8 @@
     "command": "sprezzatura winding",
     "python_route": "scroll plan --winding-inference scroll (default)",
     "ctest_cases": 85,
-    "gpu": "Python route on GTX 1660 only; native untested",
-    "real_scroll": "175A box of 4 field tiles, field comparison pending",
+    "gpu": "GTX 1660: native tiles bit-identical to the Python route, 0.67 windows/s",
+    "real_scroll": "175A box of 4 field tiles: native field mean |dW| 2.3e-5 vs Python",
     "native_import": "resident grids; disk workflow refuses reduced tiles",
     "qualified": false
   },
@@ -58,6 +58,82 @@
     "real_scroll": "pending",
     "gpu": "untested",
     "qualified": false
+  },
+  "paged_reference_penalties": {
+    "date": "2026-12-15",
+    "base": "2f842cdc26cf843cabd9efee543bfb772384ed0d",
+    "test": "tests/session_capacity.py",
+    "baseline_reference_resume": "std::bad_alloc",
+    "resume_verify_limit_mib": 44,
+    "preparation_limited": false,
+    "separate_preparation_at_44_mib": "failed",
+    "nodes_per_case": 228004,
+    "windows_per_case": 891,
+    "native_tests_passed": 82,
+    "cases": {
+      "last_node_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "5dcb7a4fd57b73aab206c8d9d0c5eff409dc4fae08586fe5693ee86643f4bceb",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9973821953649,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "scalar_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "465a055b5076234dafa9c025c4159adc929f8d7009e37369a2f2e5e7f2844218",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 1432.4901395821194,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "fixed_npy": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "9ee17ca8901f7b4a15872bb35a761edb29df2d823c7125fa1b726bb6b6451655",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "implicit_gauge": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "90cc922d46f532a00503d3262a0d9accef3693f7eaa5ca5b682629d8cdff21cd",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9890051723108,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      }
+    },
+    "qualified": false,
+    "software_open": true
   },
   "paged_hard_anchors": {
     "date": "2026-12-15",
@@ -346,6 +422,15 @@
     "only_hardware_remaining": false,
     "tested_tree": "bf204251dd900d4a643ec35cf037a77ce5481630",
     "merge_commit": "85b207ee2513221c52b06b10430efe148c47e6e3"
+  },
+  "resident_array_limit": {
+    "date": "2026-12-15",
+    "scope": "Resident arrays and crops follow usable memory: a quarter of it per array, from 67108864 to 4294967296 values. WF_MAX_ARRAY_VALUES sets an explicit count.",
+    "cpu": "PASS",
+    "checks": [
+      "arrays"
+    ],
+    "limits": "NPZ members, sweep windows, tile inference, tile merge and session row profiles keep fixed bounds. Largest run: 23617536 nodes on a CPU. No grid above 2^31 values and no production grid has run. Thirty-two-bit index use beyond the checked paths is unreviewed."
   },
   "cuda_cell_rows": {
     "date": "2026-12-14",

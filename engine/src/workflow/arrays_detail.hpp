@@ -12,7 +12,19 @@ using Bytes = std::vector<unsigned char>;
 using View = std::span<const unsigned char>;
 using Dims = std::vector<std::size_t>;
 using Span = std::span<const std::size_t>;
+// Fixed ceiling for bounded containers: NPZ members and streamed windows.
 constexpr std::size_t max_values = 64u << 20;
+// Hard ceiling of the resident limit. It keeps every node index of a scalar
+// grid inside 32 bits and admits XYZ targets of up to 1,431,655,765 nodes.
+constexpr std::size_t resident_ceiling = std::size_t{1} << 32;
+// Values one resident array or crop may hold on this machine. It is a quarter
+// of the usable memory in binary64 values, never below max_values and never
+// above resident_ceiling. WF_MAX_ARRAY_VALUES replaces the memory rule with an
+// explicit count inside the same two bounds. The value is fixed per process.
+std::size_t resident_values();
+// The pure rule behind resident_values, for tests: memory in bytes (zero when
+// unknown) and the optional override text.
+std::size_t resident_values(std::size_t memory_bytes, const char* override_text);
 constexpr std::size_t max_rank = 8;
 constexpr std::size_t max_header = 10000;
 constexpr std::size_t max_payload = max_values * 8 + max_header + 12;

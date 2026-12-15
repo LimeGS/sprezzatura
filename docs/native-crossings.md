@@ -117,8 +117,8 @@ The final rename refuses to replace an existing output.
 
 Each crop includes a halo. Divide the sampled half-ray length, including
 its last whole step, by the smallest node spacing. Round up and add two
-nodes. Use at least `edge_margin + 1` nodes. A crop must fit the native array
-limit of 67,108,864 values. Reduce the ray length or block size if necessary.
+nodes. Use at least `edge_margin + 1` nodes. A crop must fit the
+[resident array limit](native-arrays.md). Reduce the ray length or block size if necessary.
 Allow disk space for the block records and the final store at the same time.
 The exporter streams the shard and reads the confidence columns again
 to compute exact order statistics. Each half-ray permits at most 4,194,304

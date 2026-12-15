@@ -8,7 +8,7 @@ P01 is the first incomplete qualification gate. The full release remains open.
 `winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.
 `sprezzatura winding` runs the same grid natively: read threads, air windows, one PyTorch worker per device on a private socket, resumable records, layer-by-layer sign synchronisation. The [guide](../native-winding.md) describes it. `stream_worker.hpp` now holds the worker transport and channel of both streams.
 [Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
-On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. The native command has run only with a stand-in worker.
+On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
 
 ## Ridge-graph fibre tracer · 14 December 2026
 
@@ -56,6 +56,18 @@ A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make 
 On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
 With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
 The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
+## Paged reference penalties · 15 December 2026
+
+The [CPU session test](../native-stream-verify.md) reproduced an allocation
+failure on resume when a reference weight was positive only at the last
+node. The updated code resumed and verified that case, a scalar penalty,
+a hard anchor and an implicit gauge at 44 MiB per process. Each case
+matched all 228,004 field values and all 891 streamed windows. All 82
+native tests passed, including resident comparisons for mixed constraints.
+A separate attempt to include preparation in the same memory limit failed.
+Preparation, other constraint formats, AMG, scientific parity, the full
+product campaign and deployed services remain open.
+
 ## Paged hard anchors · 15 December 2026
 
 The [capacity regression](../native-stream-verify.md) reproduced an
@@ -194,6 +206,21 @@ PostgreSQL 17.12, SQLite, HTTPS, competing claims and publication of
 11 CPU demo artifacts. A separate local OIDC provider completed the
 authorization code flow with PKCE. Container and remote worker acceptance,
 production-scale performance and macOS ARM64 remain open.
+
+## Resident array limit · 15 December 2026
+
+The fixed resident limit of 67,108,864 values per array stopped a resident
+grid at 22,369,621 nodes with an XYZ target. The limit now
+[follows the usable memory](../native-arrays.md): one array may use a quarter
+of it, between 67,108,864 and 4,294,967,296 values. The upper bound admits an
+XYZ target for 1,431,655,765 nodes. `WF_MAX_ARRAY_VALUES` sets an explicit
+count inside the same bounds. NPZ members, streamed sweep windows, tile
+inference maps, tile merges and the session row profiles keep their fixed
+bounds. A resident CPU run with prepared observations on a 96 × 496 × 496
+grid of 23,617,536 nodes passed admission and preparation on a machine with
+15 GiB. The previous build rejected that recipe. No grid above 2^31 values
+and no production grid has run. Thirty-two-bit index use beyond the checked
+paths remains unreviewed.
 
 ## CUDA cell rows · 14 December 2026
 

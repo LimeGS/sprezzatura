@@ -51,11 +51,23 @@ unchanged while the workflow runs.
   library with ABI major 1. The reader loads each library by fixed name
   on demand. Blosc requires `blosc_cbuffer_validate` and
   `blosc_decompress_ctx`. Unsupported codecs or filters fail explicitly.
-* The reader limits each array or crop to eight axes and 67,108,864
-  values, up to 512 MiB of doubles. A source may exceed this limit
-  for a bounded crop. The limit applies per array. Include the other
-  inputs, encoded and decoded chunks and solver workspace when sizing
-  a run. The API rejects non-regular array files.
+* The reader limits each array or crop to eight axes and to the
+  resident limit of the machine. One array may use a quarter of the
+  usable memory: the limit is that memory in bytes divided by 32. It
+  is never below 67,108,864 values (512 MiB of doubles) and never above
+  4,294,967,296 values (32 GiB of doubles). Usable memory is the
+  physical memory, or the control-group limit when that is smaller.
+  A machine with 128 GiB or more reaches the upper bound. That bound
+  admits an XYZ vector array for 1,431,655,765 nodes and keeps each
+  node index of a scalar grid inside 32 bits.
+* Set `WF_MAX_ARRAY_VALUES` to a decimal count from 67,108,864 to
+  4,294,967,296 to replace the memory rule, for example on a machine
+  with swap. Other text fails. The process reads the limit once.
+* A source may exceed the limit for a bounded crop. The limit applies
+  per array and does not reserve memory. Include the other inputs,
+  encoded and decoded chunks and solver workspace when sizing a run.
+  NPZ members and streamed sweep windows keep the fixed bound of
+  67,108,864 values. The API rejects non-regular array files.
 
 The [native tests](../tests/native/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and

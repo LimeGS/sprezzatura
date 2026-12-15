@@ -15,14 +15,18 @@ limits. The comparison needs writable temporary storage. AMG still
 loads the hierarchy and its problem in memory.
 
 For quadratic PCG sessions with `spill_rows`, the CLI supports an
-implicit zero gauge or full-grid NPY hard anchors on non-legacy inputs
-without other constraints. It checks the pending field before
+implicit zero gauge, full-grid NPY hard anchors and full-grid NPY
+nodal references. The reference weight can be a scalar NPY or a full
+grid. Explicit anchors and references require non-legacy inputs without
+other constraints for this path. It checks the pending field before
 publication in strips of up to 8,192 core nodes plus a one-node halo.
 It writes the NPY field directly from the paged vector. Ordinary replay
-of this profile uses the same strips. A scan for the first hard anchor
-determines the gauge for the entire grid. Each strip includes its fixed
-neighbours when evaluating the right-hand side. An all-NaN anchor grid
-keeps the implicit gauge. Input preparation, per-node flags
+of this profile uses the same strips. Any hard anchor or positive reference
+weight disables the implicit gauge for the entire grid. Each strip includes
+its fixed neighbours when evaluating the right-hand side. At a free node
+the reference adds the weight times the difference between the reference
+and field to the residual. The right-hand side uses zero for the free value.
+The verifier still checks every weight after locating the first anchor. Input preparation, per-node flags
 and other session profiles can still require memory proportional to the
 grid size.
 
@@ -30,11 +34,12 @@ Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
 release build with NumPy. The test prepares a 2 × 2 × 57,001 grid before
 applying a 44 MiB address-space limit to each native resume and verification
 process. It checks an exact nonzero solution after one Jacobi PCG step,
-both verification modes and all 891 paged windows. It repeats the checks
-with a single fixed node near the end of the grid and a nonzero first
-node. The prior build exhausted the same limit on that resume. The
-native solver tests also compare nonzero anchors and all-NaN grids
-against resident verification across each strip axis. This limit excludes
+both verification modes and all 891 paged windows in four cases. These
+cover a positive reference weight at the last node, a scalar penalty,
+a single fixed node near the end of the grid and an implicit gauge.
+The native tests compare mixed anchors and references, including zero
+weights, against resident verification across each strip axis. They also
+reject a negative weight in the final strip. This limit excludes
 scratch storage and the operating system page cache.
 
 ## Numerical contract

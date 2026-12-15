@@ -34,7 +34,7 @@ Index size(double x) {
     return static_cast<Index>(x);
 }
 Index volume(Shape shape) {
-    const auto n=arrays::product(shape,arrays::max_values);
+    const auto n=arrays::product(shape,arrays::resident_values());
     check(n>0,"empty field grid");
     return n;
 }
@@ -261,7 +261,7 @@ VolumeTile tiles_from_volume_sources(const PhysicalGrid& request,const VolumeCha
         Array a;
         a.shape=out.phase.shape;
         a.shape.push_back(inputs.size());
-        a.data.resize(arrays::product(a.shape,arrays::max_values));
+        a.data.resize(arrays::product(a.shape,arrays::resident_values()));
         if (narrow) a.dtype="<f4";
         for (Index k=0;k<inputs.size();++k) {
             auto field=grab(inputs[k]);
@@ -533,7 +533,7 @@ void save_archive(const Path& path,std::initializer_list<Member> members) {
 }
 
 void shape_of(const Array& a,const Dims& dims) {
-    check(a.shape==dims && a.data.size()==arrays::product(dims,arrays::max_values),"invalid row dimensions");
+    check(a.shape==dims && a.data.size()==arrays::product(dims,arrays::resident_values()),"invalid row dimensions");
 }
 void validate_rows(const Constraints& c,Index rows,Index columns) {
     for (const auto* v:{&c.weights,&c.targets,&c.groups}) shape_of(*v,{rows});
@@ -631,7 +631,7 @@ Constraints make_stencils(const PhysicalGrid& grid,PointSpan a,PointSpan b,bool 
                           std::span<const bool> support) {
     require_constraint_arithmetic();
     const Index rows=a.size(),width=pairs?16:8;
-    check(rows<=arrays::max_values/width,"stencils exceed array limit");
+    check(rows<=arrays::resident_values()/width,"stencils exceed array limit");
     for (Index d=0;d<3;++d)
         check(grid.shape[2-d]>=2 && std::isfinite(grid.origin[d]) && positive(grid.spacing[d]) &&
               std::isfinite(grid.origin[d]+(grid.shape[2-d]-1)*grid.spacing[d]),"invalid stencil grid");
@@ -683,7 +683,7 @@ void finish_csr(Quadratic& q) {
 } // namespace
 
 Quadratic sample_matrix(const PhysicalGrid& grid,PointSpan points,std::span<const bool> support) {
-    check(points.size()<=arrays::max_values/8,"sample matrix exceeds array limit");
+    check(points.size()<=arrays::resident_values()/8,"sample matrix exceeds array limit");
     const std::vector<std::int64_t> independent(points.size(),-1);
     constexpr std::array unit{1.};
     return quadratic_rows(grid.shape,consensus_stencils(grid,points,independent,unit,{},support));
@@ -731,10 +731,10 @@ std::optional<Constraints> concat_stencil_constraints(std::span<const StencilBlo
         if (!first) first=&block;
         check(block.shape==first->shape,"incompatible stencil grid shapes");
         validate_stencils(block.shape,c);
-        check(c.nodes.shape[0]<=arrays::max_values-rows,"too many stencil rows");
+        check(c.nodes.shape[0]<=arrays::resident_values()-rows,"too many stencil rows");
         rows+=c.nodes.shape[0];
         width=std::max(width,c.nodes.shape[1]);
-        check(rows<=arrays::max_values/width,"padded stencils exceed array limit");
+        check(rows<=arrays::resident_values()/width,"padded stencils exceed array limit");
         ++active;
         // A raw archive can contain repeated nodes. Require an exact reduction
         // even though the returned slots must retain the original coefficients.
@@ -804,8 +804,8 @@ std::optional<Quadratic> combine_constraints(std::span<const Quadratic> blocks) 
         validate_csr(block);
         check(block.columns==result.columns,"incompatible constraint domains");
         const auto& c=block.rows;
-        check(c.nodes.data.size()<=arrays::max_values-out.nodes.data.size() &&
-              c.weights.data.size()<=arrays::max_values-out.indptr.data.size(),"combined rows exceed array limit");
+        check(c.nodes.data.size()<=arrays::resident_values()-out.nodes.data.size() &&
+              c.weights.data.size()<=arrays::resident_values()-out.indptr.data.size(),"combined rows exceed array limit");
         Index groups=0;
         for (Index i=0;i<c.weights.data.size();++i) {
             out.indptr.data.push_back(out.nodes.data.size()+c.indptr.data[i+1]);

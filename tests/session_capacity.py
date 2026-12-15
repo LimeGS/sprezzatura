@@ -11,15 +11,16 @@ from pathlib import Path
 import numpy as np
 
 
-def exercise(binary: Path, root: Path, anchor: bool = False) -> None:
+def exercise(binary: Path, root: Path, mode: str) -> None:
     # Opposite Y and Z differences cancel in the adjacency sum. The two
     # X neighbours cancel too, including zero neighbours at the endpoints.
     # Thus A f = diag(A) f and one Jacobi PCG step is exact.
+    anchor = mode != "gauge"
     shape = (2, 2, 57001)
     z, y, x = np.indices(shape)
     cosine = np.array([1, 0, -1, 0])[x % 4]
-    # The pinned case reverses Z so the first node is nonzero. The
-    # only fixed value lies outside the first strip and its halo.
+    # Anchored cases reverse Z so the first node is nonzero. The
+    # sparse anchor lies outside the first strip and its halo.
     amplitude = y + z - 1 if anchor else y - z
     expected = amplitude * cosine
     # The solver averages endpoint targets on each edge.
@@ -49,7 +50,14 @@ def exercise(binary: Path, root: Path, anchor: bool = False) -> None:
         },
         "solver": {"mode": "session", "spill_rows": True},
     }
-    if anchor:
+    if mode in ("reference", "scalar"):
+        weights = np.zeros(shape)
+        weights.flat[-1] = 2.0
+        recipe["reference"] = save("reference", expected.astype(float))
+        recipe["reference_weight"] = save(
+            "penalty", weights if mode == "reference" else np.array(2.0)
+        )
+    if mode == "fixed":
         fixed = np.full(shape, np.nan)
         # Pin a zero of the mode so its free neighbours still cancel.
         fixed.flat[-2] = expected.flat[-2]
@@ -94,7 +102,8 @@ def exercise(binary: Path, root: Path, anchor: bool = False) -> None:
                 or audit["global_converged"] is not True
                 or audit["implicit_gauge"] != (not anchor)
                 or audit["residual"] != 0
-                or audit["free_nodes"] != expected.size - 1
+                or audit["free_nodes"]
+                != expected.size - int(mode in ("fixed", "gauge"))
                 or audit["observed_nodes"] != expected.size
                 or audit["windows"] != windows
                 or audit["paged_windows"] != windows
@@ -107,6 +116,6 @@ def exercise(binary: Path, root: Path, anchor: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    for pinned in (True, False):
+    for mode in ("reference", "scalar", "fixed", "gauge"):
         with tempfile.TemporaryDirectory() as directory:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory), pinned)
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory), mode)

@@ -2,7 +2,7 @@
 /// @file
 /// @brief Adapters from prediction maps to field observations.
 ///
-/// Guide: docs/native-prediction.md
+/// Guide: docs/guides/models/native-prediction.md
 
 #include "wf/workflow.hpp"
 

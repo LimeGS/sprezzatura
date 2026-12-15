@@ -11,7 +11,7 @@ and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 Keep source repositories read-only. Preserve component licenses, pins and tests.
 Never format vendor files or `surface_render.py`.
 Keep secrets, CT data, weights and bulk results out of Git.
-Keep the [standalone engine](docs/native-workflow.md) independent of the Python adapters.
+Keep the [standalone engine](docs/tutorials/native-workflow.md) independent of the Python adapters.
 
 ## Specify and implement
 
@@ -44,4 +44,4 @@ These checks do not confer release qualification.
 See [qualification](docs/migration/qualification.md) for isolated environments,
 `make verify`, hardware checks and immutable output directories.
 Report commands, failures and missing evidence. Limit claims to the verified scope.
-Update [status](docs/migration/STATUS.md) and [state](docs/migration/state.json) at handoff.
+Update [status](docs/migration/STATUS.md) and [state](records/state.json) at handoff.

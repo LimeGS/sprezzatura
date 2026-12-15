@@ -2,7 +2,7 @@
 /// @file
 /// @brief Classical and prediction-based field observations.
 ///
-/// Guide: docs/native-observations.md
+/// Guide: docs/ref/native-observations.md
 
 #include "wf/workflow.hpp"
 

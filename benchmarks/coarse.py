@@ -11,8 +11,8 @@ import paired
 
 
 def run(exe, root, name, width):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-    import oracle
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools.oracles import oracle
 
     problem, ref, manifest = oracle.frozen(name)
     source = oracle.FIXTURES / f"{name}.rows"

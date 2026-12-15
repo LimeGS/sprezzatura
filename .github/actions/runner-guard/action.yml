@@ -17,8 +17,8 @@ runs:
         REQUIRE_DOCKER: ${{ inputs.docker }}
       run: |
         case "$REQUIRE_DOCKER" in
-          true) python3 -I tools/ci_runner.py --docker ;;
-          false) python3 -I tools/ci_runner.py ;;
+          true) python3 -I tools/ci/ci_runner.py --docker ;;
+          false) python3 -I tools/ci/ci_runner.py ;;
           *) exit 64 ;;
         esac
         {

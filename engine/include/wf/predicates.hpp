@@ -2,7 +2,7 @@
 /// @file
 /// @brief Filter bounded geometry batches on the CPU.
 ///
-/// Guide: docs/native-predicates.md
+/// Guide: docs/ref/native-predicates.md
 
 #include <cstdint>
 #include <span>
@@ -21,7 +21,7 @@ enum class Predicate {
 };
 
 /// A flat FP64 buffer of 1..65536 rows, 24 columns per row. See
-/// docs/native-predicates.md for the fields of each mode. Preserve -1 for
+/// docs/ref/native-predicates.md for the fields of each mode. Preserve -1 for
 /// unresolved rows. A downstream caller needs an exact test for these rows.
 inline std::vector<std::int8_t> classify_predicates(Predicate mode, std::span<const double> rows) {
     constexpr std::size_t columns=24;

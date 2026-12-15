@@ -2,7 +2,7 @@
 /// @file
 /// @brief Project a TIFXYZ guide onto a field on the CPU.
 ///
-/// Guide: docs/native-guide.md
+/// Guide: docs/guides/surfaces/native-guide.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

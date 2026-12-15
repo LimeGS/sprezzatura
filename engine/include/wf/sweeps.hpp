@@ -2,7 +2,7 @@
 /// @file
 /// @brief Global sweeps over a prepared grid.
 ///
-/// Guide: docs/native-sweeps.md
+/// Guide: docs/guides/field/native-sweeps.md
 
 #include "wf/pipeline.hpp"
 

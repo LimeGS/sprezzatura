@@ -22,14 +22,14 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** The default audit reads repository data and constructs temporary indexes. Map creation is a separate operation.
 
-**Implementation** `tools/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `components/cli/LICENSE`, `studio/CONTRIBUTING.md`
+**Implementation** `tools/repo/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `components/cli/LICENSE`, `studio/CONTRIBUTING.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-001 | `docs/migration/decisions/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/sources.py` |
-| SRC-002 | `docs/migration/decisions/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/sources.py` |
-| SRC-003 | `docs/migration/decisions/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
-| SRC-004 | `docs/migration/decisions/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
+| SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/repo/sources.py` |
+| SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/repo/sources.py` |
+| SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
+| SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
 | SRC-005 | `AGENTS.md` | The contributor MUST NOT commit secrets, CT data, model weights or bulk results. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |
 
 ## C-SRC-002 Exchange numerical results with Core
@@ -52,7 +52,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/core_boundary_test.py` |
+| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/unit/core_boundary_test.py` |
 | SRC-007 | `components/core/REVIEW.md` | WHEN Core resumes a compatible checkpoint, the solver MUST reproduce the uninterrupted result. | Core R3. Select a successful resume. Compare synthetic chunk hashes and completed sweep history with the uninterrupted control. Require exact equality in the cross-version evidence. | TEST | `components/core/tools/verify.py` |
 | SRC-008 | `components/core/REVIEW.md` | IF Core refuses a checkpoint, THEN the solver MUST leave that checkpoint unchanged. | Core R3. The automated refusal probe compares only CHECKPOINT.json. Independently compare all remaining checkpoint files before and after refusal. | ANALYSIS | `components/core/tools/verify.py` |
 | SRC-009 | `components/core/REVIEW.md` | WHEN cache, reader or prefetch settings change, the solver MUST preserve numerical output. | Core R4. Compare `block.case` with `block.case.perf` in the golden probe. Require identical hashes. | TEST | `components/core/tools/verify.py` |
@@ -71,7 +71,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Invariants** Scientific validators apply in both modes. Prepared builds default to Python in this CLI. The explicit native CPU path requires the matching SDK and executable.
 
-**Failures** Invalid options fail validation before execution. The [prepared contract](../migration/decisions/0008-prepared-cpu.md) separates resumable progress from a publishable field.
+**Failures** Invalid options fail validation before execution. The [prepared contract](../adr/0008-prepared-cpu.md) separates resumable progress from a publishable field.
 
 **Effects** Parsing reads settings. Execution can write output-bound requests, checkpoints, masks and receipts. Keep the original inputs and workspace for resume.
 
@@ -83,7 +83,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-013 | `components/cli/docs/CLI-FLAGS.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | TEST | `components/cli/tests/test_cli_settings.py` |
 | SRC-014 | `components/cli/docs/CLI-FLAGS.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | TEST | `components/cli/tests/test_cli_settings.py` |
 | SRC-015 | `components/cli/docs/CLI-FLAGS.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-016 | `components/cli/docs/PREPARED.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/native_prepared.py` |
+| SRC-016 | `components/cli/docs/PREPARED.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
 
 ## C-SRC-004 Map Studio operations
 

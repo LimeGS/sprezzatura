@@ -3,7 +3,7 @@
 The [migration workflow](../../.github/workflows/migration.yml) defines two independent
 artifacts on a private repository. Each artifact covers its own job.
 This pilot uses the minimal Python SDK with the prepared CPU engine.
-For the standalone C++ CLI and static SDK, use the [C++ archives](../native-package.md).
+For the standalone C++ CLI and static SDK, use the [C++ archives](../guides/operations/native-package.md).
 If the CPU replay fails with a receipt, an additional
 `cpu-diagnostic-<sha>-<attempt>` exposes that failure before the longer
 integration checks complete. Keep it separate from passing evidence.
@@ -39,11 +39,11 @@ ctest --test-dir "$RUN/cpu" --output-on-failure --no-tests=error -R 'grid'
 export PATH="$RUN/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$RUN/cpu/libwf_solver.so"
 make test-profiles PYTHON=python OUT="$RUN/profiles" BARE_RUNTIME=1
-python tools/package_cpu.py --build "$RUN/cpu" --profile "$RUN/profiles" \
+python tools/packaging/package_cpu.py --build "$RUN/cpu" --profile "$RUN/profiles" \
   --ct-sha256 "${ct_digest%% *}" --output "$RUN/cpu-pilot"
 ```
 
-The packager checks the installed profile, [standalone restart](../native.md#run-without-python-in-the-image)
+The packager checks the installed profile, [standalone restart](../ref/native.md#run-without-python-in-the-image)
 and oracle receipt, wheel payload against Git, executable and library hashes.
 It refuses an existing output directory. It unpacks its tar in a disposable
 directory, checks the hashes, installs the wheel offline in a clean venv,

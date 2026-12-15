@@ -2,7 +2,7 @@
 /// @file
 /// @brief Cylindrical projection of one indexed sheet.
 ///
-/// Guide: docs/native-spiral.md
+/// Guide: docs/guides/surfaces/native-spiral.md
 
 #include "wf/workflow.hpp"
 

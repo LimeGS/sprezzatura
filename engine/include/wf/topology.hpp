@@ -2,7 +2,7 @@
 /// @file
 /// @brief Local charts and transverse profiles of a probability map.
 ///
-/// Guide: docs/native-topology.md
+/// Guide: docs/guides/surfaces/native-topology.md
 #include "wf/workflow.hpp"
 
 #include <cstdint>

@@ -22,7 +22,7 @@ the host driver version.
 * For CUDA 12.9 use the exact CLI `cuda-slim` extra. Do not overlay it on cu128.
 
 Other PyTorch CUDA runtimes fail preflight. Keep the historical launcher
-(`/opt/vc3d/AppRun`) off the host. The [qualification launcher](../../tools/qualify_gpu.sh)
+(`/opt/vc3d/AppRun`) off the host. The [qualification launcher](../../tools/ci/qualify_gpu.sh)
 checks the installed payload and CUDA package versions. It does not install
 software, provision a runner or change device visibility.
 
@@ -48,10 +48,10 @@ digits, underscores, dots, slashes, plus signs and hyphens.
 Run from the repository root. Stop on the first failure.
 
 ```bash
-bash tools/prepare_gpu.sh "$REVIEWED_SHA" "$WORK"
+bash tools/ci/prepare_gpu.sh "$REVIEWED_SHA" "$WORK"
 export SCIENCE_PYTHON="$WORK/science/bin/python"
 export OUT="$WORK/results"
-bash tools/qualify_gpu.sh "$REVIEWED_SHA"
+bash tools/ci/qualify_gpu.sh "$REVIEWED_SHA"
 ```
 
 Preparation checks the toolchain and memory controller before syncing
@@ -68,7 +68,7 @@ Use a fresh `OUT`. This runs only `test-cuda`. It cannot qualify the two-device
 case. The default launcher still requires both campaigns.
 
 ```bash
-bash tools/qualify_gpu.sh "$REVIEWED_SHA" --single
+bash tools/ci/qualify_gpu.sh "$REVIEWED_SHA" --single
 ```
 
 The launcher verifies the installed files, CUDA pins, device availability
@@ -96,7 +96,7 @@ The commands leave the parent shell's GPU interpreter unchanged.
   export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
   export WINDING_FLATBOI_OFFLINE=1
   unset PYTEST_ADDOPTS PYTEST_PLUGINS WINDING_REQUIRE_CUDA WINDING_SLIM_BACKEND
-  "$SCIENCE_PYTHON" -I tools/installed_identity.py --root "$PWD"
+  "$SCIENCE_PYTHON" -I tools/qualification/installed_identity.py --root "$PWD"
   cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
   cmake --build "$WORK/cpu" --target wf_solver --parallel 2
   export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"
@@ -104,7 +104,7 @@ The commands leave the parent shell's GPU interpreter unchanged.
   (
     cd components/cli
     "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short \
-      @../../tests/cli-regressions.txt \
+      @../../tests/data/cli-regressions.txt \
       tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls \
       tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary \
       tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory \
@@ -120,8 +120,8 @@ report = Path(sys.argv[1])
 if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
     raise SystemExit("incomplete installed CLI replay")
 PY
-  "$SCIENCE_PYTHON" -I tests/scientific_sdk.py --sheets
-  "$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$WORK/portable"
+  "$SCIENCE_PYTHON" -I tests/integration/scientific_sdk.py --sheets
+  "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$WORK/portable"
 )
 ```
 
@@ -154,7 +154,7 @@ without spaces. No Actions runner is needed.
 
 ```bash
 export SCIENCE_PYTHON OUT
-bash tools/qualify_gpu.sh "$REVIEWED_SHA"
+bash tools/ci/qualify_gpu.sh "$REVIEWED_SHA"
 ```
 
 ## After merge
@@ -174,12 +174,12 @@ the matching revision. The job has a 120-minute timeout. A skipped job is unqual
 Leave `multi_gpu` clear to run only `test-cuda` on GPU 0. This leaves GPU 1
 available to the retrieval service. For both campaigns, reserve both cards
 and pause other clients before you select `multi_gpu`. The
-[dispatch script](../../tools/ci_gpu.sh) checks each selected card with
+[dispatch script](../../tools/ci/ci_gpu.sh) checks each selected card with
 `nvidia-smi`. It requires a physical UUID, zero utilization and no compute
 clients. It sets `CUDA_VISIBLE_DEVICES` by UUID for the launcher only.
 The check cannot prevent another process from starting later.
 A single-device pass leaves the multi-GPU check open.
-The native and extended profiles also run the [cell row check](../field-cuda.md#cell-rows)
+The native and extended profiles also run the [cell row check](../ref/field-cuda.md#cell-rows)
 on the first selected card and keep `cell-rows.jsonl`.
 
 For full qualification, review both [campaigns](qualification.md#hardware-and-services). Require a

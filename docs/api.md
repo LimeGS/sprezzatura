@@ -30,7 +30,8 @@ make docs-site
 ```
 
 Open `build/site/index.html`. The [Pages workflow](../.github/workflows/pages.yml) runs the
-same build on gpu-1 after each push to main and deploys it.
+same build on gpu-1 after each push to main, uploads the site artifact, and deploys it when
+GitHub Pages is enabled (`SPREZZATURA_PAGES_READY=true`).
 
 ## Shared conventions
 

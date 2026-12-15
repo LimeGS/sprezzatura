@@ -3,7 +3,7 @@
 ## Reproduce the inventory
 
 1. Use CPython 3.12 from the repository root.
-2. Run `python tools/catalog.py --check` to compare imported components with the recorded inventory.
+2. Run `python tools/repo/catalog.py --check` to compare imported components with the recorded inventory.
 3. Check the exit code and JSON status. A matching comparison returns zero and `PASS`.
 4. If the comparison fails, inspect source changes before regenerating any files.
 5. Verify the Git trees separately. The script reads current contents of tracked files.
@@ -30,7 +30,7 @@ Studio inherited a 0.1.0 uv lock with a 2.0.0 manifest. The control branch
 regenerated it with uv 0.13.13 and checked the resulting 2.0.0 resolution.
 Inventory `PASS` covers exact reproduction only.
 
-To inspect the catalog, run `gzip -dc docs/migration/catalog.json.gz | python -m json.tool`.
+To inspect the catalog, run `gzip -dc records/inventory/catalog.json.gz | python -m json.tool`.
 The JSON checksum covers uncompressed canonical bytes. For each component,
 the catalog records the following observations.
 

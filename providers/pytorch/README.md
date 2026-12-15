@@ -20,7 +20,7 @@ build/sprezzatura run --config predictions/recipe.json --output reconstruction
 ```
 
 Only the first command needs the provider and model. Each
-[`infer`](../../docs/native-infer.md) invocation processes one window.
+[`infer`](../../docs/guides/models/native-infer.md) invocation processes one window.
 The provider reads `ct.npy` without pickle. It creates C-order FP32 maps
 using exclusive file creation. Probability maps use [0, 1]. Phase uses
 turns. The native workflow consumes the following maps.
@@ -73,7 +73,7 @@ and file contracts. They do not measure trained model accuracy.
 
 ## Streamed Qual V2 presence
 
-For [fibres in one stream](../../docs/native-fibres.md) the coordinator
+For [fibres in one stream](../../docs/guides/field/native-fibres.md) the coordinator
 starts the provider with `qual-v2`, one device, the checkpoint, a private
 directory and `--stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT`. The worker
 sends one ASCII `R` after it has loaded and verified the weights. Each
@@ -84,7 +84,7 @@ mean-pooled by two and scaled to uint8. With the output `both` the unpooled
 uint8 probabilities of the core come first for each window. The output
 `pooled` omits them. With the output `nodes` the reply holds, for each
 window and each family, a little-endian uint32 count and that many
-[ridge nodes](../../docs/native-ridge.md#measure-the-nodes) of ten FP32
+[ridge nodes](../../docs/guides/field/native-ridge.md#measure-the-nodes) of ten FP32
 values: position in window samples, direction, normal and strength in XYZ
 order. The worker exits when the host closes the socket. It
 writes no file.
@@ -98,7 +98,7 @@ level of difference. No test covers a CUDA device or the BF16 result.
 
 ## Batch inference
 
-For a batch, use [infer-tiles](../../docs/native-infer-tiles.md). The
+For a batch, use [infer-tiles](../../docs/guides/models/native-infer-tiles.md). The
 PyTorch worker loads the pinned model once and processes host-selected
 CT windows over a private local socket. Winding Surface includes the
 FP16 embedding in this mode. The CPU smoke suite verifies session reuse

@@ -2,7 +2,7 @@
 /// @file
 /// @brief Prepare product inputs: geometry, levels, mesh summaries and fibre pairs.
 ///
-/// Guide: docs/native-product-inputs.md
+/// Guide: docs/guides/surfaces/native-product-inputs.md
 #include "wf/grid.hpp"
 #include "wf/json.hpp"
 

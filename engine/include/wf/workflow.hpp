@@ -2,7 +2,7 @@
 /// @file
 /// @brief Core value types of the workflow: arrays, geometry, meshes and solve options.
 ///
-/// Guide: docs/native-workflow.md
+/// Guide: docs/tutorials/native-workflow.md
 #include <array>
 #include <cstddef>
 #include <filesystem>

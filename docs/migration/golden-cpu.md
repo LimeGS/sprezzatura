@@ -19,7 +19,7 @@ with an additional set of exact checks for the CPU profile. Keep its evidence se
 ## Three-way source comparison
 
 ```sh
-"$SCIENCE_PYTHON" -I tools/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"
+"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"
 ```
 
 The command resolves the CLI and its pinned core directly from the P02
@@ -75,7 +75,7 @@ to keep local paths and credentials out of the report. The parser uses
 timings and does not install or execute any additional product.
 
 A successful `receipt.json` requires exactly the nine products defined in
-`tools/verify_cli_import.py`, with identical SHA-256 digests across A, A1 and the candidate.
+`tools/qualification/verify_cli_import.py`, with identical SHA-256 digests across A, A1 and the candidate.
 Resource denials, missing or additional products, and mismatches fail the
 command. A source or probe error can abort before a receipt is written.
 Only a zero exit and a matching PASS receipt establish this CPU comparison.
@@ -88,11 +88,11 @@ On the locked Ubuntu 24.04 x86-64 job with Python 3.12.12, pass
 select a fresh output path.
 
 ```sh
-"$SCIENCE_PYTHON" -I tools/golden_cpu.py --recorded --output "$RUNNER_TEMP/recorded-cpu"
+"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --recorded --output "$RUNNER_TEMP/recorded-cpu"
 ```
 
 The job requires the SHA-256 of
-[the reviewed receipt](evidence/20261212-cpu.json), both upstream identities
+[the reviewed receipt](../../records/evidence/20261212-cpu.json), both upstream identities
 and all nine prior product hashes. It fails even if the same discrepancy
 affects A, A1 and the candidate. The receipt identifies the original
 [hosted run](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007).
@@ -121,7 +121,7 @@ The tool verifies the historical receipt, Python version and source identities b
   Require each probe to confirm that dispatch and match the nine historical hashes.
 * Otherwise, leave OpenBLAS on automatic dispatch. Require every probe to report only Haswell kernels.
   Reject missing or mixed dispatch reports. Compare all nine products from each tree with the Haswell reference.
-  The [three UV hashes](../../tools/golden_cpu.py) come from
+  The [three UV hashes](../../tools/qualification/golden_cpu.py) come from
   [the earlier Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350/job/150785193554)
   and the independent experiment below. The six remaining hashes come from the historical receipt.
 
@@ -208,14 +208,14 @@ requires the independent Linux `--recorded` replay with all nine exact hashes.
 AVX-512 is a property of that reference environment.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/portable_cpu.py
-"$SCIENCE_PYTHON" -I tools/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
+"$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
+"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
 ```
 
 The unmodified verifier hashes all nine candidate products. A second
 isolated process reconstructs five small UV maps and reads both saved charts.
 Their digests must match the actual probe. For each of these six products,
-substituting just the [reviewed UV array](../../fixtures/oracle/uv-2.1.1.json)
+substituting just the [reviewed UV array](../../tests/fixtures/oracle/uv-2.1.1.json)
 must reproduce the original pinned SHA-256. This binds the masks, XYZ,
 indices, source correspondence, shapes and array order included in each
 product. The strip has a separately pinned face digest. Disk cutting must
@@ -248,7 +248,7 @@ These kernel diagnostics cover neither separate physical CPU models nor ARM.
 ## Hosted evidence
 
 The installed Linux job uses the locked science interpreter for
-`tests/installed_dependencies.py`. A passing run requires nonempty
+`tests/integration/installed_dependencies.py`. A passing run requires nonempty
 `golden-cpu/receipt.json`, `golden-cpu/dependencies.json` and
 `prepared-mesh.json`. The job retains partial evidence after a failure,
 including available restart, CT and CLI results. The

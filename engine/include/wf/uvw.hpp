@@ -2,7 +2,7 @@
 /// @file
 /// @brief Export aligned UVW images.
 ///
-/// Guide: docs/native-uvw.md
+/// Guide: docs/guides/surfaces/native-uvw.md
 #include "wf/workflow.hpp"
 
 namespace wf::flow {

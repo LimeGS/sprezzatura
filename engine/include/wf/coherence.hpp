@@ -2,7 +2,7 @@
 /// @file
 /// @brief Compile fibre and separation constraints.
 ///
-/// Guide: docs/native-coherence.md
+/// Guide: docs/guides/field/native-coherence.md
 #include "wf/grid.hpp"
 #include "wf/solve.hpp"
 #include <cstdint>

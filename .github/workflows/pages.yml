@@ -1,7 +1,7 @@
 name: Documentation site
 
 # Publish docs/ and the engine API reference to https://limegs.github.io/sprezzatura/
-# after each push to main. Settings -> Pages -> Source must be "GitHub Actions".
+# after each push to main once SPREZZATURA_PAGES_READY is true and Settings -> Pages -> Source is "GitHub Actions".
 on:
   push:
     branches: [main]
@@ -55,4 +55,5 @@ jobs:
         with:
           path: build/site
       - id: deploy
+        if: vars.SPREZZATURA_PAGES_READY == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

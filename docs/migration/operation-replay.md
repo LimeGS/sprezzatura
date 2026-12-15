@@ -9,7 +9,7 @@ Set `SCIENCE_PYTHON` to the Python executable in the CLI environment.
 From the repository root, select a new output file.
 
 ```sh
-studio/.venv/bin/python -I -B tools/operation_replay.py \
+studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output /tmp/operations.json
 ```
 
@@ -18,7 +18,7 @@ the science service. It removes the project and database when it exits.
 
 | Check | Expected result |
 | --- | --- |
-| CLI and worker | The CLI digest and 59 operations match the [host matrix](compatibility.csv). The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
+| CLI and worker | The CLI digest and 59 operations match the [host matrix](../../records/compatibility.csv). The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
 | Catalog | REST and MCP return the same operations and 71 recipes. Each recipe exposes the parser parameters. The generated client and the Catalog, Plan and Run screens reference the expected routes. |
 | Empty project | REST and MCP reject execution. They return 45 invalid plans, 25 missing input errors and one missing mesh source error. |
 | Run actions | The API queues 11 stage requests and one resume request on synthetic runs. An MCP retry returns the original receipt. |
@@ -32,27 +32,27 @@ the [qualification campaign](qualification.md) for those results.
 
 ## Run the installed operations on synthetic inputs
 
-Run the [product checks](../../tools/operation_science.py) separately from
+Run the [product checks](../../tools/qualification/operation_science.py) separately from
 the route replay. Use the installed Linux science environment from the
 [CPU job](../../.github/workflows/migration.yml), including pytest and the
 locked reader, plotting, AFV and geometry dependencies. Set `BUILD` to
 the CMake build directory containing the
-[surface test adapter](../../tests/native/surface_app.cpp).
+[surface test adapter](../../engine/tests/surface_app.cpp).
 Use a private temporary filesystem with more than 9 GiB free and a runner
 that exposes its effective memory limits. Keep the resource guards enabled.
 
 ```sh
-export SPREZZATURA_SURFACE_APP="$BUILD/engine/src/workflow/workflow_surface_app"
+export SPREZZATURA_SURFACE_APP="$BUILD/engine/tests/workflow_surface_app"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
-"$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile cpu \
+"$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \
   --output "$RUNNER_TEMP/operation-science.json"
 ```
 
 The CPU profile requires successful execution and product checks for 55
 operations. It also requires success for each optional case with supplied
 inputs. The default profile (`all`) requires all 59. Use a fresh output
-path for every attempt. The [research checks](../../tools/operation_research.py)
+path for every attempt. The [research checks](../../tools/qualification/operation_research.py)
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
@@ -87,7 +87,7 @@ each command's products or diagnostics before it records `PASS`.
   This check covers one complete chunk only. The receipt retains the solver's
   original convergence flag alongside `independent_residual`. Neither check
   establishes native parity or physical acceptance. Run the corruption checks with
-  `"$SCIENCE_PYTHON" -I -B tests/scroll_tile_product.py`.
+  `"$SCIENCE_PYTHON" -I -B tests/integration/scroll_tile_product.py`.
   An independent example measures overlap
   correction on three biased tiles. A generated sheet index supplies the
   viewer with a real rendered level.
@@ -145,7 +145,7 @@ specified commit into a fresh directory outside either checkout.
   do
     git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
   done
-  "$SCIENCE_PYTHON" -I -B tools/operation_science.py --profile all \
+  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all \
     --output "$RUNNER_TEMP/operation-science-all.json"
 )
 ```

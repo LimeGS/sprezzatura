@@ -7,16 +7,16 @@ Run these commands at the repository root with Python 3.12 or later.
 They use only the standard library. They parse the source without loading a product or running a solver.
 
 ```sh
-python -I tools/science_inventory.py
-python -I tools/science_inventory.py --csv > /tmp/science.csv
-python -I tools/science_inventory.py --csv --kind gap
-python -I tools/science_inventory.py --csv --kind review
-python -I tools/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
-python -I tools/science_inventory.py --csv --role constraints
+python -I tools/repo/science_inventory.py
+python -I tools/repo/science_inventory.py --csv > /tmp/science.csv
+python -I tools/repo/science_inventory.py --csv --kind gap
+python -I tools/repo/science_inventory.py --csv --kind review
+python -I tools/repo/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
+python -I tools/repo/science_inventory.py --csv --role constraints
 python -m unittest discover -s tests -p science_inventory_test.py
 ```
 
-The [tool](../../tools/science_inventory.py) scans all Python source files under
+The [tool](../../tools/repo/science_inventory.py) scans all Python source files under
 `components/core/src`, `components/cli/src/winding_field` and `python/sprezzatura/src/sprezzatura`.
 The initial inventory found 3,429 definition sites in 261 files, including five overload signatures.
 The summary includes a digest of all source files and a separate digest of the selected rows.
@@ -42,17 +42,17 @@ An indirect call can have an empty column. A reference can occur without a call.
 | vendor, signature | Vendored code or an overload declaration. |
 
 Definition counts cannot measure feature completion. Several functions can share a kernel.
-For command compatibility, see [compatibility.csv](compatibility.csv) and the [catalog](catalog.md).
+For command compatibility, see [compatibility.csv](../../records/compatibility.csv) and the [catalog](catalog.md).
 
 ## Trace a helper
 
-The [helper map](science-helpers.csv) assigns 1,713 previously unclassified sites across 164 modules.
+The [helper map](../../records/inventory/science-helpers.csv) assigns 1,713 previously unclassified sites across 164 modules.
 The initial review covered 365 Core sites, 1,144 CLI sites and 204 SDK sites.
 Keep the existing direct mappings, module policies, vendor code and overload declarations separate.
 
 1. Find the helper in the CSV by path, qualified name, line and column.
 2. Read its primary role. A helper can contribute to several operations.
-3. Follow `comparison` to the public name in the [science map](science-map.csv).
+3. Follow `comparison` to the public name in the [science map](../../records/inventory/science-map.csv).
 4. Read `comparison_kind` and `comparison_scope` before selecting a test.
 5. Compare outputs and any relevant limits on the target revision.
 
@@ -89,7 +89,7 @@ Neither the role nor the comparison target establishes a native implementation o
 3. Check decimation, atlas queries and seam welding on fixtures with holes and overlapping charts.
 4. Inspect the helpers associated with each alternative. Check input validation, resource usage and recovery.
 
-Edit [science-map.csv](science-map.csv) when you review a function.
+Edit [science-map.csv](../../records/inventory/science-map.csv) when you review a function.
 Use a dotted module with prefix `core`, `cli` or `sdk`, then space-separated qualified names.
 Only AI, control and reference rows can use a module default of `*`.
 For each native route, name a header under `engine/include/wf`, a symbol, a related file under `tests` and the scope.

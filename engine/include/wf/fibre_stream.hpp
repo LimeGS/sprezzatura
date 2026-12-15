@@ -2,7 +2,7 @@
 /// @file
 /// @brief Streamed Qual V2 fibre inference and tracing.
 ///
-/// Guide: docs/native-fibres.md
+/// Guide: docs/guides/field/native-fibres.md
 
 #include "wf/pipeline.hpp"
 

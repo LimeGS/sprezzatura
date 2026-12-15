@@ -73,5 +73,7 @@ std::function<std::vector<double>(std::size_t)> npz_vectors(
     const Path& path, const std::string& key, Shape shape);
 Dims zarr_shape(const Path& path);
 Array zarr_crop(const Path& path, Span lo, Span hi);
+// Rank-three C-order uint8 crop into caller storage, without the FP64 copy.
+void npy_bytes(const Path& path, Span lo, Span hi, unsigned char* output);
 
 } // namespace wf::flow::arrays

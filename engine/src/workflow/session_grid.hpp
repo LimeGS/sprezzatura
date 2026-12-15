@@ -14,12 +14,14 @@ Verification verify(const Path& prepared, const Path& solved, Shape shape,
 struct ObservedGrid {
     std::array<PagedVector, 3> target;
     PagedVector weights;
-    PagedVector fixed;
+    PagedVector fixed, reference, penalty;
+    std::size_t penalties = 0;
     std::size_t observed = 0;
     std::size_t anchors = 0;
 };
 ObservedGrid stage_grid(const Path& dir, Shape shape, const Path& target,
-                        const Path& weights, const Path& mask, const Path& fixed = {});
+                        const Path& weights, const Path& mask, const Path& fixed = {},
+                        const Path& reference = {}, const Path& penalty = {});
 void prepare_grid_rows(const Path& output, Shape shape, const Geometry&, const ObservedGrid&);
 void save_field(const Path&, Shape, const PagedVector&);
 

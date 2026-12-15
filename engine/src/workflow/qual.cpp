@@ -542,7 +542,7 @@ struct Pairs {
         std::size_t nodes = 1;
         for (int i = 0; i < 3; ++i) {
             const auto n = shape[2-i];
-            if (n < 2 || n > (emit ? (std::size_t{1}<<53) : arrays::max_values/3) / nodes)
+            if (n < 2 || n > (emit ? (std::size_t{1}<<53) : arrays::resident_values()/3) / nodes)
                 throw std::invalid_argument("invalid or oversized Qual field grid");
             nodes *= n;
             const auto endpoint = [i](const Geometry& geo, std::size_t extent) {

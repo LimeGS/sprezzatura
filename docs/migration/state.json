@@ -111,6 +111,15 @@
     "qualified": false,
     "only_hardware_remaining": false
   },
+  "resident_array_limit": {
+    "date": "2026-12-15",
+    "scope": "Resident arrays and crops follow usable memory: a quarter of it per array, from 67108864 to 4294967296 values. WF_MAX_ARRAY_VALUES sets an explicit count.",
+    "cpu": "PASS",
+    "checks": [
+      "arrays"
+    ],
+    "limits": "NPZ members, sweep windows, tile inference, tile merge and session row profiles keep fixed bounds. Largest run: 23617536 nodes on a CPU. No grid above 2^31 values and no production grid has run. Thirty-two-bit index use beyond the checked paths is unreviewed."
+  },
   "cuda_cell_rows": {
     "date": "2026-12-14",
     "scope": "Optional cell row entry points of the CUDA field library for resident solves. Host packing, CSR comparison and kernel arithmetic on a CPU. NVCC 12.0 compile and link for compute capability 7.5.",

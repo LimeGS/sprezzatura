@@ -18,7 +18,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 **Preconditions** Give each `ArrayReader` one consumer and an immutable source. Keep the reader alive while using shape and chunk references.
 
-**Postconditions** The caller owns binary64 values and the result shape. Whole arrays and crops allow up to eight axes and 67,108,864 values.
+**Postconditions** The caller owns binary64 values and the result shape. Whole arrays and crops allow up to eight axes and the resident value limit.
 
 **Invariants** Boolean values are zero or one. Integer conversion is exact. Callers decide which floating-point values their numerical role permits.
 
@@ -35,6 +35,8 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-003 | `docs/native-arrays.md` | IF a selected NPZ member fails integrity validation, THEN the reader MUST reject that member. | Corrupt the fixture member `nodes`. Require `load_npz` to throw for the damaged payload. | TEST | `tests/native/arrays.cpp` |
 | VOL-004 | `docs/native-arrays.md` | The NPY writer MUST NOT overwrite an existing destination. | Repeat `save_array` at each occupied round-trip path. Require an exception. | TEST | `tests/native/arrays.cpp` |
 | VOL-005 | `docs/native-arrays.md` | IF an integer conversion would round a value, THEN the writer MUST reject the conversion. | Save `1.2` as unsigned byte. Require rejection and no new file. | TEST | `tests/native/arrays.cpp` |
+| VOL-067 | `docs/native-arrays.md` | The array reader MUST limit each array to the resident value limit of the machine. | Evaluate the memory rule at 0, 16 GiB, 128 GiB minus one byte and 1024 GiB. Require 67,108,864, 536,870,912, 4,294,967,295 and 4,294,967,296 values. Require rejection of a shape one value above the process limit. | TEST | `tests/native/arrays.cpp` |
+| VOL-068 | `docs/native-arrays.md` | IF `WF_MAX_ARRAY_VALUES` is not a decimal count from 67,108,864 to 4,294,967,296, THEN the reader MUST reject the limit. | Supply eight invalid texts, including both neighbours of the bounds, a leading zero and surrounding spaces. Require rejection of each. Require acceptance of both bounds. | TEST | `tests/native/arrays.cpp` |
 
 ## C-VOL-002 Pinned Zarr acquisition
 

@@ -1078,6 +1078,72 @@ def merge(run, d):
         assert np.ptp(values - truth(np.arange(320))) <= 1e-5
 
 
+def tile_residual(root, identity, values, observed):
+    """Rebuild the one-chunk fixture's normal equations from the installed inputs."""
+    import numpy as np
+    from field_constraints import combine_constraints
+    from winding_field import field, global_residual, winding_surface
+
+    config = read(root / "RUN.json")["config"]
+    source = identity["source_identity"]
+    geometry = source["geometry"]
+    meta = read(root / "PREPARED.json")
+    fibres = read(root / "FIBRES.json")
+    assert identity["rtol"] == config["rtol"] == 1e-6, "changed tolerance"
+    assert identity["device"] == config["device"] == "cpu"
+    assert identity["dtype"] == "float64"
+    assert source["algorithm"] == "physical-trilinear-prior-v2"
+    assert identity["boundary"] == "natural-zero-gauge"
+    assert identity["constraints"] == "caller-bound-provider"
+    assert config["field_orientation"] == "tile-sync"
+    assert source["orientation"]["rule"] == "tile-sync-v1"
+    assert source["fibre_weight"] == config["fibre_weight"] == 1.0
+    stencil, audit = winding_surface.model_constraints(root, geometry, config)
+    assert audit == source["winding_model_constraints"]
+    assert audit["phase_pairs"] == audit["embedding_pairs"] == 2048
+    assert audit["phase_pair_weight"] == 1 and audit["embedding_pair_weight"] == 0.5
+    # Every row is internal to this tile. Never use this for partial boxes.
+    lo = np.zeros(3, dtype=int)
+    hi = np.asarray(values.shape)
+    assert max(values.shape) <= identity["chunk"]
+    uri = (root / "fibres/fibres.sqlite").resolve().as_uri() + "?mode=ro"
+    with (
+        closing(field.Tiles(root / "maps", readonly=True)) as maps,
+        closing(sqlite3.connect(uri, uri=True)) as db,
+    ):
+        assert maps.identity() == source["maps"] == meta["tiles_sha256"]
+        cal = field.calibration(maps, meta)
+        assert cal == source["calibration"]
+        target, weights, valid = field.sample_prior(
+            maps, meta, geometry, cal, lo, hi, orientation="tile-sync"
+        )
+        np.testing.assert_array_equal(valid, observed)
+        rows = field._constraint_rows(
+            db, meta, fibres, geometry, maps, lo, hi, source["fibre_weight"]
+        )
+    assert rows.matrix.shape == (60, values.size)
+
+    def constraints(start, end, read_nodes):
+        assert np.array_equal(start, lo) and np.array_equal(end, hi)
+        model = stencil.restrict(start, end, read_nodes)
+        assert model.matrix.shape == (4096, values.size)
+        return combine_constraints([rows, model])
+
+    result = global_residual.verify(
+        values.shape,
+        identity["chunk"],
+        geometry["spacing_xyz"],
+        lambda start, end: values,
+        lambda start, end: (target, weights, valid, {"maps": source["maps"]}),
+        constraints=constraints,
+        rtol=identity["rtol"],
+    )
+    assert result["global_converged"] is True, f"global residual failed: {result}"
+    assert result["free_nodes"] == values.size - 1
+    assert result["observed_nodes"] == int(observed.sum())
+    return result
+
+
 def tile_product(plan, shape, spacing, frame):
     """Verify the one-tile, five-sheet fixture independently of the job status."""
     import numpy as np
@@ -1088,7 +1154,7 @@ def tile_product(plan, shape, spacing, frame):
     assert report["status"] == "FIELD_READY"
     assert report["solver"]["local_solves_converged"] is True
     assert report["solver"]["nonconverged_solves"] == 0
-    assert report["fibre_constraint_rows"] > 0
+    assert report["fibre_constraint_rows"] == 60
     field = root / "field"
     digest = sha(field / "CHECKPOINT.json")
     assert digest == report["checkpoint_sha256"]
@@ -1139,6 +1205,7 @@ def tile_product(plan, shape, spacing, frame):
         "observed_nodes": int(observed.sum()),
         "sheet_centres": int(turns.size),
         "max_turn_error": float(np.abs(turns - indices).max()),
+        "independent_residual": tile_residual(root, identity, values, observed),
         "global_converged": report["global_converged"],
         "physical_acceptance": report["physical_acceptance"],
     }

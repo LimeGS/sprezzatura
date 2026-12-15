@@ -1,4 +1,40 @@
 {
+  "scroll_tile_residual": {
+    "date": "2026-12-15",
+    "base": "aeea2d3609249d33bde00b793ef8b7c53bf17d31",
+    "receipt": "evidence/scroll-residual-52.json",
+    "receipt_sha256": "b0e245f6a658da752d751071d5442e3eefd737f27c415cf5781e2cc02d4adf78",
+    "counts": {
+      "BLOCKED": 3,
+      "FAIL": 5,
+      "NOT_RUN": 5,
+      "PASS": 46
+    },
+    "profile_checks_passed": false,
+    "qualified": false,
+    "software_open": true,
+    "scope": "One complete synthetic CPU tile, installed CLI operator, float64. No native parity or deployment claim.",
+    "fibre_rows": 60,
+    "model_rows": 4096,
+    "solver_global_converged": false,
+    "independent_residual": {
+      "fixed_max_error": 0.0,
+      "fixed_storage_max_error": 0.0,
+      "free_nodes": 5119,
+      "gauge_codec_offset": null,
+      "global_converged": true,
+      "norm": "global free-node normal equations; fixed-node RHS elimination",
+      "observed_nodes": 3840,
+      "physical_acceptance": false,
+      "relative_residual": 8.014705010529497e-07,
+      "residual_l2": 0.00019658740586399044,
+      "rhs_l2": 245.28339546585852,
+      "rtol": 1e-06,
+      "status": "VERIFIED",
+      "total_nodes": 5120
+    },
+    "regression": "tests/scroll_tile_product.py"
+  },
   "scroll_tile_products": {
     "date": "2026-12-15",
     "base": "41ebebf69c42bc579492cf018ee85b6e44417c60",

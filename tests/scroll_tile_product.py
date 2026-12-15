@@ -66,6 +66,24 @@ class TileProduct(unittest.TestCase):
             replace(delta=shifted)
             with self.assertRaisesRegex(AssertionError, "sheet assignment"):
                 verify()
+            # Preserve the support, X ordering and every centre, but change
+            # a single non-centre node and rehash the entire product.
+            damaged = arrays["delta"].copy()
+            damaged[1, 1, 5] += 0.001
+            replace(delta=damaged)
+            with self.assertRaisesRegex(AssertionError, "global residual"):
+                verify()
+            doc["identity"]["rtol"] = 1e-3
+            replace()
+            with self.assertRaisesRegex(AssertionError, "tolerance"):
+                verify()
+            doc["identity"]["rtol"] = 1e-6
+            replace()
+            check = verify()["independent_residual"]
+            self.assertTrue(check["global_converged"])
+            self.assertFalse(check["physical_acceptance"])
+            self.assertEqual(check["free_nodes"], 5119)
+            self.assertLessEqual(check["relative_residual"], 1e-6)
             payload.unlink()
             with self.assertRaises((OSError, ValueError)):
                 verify()

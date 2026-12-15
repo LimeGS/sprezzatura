@@ -69,12 +69,13 @@ def exercise(binary: Path, root: Path, mode: str) -> None:
     def limit():
         resource.setrlimit(resource.RLIMIT_AS, (44 << 20, 44 << 20))
 
-    def call(command, *args):
+    def call(command, *args, bounded=True, capture_error=False):
         return json.loads(
             subprocess.check_output(
                 [binary, command, "--output", run, *args],
                 env={"PATH": "/nonexistent", "TMPDIR": str(root)},
-                preexec_fn=limit,
+                preexec_fn=limit if bounded else None,
+                stderr=subprocess.PIPE if capture_error else None,
             )
         )
 
@@ -112,6 +113,22 @@ def exercise(binary: Path, root: Path, mode: str) -> None:
     data = run / "field" / "data"
     np.testing.assert_array_equal(np.load(data / "field.npy"), expected)
     np.testing.assert_array_equal(np.load(data / "observed.npy"), np.ones(shape, bool))
+    # Reuse the same receipts with the inherited limit, then corrupt one
+    # directory member. Both paths must reject the change before replay.
+    if mode == "reference":
+        if call("verify", bounded=False)["result"] != result:
+            raise AssertionError("verification with inherited limit differs")
+        with (data / "observed.npy").open("r+b") as stream:
+            stream.seek(-1, 2)
+            stream.write(b"\x00")
+        for bounded in (True, False):
+            try:
+                call("verify", bounded=bounded, capture_error=True)
+            except subprocess.CalledProcessError as error:
+                if b"damaged or stale stage" not in error.stderr:
+                    raise AssertionError(error.stderr) from error
+            else:
+                raise AssertionError("changed field member accepted")
     print(json.dumps(result, sort_keys=True))
 
 

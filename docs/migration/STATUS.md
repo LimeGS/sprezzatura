@@ -37,6 +37,15 @@ All 85 native tests and both interrupted sweep recovery probes passed.
 Other layouts, AMG, wider parity, the
 59-operation campaign and deployment still need work.
 
+## Hashing under a process limit · 15 December 2026
+
+On `d73c4bde`, the new parallel hash pool failed during preparation
+at 44 MiB with `Resource temporarily unavailable`. The bounded path now
+[hashes in the calling thread](../native-workflow.md). The Linux Release
+test repeats preparation, resume and both verification modes under the
+same limit. It also checks that ordinary verification can read the same
+receipts and that both paths reject a changed field mask.
+
 ## Whole-scroll winding-surface inference · 15 December 2026
 
 `winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.

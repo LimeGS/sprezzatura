@@ -98,6 +98,22 @@
     "software_open": true,
     "canonical_reference_cases": 30
   },
+  "bounded_hash_replay": {
+    "date": "2026-12-15",
+    "base": "d73c4bdece8dcbd4403f21650ece7177a2325364",
+    "baseline": "Resource temporarily unavailable at preparation under RLIMIT_AS",
+    "test": "tests/session_capacity.py",
+    "platform": "Linux x86-64 Release CPU",
+    "limit_mib": 44,
+    "cases_passed": ["reference", "scalar", "fixed", "gauge"],
+    "windows_per_case": 891,
+    "max_residual": 0,
+    "max_anchor_error": 0,
+    "changed_mask_rejected": ["44 MiB", "inherited unlimited"],
+    "ctest_passed": 86,
+    "recovery_passed": ["ENOSPC", "SIGKILL"],
+    "qualified": false
+  },
   "winding_stream": {
     "date": "2026-12-15",
     "contract": "C-SDK-021",

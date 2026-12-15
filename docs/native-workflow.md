@@ -285,7 +285,11 @@ SHA-256 binds the executable, saved recipe, resolved paths, input contents
 and stage ancestry. The checks detect accidental corruption. They do not
 authenticate a writer.
 
-The workflow hashes input and output files on up to eight threads. A
+The workflow hashes input and output files on up to eight threads.
+When the process address space limit is at most 128 MiB or the limit
+query fails, the calling thread hashes every file in order. This avoids
+reserving extra stacks during preparation, resume and verification.
+Both paths use the same SHA-256 and directory manifest order. A
 resident run that reaches the field stage in the invocation that prepared
 it reuses the constraint rows in memory. A resumed run, a persistent run
 and a paged grid rebuild the rows from the sources. The field is the same

@@ -121,7 +121,7 @@ void test_session_grid() {
         save_array(prep/"weights.npy", obs.weights);
         save_array(prep/"target.npy", obs.target);
         save_array(prep/"observed.npy", obs.mask, "|b1");
-        const auto expected = verify_field(obs, geometry, values, options);
+        auto expected = verify_field(obs, geometry, values, options);
         check(expected.max_anchor_error == 0.125 && !expected.converged, "expected broken anchor");
         auto compare = [&](const Verification& actual) {
             check(expected.residual == actual.residual && expected.rhs_norm == actual.rhs_norm &&
@@ -134,6 +134,16 @@ void test_session_grid() {
         check(read(out/"field.npy") == read(dir.path/"reference.npy"), "paged encoding differs");
         save_array(out/"observed.npy", obs.mask, "|b1");
         compare(session_grid::verify(prep, out, shape, geometry, options));
+        Constraints anchors;
+        anchors.fixed = {obs.weights.shape, std::vector<double>(count, std::numeric_limits<double>::quiet_NaN())};
+        for (bool pinned : {false, true}) {
+            if (pinned) anchors.fixed.data.back() = -3.5;
+            const auto path = prep / (pinned ? "pins.npy" : "free.npy");
+            save_array(path, anchors.fixed);
+            expected = verify_field(obs, geometry, values, options, anchors);
+            compare(session_grid::verify(prep, out, shape, geometry, options, &pending, path));
+            compare(session_grid::verify(prep, out, shape, geometry, options, nullptr, path));
+        }
         std::filesystem::remove(out/"observed.npy");
         obs.mask.data.back() = 1 - obs.mask.data.back();
         save_array(out/"observed.npy", obs.mask, "|b1");

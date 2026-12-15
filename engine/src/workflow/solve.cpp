@@ -846,7 +846,7 @@ Verification verify_field(const Observations& observations, const Geometry& geom
 
 Verification session_grid::verify(const Path& prepared, const Path& solved, Shape shape,
                                   const Geometry& geometry, const SolveOptions& options,
-                                  const PagedVector* pending) {
+                                  const PagedVector* pending, const Path& fixed_path) {
     const Profile profile(options, {});
     require(!profile.fp32 && profile.device < 0 && options.method == "pcg" &&
             !options.field_atol && !options.robust_delta, "unsupported paged session verification");
@@ -869,6 +869,22 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
     // when all YX fit. A one-node halo includes both incident edges per axis.
     constexpr Index strip = 8192;
     const Shape step{std::max<Index>(1, strip / (ny * nx)), std::max<Index>(1, strip / nx), strip};
+    // A hard anchor in any strip disables the implicit gauge everywhere.
+    // An all-NaN grid still needs the original zero gauge at node zero.
+    std::optional<ArrayReader> pins;
+    bool gauge = true;
+    if (!fixed_path.empty()) {
+        pins.emplace(fixed_path);
+        require(pins->shape() == dims, "fixed/grid shape mismatch");
+        for (Index z = 0; gauge && z < nz; z += step[0])
+            for (Index y = 0; gauge && y < ny; y += step[1])
+                for (Index x = 0; gauge && x < nx; x += step[2]) {
+                    const auto tile = pins->crop({z, y, x}, {std::min(nz, z + step[0]),
+                        std::min(ny, y + step[1]), std::min(nx, x + step[2])});
+                    gauge = std::all_of(tile.data.begin(), tile.data.end(),
+                                       [](double value) { return std::isnan(value); });
+                }
+    }
     long double norm = 0, rhs = 0;
     double error = 0;
     auto scan = [&](Shape start) {
@@ -881,8 +897,9 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
         Observations obs{load_crop(target, std::array{lo[0],lo[1],lo[2],Index{0}},
                                            std::array{hi[0],hi[1],hi[2],Index{3}}),
                          weights.crop(lo, hi), mask.crop(lo, hi)};
-        // The global gauge belongs to the first strip only.
-        Input in(obs, geometry, {}, false, start == Shape{});
+        Constraints constraints;
+        if (pins) constraints.fixed = pins->crop(lo, hi);
+        Input in(obs, geometry, constraints, false, gauge && start == Shape{});
         Array values;
         if (pending) {
             values.shape = obs.weights.shape;
@@ -897,7 +914,9 @@ Verification session_grid::verify(const Path& prepared, const Path& solved, Shap
         }
         error = std::max(error, anchor_error(in, values));
         const auto residual = grid_residual(in.request, [&](Index i) -> long double { return values.data[i]; });
-        const auto source = grid_residual(in.request, [](Index) { return 0.0L; });
+        const auto source = grid_residual(in.request, [&](Index i) -> long double {
+            return std::isnan(in.fixed[i]) ? 0.0 : in.fixed[i];
+        });
         // Exclude the halo from both reductions. Keep the resident verifier's
         // ZYX traversal and long-double summation order on the interior.
         for (Index z = start[0]; z < end[0]; ++z)

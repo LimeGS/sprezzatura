@@ -711,15 +711,15 @@ void save_array(const Path& path, const Array& array, const std::string& dtype) 
 // Keep canonical NPY encoding and the original per-array admission limits.
 // Decode whole X runs where possible, using one open descriptor per input.
 session_grid::ObservedGrid session_grid::stage_grid(const Path& dir, Shape shape,
-        const Path& target, const Path& weights, const Path& mask, const Path& fixed) {
+        const Path& target, const Path& weights, const Path& mask, const Path& fixed,
+        const Path& reference, const Path& penalty) {
     using namespace arrays;
     const auto count = product(shape, resident_values());
     require(count && count <= spill_nodes, "prepared node limit exceeded");
     ObservedGrid result;
     for (auto& channel : result.target) channel = PagedVector(count);
     result.weights = PagedVector(count);
-    const auto read = [&](const Path& path, const Dims& dims, auto emit) {
-        File file(path);
+    const auto read = [&](const File& file, const Dims& dims, auto emit) {
         const auto header = npy(file);
         require(header.shape == dims, "prepared grid shape mismatch");
         const auto total = product(dims, resident_values());
@@ -743,28 +743,54 @@ session_grid::ObservedGrid session_grid::stage_grid(const Path& dir, Shape shape
         require(index == total, "incomplete staged grid");
     };
     const Dims dims(shape.begin(), shape.end()), xyz{shape[0], shape[1], shape[2], 3};
-    read(target, xyz, [&](std::size_t i, double v) {
+    read(File(target), xyz, [&](std::size_t i, double v) {
         result.target[i%3][i/3] = arithmetic::checked(v);
     });
-    read(weights, dims, [&](std::size_t i, double v) {
+    read(File(weights), dims, [&](std::size_t i, double v) {
         require(arithmetic::checked(v) > 0, "expected positive finite value");
         result.weights[i] = v;
     });
     PagedVector support(count);
-    read(mask, dims, [&](std::size_t i, double v) {
+    read(File(mask), dims, [&](std::size_t i, double v) {
         require(v == 0 || v == 1, "invalid mask");
         result.observed += v == 1;
         support[i] = v;
     });
     if (!fixed.empty()) {
         result.fixed = PagedVector(count);
-        read(fixed, dims, [&](std::size_t i, double v) {
+        read(File(fixed), dims, [&](std::size_t i, double v) {
             if (!std::isnan(v)) {
                 arithmetic::checked(v);
                 ++result.anchors;
             }
             result.fixed[i] = v;
         });
+    }
+    require(reference.empty() == penalty.empty(), "incomplete reference");
+    if (!reference.empty()) {
+        result.reference = PagedVector(count);
+        read(File(reference), dims, [&](std::size_t i, double v) {
+            result.reference[i] = arithmetic::checked(v);
+        });
+        const File file(penalty);
+        const auto header = npy(file);
+        if (header.shape.empty()) {
+            const auto scalar = decode_npy(header, {}, {}, [&](std::size_t start, std::size_t size) {
+                return file.read(start, size);
+            });
+            const double value = arithmetic::checked(scalar.data.at(0));
+            require(value >= 0, "negative reference weight");
+            result.penalty = PagedVector(1);
+            result.penalty[0] = value;
+            result.penalties = value > 0 ? count : 0;
+        } else {
+            result.penalty = PagedVector(count);
+            read(file, dims, [&](std::size_t i, double v) {
+                require(arithmetic::checked(v) >= 0, "negative reference weight");
+                result.penalty[i] = v;
+                result.penalties += v > 0;
+            });
+        }
     }
     struct Channels {
         const ObservedGrid& grid;

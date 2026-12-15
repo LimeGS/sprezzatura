@@ -70,12 +70,11 @@ def exercise(binary: Path, root: Path, mode: str) -> None:
         resource.setrlimit(resource.RLIMIT_AS, (44 << 20, 44 << 20))
 
     def call(command, *args):
-        capped = command != "run" or mode in ("gauge", "fixed")
         return json.loads(
             subprocess.check_output(
                 [binary, command, "--output", run, *args],
                 env={"PATH": "/nonexistent", "TMPDIR": str(root)},
-                preexec_fn=limit if capped else None,
+                preexec_fn=limit,
             )
         )
 

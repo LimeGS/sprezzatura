@@ -985,15 +985,17 @@ void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geom
         line.clear();
     };
     for (auto axis : shape) append(line, axis);
-    append(line, grid.anchors ? grid.anchors : 1);
-    append(line, rows);
+    require(grid.penalties <= spill_rows - rows && grid.penalties <= spill_terms - 2 * rows,
+            "prepared row or term limit exceeded");
+    const bool gauge = !grid.anchors && !grid.penalties;
+    append(line, gauge ? 1 : grid.anchors);
+    append(line, rows + grid.penalties);
     flush();
-    // The implicit zero gauge applies only if every strip was free.
-    if (!grid.anchors) {
+    if (gauge) {
         append(line, 0);
         append(line, 0.0);
         flush();
-    } else {
+    } else if (grid.anchors) {
         for (Index i = 0; i < nodes; ++i) {
             const double value = grid.fixed[i];
             if (std::isnan(value)) continue;
@@ -1019,6 +1021,17 @@ void session_grid::prepare_grid_rows(const Path& output, Shape shape, const Geom
             append(line, 1);
             flush();
         }
+    }
+    // WFROWS1 orders point penalties after every edge, including at fixed nodes.
+    for (Index i = 0; grid.penalties && i < nodes; ++i) {
+        const double weight = grid.penalty[grid.penalty.size() == 1 ? 0 : i];
+        if (!weight) continue;
+        append(line, weight);
+        append(line, grid.reference[i]);
+        append(line, 1);
+        append(line, i);
+        append(line, 1);
+        flush();
     }
     stage.publish(output);
 }

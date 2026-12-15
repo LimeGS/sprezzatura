@@ -220,15 +220,24 @@ void test_session_grid() {
         const auto reference = prep / "prior.npy";
         anchors.reference = obs.weights;
         save_array(reference, anchors.reference);
-        for (int mode = 0; mode < 3; ++mode) {
+        for (int mode = 0; mode < 5; ++mode) {
             const auto weight = prep / ("weight" + std::to_string(mode) + ".npy");
             anchors.reference_weight = {obs.weights.shape, std::vector<double>(count, 0)};
             if (mode == 1) anchors.reference_weight.data.back() = 1.75;
             if (mode == 2) anchors.reference_weight = obs.weights;
+            if (mode >= 3) anchors.reference_weight = {{}, {mode == 3 ? 0.0 : 2.25}};
             save_array(weight, anchors.reference_weight);
             for (bool fixed : {false, true}) {
                 const auto path = prep / (fixed ? "pins.npy" : "free.npy");
                 anchors.fixed = load_array(path);
+                const auto staged = dir.path / ("prior" + std::to_string(mode) + (fixed ? "-fixed" : "-free"));
+                std::filesystem::create_directory(staged);
+                const auto prior = session_grid::stage_grid(staged, shape, prep/"target.npy",
+                    prep/"weights.npy", prep/"observed.npy", path, reference, weight);
+                prepare_rows(staged/"resident.rows", obs, geometry, anchors, true);
+                session_grid::prepare_grid_rows(staged/"problem.rows", shape, geometry, prior);
+                check(read(staged/"resident.rows") == read(staged/"problem.rows"),
+                      "paged references changed canonical prepared rows");
                 expected = verify_field(obs, geometry, values, options, anchors);
                 compare(session_grid::verify(prep, out, shape, geometry, options, &pending,
                                              path, reference, weight));
@@ -237,10 +246,24 @@ void test_session_grid() {
             }
         }
         const auto invalid = prep / "negative.npy";
+        anchors.reference_weight = obs.weights;
         anchors.reference_weight.data.back() = -1;
         save_array(invalid, anchors.reference_weight);
         rejects([&]{ session_grid::verify(prep, out, shape, geometry, options, nullptr,
                                           {}, reference, invalid); }, "negative reference weight");
+        auto invalid_prior = [&](const Path& value, const Path& penalty, const char* error) {
+            rejects([&]{ session_grid::stage_grid(dir.path, shape, prep/"target.npy",
+                prep/"weights.npy", prep/"observed.npy", prep/"pins.npy", value, penalty); }, error);
+        };
+        invalid_prior(reference, invalid, "negative reference weight");
+        save_array(prep/"negative-scalar.npy", Array{{}, {-1.0}});
+        invalid_prior(reference, prep/"negative-scalar.npy", "negative reference weight");
+        invalid_prior(reference, {}, "incomplete reference");
+        invalid_prior(reference, prep/"target.npy", "grid shape mismatch");
+        invalid_prior(prep/"target.npy", invalid, "grid shape mismatch");
+        anchors.reference.data.back() = std::numeric_limits<double>::infinity();
+        save_array(prep/"bad-prior.npy", anchors.reference);
+        invalid_prior(prep/"bad-prior.npy", prep/"weight0.npy", "nonfinite arithmetic");
         std::filesystem::remove(out/"observed.npy");
         obs.mask.data.back() = 1 - obs.mask.data.back();
         save_array(out/"observed.npy", obs.mask, "|b1");

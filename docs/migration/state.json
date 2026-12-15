@@ -1,14 +1,44 @@
 {
   "paged_observation_preparation": {
     "date": "2026-12-15",
-    "base": "516fb3b3f804e265d241d067efd98a7cb91c840c",
+    "base": "881b0483c76406511961a5fd12e2d9e00c58caa9",
     "test": "tests/session_capacity.py",
-    "profile": "CPU spill session, full NPY observations, optional full NPY anchors",
-    "baseline_preparation": "std::bad_alloc",
+    "profile": "CPU spill session, full NPY observations, optional anchors, scalar or nodal reference penalties",
+    "baseline_preparation": "std::bad_alloc with nodal reference at 44 MiB",
     "prepare_resume_verify_limit_mib": 44,
     "nodes_per_case": 228004,
     "windows_per_case": 891,
     "cases": {
+      "last_node_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "5dcb7a4fd57b73aab206c8d9d0c5eff409dc4fae08586fe5693ee86643f4bceb",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 954.9973821953649,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
+      "scalar_penalty": {
+        "converged": true,
+        "device": "cpu",
+        "dtype": "float64",
+        "generation_sha256": "465a055b5076234dafa9c025c4159adc929f8d7009e37369a2f2e5e7f2844218",
+        "iterations": 1,
+        "max_anchor_error": 0,
+        "method": "pcg",
+        "mode": "session",
+        "preconditioner": "jacobi",
+        "residual": 0,
+        "scale": 1432.4901395821194,
+        "spill_rows": true,
+        "verification_rtol": 1e-12
+      },
       "fixed": {
         "converged": true,
         "device": "cpu",
@@ -40,15 +70,16 @@
         "verification_rtol": 1e-12
       }
     },
-    "penalty_limit_scope": "resume and verify only",
+    "penalty_limit_scope": "prepare, resume and verify",
     "subnormal_target_and_weight": "rejected before prepare commit",
-    "native_tests_passed": 84,
+    "native_tests_passed": 85,
     "recovery_faults": [
       "ENOSPC",
       "SIGKILL"
     ],
     "qualified": false,
-    "software_open": true
+    "software_open": true,
+    "canonical_reference_cases": 30
   },
   "winding_stream": {
     "date": "2026-12-15",

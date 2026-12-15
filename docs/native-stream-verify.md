@@ -30,8 +30,12 @@ The verifier still checks every weight after locating the first anchor.
 
 Preparation also uses strips for non-legacy quadratic spill sessions with
 full NPY target, weights and mask inputs, optional full NPY hard anchors
-and no resampling or other constraints. It stages gradient channels,
-weights, mask and optional anchors in scratch vectors. The input checks
+and optional full NPY references without resampling or other constraints.
+It stages gradient channels, weights, mask, anchors and references in
+scratch vectors. A scalar penalty occupies one value. A grid penalty
+uses a separate paged vector. The writer counts positive weights before
+writing the header and emits their rows in node order after all edges,
+including contributions at fixed nodes. The input checks
 reject subnormal values before averaging. NaN in the anchor grid marks
 a free node. Only an entirely free grid receives an implicit gauge.
 The native tests compare prepared files byte for byte with resident
@@ -40,15 +44,16 @@ other session profiles can still require memory proportional to grid size.
 
 Run `python -I tests/session_capacity.py build/sprezzatura` on a Linux
 release build with NumPy. The test uses a 2 × 2 × 57,001 grid and a
-44 MiB address-space limit for every resume and verification process.
-The implicit gauge and hard anchor cases also limit preparation to 44 MiB.
+44 MiB address-space limit for preparation, resume and verification in
+every case.
 The test checks an exact nonzero solution after one Jacobi PCG step,
 both verification modes and all 891 paged windows in four cases. These
 cover a positive reference weight at the last node, a scalar penalty,
 a single fixed node near the end of the grid and an implicit gauge.
 The native tests compare mixed anchors and references, including zero
-weights, against resident verification across each strip axis. They also
-reject a negative weight in the final strip. This limit excludes
+scalar and nodal weights, against resident preparation and verification
+across each strip axis. They also reject negative scalar weights, negative
+weights in the final strip and nonfinite references at zero weight. This limit excludes
 scratch storage and the operating system page cache.
 
 ## Numerical contract

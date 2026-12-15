@@ -162,6 +162,8 @@ The tables identify approved obligations. The contract fields describe the opera
 | CLI-031 | `docs/native-workflow.md` | IF the executable digest differs, THEN the verifier MUST reject the workspace. | Change one digit in the supplied executable digest. Check the verification exception. | TEST | `tests/native/workflow.cpp` |
 | CLI-032 | `docs/native-workflow.md` | IF a committed stage lacks its predecessor, THEN the workflow MUST reject resume. | Move the preparation stage out of a completed run. Check rejection without regeneration. | TEST | `tests/native/workflow.cpp` |
 | CLI-033 | `docs/native-workflow.md` | WHEN the workflow sees `STOP` before a new stage, the coordinator MUST pause. | Add `STOP` after the zero-budget pause. Check reason `stop`, remove the marker and resume to the field. | TEST | `tests/native-workflow.sh` |
+| CLI-054 | `docs/native-workflow.md` | WHEN one invocation runs preparation and the field stage, the field MUST equal the field of a run that pauses between them. | Solve the Qual case in one invocation and with a pause after preparation. Require equal field bytes. | TEST | `tests/native/qual.cpp` |
+| CLI-055 | `docs/native-workflow.md` | The workflow MUST NOT carry constraint rows from one invocation to the next. | Inspect the reset of `carried_rows` at the start of the stage loop in `run`. | INSPECTION | `engine/src/workflow/pipeline.cpp` |
 
 ## C-CLI-007 Local MCP server
 

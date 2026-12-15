@@ -42,7 +42,16 @@ SQLite 3 at runtime through `libsqlite3.so.0` on Linux or the system SQLite
 library on macOS. SQLite needs the `trusted_schema` pragma. The importer
 opens an immutable read-only URI. It rejects nonempty write-ahead logs
 and rollback journals. The reader checks SHA-256 before and after processing
-using the engine's OpenSSL dependency.
+using the engine's OpenSSL dependency. A caller that already holds the
+digest sets `caller_confirms` in the options. The reader then computes no
+digest, and the caller compares the file again after the import. The
+workflow does this, so each run reads a large AFV for hashing at admission
+and at confirmation only. The importer computes the rows of the fibre
+segments on up to eight threads and appends them in file order, so the
+rows do not depend on the thread count.
+
+The fibre stream writes a second fibre source. See
+[same-fibre pairs](native-fibre-pairs.md).
 
 The reader validates the application ID, schema version, integrity result,
 header, calibration, inventory and JSON annotations. Each block holds

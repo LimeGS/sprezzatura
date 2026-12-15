@@ -258,6 +258,27 @@ grid of 23,617,536 nodes passed admission and preparation on a machine with
 and no production grid has run. Thirty-two-bit index use beyond the checked
 paths remains unreviewed.
 
+## Preparation speed · 15 December 2026
+
+A profile of preparation on a 175A coarse slab of 7.79 million nodes with
+3.96 million fibre rows took 111.6 s on one thread. SHA-256 took about 40 %
+of it, because the run hashed the 2.4 GB AFV four times. The workflow now
+[hashes the AFV at admission and at confirmation only](../native-afv.md),
+hashes files on up to eight threads, and
+[reuses the rows of preparation](../native-workflow.md#recover-a-workflow) in
+the field stage of the same invocation. Fields are equal with and without
+the reuse. The gain on that slab and on a production grid is unmeasured.
+The importer builds segment rows on up to eight threads in file order.
+AFV reading and long pairs still run on one thread.
+
+## Same-fibre pairs · 15 December 2026
+
+The field can read the [same-fibre pairs](../native-fibre-pairs.md) of the
+fibre stream. The recipe key `fibres.fibre_pairs` names a `pairs.bin` file.
+Each kept pair gives one row with weight 250 times the pair weight. The
+route needs a resident run. The weights have no calibration, and no run has
+used the pairs of a real scan.
+
 ## CUDA cell rows · 14 December 2026
 
 The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for

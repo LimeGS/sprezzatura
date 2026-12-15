@@ -3,6 +3,7 @@
 #include "wf/arrays.hpp"
 #include "arrays_detail.hpp"
 #include "wf/afv.hpp"
+#include "wf/fibre_pairs.hpp"
 #include "afv_recipe.hpp"
 #include "wf/qual.hpp"
 #include "wf/prediction.hpp"
@@ -13,6 +14,9 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <atomic>
+#include <future>
+#include <thread>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -200,7 +204,7 @@ void parse_solve(Recipe& r, const Json& input) {
     if (s.method=="schwarz") s.coarse_factor=count(j,"coarse_factor",0);
     if (s.method=="schwarz" && ((!s.halo && *std::max_element(r.shape.begin(),r.shape.end())>s.chunk) ||
         s.preconditioner=="spectral" || r.constraints || r.reference ||
-        r.afv || r.qual || !s.chunk || s.coarse_factor==1 ||
+        r.afv || r.qual || r.fibre_pairs || !s.chunk || s.coarse_factor==1 ||
         (s.coarse_kind!="trilinear" && s.coarse_kind!="aggregation")))
         throw Error("Schwarz requires compatible local settings and discrete pairs");
     p.workers = count(j,"workers",1);
@@ -391,15 +395,43 @@ std::string file_hash(const Path& path) {
     return h.finish();
 }
 
-std::string artifact_hash(const Path& path) {
-    if (!fs::is_directory(fs::symlink_status(path))) return file_hash(path);
-    std::map<std::string,std::string> files;
+namespace {
+// SHA-256 of several regular files on up to eight threads. The result order
+// follows the request and does not depend on the thread count.
+std::vector<std::string> file_hashes(const std::vector<Path>& paths) {
+    std::vector<std::string> result(paths.size());
+    const std::size_t workers=std::min<std::size_t>({paths.size(),8,
+        std::max<std::size_t>(1,std::thread::hardware_concurrency())});
+    if (workers<2) {
+        for (std::size_t i=0;i<paths.size();++i) result[i]=file_hash(paths[i]);
+        return result;
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::future<void>> jobs;
+    for (std::size_t w=0;w<workers;++w)
+        jobs.push_back(std::async(std::launch::async,[&] {
+            for (auto i=next++;i<paths.size();i=next++) result[i]=file_hash(paths[i]);
+        }));
+    // Collect every job before reporting the first failure in request order.
+    std::exception_ptr failure;
+    for (auto& job:jobs) try { job.get(); } catch (...) { if (!failure) failure=std::current_exception(); }
+    if (failure) std::rethrow_exception(failure);
+    return result;
+}
+
+std::string directory_hash(const Path& path) {
+    std::vector<std::string> keys;
+    std::vector<Path> members;
     for (const auto& it : fs::recursive_directory_iterator(path)) {
         if (it.is_symlink()) throw Error("symlinks are not valid artifact members");
         if (it.is_directory()) continue;
-        if (files.size() >= 2000000) throw Error("directory exceeds manifest limit");
-        files.emplace(it.path().lexically_relative(path).generic_string(),file_hash(it.path()));
+        if (members.size() >= 2000000) throw Error("directory exceeds manifest limit");
+        keys.push_back(it.path().lexically_relative(path).generic_string());
+        members.push_back(it.path());
     }
+    const auto digests=file_hashes(members);
+    std::map<std::string,std::string> files;
+    for (std::size_t i=0;i<keys.size();++i) files.emplace(keys[i],digests[i]);
     Hasher entries;
     entries.feed("sprezzatura-directory-v1\n");
     for (const auto& [key,digest] : files) {
@@ -408,10 +440,28 @@ std::string artifact_hash(const Path& path) {
     }
     return entries.finish();
 }
+} // namespace
+
+std::string artifact_hash(const Path& path) {
+    if (!fs::is_directory(fs::symlink_status(path))) return file_hash(path);
+    return directory_hash(path);
+}
 
 void confirm_sources(const Recipe& r) {
-    for (const auto& [path,expected] : r.inputs)
-        if (artifact_hash(path)!=expected) throw Error("input changed during operation: " + path.string());
+    // Regular files share the thread pool. A directory uses it for its members.
+    std::vector<Path> files;
+    std::vector<const std::string*> expected;
+    for (const auto& [path,digest] : r.inputs) {
+        if (fs::is_directory(fs::symlink_status(path))) {
+            if (directory_hash(path)!=digest) throw Error("input changed during operation: " + path.string());
+        } else {
+            files.push_back(path);
+            expected.push_back(&digest);
+        }
+    }
+    const auto digests=file_hashes(files);
+    for (std::size_t i=0;i<files.size();++i)
+        if (digests[i]!=*expected[i]) throw Error("input changed during operation: " + files[i].string());
 }
 
 Array Source::read() const {
@@ -640,6 +690,29 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 r.afv_source=string(f,"source","");
                 parse_afv_lags(f,r);
                 r.max_pairs=count(f,"max_pairs",1U<<20);
+            } else if (f.has("fibre_pairs")) {
+                keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","max_pairs"});
+                r.fibre_pairs=source(r,f,"fibre_pairs",false);
+                auto vec=[&](const char* key, Vec& out) {
+                    const auto& values=f.at(key).array();
+                    if (values.size()!=3) throw Error("expected three fibre pair values");
+                    for (std::size_t k=0;k<3;++k) out[k]=values[k].number();
+                };
+                vec("spacing_um",r.fibre_pair_spacing);
+                if (f.has("origin_um")) vec("origin_um",r.fibre_pair_origin);
+                for (std::size_t k=0;k<3;++k)
+                    if (!(r.fibre_pair_spacing[k]>0) || !std::isfinite(r.fibre_pair_spacing[k]) ||
+                        !std::isfinite(r.fibre_pair_origin[k])) throw Error("invalid fibre pair geometry");
+                r.fibre_pair_floor=real(f,"min_weight",0.2);
+                if (!(r.fibre_pair_floor>=0 && r.fibre_pair_floor<=1)) throw Error("invalid least fibre pair weight");
+                if (f.has("lags")) {
+                    for (const auto& lag:f.at("lags").array()) {
+                        if (lag.size_value()>255) throw Error("invalid fibre pair lag index");
+                        r.fibre_pair_lags.push_back(static_cast<unsigned>(lag.size_value()));
+                    }
+                    if (r.fibre_pair_lags.empty()) throw Error("expected at least one fibre pair lag");
+                }
+                r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
             } else {
                 keys(f,{"qual","weight","downsample","layout","support"});
                 r.qual_layout=string(f,"layout","2ZYX");
@@ -650,7 +723,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 if (!r.qual || (factor!=2 && factor!=4)) throw Error("expected Qual and downsample 2 or 4");
                 r.downsample=static_cast<int>(factor);
             }
-            r.fibre_weight=positive(real(f,"weight",3));
+            r.fibre_weight=positive(real(f,"weight",r.fibre_pairs ? 250 : 3));
         }
         if (!r.winding_cuts && !r.winding_manifest)
             for (const auto& tile:r.predictions)
@@ -743,10 +816,12 @@ Observations observe(const Recipe& r, Array* map_support) {
     return obs;
 }
 
-Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support) {
+Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support,
+                            bool sources_confirmed) {
     Constraints c;
     if (r.afv) {
         AfvOptions options;
+        options.caller_confirms=sources_confirmed;
         options.geometry_path=r.afv_geometry.path;
         options.source=r.afv_source;
         options.lags_um=r.lags_um;
@@ -775,6 +850,17 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
             options.cut_min_cosine=r.cut_min_cosine;
         }
         c=afv_constraints(r.afv.path,r.shape,r.geometry,r.fibre_weight,options);
+    }
+    if (r.fibre_pairs) {
+        FibrePairOptions options;
+        options.caller_confirms=sources_confirmed;
+        options.source_origin=r.fibre_pair_origin;
+        options.source_spacing=r.fibre_pair_spacing;
+        options.min_weight=r.fibre_pair_floor;
+        options.lags=r.fibre_pair_lags;
+        options.max_pairs=r.max_pairs;
+        options.support=&support;
+        c=fibre_pair_constraints(r.fibre_pairs.path,r.shape,r.geometry,r.fibre_weight,options);
     }
     if (r.qual) {
         auto probabilities=qual_channels(r.qual.read(),r.qual_layout);

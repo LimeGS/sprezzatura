@@ -155,9 +155,9 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
-  sprezzatura fibres --config FIBRES.json --provider ABS_PATH --checkpoint FILE
+  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE
                      [--device cuda:0[,cuda:1...]] --output NEW_DIR
-  sprezzatura winding --config WINDING.json --provider ABS_PATH --checkpoint FILE
+  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE
                       [--device cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
@@ -256,6 +256,32 @@ struct Args {
         if (!values.empty()) throw Error("unsupported option: "+values.begin()->first);
     }
 };
+
+// The model worker of the fibre and the winding stream when no --provider is given: the
+// native worker sprezzatura-nn beside this program, or in the bin directory beside its
+// directory. SPREZZATURA_PROVIDER names another worker.
+std::string model_worker(Args& args) {
+    if (args.has("--provider")) return args.take("--provider");
+    if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
+    Path self;
+#ifdef SPREZZATURA_SDK
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&sz_abi_version_v1),&info) && info.dli_fname) self=info.dli_fname;
+#elif defined(__linux__)
+    self="/proc/self/exe";
+#elif defined(__APPLE__)
+    std::uint32_t n=0;
+    _NSGetExecutablePath(nullptr,&n);
+    std::string path(n,'\0');
+    if (_NSGetExecutablePath(path.data(),&n)==0) self=path.c_str();
+#endif
+    std::error_code error;
+    const Path home=fs::canonical(self,error).parent_path();
+    if (!error)
+        for (const Path& worker : {home/"sprezzatura-nn", home.parent_path()/"bin"/"sprezzatura-nn"})
+            if (fs::is_regular_file(worker,error)) return worker.string();
+    throw Error("missing --provider: no sprezzatura-nn beside this program");
+}
 
 std::string inspect(const Path& path) {
     const auto shape=array_shape(path);
@@ -609,14 +635,14 @@ int dispatch(int argc,char** argv,std::ostream& out) {
         return emit(execute(config,provider,weights,model,device,o));
     }
     if (command=="fibres") {
-        const auto provider=args.take("--provider"), config=args.take("--config");
+        const auto provider=model_worker(args), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
         return emit(fibre_stream(config,provider,weights,device,o));
     }
     if (command=="winding") {
-        const auto provider=args.take("--provider"), config=args.take("--config");
+        const auto provider=model_worker(args), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();

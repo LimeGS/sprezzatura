@@ -1444,8 +1444,8 @@
     },
     "provider": {
      "type": "path",
-     "required": true,
-     "description": "Absolute provider path."
+     "required": false,
+     "description": "Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER."
     },
     "checkpoint": {
      "type": "path",
@@ -1480,8 +1480,8 @@
     },
     "provider": {
      "type": "path",
-     "required": true,
-     "description": "Absolute provider path."
+     "required": false,
+     "description": "Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER."
     },
     "checkpoint": {
      "type": "path",

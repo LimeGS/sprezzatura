@@ -10,6 +10,11 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
     --checkpoint atlas_joint_192_v4_step9000.pt --device cuda:0,cuda:1 --output PLAN_DIR
 ```
 
+The example selects the PyTorch worker explicitly. Without `--provider`, the
+command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
+it looks for the [native model worker](native-networks.md). If that worker
+is missing, the command fails.
+
 `WINDING.json`:
 
 | Key | Default | Meaning |
@@ -29,7 +34,8 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
 2. Read threads decode the remaining windows, sorted by shape and grouped in batches. A
    window whose samples all equal the plan's `invalid_value`, or none exceeds `air_max`,
    is marked as air.
-3. One PyTorch worker per device (`sprezzatura-ai winding-surface DEVICE CHECKPOINT STAGE
+3. The host starts one worker per device. In the example, the PyTorch worker
+   (`sprezzatura-ai winding-surface DEVICE CHECKPOINT STAGE
    --stream RATIO SPACING INVALID BATCH ENGINE`) runs the model with BF16 autocast
    on supported CUDA devices and FP32 otherwise. It reduces each window on the device with
    `winding_surface_scroll.reduce_window`: oriented normals, phase, unsmoothed phase

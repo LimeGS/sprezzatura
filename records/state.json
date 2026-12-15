@@ -3055,10 +3055,11 @@
       "SDK-114",
       "SDK-115",
       "SDK-116",
-      "SDK-117"
+      "SDK-117",
+      "SDK-118"
     ],
     "cpu": "PASS",
-    "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; A100, nvcc 13.0, cuDNN 9.14, fused attention: v2 checkpoint in bf16 within a median of 5.6e-3 of PyTorch bf16 in phase on four 175A windows of side 192, 0.32 s for a window against 0.33 s to 0.36 s in PyTorch; Qual and the first winding-surface network NOT_RUN",
+    "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; A100, nvcc 13.0, cuDNN 9.14, fused attention: v2 checkpoint in bf16 within a median of 5.6e-3 of PyTorch bf16 in phase on four 175A windows of side 192, 0.32 s for a window against 0.33 s to 0.36 s in PyTorch; Qual V2 checkpoint in fp32 within 1 byte level of the PyTorch worker on sixteen 175A windows of side 128, 0.048 s for a window against 0.063 s; the first winding-surface network NOT_RUN",
     "checks": [
       "nn",
       "nn-selftest-fp32-first",

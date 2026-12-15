@@ -1032,9 +1032,9 @@ def infer_tiles(
 def fibres(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
-    provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
@@ -1044,7 +1044,7 @@ def fibres(
     Guide: docs/guides/field/native-fibres.md.
 
     config: --config. Configuration JSON (fibre stream). Required.
-    provider: --provider. Absolute provider path. Required.
+    provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
     device: --device. Devices cuda:0[,cuda:1...]. Default cpu.
     output: --output. New output directory. Required.
@@ -1064,9 +1064,9 @@ def fibres(
 def winding(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
-    provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
@@ -1076,7 +1076,7 @@ def winding(
     Guide: docs/guides/field/native-winding.md.
 
     config: --config. Configuration JSON (winding stream). Required.
-    provider: --provider. Absolute provider path. Required.
+    provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
     device: --device. Devices cuda:0[,cuda:1...]. Default cpu.
     output: --output. Scroll plan directory. Required.

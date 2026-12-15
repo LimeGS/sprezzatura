@@ -3,13 +3,16 @@
 `sprezzatura-nn` runs the Qual V2 fibre network and both winding-surface
 networks without Python. It speaks the stream protocol of the
 [fibre stream](native-fibres.md) and the
-[winding stream](native-winding.md). Pass its absolute path as
-`--provider`. The PyTorch worker `providers/pytorch/sprezzatura-ai`
-stays the reference and the default.
+[winding stream](native-winding.md). It is the default worker of
+`sprezzatura fibres` and `sprezzatura winding`: without `--provider`
+they start the `sprezzatura-nn` beside the program, or the worker that
+`SPREZZATURA_PROVIDER` names. The PyTorch worker
+`providers/pytorch/sprezzatura-ai` stays the reference; pass its
+absolute path as `--provider` to use it.
 
-The CPU backend is the tested part. One GTX 1660 built the CUDA backend,
-passed its self-test in `fp32` and ran the published winding-surface v2
-checkpoint. No GPU has run the other networks.
+One A100 ran the published Qual V2 and winding-surface v2 checkpoints
+through the CUDA backend and compared them with PyTorch. No GPU has run
+the first winding-surface network.
 Read [the limits](#know-the-limits) before you rely on a speed.
 
 ## Build
@@ -192,18 +195,34 @@ With the cuBLAS products in place of the fused attention the same
 window took 0.64 s. The search of cuDNN for its algorithms takes about
 5 s when the worker starts.
 
+The same A100 ran the published Qual V2 checkpoint on 16 windows of
+PHerc. 175A of side 128 with a border of 16, batches of 4. The reference
+is the PyTorch worker in `fp32` on the same GPU.
+
+| Case | Result |
+| --- | --- |
+| Probability bytes, `fp32` | No byte differs by more than 1 level; 0.37 % of the bytes differ by 1 level. 0.048 s for a window against 0.063 s in PyTorch. |
+| Probability bytes, `bf16` | 1.54 % of the bytes differ by more than 1 level from PyTorch `fp32`; PyTorch `bf16` differs on 1.53 %. 0.038 s for a window against 0.048 s in PyTorch `bf16`. |
+| Ridge nodes, `fp32` | 56,432 nodes against 56,693. The median distance to the nearest PyTorch node is 0.0015 samples; 0.32 % of the nodes lie more than 0.5 samples from one. 0.064 s for a window against 0.186 s in PyTorch. |
+| Ridge nodes, `bf16` against PyTorch `fp32` | 56,268 nodes; 0.61 % lie more than 0.5 samples from a PyTorch node. |
+
+No run found the cause of the nodes that differ.
+
 ## Know the limits
 
 - One GTX 1660 built the CUDA backend with nvcc 13.5 and cuDNN 9.28 on
   15 December 2026. The self-test of 31 operations passed in `fp32` in
   both layouts. That GPU has no bfloat16 convolution in cuDNN, so
-  `bf16` ran only on the A100 above. No run compared `bf16` on a GPU
-  with a float32 reference.
-- The Qual network and the first winding-surface network did not run on
-  a GPU. Their published checkpoints did not run through this worker.
-- The only timing on a large GPU is the A100 run above: 4 windows, the
-  `surface-maps` tool, no whole scroll. PyTorch already calls cuDNN, so
-  the expected gain for Qual is small.
+  `bf16` ran only on the A100 above. For winding-surface v2, the A100 comparison above
+  used a PyTorch `bf16` reference.
+- The first winding-surface network did not run on a GPU. Its published
+  checkpoint did not run through this worker.
+- On the A100 the `fp32` self-test with the channel order `last` needs
+  TF32 off: with TF32 its convolutions differ from the reference by
+  1e-3. The self-test turns TF32 off in `fp32` unless
+  `SPREZZATURA_NN_TF32` is set.
+- The only timings on a large GPU are the A100 runs above: 4 and 16
+  windows, no whole scroll.
 - Without `WF_NN_CUDNN_FRONTEND`, and on a GPU below compute capability
   8.0, attention writes the score matrix and multiplies with cuBLAS. The
   winding-surface networks are then slower here than in PyTorch: about

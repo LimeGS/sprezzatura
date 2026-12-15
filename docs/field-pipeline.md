@@ -26,7 +26,7 @@ format. Give each workflow its own output directory.
 ## Build and check the CPU path
 
 Start at the root of a clean checkout with the
-[Python 3.12 build tools](../README.md#reproduction), CMake, a C++20 compiler
+[Python 3.12 build tools](../CONTRIBUTING.md#reproduction), CMake, a C++20 compiler
 and OpenSSL 3. Set `SCIENCE_PYTHON` to the absolute interpreter path in a
 fresh scientific environment with the locked CPU dependencies installed.
 The build environment needs `uv` for the offline wheel install below.

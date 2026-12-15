@@ -1,7 +1,7 @@
 PYTHON ?= python3
 .PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-report
 help:
-	@echo "spec-check spec-trace spec-selftest"
+	@echo "spec-check spec-trace spec-selftest docs-check"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
@@ -20,7 +20,12 @@ test-profiles:
 	@test -n "$(OUT)"
 	@$(PYTHON) tools/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
-.PHONY: spec-check spec-trace spec-selftest
+.PHONY: docs-check spec-check spec-trace spec-selftest
+# Build the C API reference into build/docs/api. Any undocumented public C symbol fails.
+docs-check:
+	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
+	@mkdir -p build/docs
+	@doxygen docs/Doxyfile
 spec-check:
 	@$(PYTHON) tools/specs.py check
 spec-trace:

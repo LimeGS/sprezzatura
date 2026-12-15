@@ -1,0 +1,36 @@
+# Doxygen configuration for the C++ API reference.
+# Run from the repository root: doxygen docs/Doxyfile (or make docs-check).
+PROJECT_NAME           = "Sprezzatura C SDK"
+PROJECT_BRIEF          = "Stable versioned C interface of the native engine"
+OUTPUT_DIRECTORY       = build/docs
+INPUT                  = engine/include/wf
+FILE_PATTERNS          = *.h
+RECURSIVE              = NO
+STRIP_FROM_PATH        = engine/include
+STRIP_FROM_INC_PATH    = engine/include
+FULL_PATH_NAMES        = YES
+OPTIMIZE_OUTPUT_FOR_C  = YES
+EXTRACT_ALL            = NO
+EXTRACT_STATIC         = YES
+JAVADOC_AUTOBRIEF      = YES
+MARKDOWN_SUPPORT       = YES
+TYPEDEF_HIDES_STRUCT   = YES
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = NO
+PREDEFINED             = __cplusplus
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_IF_INCOMPLETE_DOC = NO
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+WARN_FORMAT            = "$file:$line: $text"
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HTML_OUTPUT            = api
+SOURCE_BROWSER         = NO
+ALPHABETICAL_INDEX     = YES
+HAVE_DOT               = NO
+CLASS_GRAPH            = NO
+COLLABORATION_GRAPH    = NO

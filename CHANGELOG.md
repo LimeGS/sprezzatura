@@ -1,0 +1,31 @@
+# Changelog
+
+Notable changes to Sprezzatura. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once the first release is tagged.
+No version has been released yet. The Python package reports `0.0.1.dev0`.
+
+The imported components keep their own logs, for example the [Core changelog](components/core/CHANGELOG.md).
+
+## [Unreleased]
+
+### Added
+- Documentation map in [docs/README.md](docs/README.md), sorted into tutorials, how-to guides,
+  reference and explanation.
+- Doxygen comments on every public C SDK header in `engine/include/wf/*.h`,
+  a [Doxyfile](docs/Doxyfile) and `make docs-check`, which fails on an undocumented C symbol.
+  The fast CI checks run it on the gpu-1 runner.
+- Root [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [MIT LICENSE](LICENSE) and this changelog.
+- CUDA field cell rows for fibre constraints (#39).
+- Streamed field constraints, geometry and fibre sampling fixes, and scientific product checks (#41).
+- Ported scientific input, geometry and exchange APIs with public migration coverage (#37, #38).
+
+### Changed
+- The resident array limit follows usable memory (#44).
+- Hard anchors are paged during spill session publication and replay (#47).
+- Native scientific parity, paged verification and recovery evidence (#43).
+
+### Fixed
+- The mesh database binding is validated before backup and after restore (#46).
+- Artifact identities are compared across PostgreSQL and API recovery (#45).
+
+Earlier work is recorded in the [migration status](docs/migration/STATUS.md) and the Git history.

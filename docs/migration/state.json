@@ -1,4 +1,19 @@
 {
+  "recovery_mesh": {
+    "date": "2026-12-15",
+    "base": "ef78e56eb5f19d627ed4fe8e32ee1125d4934687",
+    "tool_sha256": "cff13df450bfe07213740cae01659288834d8175ee427136439be1caaf69045a",
+    "receipt_sha256": "2a08b998c0e4689f448e67915372984fb8b1c8417f2fab8a871e5a3be047af27",
+    "api_artifacts_matched": 11,
+    "api_verified_count": 10,
+    "api_unverified_kinds": [
+      "unknown_receipt"
+    ],
+    "cli_mesh_binding_before_and_after": true,
+    "qualified": false,
+    "software_open": true,
+    "deployed": false
+  },
   "recovery_index": {
     "date": "2026-12-15",
     "base": "a6806d6ec90287a3007fdfaebdd8e84108d30daa",

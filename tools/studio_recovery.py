@@ -286,7 +286,47 @@ def restore(root, archive, url):
     )
 
 
-def restored_artifacts(client, path, data, files, expected):
+# Use the same isolated CLI installation as the demo. Studio does not install
+# the scientific reader. The reader opens SQLite in immutable, read-only mode.
+MESH_PROBE = """
+import hashlib
+import json
+import sys
+from pathlib import Path
+from winding_field.surface_mesh import MeshReader
+
+root = Path(sys.argv[1])
+binding = (root / "RUN.json").read_bytes()
+if json.loads(binding)["schema"] != "winding-mesh-db-v1":
+    raise ValueError("Expected mesh database binding")
+reader = MeshReader(root)
+try:
+    reader.validate()
+    if binding != (root / "RUN.json").read_bytes():
+        raise ValueError("Mesh binding changed during verification")
+    print(json.dumps({
+        "RUN.json": hashlib.sha256(binding).hexdigest(),
+        "MESH.json": reader.manifest_sha,
+        "mesh.sqlite": reader.manifest["database_sha256"],
+    }))
+finally:
+    reader.db.close()
+"""
+
+
+def mesh_binding(cli: Path, root: Path, expected: dict[str, str]) -> dict[str, str]:
+    """Validate the committed mesh binding independently of Studio's API flag."""
+    probe = subprocess.run(
+        [cli, "-I", "-B", "-c", MESH_PROBE, root],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=60,
+    )
+    require(json.loads(probe.stdout) == expected, "Mesh payload differs from index")
+    return expected
+
+
+def restored_artifacts(client, path, data, files, expected, cli):
     prefix, run_id = path.split("/runs/")
     output = data / "workspaces" / run_id / "cli-output"
     run = client.get(path).raise_for_status().json()
@@ -335,7 +375,23 @@ def restored_artifacts(client, path, data, files, expected):
     require(
         field["verified"] and field["sha256"] == digest, "Unverified restored field"
     )
+    require("meshes/RUN.json" in paths, "Missing published mesh binding")
+    for item in artifacts:
+        require(
+            item["verified"]
+            or (
+                item["relative_path"] == "meshes/RUN.json"
+                and item["kind"] == "unknown_receipt"
+            ),
+            "Unexpected unverified artifact",
+        )
+    root = output / "meshes"
+    hashes = {
+        name: files[(root / name).relative_to(data).as_posix()][1]
+        for name in ("RUN.json", "MESH.json", "mesh.sqlite")
+    }
     return {
+        "mesh_binding_sha256": mesh_binding(cli, root, hashes),
         "field_sha256": digest,
         "checkpoint_sha256": checkpoint,
         "artifacts": len(artifacts),
@@ -380,7 +436,7 @@ def run(root, cli):
                 files = index_payload(data)
                 records = ledger(os.environ["STUDIO_DATABASE_URL"])
                 published = restored_artifacts(
-                    client, positive, data, files, records["artifacts"][0]
+                    client, positive, data, files, records["artifacts"][0], cli
                 )
             # Take the database and filesystem snapshots only after API shutdown.
             records = ledger(os.environ["STUDIO_DATABASE_URL"])
@@ -398,7 +454,7 @@ def run(root, cli):
             with api(pem, private, bearer) as (_, client):
                 refusal(client, negative)
                 products = restored_artifacts(
-                    client, positive, data, files, records["artifacts"][0]
+                    client, positive, data, files, records["artifacts"][0], cli
                 )
                 require(
                     products == published,

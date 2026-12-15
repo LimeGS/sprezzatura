@@ -128,3 +128,13 @@ It sorts the identities by path and compares a digest over the path, ID,
 kind, byte count, file digest and Boolean verification flag. A different
 API response order does not change the digest. The report lists unverified
 kinds separately. An unverified field receipt fails the rehearsal.
+
+For the demo, the API MUST publish `meshes/RUN.json`. The local check
+MUST reject an unverified entry unless it is this path with kind
+`unknown_receipt`. The isolated CLI reader MUST validate the mesh bundle
+both before backup and after restoration, even if the API marks the
+entry as verified. The reader checks the SQLite digest against the mesh
+manifest, compares the database binding with the run record and metadata,
+and checks the level summary. The report records all three file digests
+under `mesh_binding_sha256` and preserves the original API flags.
+This check does not assess the physical accuracy of the mesh.

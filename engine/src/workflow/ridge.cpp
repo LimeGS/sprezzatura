@@ -54,7 +54,8 @@ double dot(const float* a, const float* b) {
 } // namespace
 
 std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> nodes,
-                                                     const RidgeOptions& o) {
+                                                     const RidgeOptions& o,
+                                                     std::vector<std::vector<float>>* trust) {
     if (nodes.size() >= none) throw std::invalid_argument("too many ridge nodes");
     if (!(o.thin >= 0 && o.reach > 0 && o.thin < o.reach && o.lateral >= 0 && o.off_plane >= 0 &&
           o.slack >= 0 && o.turn_degrees > 0 && o.turn_degrees < 90 && o.normal_degrees > 0 &&
@@ -88,6 +89,7 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
     const double tilt = std::cos(o.normal_degrees*std::numbers::pi/180);
     // pick[2*i+side]: the nearest admissible node behind (0) or ahead (1) of node i.
     std::vector<Index> pick(2*std::size_t(count), none);
+    std::vector<float> margin(2*std::size_t(count), 0);
     for (Index i = 0; i < count; ++i) {
         if (!kept[i]) continue;
         const auto& a = nodes[i];
@@ -110,17 +112,30 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
             if (square < best[side] || (square == best[side] && j < chosen)) {
                 best[side] = square;
                 chosen = j;
+                const double left = std::min({1-std::abs(off)/(o.off_plane*advance+o.slack),
+                                              1-lateral/(o.lateral*advance+o.slack),
+                                              (std::abs(dot(a.direction, b.direction))-turn)/(1-turn),
+                                              (std::abs(dot(a.normal, b.normal))-tilt)/(1-tilt)});
+                margin[2*std::size_t(i)+side] = float(std::clamp(left, 0., 1.));
             }
         });
     }
     // A link needs both picks.
     std::vector<Index> partner(2*std::size_t(count), none);
+    std::vector<float> node_trust(count, 1);
     for (Index i = 0; i < count; ++i)
         for (int side = 0; side < 2; ++side) {
             const auto j = pick[2*std::size_t(i)+side];
-            if (j != none && (pick[2*std::size_t(j)] == i || pick[2*std::size_t(j)+1] == i))
-                partner[2*std::size_t(i)+side] = j;
+            if (j == none) continue;
+            for (int back = 0; back < 2; ++back)
+                if (pick[2*std::size_t(j)+back] == i) {
+                    partner[2*std::size_t(i)+side] = j;
+                    node_trust[i] = std::min({node_trust[i], margin[2*std::size_t(i)+side],
+                                              margin[2*std::size_t(j)+back]});
+                    break;
+                }
         }
+    if (trust) trust->clear();
     std::vector<char> seen(count, 0);
     std::vector<std::vector<Index>> out;
     for (Index start = 0; start < count; ++start) {
@@ -138,7 +153,12 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
             previous = current;
             current = next;
         }
-        if (chain.size() >= 2) out.push_back(std::move(chain));
+        if (chain.size() < 2) continue;
+        if (trust) {
+            auto& values = trust->emplace_back();
+            for (const auto i : chain) values.push_back(node_trust[i]);
+        }
+        out.push_back(std::move(chain));
     }
     return out;
 }

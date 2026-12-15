@@ -2,7 +2,9 @@
   "ridge_tracer": {
     "date": "2026-12-14",
     "contract": "C-SDK-020",
-    "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082"],
+    "requirements": ["SDK-076", "SDK-077", "SDK-078", "SDK-079", "SDK-080", "SDK-081", "SDK-082", "SDK-083", "SDK-084", "SDK-085", "SDK-086"],
+    "block_joins": "ridge fibres cross trace blocks",
+    "pair_output": "pairs.bin with link confidence; no solver reads it",
     "default_tracer": "ridge",
     "ctest_cases": 83,
     "provider_smoke": "node case passed on CPU",

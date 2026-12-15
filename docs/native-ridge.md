@@ -58,6 +58,12 @@ wider than the reach, and no rule joins two chain ends.
 The chains depend on the nodes and their order only. They do not depend
 on the sign of a direction or of a normal.
 
+`ridge_chains` can also return a confidence for each chain node. Each of
+the four limits of a link leaves a share between 0, at the limit, and 1,
+for a straight link in the sheet plane. The confidence of a link is the
+least share. The confidence of a node is the least confidence of its
+links.
+
 ## Trace a block
 
 The stream keeps the nodes of each window that lie in the samples that
@@ -68,13 +74,45 @@ builds the chains of each family and drops chains shorter than
 cuts a chain that shifts along the normal against its neighbours. The
 normal at a point is the normal of the nearest node within 6 samples.
 
+## Join the blocks
+
+Each chain point belongs to the block that owns its tracing cell. A block
+keeps the runs of its own points. A run whose chain goes on in another
+block has an open end. The stream keeps such a run in memory, by the link
+of its open end. When the other block gives the run with the same link,
+the stream joins both runs. It writes a fibre when no end is open, so a
+fibre can cross any number of blocks. Both blocks see the same link if
+the halo is wider than the reach of the filters and of the links. An end
+stays open if the other block cut the chain at that link. The stream
+writes such a run at the end of the run and counts the end in
+`block_faces.open_ends`. A long fibre stays in memory until its last
+block ends.
+
+## Write same-fibre pairs
+
+A field solver can use two distant points of one fibre as one constraint
+of equal winding. The stream writes such pairs to `pairs.bin` for each
+arc length of the recipe key `pair_lags_um`. The default lags are 250,
+500, 1,000 and 2,000 micrometres. An empty list writes no file. The
+stream walks each fibre from its first point and closes a pair at the
+first point that is at least one lag away along the fibre. The next pair
+of that lag starts at that point, so the pairs of one lag do not overlap.
+The weight of a pair is the least node confidence between its two
+points. It lies between 0 and 1.
+
+`pairs.bin` starts with the eight bytes `SPZPAIR1`. Each record holds 32
+bytes: two XYZ points as little-endian FP32 in source sample coordinates,
+the FP32 weight and a uint32 tag. The low byte of the tag is the family.
+The next byte is the index of the lag in `pairs.lags_um` of the receipt.
+
 ## Limits
 
 * The sample pitch of the three axes must agree within 5 percent.
 * The window border must hold at least 8 samples.
 * The measuring options are constants of the provider. The recipe does
   not set them or the link options.
-* A fibre that crosses a block face becomes two fibres.
+* The pair weight has no calibration against real sheet changes.
+* No field solver reads `pairs.bin` yet.
 * The tracer bridges no gap. Weak signal gives shorter fibres.
 * The median width of step 5 is a value of one window.
 * On seven synthetic scenes with known layers (outside this repository)

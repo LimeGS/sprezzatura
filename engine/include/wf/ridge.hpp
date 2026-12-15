@@ -27,7 +27,11 @@ struct RidgeOptions {
 // nodes, so each node has at most one link on each side and the components
 // are open chains. Returns the node indices of each chain of two or more
 // nodes. The result depends on the nodes and their order only.
+// With `trust`, each chain node gets the least confidence of its links. The
+// confidence of a link is the least remaining share of its four limits,
+// from 0 at a limit to 1 for a straight, in-plane link.
 std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> nodes,
-                                                     const RidgeOptions& options = {});
+                                                     const RidgeOptions& options = {},
+                                                     std::vector<std::vector<float>>* trust = nullptr);
 
 } // namespace wf::flow

@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -61,6 +62,8 @@ struct Settings {
     std::string tracer = "ridge";
     bool ridge = true;
     RidgeOptions links;
+    // Arc lengths in micrometres of the same-fibre pairs that the ridge tracer writes.
+    std::vector<double> pair_lags{250, 500, 1000, 2000};
     SheetLock lock;
     std::string digest; // SHA-256 of the recipe as read
 };
@@ -78,7 +81,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock","source_check","tracer"};
+            "sheet_lock","source_check","tracer","pair_lags_um"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
@@ -143,6 +146,20 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         require(s.border >= 8, "the ridge tracer needs a border of at least 8 samples");
         const auto [low, high] = std::minmax({s.spacing[0], s.spacing[1], s.spacing[2]});
         require(high <= 1.05*low, "the ridge tracer needs an isotropic sample pitch");
+        if (j.has("pair_lags_um")) {
+            s.pair_lags.clear();
+            for (const auto& lag : j.at("pair_lags_um").array()) {
+                const double value = lag.number();
+                require(std::isfinite(value) && value >= 2*high && value <= 1e5 &&
+                        (s.pair_lags.empty() || value > s.pair_lags.back()),
+                        "pair lags must rise from two samples to 100 mm");
+                s.pair_lags.push_back(value);
+            }
+            require(s.pair_lags.size() <= 8, "at most eight pair lags");
+        }
+    } else {
+        require(!j.has("pair_lags_um"), "pair lags need the ridge tracer");
+        s.pair_lags.clear();
     }
     if (j.has("precision")) s.precision = j.at("precision").str();
     require(s.precision == "bf16" || s.precision == "fp32", "precision must be bf16 or fp32");
@@ -410,6 +427,33 @@ struct Totals {
     std::array<double,2> length{}; // micrometres
     std::uint64_t seeds = 0, no_normal = 0, off_plane = 0, drift = 0, consensus = 0, skipped = 0;
     std::uint64_t blocks = 0, empty_blocks = 0;
+    std::uint64_t joins = 0, open_ends = 0;
+    std::array<std::uint64_t,8> pairs{};
+};
+
+// The points of one chain that one block owns. An open end has a link to a
+// point of another block.
+struct Fragment {
+    int family = 0;
+    std::vector<Vec> points; // physical XYZ
+    std::vector<float> trust;
+    bool open[2]{};
+    Vec beyond[2]{};
+
+    using Key = std::array<double,7>;
+    // The link of one end, read from this side or from the other side.
+    Key key(int end, bool reverse) const {
+        const auto& in = end ? points.back() : points.front();
+        const auto& a = reverse ? beyond[end] : in;
+        const auto& b = reverse ? in : beyond[end];
+        return {double(family), a[0], a[1], a[2], b[0], b[1], b[2]};
+    }
+    void turn() {
+        std::reverse(points.begin(), points.end());
+        std::reverse(trust.begin(), trust.end());
+        std::swap(open[0], open[1]);
+        std::swap(beyond[0], beyond[1]);
+    }
 };
 
 class Stream {
@@ -436,8 +480,10 @@ class Stream {
     std::atomic<std::uint64_t> plain_bytes{0}, held_bytes{0}, node_count{0};
     std::atomic<bool> failed{false};
     std::exception_ptr error;
-    std::mutex error_guard, output_guard;
-    std::ofstream output;
+    std::mutex error_guard, output_guard, join_guard;
+    std::ofstream output, pair_output;
+    // Fragments that wait for the block beyond an open end, by the link of that end.
+    std::map<Fragment::Key, std::shared_ptr<Fragment>> pending;
     Totals totals;
     std::atomic<std::uint64_t> air{0}, predicted{0};
     std::atomic<std::uint64_t> read_ns{0}, predict_ns{0}, trace_ns{0};
@@ -672,7 +718,8 @@ class Stream {
     }
 
     // Trace one block from the nodes of its cells and its halo.
-    void ridge_block(const Block& b, const Dims& lo, const Dims& size, Totals& local, std::string& bytes) {
+    void ridge_block(const Block& b, const Dims& lo, const Dims& size, Totals& local,
+                     std::vector<Fragment>& fragments) {
         double low[3], high[3];
         Index first[3], last[3];
         for (int a = 0; a < 3; ++a) { // ZYX
@@ -704,13 +751,31 @@ class Stream {
             return q;
         };
         std::vector<QualCurve> curves;
-        for (int f = 0; f < 2; ++f)
-            for (const auto& chain : ridge_chains(nodes[f], s.links)) {
+        // The least link confidence of each chain point, by its position.
+        struct Hash {
+            std::size_t operator()(const Vec& q) const {
+                std::uint64_t h = 1469598103934665603ull, bits;
+                for (double v : q) {
+                    std::memcpy(&bits, &v, 8);
+                    h = (h^bits)*1099511628211ull;
+                    h ^= h >> 29;
+                }
+                return std::size_t(h);
+            }
+        };
+        std::unordered_map<Vec, float, Hash> confidence;
+        std::vector<std::vector<float>> trust;
+        for (int f = 0; f < 2; ++f) {
+            const auto chains = ridge_chains(nodes[f], s.links, &trust);
+            for (std::size_t c = 0; c < chains.size(); ++c) {
+                const auto& chain = chains[c];
                 QualCurve curve;
                 curve.family = f;
                 double length = 0;
-                for (const auto i : chain) {
+                for (std::size_t k = 0; k < chain.size(); ++k) {
+                    const auto i = chain[k];
                     curve.points.push_back(physical(nodes[f][i]));
+                    confidence[curve.points.back()] = trust[c][k];
                     if (curve.points.size() > 1) {
                         const auto& p = curve.points[curve.points.size()-2];
                         const auto& q = curve.points.back();
@@ -719,6 +784,7 @@ class Stream {
                 }
                 if (length >= s.lock.min_length) curves.push_back(std::move(curve));
             }
+        }
         if (s.lock.enabled && s.lock.consensus && !curves.empty()) {
             // The audit reads the normal of the nearest node within three cells of four samples.
             constexpr double cell = 4;
@@ -761,7 +827,123 @@ class Stream {
             curves = sheet_neighbour_cut(std::move(curves), normal, s.lock, &cuts);
             local.consensus = cuts;
         }
-        write_curves(b, curves, local, bytes);
+        // Each run of owned points is a fragment. A link to a point of another block opens its end.
+        for (const auto& curve : curves) {
+            const auto count = curve.points.size();
+            for (Index i = 0; i < count;) {
+                if (!owned(b, curve.points[i])) {
+                    ++i;
+                    continue;
+                }
+                Fragment fragment;
+                fragment.family = curve.family != 0;
+                if (i) {
+                    fragment.open[0] = true;
+                    fragment.beyond[0] = curve.points[i-1];
+                }
+                for (; i < count && owned(b, curve.points[i]); ++i) {
+                    fragment.points.push_back(curve.points[i]);
+                    const auto found = confidence.find(curve.points[i]);
+                    fragment.trust.push_back(found == confidence.end() ? 0 : found->second);
+                }
+                if (i < count) {
+                    fragment.open[1] = true;
+                    fragment.beyond[1] = curve.points[i];
+                }
+                if (fragment.points.size() > 1 || fragment.open[0] || fragment.open[1])
+                    fragments.push_back(std::move(fragment));
+            }
+        }
+    }
+
+    // Every point belongs to the block that owns its tracing cell.
+    bool owned(const Block& b, const Vec& q) const {
+        for (int d = 0; d < 3; ++d) {
+            const double native = q[d]/s.spacing[d] - double(s.lo[2-d]);
+            const auto cell = Index(std::clamp(std::floor((native+.5)/2), 0., double(cells[2-d]-1)));
+            if (cell < b.lo[2-d] || cell >= b.hi[2-d]) return false;
+        }
+        return true;
+    }
+
+    // Write one whole fibre and its same-fibre pairs.
+    void publish(Fragment& f, Totals& local, std::string& bytes, std::string& pairs) const {
+        const auto count = f.points.size();
+        if (count < 2) return;
+        if (f.points.back() < f.points.front()) f.turn();
+        const std::uint32_t n = std::uint32_t(count);
+        bytes.push_back(char(f.family));
+        bytes.append(reinterpret_cast<const char*>(&n), 4);
+        std::vector<double> arc(count, 0);
+        std::vector<float> xyz(3*count);
+        for (Index i = 0; i < count; ++i) {
+            for (int d = 0; d < 3; ++d) xyz[3*i+d] = float(f.points[i][d]/s.spacing[d]);
+            if (i) {
+                const auto& p = f.points[i-1];
+                const auto& q = f.points[i];
+                arc[i] = arc[i-1]+std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
+            }
+        }
+        bytes.append(reinterpret_cast<const char*>(xyz.data()), 12*count);
+        ++local.fibres[f.family];
+        local.points[f.family] += n;
+        local.length[f.family] += arc.back();
+        // Pairs of one lag do not overlap. The weight is the least confidence between the two points.
+        for (Index k = 0; k < s.pair_lags.size(); ++k) {
+            const double lag = s.pair_lags[k];
+            if (arc.back() < lag) break;
+            Index a = 0;
+            float weight = f.trust[0];
+            for (Index i = 1; i < count; ++i) {
+                weight = std::min(weight, f.trust[i]);
+                if (arc[i]-arc[a] < lag) continue;
+                const std::uint32_t tag = std::uint32_t(f.family) | std::uint32_t(k) << 8;
+                pairs.append(reinterpret_cast<const char*>(&xyz[3*a]), 12);
+                pairs.append(reinterpret_cast<const char*>(&xyz[3*i]), 12);
+                pairs.append(reinterpret_cast<const char*>(&weight), 4);
+                pairs.append(reinterpret_cast<const char*>(&tag), 4);
+                ++local.pairs[k];
+                a = i;
+                weight = f.trust[i];
+            }
+        }
+    }
+
+    // Join the fragments of a block with the waiting fragments of other blocks.
+    void join(std::vector<Fragment>& fresh, Totals& local, std::string& bytes, std::string& pairs) {
+        std::lock_guard lock(join_guard);
+        for (auto& f : fresh) {
+            for (bool merged = true; merged;) {
+                merged = false;
+                for (int end = 0; end < 2 && !merged; ++end) {
+                    if (!f.open[end]) continue;
+                    const auto wanted = f.key(end, true);
+                    const auto found = pending.find(wanted);
+                    if (found == pending.end()) continue;
+                    const auto other = found->second;
+                    int side = 0;
+                    for (int e = 0; e < 2; ++e)
+                        if (other->open[e]) {
+                            const auto key = other->key(e, false);
+                            if (key == wanted) side = e;
+                            pending.erase(key);
+                        }
+                    if (end == 0) f.turn();
+                    if (side == 1) other->turn();
+                    f.points.insert(f.points.end(), other->points.begin(), other->points.end());
+                    f.trust.insert(f.trust.end(), other->trust.begin(), other->trust.end());
+                    f.open[1] = other->open[1];
+                    f.beyond[1] = other->beyond[1];
+                    ++local.joins;
+                    merged = true;
+                }
+            }
+            if (f.open[0] || f.open[1]) {
+                const auto held = std::make_shared<Fragment>(std::move(f));
+                for (int e = 0; e < 2; ++e)
+                    if (held->open[e]) pending[held->key(e, false)] = held;
+            } else publish(f, local, bytes, pairs);
+        }
     }
 
     void store() {
@@ -894,9 +1076,11 @@ class Stream {
         if (s.ridge) {
             Totals local;
             ++local.blocks;
-            std::string bytes;
-            ridge_block(b, lo, size, local, bytes);
-            commit(b, local, bytes, start);
+            std::string bytes, pairs;
+            std::vector<Fragment> fragments;
+            ridge_block(b, lo, size, local, fragments);
+            join(fragments, local, bytes, pairs);
+            commit(b, local, bytes, start, pairs);
             return;
         }
         const Index count = size[0]*size[1]*size[2], area = cells[1]*cells[2];
@@ -948,16 +1132,25 @@ class Stream {
         commit(b, local, bytes, start);
     }
 
-    void commit(const Block& b, const Totals& local, const std::string& bytes, Clock::time_point start) {
+    void add(const Totals& local, const std::string& bytes, const std::string& pairs) {
+        output.write(bytes.data(), std::streamsize(bytes.size()));
+        if (!pairs.empty()) pair_output.write(pairs.data(), std::streamsize(pairs.size()));
+        for (int f = 0; f < 2; ++f) {
+            totals.fibres[f] += local.fibres[f];
+            totals.points[f] += local.points[f];
+            totals.length[f] += local.length[f];
+        }
+        totals.joins += local.joins;
+        totals.open_ends += local.open_ends;
+        for (Index k = 0; k < totals.pairs.size(); ++k) totals.pairs[k] += local.pairs[k];
+    }
+
+    void commit(const Block& b, const Totals& local, const std::string& bytes, Clock::time_point start,
+                const std::string& pairs = {}) {
         trace_ns += std::uint64_t(seconds(start)*1e9);
         {
             std::lock_guard lock(output_guard);
-            output.write(bytes.data(), std::streamsize(bytes.size()));
-            for (int f = 0; f < 2; ++f) {
-                totals.fibres[f] += local.fibres[f];
-                totals.points[f] += local.points[f];
-                totals.length[f] += local.length[f];
-            }
+            add(local, bytes, pairs);
             totals.seeds += local.seeds;
             totals.no_normal += local.no_normal;
             totals.off_plane += local.off_plane;
@@ -1016,6 +1209,13 @@ public:
         output.open(file, std::ios::binary);
         output.exceptions(std::ios::failbit|std::ios::badbit);
         output.write("SPZFIBR1", 8);
+        const bool with_pairs = s.ridge && !s.pair_lags.empty();
+        if (with_pairs) {
+            auto name = file;
+            pair_output.open(name.replace_filename("pairs.partial"), std::ios::binary);
+            pair_output.exceptions(std::ios::failbit|std::ios::badbit);
+            pair_output.write("SPZPAIR1", 8);
+        }
         std::vector<std::thread> pool;
         feeding = workers.size();
         for (auto& worker : workers) {
@@ -1100,7 +1300,22 @@ public:
         // A stop request interrupts the workers through the same path as a failure.
         if (error && !(options.stop && options.stop())) std::rethrow_exception(error);
         if (error || paused) return false;
+        {
+            // An end stays open when the other block cut the fibre at that link.
+            Totals local;
+            std::string bytes, pairs;
+            std::vector<std::shared_ptr<Fragment>> rest;
+            for (const auto& [key, fragment] : pending) {
+                (void)key;
+                ++local.open_ends;
+                if (std::find(rest.begin(), rest.end(), fragment) == rest.end()) rest.push_back(fragment);
+            }
+            pending.clear();
+            for (const auto& fragment : rest) publish(*fragment, local, bytes, pairs);
+            add(local, bytes, pairs);
+        }
         output.close();
+        if (with_pairs) pair_output.close();
         const auto real = [](double x) {
             char text[64];
             std::snprintf(text, sizeof text, "%.3f", x);
@@ -1130,6 +1345,21 @@ public:
         unpooled["held_bytes"] = whole(held_bytes.load());
         report["source_maps"] = Json(unpooled);
         report["ridge_nodes"] = whole(node_count.load());
+        if (s.ridge) {
+            Json::Object faces;
+            faces["joined"] = whole(totals.joins);
+            faces["open_ends"] = whole(totals.open_ends);
+            report["block_faces"] = Json(faces);
+            Json::List lags, counts;
+            for (Index k = 0; k < s.pair_lags.size(); ++k) {
+                lags.push_back(real(s.pair_lags[k]));
+                counts.push_back(whole(totals.pairs[k]));
+            }
+            Json::Object pairs;
+            pairs["lags_um"] = Json(lags);
+            pairs["counts"] = Json(counts);
+            report["pairs"] = Json(pairs);
+        }
         time["wall_seconds"] = real(wall);
         time["read_seconds"] = real(double(read_ns.load())/1e9);
         time["worker_seconds"] = real(double(predict_ns.load())/1e9);
@@ -1202,6 +1432,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     std::error_code ec;
     fs::remove_all(stage, ec);
     fs::rename(out/"fibres.partial", out/"fibres.bin");
+    const bool with_pairs = fs::exists(out/"pairs.partial");
+    if (with_pairs) fs::rename(out/"pairs.partial", out/"pairs.bin");
 
     char text[64];
     std::snprintf(text, sizeof text, "%.3f", load);
@@ -1244,6 +1476,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["peak_resident_bytes"] = whole(std::uint64_t(usage.ru_maxrss)*1024);
     report["model_load_seconds"] = Json(Json::Number{text});
     report["fibres_bytes"] = whole(fs::file_size(out/"fibres.bin"));
+    if (with_pairs) report["pairs_bytes"] = whole(fs::file_size(out/"pairs.bin"));
     {
         std::ofstream file(out/"fibres.json.partial");
         file.exceptions(std::ios::failbit|std::ios::badbit);
@@ -1252,6 +1485,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     fs::rename(out/"fibres.json.partial", out/"fibres.json");
     result["status"] = Json(std::string("TRACED"));
     result["fibres"] = Json((out/"fibres.bin").string());
+    if (with_pairs) result["pairs"] = Json((out/"pairs.bin").string());
     result["receipt"] = Json((out/"fibres.json").string());
     result["windows"] = report.at("windows");
     result["timing"] = report.at("timing");

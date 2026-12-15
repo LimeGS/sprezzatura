@@ -57,6 +57,21 @@ void run() {
         for (std::size_t i = 1; i < chains[0].size(); ++i)
             check(std::abs(int(chains[0][i])-int(chains[0][i-1])) == 1, "chain order");
     }
+    // A straight fibre has full confidence. A small step lowers it only at its two nodes.
+    {
+        auto nodes = line(0, 0, 0, 40);
+        std::vector<std::vector<float>> trust;
+        auto chains = ridge_chains(nodes, {}, &trust);
+        check(trust.size() == 1 && trust[0].size() == 40, "trust shape");
+        for (const float value : trust[0]) check(value == 1, "straight trust");
+        for (int x = 20; x < 40; ++x) nodes[x].position[2] = .1f;
+        chains = ridge_chains(nodes, {}, &trust);
+        check(chains.size() == 1 && chains[0].size() == 40 && trust.size() == 1, "stepped fibre");
+        for (std::size_t k = 0; k < 40; ++k) {
+            const bool at_step = chains[0][k] == 19 || chains[0][k] == 20;
+            check(at_step ? trust[0][k] > .4f && trust[0][k] < .6f : trust[0][k] == 1, "step trust");
+        }
+    }
     // Fibres on neighbouring sheets and neighbouring lanes never link.
     {
         auto nodes = line(0, 0, 0, 40);

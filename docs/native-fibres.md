@@ -48,6 +48,7 @@ distances in the same unit.
 | `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
 | `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
+| `pair_lags_um` | 250, 500, 1000, 2000 | Rising arc lengths of the [same-fibre pairs](native-ridge.md#write-same-fibre-pairs) of the tracer `ridge`. An empty list writes no pairs. |
 | `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the neighbour consensus only. |
 | `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
 
@@ -68,6 +69,8 @@ Steps 3 and 5 below describe the tracer `qual`. With the tracer `ridge`
 each worker returns the [ridge nodes](native-ridge.md#measure-the-nodes) of
 each window instead of probabilities. The coordinator keeps the nodes with
 the layer, and each block [links its nodes](native-ridge.md#trace-a-block).
+The stream [joins the fibres](native-ridge.md#join-the-blocks) of
+neighbouring blocks, so a fibre can be longer than one block.
 A node takes 40 bytes, so the memory table below does not apply.
 
 1. Reader threads decode one layer of windows at a time and decode the
@@ -87,8 +90,9 @@ A node takes 40 bytes, so the memory table below does not apply.
    `qual_lattice_curves`. With `source_check` the tracer rejects a segment
    whose family is not the stronger one on the unpooled probabilities, as
    the reference Qual tracer and the resident adapter do. Each fibre point
-   goes to the block that owns its tracing cell. A fibre that crosses a
-   block face becomes two fibres. No fibre is longer than one block.
+   goes to the block that owns its tracing cell. With the tracer `qual` a
+   fibre that crosses a block face becomes two fibres, and no fibre is
+   longer than one block.
 6. The coordinator releases a layer when no pending block reads it.
 
 The coordinator holds two CT slabs of `window` planes, the live layers of
@@ -132,6 +136,8 @@ coordinator takes both digests before the first window.
 | `source_maps` | Bytes of the unpooled probabilities of all predicted windows, plain and as held in memory. |
 | `tracer` | The tracer of the run. |
 | `ridge_nodes` | Nodes that the windows own, for the tracer `ridge`. `block_counters.seeds` counts the nodes that the blocks read. |
+| `block_faces` | For the tracer `ridge`: `joined` counts the joins of two runs at a block face. `open_ends` counts the ends that found no run in the other block. |
+| `pairs` | For the tracer `ridge`: the lags in micrometres and the number of pairs of each lag. `pairs_bytes` is the size of `pairs.bin`. |
 
 The receipt records these times in seconds.
 
@@ -154,7 +160,7 @@ The receipt records these times in seconds.
   predictor averages both predictions. The stream keeps the earlier core.
 * Windows start at the first selected sample. The tiled route anchors its
   cores at index zero of the source. Results at core faces can differ.
-* On seven synthetic scenes, blocks of 64 and of 32 cells kept 95 to 97
+* With the tracer `qual`, on seven synthetic scenes, blocks of 64 and of 32 cells kept 95 to 97
   and 90 to 93 percent of the fibre length of one block. No trace changed
   sheet. No real scan supports this.
 * A window other than 128 changes the statistics that the model normalizes

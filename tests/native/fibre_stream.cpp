@@ -515,11 +515,57 @@ void cases(const Path& root, const Path& exe) {
             check(worst_distance(fibres, expected) < 1e-3 && !repeated(fibres) &&
                   length(fibres) > .85*length(expected), "ridge offset selection");
         }
-        // Several blocks cut the chains at block faces and keep each node once.
-        auto [blocks, receipt] = run(R"("ct":"ct.npy",)"+ridge+R"("trace_block":32,"trace_halo":16,"tracers":4)", "cpu");
+        // Pairs as sorted records of 32 bytes.
+        const auto read_pairs = [&](int index) {
+            std::ifstream in(root/("run"+std::to_string(index))/"pairs.bin", std::ios::binary);
+            const std::string all((std::istreambuf_iterator<char>(in)), {});
+            check(all.size() >= 8 && all.substr(0, 8) == "SPZPAIR1" && (all.size()-8)%32 == 0, "pair file");
+            std::vector<std::string> records;
+            for (std::size_t at = 8; at < all.size(); at += 32) records.push_back(all.substr(at, 32));
+            std::sort(records.begin(), records.end());
+            return records;
+        };
+        // Several blocks join the chains at block faces and give the fibres and pairs of one block.
+        auto [whole, single] = run(R"("ct":"ct.npy",)"+ridge+one+R"(,"pair_lags_um":[100,250])", "cpu");
+        const auto whole_pairs = read_pairs(serial-1);
+        same(canonical(whole), expected, "ridge stream with pair lags");
+        {
+            const auto& counts = single.at("pairs").at("counts").array();
+            check(single.at("block_faces").at("joined").size_value() == 0 &&
+                  single.at("block_faces").at("open_ends").size_value() == 0 && counts.size() == 2 &&
+                  counts[0].size_value() > counts[1].size_value() && counts[1].size_value() > 0 &&
+                  counts[0].size_value()+counts[1].size_value() == whole_pairs.size() &&
+                  single.at("pairs_bytes").size_value() == 8+32*whole_pairs.size(), "pair receipt");
+            // Both points of a pair are points of one fibre, at least one lag apart, with a weight in [0, 1].
+            for (const auto& record : whole_pairs) {
+                float v[7];
+                std::uint32_t tag;
+                std::memcpy(v, record.data(), 28);
+                std::memcpy(&tag, record.data()+28, 4);
+                check((tag & 255) < 2 && (tag >> 8) < 2 && v[6] >= 0 && v[6] <= 1, "pair record");
+                bool found = false;
+                for (const auto& f : expected) {
+                    if (f.family != int(tag & 255)) continue;
+                    const auto a = std::find(f.points.begin(), f.points.end(), std::array<float,3>{v[0], v[1], v[2]});
+                    const auto b = std::find(f.points.begin(), f.points.end(), std::array<float,3>{v[3], v[4], v[5]});
+                    if (a == f.points.end() || b == f.points.end()) continue;
+                    found = std::abs(b-a)*8 >= ((tag >> 8) ? 250 : 100);
+                    break;
+                }
+                check(found, "pair points");
+            }
+        }
+        auto [blocks, receipt] = run(R"("ct":"ct.npy",)"+ridge+R"("trace_block":32,"trace_halo":16,"tracers":4,"pair_lags_um":[100,250])", "cpu");
         check(receipt.at("trace_blocks").size_value() == 12, "ridge block plan");
-        check(length(blocks) > .8*length(expected) && length(blocks) <= length(expected)+1e-3 &&
-              worst_distance(blocks, expected) < 1e-3 && !repeated(blocks), "ridge blocks");
+        same(canonical(blocks), expected, "ridge blocks differ from the chains of all nodes");
+        check(receipt.at("block_faces").at("joined").size_value() > 20 &&
+              receipt.at("block_faces").at("open_ends").size_value() == 0 &&
+              read_pairs(serial-1) == whole_pairs, "ridge block joins");
+        {
+            auto [none, bare] = run(R"("ct":"ct.npy",)"+ridge+one+R"(,"pair_lags_um":[])", "cpu");
+            check(!fs::exists(root/("run"+std::to_string(serial-1))/"pairs.bin") && !bare.has("pairs_bytes") &&
+                  !fs::exists(root/("run"+std::to_string(serial-1))/"pairs.partial"), "no pair lags");
+        }
         auto [again, other] = run(R"("ct":"ct.npy","window":64,"border":16,"batch":2,"readers":1,"trace_block":32,"trace_halo":16,"tracers":1)",
                                   "cpu,cpu,cpu");
         same(canonical(again), canonical(blocks), "ridge stream depends on the schedule");
@@ -547,6 +593,9 @@ void cases(const Path& root, const Path& exe) {
     refuse_ridge(R"("window":64,"border":16,"tracer":"other")", "[8,8,8]", weights);
     refuse_ridge(R"("window":64,"border":4)", "[8,8,8]", weights);
     refuse_ridge(R"("window":64,"border":16)", "[8,8,9]", weights);
+    refuse_ridge(R"("window":64,"border":16,"pair_lags_um":[250,250])", "[8,8,8]", weights);
+    refuse_ridge(R"("window":64,"border":16,"pair_lags_um":[8])", "[8,8,8]", weights);
+    refuse_ridge(R"("window":64,"border":16,"tracer":"qual","pair_lags_um":[250])", "[8,8,8]", weights);
     // A worker that announces more nodes than a window has samples fails the run.
     std::ofstream(root/"many") << "many";
     refuse_ridge(R"("window":64,"border":16)", "[8,8,8]", root/"many");

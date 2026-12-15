@@ -27,6 +27,7 @@ if(WF_CUDA)
         INCLUDE_DIRECTORIES "${WF_NN_CUDNN_FRONTEND};${CUDAToolkit_INCLUDE_DIRS}"
         COMPILE_OPTIONS "-w")
       target_compile_definitions(wf_nn PRIVATE WF_NN_SDPA)
+      target_link_libraries(wf_nn PUBLIC CUDA::nvrtc ${CMAKE_DL_LIBS})  # the headers compile some kernels at run time
     endif()
     add_executable(sprezzatura-nn-fp8 fp8_probe.cpp)
     target_include_directories(sprezzatura-nn-fp8 PRIVATE ${WF_CUDNN_INCLUDE})

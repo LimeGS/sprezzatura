@@ -1,5 +1,5 @@
 PYTHON ?= python3
-.PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-report
+.PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
 help:
 	@echo "spec-check spec-trace spec-selftest"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
@@ -49,6 +49,9 @@ test-packages:
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
+bench-stages:
+	@test -n "$(OUT)"
+	@$(PYTHON) tools/bench.py --output "$(OUT)" $(ARGS)
 bench-report:
 	@test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py report "$(OUT)"

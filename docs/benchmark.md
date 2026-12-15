@@ -1,0 +1,112 @@
+# Stage benchmark
+
+`tools/bench.py` measures the throughput of the three heavy stages on one
+machine in a few minutes. Run it on each setup and compare the `bench.json`
+files. It scales each rate to a whole scroll.
+
+| Stage | Command | Work | Rate |
+| --- | --- | --- | --- |
+| `fibres` | [`sprezzatura fibres`](native-fibres.md) | Presence and tracing on a crop of 1024 samples per axis, 1,331 windows and 8 trace blocks | Predicted windows per second and trace seconds per block |
+| `winding` | [`sprezzatura winding`](native-winding.md) | Winding-surface inference on 4 by 4 by 4 windows of 192 samples and stride 128 | Windows per second |
+| `coarse` | `sprezzatura field` | Prepare and a fixed budget of PCG iterations, 500 by default | Node iterations per second |
+
+## Choose a mode
+
+| Mode | Scan | Coarse field | Use it to |
+| --- | --- | --- | --- |
+| `synthetic` (default) | A generated spiral scroll of 1024 samples per axis | A planar grid of 256 nodes per axis without fibre rows | Compare machines without data |
+| `real` | A crop of the real scan, `--ct` | The real recipe of the whole scroll with all its inputs, `--coarse-recipe` | Predict a real whole-scroll run |
+
+Both modes use the real model checkpoints. In `synthetic` mode the results
+scale to `--scroll-shape`, by default the 175A scan of 12,750 by 9,376 by
+9,376 samples. In `real` mode they scale to the shape of `--ct`.
+
+In `real` mode the coarse stage runs the real recipe on its whole grid. It
+prepares every input as a full run does, so `scroll_seconds_prepare` is the
+measured prepare time. The solve stops after `--coarse-iterations`. The
+harness copies the recipe into a directory of links to the recipe's own
+directory, so relative input paths still resolve. It overrides `maxiter`
+and `rtol`, and `device` if you give `--coarse-device`. It does not change
+the original files.
+
+## Run it
+
+Build the C++ command and, for CUDA, the field libraries
+([CUDA field solver](field-cuda.md)). Install the PyTorch provider of
+[`providers/pytorch`](../providers/pytorch/README.md). The output directory
+must not exist.
+
+```sh
+# Synthetic: no scan or recipe needed.
+python tools/bench.py --exe build/cuda/sprezzatura --output bench-synthetic-$(hostname) \
+    --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \
+    --fibres-checkpoint /weights/qual-v2.pth \
+    --winding-checkpoint /weights/atlas_joint_192_v4_step9000.pt
+
+# Real: a local copy of the scan and the scroll's coarse recipe.
+python tools/bench.py --mode real --exe build/cuda/sprezzatura --output bench-real-$(hostname) \
+    --ct /data/175A.zarr/0 --air-level /data/175A.zarr/4 --spacing-um 8.64 \
+    --coarse-recipe /runs/175A/coarse/recipe.json \
+    --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \
+    --fibres-checkpoint /weights/qual-v2.pth \
+    --winding-checkpoint /weights/atlas_joint_192_v4_step9000.pt
+```
+
+Select stages with `--stages fibres,winding,coarse`. List several devices,
+for example `--device cuda:0,cuda:1`, to measure two GPUs. Set
+`WF_CUDA_CELL_ROWS=1` and `--coarse-dtype` to compare solver variants.
+Use `--at Z,Y,X` to move the real crop from the scan centre to another
+region with papyrus.
+
+The command prints a short summary and writes `bench.json`. It holds the
+mode, the host (CPU, threads, RAM, GPUs, driver and PCIe link), the binary
+digest, the options and one entry per stage. A failed stage records its
+error and the other stages still run. The exit code is 1 if any stage
+failed.
+
+## Read the result
+
+Each stage reports the time of its own receipt or event log, without the
+model load.
+
+- `fibres.scroll_seconds_stream` scales the wall time of the stream by the
+  predicted windows. It includes the overlap of prediction and tracing.
+  `scroll_seconds_trace_floor` divides the trace time of all blocks by the
+  tracer threads. If the floor is the larger value, tracing limits the run.
+- `winding.scroll_seconds` scales the windows per second to the windows of
+  the scroll.
+- `coarse.scroll_seconds_solve` multiplies the seconds per iteration by
+  `--scroll-iterations`, 5,000 by default. This count is an assumption.
+  In `synthetic` mode the grid has no fibre rows, so the value is a lower
+  bound.
+
+### Air
+
+Air windows cost almost nothing, so the fibre and winding values count only
+the boxes of 96 samples that hold papyrus. They report one value for each
+share of such boxes in the scan box: `min`, `p10`, `mean`, `p90` and `max`.
+
+- With `--air-level` (real mode), the harness measures the share on a
+  coarse pyramid level, a Zarr v2 array or NPY file, with `--air` as the
+  threshold. All three values are equal.
+- With `--occupied X`, the share is X.
+- Otherwise the band of measured scrolls applies (see the table below).
+
+The band comes from level 5 of the 39 public masked scans of the open-data
+bucket, measured on 2026-12-15. A box counts as papyrus if any sample is
+above 0. Absent chunks are air.
+
+| Key | Share | Scan |
+| --- | --- | --- |
+| `min` | 0.029 | MANBp, a small object in a large field of view: the most air |
+| `p10` | 0.130 | |
+| `mean` | 0.243 | Close to 175A (0.253), 306B (0.257) and Paris 4 (0.254) |
+| `p90` | 0.330 | |
+| `max` | 0.574 | 1667, a scan cropped tight to the papyrus: the least air |
+
+A typical whole scroll fills 13 to 33 percent of its box. Use `mean` for a
+typical scroll and `p10` to `p90` as its range. The extremes come from how
+the scan was cropped, not from the papyrus.
+
+The crops are small, so the values are estimates. A whole-scroll run
+decides a target.

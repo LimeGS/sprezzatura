@@ -13,7 +13,7 @@ WORKDIR /src
 COPY CMakeLists.txt ./
 COPY engine ./engine
 COPY apps/native ./apps/native
-COPY components/cli/src/winding_field/native/geometry.cpp components/cli/src/winding_field/native/qual_spline.cpp ./components/cli/src/winding_field/native/
+COPY components/cli/src/winding_field/native ./components/cli/src/winding_field/native
 COPY tests ./tests
 COPY fixtures/oracle/coupled.rows ./fixtures/oracle/
 ARG JOBS=2
@@ -25,6 +25,7 @@ RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON \
 
 FROM runtime AS cpu
 COPY --from=build /dist/bin/sprezzatura /usr/local/bin/
+COPY docs/native-spiral.md /usr/share/doc/sprezzatura/
 COPY components/core/LICENSE /usr/share/doc/sprezzatura/core/
 COPY components/cli/LICENSE components/cli/THIRD_PARTY.md /usr/share/doc/sprezzatura/cli/
 COPY components/cli/licenses /usr/share/doc/sprezzatura/cli/licenses

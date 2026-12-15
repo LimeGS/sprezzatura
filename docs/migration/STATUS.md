@@ -56,6 +56,61 @@ A Linux x86-64 Release build passed 81 CTest cases. `make check-fast` and `make 
 On seven synthetic crops with known layers (outside this repository), the unlocked native trace gave 5.0 to 60.2 sheet changes per metre and the locked trace gave none, keeping 72 to 93 percent of the traced length.
 With four workers on a shared cloud host, a locked run of one crop took 1.1 to 1.6 seconds. One worker took 2.6 to 3.8 seconds and `fibrs` 0.6.0 took 0.8 to 1.2 seconds on the CPU.
 The lock and the workers support resident grids only. No real scan, paged grid or GPU exercised them, and the lock has no command line entry or curve file writer.
+## Paged hard anchors · 15 December 2026
+
+The [capacity regression](../native-stream-verify.md) reproduced an
+allocation failure during resume with one hard anchor. The updated
+CPU session resumed and verified both 228,004-node fields at 44 MiB
+per process with exact values, zero residual and zero anchor error.
+The check covers the implicit gauge and one full-grid NPY anchor source
+with no other constraints. Preparation ran outside the limit. Other
+constraint layouts, AMG and the full scientific campaign remain open.
+
+## Restored mesh binding · 15 December 2026
+
+The [local recovery run](evidence/restore-mesh.json) matched 37 tables,
+49 rows and 146 files. The isolated CLI reader checked the one API entry
+marked `unknown_receipt`, the mesh database binding at `meshes/RUN.json`,
+against the SQLite database and manifest before backup and after restore.
+A separate reader check rejected changes to each of the three files.
+The API still verified ten of eleven entries. This [rehearsal](studio-loopback.md)
+used a local issuer and host CLI. Docker execution, deployed PostgreSQL,
+OIDC, remote workers and scientific acceptance remain open.
+
+## Restored artifact identity · 15 December 2026
+
+The [local PostgreSQL rehearsal](evidence/restore-index.json) matched
+eleven unique artifact paths, IDs, kinds, sizes, hashes and verification
+flags before backup and after the HTTPS API restart. The API marked ten
+as verified, including the field receipt. One `unknown_receipt` remains
+unverified. A matching digest proves preservation of its bytes only.
+The [test](studio-loopback.md) rejected duplicate and aliased paths in
+unit cases. Deployed service and scientific checks remain open.
+
+## CPU evidence for PR 43 · 15 December 2026
+
+**Software work remains open.** The [state record](state.json) identifies
+the tested code. Earlier reports describe prior revisions.
+
+- All 82 native tests, six installed geometry tests, 69 symmetric and 52
+  ordinary fold windows passed. Six helical and five parallel fibre cases
+  passed. The pinned affine fit still fails at 58 chains. The two bounds
+  conflict at 714 nodes. The [isolated proposal](../native-correction.md)
+  preserves both bounds. It has no effect on the pinned comparison.
+- [Session recovery](../native-stream-verify.md) reproduced 228,004 exact
+  values with 44 MiB per resume and verification process. Initial preparation
+  ran outside the limit. The capacity and disk exhaustion and process kill
+  tests passed. AMG, constrained sessions and preparation retain resident data.
+- The [selected product run](evidence/selected-products-43.json) exercised
+  the twelve previously missing operations in an isolated Linux guest with
+  a memory limit and zero swap. It used the C++ SLIM test adapter for surface
+  export and the pinned historical binary for flattening. The other 47 did
+  not run in that receipt. A broader CPU attempt had missing modules and
+  no final receipt. A single 59-operation campaign remains open.
+- The [local recovery check](evidence/local-recovery-43.json) restored
+  37 PostgreSQL tables and 146 files. The check matched 11 restored files
+  to the API sizes and hashes and checked the field verification flag. The worker refused a missing image. Deployed Docker,
+  PostgreSQL, OIDC and remote worker acceptance remain open.
 
 ## Scientific checks and paging · 14 December 2026
 

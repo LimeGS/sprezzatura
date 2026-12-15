@@ -64,7 +64,10 @@ void run_cases(const Path& base) {
         R"(,"voxel_um":1,"execution":{"chunk":8,"halo":0,"sweeps":1}})"),base);
     auto held=recipe(R"(,"solver":{"mode":"session","spill_rows":true})");
     auto direct=recipe(R"(,"solver":{"rtol":1e-11})");
-    std::vector<Recipe> requests{legacy,held,direct};
+    auto session=recipe(R"(,"solver":{"mode":"session"})");
+    auto blocks=recipe(R"(,"solver":{"mode":"session","block_size":17})");
+    auto amg=recipe(R"(,"solver":{"mode":"session","preconditioner":"amg"})");
+    std::vector<Recipe> requests{legacy,held,direct,session,blocks,amg};
     std::size_t index=0;
     for (const auto& r:requests) {
         RunOptions opt;
@@ -77,17 +80,24 @@ void run_cases(const Path& base) {
         if (r.persistent) {
             check(result.at("status").str()=="PAUSED","not paused");
             check(parse_json(verify(opt)).at("status").str()=="PAUSED","uncommitted field");
+            check(parse_json(verify(opt,2)).at("status").str()=="PAUSED","chunked pause lost cursor");
             check(!fs::exists(opt.output/"field"),"published failed field");
-            opt.iterations=3;
-            check(parse_json(resume(opt)).at("status").str()=="PAUSED","premature convergence");
-            opt.iterations=1;
-            rejects([&]{ resume(opt); });
+            // The small AMG problem can converge on its first step.
+            if (r.solver.preconditioner!="amg") {
+                opt.iterations=3;
+                check(parse_json(resume(opt)).at("status").str()=="PAUSED","premature convergence");
+                opt.iterations=1;
+                rejects([&]{ resume(opt); });
+            }
             opt.iterations.reset();
             result=parse_json(resume(opt));
         }
         check(result.at("status").str()=="COMPLETE","unfinished field");
         check(parse_json(verify(opt)).at("receipt_sha256").str()==result.at("receipt_sha256").str(),
               "receipt changed");
+        if (r.persistent)
+            check(parse_json(verify(opt,2)).at("receipt_sha256").str()==result.at("receipt_sha256").str(),
+                  "chunked verification changed receipt");
         auto output=load_array(opt.output/"field/data/field.npy");
         check(output.shape==w.shape,"field dimensions");
         for (std::size_t n=0;n<72;++n)

@@ -1,4 +1,6 @@
 #include "transactions.hpp"
+#include "session_grid.hpp"
+#include <type_traits>
 #include "wf/pipeline.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
@@ -174,8 +176,12 @@ bool stop(const RunOptions& options) {
     return (options.stop && options.stop()) || fs::exists(options.output/"STOP");
 }
 
-wf::Problem problem(const Recipe& r,const RunOptions& options) {
-    auto p=wf::Problem::load_file((options.output/"prepare/data/problem.rows").c_str(),r.resources.spill_rows);
+wf::Problem problem(const Recipe& r,const RunOptions& options,std::size_t chunk=0) {
+    const auto rows=options.output/"prepare/data/problem.rows";
+    // AMG requires its resident matrix and hierarchy. Preserve that profile.
+    auto p=chunk && r.solver.preconditioner!="amg"
+        ? wf::Problem::load_paged_file(rows.c_str(),r.resources.spill_rows)
+        : wf::Problem::load_file(rows.c_str(),r.resources.spill_rows);
     if (r.solver.preconditioner=="amg") p.use_amg();
     if (r.resources.block_size) p.partition(r.resources.block_size,r.resources.workers,r.resources.coarse_factor);
     return p;
@@ -183,7 +189,7 @@ wf::Problem problem(const Recipe& r,const RunOptions& options) {
 
 // The native solver owns the cursor. Initial publication and resume use the
 // same lease for the complete advance, including the final readback.
-Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
+Solution advance(const Recipe& r,const RunOptions& o,std::string& generation,wf::PagedVector* pending) {
     auto p=problem(r,o);
     auto home=o.output/"state";
     const auto budget=o.iterations.value_or(r.solver.maxiter);
@@ -212,6 +218,12 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation) {
         Solution answer;
         answer.iterations=saved.iterations;
         answer.converged=report.converged;
+        if constexpr (std::is_same_v<decltype(saved.field),wf::PagedVector>) {
+            if (pending) {
+                *pending=std::move(saved.field);
+                return answer;
+            }
+        }
         answer.field.shape.assign(r.shape.begin(),r.shape.end());
         answer.field.data.resize(p.nodes());
         for (std::size_t i=0;i<p.nodes();++i) answer.field.data[i]=saved.field[i];
@@ -229,17 +241,34 @@ Constraints saved_constraints(const Recipe& r,const Path& dir,const Array& mask)
     return constraints_for(r,mask,&source_mask);
 }
 
+bool paged_grid(const Recipe& r) {
+    // Other constraint layouts still need the resident independent check.
+    const bool pins = !r.fixed || (!r.legacy && r.fixed.key.empty() && r.fixed.lo.empty() &&
+        r.fixed.hi.empty() && !r.fixed.winding_shape[0] && r.fixed.path.extension()==".npy");
+    return r.persistent && r.resources.spill_rows && pins && !r.reference &&
+           !r.reference_weight && !r.pairs && !r.constraints && !r.lower && !r.afv &&
+           !r.qual && !r.initial && !r.winding_cuts && !r.solver.robust_delta && !r.solver.field_atol;
+}
+
 std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool& paused) {
-    auto obs=saved_observations(o.output/"prepare/data");
-    auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
+    const auto prepared=o.output/"prepare/data";
+    const bool paged=paged_grid(r);
+    Observations obs;
+    Constraints c;
+    wf::PagedVector pending;
+    if (!paged) {
+        obs=saved_observations(prepared);
+        c=saved_constraints(r,prepared,obs.mask);
+    }
     std::string generation;
     if (!r.cuda_library.empty()) {
         const auto* lib=std::getenv("WF_CUDA_LIBRARY");
         require(lib && r.cuda_library==Path(lib) && file_hash(r.cuda_library)==r.inputs.at(r.cuda_library),
                 "CUDA field library changed");
     }
-    auto solution=r.persistent ? advance(r,o,generation) : solve(obs,r.geometry,r.solver,c);
-    const auto check=verify_field(obs,r.geometry,solution.field,r.solver,c);
+    auto solution=r.persistent ? advance(r,o,generation,paged ? &pending : nullptr) : solve(obs,r.geometry,r.solver,c);
+    const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending,r.fixed.path)
+                           : verify_field(obs,r.geometry,solution.field,r.solver,c);
     const bool ok=solution.converged && check.converged &&
                   (!r.legacy || check.rhs_norm>0 || check.residual==0);
     Text result;
@@ -264,8 +293,13 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
         paused=true;
         return result.str();
     }
-    save_array(dir/"field.npy",solution.field);
-    save_array(dir/"observed.npy",obs.mask,"|b1");
+    if (paged) {
+        session_grid::save_field(dir/"field.npy",r.shape,pending);
+        fs::copy_file(prepared/"observed.npy",dir/"observed.npy");
+    } else {
+        save_array(dir/"field.npy",solution.field);
+        save_array(dir/"observed.npy",obs.mask,"|b1");
+    }
     return result.str();
 }
 
@@ -275,23 +309,29 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
     if (chunk) {
         report=verify_streamed(r,o.output,chunk);
     } else {
-        auto obs=saved_observations(o.output/"prepare/data");
-        auto c=saved_constraints(r,o.output/"prepare/data",obs.mask);
-        auto field=load_array(stored_field);
-        require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
-        const auto check=verify_field(obs,r.geometry,field,r.solver,c);
+        const auto prepared=o.output/"prepare/data";
+        Verification check;
+        if (paged_grid(r)) {
+            check=session_grid::verify(prepared,dir/"data",r.shape,r.geometry,r.solver,nullptr,r.fixed.path);
+        } else {
+            auto obs=saved_observations(prepared);
+            auto c=saved_constraints(r,prepared,obs.mask);
+            auto field=load_array(stored_field);
+            require(obs.mask.data==load_array(dir/"data/observed.npy").data,"support changed");
+            check=verify_field(obs,r.geometry,field,r.solver,c);
+        }
         require(check.converged && (!r.legacy || check.rhs_norm>0 || check.residual==0),
                 "decoded field failed verification");
     }
     if (r.persistent) {
-        auto p=problem(r,o);
+        auto p=problem(r,o,chunk);
         wf::Session stored((o.output/"state").c_str(),false,true);
         std::string hash;
         auto compare=[&](const auto& state) {
             require(p.verify(state).converged,"unconverged checkpoint");
             ArrayReader reader(stored_field);
             std::size_t n=0;
-            const auto width=chunk ? chunk : r.shape[2];
+            const auto width=chunk ? chunk : std::min<std::size_t>(r.shape[2],8192);
             for (std::size_t z=0;z<r.shape[0];++z)
                 for (std::size_t y=0;y<r.shape[1];++y)
                     for (std::size_t x=0;x<r.shape[2];x+=width) {
@@ -301,7 +341,7 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
                     }
             require(n==p.nodes(),"wrong field size");
         };
-        if (r.resources.spill_rows) compare(stored.load_paged(p,&hash));
+        if (p.paged()) compare(stored.load_paged(p,&hash));
         else compare(stored.load(p,&hash));
         require(hash==read_json(dir/"receipt.json").at("result").at("generation_sha256").str(),
                 "checkpoint generation changed");
@@ -419,9 +459,9 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             const bool stopped=!read_only && stop(o);
             if (read_only || stopped || it>limit) {
                 if (name=="field" && has_state) {
-                    auto p=problem(r,o);
+                    auto p=problem(r,o,chunk);
                     wf::Session stored(state.c_str(),false,true);
-                    if (r.resources.spill_rows) (void)p.verify(stored.load_paged(p));
+                    if (p.paged()) (void)p.verify(stored.load_paged(p));
                     else (void)p.verify(stored.load(p));
                 }
                 status="PAUSED";

@@ -310,10 +310,10 @@ Problem Problem::parse(std::string_view text, bool spill) {
             setg(start, start, start + text.size());
         }
     } input(text);
-    return parse_input(input, spill);
+    return parse_input(input, spill, spill);
 }
 
-Problem Problem::parse_input(std::streambuf& input, bool spill) {
+Problem Problem::parse_input(std::streambuf& input, bool spill_limits, bool paged) {
     // Limit the token itself, including when it straddles a refill boundary.
     // Formatted string extraction could allocate up to the entire file.
     constexpr auto eof = std::char_traits<char>::eof();
@@ -355,15 +355,15 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
     require(token() == "WFROWS1", "expected WFROWS1");
     std::size_t n = 1;
     for (auto& axis : p.shape_) {
-        axis = count((spill ? spill_nodes : max_nodes) / n);
+        axis = count((spill_limits ? spill_nodes : max_nodes) / n);
         require(axis != 0, "empty domain");
         n *= axis;
     }
     const auto anchor_count = count(n);
-    const auto row_count = count(spill ? spill_rows : max_rows);
+    const auto row_count = count(spill_limits ? spill_rows : max_rows);
     p.fixed_.resize(n);
-    p.anchors_ = PagedVector(n, spill);
-    p.diagonal_ = PagedVector(n, spill);
+    p.anchors_ = PagedVector(n, paged);
+    p.diagonal_ = PagedVector(n, paged);
     for (std::size_t a = 0; a < anchor_count; ++a) {
         const auto i = count(n - 1);
         require(!p.fixed_[i], "duplicate anchor");
@@ -372,8 +372,8 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
     }
 
     std::vector<bool> seen(n);
-    if (spill) p.file_ = std::make_shared<RowFile>(row_count);
-    std::size_t remaining = spill ? spill_terms : max_terms;
+    if (paged) p.file_ = std::make_shared<RowFile>(row_count);
+    std::size_t remaining = spill_limits ? spill_terms : max_terms;
     for (std::size_t j = 0; j < row_count; ++j) {
         Row row{number(), number(), {}};
         require(row.weight > 0, "nonpositive weight");
@@ -390,14 +390,14 @@ Problem Problem::parse_input(std::streambuf& input, bool spill) {
             p.diagonal_[i] = checked(p.diagonal_[i] + multiply(multiply(row.weight, c), c));
         }
         for (const auto& term : row.terms) seen[term.index] = false;
-        if (spill) p.file_->data->append(row);
+        if (paged) p.file_->data->append(row);
         else p.rows_.push_back(std::move(row));
     }
     require(skip() == eof, "trailing input");
     for (std::size_t i = 0; i < n; ++i) {
         require(p.fixed_[i] || p.diagonal_[i] > 0, "unconstrained node");
     }
-    if (spill) p.file_->data->seal();
+    if (paged) p.file_->data->seal();
     p.digest_ = p.canonical_digest();
     p.scale_ = norm(p.evaluate(p.anchors_, false));
     if (p.scale_ == 0) p.scale_ = 1;

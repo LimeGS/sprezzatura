@@ -39,6 +39,7 @@ def surface_pair(run, root):
         probe,
         "--output",
         root / "surface",
+        diagnostic=root / "surface/receipt.json",
     ):
         result = load(probe / "result.json")
         assert result["status"] == "EXPORTED_UNCERTIFIED"
@@ -58,6 +59,7 @@ def surface_pair(run, root):
         1,
         "--budget-seconds",
         30,
+        diagnostic=atlas / "result.json",
     ):
         result = load(atlas / "result.json")
         assert result["status"] == "EXPORTED_UNCERTIFIED"
@@ -170,6 +172,7 @@ def patch_resume(run, root):
         root / "config.json",
         "--output",
         output,
+        diagnostic=output / "FAILED.json",
     ):
         result = load(output / "PATCHES.json")
         assert (
@@ -188,12 +191,25 @@ def patch_resume(run, root):
                 assert before["files"][name] == after["files"][name] == file_sha(path)
 
 
+# Git blobs from the original validation stage, extracted as documented in
+# docs/migration/operation-replay.md. Never trust a caller's replacement pair.
+HELENA_COMMIT = "94b07965d2687446f47ce9b7274b7477193bb74c"
+HELENA_PINS = (
+    "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+    "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6",
+)
+
+
 def geometry_gate(run, root):
     """Invoke only the original external gate with independently supplied digests."""
     from winding_field.surface_geometry_check import TOOLS
 
+    if not all(os.environ.get(name) for name in HELENA_SETTINGS):
+        raise ValueError("incomplete Helena inputs")
     tools = Path(os.environ["SPREZZATURA_HELENA_TOOLS"]).resolve(strict=True)
-    pins = [os.environ[name] for name in HELENA_SETTINGS[1:]]
+    pins = tuple(os.environ[name] for name in HELENA_SETTINGS[1:])
+    if pins != HELENA_PINS:
+        raise ValueError("Helena tool hash mismatch")
     for script, expected in zip(TOOLS, pins, strict=True):
         if file_sha(tools / script) != expected:
             raise ValueError("Helena tool hash mismatch")
@@ -201,6 +217,11 @@ def geometry_gate(run, root):
     atlas = inputs / "atlas/atlas"
     grid = atlas / "chart-000/grid.npz"
     output = root / "geometry"
+    evidence = {
+        "helena_revision": HELENA_COMMIT,
+        "gate_sha256": pins[0],
+        "policy_sha256": pins[1],
+    }
     with run(
         "surface-geometry-check",
         "--grid",
@@ -221,14 +242,39 @@ def geometry_gate(run, root):
         pins[1],
         "--output",
         output,
+        diagnostic=output / "result.json",
+        evidence=evidence,
     ):
+        import tifffile
+
         result = load(output / "result.json")
-        assert result["status"] == "PASS"
-        assert result["gate_surface"]["measurement_complete"] is True
-        assert result["gate_surface"]["geometry_qc_state"] == "GEOMETRY_CERTIFIED"
+        assert result["status"] == "PASS" and result["returncode"] == 0
+        assert tuple(result["tools"][name]["sha256"] for name in TOOLS) == pins
         assert result["conversion"]["source_grid_sha256"] == file_sha(grid)
         assert result["gate_receipt_sha256"] == file_sha(output / "gate.json")
         assert result["physical_sheet_acceptance"] == "UNMEASURED"
+        measured = result["gate_surface"]
+        assert load(output / "gate.json")["surfaces"] == [measured]
+        assert measured["measurement_complete"] is True
+        assert measured["geometry_qc_state"] == "GEOMETRY_CERTIFIED"
+        assert measured["status"] == "PASS" and measured["hard_defects_observed"] == 0
+        # On this analytical plane every sampled cell should have the same orientation.
+        report = measured["fold_back"]
+        mask = output / "tifxyz/FOLD_BACK_MASK.tif"
+        assert report["mask"]["path"] == mask.name
+        assert report["mask"]["sha256"] == file_sha(mask)
+        folded = tifffile.imread(mask)
+        with np.load(grid) as bundle:
+            rows, cols = bundle["valid"].shape
+        assert folded.shape == (rows - 1, cols - 1)
+        assert folded.dtype == np.uint8 and not folded.any()
+        assert report["cells"] == report["pairs"] == 0
+        evidence.update(
+            source_grid_sha256=result["conversion"]["source_grid_sha256"],
+            gate_receipt_sha256=result["gate_receipt_sha256"],
+            fold_mask_sha256=report["mask"]["sha256"],
+            valid_triangles=measured["grid"]["valid_triangle_count"],
+        )
 
 
 HELENA_SETTINGS = (
@@ -238,7 +284,7 @@ HELENA_SETTINGS = (
 )
 GROUPS = (surface_pair, patch_resume)
 BLOCKERS = {}
-if any(os.environ.get(key) for key in HELENA_SETTINGS):
+if any(key in os.environ for key in HELENA_SETTINGS):
     GROUPS += (geometry_gate,)
 else:
     BLOCKERS["surface-geometry-check"] = (

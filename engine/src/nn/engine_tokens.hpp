@@ -10,8 +10,8 @@ namespace wf::nn {
 // Stage times of the attention, printed at exit when SPREZZATURA_NN_PROFILE is 1.
 struct AttentionTimes {
     bool on = false;
-    double seconds[6]{};
-    std::size_t narrow = 0, wide = 0;
+    double seconds[7]{};
+    std::size_t narrow = 0, wide = 0, fused = 0;
     std::chrono::steady_clock::time_point last;
     AttentionTimes() {
         const char* text = std::getenv("SPREZZATURA_NN_PROFILE");
@@ -23,11 +23,12 @@ struct AttentionTimes {
         last = now;
     }
     ~AttentionTimes() {
-        if (!on || !(narrow+wide)) return;
-        const char* names[6]{"split heads", "scores product", "row maximum", "exponential", "values product", "join heads"};
-        std::fprintf(stderr, "sprezzatura-nn attention stages: %zu calls with float16 scores, %zu with float32 scores\n",
-                     narrow, wide);
-        for (int i = 0; i < 6; ++i) std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
+        if (!on || !(narrow+wide+fused)) return;
+        const char* names[7]{"split heads", "scores product", "row maximum", "exponential", "values product", "join heads",
+                              "fused attention"};
+        std::fprintf(stderr, "sprezzatura-nn attention stages: %zu fused calls, %zu with float16 scores, %zu with float32 scores\n",
+                     fused, narrow, wide);
+        for (int i = 0; i < 7; ++i) std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
     }
 };
 // Bytes of the scores of one chunk of query rows: 1 GiB, or SPREZZATURA_NN_ATTENTION_MIB.
@@ -75,6 +76,29 @@ template<class Exec> Tensor Engine<Exec>::gated(const Tensor& x) {
 template<class Exec>
 Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                                const Rotary& r) {
+    if (half && fused) {
+        const auto& s = qkv.shape;
+        const Size tokens = s.w, heads = r.heads, width = 2*r.pairs, rows = s.n*heads*tokens;
+        need(s.d == 1 && s.h == 1 && heads && r.pairs && s.c == 3*heads*width && q_weight.count == width &&
+             k_weight.count == width && r.frequencies.count == heads*r.pairs*3 &&
+             tokens == r.prefix + r.grid[0]*r.grid[1]*r.grid[2], "attention shapes differ");
+        AttentionTimes& times = attention_times();
+        if (times.on) { exec.wait(); times.lap(-1); }
+        auto q = exec.allocate(rows*width*2), k = exec.allocate(rows*width*2), v = exec.allocate(rows*width*2);
+        auto out = exec.allocate(rows*width*2);
+        exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
+                                      raw<float>(q_weight.data), raw<float>(k_weight.data),
+                                      raw<float>(r.frequencies.data), eps, {q.get(), true}, {k.get(), true},
+                                      {v.get(), true}, width});
+        if (times.on) { exec.wait(); times.lap(0); }
+        if (exec.attend(q.get(), k.get(), v.get(), out.get(), s.n, heads, tokens, width, 1/std::sqrt(float(width)))) {
+            auto y = make({s.n, heads*width, 1, 1, tokens});
+            exec.run(rows*width, op::JoinFused{{out.get(), true}, span(y), map(y), heads, width});
+            if (times.on) { exec.wait(); times.lap(6); ++times.fused; }
+            return y;
+        }
+        fused = false;
+    }
     if (half && narrow_scores) {
         try {
             return attend(qkv, q_weight, k_weight, eps, r, true);
@@ -101,7 +125,7 @@ Tensor Engine<Exec>::attend(const Tensor& qkv, const Buffer& q_weight, const Buf
     lap(-1);
     exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
                                   raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
-                                  eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}});
+                                  eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}, width+1});
     lap(0);
     auto y = make({s.n, heads*width, 1, 1, tokens});
     // Query rows of all heads in chunks that bound the bytes of the scores.

@@ -6,11 +6,17 @@
 #include <cuda_runtime.h>
 #include <cudnn.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <vector>
 
 namespace wf::nn {
+#ifdef WF_NN_SDPA
+bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const void* v, void* out,
+                     std::size_t batch, std::size_t heads, std::size_t tokens, std::size_t width, float scale,
+                     std::string& reason);
+#endif
 namespace {
 
 void cuda(cudaError_t status, const char* what) {
@@ -278,6 +284,19 @@ struct CudaExec {
                                              static_cast<const float*>(state.bias.get())});
     }
 
+    // The fused attention of cuDNN on float16 operands [batch, heads, tokens, width]. False if
+    // this build or this device has none; the reason goes to the standard error stream once.
+    bool attend(const void* q, const void* k, const void* v, void* out, std::size_t batch, std::size_t heads,
+                std::size_t tokens, std::size_t width, float scale) {
+#ifdef WF_NN_SDPA
+        std::string reason;
+        if (fused_attention(dnn_handle, q, k, v, out, batch, heads, tokens, width, scale, reason)) return true;
+        std::fprintf(stderr, "sprezzatura-nn: no fused attention, %s\n", reason.c_str());
+#else
+        (void)q, (void)k, (void)v, (void)out, (void)batch, (void)heads, (void)tokens, (void)width, (void)scale;
+#endif
+        return false;
+    }
     // Row-major c[m, n] = alpha * a[m, k] * b for each matrix of the batch. In
     // the column-major terms of cuBLAS every operand is its own transpose.
     // `narrow` operands and results are float16; the sums are float32.

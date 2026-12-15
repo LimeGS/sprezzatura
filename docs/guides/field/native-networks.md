@@ -19,6 +19,13 @@ backend needs no GPU library. `-DWF_CUDA=ON` adds the CUDA backend when
 CMake finds cuDNN 9 and cuBLAS. Set `CUDNN_ROOT` if cuDNN is outside the
 CUDA toolkit.
 
+`-DWF_NN_CUDNN_FRONTEND=<directory>` names the include directory of the
+[cudnn-frontend](https://github.com/NVIDIA/cudnn-frontend) headers of NVIDIA.
+The CUDA backend then runs the attention of the winding-surface networks in
+`bf16` storage with the fused attention of cuDNN, which needs a GPU of compute
+capability 8.0 or newer. On another GPU, and without the option, the backend
+multiplies the score matrices with cuBLAS.
+
 Name the toolkit if the host has more than one:
 `-DCMAKE_CUDA_COMPILER=<toolkit>/bin/nvcc -DCUDAToolkit_ROOT=<toolkit>`.
 Set `CMAKE_CUDA_ARCHITECTURES` for a GPU that the compiler does not

@@ -118,6 +118,11 @@ struct CpuExec {
             }
         });
     }
+    // The CPU backend has no fused attention.
+    bool attend(const void*, const void*, const void*, void*, std::size_t, std::size_t, std::size_t, std::size_t,
+                float) const {
+        return false;
+    }
     // For each of `batch` matrices: c[m, n] = alpha * a[m, k] * b, with b as [n, k] (transposed) or [k, n].
     // The matrices of one operand lie `stride` elements apart. `narrow` operands and results are float16.
     void product(const void* a_data, std::size_t a_stride, const void* b_data, std::size_t b_stride, void* c_data,

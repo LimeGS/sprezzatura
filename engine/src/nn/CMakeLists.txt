@@ -18,6 +18,16 @@ if(WF_CUDA)
     target_include_directories(wf_nn PRIVATE ${WF_CUDNN_INCLUDE})
     target_link_libraries(wf_nn PUBLIC ${WF_CUDNN} CUDA::cublas CUDA::cudart)
     set_property(TARGET wf_nn PROPERTY CUDA_STANDARD 20)
+    # Optional: the include directory of the cudnn-frontend headers of NVIDIA adds the fused attention of cuDNN.
+    set(WF_NN_CUDNN_FRONTEND "" CACHE PATH "Include directory of cudnn-frontend")
+    if(WF_NN_CUDNN_FRONTEND)
+      target_sources(wf_nn PRIVATE sdpa.cpp)
+      set_source_files_properties(sdpa.cpp PROPERTIES
+        COMPILE_DEFINITIONS CUDNN_FRONTEND_SKIP_JSON_LIB
+        INCLUDE_DIRECTORIES "${WF_NN_CUDNN_FRONTEND};${CUDAToolkit_INCLUDE_DIRS}"
+        COMPILE_OPTIONS "-w")
+      target_compile_definitions(wf_nn PRIVATE WF_NN_SDPA)
+    endif()
     add_executable(sprezzatura-nn-fp8 fp8_probe.cpp)
     target_include_directories(sprezzatura-nn-fp8 PRIVATE ${WF_CUDNN_INCLUDE})
     target_link_libraries(sprezzatura-nn-fp8 PRIVATE ${WF_CUDNN} CUDA::cudart)

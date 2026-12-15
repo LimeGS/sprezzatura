@@ -47,6 +47,7 @@ struct SplitHeads {
     const float *q_weight, *k_weight, *frequencies;  // frequencies [heads, width/2, 3]
     float eps;
     Real q, k, v;
+    Size v_width;  // width, or width + 1 for the column of ones
     WF_NN_FN void operator()(Size i) const {
         const Size t = i%map.v, head = i/map.v%heads, n = i/(map.v*heads), pairs = width/2;
         float coords[3]{0, 0, 0};
@@ -87,9 +88,9 @@ struct SplitHeads {
         for (Size j = 0; j < width; ++j) {
             float value = x.get(map.at(n, first+j, t));
             if (v.half) value = value > 65504 ? 65504 : value < -65504 ? -65504 : value;
-            v.set(i*(width+1)+j, value);
+            v.set(i*v_width+j, value);
         }
-        v.set(i*(width+1)+width, 1);
+        if (v_width > width) v.set(i*v_width+width, 1);
     }
 };
 
@@ -147,6 +148,18 @@ struct JoinHeads {
     WF_NN_FN void operator()(Size i) const {
         const Size j = i%width, at = i/width, row = at%count, head = at/count%heads, n = at/(count*heads);
         y.set(map.at(n, head*width+j, first+row), rows[at*(width+1)+j]/rows[at*(width+1)+width]);
+    }
+};
+
+// Fused attention outputs [n, heads, tokens, width] in float16 into the channels of their heads.
+struct JoinFused {
+    Real rows;
+    Span y;
+    Map map;
+    Size heads, width;
+    WF_NN_FN void operator()(Size i) const {
+        const Size j = i%width, t = i/width%map.v, head = i/(width*map.v)%heads, n = i/(width*map.v*heads);
+        y.set(map.at(n, head*width+j, t), rows.get(i));
     }
 };
 

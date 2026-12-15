@@ -17,6 +17,7 @@ template<class Exec> class Engine : public Backend {
 protected:
     Exec exec;
     bool half, last;
+    bool fused = true;          // fused attention in bfloat16 storage, until the device has none
     bool narrow_scores = true;  // float16 attention scores in bfloat16 storage, until the device refuses them
     using Size = std::size_t;
 

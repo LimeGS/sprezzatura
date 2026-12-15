@@ -1,0 +1,295 @@
+#pragma once
+// Element kernels shared by the CPU and the CUDA backend. Each kernel is a
+// small value type whose operator() computes one output item, so one source
+// defines the arithmetic of both backends.
+#include "tensor.hpp"
+
+#include <cmath>
+#include <cstring>
+
+#ifdef __CUDACC__
+#define WF_NN_FN __host__ __device__ inline
+#else
+#define WF_NN_FN inline
+#endif
+
+namespace wf::nn::op {
+
+using Size = std::size_t;
+
+WF_NN_FN float from_bf16(std::uint16_t bits) {
+    const std::uint32_t wide = std::uint32_t(bits) << 16;
+    float out;
+    memcpy(&out, &wide, 4);
+    return out;
+}
+
+// Round to nearest, ties to even.
+WF_NN_FN std::uint16_t to_bf16(float value) {
+    std::uint32_t bits;
+    memcpy(&bits, &value, 4);
+    if ((bits & 0x7fffffffu) > 0x7f800000u) return 0x7fc0;
+    bits += 0x7fffu + ((bits >> 16) & 1u);
+    return std::uint16_t(bits >> 16);
+}
+
+// Activations in float32 or bfloat16 storage.
+struct Span {
+    void* data;
+    bool half;
+    WF_NN_FN float get(Size i) const {
+        return half ? from_bf16(static_cast<const std::uint16_t*>(data)[i]) : static_cast<const float*>(data)[i];
+    }
+    WF_NN_FN void set(Size i, float value) const {
+        if (half) static_cast<std::uint16_t*>(data)[i] = to_bf16(value);
+        else static_cast<float*>(data)[i] = value;
+    }
+};
+
+// Index of (sample, channel, voxel) in channel-first or channel-last order.
+struct Map {
+    Size c, v;
+    bool last;
+    WF_NN_FN Size at(Size n, Size ci, Size vi) const { return n*c*v + (last ? vi*c+ci : ci*v+vi); }
+    // The channel-first index `i` in storage order.
+    WF_NN_FN Size plain(Size i) const { return at(i/(c*v), i/v%c, i%v); }
+};
+
+WF_NN_FN float activation(float x, Act act, float slope) {
+    switch (act) {
+    case Act::relu: return x > 0 ? x : 0;
+    case Act::leaky: return x > 0 ? x : slope*x;
+    case Act::silu: return x/(1+expf(-x));
+    default: return x;
+    }
+}
+
+struct FromBytes {
+    const std::uint8_t* source;
+    Span out;
+    WF_NN_FN void operator()(Size i) const { out.set(i, float(source[i])); }
+};
+
+struct Unpack {
+    Span x;
+    Map map;
+    float* out;
+    WF_NN_FN void operator()(Size i) const { out[i] = x.get(map.plain(i)); }
+};
+
+struct Pack {
+    const float* source;
+    Span x;
+    Map map;
+    WF_NN_FN void operator()(Size i) const { x.set(map.plain(i), source[i]); }
+};
+
+// Sum and sum of squares of one chunk of one group: item = (sample*groups + group)*chunks + chunk.
+struct Moments {
+    Span x;
+    Map map;
+    Size groups, chunks, length;
+    double* partial;
+    WF_NN_FN void operator()(Size i) const {
+        const Size chunk = i%chunks, group = i/chunks%groups, n = i/(chunks*groups), width = map.c/groups;
+        const Size first = chunk*length, end = first+length < map.v ? first+length : map.v;
+        double sum = 0, squares = 0;
+        for (Size ci = group*width; ci < (group+1)*width; ++ci)
+            for (Size vi = first; vi < end; ++vi) {
+                const double value = x.get(map.at(n, ci, vi));
+                sum += value;
+                squares += value*value;
+            }
+        partial[2*i] = sum;
+        partial[2*i+1] = squares;
+    }
+};
+
+// Mean and reciprocal deviation of one group from its chunks.
+struct Deviation {
+    const double* partial;
+    Size chunks;
+    double count, eps, floor;
+    bool unbiased;
+    float *mean, *scale;
+    WF_NN_FN void operator()(Size i) const {
+        double sum = 0, squares = 0;
+        for (Size k = 0; k < chunks; ++k) {
+            sum += partial[2*(i*chunks+k)];
+            squares += partial[2*(i*chunks+k)+1];
+        }
+        const double m = sum/count;
+        double variance = squares/count-m*m;
+        if (variance < 0) variance = 0;
+        if (unbiased) variance *= count/(count > 1 ? count-1 : 1);
+        double deviation = sqrt(variance+eps);
+        if (deviation < floor) deviation = floor;
+        mean[i] = float(m);
+        scale[i] = float(1/deviation);
+    }
+};
+
+// y = act(weight * (x - mean) * scale + bias), in storage order.
+struct Normalise {
+    Span x;
+    Map map;
+    Size groups;
+    const float *mean, *scale, *weight, *bias;
+    Act act;
+    float slope;
+    WF_NN_FN void operator()(Size i) const {
+        const Size n = i/(map.c*map.v), rest = i%(map.c*map.v);
+        const Size ci = map.last ? rest%map.c : rest/map.v, group = n*groups + ci/(map.c/groups);
+        float value = (x.get(i)-mean[group])*scale[group];
+        if (weight) value = value*weight[ci] + bias[ci];
+        x.set(i, activation(value, act, slope));
+    }
+};
+
+// Normalisation over the channels of one position: item = sample*voxels + voxel.
+struct ChannelNorm {
+    Span x;
+    Map map;
+    const float *weight, *bias;
+    float eps;
+    Act act;
+    WF_NN_FN void operator()(Size i) const {
+        const Size n = i/map.v, vi = i%map.v;
+        float sum = 0;
+        for (Size ci = 0; ci < map.c; ++ci) sum += x.get(map.at(n, ci, vi));
+        const float mean = sum/float(map.c);
+        float squares = 0;
+        for (Size ci = 0; ci < map.c; ++ci) {
+            const float d = x.get(map.at(n, ci, vi))-mean;
+            squares += d*d;
+        }
+        const float scale = 1/sqrtf(squares/float(map.c)+eps);
+        for (Size ci = 0; ci < map.c; ++ci) {
+            const Size at = map.at(n, ci, vi);
+            x.set(at, activation(weight[ci]*((x.get(at)-mean)*scale)+bias[ci], act, 0));
+        }
+    }
+};
+
+struct Activate {
+    Span x;
+    Act act;
+    float slope;
+    WF_NN_FN void operator()(Size i) const { x.set(i, activation(x.get(i), act, slope)); }
+};
+
+struct Add {
+    Span a, b;
+    Map map;
+    const float* scale;
+    Act act;
+    float slope;
+    WF_NN_FN void operator()(Size i) const {
+        const Size rest = i%(map.c*map.v), ci = map.last ? rest%map.c : rest/map.v;
+        const float other = b.get(i);
+        a.set(i, activation(a.get(i) + (scale ? scale[ci]*other : other), act, slope));
+    }
+};
+
+// Mean over stride boxes: item is a channel-first index of the output.
+struct AveragePool {
+    Span x, y;
+    Map from, to;
+    Size h, w, oh, ow, sd, sh, sw;
+    WF_NN_FN void operator()(Size i) const {
+        const Size vi = i%to.v, ci = i/to.v%to.c, n = i/(to.c*to.v);
+        const Size z = vi/(oh*ow), yy = vi/ow%oh, xx = vi%ow;
+        float sum = 0;
+        for (Size dz = 0; dz < sd; ++dz)
+            for (Size dy = 0; dy < sh; ++dy)
+                for (Size dx = 0; dx < sw; ++dx)
+                    sum += x.get(from.at(n, ci, ((z*sd+dz)*h + yy*sh+dy)*w + xx*sw+dx));
+        y.set(to.at(n, ci, vi), sum/float(sd*sh*sw));
+    }
+};
+
+// Copies the channels of one part into a wider tensor: item is a channel-first index of the part.
+struct CopyChannels {
+    Span x, y;
+    Map from, to;
+    Size offset;
+    WF_NN_FN void operator()(Size i) const {
+        const Size vi = i%from.v, ci = i/from.v%from.c, n = i/(from.c*from.v);
+        y.set(to.at(n, offset+ci, vi), x.get(from.at(n, ci, vi)));
+    }
+};
+
+// Softmax over the channels; keeps channels 1 and 2. Item = sample*voxels + voxel.
+struct FibreSoftmax {
+    Span x;
+    Map map;
+    float* out;  // [n, 2, v]
+    WF_NN_FN void operator()(Size i) const {
+        const Size n = i/map.v, vi = i%map.v;
+        float top = x.get(map.at(n, 0, vi));
+        for (Size ci = 1; ci < map.c; ++ci) {
+            const float value = x.get(map.at(n, ci, vi));
+            if (value > top) top = value;
+        }
+        float sum = 0, kept[2] = {0, 0};
+        for (Size ci = 0; ci < map.c; ++ci) {
+            const float e = expf(x.get(map.at(n, ci, vi))-top);
+            sum += e;
+            if (ci == 1 || ci == 2) kept[ci-1] = e;
+        }
+        out[(n*2)*map.v+vi] = kept[0]/sum;
+        out[(n*2+1)*map.v+vi] = kept[1]/sum;
+    }
+};
+
+WF_NN_FN std::uint8_t level(float value) {
+    const float scaled = rintf(value*255);
+    return std::uint8_t(scaled < 0 ? 0 : scaled > 255 ? 255 : scaled);
+}
+
+// One reply byte of the fibre stream. A sample holds, for both families, the
+// optional unpooled core and then the core pooled by two.
+struct FibreBytes {
+    const float* p;  // [n, 2, w, w, w]
+    Size width, border, core;
+    bool both;
+    std::uint8_t* out;
+    WF_NN_FN void operator()(Size i) const {
+        const Size half = core/2, full = both ? 2*core*core*core : 0, each = full + 2*half*half*half;
+        const Size n = i/each;
+        Size r = i%each;
+        const float* sample = p + n*2*width*width*width;
+        if (r < full) {
+            const Size family = r/(core*core*core);
+            r %= core*core*core;
+            const Size z = r/(core*core)+border, y = r/core%core+border, x = r%core+border;
+            out[i] = level(sample[((family*width+z)*width+y)*width+x]);
+            return;
+        }
+        r -= full;
+        const Size family = r/(half*half*half);
+        r %= half*half*half;
+        const Size z = 2*(r/(half*half))+border, y = 2*(r/half%half)+border, x = 2*(r%half)+border;
+        float sum = 0;
+        for (Size dz = 0; dz < 2; ++dz)
+            for (Size dy = 0; dy < 2; ++dy)
+                for (Size dx = 0; dx < 2; ++dx) sum += sample[((family*width+z+dz)*width+y+dy)*width+x+dx];
+        out[i] = level(sum/8);
+    }
+};
+
+// Marks a chunk that holds a value which is not finite.
+struct NotFinite {
+    const float* p;
+    Size count, length;
+    std::uint8_t* flag;
+    WF_NN_FN void operator()(Size i) const {
+        const Size end = (i+1)*length < count ? (i+1)*length : count;
+        std::uint8_t bad = 0;
+        for (Size k = i*length; k < end; ++k)
+            if (!(p[k]-p[k] == 0)) bad = 1;
+        flag[i] = bad;
+    }
+};
+
+} // namespace wf::nn::op

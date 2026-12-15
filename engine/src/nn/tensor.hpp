@@ -1,0 +1,148 @@
+#pragma once
+/// @file
+/// @brief Tensors and the operations a network backend provides.
+///
+/// Guide: docs/native-networks.md
+
+#include "pth.hpp"
+#include "wf/ridge.hpp"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace wf::nn {
+
+/// Samples, channels and three spatial sizes. Tokens are a tensor with d = h = 1.
+struct Shape {
+    std::size_t n = 1, c = 1, d = 1, h = 1, w = 1;
+    std::size_t voxels() const { return d*h*w; }
+    std::size_t count() const { return n*c*voxels(); }
+    bool operator==(const Shape&) const = default;
+};
+
+enum class Act { none, relu, leaky, silu };
+
+/// Activations on the backend. `half` marks bfloat16 storage and `last` the
+/// channel-last order. Graph code treats both as opaque.
+struct Tensor {
+    Shape shape;
+    std::shared_ptr<void> data;
+    bool half = false, last = false;
+};
+
+/// A plain float32 or float64 buffer on the backend, in C order.
+struct Buffer {
+    std::shared_ptr<void> data;
+    std::size_t count = 0;
+};
+
+/// A convolution or a transposed convolution with its weights on the backend.
+struct Layer {
+    std::shared_ptr<void> state;
+    std::size_t in = 0, out = 0;
+    std::array<int, 3> kernel{1, 1, 1}, stride{1, 1, 1}, pad{0, 0, 0};
+    bool transposed = false;
+};
+
+/// The rotary position code of one attention layer: mixed frequencies
+/// [heads, pairs, 3] in D, H, W order of the token grid.
+struct Rotary {
+    Buffer frequencies;
+    std::size_t heads = 0, pairs = 0, prefix = 0;
+    std::array<std::size_t, 3> grid{1, 1, 1};
+};
+
+/// Limits of the ridge node measurement. Lengths are samples.
+struct RidgeMeasure {
+    float smooth = 1, tangent_sigma = 2, slab_sigma = 6, slab_ratio = 2, min_strength = .25f;
+    float contact = 5.2f, bump = .12f, fused = 1.5f;
+};
+
+/// Field-node arrays of one winding-surface window. Arrays are in Z, Y, X order.
+struct WindingNodes {
+    std::array<std::size_t, 3> nodes{};
+    std::vector<float> surface_prob, normal_xyz, phase;
+    std::vector<double> grad_phi_xyz;
+    std::vector<std::uint16_t> embedding;  ///< float16 bits, [Z, Y, X, C]
+    std::size_t channels = 0;
+    bool finite = true;
+};
+
+class Backend {
+public:
+    virtual ~Backend() = default;
+    virtual std::string describe() const = 0;
+
+    // Parameters.
+    virtual Layer convolution(const Array& weight, const Array* bias, std::array<int, 3> stride,
+                              std::array<int, 3> pad, bool transposed) = 0;
+    virtual Buffer floats(const std::vector<float>& values) = 0;
+
+    // Data in and out.
+    virtual Tensor bytes(Shape shape, const std::uint8_t* data) = 0;  ///< uint8 samples, c == 1
+    virtual Tensor upload(Shape shape, const float* data) = 0;        ///< NCDHW float32
+    virtual std::vector<float> download(const Tensor& x) = 0;         ///< NCDHW float32
+
+    // Network operations.
+    virtual Tensor apply(const Layer& layer, const Tensor& x) = 0;
+    /// Subtracts the mean of each sample and divides by its unbiased deviation, at least `floor`.
+    virtual void standardise(Tensor& x, float floor) = 0;
+    /// Group normalisation with an affine map and an activation. One group per channel is instance normalisation.
+    virtual void group_norm(Tensor& x, std::size_t groups, const Buffer& weight, const Buffer& bias, float eps,
+                            Act act, float slope = 0) = 0;
+    /// Normalisation over the channels of each position.
+    virtual void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act) = 0;
+    virtual void activate(Tensor& x, Act act, float slope = 0) = 0;
+    /// a = act(a + scale * b). `scale` holds one factor per channel or is empty.
+    virtual void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope = 0) = 0;
+    virtual Tensor average_pool(const Tensor& x, std::array<int, 3> stride) = 0;
+    virtual Tensor concatenate(const std::vector<Tensor>& parts) = 0;
+    /// [n, c, d, h, w] to tokens [n, c, 1, 1, prefix + d*h*w]; `prefix` holds [prefix tokens, c].
+    virtual Tensor tokens(const Tensor& x, const Buffer& prefix, std::size_t count) = 0;
+    /// Drops `prefix` tokens and restores the grid.
+    virtual Tensor grid(const Tensor& tokens, std::size_t prefix, std::array<std::size_t, 3> size) = 0;
+    /// silu(first half of the channels) * second half.
+    virtual Tensor gated(const Tensor& x) = 0;
+    /// Scaled dot product attention of fused query, key and value channels with
+    /// RMS normalised and rotated queries and keys.
+    virtual Tensor attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
+                             const Rotary& rotary) = 0;
+    /// Trilinear resize, pixel centres aligned (align_corners false).
+    virtual Tensor resize(const Tensor& x, std::array<std::size_t, 3> size) = 0;
+
+    // Fibre outputs.
+    /// Softmax over the channels in float32; keeps channels 1 and 2 as [n, 2, d, h, w].
+    virtual Tensor fibre_probabilities(const Tensor& logits) = 0;
+    /// Reply bytes of one batch: for each sample the optional unpooled core and
+    /// the core pooled by two, both scaled to uint8. False if a value is not finite.
+    virtual bool fibre_bytes(const Tensor& probabilities, std::size_t border, bool both,
+                             std::vector<std::uint8_t>& reply) = 0;
+    /// Ridge nodes of both families of one sample.
+    virtual std::array<std::vector<flow::RidgeNode>, 2> ridge_nodes(const Tensor& probabilities, std::size_t sample,
+                                                                    std::size_t border, const RidgeMeasure& options) = 0;
+
+    // Winding-surface outputs.
+    /// Field nodes of sample `sample`. `band`, `phase` are [n, 1, ...], `normal` [n, 3, ...],
+    /// `embedding` [n, c, ...] at its own resolution; all cover the padded window.
+    virtual WindingNodes winding_nodes(const Tensor& band, const Tensor& normal, const Tensor& phase,
+                                       const Tensor& embedding, std::size_t sample,
+                                       std::array<std::size_t, 3> shape, const std::uint8_t* ct, std::size_t ratio,
+                                       double spacing, int invalid) = 0;
+
+    /// Waits for queued device work. Timers call it at stage boundaries.
+    virtual void wait() = 0;
+};
+
+/// `device` is "cpu" or "cuda:N". `precision` is "fp32" or "bf16"; `layout` is
+/// "first" or "last" (channel order of the activations).
+std::unique_ptr<Backend> make_backend(const std::string& device, const std::string& precision,
+                                      const std::string& layout);
+std::unique_ptr<Backend> make_cpu_backend(const std::string& precision, const std::string& layout);
+#ifdef WF_NN_CUDA
+std::unique_ptr<Backend> make_cuda_backend(int device, const std::string& precision, const std::string& layout);
+#endif
+
+} // namespace wf::nn

@@ -1,0 +1,226 @@
+#include "serve.hpp"
+
+#include "qual.hpp"
+
+#include <cerrno>
+#include <cmath>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace wf::nn {
+namespace {
+
+void require(bool ok, const char* what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+std::size_t whole(const std::string& text, std::size_t least, std::size_t most, const char* what) {
+    require(!text.empty() && text.size() <= 9 && text.find_first_not_of("0123456789") == std::string::npos, what);
+    const std::size_t value = std::stoul(text);
+    require(value >= least && value <= most, what);
+    return value;
+}
+
+// The private duplex socket the host leaves at fd 0.
+struct Host {
+    // False if the host closed the stream before the first byte.
+    bool receive(void* data, std::size_t count, bool may_end = false) {
+        auto* p = static_cast<unsigned char*>(data);
+        for (std::size_t done = 0; done < count;) {
+            const auto n = ::recv(0, p+done, count-done, 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n == 0 && !done && may_end) return false;
+            require(n > 0, "host closed the stream inside a batch");
+            done += std::size_t(n);
+        }
+        return true;
+    }
+    void send(const void* data, std::size_t count) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t done = 0; done < count;) {
+#ifdef MSG_NOSIGNAL
+            const auto n = ::send(0, p+done, count-done, MSG_NOSIGNAL);
+#else
+            const auto n = ::send(0, p+done, count-done, 0);
+#endif
+            if (n < 0 && errno == EINTR) continue;
+            require(n > 0, "host closed the stream");
+            done += std::size_t(n);
+        }
+    }
+};
+
+// Seconds per stage of a stream worker, written to the staging directory when the host closes.
+class Stages {
+    Backend& backend;
+    std::vector<std::pair<std::string, double>> seconds;
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+public:
+    std::size_t batches = 0, windows = 0;
+    Stages(Backend& b, std::initializer_list<const char*> names) : backend(b) {
+        for (const char* name : names) seconds.push_back({name, 0});
+    }
+    void start() { last = std::chrono::steady_clock::now(); }
+    void mark(const char* name) {
+        backend.wait();
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& [key, value] : seconds)
+            if (key == name) value += std::chrono::duration<double>(now-last).count();
+        last = now;
+    }
+    void write(const std::filesystem::path& directory) const {
+        const auto path = directory/("timing-"+std::to_string(::getpid())+".json");
+        if (std::filesystem::exists(path)) return;
+        std::ofstream out(path);
+        out << "{\"batches\":" << batches << ",\"windows\":" << windows << ",\"seconds\":{";
+        char text[64];
+        for (std::size_t i = 0; i < seconds.size(); ++i) {
+            std::snprintf(text, sizeof text, "%.6f", seconds[i].second);
+            out << (i ? "," : "") << '"' << seconds[i].first << "\":" << text;
+        }
+        out << "}}";
+    }
+};
+
+std::string layout() {
+    const char* text = std::getenv("SPREZZATURA_NN_LAYOUT");
+    return text && *text ? text : "first";
+}
+
+// A checkpoint is trusted by its digest: the published one, or the one the operator names.
+void trust(const Checkpoint& checkpoint, const char* published) {
+    const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
+    require(checkpoint.sha256 == (named && *named ? named : published), "checkpoint SHA-256 mismatch; refusing to load");
+}
+
+std::map<std::string, Array> below(const Checkpoint& checkpoint, const std::string& prefix) {
+    std::map<std::string, Array> out;
+    for (const auto& [name, array] : checkpoint.tensors)
+        if (name.rfind(prefix, 0) == 0) out[name.substr(prefix.size())] = array;
+    return out;
+}
+
+int fibres(const std::vector<std::string>& a) {
+    require(a.size() == 11 && a[4] == "--stream", "usage: qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
+    const std::size_t window = whole(a[5], 1, 1024, "invalid stream geometry");
+    const std::size_t border = whole(a[6], 0, 512, "invalid stream geometry");
+    const std::size_t batch = whole(a[7], 1, 64, "invalid stream geometry");
+    const std::string &precision = a[8], &engine = a[9], &output = a[10];
+    require(window%64 == 0 && border%2 == 0 && 2*border < window, "invalid stream geometry");
+    require((precision == "fp32" || precision == "bf16") && (engine == "eager" || engine == "compile"),
+            "invalid stream options");
+    require(output == "pooled" || output == "both" || output == "nodes", "invalid stream output");
+    require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
+    const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
+        return name.rfind("network_weights/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
+    });
+    trust(checkpoint, QUAL_SHA256);
+    auto backend = make_backend(a[1], precision, layout());
+    const QualNet net(*backend, below(checkpoint, "network_weights/"));
+    const auto multiple = net.multiple();
+    require(window%multiple[0] == 0 && window%multiple[1] == 0 && window%multiple[2] == 0,
+            "the window does not fit the network strides");
+    std::cerr << "sprezzatura-nn: Qual V2, " << net.stages() << " stages, " << backend->describe() << '\n';
+    const std::size_t size = window*window*window;
+    std::vector<std::uint8_t> raw(batch*size), reply;
+    Host host;
+    Stages stages(*backend, {"receive", "normalize", "network", "softmax", "measure", "reply"});
+    host.send("R", 1);
+    unsigned char head[5];
+    while (host.receive(head, 1, true)) {
+        stages.start();  // the wait for the host is not a stage
+        host.receive(head+1, 4);
+        const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
+        require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
+        host.receive(raw.data(), count*size);
+        stages.mark("receive");
+        auto x = backend->bytes({count, 1, window, window, window}, raw.data());
+        backend->standardise(x, 10);
+        stages.mark("normalize");
+        auto logits = net.forward(x);
+        x = {};
+        stages.mark("network");
+        const auto probabilities = backend->fibre_probabilities(logits);
+        logits = {};
+        stages.mark("softmax");
+        reply.clear();
+        if (output == "nodes") {
+            for (std::size_t i = 0; i < count; ++i)
+                for (const auto& nodes : backend->ridge_nodes(probabilities, i, border, {})) {
+                    for (const auto& node : nodes) {
+                        const float* values = node.position;
+                        for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
+                    }
+                    const auto n = std::uint32_t(nodes.size());
+                    const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
+                                                  (unsigned char)(n >> 24)};
+                    reply.insert(reply.end(), length, length+4);
+                    const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
+                    reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+                }
+        } else {
+            require(backend->fibre_bytes(probabilities, border, output == "both", reply),
+                    "Qual V2 returned nonfinite predictions");
+        }
+        stages.mark("measure");
+        host.send("Y", 1);
+        host.send(reply.data(), reply.size());
+        ++stages.batches;
+        stages.windows += count;
+        stages.mark("reply");
+    }
+    stages.write(a[3]);
+    return 0;
+}
+
+// Ridge nodes of float32 probabilities [2, W, W, W] on stdin; for each family a
+// uint32 count and the nodes on stdout. A tool to compare backends.
+int ridge(const std::vector<std::string>& a) {
+    require(a.size() == 4, "usage: ridge DEVICE WIDTH BORDER");
+    const std::size_t width = whole(a[2], 16, 1024, "invalid width"), border = whole(a[3], 8, 511, "invalid border");
+    std::vector<float> values(2*width*width*width);
+    std::cin.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size()*4));
+    require(std::size_t(std::cin.gcount()) == values.size()*4, "short input");
+    auto backend = make_backend(a[1], "fp32", "first");
+    const auto p = backend->upload({1, 2, width, width, width}, values.data());
+    for (const auto& nodes : backend->ridge_nodes(p, 0, border, {})) {
+        const auto n = std::uint32_t(nodes.size());
+        std::cout.write(reinterpret_cast<const char*>(&n), 4);
+        std::cout.write(reinterpret_cast<const char*>(nodes.data()), std::streamsize(nodes.size()*sizeof(flow::RidgeNode)));
+    }
+    return 0;
+}
+
+int inspect(const std::vector<std::string>& a) {
+    require(a.size() == 2, "usage: inspect CHECKPOINT");
+    const auto checkpoint = read_checkpoint(a[1], [](const std::string&) { return true; });
+    std::cout << "sha256 " << checkpoint.sha256 << '\n';
+    for (const auto& [name, array] : checkpoint.tensors) {
+        std::cout << name;
+        for (const auto n : array.shape) std::cout << ' ' << n;
+        std::cout << '\n';
+    }
+    for (const auto& [name, value] : checkpoint.scalars)
+        std::cout << name << " = " << (value.size() > 80 ? value.substr(0, 80) + "..." : value) << '\n';
+    return 0;
+}
+
+} // namespace
+
+int command(const std::vector<std::string>& args) {
+    require(!args.empty(), "usage: sprezzatura-nn qual-v2|winding-surface|inspect|selftest ...");
+    static_assert(sizeof(flow::RidgeNode) == 40);
+    if (args[0] == "qual-v2") return fibres(args);
+    if (args[0] == "inspect") return inspect(args);
+    if (args[0] == "ridge") return ridge(args);
+    throw std::runtime_error("unknown command " + args[0]);
+}
+
+} // namespace wf::nn

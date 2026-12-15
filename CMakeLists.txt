@@ -150,4 +150,8 @@ option(WF_WORKFLOW "Build the standalone C++ scientific CLI and SDK" ${_workflow
 if(WF_WORKFLOW)
   add_subdirectory(engine/src/workflow)
 endif()
+option(WF_NN "Build the native model worker (sprezzatura-nn)" ${_workflow_default})
+if(WF_NN)
+  add_subdirectory(engine/src/nn)
+endif()
 include(engine/backends/cuda/slim/standalone.cmake)

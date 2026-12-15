@@ -1392,6 +1392,10 @@
       "MUST",
       "85ea0cbb65abeb36f086e05c1538737d61d2fd87005daa79bdcb90d74cb335a4"
     ],
+    "SDK-118": [
+      "MUST",
+      "344b906c6226e28bf905277a75c7451f2e681edba2e7336d008b0479ac1d8c7a"
+    ],
     "SRC-001": [
       "MUST",
       "c0d314402b453dcbfbd3ba778c100ab6b9dfe1503bd902022e773188ccdcebfc"

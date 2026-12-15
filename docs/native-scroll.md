@@ -116,8 +116,8 @@ and optional `sha256`. See [array limits](native-arrays.md).
   and spacing.
 * `merge` defaults to true and requires positive overlap for multiple
   tiles. Set it to false to keep independent solves without a joined
-  field or surface. A plan allows up to 8192 tiles. Vector arrays require
-  at most 67,108,864 scalars each. The in-memory join needs all expanded
+  field or surface. A plan allows up to 8192 tiles. Vector arrays must fit
+  the [resident array limit](native-arrays.md). The in-memory join needs all expanded
   fields and masks plus the global grid of at most 67,108,864 nodes and
   scratch storage. Budget memory separately. Crops bound numerical reads
   while integrity checks hash whole sources repeatedly.

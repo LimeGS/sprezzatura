@@ -91,7 +91,7 @@ Array read_winding_member(const Source& source) {
     const auto& key=source.key;
     std::size_t count=1;
     for (auto n : shape) {
-        if (n<2 || n>arrays::max_values/3/count) throw Error("invalid winding member shape");
+        if (n<2 || n>arrays::resident_values()/3/count) throw Error("invalid winding member shape");
         count*=n;
     }
     if (key.empty()) return feather(shape);
@@ -160,7 +160,7 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     }
     std::size_t count=1;
     for (auto n : r.source_shape()) {
-        if (n<2 || n>(resident ? arrays::max_values/3 : std::size_t(INT64_MAX)/64)/count)
+        if (n<2 || n>(resident ? arrays::resident_values()/3 : std::size_t(INT64_MAX)/64)/count)
             throw Error("invalid winding grid");
         count*=n;
     }

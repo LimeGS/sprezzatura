@@ -2,6 +2,7 @@
 #include "session_grid.hpp"
 #include "system_error.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cerrno>
@@ -62,6 +63,50 @@ std::size_t product(Span shape, std::size_t maximum) {
     return empty ? 0 : result;
 }
 
+std::size_t resident_values(std::size_t memory_bytes, const char* override_text) {
+    if (override_text && *override_text) {
+        const std::string_view text(override_text);
+        std::size_t value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        require(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()
+                && text.front() != '0' && value >= max_values && value <= resident_ceiling,
+                "WF_MAX_ARRAY_VALUES must be a decimal count from 67108864 to 4294967296");
+        return value;
+    }
+    // One array may use a quarter of the memory: memory / 4 bytes / 8 bytes per value.
+    return std::clamp(memory_bytes / 32, max_values, resident_ceiling);
+}
+
+namespace {
+
+// Physical memory, reduced to the control-group limit when one applies.
+std::size_t usable_memory() {
+    std::size_t bytes = 0;
+    const auto pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+    if (pages > 0 && size > 0
+        && static_cast<std::size_t>(pages) <= SIZE_MAX / static_cast<std::size_t>(size))
+        bytes = static_cast<std::size_t>(pages) * static_cast<std::size_t>(size);
+    for (const char* path : {"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}) {
+        char text[32] = {};
+        const int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        const auto got = read(fd, text, sizeof text - 1);
+        close(fd);
+        std::size_t limit = 0;
+        if (got > 0 && std::from_chars(text, text + got, limit).ec == std::errc{} && limit
+            && (!bytes || limit < bytes))
+            bytes = limit;
+    }
+    return bytes;
+}
+
+}  // namespace
+
+std::size_t resident_values() {
+    static const std::size_t limit = resident_values(usable_memory(), std::getenv("WF_MAX_ARRAY_VALUES"));
+    return limit;
+}
+
 Dims strides(Span shape, bool fortran) {
     Dims out(shape.size());
     std::size_t stride = 1;
@@ -87,7 +132,7 @@ Box::Box(const Dims& extent, Span lower, Span upper) {
         require(lo[i] <= hi[i] && hi[i] <= extent[i], "array crop outside source");
         shape.push_back(hi[i] - lo[i]);
     }
-    count = product(shape, max_values);
+    count = product(shape, resident_values());
 }
 
 Type::Type(const std::string& descriptor) : name(descriptor) {
@@ -349,7 +394,7 @@ public:
 template<class Data>
 void save(const Path& path, Span shape, const Data& data, const Type& type) {
     require(!type.big && !(type.kind == 'f' && type.width == 2), "unsupported output dtype");
-    require(product(shape, max_values) == data.size(), "NPY output shape mismatch");
+    require(product(shape, resident_values()) == data.size(), "NPY output shape mismatch");
     std::string header = "{'descr': '" + type.name + "', 'fortran_order': False, 'shape': (";
     for (auto n : shape) header += std::to_string(n) + ", ";
     if (!shape.empty()) header.resize(header.size() - (shape.size() == 1 ? 1 : 2));
@@ -626,8 +671,8 @@ std::function<std::vector<double>(std::size_t)> arrays::npz_vectors(
     require(last || std::equal(shape.begin(),shape.end(),h.shape.begin()+1),
             "NPZ vector field differs from tile");
     const auto channels = last ? h.shape.back() : h.shape.front();
-    const auto count = product(shape,max_values);
-    require(count && channels && channels <= max_values, "invalid NPZ vector field size");
+    const auto count = product(shape,resident_values());
+    require(count && channels && channels <= resident_values(), "invalid NPZ vector field size");
     // Check the complete field even if a later AFV curve samples only a
     // handful of vectors. No expanded volume is allocated during validation.
     for (auto pos=h.offset; pos<data->size(); pos+=h.type.width) {

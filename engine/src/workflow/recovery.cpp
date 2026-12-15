@@ -268,12 +268,12 @@ struct Core {
     // Load support and prescribed values from pinned prepared inputs below.
     Core(Shape lo,Shape hi) {
         field.shape={hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]};
-        field.data.resize(arrays::product(field.shape,arrays::max_values));
+        field.data.resize(arrays::product(field.shape,arrays::resident_values()));
     }
 
     Core(const Path& root,const Json& record,const std::string& label,Shape lo,Shape hi) {
         Dims shape{hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]};
-        const auto count=arrays::product(shape,arrays::max_values);
+        const auto count=arrays::product(shape,arrays::resident_values());
         const auto& name=record.at("path").str();
         const auto prefix=label+".g";
         check(name.starts_with(prefix) && name.ends_with(".npz") && name.size()>prefix.size()+4 &&

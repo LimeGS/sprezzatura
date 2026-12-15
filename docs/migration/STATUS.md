@@ -188,6 +188,21 @@ PostgreSQL 17.12, SQLite, HTTPS, competing claims and publication of
 authorization code flow with PKCE. Container and remote worker acceptance,
 production-scale performance and macOS ARM64 remain open.
 
+## Resident array limit · 15 December 2026
+
+The fixed resident limit of 67,108,864 values per array stopped a resident
+grid at 22,369,621 nodes with an XYZ target. The limit now
+[follows the usable memory](../native-arrays.md): one array may use a quarter
+of it, between 67,108,864 and 4,294,967,296 values. The upper bound admits an
+XYZ target for 1,431,655,765 nodes. `WF_MAX_ARRAY_VALUES` sets an explicit
+count inside the same bounds. NPZ members, streamed sweep windows, tile
+inference maps, tile merges and the session row profiles keep their fixed
+bounds. A resident CPU run with prepared observations on a 96 × 496 × 496
+grid of 23,617,536 nodes passed admission and preparation on a machine with
+15 GiB. The previous build rejected that recipe. No grid above 2^31 values
+and no production grid has run. Thirty-two-bit index use beyond the checked
+paths remains unreviewed.
+
 ## CUDA cell rows · 14 December 2026
 
 The CUDA library gained [cell row entry points](../field-cuda.md#cell-rows) for

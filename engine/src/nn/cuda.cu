@@ -103,6 +103,7 @@ struct CudaExec {
     int device;
     bool heuristic = setting("SPREZZATURA_NN_ALGORITHMS", "heuristic");
     bool tf32 = !setting("SPREZZATURA_NN_TF32", "0");
+    bool pointwise = !setting("SPREZZATURA_NN_POINTWISE", "cudnn");  // matrix products for kernels of one sample
 
     explicit CudaExec(int index) : device(index) {
         cuda(cudaSetDevice(index), "select the device");
@@ -142,7 +143,7 @@ struct CudaExec {
         cudaGetDeviceProperties(&properties, device);
         return std::string("cuda:") + std::to_string(device) + " " + properties.name + ", cuDNN " +
                std::to_string(cudnnGetVersion()) + (heuristic ? ", heuristic algorithms" : ", measured algorithms") +
-               (tf32 ? ", TF32 allowed" : ", TF32 off");
+               (tf32 ? ", TF32 allowed" : ", TF32 off") + (pointwise ? "" : ", cuDNN pointwise");
     }
 
     std::shared_ptr<void> convolution(const Layer& layer, const Array& weight, const Array* bias, bool half,
@@ -192,8 +193,43 @@ struct CudaExec {
                                        x.last ? final : first), "tensor");
     }
 
+    // A convolution with one tap and unit stride is a matrix product over the channels.
+    // False if cuBLAS refuses the operand type; the reason goes to the standard error stream once.
+    bool multiply(const Layer& layer, const Convolution& state, const Tensor& x, Tensor& y) {
+        const int t = int(x.shape.voxels()), c = int(layer.in), k = int(layer.out);
+        const std::size_t width = x.half ? 2 : 4;
+        const cudaDataType_t type = x.half ? CUDA_R_16BF : CUDA_R_32F;
+        const float one = 1, zero = 0;
+        for (std::size_t n = 0; n < x.shape.n; ++n) {
+            const void* in = static_cast<const char*>(x.data.get()) + n*std::size_t(c)*std::size_t(t)*width;
+            void* out = static_cast<char*>(y.data.get()) + n*std::size_t(k)*std::size_t(t)*width;
+            // Column-major terms. Channel-first memory is [t, c] and the result [t, k]; the
+            // weight memory [k, c] is a [c, k] matrix. Channel-last memory is [c, t] and [k, t].
+            const cublasStatus_t status = x.last
+                ? cublasGemmEx(blas_handle, CUBLAS_OP_T, CUBLAS_OP_N, k, t, c, &one, state.weight.get(), type, c, in,
+                               type, c, &zero, out, type, k, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT)
+                : cublasGemmEx(blas_handle, CUBLAS_OP_N, CUBLAS_OP_N, t, k, c, &one, in, type, t, state.weight.get(),
+                               type, c, &zero, out, type, t, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT);
+            if (status != CUBLAS_STATUS_SUCCESS) {
+                std::fprintf(stderr, "sprezzatura-nn: no matrix product for pointwise layers (cuBLAS status %d); "
+                                     "cuDNN runs them\n", int(status));
+                pointwise = false;
+                return false;
+            }
+        }
+        return true;
+    }
+
     void convolve(const Layer& layer, const Tensor& x, Tensor& y) {
         auto& state = *static_cast<Convolution*>(layer.state.get());
+        const bool single = !layer.transposed && layer.kernel == std::array<int, 3>{1, 1, 1} &&
+                            layer.stride == std::array<int, 3>{1, 1, 1} && layer.pad == std::array<int, 3>{0, 0, 0};
+        if (pointwise && single && x.shape.voxels() < (std::size_t(1) << 31) && multiply(layer, state, x, y)) {
+            if (state.bias)
+                run(y.shape.count(), op::AddBias{{y.data.get(), y.half}, {y.shape.c, y.shape.voxels(), y.last},
+                                                 static_cast<const float*>(state.bias.get())});
+            return;
+        }
         need(x.shape.count() < (std::size_t(1) << 31) && y.shape.count() < (std::size_t(1) << 31),
              "a tensor is too large for cuDNN");
         const std::array<std::size_t, 4> key{x.shape.n, x.shape.d, x.shape.h, x.shape.w};

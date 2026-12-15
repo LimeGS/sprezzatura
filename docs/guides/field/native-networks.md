@@ -60,6 +60,7 @@ one more accepted digest, for a test model.
 | `SPREZZATURA_NN_PROFILE` | `1` | The worker prints the time of each device operation to the standard error stream when it ends. |
 | `SPREZZATURA_NN_ATTENTION_MIB` | 1 to 4096 | Size of the attention scores of one chunk of query rows in MiB. The default is 1024. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
+| `SPREZZATURA_NN_POINTWISE` | `cudnn` | Runs layers with one tap through cuDNN. By default a CUDA worker runs them as cuBLAS matrix products. |
 
 The worker ignores the `ENGINE` argument of the protocol. It has no
 compile step.

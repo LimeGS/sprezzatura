@@ -213,6 +213,8 @@ def compile_parameters(adapter: OperationAdapter, frozen_request: dict, stable_n
             argv.extend((flag, _format_scalar(value)))
     env = {name: str(value) for name in ENV_ALLOWLIST if (value := __import__("os").environ.get(name))}
     output = effective.get("output") or effective.get("run") or frozen_request.get("output")
+    if adapter.operation_id == "wf.scroll_surface":
+        output = effective["plan"]
     output_path = str(output) if output else None
     if output_path and adapter.operation_id in FILE_OUTPUT_OPERATIONS:
         output_path = str(PurePath(output_path).parent)

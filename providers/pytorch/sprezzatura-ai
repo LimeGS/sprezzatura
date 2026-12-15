@@ -106,6 +106,58 @@ def _sample(volume, xyz):
     return out
 
 
+def _eigen3(a, columns=(0, 1, 2)):
+    """Eigenvalues (ascending) and the unit eigenvectors `columns` of symmetric [N, 3, 3], in FP64.
+
+    Closed form: the trigonometric roots of the characteristic polynomial, then the largest
+    cross product of two rows of A - value * I. A batched LAPACK call is much slower on a device.
+    """
+    import math
+
+    import torch
+
+    a = a.double()
+    q = (a[:, 0, 0] + a[:, 1, 1] + a[:, 2, 2]) / 3
+    eye = torch.eye(3, dtype=a.dtype, device=a.device)
+    b = a - q[:, None, None] * eye
+    p = (b.pow(2).sum((1, 2)) / 6).sqrt()
+    safe = p.clamp(min=1e-300)
+    c = b / safe[:, None, None]
+    det = (
+        c[:, 0, 0] * (c[:, 1, 1] * c[:, 2, 2] - c[:, 1, 2] * c[:, 2, 1])
+        - c[:, 0, 1] * (c[:, 1, 0] * c[:, 2, 2] - c[:, 1, 2] * c[:, 2, 0])
+        + c[:, 0, 2] * (c[:, 1, 0] * c[:, 2, 1] - c[:, 1, 1] * c[:, 2, 0])
+    )
+    r = (det / 2).clamp(-1, 1)
+    phi = torch.acos(r) / 3
+    high = q + 2 * p * torch.cos(phi)
+    low = q + 2 * p * torch.cos(phi + 2 * math.pi / 3)
+    values = torch.stack((low, 3 * q - high - low, high), dim=1)
+
+    def vector(value):
+        m = a - value[:, None, None] * eye
+        rows = (m[:, 0], m[:, 1], m[:, 2])
+        crosses = torch.stack(
+            [torch.linalg.cross(rows[i], rows[j]) for i, j in ((0, 1), (0, 2), (1, 2))], dim=1
+        )
+        norms = crosses.norm(dim=2)
+        best = norms.argmax(dim=1)
+        pick = torch.arange(len(a), device=a.device)
+        v, size = crosses[pick, best], norms[pick, best]
+        # A double eigenvalue leaves one row direction: any vector across it will do.
+        lengths = torch.stack([row.norm(dim=1) for row in rows], dim=1)
+        row = m[pick, lengths.argmax(dim=1)]
+        axis = eye[row.abs().argmin(dim=1)]
+        spare = torch.linalg.cross(row, axis)
+        scale = m.abs().amax((1, 2)).clamp(min=1e-300)
+        flat = size <= 1e-10 * scale * scale
+        v = torch.where(flat[:, None], spare, v)
+        length = v.norm(dim=1, keepdim=True)
+        return torch.where(length > 0, v / length.clamp(min=1e-300), eye[0].expand_as(v))
+
+    return values, torch.stack([vector(values[:, k]) for k in columns], dim=2)
+
+
 def ridge_nodes(probability, border, options=None):
     """Ridge nodes of both families in the core of one window.
 
@@ -132,9 +184,9 @@ def ridge_nodes(probability, border, options=None):
             continue
         # local maximum over the 26 neighbours is necessary for a maximum across the fibre
         # only when the fibre is straight; test the two cross axes by interpolation instead.
-        t = torch.linalg.eigh(_tensor(_gradient(s[f]), o["tangent_sigma"], 4, at).double())[1][:, :, 0].float()
-        values, vectors = torch.linalg.eigh(_tensor(signed, o["slab_sigma"], slab_radius, at).double())
-        n = vectors[:, :, 2].float()
+        t = _eigen3(_tensor(_gradient(s[f]), o["tangent_sigma"], 4, at), (0,))[1][:, :, 0].float()
+        values, vectors = _eigen3(_tensor(signed, o["slab_sigma"], slab_radius, at), (2,))
+        n = vectors[:, :, 0].float()
         valid = values[:, 2] >= o["slab_ratio"] * values[:, 1].clamp(min=1e-12)
         n = n - (n * t).sum(1, keepdim=True) * t
         length = n.norm(dim=1)
@@ -180,7 +232,47 @@ def ridge_nodes(probability, border, options=None):
     return out
 
 
-def stream(network, device, window, border, batch, precision, engine, output):
+class _Stages:
+    """Seconds per stage of a stream worker, written to the staging directory when the host closes.
+
+    On CUDA each mark waits for the device, so that a stage owns the time of its own kernels.
+    """
+
+    def __init__(self, device, directory, names):
+        import time
+
+        import torch
+
+        self.clock = time.perf_counter
+        self.wait = torch.cuda.synchronize if torch.device(device).type == "cuda" else None
+        self.device = device
+        self.directory = Path(directory)
+        self.seconds = dict.fromkeys(names, 0.0)
+        self.batches = self.windows = 0
+        self.last = self.clock()
+
+    def start(self):
+        self.last = self.clock()
+
+    def mark(self, name):
+        if self.wait:
+            self.wait(self.device)
+        now = self.clock()
+        self.seconds[name] += now - self.last
+        self.last = now
+
+    def write(self):
+        import json
+
+        record = dict(batches=self.batches, windows=self.windows, seconds=self.seconds)
+        try:
+            with open(self.directory / f"timing-{os.getpid()}.json", "x") as file:
+                json.dump(record, file)
+        except OSError:
+            pass  # the times are a report; the fibres do not depend on them
+
+
+def stream(network, device, window, border, batch, precision, engine, output, stage=None):
     """Predict whole batches of Qual V2 windows over the private socket.
 
     Request: b"B", a little-endian uint32 count, then count windows of uint8 CT.
@@ -237,6 +329,9 @@ def stream(network, device, window, border, batch, precision, engine, output):
     raw = torch.empty((batch, size), dtype=torch.uint8, pin_memory=cuda)
     view = memoryview(raw.numpy()).cast("B")
     sock = socket.socket(fileno=0)
+    stages = _Stages(
+        device, stage or ".", ("receive", "normalize", "network", "softmax", "measure", "reply")
+    )
 
     def receive(target):
         while len(target):
@@ -257,20 +352,26 @@ def stream(network, device, window, border, batch, precision, engine, output):
         x = normalize_ct(x)
         if cuda:
             x = x.contiguous(memory_format=torch.channels_last_3d)
+        stages.mark("normalize")
         with torch.autocast(
             torch.device(device).type, dtype=torch.bfloat16, enabled=precision == "bf16"
         ):
             logits = net(x)
+        stages.mark("network")
         if output == "nodes":
             parts = []
-            for probability in logits[:count].float().softmax(1)[:, 1:3]:
+            families = logits[:count].float().softmax(1)[:, 1:3]
+            stages.mark("softmax")
+            for probability in families:
                 for nodes in ridge_nodes(probability, border):
                     if not torch.isfinite(nodes).all():
                         raise ValueError("Qual V2 returned nonfinite predictions")
                     parts.append(len(nodes).to_bytes(4, "little"))
                     parts.append(nodes.cpu().numpy().astype("<f4").tobytes())
+            stages.mark("measure")
             return b"".join(parts)
         probabilities = logits[:count].float().softmax(1)[:, 1:3, core, core, core]
+        stages.mark("softmax")
         pooled = torch.nn.functional.avg_pool3d(probabilities, 2)
         if not torch.isfinite(pooled).all():
             raise ValueError("Qual V2 returned nonfinite predictions")
@@ -282,7 +383,9 @@ def stream(network, device, window, border, batch, precision, engine, output):
         parts = [scaled(pooled)]
         if output == "both":
             parts.insert(0, scaled(probabilities))
-        return torch.cat(parts, dim=1).cpu().contiguous()
+        result = torch.cat(parts, dim=1).cpu().contiguous()
+        stages.mark("measure")
+        return result
 
     reply = 2 * half**3 + (2 * (2 * half) ** 3 if output == "both" else 0)
     sock.sendall(b"R")
@@ -290,20 +393,28 @@ def stream(network, device, window, border, batch, precision, engine, output):
     while True:
         first = sock.recv_into(head, 1)
         if not first:
+            if stage:
+                stages.write()
             return
+        stages.start()  # the wait for the host is not a stage
         receive(memoryview(head)[1:])
         count = int.from_bytes(head[1:], "little")
         if head[:1] != b"B" or not 1 <= count <= batch:
             raise ValueError("invalid stream request")
         receive(view[: count * size])
+        stages.mark("receive")
         result = predict(count)
+        stages.batches += 1
+        stages.windows += count
         if output == "nodes":
             sock.sendall(b"Y" + result)
+            stages.mark("reply")
             continue
         if result.shape != (count, reply):
             raise ValueError("invalid stream result")
         sock.sendall(b"Y")
         sock.sendall(memoryview(result.numpy()).cast("B"))
+        stages.mark("reply")
 
 
 def winding_identity(engine, *devices):
@@ -441,8 +552,9 @@ def main(name, device, checkpoint, output, *options):
         import torch
 
         # The pinned encoder queries bf16 on the current CUDA device.
-        if torch.device(device).type == "cuda":
-            torch.cuda.set_device(torch.device(device))
+        selected = torch.device(device)
+        if selected.type == "cuda" and selected.index is not None:
+            torch.cuda.set_device(selected)
     network = classes[name](path=Path(checkpoint), device=device, offline=True)
     if winding:
         # --stream RATIO SPACING_UM INVALID BATCH ENGINE; INVALID "none" masks nothing.
@@ -458,7 +570,7 @@ def main(name, device, checkpoint, output, *options):
         return
     if streaming:
         window, border, batch = (int(text) for text in options[1:4])
-        stream(network, device, window, border, batch, *options[4:])
+        stream(network, device, window, border, batch, *options[4:], stage=output)
         return
     if not options:
         predict(network, name, Path(output), False)

@@ -16,6 +16,10 @@ done
 [[ -z $(find sprezzatura-* \( -name '*.py' -o -name '*.pyc' -o -name '*.ipynb' -o -name 'libpython*' \) -print -quit) ]]
 [[ ! -e sprezzatura-cli/lib && ! -e sprezzatura-cli/include && ! -e sprezzatura-sdk/bin ]]
 cmp sprezzatura-cli/bin/sprezzatura sprezzatura-cpp/bin/sprezzatura
+if grep -Fxq 'WF_NN:BOOL=ON' "$build/CMakeCache.txt"; then
+    cmp sprezzatura-cli/bin/sprezzatura-nn sprezzatura-cpp/bin/sprezzatura-nn
+    env -i PATH=/nonexistent "$work/sprezzatura-cli/bin/sprezzatura-nn" selftest cpu fp32 first
+fi
 for dir in lib include share; do
     diff -r "sprezzatura-sdk/$dir" "sprezzatura-cpp/$dir"
 done

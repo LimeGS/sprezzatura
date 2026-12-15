@@ -35,7 +35,8 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
    `winding_surface_scroll.reduce_window`: oriented normals, phase, unsmoothed phase
    gradient, feather and embedding at every field node. Air windows get empty arrays
    without the model. The reply is one uncompressed NPZ per window, the same archive the
-   Python scroll path writes.
+   Python scroll path writes. The [native model worker](native-networks.md) also serves
+   this protocol. With a winding-surface v2 checkpoint its archives have no embedding.
 4. Write threads publish each archive and its record atomically.
 5. Synchronisation loads two grid layers at a time, computes the signed agreement of every
    pair of neighbouring windows (the core's `compute_overlap_coupling`), solves the Z2
@@ -65,6 +66,13 @@ digest to that run. Unidentified legacy records do not qualify.
   This costs I/O but does not run the model. A legacy publication without the receipt fails.
   Keep old outputs for review. Use a new plan directory for changed inputs, changed software
   or a damaged publication. Regenerate dependent field products under that new identity.
+
+The integrated `scroll surface` writes a separate `winding-python-receipt-v2` receipt
+with the CLI, interpreter, CT reader, plan and checkpoint identities. Its shard records
+include the effective device, precision and engine. The integrated `scroll tiles` command
+can also import a sealed native grid. It verifies the native receipt, pinned model, plan,
+source windows, archives and manifest and signs. It preserves the supplied global signs.
+A native product cannot satisfy a request to run the Python model.
 
 Compiled providers must identify their implementation through their executable bytes
 and device settings. A script can declare `# sprezzatura-winding-identity-v1` in its

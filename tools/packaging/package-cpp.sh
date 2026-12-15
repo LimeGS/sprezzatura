@@ -125,8 +125,12 @@ if [[ -n $build ]]; then
         archive "$dest"
     }
     # Keep the original combined artifact and allow independent deployments.
-    package sprezzatura-cpp bin/sprezzatura "${sdk[@]}"
-    package sprezzatura-cli bin/sprezzatura
+    cli=(bin/sprezzatura)
+    if [[ -x $install_dir/bin/sprezzatura-nn ]]; then
+        cli+=(bin/sprezzatura-nn)
+    fi
+    package sprezzatura-cpp "${cli[@]}" "${sdk[@]}"
+    package sprezzatura-cli "${cli[@]}"
     package sprezzatura-sdk "${sdk[@]}"
 fi
 

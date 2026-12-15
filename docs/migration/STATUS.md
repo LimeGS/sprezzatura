@@ -139,6 +139,15 @@ receipts and that both paths reject a changed field mask.
 [Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. Native resident field grids import the reduced tiles with their global signs; the disk workflow refuses them.
 On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
 
+## Native model worker · 15 December 2026
+
+[`sprezzatura-nn`](../guides/field/native-networks.md) serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint as data, runs the Qual V2 network or the winding-surface network `atlas_joint_192_v4` and reduces the output on its device. The PyTorch worker stays the default.
+The PyTorch worker now writes its stage times and the fibre receipt reports them as `worker_stages`. Its ridge measurement uses a closed-form eigen solution in float32.
+On the CPU with small test models the native replies agree with PyTorch: Qual within one byte level in `fp32`, equal ridge node counts, winding-surface arrays within 1e-5.
+The worker also runs the upstream [winding-surface model v2](../guides/field/native-networks.md#winding-surface-v2). The model gives a band, an orientation tensor and a phase with the sheets at its integers. The worker takes the normal from the tensor and writes the same archive without the embedding. On the CPU with a test model its maps agree with the published implementation within 1.2e-5 and its field nodes within 5e-5.
+One GTX 1660 built the CUDA backend and passed the self-test of 31 operations in `fp32`. Its cuDNN has no bfloat16 convolution, so the worker falls back to `fp32` there. With the published v2 checkpoint on that GPU, four windows of PHerc. 175A at side 96 agree with PyTorch `fp32`: phase within 6.8e-4 and the same integer level on all but 5.4e-6 of the sheet voxels. One A100 ran the v2 checkpoint in `bf16` with the fused attention of cuDNN: a window of side 192 took 0.32 s against 0.33 s to 0.36 s in PyTorch `bf16`, and the phase agreed with PyTorch `bf16` to a median of 1e-3 on 3 of 4 windows and 5.6e-3 on the fourth. No GPU ran Qual or the first winding-surface network. No whole scroll was timed. No field was built from v2 windows.
+[Contract C-SDK-025](../specs/sdk.md#c-sdk-025-native-model-worker) adds ten requirements.
+
 ## Ridge-graph fibre tracer · 14 December 2026
 
 The fibre stream has a new default tracer, the [ridge graph](../guides/field/native-ridge.md). It does not use the pinned Qual kernel. The recipe key `tracer` selects `ridge` or `qual`.

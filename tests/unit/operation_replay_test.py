@@ -61,6 +61,11 @@ class ReplayTests(unittest.TestCase):
             row = rows[i % 59]
             row["dispatch"][str(i)] = outcome
             row["rejections"][str(i)] = "REJECTED"
+        ops["wf.scroll_surface"] = {"invocation": ["scroll", "surface"], "module": None}
+        rows["wf.scroll_surface"] = {
+            "dispatch": {"stage:wf.scroll_plan": "QUEUED_AND_REPLAYED"},
+            "rejections": {"stage:wf.scroll_plan": "STAGE_PARAMETER_NOT_ALLOWED"},
+        }
         return ops, rows
 
     def test_host_coverage_cannot_qualify(self):
@@ -69,6 +74,18 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(data["qualified"])
         for key in ["science", "container_execution", "browser"]:
             self.assertEqual(data[key], "NOT_RUN")
+
+    def test_extension_cannot_substitute_for_historical_operation(self):
+        ops, rows = self.fixture()
+        result = report("digest", ops, rows)
+        self.assertEqual(len(result["operations"]), 59)
+        self.assertEqual(set(result["extensions"]), {"wf.scroll_surface"})
+        rows["wf.scroll_surface"]["dispatch"].clear()
+        with self.assertRaisesRegex(ValueError, "stage replay"):
+            report("digest", ops, rows)
+        del ops["wf.scroll_surface"], rows["wf.scroll_surface"]
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            report("digest", ops, rows)
 
     def test_incomplete_replay(self):
         ops, rows = self.fixture()

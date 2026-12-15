@@ -3,8 +3,8 @@
   "snapshot_tree": "50ca429732102c584b550c1e09cd81e566042e1b",
   "active_trees": {
     "core": "ed2ba232db91fbfe72ed87e9ffacd3a2519db9c8",
-    "cli": "411bb29267eb8ff08a80960c1649ec2603aa830e",
-    "studio": "d99c441b8976fbd7a95ab4ae254af2ba1a80f69a"
+    "cli": "c03df1deaf3fe436728daadf190354bc36a50b81",
+    "studio": "7593c8a5ccee6c6e2e331893ce7e6aac32dbe24c"
   },
   "adaptations": {
     "studio": [
@@ -50,6 +50,7 @@
       "studio/packages/adapters/studio_adapters/publications.py",
       "studio/packages/adapters/studio_adapters/recipes.py",
       "studio/packages/adapters/studio_adapters/registry.py",
+      "studio/packages/adapters/studio_adapters/scroll_receipts.py",
       "studio/packages/adapters/studio_adapters/stages.py",
       "studio/packages/contracts/studio_contracts/candidate.py",
       "studio/packages/contracts/studio_contracts/freeze.py",
@@ -74,6 +75,7 @@
       "studio/services/api/studio_api/services/paths.py",
       "studio/services/api/studio_api/services/plans.py",
       "studio/services/api/studio_api/services/runs.py",
+      "studio/services/api/studio_api/services/stages.py",
       "studio/services/api/studio_api/services/worker_service.py",
       "studio/services/api/studio_api/settings.py",
       "studio/services/worker/studio_worker/launcher.py",
@@ -308,6 +310,6 @@
   "active_file_counts": {
     "core": 213,
     "cli": 566,
-    "studio": 419
+    "studio": 420
   }
 }

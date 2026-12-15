@@ -1,0 +1,88 @@
+#pragma once
+#include "kernels_surface.hpp"
+
+namespace wf::nn {
+
+template<class Exec> Tensor Engine<Exec>::exact(Shape shape, const float* data) {
+    Tensor x{shape, exec.allocate(shape.count()*4), false, false};
+    exec.write(x.data.get(), data, shape.count()*4);
+    return x;
+}
+
+template<class Exec> Tensor Engine<Exec>::project(const Tensor& x, const Buffer& weight, const Buffer& bias) {
+    const auto& s = x.shape;
+    need(s.c && weight.count && weight.count%s.c == 0, "projection weights differ");
+    const Size out = weight.count/s.c;
+    need(!bias.count || bias.count == out, "projection bias differs");
+    Tensor y{{s.n, out, s.d, s.h, s.w}, exec.allocate(s.n*out*s.voxels()*4), false, false};
+    exec.run(y.shape.count(), op::Project{span(x), map(x), raw<float>(weight.data),
+                                          bias.count ? raw<float>(bias.data) : nullptr, out, raw<float>(y.data)});
+    return y;
+}
+
+template<class Exec> std::vector<float> Engine<Exec>::means(const Tensor& x) {
+    const auto [mean, scale] = deviation(x, x.shape.c, 0, 0, false);
+    return fetch<float>(mean, x.shape.n*x.shape.c);
+}
+
+template<class Exec> void Engine<Exec>::shift(Tensor& x, const std::vector<float>& values) {
+    const auto& s = x.shape;
+    need(values.size() == s.n || values.size() == s.n*s.c, "one shift per sample or per channel");
+    const auto device = store(values);
+    exec.run(s.count(), op::Shift{span(x), map(x), raw<float>(device.data), values.size() != s.n});
+}
+
+template<class Exec> std::vector<float> Engine<Exec>::area_pool(const Tensor& x, std::array<Size, 3> size) {
+    const auto& s = x.shape;
+    need(size[0] && size[1] && size[2] && size[0] <= s.d && size[1] <= s.h && size[2] <= s.w, "invalid pooled size");
+    const Size count = s.n*s.c*size[0]*size[1]*size[2];
+    auto out = buffer<float>(count);
+    exec.run(count, op::AreaPool{span(x), map(x), s.d, s.h, s.w, size[0], size[1], size[2], raw<float>(out.data)});
+    return fetch<float>(out, count);
+}
+
+template<class Exec>
+std::vector<std::array<double, 3>> Engine<Exec>::phase_sums(const Tensor& phase, const Tensor& band) {
+    const auto& s = phase.shape;
+    need(s.c == 1 && band.shape.c == 1 && band.shape.n == s.n && band.shape.voxels() == s.voxels(),
+         "phase and band differ");
+    const Size length = 4096, chunks = (s.voxels()+length-1)/length;
+    auto partial = buffer<double>(3*s.n*chunks);
+    exec.run(s.n*chunks, op::PhaseSums{span(phase), span(band), map(phase), map(band), chunks, length,
+                                       raw<double>(partial.data)});
+    const auto host = fetch<double>(partial, 3*s.n*chunks);
+    std::vector<std::array<double, 3>> sums(s.n, {0., 0., 0.});
+    for (Size n = 0; n < s.n; ++n)
+        for (Size k = 0; k < chunks; ++k)
+            for (Size a = 0; a < 3; ++a) sums[n][a] += host[3*(n*chunks+k)+a];
+    return sums;
+}
+
+template<class Exec>
+std::vector<float> Engine<Exec>::phasor_pool(const Tensor& features, const Tensor& ct, const Tensor& raw_ct,
+                                             const Tensor& base, const Tensor& band, Size grid) {
+    const auto& s = features.shape;
+    const auto same = [&](const Tensor& x) {
+        return x.shape.c == 1 && x.shape.n == s.n && x.shape.d == s.d && x.shape.h == s.h && x.shape.w == s.w;
+    };
+    need(grid && s.d == s.h && s.h == s.w && s.d%grid == 0 && same(ct) && same(raw_ct) && same(base) && same(band),
+         "invalid phasor inputs");
+    const Size v = s.voxels(), quantities = 13 + 2*s.c, count = s.n*quantities*grid*grid*grid;
+    auto cosine = buffer<float>(s.n*v), sine = buffer<float>(s.n*v);
+    exec.run(s.n*v, op::Carrier{span(base), map(base), raw<float>(cosine.data), raw<float>(sine.data)});
+    auto out = buffer<float>(count);
+    exec.run(count, op::PhasorPool{span(features), span(ct), span(raw_ct), span(band), map(features), map(ct),
+                                   map(raw_ct), map(band), raw<float>(cosine.data), raw<float>(sine.data), s.d,
+                                   grid, raw<float>(out.data)});
+    return fetch<float>(out, count);
+}
+
+template<class Exec> Tensor Engine<Exec>::orientation_normal(const Tensor& q) {
+    const auto& s = q.shape;
+    need(s.c == 5, "the orientation tensor has five channels");
+    Tensor y{{s.n, 3, s.d, s.h, s.w}, exec.allocate(s.n*3*s.voxels()*4), false, false};
+    exec.run(s.n*s.voxels(), op::OrientationNormal{span(q), map(q), raw<float>(y.data)});
+    return y;
+}
+
+} // namespace wf::nn

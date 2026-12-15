@@ -20,6 +20,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MATRIX = ROOT / "records/compatibility.csv"
 CLI = ROOT / "components/cli"
+BASE_MATRIX = ROOT / "records/compatibility-59.csv"
+BASE_SHA = "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92"
+SURFACE = "scroll surface"
+EXTENSION = {SURFACE: "wf.scroll_surface"}
 
 
 def read(path):
@@ -50,8 +54,10 @@ EXTERNAL = {
 
 
 def matrix():
-    with MATRIX.open() as f:
-        rows = list(csv.DictReader(f))
+    archived = BASE_MATRIX.read_bytes()
+    if hashlib.sha256(archived).hexdigest() != BASE_SHA:
+        raise ValueError("Changed historical operation matrix")
+    rows = list(csv.DictReader(io.StringIO(archived.decode("utf-8"))))
     routes = {row["host_path"]: row["operation_id"] for row in rows}
     if (
         len(routes) != 59
@@ -61,6 +67,14 @@ def matrix():
         or not all(routes.values())
     ):
         raise ValueError("Unexpected operation matrix")
+    with MATRIX.open() as f:
+        active = list(csv.DictReader(f))
+    if (
+        len(active) != 60
+        or {row["host_path"]: row["operation_id"] for row in active}
+        != routes | EXTENSION
+    ):
+        raise ValueError("Unexpected candidate operation matrix")
     return routes
 
 
@@ -122,6 +136,11 @@ class Replay:
             name: {"operation_id": op, "host_path": name, "status": "NOT_RUN"}
             for name, op in self.routes.items()
         }
+        self.extension = {
+            "operation_id": EXTENSION[SURFACE],
+            "host_path": SURFACE,
+            "status": "NOT_RUN",
+        }
         self.errors = []
         self.identity = {}
 
@@ -129,7 +148,7 @@ class Replay:
     def run(self, name, *args, evidence=None, diagnostic=None):
         from winding_field.cli import main
 
-        row = self.rows[name]
+        row = self.extension if name == SURFACE else self.rows[name]
         if row["status"] != "NOT_RUN":
             raise ValueError("duplicate operation")
         row.update(status="FAIL", reason="dispatch or product assertion failed")
@@ -196,6 +215,18 @@ class Replay:
         except ValueError:
             result = content.strip()
         try:
+            if name == SURFACE and isinstance(result, str):
+                # The CPU CLI prints one JSON line per progress event before READY.
+                *progress, result = map(json.loads, content.splitlines())
+                if not progress or any(
+                    item.get("shard") != 0
+                    or item.get("of") != 2
+                    or item.get("air") != 0
+                    or item.get("windows") not in (1, 2)
+                    or "status" in item
+                    for item in progress
+                ):
+                    raise ValueError("unexpected scroll inference progress")
             yield result
         except (SystemExit, Exception) as exc:
             row["reason"] = f"product check raised {type(exc).__name__}"
@@ -264,8 +295,22 @@ class Replay:
             ok = all(
                 row["status"] == "PASS" or row["host_path"] in EXTERNAL for row in rows
             )
+        extension = self.extension.copy()
+        if extension["status"] == "NOT_RUN" and SURFACE in blocked:
+            extension.update(status="BLOCKED", reason=blocked[SURFACE])
+        elif extension["status"] == "NOT_RUN":
+            extension["reason"] = (
+                "No dispatch. Inspect the preceding group or setup failure."
+            )
+        # The CPU profile excludes absent model files only. A supplied model is mandatory.
+        ok = ok and (
+            extension["status"] == "PASS"
+            or (profile == "cpu" and extension["status"] == "BLOCKED")
+        )
         return {
-            "schema": "sprezzatura-host-operation-products-1",
+            "schema": "sprezzatura-host-operation-products-2",
+            "extensions": [extension],
+            "base_matrix_sha256": sha(BASE_MATRIX),
             "qualified": False,
             "matrix_sha256": sha(MATRIX),
             "runner_sha256": sha(Path(__file__)),
@@ -1315,6 +1360,179 @@ def tiles(run, d):
         product.update(tile_product(plan, shape, spacing, frame))
 
 
+def scroll_surface_inputs(root, model):
+    """Two overlapping 32-voxel windows. One field node per two CT voxels."""
+    import numpy as np
+    from avf_spline_generator.afv import export_afv
+    from ct_fixture import write_ct
+    from winding_field import scroll
+    from winding_field.io import Volume
+    from winding_field.util import digest
+
+    shape = (32, 32, 56)
+    spacing = [9.6] * 3
+    z, y, x = np.indices(shape)
+    data = (x + 2 * y + 3 * z).astype("u1")
+    source = write_ct(root / "ct.zarr", data, spacing=spacing)
+    volume = Volume(source)
+    try:
+        frame = digest(volume.identity)
+    finally:
+        volume.close()
+    fibres = root / "fibres.afv"
+    export_afv(
+        [
+            (1, (np.array([[x0, j, 8.0] for j in range(2, 28, 2)]) - 0.5) / 2)
+            for x0 in (8, 32, 48)
+        ],
+        fibres,
+        voxel_um=9.6,
+        origin_xyz=[0.0] * 3,
+        volume_shape=shape,
+    )
+    geometry = write(
+        root / "geometry.json",
+        {
+            "source": str(source),
+            "origin_xyz_um": [0.0] * 3,
+            "spacing_xyz_um": spacing,
+        },
+    )
+    plan = root / "plan"
+    request = scroll.ScrollPlan(
+        source=str(source),
+        voxel_um=9.6,
+        field_spacing_um=19.2,
+        tile_nodes=64,
+        overlap_nodes=16,
+        fibres=str(fibres),
+        fibres_geometry=str(geometry),
+        output=str(plan),
+        surface_model="winding-surface",
+        winding_model_path=str(model),
+        winding_tile_size=32,
+        winding_overlap=8,
+        winding_batch=1,
+        device="cpu",
+    )
+    assert request.execute()["supported_tiles"] == 1
+    section = read(plan / "winding-surface/PLAN.json")
+    assert section["ratio"] == 2 and section["frame"] == frame
+    assert [w["lo_zyx"] for w in section["windows"]] == [[0, 0, 0], [0, 0, 24]]
+    return plan, frame, data
+
+
+def check_surface_maps(folder, frame, data, encoder, checkpoint_sha):
+    """Compare the reduced store against full-resolution, single-window inference."""
+    import numpy as np
+    from winding_field.util import digest
+    from winding_field.workflow import implementation_sha
+    from winding_surface_observations import (
+        orient_tile_normals_to_phase,
+        tile_feather_weights,
+    )
+
+    receipt = read(folder / "winding_receipt.json")
+    assert receipt["schema"] == "winding-python-receipt-v2"
+    assert receipt["manifest_sha256"] == sha(folder / "winding_tiles.json")
+    identity = receipt["identity"]
+    assert identity == {
+        "schema": "winding-python-run-v2",
+        "plan_sha256": sha(folder / "PLAN.json"),
+        "tiles_plan_sha256": sha(folder.parent / "TILES.json"),
+        "volume_sha256": frame,
+        "checkpoint_sha256": checkpoint_sha,
+        "implementation_sha256": implementation_sha(),
+        "interpreter_sha256": sha(Path(sys.executable)),
+    }
+    records = hashlib.sha256()
+    manifest = read(folder / "winding_tiles.json")
+    assert manifest["frame"] == frame and manifest["schema"] == "winding-tiles-v1"
+    assert manifest["model"] == "atlas-winding-scroll-reduced-v1"
+    assert manifest["checkpoint_sha256"] == checkpoint_sha
+    assert manifest["spacing_xyz"] == [19.2] * 3
+    signs = manifest["tile_signs"]
+    assert len(signs) == 2 and all(type(s) is int and abs(s) == 1 for s in signs)
+    hashes = []
+    for idx, (offset, entry) in enumerate(zip((0, 24), manifest["tiles"], strict=True)):
+        name = f"w0000_0000_{idx:04d}"
+        assert entry["id"] == name and entry["path"] == f"tiles/{name}.npz"
+        assert entry["shape_zyx"] == [16] * 3 and entry["origin_xyz"] == [
+            offset * 9.6,
+            0,
+            0,
+        ]
+        window = np.ascontiguousarray(data[:, :, offset : offset + 32])
+        archive = folder / entry["path"]
+        sidecar = read(archive.with_suffix(".json"))
+        records.update(sha(archive.with_suffix(".json")).encode())
+        assert sidecar["schema"] == "winding-python-window-v2"
+        assert sidecar["id"] == name and sidecar["ct_dtype"] == window.dtype.str
+        assert sidecar["run_sha256"] == digest(identity)
+        assert sidecar["profile"]["device"] == "cpu"
+        assert sidecar["lo_zyx"] == [0, 0, offset] and sidecar["shape_zyx"] == list(
+            window.shape
+        )
+        assert sidecar["ct_sha256"] == hashlib.sha256(window.tobytes()).hexdigest()
+        assert sha(archive) == sidecar["sha256"] == entry["sha256"]
+        hashes.append(entry["sha256"])
+        ref = encoder.predict(window)
+        prob, phase = ref["surface_prob"], ref["phase"]
+        aligned, grad = orient_tile_normals_to_phase(
+            ref["normal_xyz"], phase, prob, [9.6] * 3
+        )
+        node = (slice(None, None, 2),) * 3
+        with np.load(archive, allow_pickle=False) as result:
+            assert all(np.isfinite(result[key]).all() for key in result.files)
+            np.testing.assert_array_equal(result["surface_prob"], prob[node])
+            np.testing.assert_array_equal(result["phase"], phase[node])
+            np.testing.assert_array_equal(
+                result["feather"], tile_feather_weights(window.shape)[node]
+            )
+            np.testing.assert_array_equal(
+                result["embedding"], ref["embedding"][node].astype(np.float16)
+            )
+            np.testing.assert_allclose(
+                result["normal_xyz"], aligned[node], rtol=0, atol=2e-7
+            )
+            np.testing.assert_allclose(
+                result["grad_phi_xyz"], grad[node], rtol=0, atol=1e-12
+            )
+    assert receipt["records_sha256"] == records.hexdigest()
+    return hashes
+
+
+def scroll_surface(run, d):
+    from winding_field import models
+
+    model = Path(os.environ["SPREZZATURA_WINDING_MODEL"]).resolve(strict=True)
+    models.verify_checkpoint(model, prediction="winding-surface")
+    plan, frame, data = scroll_surface_inputs(d, model)
+    section = plan / "winding-surface/PLAN.json"
+    manifest = section.parent / "winding_tiles.json"
+    evidence = {
+        "model_sha256": models.WINDING_SURFACE_MODEL_SHA,
+        "plan_sha256": sha(plan / "TILES.json"),
+        "windows_sha256": sha(section),
+        "backend": "cpu",
+    }
+    assert not manifest.exists() and not (section.parent / "tiles").exists()
+    with run("scroll surface", plan, "--gpus", "", evidence=evidence) as result:
+        assert result["status"] == "READY" and Path(result["manifest"]) == manifest
+        assert sha(section) == evidence["windows_sha256"]
+        assert sha(plan / "TILES.json") == evidence["plan_sha256"]
+        encoder = models.WindingSurfaceEncoder(path=model, device="cpu", offline=True)
+        hashes = check_surface_maps(
+            section.parent, frame, data, encoder, evidence["model_sha256"]
+        )
+        evidence.update(
+            tile_sha256=hashes,
+            manifest_sha256=sha(manifest),
+            receipt_sha256=sha(section.parent / "winding_receipt.json"),
+            physical_acceptance=False,
+        )
+
+
 def renders(run, d):
     import numpy as np
     from ct_fixture import write_ct
@@ -1542,6 +1760,12 @@ def execute(profile):
 
         blocked.update(BLOCKERS)
         groups = [*BASE, *GROUPS]
+        if "SPREZZATURA_WINDING_MODEL" in os.environ:
+            groups.append(scroll_surface)
+        else:
+            blocked[SURFACE] = (
+                "Requires the pinned Atlas checkpoint in SPREZZATURA_WINDING_MODEL."
+            )
         if os.environ.get("SPREZZATURA_QUAL_MODEL"):
             groups.append(checkpoint)
         else:
@@ -1575,7 +1799,7 @@ def main():
         result = execute(args.profile)
         json.dump(result, out, allow_nan=False, indent=2, sort_keys=True)
         out.write("\n")
-    for row in result["operations"]:
+    for row in [*result["operations"], *result["extensions"]]:
         if row["status"] != "PASS":
             print(
                 row["status"],

@@ -1,0 +1,522 @@
+#include "serve.hpp"
+
+#include "atlas.hpp"
+#include "npz.hpp"
+#include "qual.hpp"
+#include "surface.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace wf::nn {
+namespace {
+
+void require(bool ok, const char* what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+std::size_t whole(const std::string& text, std::size_t least, std::size_t most, const char* what) {
+    require(!text.empty() && text.size() <= 9 && text.find_first_not_of("0123456789") == std::string::npos, what);
+    const std::size_t value = std::stoul(text);
+    require(value >= least && value <= most, what);
+    return value;
+}
+
+// The private duplex socket the host leaves at fd 0.
+struct Host {
+    // False if the host closed the stream before the first byte.
+    bool receive(void* data, std::size_t count, bool may_end = false) {
+        auto* p = static_cast<unsigned char*>(data);
+        for (std::size_t done = 0; done < count;) {
+            const auto n = ::recv(0, p+done, count-done, 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n == 0 && !done && may_end) return false;
+            require(n > 0, "host closed the stream inside a batch");
+            done += std::size_t(n);
+        }
+        return true;
+    }
+    void send(const void* data, std::size_t count) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        for (std::size_t done = 0; done < count;) {
+#ifdef MSG_NOSIGNAL
+            const auto n = ::send(0, p+done, count-done, MSG_NOSIGNAL);
+#else
+            const auto n = ::send(0, p+done, count-done, 0);
+#endif
+            if (n < 0 && errno == EINTR) continue;
+            require(n > 0, "host closed the stream");
+            done += std::size_t(n);
+        }
+    }
+};
+
+// Seconds per stage of a stream worker, written to the staging directory when the host closes.
+class Stages {
+    Backend& backend;
+    std::vector<std::pair<std::string, double>> seconds;
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+public:
+    std::size_t batches = 0, windows = 0;
+    Stages(Backend& b, std::initializer_list<const char*> names) : backend(b) {
+        for (const char* name : names) seconds.push_back({name, 0});
+    }
+    void start() { last = std::chrono::steady_clock::now(); }
+    void mark(const char* name) {
+        backend.wait();
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& [key, value] : seconds)
+            if (key == name) value += std::chrono::duration<double>(now-last).count();
+        last = now;
+    }
+    void write(const std::filesystem::path& directory) const {
+        const auto path = directory/("timing-"+std::to_string(::getpid())+".json");
+        if (std::filesystem::exists(path)) return;
+        std::ofstream out(path);
+        out << "{\"batches\":" << batches << ",\"windows\":" << windows << ",\"seconds\":{";
+        char text[64];
+        for (std::size_t i = 0; i < seconds.size(); ++i) {
+            std::snprintf(text, sizeof text, "%.6f", seconds[i].second);
+            out << (i ? "," : "") << '"' << seconds[i].first << "\":" << text;
+        }
+        out << "}}";
+    }
+};
+
+std::string layout() {
+    const char* text = std::getenv("SPREZZATURA_NN_LAYOUT");
+    return text && *text ? text : "first";
+}
+
+// A checkpoint is trusted by its digest: the published one, or the one the operator names.
+void trust(const Checkpoint& checkpoint, const char* published) {
+    const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
+    require(checkpoint.sha256 == (named && *named ? named : published), "checkpoint SHA-256 mismatch; refusing to load");
+}
+
+std::map<std::string, Array> below(const Checkpoint& checkpoint, const std::string& prefix) {
+    std::map<std::string, Array> out;
+    for (const auto& [name, array] : checkpoint.tensors)
+        if (name.rfind(prefix, 0) == 0) out[name.substr(prefix.size())] = array;
+    return out;
+}
+
+int fibres(const std::vector<std::string>& a) {
+    require(a.size() == 11 && a[4] == "--stream", "usage: qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
+    const std::size_t window = whole(a[5], 1, 1024, "invalid stream geometry");
+    const std::size_t border = whole(a[6], 0, 512, "invalid stream geometry");
+    const std::size_t batch = whole(a[7], 1, 64, "invalid stream geometry");
+    const std::string &precision = a[8], &engine = a[9], &output = a[10];
+    require(window%64 == 0 && border%2 == 0 && 2*border < window, "invalid stream geometry");
+    require((precision == "fp32" || precision == "bf16") && (engine == "eager" || engine == "compile"),
+            "invalid stream options");
+    require(output == "pooled" || output == "both" || output == "nodes", "invalid stream output");
+    require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
+    const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
+        return name.rfind("network_weights/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
+    });
+    trust(checkpoint, QUAL_SHA256);
+    auto backend = make_backend(a[1], precision, layout());
+    const QualNet net(*backend, below(checkpoint, "network_weights/"));
+    const auto multiple = net.multiple();
+    require(window%multiple[0] == 0 && window%multiple[1] == 0 && window%multiple[2] == 0,
+            "the window does not fit the network strides");
+    std::cerr << "sprezzatura-nn: Qual V2, " << net.stages() << " stages, " << backend->describe() << '\n';
+    const std::size_t size = window*window*window;
+    std::vector<std::uint8_t> raw(batch*size), reply;
+    Host host;
+    Stages stages(*backend, {"receive", "normalize", "network", "softmax", "measure", "reply"});
+    host.send("R", 1);
+    unsigned char head[5];
+    while (host.receive(head, 1, true)) {
+        stages.start();  // the wait for the host is not a stage
+        host.receive(head+1, 4);
+        const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
+        require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
+        host.receive(raw.data(), count*size);
+        stages.mark("receive");
+        auto x = backend->bytes({count, 1, window, window, window}, raw.data());
+        backend->standardise(x, 10);
+        stages.mark("normalize");
+        auto logits = net.forward(x);
+        x = {};
+        stages.mark("network");
+        const auto probabilities = backend->fibre_probabilities(logits);
+        logits = {};
+        stages.mark("softmax");
+        reply.clear();
+        if (output == "nodes") {
+            for (std::size_t i = 0; i < count; ++i)
+                for (const auto& nodes : backend->ridge_nodes(probabilities, i, border, {})) {
+                    for (const auto& node : nodes) {
+                        const float* values = node.position;
+                        for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
+                    }
+                    const auto n = std::uint32_t(nodes.size());
+                    const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
+                                                  (unsigned char)(n >> 24)};
+                    reply.insert(reply.end(), length, length+4);
+                    const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
+                    reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+                }
+        } else {
+            require(backend->fibre_bytes(probabilities, border, output == "both", reply),
+                    "Qual V2 returned nonfinite predictions");
+        }
+        stages.mark("measure");
+        host.send("Y", 1);
+        host.send(reply.data(), reply.size());
+        ++stages.batches;
+        stages.windows += count;
+        stages.mark("reply");
+    }
+    stages.write(a[3]);
+    return 0;
+}
+
+// Separable interior border ramp in (0, 1] of a window, at every `ratio`-th voxel.
+std::vector<float> feather(std::array<std::size_t, 3> shape, std::size_t ratio) {
+    std::vector<double> factors[3];
+    for (int a = 0; a < 3; ++a) {
+        const double n = double(shape[std::size_t(a)]), ramp = std::min(16., std::max(1., n/4));
+        for (std::size_t i = 0; i < shape[std::size_t(a)]; i += ratio) {
+            const double edge = std::min(double(i)+.5, n-.5-double(i));
+            factors[a].push_back(std::clamp(edge/ramp, 1e-3, 1.));
+        }
+    }
+    std::vector<float> out;
+    for (const double z : factors[0])
+        for (const double y : factors[1])
+            for (const double x : factors[2]) out.push_back(float(z*y*x));
+    return out;
+}
+
+std::vector<std::uint8_t> archive(const WindingNodes& w, const std::vector<float>& weights) {
+    const std::vector<std::size_t> grid(w.nodes.begin(), w.nodes.end());
+    auto vectors = grid, channels = grid;
+    vectors.push_back(3);
+    channels.push_back(w.channels);
+    Npz npz;
+    npz.add("surface_prob", "<f4", grid, w.surface_prob.data(), w.surface_prob.size()*4);
+    npz.add("normal_xyz", "<f4", vectors, w.normal_xyz.data(), w.normal_xyz.size()*4);
+    npz.add("phase", "<f4", grid, w.phase.data(), w.phase.size()*4);
+    npz.add("grad_phi_xyz", "<f8", vectors, w.grad_phi_xyz.data(), w.grad_phi_xyz.size()*8);
+    npz.add("feather", "<f4", grid, weights.data(), weights.size()*4);
+    // The surface model has no embedding: its archives leave the array out.
+    if (w.channels) npz.add("embedding", "<f2", channels, w.embedding.data(), w.embedding.size()*2);
+    return npz.finish();
+}
+
+// True if the backend runs a convolution in its storage type. Older GPUs have no bfloat16 convolution.
+bool convolves(Backend& backend) try {
+    Array weight{{8, 8, 3, 3, 3}, std::vector<float>(8*8*27, 0.f)};
+    const std::vector<float> zeros(8*8*8*8, 0.f);
+    backend.apply(backend.convolution(weight, nullptr, {1, 1, 1}, {1, 1, 1}, false),
+                  backend.upload({1, 8, 8, 8, 8}, zeros.data()));
+    backend.wait();
+    return true;
+} catch (const std::runtime_error&) {
+    return false;
+}
+
+// A winding-surface model of either generation on its backend.
+struct Winding {
+    std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the v2 phase refinement
+    std::unique_ptr<AtlasNet> first;         // winding-surface: band, normal, phase and embedding heads
+    std::unique_ptr<SurfaceNet> second;      // winding-surface v2: band, orientation tensor and integer phase
+    float floor = 255;                       // least deviation of the v2 standardisation
+    std::size_t channels = 0;                // embedding channels
+
+    Winding(const std::string& device, const std::string& path) {
+        const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
+            return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
+                   name.find(".all_modules.") == std::string::npos;
+        });
+        const bool averaged = checkpoint.tensors.count("ema_model/heads.Q.0.weight") > 0;
+        const bool surface = averaged || checkpoint.tensors.count("model/heads.Q.0.weight") > 0;
+        trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
+        // The default precision of the PyTorch worker: bf16 on CUDA, fp32 on the CPU.
+        const char* asked = std::getenv("SPREZZATURA_NN_PRECISION");
+        std::string precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
+        backend = make_backend(device, precision, layout());
+        if (!(asked && *asked) && precision == "bf16" && !convolves(*backend)) {
+            std::cerr << "sprezzatura-nn: this GPU has no bfloat16 convolution; the network runs in fp32\n";
+            precision = "fp32";
+            backend = make_backend(device, precision, layout());
+        }
+        if (surface) {
+            // The published inference code loads the averaged weights.
+            const auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
+            const auto record = [&](const char* name, const char* otherwise) {
+                const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
+                return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;
+            };
+            require(record("decoder_96_only", "false") == "false" && record("vit_attention_mode", "full") == "full",
+                    "this variant of winding-surface v2 is not supported");
+            const std::size_t grid = whole(record("pooled_phasor_grid", "0"), 4, 64,
+                                           "the checkpoint has no pooled phasor head");
+            char* end = nullptr;
+            const std::string text = record("pooled_phasor_max_turns", "0.55");
+            const float turns = std::strtof(text.c_str(), &end);
+            require(end != text.c_str() && !*end && turns > 0 && turns <= 8, "invalid phasor record");
+            const char* input = std::getenv("SPREZZATURA_NN_SURFACE_INPUT");
+            const std::string scale = input && *input ? input : "scaled";
+            require(scale == "scaled" || scale == "raw", "SPREZZATURA_NN_SURFACE_INPUT is scaled or raw");
+            floor = scale == "raw" ? 1.f : 255.f;
+            if (precision == "bf16") fine = make_backend(device, "fp32", layout());
+            second = std::make_unique<SurfaceNet>(Loader(*backend, weights, "winding-surface v2"),
+                                                  fine ? *fine : *backend, weights, grid, turns);
+            std::cerr << "sprezzatura-nn: winding-surface v2, phasor lattice " << grid << ", " << scale << " input, "
+                      << backend->describe() << '\n';
+            return;
+        }
+        // Weights: the model state, then the averaged parameters of the same name and shape.
+        std::map<std::string, Array> weights;
+        const auto clean = [](std::string name) {
+            for (std::size_t at; (at = name.find("_orig_mod.")) != std::string::npos;) name.erase(at, 10);
+            return name;
+        };
+        bool prefixed = false;
+        for (const auto& [name, array] : checkpoint.tensors)
+            if (name.rfind("model/", 0) == 0 && clean(name.substr(6)).rfind("winding.", 0) == 0) prefixed = true;
+        for (const char* group : {"model/", "ema/"})
+            for (const auto& [name, array] : checkpoint.tensors) {
+                if (name.rfind(group, 0) != 0) continue;
+                std::string key = clean(name.substr(std::strlen(group)));
+                if (prefixed) {
+                    if (key.rfind("winding.", 0) != 0) continue;
+                    key = key.substr(8);
+                }
+                const auto known = weights.find(key);
+                if (group[0] == 'm') weights[key] = array;
+                else if (known != weights.end() && known->second.shape == array.shape) known->second = array;
+            }
+        std::vector<int> dilations;
+        for (const char* group : {"cfg/", "args/"}) {
+            if (!dilations.empty()) break;
+            for (std::size_t i = 0;; ++i) {
+                const auto it = checkpoint.scalars.find(std::string(group) + "token_refine_dilations/" + std::to_string(i));
+                if (it == checkpoint.scalars.end()) break;
+                dilations.push_back(int(whole(it->second, 1, 64, "invalid token refinement dilation")));
+            }
+        }
+        first = std::make_unique<AtlasNet>(Loader(*backend, weights, "winding-surface"), dilations);
+        channels = first->embedding_channels();
+        std::cerr << "sprezzatura-nn: winding-surface, embedding " << channels
+                  << (first->half_resolution_heads() ? ", half resolution heads, " : ", full resolution heads, ")
+                  << backend->describe() << '\n';
+    }
+
+    // The sides of the network input of a window. The first model pads to multiples of 8;
+    // the surface model takes cubes.
+    std::array<std::size_t, 3> padded(std::array<std::size_t, 3> shape) const {
+        if (first) return {(shape[0]+7)/8*8, (shape[1]+7)/8*8, (shape[2]+7)/8*8};
+        const std::size_t step = second->multiple();
+        const std::size_t side = std::max(second->least(), (std::max({shape[0], shape[1], shape[2]})+step-1)/step*step);
+        return {side, side, side};
+    }
+    // The network input of one window: the first model repeats the last voxel of each axis
+    // (numpy.pad(mode="edge")), the surface model fills with zeros as the published inference code.
+    void pad(const std::uint8_t* ct, std::array<std::size_t, 3> shape, std::array<std::size_t, 3> size,
+             std::uint8_t* out) const {
+        if (second) std::fill(out, out+size[0]*size[1]*size[2], std::uint8_t(0));
+        for (std::size_t z = 0; z < (first ? size[0] : shape[0]); ++z)
+            for (std::size_t y = 0; y < (first ? size[1] : shape[1]); ++y) {
+                const auto* row = ct + (std::min(z, shape[0]-1)*shape[1] + std::min(y, shape[1]-1))*shape[2];
+                auto* target = out + (z*size[1]+y)*size[2];
+                std::copy(row, row+shape[2], target);
+                if (first) std::fill(target+shape[2], target+size[2], row[shape[2]-1]);
+            }
+    }
+    // Band logits, normal, phase and embedding of a batch of padded windows.
+    WindingMaps maps(const Tensor& ct) const {
+        if (first) return first->forward(ct);
+        auto found = second->forward(ct, floor);
+        WindingMaps out;
+        out.normal = backend->orientation_normal(found.orientation);
+        out.band = std::move(found.band);
+        out.phase = std::move(found.phase);
+        out.embedding.shape = {ct.shape.n, 0, ct.shape.d, ct.shape.h, ct.shape.w};
+        return out;
+    }
+};
+
+int winding(const std::vector<std::string>& a) {
+    require(a.size() == 10 && a[4] == "--stream",
+            "usage: winding-surface DEVICE CHECKPOINT STAGE --stream RATIO SPACING_UM INVALID BATCH ENGINE");
+    const std::size_t ratio = whole(a[5], 1, 64, "invalid winding stream options");
+    const std::size_t batch = whole(a[8], 1, 64, "invalid winding stream options");
+    require(a[9] == "eager" || a[9] == "compile", "invalid winding stream options");
+    char* end = nullptr;
+    const double spacing = std::strtod(a[6].c_str(), &end);
+    require(end != a[6].c_str() && !*end && std::isfinite(spacing) && spacing > 0, "invalid winding stream options");
+    const int invalid = a[7] == "none" ? -1 : int(whole(a[7], 0, 255, "invalid winding stream options"));
+    const Winding model(a[1], a[2]);
+    const auto& backend = model.backend;
+    Host host;
+    Stages stages(*backend, {"receive", "network", "reduce", "reply"});
+    host.send("R", 1);
+    struct Request {
+        std::array<std::size_t, 3> shape;
+        bool air;
+        std::vector<std::uint8_t> ct;
+    };
+    unsigned char head[5];
+    while (host.receive(head, 1, true)) {
+        stages.start();
+        host.receive(head+1, 4);
+        const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
+        require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
+        std::vector<Request> windows(count);
+        for (auto& w : windows) {
+            unsigned char raw[16];
+            host.receive(raw, 16);
+            std::uint32_t values[4];
+            for (int i = 0; i < 4; ++i)
+                values[i] = raw[4*i] | raw[4*i+1] << 8 | raw[4*i+2] << 16 | std::uint32_t(raw[4*i+3]) << 24;
+            for (int i = 0; i < 3; ++i) {
+                require(values[i] >= 2 && values[i] <= 1024, "invalid winding window");
+                w.shape[std::size_t(i)] = values[i];
+            }
+            require(values[3] <= 1, "invalid winding window");
+            w.air = values[3];
+            w.ct.resize(w.shape[0]*w.shape[1]*w.shape[2]);
+            host.receive(w.ct.data(), w.ct.size());
+        }
+        stages.mark("receive");
+        std::vector<std::vector<std::uint8_t>> replies(count);
+        for (std::size_t i = 0; i < count; ++i)
+            if (windows[i].air) {
+                WindingNodes empty;
+                std::size_t nodes = 1;
+                for (int k = 0; k < 3; ++k) nodes *= empty.nodes[std::size_t(k)] = (windows[i].shape[std::size_t(k)]+ratio-1)/ratio;
+                empty.channels = model.channels;
+                empty.surface_prob.assign(nodes, 0);
+                empty.phase.assign(nodes, 0);
+                empty.normal_xyz.assign(3*nodes, 0);
+                empty.grad_phi_xyz.assign(3*nodes, 0);
+                empty.embedding.assign(nodes*empty.channels, 0);
+                replies[i] = archive(empty, feather(windows[i].shape, ratio));
+            }
+        // Windows with one network input size run as one batch.
+        std::vector<bool> done(count, false);
+        for (std::size_t first = 0; first < count; ++first) {
+            if (done[first] || windows[first].air) continue;
+            const auto padded = model.padded(windows[first].shape);
+            const std::size_t voxels = padded[0]*padded[1]*padded[2];
+            std::vector<std::size_t> group;
+            for (std::size_t i = first; i < count; ++i)
+                if (!done[i] && !windows[i].air && model.padded(windows[i].shape) == padded) {
+                    group.push_back(i);
+                    done[i] = true;
+                }
+            std::vector<std::uint8_t> bytes(group.size()*voxels);
+            for (std::size_t g = 0; g < group.size(); ++g)
+                model.pad(windows[group[g]].ct.data(), windows[group[g]].shape, padded, bytes.data() + g*voxels);
+            const auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
+            stages.mark("network");
+            for (std::size_t g = 0; g < group.size(); ++g) {
+                const auto& window = windows[group[g]];
+                const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
+                                                          window.shape, window.ct.data(), ratio, spacing, invalid);
+                require(nodes.finite, "winding-surface returned nonfinite predictions");
+                replies[group[g]] = archive(nodes, feather(window.shape, ratio));
+            }
+            stages.mark("reduce");
+        }
+        host.send("Y", 1);
+        for (const auto& reply : replies) {
+            unsigned char length[8];
+            for (int i = 0; i < 8; ++i) length[i] = (unsigned char)(std::uint64_t(reply.size()) >> (8*i));
+            host.send(length, 8);
+            host.send(reply.data(), reply.size());
+        }
+        ++stages.batches;
+        stages.windows += count;
+        stages.mark("reply");
+    }
+    stages.write(a[3]);
+    return 0;
+}
+
+// Model maps of uint8 cubes of side SIDE on stdin. For each cube, float32 on stdout: the band
+// logits, the five orientation channels, the phase and the half-resolution aligned phase.
+// A tool to compare the surface model with the published implementation.
+int surface_maps(const std::vector<std::string>& a) {
+    require(a.size() == 4, "usage: surface-maps DEVICE CHECKPOINT SIDE");
+    const std::size_t side = whole(a[3], 8, 1024, "invalid side");
+    const Winding model(a[1], a[2]);
+    require(bool(model.second), "surface-maps needs a winding-surface v2 checkpoint");
+    std::vector<std::uint8_t> ct(side*side*side);
+    while (std::cin.read(reinterpret_cast<char*>(ct.data()), std::streamsize(ct.size()))) {
+        const auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()), model.floor);
+        for (const Tensor* map : {&maps.band, &maps.orientation, &maps.phase, &maps.coarse}) {
+            const auto values = model.backend->download(*map);
+            std::cout.write(reinterpret_cast<const char*>(values.data()), std::streamsize(values.size()*4));
+        }
+    }
+    require(std::cin.gcount() == 0, "short input");
+    std::cout.flush();
+    return 0;
+}
+
+// Ridge nodes of float32 probabilities [2, W, W, W] on stdin; for each family a
+// uint32 count and the nodes on stdout. A tool to compare backends.
+int ridge(const std::vector<std::string>& a) {
+    require(a.size() == 4, "usage: ridge DEVICE WIDTH BORDER");
+    const std::size_t width = whole(a[2], 16, 1024, "invalid width"), border = whole(a[3], 8, 511, "invalid border");
+    std::vector<float> values(2*width*width*width);
+    std::cin.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size()*4));
+    require(std::size_t(std::cin.gcount()) == values.size()*4, "short input");
+    auto backend = make_backend(a[1], "fp32", "first");
+    const auto p = backend->upload({1, 2, width, width, width}, values.data());
+    for (const auto& nodes : backend->ridge_nodes(p, 0, border, {})) {
+        const auto n = std::uint32_t(nodes.size());
+        std::cout.write(reinterpret_cast<const char*>(&n), 4);
+        std::cout.write(reinterpret_cast<const char*>(nodes.data()), std::streamsize(nodes.size()*sizeof(flow::RidgeNode)));
+    }
+    return 0;
+}
+
+int inspect(const std::vector<std::string>& a) {
+    require(a.size() == 2, "usage: inspect CHECKPOINT");
+    const auto checkpoint = read_checkpoint(a[1], [](const std::string&) { return true; });
+    std::cout << "sha256 " << checkpoint.sha256 << '\n';
+    for (const auto& [name, array] : checkpoint.tensors) {
+        std::cout << name;
+        for (const auto n : array.shape) std::cout << ' ' << n;
+        std::cout << '\n';
+    }
+    for (const auto& [name, value] : checkpoint.scalars)
+        std::cout << name << " = " << (value.size() > 80 ? value.substr(0, 80) + "..." : value) << '\n';
+    return 0;
+}
+
+} // namespace
+
+int command(const std::vector<std::string>& args) {
+    require(!args.empty(), "usage: sprezzatura-nn qual-v2|winding-surface|inspect|surface-maps|selftest ...");
+    static_assert(sizeof(flow::RidgeNode) == 40);
+    if (args[0] == "qual-v2") return fibres(args);
+    if (args[0] == "winding-surface") return winding(args);
+    if (args[0] == "inspect") return inspect(args);
+    if (args[0] == "ridge") return ridge(args);
+    if (args[0] == "surface-maps") return surface_maps(args);
+    if (args[0] == "selftest") {
+        require(args.size() >= 2 && args.size() <= 4, "usage: selftest DEVICE [fp32|bf16] [first|last]");
+        return selftest(args[1], args.size() > 2 ? args[2] : "fp32", args.size() > 3 ? args[3] : "first");
+    }
+    throw std::runtime_error("unknown command " + args[0]);
+}
+
+} // namespace wf::nn

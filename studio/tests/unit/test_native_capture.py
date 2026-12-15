@@ -134,7 +134,7 @@ def test_native_capture(tmp_path, monkeypatch, case):
     monkeypatch.setattr(subprocess, "check_output", output)
     monkeypatch.setattr(candidate, "check_inputs", lambda *_: None)
     monkeypatch.setattr(freeze, "capture_contract", lambda *_: ({}, {}))
-    matrix = tmp_path / "docs/migration/compatibility.csv"
+    matrix = tmp_path / "records/compatibility.csv"
     matrix.parent.mkdir(parents=True)
     matrix.write_text("operation_id,host_digest\nwf.run,reviewed\n")
     snapshot = {

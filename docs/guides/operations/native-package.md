@@ -61,7 +61,7 @@ with the same name as the archive without the `.tar.gz` suffix.
 
 | Binary archive | Payload |
 | --- | --- |
-| `sprezzatura-cli.tar.gz` | `bin/sprezzatura` |
+| `sprezzatura-cli.tar.gz` | `bin/sprezzatura` and, with `WF_NN=ON`, `bin/sprezzatura-nn` |
 | `sprezzatura-sdk.tar.gz` | `lib/libsprezzatura.so`, both static libraries, headers under `include/wf` and `include/sprezzatura`, catalogue and CMake package |
 | `sprezzatura-cpp.tar.gz` | Both payloads |
 

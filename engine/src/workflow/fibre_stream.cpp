@@ -1295,6 +1295,39 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     for (auto& worker : workers)
         try { worker->finish(); } catch (const std::exception&) { clean = false; }
     std::error_code ec;
+    // A worker may leave its seconds per stage. They are a report: a missing or
+    // malformed file leaves the receipt without them.
+    {
+        std::map<std::string, double> stages;
+        std::uint64_t batches = 0, files = 0;
+        try {
+            for (const auto& entry : fs::directory_iterator(stage)) {
+                const auto name = entry.path().filename().string();
+                if (name.rfind("timing-", 0) != 0 || entry.path().extension() != ".json") continue;
+                const auto record = read_json(entry.path());
+                batches += record.at("batches").size_value();
+                for (const auto& [key, value] : record.at("seconds").object()) {
+                    const double seconds = value.number();
+                    require(std::isfinite(seconds) && seconds >= 0, "invalid worker stage time");
+                    stages[key] += seconds;
+                }
+                ++files;
+            }
+        } catch (const std::exception&) { files = 0; }
+        if (files) {
+            Json::Object times;
+            for (const auto& [key, seconds] : stages) {
+                char value[64];
+                std::snprintf(value, sizeof value, "%.3f", seconds);
+                times[key] = Json(Json::Number{value});
+            }
+            Json::Object summary;
+            summary["workers"] = whole(files);
+            summary["batches"] = whole(batches);
+            summary["seconds"] = Json(times);
+            report["worker_stages"] = Json(summary);
+        }
+    }
     fs::remove_all(stage, ec);
     fs::rename(out/"fibres.partial", out/"fibres.bin");
     const bool with_pairs = fs::exists(out/"pairs.partial");

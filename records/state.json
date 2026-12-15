@@ -2953,6 +2953,33 @@
     "checks": ["workflow-fibre_pairs"],
     "limits": "Resident runs only. Weights uncalibrated. No pairs of a real scan have run."
   },
+  "native_model_worker": {
+    "date": "2026-12-15",
+    "scope": "sprezzatura-nn serves the fibre stream and the winding stream without Python: checkpoint reader, CPU reference backend, CUDA backend, Qual V2, atlas_joint_192_v4 and winding-surface v2 networks, ridge nodes and winding nodes. The fibre receipt reports worker stage times.",
+    "requirements": [
+      "SDK-108",
+      "SDK-109",
+      "SDK-110",
+      "SDK-111",
+      "SDK-112",
+      "SDK-113",
+      "SDK-114",
+      "SDK-115",
+      "SDK-116",
+      "SDK-117"
+    ],
+    "cpu": "PASS",
+    "cuda": "GTX 1660, nvcc 13.5, cuDNN 9.28: self-test of 31 operations PASS in fp32, both layouts; bf16 convolution not supported by that GPU; published winding-surface v2 checkpoint within 6.8e-4 of PyTorch fp32 in phase on four 175A windows of side 96; A100, nvcc 13.0, cuDNN 9.14, fused attention: v2 checkpoint in bf16 within a median of 5.6e-3 of PyTorch bf16 in phase on four 175A windows of side 192, 0.32 s for a window against 0.33 s to 0.36 s in PyTorch; Qual and the first winding-surface network NOT_RUN",
+    "checks": [
+      "nn",
+      "nn-selftest-fp32-first",
+      "nn-selftest-fp32-last",
+      "nn-selftest-bf16-first",
+      "nn-selftest-bf16-last",
+      "workflow-fibre_stream"
+    ],
+    "limits": "No timing of a whole scroll. Agreement with PyTorch was measured by hand on small test models with random weights, for winding-surface v2 against the published implementation. No field was built from v2 windows."
+  },
   "colab_notebook_collection": {
     "date": "2026-12-15",
     "scope": "15 Google Colab GPU notebooks across 5 workflow stage directories plus notebooks/README.md index documented under ASD-STE100 Issue 9; prepared_cpu.ipynb and prepared_mesh.ipynb preserved byte-identical.",

@@ -18,17 +18,22 @@ the science service. It removes the project and database when it exits.
 
 | Check | Expected result |
 | --- | --- |
-| CLI and worker | The CLI digest and 59 operations match the [host matrix](../../records/compatibility.csv). The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
+| CLI and worker | The installed CLI digest matches the [active matrix](../../records/compatibility.csv). It retains the [original 59 operation IDs and invocations](../../records/compatibility-59.csv) and adds `wf.scroll_surface`. The installed parsers accept the arguments from the adapters. The worker selects the expected command or Python module. |
 | Catalog | REST and MCP return the same operations and 71 recipes. Each recipe exposes the parser parameters. The generated client and the Catalog, Plan and Run screens reference the expected routes. |
 | Empty project | REST and MCP reject execution. They return 45 invalid plans, 25 missing input errors and one missing mesh source error. |
-| Run actions | The API queues 11 stage requests and one resume request on synthetic runs. An MCP retry returns the original receipt. |
+| Run actions | The API queues the original 11 stage requests and one resume on synthetic runs. It separately queues `scroll surface` on a scroll plan. An MCP retry returns the original receipt. |
 | Invalid requests | Both interfaces reject client output paths and a resume request on a completed run. Each adapter rejects an unknown option. |
 
-The JSON report records the contract digest, the matrix hash and the results for
+The [host replay](../../records/evidence/host-routes-60.json) records the contract digest, the matrix hash and the results for
 each operation. `HOST_CHECKS_PASSED` applies only to the checks in this table.
 The report keeps `qualified` false. The replay does not launch containers, use
 a browser or run the scientific commands. Run the separate browser checks and
 the [qualification campaign](qualification.md) for those results.
+
+The Studio candidate tests also verify project roles, server-owned paths,
+workspace binding and worker claim. The worker rechecks the original plan and
+window digests before dispatch and at publication. The API binds the manifest to
+tile bytes, the v2 run identity, ordered sidecar hashes and grid metadata. Its numerical state remains `UNMEASURED`.
 
 ## Run the installed operations on synthetic inputs
 
@@ -51,13 +56,16 @@ export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
 
 The CPU profile requires successful execution and product checks for 55
 operations. It also requires success for each optional case with supplied
-inputs. The default profile (`all`) requires all 59. Use a fresh output
+inputs. The default profile (`all`) requires all 59 historical products and
+the `scroll surface` product. The runner reports the latter under `extensions`,
+outside the original counts. A missing checkpoint remains `BLOCKED`. Use a fresh output
 path for every attempt. The [research checks](../../tools/qualification/operation_research.py)
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
 | Additional operation | Local inputs |
 | --- | --- |
+| `scroll surface` | Set `SPREZZATURA_WINDING_MODEL` to the pinned Atlas checkpoint. The replay checks the manifest, CT and tile digests and compares two overlapping reduced windows with full-resolution CPU predictions. |
 | `models` | Set `SPREZZATURA_QUAL_MODEL` to the pinned Qual V2 checkpoint. The check compares its digest with the CLI pin. |
 | `constant-sheet flatten`, `constant-sheet import-native` | Set `SPREZZATURA_CHECKPOINT_APP` to the verified AppRun for the `installed-2f89bfc9` recipe. Use the required cgroup v2 memory and swap limits. The importer reads the fresh flattening checkpoint. |
 | `surface-geometry-check` | Extract the two pinned Helena scripts as described below. The check verifies their digests, the gate receipt and the fold mask on the planar chart. |

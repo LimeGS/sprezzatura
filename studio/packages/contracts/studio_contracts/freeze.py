@@ -73,6 +73,7 @@ CLASSIFICATION = {
     "run-watch": "wrapper",
     "scroll.plan": "user",
     "scroll.tiles": "user",
+    "scroll.surface": "user",
     "scroll.merge": "user",
     "scroll.render-ct": "user",
     "scroll.site": "user",
@@ -484,6 +485,8 @@ def _op(
             "extract-range",
         }:
             parameters[name]["value_kind"] = "path"
+    if key == "scroll.surface":
+        parameters["plan"]["value_kind"] = "path"
     if "fibre_long_lags_um" in parameters:
         parameters["fibre_long_lags_um"]["value_kind"] = "float_list"
     operation_id = OPERATION_ID.get(key, key.replace("-", "_").replace(".", "_"))

@@ -97,6 +97,7 @@ endif()
 
 if(TARGET sprezzatura_sdk)
   add_executable(sdk_test sdk.cpp)
+  target_compile_features(sdk_test PRIVATE cxx_std_20)
   target_link_libraries(sdk_test PRIVATE sprezzatura_sdk Threads::Threads)
   set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sdk_test)

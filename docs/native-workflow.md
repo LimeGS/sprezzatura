@@ -361,7 +361,10 @@ up to 65,536 nodes and 131,072 rows. The spill profile admits up to 16,777,216 n
 within its separate byte, row and term budgets. See the
 [storage limits](native.md#wfrows1). A session with AMG admits at most
 8,192 nodes and 32,768 rows. Even with `spill_rows`, the ordinary `run`
-path materializes observations and constraints in RAM. Use
+path materializes observations and constraints in RAM during preparation.
+Plain quadratic spill sessions with an implicit gauge now use
+[strip verification and paged publication](native-stream-verify.md)
+on resume. Use
 [map_grid](native-resample.md) for calibrated maps with a different
 pitch or origin. Check [disk workflow](native-volume.md) memory limits
 separately. Staging only the required Zarr chunks avoids hashing a

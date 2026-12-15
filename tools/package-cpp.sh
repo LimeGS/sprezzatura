@@ -90,6 +90,7 @@ archive() {
 }
 mv "$source_dir/apps/native/README.md" "$source_dir/README.md"
 mv "$source_dir/apps/native/Dockerfile" "$source_dir/Dockerfile"
+bash tests/check-native-image.sh "$source_dir"
 archive "$source_dir"
 
 if [[ -n $build ]]; then

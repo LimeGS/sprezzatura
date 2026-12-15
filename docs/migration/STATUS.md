@@ -3,6 +3,62 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paged hard anchors · 15 December 2026
+
+The [capacity regression](../native-stream-verify.md) reproduced an
+allocation failure during resume with one hard anchor. The updated
+CPU session resumed and verified both 228,004-node fields at 44 MiB
+per process with exact values, zero residual and zero anchor error.
+The check covers the implicit gauge and one full-grid NPY anchor source
+with no other constraints. Preparation ran outside the limit. Other
+constraint layouts, AMG and the full scientific campaign remain open.
+
+## Restored mesh binding · 15 December 2026
+
+The [local recovery run](evidence/restore-mesh.json) matched 37 tables,
+49 rows and 146 files. The isolated CLI reader checked the one API entry
+marked `unknown_receipt`, the mesh database binding at `meshes/RUN.json`,
+against the SQLite database and manifest before backup and after restore.
+A separate reader check rejected changes to each of the three files.
+The API still verified ten of eleven entries. This [rehearsal](studio-loopback.md)
+used a local issuer and host CLI. Docker execution, deployed PostgreSQL,
+OIDC, remote workers and scientific acceptance remain open.
+
+## Restored artifact identity · 15 December 2026
+
+The [local PostgreSQL rehearsal](evidence/restore-index.json) matched
+eleven unique artifact paths, IDs, kinds, sizes, hashes and verification
+flags before backup and after the HTTPS API restart. The API marked ten
+as verified, including the field receipt. One `unknown_receipt` remains
+unverified. A matching digest proves preservation of its bytes only.
+The [test](studio-loopback.md) rejected duplicate and aliased paths in
+unit cases. Deployed service and scientific checks remain open.
+
+## CPU evidence for PR 43 · 15 December 2026
+
+**Software work remains open.** The [state record](state.json) identifies
+the tested code. Earlier reports describe prior revisions.
+
+- All 82 native tests, six installed geometry tests, 69 symmetric and 52
+  ordinary fold windows passed. Six helical and five parallel fibre cases
+  passed. The pinned affine fit still fails at 58 chains. The two bounds
+  conflict at 714 nodes. The [isolated proposal](../native-correction.md)
+  preserves both bounds. It has no effect on the pinned comparison.
+- [Session recovery](../native-stream-verify.md) reproduced 228,004 exact
+  values with 44 MiB per resume and verification process. Initial preparation
+  ran outside the limit. The capacity and disk exhaustion and process kill
+  tests passed. AMG, constrained sessions and preparation retain resident data.
+- The [selected product run](evidence/selected-products-43.json) exercised
+  the twelve previously missing operations in an isolated Linux guest with
+  a memory limit and zero swap. It used the C++ SLIM test adapter for surface
+  export and the pinned historical binary for flattening. The other 47 did
+  not run in that receipt. A broader CPU attempt had missing modules and
+  no final receipt. A single 59-operation campaign remains open.
+- The [local recovery check](evidence/local-recovery-43.json) restored
+  37 PostgreSQL tables and 146 files. The check matched 11 restored files
+  to the API sizes and hashes and checked the field verification flag. The worker refused a missing image. Deployed Docker,
+  PostgreSQL, OIDC and remote worker acceptance remain open.
+
 ## Scientific checks and paging · 14 December 2026
 
 **Software work remains open.** The [source inventory](science-inventory.md)
@@ -13,6 +69,22 @@ does not establish equivalence. Earlier entries below describe prior cuts.
 
 ### Evidence from this Linux CPU integration
 
+The following checks used code from [PR 41](https://github.com/LimeGS/sprezzatura/pull/41).
+The [state record](state.json) identifies the tested tree. Counts from
+different campaigns can overlap.
+
+- The clean standalone source archive passed 81 tests. The installed
+  CLI and MCP checks passed with a competing executable on the search path.
+  Recovery preserved the previous checkpoint after disk exhaustion and
+  forced process termination.
+- The single-process Core run with coverage and an initial CLI batch
+  exited with code 137. Eleven smaller Core runs passed all 1,720 distinct
+  cases without coverage. Triton used the CPU interpreter. The five-step
+  restart campaign passed, including 171 Core and 103 CLI tests.
+- Of 439 selected CLI cases, 437 passed. The two skipped spiral turns
+  failed on rerun with the verified historical Flatboi image. The chart
+  records show memory admission errors. A separate historical SLIM suite
+  passed 10 tests and failed 6. These failures remain open.
 - All 82 native tests passed with CT and HTTP enabled. The 18 installed
   field and SDK suites, 40 Qual and geometry adapter checks, 12 AMG cases
   and the five steps of the CT campaign passed. The installed Python
@@ -37,22 +109,31 @@ does not establish equivalence. Earlier entries below describe prior cuts.
 
 The [paged solver](../native-sweeps.md) and [streamed audit](../native-stream-verify.md)
 handled 524,288 pairs under a 128 MiB address-space limit. This excludes
-disk and the OS page cache. The solver supports grouped rows, with a
-resident window, group metadata and, for AMG, matrix fill and hierarchy.
+disk and the OS page cache. The iterative case used 216 windows and
+7,077,888 observed nodes. The maximum absolute error was `5.08e-13`.
+A stationary Qual input used 576 windows and 16,842,752 observed nodes
+under the same limit. Both checks replayed identically.
+
+The solver streams grouped rows. It keeps a window and group metadata
+in memory. AMG also retains the sparse matrix and hierarchy.
 The FP64 [CUDA replay](../field-cuda.md#paged-schwarz-rows) uses Jacobi
 and host row projections. NVCC 13.0.88 built the sm_75 library. Execution
 on a device is pending. Persistent sessions and checks outside the
 quadratic, aligned-grid audit can still load the full problem.
 
 All 59 [host routes](operation-replay.md) passed contract checks.
-The separate installed CLI product campaign on synthetic data failed.
+The installed CLI product campaign on synthetic data reached 45 passes
+on its first run. A retry exited with code 137. The final run used a
+larger scratch volume and the verified Qual V2 checkpoint. Atlas
+verification and the model digest check both passed. The campaign
+still failed with the following results.
 
 | Result | Count | Scope |
 | --- | ---: | --- |
-| Passed | 45 | Products or command diagnostics checked |
-| Failed | 5 | Four memory admission failures with no visible cgroup mount and one atlas disk reserve failure |
+| Passed | 47 | Products or command diagnostics checked |
+| Failed | 4 | Memory admission refused constant-sheet preparation, sheet export, surface probe and TIFXYZ with no visible cgroup mount |
 | Unexecuted | 5 | Setup or prerequisite failures |
-| Blocked | 4 | Pinned Qual V2 model, two operations with historical AppRun and enforced cgroup limits, original Helena tools and pins |
+| Blocked | 3 | Two operations with historical AppRun and enforced cgroup limits, original Helena tools and pins |
 
 The portable CPU matrix also failed memory admission. Resource guards
 remain active. The [local service rehearsal](studio-loopback.md) exercised

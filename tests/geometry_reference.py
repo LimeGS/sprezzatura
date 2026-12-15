@@ -151,8 +151,21 @@ class Geometry(unittest.TestCase):
             with self.subTest(smoothing_um=width):
                 self.compare_fold(4, 1, width, ((0, 7), (0, 20), (-13, 20), (-4, 16)))
 
+    def test_symmetric_folds(self) -> None:
+        for columns in (32, 45, 64, 127, 256):
+            for width in FOLD_WIDTHS:
+                with self.subTest(columns=columns, smoothing_um=width):
+                    self.compare_fold(5, 3, width, ((0, 7),), columns)
+
+    def test_wide_symmetric_folds(self) -> None:
+        # Include one kernel-only packed transform, and one whose padded
+        # angular length also packs the data transform.
+        for columns, width in ((1024, 6), (1025, 8.5), (2048, 9), (10000, 12)):
+            with self.subTest(columns=columns, smoothing_um=width):
+                self.compare_fold(5, 3, width, ((0, 7),), columns)
+
     def probe_symmetric_folds(self) -> None:
-        """Strict diagnostic for equal radial distances, run explicitly by name."""
+        """Keep the original 32-column diagnostic callable by name."""
         for width in FOLD_WIDTHS:
             with self.subTest(smoothing_um=width):
                 self.compare_fold(5, 3, width, ((0, 7),))
@@ -163,17 +176,20 @@ class Geometry(unittest.TestCase):
         outer_first: int,
         width: float,
         windows: tuple[tuple[int, int], ...],
+        columns: int = 32,
     ) -> None:
         def strip(
             low: float, high: float, radius: float
         ) -> tuple[np.ndarray, np.ndarray]:
-            theta, z = np.meshgrid((np.arange(32) + 0.5) * np.pi / 16, [low, high])
+            theta, z = np.meshgrid(
+                (np.arange(columns) + 0.5) * np.pi / (columns / 2), [low, high]
+            )
             v = np.stack((radius * np.cos(theta), radius * np.sin(theta), z), axis=2)
-            i = np.arange(31)
+            i = np.arange(columns - 1)
             f = np.vstack(
                 (
-                    np.column_stack((i, i + 1, i + 33)),
-                    np.column_stack((i, i + 33, i + 32)),
+                    np.column_stack((i, i + 1, i + columns + 1)),
+                    np.column_stack((i, i + columns + 1, i + columns)),
                 )
             )
             return v.reshape(-1, 3), f
@@ -185,7 +201,7 @@ class Geometry(unittest.TestCase):
         self.write_mesh(v, f)
         axis = [[0, 0, -16], [0, 0, 20]]
         recipe = {
-            "nth": 32,
+            "nth": columns,
             "umbilicus": axis,
             "smoothing_um": width,
             "min_area_mm2": 0,
@@ -208,7 +224,7 @@ class Geometry(unittest.TestCase):
                 }
                 spiral = {
                     "umbilicus": axis,
-                    "columns": 32,
+                    "columns": columns,
                     "rows": rows,
                     "z_start": start,
                     "z_step": 1,
@@ -224,17 +240,17 @@ class Geometry(unittest.TestCase):
                     "surface": {"spiral": spiral},
                 }
                 root = (
-                    self.invoke("run", job, f"fold-{width}-{start}-{rows}")
+                    self.invoke("run", job, f"fold-{columns}-{width}-{start}-{rows}")
                     / "flatten/data"
                 )
                 xyz = np.load(root / "xyz.npy")
-                expected = np.full((rows, 32, 3), np.nan)
+                expected = np.full((rows, columns, 3), np.nan)
                 expected[-start : 7 - start] = ref["xyz"]
                 mask = np.isfinite(expected).all(-1)
                 np.testing.assert_array_equal(np.load(root / "mask.npy"), mask)
                 error = np.linalg.norm(xyz[mask] - expected[mask], axis=-1)
                 print(
-                    f"fold width={width} start={start} rows={rows}",
+                    f"fold columns={columns} width={width} start={start} rows={rows}",
                     f"nodes over 1e-9 um {np.sum(error > 1e-9)}/{len(error)}",
                     f"max distance {error.max()} um",
                 )

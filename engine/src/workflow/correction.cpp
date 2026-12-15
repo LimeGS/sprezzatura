@@ -383,6 +383,60 @@ double inner(const Values& a,const Values& b) {
     return std::inner_product(a.begin(),a.end(),b.begin(),0.);
 }
 
+// Three gradient columns and the right hand side. Givens rotations retain
+// only the upper triangular factor. Do not square the condition number
+// when parallel fibres constrain fewer than three directions.
+struct AffineQR {
+    using Line=std::array<long double,4>;
+    std::array<Line,3> r{};
+
+    void add(Line a) {
+        for(I d=0;d<3;++d) if(a[d]!=0) {
+            auto& top=r[d];
+            const auto norm=std::hypot(top[d],a[d]);
+            const auto c=top[d]/norm, s=a[d]/norm;
+            top[d]=norm;
+            for(I k=d+1;k<4;++k) {
+                const auto v=top[k];
+                top[k]=c*v+s*a[k];
+                a[k]=c*a[k]-s*v;
+            }
+        }
+    }
+    // Diagnostic only. Pivot both rows and columns of the 3x3 design
+    // factor before the ridge rows make it nonsingular.
+    I rank() const {
+        auto t=r;
+        long double cutoff=0;
+        for(I d=0;d<3;++d) {
+            I row=d,col=d;
+            for(I i=d;i<3;++i) for(I j=d;j<3;++j)
+                if(std::abs(t[i][j])>std::abs(t[row][col])) {row=i;col=j;}
+            const auto pivot=std::abs(t[row][col]);
+            if(!d) cutoff=64*std::numeric_limits<double>::epsilon()*pivot;
+            if(pivot<=cutoff) return d;
+            std::swap(t[row],t[d]);
+            for(auto& a:t) std::swap(a[col],a[d]);
+            for(I i=d+1;i<3;++i) for(I j=d+1;j<3;++j)
+                t[i][j]-=(t[i][d]/t[d][d])*t[d][j];
+        }
+        return 3;
+    }
+    void solve(Values& x,long double load) {
+        check(load>0 && std::isfinite(load),"invalid affine ridge");
+        for(I d=0;d<3;++d) {
+            Line a{};
+            a[d]=std::sqrt(load);
+            add(a);
+        }
+        for(I d=3;d-->0;) {
+            for(I j=d+1;j<3;++j) r[d][3]-=r[d][j]*r[j][3];
+            r[d][3]/=r[d][d];
+            x[d]=static_cast<double>(r[d][3]);
+        }
+    }
+};
+
 // Eliminate the free offset per piece by subtracting its weighted mean.
 // This is the Schur complement of the reference fit. Use matrix-free PCG
 // so that the lattice normal matrix never needs a dense allocation.
@@ -393,7 +447,7 @@ struct Fit {
     std::vector<I> ends;
     std::vector<std::pair<I,I>> edges;
     Values weights, signal, residual, values;
-    I active=0;
+    I active=0, affine_rank=0;
     Fit(Model& m,const Settings& settings,const Samples& samples)
         :model(m),opt(settings),residual(samples.size()),values(samples.size()) {
         Values mass(m.c.size());
@@ -428,7 +482,45 @@ struct Fit {
             begin=end;
         }
     }
+    void solve_affine() {
+        AffineQR qr;
+        long double trace=0;
+        I begin=0;
+        for(I end:ends) {
+            AffineQR::Line mean{};
+            long double mass=0;
+            for(I i=begin;i<end;++i) {
+                const long double w=weights[i];
+                if(!w) continue;
+                AffineQR::Line a{};
+                for(I d=0;d<3;++d) {
+                    a[d]=rows[i].value[d];
+                    trace+=w*a[d]*a[d];
+                }
+                a[3]=-signal[i];
+                // Adding a sample to a weighted piece increases its centered
+                // sum of squares by M*w/(M+w) times the squared deviation
+                // from its previous mean. Apply that identity to the whole
+                // augmented row to remove the offset without cancellation.
+                const auto next=mass+w;
+                const auto scale=std::sqrt((mass/next)*w);
+                for(I d=0;d<4;++d) {
+                    const auto diff=a[d]-mean[d];
+                    mean[d]+=(w/next)*diff;
+                    a[d]=scale*diff;
+                }
+                if(mass) qr.add(a);
+                mass=next;
+            }
+            check(mass>0,"empty affine piece");
+            begin=end;
+        }
+        affine_rank=qr.rank();
+        // The reference uses the mean uncentered gradient diagonal.
+        qr.solve(model.c,ridge*(trace>0?trace/3:1));
+    }
     void solve() {
+        if(!opt.lattice) return solve_affine();
         const I n=model.c.size();
         Values diag(n),r(n),z(n),p(n),ap(n);
         for(auto [i,j]:edges) {diag[i]+=opt.smooth; diag[j]+=opt.smooth;}
@@ -495,6 +587,7 @@ struct Fit {
             {"iterations",num(it)},{"residual_rms",real(std::sqrt(inner(residual,residual)/residual.size()))},
             {"residual_median_abs",real(median(std::move(residual)))},{"outside_delta",num(outside)},
             {"gradient_limit",real(limit)},{"solved_nodes",num(active)}};
+        if(!opt.lattice) diagnostics["affine_rank"]=num(affine_rank);
         double slope=model.finish(diagnostics);
         check(slope<=limit,"correction gradient exceeds cap");
         diagnostics["max_gradient"]=real(slope);

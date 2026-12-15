@@ -1,4 +1,22 @@
 {
+  "workflow_sdk": {
+    "date": "2026-12-15",
+    "base": "11f66833f7fc73a70235efc338ffaad6e7394847",
+    "platform": "Linux x86-64 CPU",
+    "contracts": ["C-SDK-022", "C-SDK-023", "C-SDK-024"],
+    "checks": {
+      "workflow_ctest": 88,
+      "installed_cmake_consumer": "PASS"
+    },
+    "open_checks": [
+      "make docs-check (Doxygen unavailable on this VM)",
+      "tests/integration/cuda_field.py cell and identity checks on a GPU",
+      "tests/integration/native_relations.py with Core and PyTorch",
+      "macOS export list"
+    ],
+    "qualified": false,
+    "scope": "In-process C, C++ and Python access to every native command and the remaining host C functions. No numerical change."
+  },
   "repository_layout": {
     "date": "2026-12-15",
     "base": "aeea2d3609249d33bde00b793ef8b7c53bf17d31",

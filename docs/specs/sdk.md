@@ -545,3 +545,75 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-092 | `docs/guides/field/native-winding.md` | WHEN the manifest exists, the winding stream MUST return READY without starting a worker. | Rerun a published grid with the failing stand-in worker. Expect READY. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-093 | `docs/guides/field/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-094 | `docs/guides/field/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `engine/tests/winding_stream.cpp` |
+
+## C-SDK-022 In-process workflow library
+
+**Scope** The [workflow SDK](../ref/workflow-sdk.md) runs every command of the native executable in the calling process through `libsprezzatura` and installs the C and C++ engine as the CMake package `Sprezzatura`.
+
+**Inputs** Supply the command words as on the command line. The catalogue lists each command, its options and the configuration it reads.
+
+**Preconditions** Use a library built from the same revision as the inputs and receipts. Run one command at a time in a process.
+
+**Postconditions** `sz_run_v1` returns the exit code of the executable, the printed result and the failure text with its class.
+
+**Invariants** The library installs no signal handler. Receipts bind the SHA-256 of the library.
+
+**Failures** A null pointer returns `SZ_INVALID`. A second concurrent call returns `SZ_BUSY` and runs nothing. The `mcp` server fails as an input error.
+
+**Effects** The call captures standard output for its duration. `sz_cancel_v1` requests a pause at the next checkpoint. No CUDA run supports these statements.
+
+**Implementation** `apps/native/workflow.cpp`, `apps/native/catalogue.json`, `apps/native/CMakeLists.txt`, `engine/include/sprezzatura/sprezzatura.h`, `engine/include/sprezzatura/sdk.hpp`, `engine/cmake/SprezzaturaConfig.cmake.in`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-100 | `docs/ref/workflow-sdk.md` | The library MUST bind receipts to its own SHA-256. | Run doctor in process. Expect exit 0 and the digest of `sz_identity_v1` as the binary digest. | TEST | `engine/tests/sdk.cpp` |
+| SDK-101 | `docs/ref/workflow-sdk.md` | The catalogue MUST list only commands that the library dispatches. | Run each catalogue command with an unknown option. Expect an input error from its own option parser each time. | TEST | `engine/tests/sdk.cpp` |
+| SDK-102 | `docs/ref/workflow-sdk.md` | The library MUST return the result, the exit code and the failure class of the executable. | Run the demo, its status, an unknown command, the MCP server and a null argument. Expect COMPLETE twice, then exit 1 with an input error twice, then SZ_INVALID. | TEST | `engine/tests/sdk.cpp` |
+| SDK-103 | `docs/ref/workflow-sdk.md` | WHILE a command runs, the library MUST refuse a second call and stop the command on `sz_cancel_v1`. | Follow an open event log. Expect SZ_BUSY for a concurrent doctor and exit 130 after the cancel. | TEST | `engine/tests/sdk.cpp` |
+
+## C-SDK-023 Python workflow commands
+
+**Scope** `sprezzatura.workflow` and the generated `sprezzatura.commands` call `libsprezzatura` from Python with one typed function for each catalogue command.
+
+**Inputs** Supply options as keyword arguments and a configuration as a path or a mapping. Set `SPREZZATURA_LIBRARY`.
+
+**Preconditions** Keep `sprezzatura.commands` generated from the committed catalogue.
+
+**Postconditions** Each call returns the exit code, the printed result and the failure text.
+
+**Invariants** A mapping configuration is written once under a name derived from its content. Equal mappings give the same file.
+
+**Failures** Exit code 1 raises `WorkflowError` unless `check` is false. A busy library raises `EngineError`. A flag with a value other than a boolean raises `TypeError`.
+
+**Effects** The call runs in a helper thread. An interrupt in the caller requests a pause.
+
+**Implementation** `python/sprezzatura/src/sprezzatura/workflow.py`, `python/sprezzatura/src/sprezzatura/commands.py`, `tools/sdk/generate_commands.py`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-104 | `docs/ref/workflow-sdk.md` | The Python package MUST provide one function for each catalogue command with every option of that command. | Regenerate the module in check mode. Expect no change, a function per command and each option as a parameter that is required exactly when the catalogue requires it. | TEST | `tests/unit/sdk_commands_test.py` |
+| SDK-105 | `docs/ref/workflow-sdk.md` | The Python package MUST run a mapping configuration as a file in the configuration directory. | Run the demo recipe as a mapping to the field stage, then resume and verify. Expect one configuration file equal to the mapping and a complete verified run. | TEST | `tests/integration/workflow_sdk.py` |
+
+## C-SDK-024 Python bindings of the remaining host and CUDA functions
+
+**Scope** The Python package binds `wf_robust_weights_v1`, `wf_last_error_v1`, `wf_cuda_get_identity_v1`, `wf_field_solve_cells_v1` and `wf_field_solve_cells_fp32_v1`.
+
+**Inputs** Supply a field and CSR relation rows for robust weights. Supply a CUDA device for the identity. Supply cell points and row indices with CSR constraints for a cell solve.
+
+**Preconditions** Cell solves and the identity need `WF_CUDA_LIBRARY`. Robust weights need `WF_SOLVER_LIBRARY`.
+
+**Postconditions** `robust_weights` returns the effective weights and factors of each row. `cuda_identity` returns the device UUID, compute capability and versions.
+
+**Invariants** The CSR rows remain the definition of each row of a cell solve.
+
+**Failures** Invalid inputs raise `ValueError`. A cell description that differs from its CSR row fails the solve. A CPU device with cells raises `ValueError`.
+
+**Effects** Robust weights perform no solve. No GPU run in the cloud container supports the CUDA statements.
+
+**Implementation** `python/sprezzatura/src/sprezzatura/relations.py`, `python/sprezzatura/src/sprezzatura/field.py`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-106 | `docs/ref/workflow-sdk.md` | The cell solve MUST return the field of the equivalent CSR solve. | Solve two rows as CSR and as cells in FP64 and FP32 on CUDA. Expect equal fields within 1e-5 and a refusal for wrong cell weights. Expect the identity of the device. | TEST | `tests/integration/cuda_field.py` |
+| SDK-107 | `docs/ref/workflow-sdk.md` | The robust weights at a field MUST equal the final factors of the relation solve at that field. | Evaluate the weights at the solved grouped Huber field. Expect the solver's factors. Expect 0.1 for an absolute row ten deltas away. | TEST | `tests/integration/native_relations.py` |
+

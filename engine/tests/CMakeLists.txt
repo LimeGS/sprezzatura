@@ -90,3 +90,17 @@ if(WF_WORKFLOW)
   add_test(NAME workflow-cli COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/native-workflow.sh"
            $<TARGET_FILE:sprezzatura> "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
+
+if(TARGET sprezzatura_sdk)
+  add_executable(sdk_test sdk.cpp)
+  target_link_libraries(sdk_test PRIVATE sprezzatura_sdk Threads::Threads)
+  set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  wf_flags(sdk_test)
+  add_test(NAME workflow-sdk COMMAND sdk_test "${CMAKE_BINARY_DIR}/sdk-test" $<TARGET_FILE:sprezzatura_sdk>)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME workflow-sdk-python
+           COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
+                   "${CMAKE_BINARY_DIR}/sdk-python-test")
+  set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
+    "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
+endif()

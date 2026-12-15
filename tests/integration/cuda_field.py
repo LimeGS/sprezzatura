@@ -9,7 +9,14 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.sparse import csr_matrix
 from sprezzatura import EngineError
-from sprezzatura.field import Precision, library_digest, solve_field
+from sprezzatura.field import (
+    CELL_NONE,
+    FieldCells,
+    Precision,
+    cuda_identity,
+    library_digest,
+    solve_field,
+)
 
 
 def problem() -> tuple[dict, np.ndarray, np.ndarray]:
@@ -227,6 +234,56 @@ def check_fp32(device: str) -> None:
         solve_field(target, weights, dtype="float32", device="cuda:2147483647")
 
 
+def check_cells_and_identity(device: str, digest: str) -> None:
+    # SDK-106: the device identity and the cell description of CSR rows.
+    found = cuda_identity(device)
+    if len(found["uuid"]) != 32 or found["compute_capability"][0] < 3:
+        raise AssertionError(found)
+    if found["library_sha256"] != digest or found["device"] != device:
+        raise AssertionError(found)
+    shape = (2, 2, 3)
+    n = int(np.prod(shape))
+    corners = [(c >> 2 & 1) * 6 + (c >> 1 & 1) * 3 + (c & 1) for c in range(8)]
+    base = np.array([0, 1, 0])
+    cell_weights = np.array(
+        [[(c + 1) / 8 for c in range(8)], [(8 - c) / 16 for c in range(8)], [0.5] * 8]
+    )
+    dense = np.zeros((2, n))
+    for corner, offset in enumerate(corners):
+        dense[0, base[0] + offset] += cell_weights[0, corner]
+        dense[0, base[1] + offset] -= cell_weights[1, corner]
+        dense[1, base[2] + offset] += cell_weights[2, corner]
+    rows = SimpleNamespace(
+        matrix=csr_matrix(dense),
+        groups=np.array([-1, -1]),
+        targets=np.array([0.25, -0.5]),
+        weights=np.array([2.0, 1.0]),
+    )
+    cells = FieldCells(base, cell_weights, [0, 2], [1, CELL_NONE])
+    weights = np.ones(shape)
+    target = np.zeros((*shape, 3))
+    target[..., 0] = 0.125
+    for dtype in ("float64", "float32"):
+        plain, info = solve_field(
+            target, weights, device=device, constraints=rows, rtol=1e-6, dtype=dtype
+        )
+        described, cell_info = solve_field(
+            target,
+            weights,
+            device=device,
+            constraints=rows,
+            rtol=1e-6,
+            dtype=dtype,
+            cells=cells,
+        )
+        if not (info["converged"] and cell_info["converged"]):
+            raise AssertionError((info, cell_info))
+        np.testing.assert_allclose(described, plain, rtol=0, atol=1e-5)
+    wrong = FieldCells(base, cell_weights * 2, [0, 2], [1, CELL_NONE])
+    with np.testing.assert_raises(EngineError):
+        solve_field(target, weights, device=device, constraints=rows, cells=wrong)
+
+
 def check(library: Path, ordinal: int) -> None:
     os.environ["WF_CUDA_LIBRARY"] = str(library)
     device = f"cuda:{ordinal}"
@@ -234,6 +291,7 @@ def check(library: Path, ordinal: int) -> None:
     check_dense(device, digest, "float64")
     check_dense(device, digest, "float32")
     check_fp32(device)
+    check_cells_and_identity(device, digest)
     weights = np.ones((1, 1, 4))
     target = np.zeros((*weights.shape, 3))
     x, info = solve_field(target, weights, initial=weights, device=device, rtol=1e-12)

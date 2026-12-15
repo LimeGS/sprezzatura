@@ -579,9 +579,7 @@ def plan(action: str, out: Path) -> list[Check]:
         if release or action == "e2e":
             service("browser", "e2e", "smoke", requires=("studio",))
     if release:
-        evidence = Path(
-            os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "records"
-        )
+        evidence = Path(os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "records")
         add(
             "matrix",
             py,

@@ -10,7 +10,6 @@ import csv
 import posixpath
 import re
 import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -95,12 +94,14 @@ def is_text_target(path: str) -> bool:
     if is_excluded(path):
         return False
     p = Path(path)
-    return p.suffix in TEXT_SUFFIXES or p.name in TEXT_NAMES or path.endswith(".Dockerfile")
+    return (
+        p.suffix in TEXT_SUFFIXES
+        or p.name in TEXT_NAMES
+        or path.endswith(".Dockerfile")
+    )
 
 
-def map_target(
-    target: str, file_map: dict[str, str], dir_map: dict[str, str]
-) -> str:
+def map_target(target: str, file_map: dict[str, str], dir_map: dict[str, str]) -> str:
     if target in file_map:
         return file_map[target]
     for old_d in sorted(dir_map, key=len, reverse=True):
@@ -268,9 +269,7 @@ def do_git_mv(file_map: dict[str, str], apply: bool) -> int:
     return 0
 
 
-def do_rewrite(
-    file_map: dict[str, str], dir_map: dict[str, str], apply: bool
-) -> int:
+def do_rewrite(file_map: dict[str, str], dir_map: dict[str, str], apply: bool) -> int:
     rev_map = {v: k for k, v in file_map.items()}
     literal_pat, replacements = _build_literal_pattern(file_map, dir_map)
     changed = 0
@@ -301,7 +300,9 @@ def do_rewrite(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--map", required=True, type=Path, help="CSV with old_path,new_path")
+    parser.add_argument(
+        "--map", required=True, type=Path, help="CSV with old_path,new_path"
+    )
     parser.add_argument(
         "--dir",
         action="append",
@@ -311,7 +312,9 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--git-mv", action="store_true")
     group.add_argument("--rewrite", action="store_true")
-    parser.add_argument("--apply", action="store_true", help="Modify files (default dry-run)")
+    parser.add_argument(
+        "--apply", action="store_true", help="Modify files (default dry-run)"
+    )
     args = parser.parse_args()
     file_map, dir_map = load_mappings(args.map, args.dir)
     if args.git_mv:

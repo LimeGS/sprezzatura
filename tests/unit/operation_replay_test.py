@@ -1,6 +1,11 @@
 import unittest
 
-from tools.qualification.operation_replay import indexed, report, stable_preflight, web_routes
+from tools.qualification.operation_replay import (
+    indexed,
+    report,
+    stable_preflight,
+    web_routes,
+)
 
 
 class ReplayTests(unittest.TestCase):

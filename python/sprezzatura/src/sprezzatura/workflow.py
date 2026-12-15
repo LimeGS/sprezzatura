@@ -179,7 +179,9 @@ def run_words(words: list[str], *, check: bool = True) -> Result:
     return result
 
 
-def _config_file(config: Mapping[str, Any], command: str, directory: str | os.PathLike[str] | None) -> str:
+def _config_file(
+    config: Mapping[str, Any], command: str, directory: str | os.PathLike[str] | None
+) -> str:
     text = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     folder = Path.cwd() if directory is None else Path(directory)

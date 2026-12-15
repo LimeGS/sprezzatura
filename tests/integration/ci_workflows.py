@@ -152,21 +152,27 @@ class WorkflowTests(unittest.TestCase):
                 '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
                 commands,
             )
-            self.assertIn("tools/qualification/operation_science.py --profile cpu", commands)
+            self.assertIn(
+                "tools/qualification/operation_science.py --profile cpu", commands
+            )
             self.assertIn(
                 'tests/integration/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
                 commands,
             )
             self.assertIn(
-                'tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+                'tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
+                commands,
             )
             self.assertIn(
-                'tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"', commands
+                'tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
+                commands,
             )
             self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
             self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
             for mode in ("--ci", "--portable"):
-                self.assertIn(f"tools/qualification/golden_cpu.py {mode} --output", commands)
+                self.assertIn(
+                    f"tools/qualification/golden_cpu.py {mode} --output", commands
+                )
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
@@ -200,7 +206,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(target["default"], "preflight")
         action = load(ROOT / GUARD / "action.yml")
         self.check_steps(action["runs"]["steps"])
-        self.assertIn("tools/ci/ci_runner.py --docker", action["runs"]["steps"][0]["run"])
+        self.assertIn(
+            "tools/ci/ci_runner.py --docker", action["runs"]["steps"][0]["run"]
+        )
 
 
 if __name__ == "__main__":

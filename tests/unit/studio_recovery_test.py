@@ -146,7 +146,9 @@ class RestoredProductsTest(unittest.TestCase):
                     "tools.studio.studio_recovery.verify_receipts",
                     return_value=(field["sha256"], "c" * 64),
                 ),
-                patch("tools.studio.studio_recovery.mesh_binding", return_value={}) as probe,
+                patch(
+                    "tools.studio.studio_recovery.mesh_binding", return_value={}
+                ) as probe,
             ):
                 result = restored_artifacts(
                     client, "/project/runs/job", Path("/fixture"), files, 2, Path("cli")

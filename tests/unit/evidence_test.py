@@ -120,6 +120,13 @@ class Evidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "core identity"):
             validate_cases(
                 "reference",
-                ["python", "tools/oracles/oracle.py", "--core", "core", "--case", "ramp"],
+                [
+                    "python",
+                    "tools/oracles/oracle.py",
+                    "--core",
+                    "core",
+                    "--case",
+                    "ramp",
+                ],
                 [case],
             )

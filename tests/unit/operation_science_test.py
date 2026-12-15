@@ -10,7 +10,12 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import patch
 
-from tools.qualification.operation_science import EXTERNAL, Replay, checkpoint_recipe, main
+from tools.qualification.operation_science import (
+    EXTERNAL,
+    Replay,
+    checkpoint_recipe,
+    main,
+)
 
 
 class OperationScienceTests(unittest.TestCase):
@@ -172,7 +177,10 @@ class OperationScienceTests(unittest.TestCase):
             path = Path(tmp) / "report.json"
             with (
                 patch.object(sys, "argv", ["probe", "--output", str(path)]),
-                patch("tools.qualification.operation_science.installed", side_effect=RuntimeError),
+                patch(
+                    "tools.qualification.operation_science.installed",
+                    side_effect=RuntimeError,
+                ),
                 redirect_stderr(io.StringIO()),
                 redirect_stdout(io.StringIO()),
             ):

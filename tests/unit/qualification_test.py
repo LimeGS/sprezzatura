@@ -176,13 +176,22 @@ class Qualification(unittest.TestCase):
             for path in (q.ROOT / "tests/integration").glob("native_*.py")
         }
         suites = set(q.FIELD_SUITES.values())
-        self.assertEqual(q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py")
         self.assertEqual(
-            q.FIELD_SUITES["field-pipeline"], "tests/integration/native_field_pipeline.py"
+            q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py"
         )
-        self.assertEqual(q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py")
-        self.assertEqual(q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py")
-        self.assertEqual(q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py")
+        self.assertEqual(
+            q.FIELD_SUITES["field-pipeline"],
+            "tests/integration/native_field_pipeline.py",
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py"
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py"
+        )
+        self.assertEqual(
+            q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py"
+        )
         self.assertFalse(scripts - separate - suites)
         self.assertFalse(suites & separate)
 
@@ -193,7 +202,9 @@ class Qualification(unittest.TestCase):
                 for script in q.FIELD_SUITES.values()
             ]
             with (
-                patch.object(sys, "argv", ["tools/qualification/qualification.py", "field-sdk"]),
+                patch.object(
+                    sys, "argv", ["tools/qualification/qualification.py", "field-sdk"]
+                ),
                 patch.object(q.subprocess, "run", side_effect=results) as run,
                 patch("builtins.print"),
             ):
@@ -260,7 +271,8 @@ class Qualification(unittest.TestCase):
                     self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
                     self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
                     self.assertEqual(
-                        job.argv[1:], ("-I", "tests/integration/sdk_notebook.py", "--cuda-export")
+                        job.argv[1:],
+                        ("-I", "tests/integration/sdk_notebook.py", "--cuda-export"),
                     )
 
     def test_frozen_pin_is_mandatory_on_reference_only(self):

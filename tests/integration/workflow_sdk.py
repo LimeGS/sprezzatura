@@ -74,12 +74,25 @@ class WorkflowSdk(unittest.TestCase):
         # SDK-103 from Python: cancel() pauses the active command, a second caller is refused.
         log = Path("open.events.jsonl")
         start = {
-            "v": 1, "seq": 0, "time": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
-            "elapsed_s": 0, "run_id": "0" * 32, "attempt": 1, "event": "run.start",
-            "schema": "sprezzatura-events-v1", "command": "demo", "host": "test",
-            "pid": os.getpid(), "binary_sha256": "0" * 64, "output": str(SCRATCH / "open"),
-            "watchdog": "warn", "heartbeat_seconds": 30, "stall_seconds": 900,
-            "disk_free_min": 0.1, "memory_used_max": 0.9, "residual_rising": 5,
+            "v": 1,
+            "seq": 0,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+            "elapsed_s": 0,
+            "run_id": "0" * 32,
+            "attempt": 1,
+            "event": "run.start",
+            "schema": "sprezzatura-events-v1",
+            "command": "demo",
+            "host": "test",
+            "pid": os.getpid(),
+            "binary_sha256": "0" * 64,
+            "output": str(SCRATCH / "open"),
+            "watchdog": "warn",
+            "heartbeat_seconds": 30,
+            "stall_seconds": 900,
+            "disk_free_min": 0.1,
+            "memory_used_max": 0.9,
+            "residual_rising": 5,
             "gpu_idle_seconds": 600,
         }
         log.write_text(json.dumps(start) + "\n")

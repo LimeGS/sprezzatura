@@ -51,7 +51,9 @@ class NativeRelations(unittest.TestCase):
         np.testing.assert_allclose(effective, 10 * factors, rtol=1e-12)
         # Absolute rows: the factor is delta over the residual beyond delta.
         absolute = Rows(np.eye(5), weights=10, groups=[-1] * 5)
-        _, factors = robust_weights(np.array([0, 0, 0, 0, 10.0]).reshape(shape), absolute, 1)
+        _, factors = robust_weights(
+            np.array([0, 0, 0, 0, 10.0]).reshape(shape), absolute, 1
+        )
         np.testing.assert_array_equal(factors, [1, 1, 1, 1, 0.1])
         with self.assertRaises(ValueError):
             robust_weights(x, rows, 1, center_weights=[1, 1])

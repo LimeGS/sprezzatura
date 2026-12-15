@@ -1539,6 +1539,7 @@ def execute(profile):
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         from tools.qualification.operation_research import BLOCKERS, GROUPS
+
         blocked.update(BLOCKERS)
         groups = [*BASE, *GROUPS]
         if os.environ.get("SPREZZATURA_QUAL_MODEL"):

@@ -104,7 +104,12 @@ def _workflow_line_bases(lines: list[str]) -> list[str]:
                     step_base = m_wd.group(1)
                 else:
                     job_base = m_wd.group(1)
-            if in_run and indent <= run_indent and not stripped.startswith("|") and not stripped.startswith(">"):
+            if (
+                in_run
+                and indent <= run_indent
+                and not stripped.startswith("|")
+                and not stripped.startswith(">")
+            ):
                 in_run = False
                 subshell_base = None
             if re.match(r"(?:-\s+)?run:\s*", stripped):
@@ -122,7 +127,9 @@ def _workflow_line_bases(lines: list[str]) -> list[str]:
                     bases.append(subshell_base)
                     subshell_base = None
                     continue
-        bases.append(subshell_base or (step_base if step_base is not None else job_base))
+        bases.append(
+            subshell_base or (step_base if step_base is not None else job_base)
+        )
         if in_run and "(" in stripped and ")" in stripped and subshell_base:
             subshell_base = None
     return bases
@@ -168,7 +175,9 @@ class RepoPathsTest(unittest.TestCase):
                 stripped = line.lstrip()
                 if stripped.startswith("#"):
                     continue
-                if f.name == "Dockerfile" and not stripped.startswith(("COPY ", "ADD ")):
+                if f.name == "Dockerfile" and not stripped.startswith(
+                    ("COPY ", "ADD ")
+                ):
                     continue
                 for m in PATH_RE.finditer(line):
                     cand = m.group(1).rstrip(".,:;)")
@@ -210,11 +219,7 @@ class RepoPathsTest(unittest.TestCase):
         self.assertEqual(missing, [], "\n".join(missing))
 
     def test_checker_and_qualification_scripts_exist(self) -> None:
-        check_path = (
-            ROOT / "tools/repo/check.py"
-            if (ROOT / "tools/repo/check.py").is_file()
-            else ROOT / "tools/repo/check.py"
-        )
+        check_path = ROOT / "tools/repo/check.py"
         check_mod = _load_module(check_path, "_spz_check_paths")
         for key, argv in check_mod.commands(None, None, None).items():
             for arg in argv:
@@ -222,11 +227,7 @@ class RepoPathsTest(unittest.TestCase):
                     self.assertTrue(
                         (ROOT / arg).exists(), f"check.commands()[{key}]: missing {arg}"
                     )
-        qual_path = (
-            ROOT / "tools/qualification/qualification.py"
-            if (ROOT / "tools/qualification/qualification.py").is_file()
-            else ROOT / "tools/qualification/qualification.py"
-        )
+        qual_path = ROOT / "tools/qualification/qualification.py"
         qual_mod = _load_module(qual_path, "_spz_qual_paths")
         for key, rel in qual_mod.FIELD_SUITES.items():
             self.assertTrue(

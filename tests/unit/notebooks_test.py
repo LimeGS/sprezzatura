@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
+import posixpath
 import re
+import tokenize
 import unittest
 from pathlib import Path
 
@@ -167,6 +170,173 @@ class NotebooksCollectionTest(unittest.TestCase):
                 self.assertTrue(has_form, f"{rel} missing Colab form cell")
                 self.assertIn("SYNTHETIC_SMOKE", code_joined, f"{rel} missing SYNTHETIC_SMOKE toggle")
 
+    def test_colab_documentation_structure_and_links(self) -> None:
+        link_re = re.compile(r"\]\(([^)\s]+)\)")
+
+        def check_links(rel_file: str, base_dir: str, text: str) -> None:
+            in_fence = False
+            for raw in text.splitlines():
+                s = raw.strip()
+                if s.startswith(("```", "~~~")):
+                    in_fence = not in_fence
+                    continue
+                if in_fence:
+                    continue
+                for m in link_re.finditer(raw):
+                    href = m.group(1)
+                    if href.startswith(("http://", "https://", "#")):
+                        continue
+                    target = posixpath.normpath(posixpath.join(base_dir, href.split("#", 1)[0]))
+                    self.assertTrue(
+                        (ROOT / target).exists(),
+                        f"Broken relative link in {rel_file}: {href!r} -> {target!r}",
+                    )
+
+        readme_text = (NOTEBOOKS_DIR / "README.md").read_text(encoding="utf-8")
+        check_links("notebooks/README.md", "notebooks", readme_text)
+
+        for rel in EXPECTED_COLAB_NOTEBOOKS:
+            nb = json.loads((NOTEBOOKS_DIR / rel).read_text(encoding="utf-8"))
+            cells = nb["cells"]
+            self.assertEqual(cells[0]["cell_type"], "markdown", f"{rel} must start with markdown")
+            self.assertEqual(cells[0]["id"], "overview", f"{rel} first cell id must be 'overview'")
+            md_cells = [c for c in cells if c["cell_type"] == "markdown"]
+            self.assertGreaterEqual(len(md_cells), 4, f"{rel} must have >= 4 markdown cells")
+
+            for idx, cell in enumerate(cells):
+                if cell["cell_type"] == "code":
+                    self.assertGreater(idx, 0, f"{rel}:{cell['id']} missing preceding markdown cell")
+                    self.assertEqual(
+                        cells[idx - 1]["cell_type"],
+                        "markdown",
+                        f"{rel}:{cell['id']} must be preceded by markdown",
+                    )
+
+            overview_src = "".join(cells[0]["source"])
+            self.assertIn("| --- |", overview_src, f"{rel}:overview missing I/O or stage table")
+            self.assertIn("(../../docs/", overview_src, f"{rel}:overview missing ../../docs/ links")
+
+            rel_dir = (NOTEBOOKS_DIR / rel).parent.relative_to(ROOT).as_posix()
+            for cell in md_cells:
+                check_links(f"{rel}:{cell['id']}", rel_dir, "".join(cell["source"]))
+
+    def test_asd_ste100_controlled_english(self) -> None:
+        banned_re = re.compile(
+            r"\b(?:as appropriate|whenever possible|if necessary|try to|make sure|ensure|"
+            r"utilize|leverage|orchestrate|prior to|subsequent to|in order to|"
+            r"properly|correctly|efficiently|quickly|instantly|cleanly|gracefully|"
+            r"seamlessly|easily|simply|reasonable|scalable|optimized|best practices|"
+            r"user-friendly|high performance|sufficient|adequate|seamless|"
+            r"production-ready|deep dive|super|and/or|via|cf|vs|etc)\b|"
+            r"\b(?:e\.g\.|i\.e\.)",
+            re.IGNORECASE,
+        )
+        contraction_re = re.compile(
+            r"\b(?:don't|doesn't|didn't|isn't|aren't|wasn't|weren't|can't|couldn't|"
+            r"won't|wouldn't|shouldn't|haven't|hasn't|hadn't|it's|that's|there's|"
+            r"here's|what's|you'll|we'll|they'll|you're|we're|they're|let's)\b",
+            re.IGNORECASE,
+        )
+        note_imperative_re = re.compile(
+            r"^(?:>?\s*\*\*NOTE:\*\*\s*)(?:Do not|Never|Run|Set|Select|Check|Use|Inspect|"
+            r"Open|Verify|Confirm|Enter|Click|Compare|Remove|Create|MUST\b)",
+            re.IGNORECASE,
+        )
+
+        def strip_prose(line: str) -> str:
+            line = re.sub(r"\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)", " ", line)
+            line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+            line = re.sub(r"`[^`]*`", " CODE ", line)
+            line = re.sub(r"\$[^$]*\$", " MATH ", line)
+            return line
+
+        def check_markdown(label: str, text: str) -> None:
+            in_fence = False
+            para_lines: list[str] = []
+
+            def flush_para() -> None:
+                if not para_lines:
+                    return
+                joined = " ".join(para_lines)
+                sents = [s for s in re.split(r"(?<=[.!?])\s+", joined) if s.strip()]
+                self.assertLessEqual(
+                    len(sents),
+                    6,
+                    f"{label}: paragraph exceeds 6 sentences ({len(sents)}): {joined[:120]}",
+                )
+                para_lines.clear()
+
+            for ln_no, raw in enumerate(text.splitlines(), 1):
+                s = raw.strip()
+                if s.startswith(("```", "~~~")):
+                    flush_para()
+                    in_fence = not in_fence
+                    continue
+                if in_fence:
+                    continue
+                if not s or s.startswith(("#", "|", "---", "[![")):
+                    flush_para()
+                    if s.startswith(("|", "#")):
+                        cleaned = strip_prose(s)
+                        self.assertIsNone(banned_re.search(cleaned), f"{label}:L{ln_no} unapproved term in {s}")
+                        self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{ln_no} contraction in {s}")
+                    continue
+                self.assertIsNone(
+                    note_imperative_re.match(s),
+                    f"{label}:L{ln_no} imperative NOTE breaks STE 5.5: {s}",
+                )
+                is_proc = bool(re.match(r"^\d+\.\s+", s))
+                if is_proc or s.startswith(("- ", "* ", "> ")):
+                    flush_para()
+                else:
+                    para_lines.append(strip_prose(s))
+                cleaned = strip_prose(re.sub(r"^(?:\d+\.\s+|[-*>]\s+)", "", s))
+                self.assertNotIn(";", cleaned, f"{label}:L{ln_no} semicolon in prose: {s}")
+                self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{ln_no} contraction in {s}")
+                self.assertIsNone(banned_re.search(cleaned), f"{label}:L{ln_no} unapproved term in {s}")
+                limit = 20 if is_proc else 25
+                for sent in re.split(r"(?<=[.!?])\s+", cleaned):
+                    words = [w for w in sent.split() if re.search(r"[A-Za-z0-9]", w) and w not in {"CODE", "MATH"}]
+                    self.assertLessEqual(
+                        len(words),
+                        limit,
+                        f"{label}:L{ln_no} sentence has {len(words)} words (limit {limit}): {sent}",
+                    )
+            flush_para()
+
+        def check_code_comments(label: str, src: str) -> None:
+            tokens = tokenize.generate_tokens(io.StringIO(src).readline)
+            for tok in tokens:
+                if tok.type != tokenize.COMMENT:
+                    continue
+                comment = tok.string[1:].strip()
+                if not comment or comment.startswith(("@title", "@param", "@markdown", "noqa", "type:", "pylint:", "-", "=")):
+                    continue
+                is_proc = bool(re.match(r"^\d+\.\s+", comment))
+                cleaned = strip_prose(re.sub(r"https?://\S+", "URL", re.sub(r"^\d+\.\s+", "", comment)))
+                self.assertNotIn(";", cleaned, f"{label}:L{tok.start[0]} semicolon in comment: {comment}")
+                self.assertIsNone(contraction_re.search(cleaned), f"{label}:L{tok.start[0]} contraction in comment: {comment}")
+                self.assertIsNone(banned_re.search(cleaned), f"{label}:L{tok.start[0]} unapproved term in comment: {comment}")
+                limit = 20 if is_proc else 25
+                for sent in re.split(r"(?<=[.!?])\s+", cleaned):
+                    words = [w for w in sent.split() if re.search(r"[A-Za-z0-9]", w) and w not in {"CODE", "MATH", "URL"}]
+                    self.assertLessEqual(
+                        len(words),
+                        limit,
+                        f"{label}:L{tok.start[0]} comment sentence has {len(words)} words (limit {limit}): {sent}",
+                    )
+
+        check_markdown("notebooks/README.md", (NOTEBOOKS_DIR / "README.md").read_text(encoding="utf-8"))
+        for rel in EXPECTED_COLAB_NOTEBOOKS:
+            nb = json.loads((NOTEBOOKS_DIR / rel).read_text(encoding="utf-8"))
+            for cell in nb["cells"]:
+                src = "".join(cell["source"])
+                if cell["cell_type"] == "markdown":
+                    check_markdown(f"{rel}:{cell['id']}", src)
+                elif cell["cell_type"] == "code":
+                    check_code_comments(f"{rel}:{cell['id']}", src)
+
 
 if __name__ == "__main__":
     unittest.main()
+

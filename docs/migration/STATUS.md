@@ -9,12 +9,15 @@ Added a 15-notebook Google Colab GPU collection under `notebooks/` organized by 
 (`00_end_to_end/`, `01_inference/`, `02_field/`, `03_surfaces/`, and
 `04_flattening_and_export/`) alongside the [notebook index](../../notebooks/README.md).
 The existing CPU solver and mesh SDK notebooks (`notebooks/prepared_cpu.ipynb` and
-`notebooks/prepared_mesh.ipynb`) remain unchanged. Each Colab notebook provides pure-Python
-subcommand execution, Google Drive persistence with cached C++20/CUDA compilation, `# @param`
-form controls, `SYNTHETIC_SMOKE` validation toggles, and links to numerical verification
-gates without asserting physical sheet identity (`physical_review: "unassessed"`).
+`notebooks/prepared_mesh.ipynb`) remain unchanged. Every Colab notebook documents each
+step in ASD-STE100 Issue 9 controlled English (`Markdown -> Code` alternation, I/O
+and parameter tables, `NOTE` and `CAUTION` blocks, and resolved documentation links).
+Each notebook uses pure-Python subcommand execution, Google Drive persistence with
+cached C++20/CUDA compilation, `# @param` form controls, and `SYNTHETIC_SMOKE` toggles
+without asserting physical sheet identity (`physical_review: "unassessed"`).
 `tests/unit/notebooks_test.py` validates format, unique cell IDs, Python AST syntax,
-Colab badges, README links, and CLI subcommands against `apps/native/workflow.cpp`.
+Colab badges, relative links, ASD-STE100 prose rules, and CLI subcommands against
+`apps/native/workflow.cpp`.
 
 ## Repository layout reorganization · 15 December 2026
 

@@ -9,7 +9,7 @@ The imported components keep their own logs, for example the [Core changelog](co
 ## [Unreleased]
 
 ### Added
-- Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), with Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
+- Google Colab GPU notebook collection in [notebooks/README.md](notebooks/README.md) with ASD-STE100 Issue 9 documentation covering whole-scroll pipelines (`notebooks/00_end_to_end/`) and individual stage workflows (`notebooks/01_inference/`, `notebooks/02_field/`, `notebooks/03_surfaces/`, `notebooks/04_flattening_and_export/`), Drive persistence, cached C++20/CUDA builds, and `SYNTHETIC_SMOKE` toggles, verified by `tests/unit/notebooks_test.py`.
 - Documentation map in [docs/README.md](docs/README.md), sorted into tutorials, how-to guides,
   reference and explanation.
 - Doxygen comments on every public engine header: the C SDK (`engine/include/wf/*.h`)

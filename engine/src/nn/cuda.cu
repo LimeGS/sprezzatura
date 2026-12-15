@@ -1,0 +1,333 @@
+// CUDA backend: cuDNN convolutions, cuBLAS matrix products and the kernels
+// shared with the CPU reference backend. Built with WF_CUDA when cuDNN is found.
+#include "engine.hpp"
+
+#include <cublas_v2.h>
+#include <cuda_runtime.h>
+#include <cudnn.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <vector>
+
+namespace wf::nn {
+#ifdef WF_NN_SDPA
+bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const void* v, void* out,
+                     std::size_t batch, std::size_t heads, std::size_t tokens, std::size_t width, float scale,
+                     std::string& reason);
+#endif
+namespace {
+
+void cuda(cudaError_t status, const char* what) {
+    if (status != cudaSuccess) throw std::runtime_error(std::string("CUDA ") + what + ": " + cudaGetErrorString(status));
+}
+void dnn(cudnnStatus_t status, const char* what) {
+    if (status != CUDNN_STATUS_SUCCESS)
+        throw std::runtime_error(std::string("cuDNN ") + what + ": " + cudnnGetErrorString(status));
+}
+void blas(cublasStatus_t status, const char* what) {
+    if (status != CUBLAS_STATUS_SUCCESS)
+        throw std::runtime_error(std::string("cuBLAS ") + what + " failed with status " + std::to_string(int(status)));
+}
+
+template<class F> __global__ void each(F kernel, std::size_t count) {
+    const std::size_t i = std::size_t(blockIdx.x)*blockDim.x + threadIdx.x;
+    if (i < count) kernel(i);
+}
+
+// Device memory by size class. A released block serves the next request of its class.
+struct Pool {
+    std::multimap<std::size_t, void*> spare;
+    ~Pool() { release(); }
+    void release() {
+        for (auto& [size, block] : spare) cudaFree(block);
+        spare.clear();
+    }
+    static std::size_t size_class(std::size_t bytes) {
+        std::size_t step = 256;
+        while (step*16 < bytes) step *= 2;  // eight classes per doubling
+        return (std::max<std::size_t>(bytes, 1)+step-1)/step*step;
+    }
+    void* take(std::size_t bytes) {
+        if (const auto it = spare.find(bytes); it != spare.end()) {
+            void* block = it->second;
+            spare.erase(it);
+            return block;
+        }
+        void* block = nullptr;
+        if (cudaMalloc(&block, bytes) != cudaSuccess) {
+            cudaGetLastError();
+            cuda(cudaDeviceSynchronize(), "synchronize");
+            release();
+            cuda(cudaMalloc(&block, bytes), "allocate device memory");
+        }
+        return block;
+    }
+};
+
+struct Plan {
+    cudnnTensorDescriptor_t x = nullptr, y = nullptr;
+    int algorithm = 0;
+    std::size_t workspace = 0;
+    std::vector<std::pair<int, std::size_t>> others;  // further algorithms, tried if the first one fails
+};
+
+struct Convolution {
+    std::shared_ptr<void> weight, bias;
+    cudnnFilterDescriptor_t filter = nullptr;
+    cudnnConvolutionDescriptor_t conv = nullptr;
+    std::map<std::array<std::size_t, 4>, Plan> plans;
+    ~Convolution() {
+        for (auto& [key, plan] : plans) {
+            cudnnDestroyTensorDescriptor(plan.x);
+            cudnnDestroyTensorDescriptor(plan.y);
+        }
+        if (filter) cudnnDestroyFilterDescriptor(filter);
+        if (conv) cudnnDestroyConvolutionDescriptor(conv);
+    }
+};
+
+bool setting(const char* name, const char* value) {
+    const char* text = std::getenv(name);
+    return text && std::string(text) == value;
+}
+
+struct CudaExec {
+    static constexpr bool native_convolution = true;
+    std::shared_ptr<Pool> pool = std::make_shared<Pool>();
+    cudnnHandle_t dnn_handle = nullptr;
+    cublasHandle_t blas_handle = nullptr;
+    std::shared_ptr<void> workspace;
+    std::size_t workspace_bytes = 0;
+    int device;
+    bool heuristic = setting("SPREZZATURA_NN_ALGORITHMS", "heuristic");
+    bool tf32 = !setting("SPREZZATURA_NN_TF32", "0");
+
+    explicit CudaExec(int index) : device(index) {
+        cuda(cudaSetDevice(index), "select the device");
+        dnn(cudnnCreate(&dnn_handle), "start");
+        blas(cublasCreate(&blas_handle), "start");
+        if (tf32) blas(cublasSetMathMode(blas_handle, CUBLAS_TF32_TENSOR_OP_MATH), "math mode");
+    }
+    CudaExec(const CudaExec&) = delete;
+    ~CudaExec() {
+        cudaDeviceSynchronize();
+        workspace.reset();
+        if (blas_handle) cublasDestroy(blas_handle);
+        if (dnn_handle) cudnnDestroy(dnn_handle);
+    }
+
+    std::shared_ptr<void> allocate(std::size_t bytes) {
+        const std::size_t size = Pool::size_class(bytes);
+        return {pool->take(size), [pool = pool, size](void* block) { pool->spare.emplace(size, block); }};
+    }
+    template<class F> void run(std::size_t count, const F& kernel) const {
+        if (!count) return;
+        const unsigned block = 256;
+        const std::size_t blocks = (count+block-1)/block;
+        need(blocks <= 0x7fffffffu, "too many items for one kernel");
+        each<F><<<unsigned(blocks), block>>>(kernel, count);
+        cuda(cudaGetLastError(), "launch a kernel");
+    }
+    void write(void* target, const void* host, std::size_t bytes) {
+        if (bytes) cuda(cudaMemcpy(target, host, bytes, cudaMemcpyHostToDevice), "copy to the device");
+    }
+    void read(void* host, const void* source, std::size_t bytes) {
+        if (bytes) cuda(cudaMemcpy(host, source, bytes, cudaMemcpyDeviceToHost), "copy from the device");
+    }
+    void wait() { cuda(cudaDeviceSynchronize(), "synchronize"); }
+    std::string describe() const {
+        cudaDeviceProp properties{};
+        cudaGetDeviceProperties(&properties, device);
+        return std::string("cuda:") + std::to_string(device) + " " + properties.name + ", cuDNN " +
+               std::to_string(cudnnGetVersion()) + (heuristic ? ", heuristic algorithms" : ", measured algorithms") +
+               (tf32 ? ", TF32 allowed" : ", TF32 off");
+    }
+
+    std::shared_ptr<void> convolution(const Layer& layer, const Array& weight, const Array* bias, bool half,
+                                      bool last) {
+        auto state = std::make_shared<Convolution>();
+        // Filter memory: [K, C, kd, kh, kw], or [K, kd, kh, kw, C] in channel-last order.
+        const std::size_t outer = weight.shape[0], inner = weight.shape[1];
+        const std::size_t taps = weight.shape[2]*weight.shape[3]*weight.shape[4];
+        std::vector<float> ordered(weight.data.size());
+        for (std::size_t k = 0; k < outer; ++k)
+            for (std::size_t c = 0; c < inner; ++c)
+                for (std::size_t t = 0; t < taps; ++t)
+                    ordered[last ? (k*taps+t)*inner+c : (k*inner+c)*taps+t] = weight.data[(k*inner+c)*taps+t];
+        if (half) {
+            std::vector<std::uint16_t> narrow(ordered.size());
+            for (std::size_t i = 0; i < ordered.size(); ++i) narrow[i] = op::to_bf16(ordered[i]);
+            state->weight = allocate(narrow.size()*2);
+            write(state->weight.get(), narrow.data(), narrow.size()*2);
+        } else {
+            state->weight = allocate(ordered.size()*4);
+            write(state->weight.get(), ordered.data(), ordered.size()*4);
+        }
+        if (bias) {
+            state->bias = allocate(bias->data.size()*4);
+            write(state->bias.get(), bias->data.data(), bias->data.size()*4);
+        }
+        const cudnnDataType_t type = half ? CUDNN_DATA_BFLOAT16 : CUDNN_DATA_FLOAT;
+        dnn(cudnnCreateFilterDescriptor(&state->filter), "filter");
+        const int dims[5]{int(outer), int(inner), layer.kernel[0], layer.kernel[1], layer.kernel[2]};
+        dnn(cudnnSetFilterNdDescriptor(state->filter, type, last ? CUDNN_TENSOR_NHWC : CUDNN_TENSOR_NCHW, 5, dims),
+            "filter");
+        dnn(cudnnCreateConvolutionDescriptor(&state->conv), "convolution");
+        dnn(cudnnSetConvolutionNdDescriptor(state->conv, 3, layer.pad.data(), layer.stride.data(),
+                                            layer.dilation.data(), CUDNN_CROSS_CORRELATION, CUDNN_DATA_FLOAT),
+            "convolution");
+        dnn(cudnnSetConvolutionMathType(state->conv, half ? CUDNN_TENSOR_OP_MATH : tf32 ? CUDNN_DEFAULT_MATH : CUDNN_FMA_MATH),
+            "math type");
+        return state;
+    }
+
+    static void describe_tensor(cudnnTensorDescriptor_t descriptor, const Tensor& x) {
+        const auto& s = x.shape;
+        const int dims[5]{int(s.n), int(s.c), int(s.d), int(s.h), int(s.w)};
+        const int c = int(s.c), d = int(s.d), h = int(s.h), w = int(s.w);
+        const int first[5]{c*d*h*w, d*h*w, h*w, w, 1}, final[5]{c*d*h*w, 1, h*w*c, w*c, c};
+        dnn(cudnnSetTensorNdDescriptor(descriptor, x.half ? CUDNN_DATA_BFLOAT16 : CUDNN_DATA_FLOAT, 5, dims,
+                                       x.last ? final : first), "tensor");
+    }
+
+    void convolve(const Layer& layer, const Tensor& x, Tensor& y) {
+        auto& state = *static_cast<Convolution*>(layer.state.get());
+        need(x.shape.count() < (std::size_t(1) << 31) && y.shape.count() < (std::size_t(1) << 31),
+             "a tensor is too large for cuDNN");
+        const std::array<std::size_t, 4> key{x.shape.n, x.shape.d, x.shape.h, x.shape.w};
+        auto found = state.plans.find(key);
+        if (found == state.plans.end()) {
+            Plan plan;
+            dnn(cudnnCreateTensorDescriptor(&plan.x), "tensor");
+            dnn(cudnnCreateTensorDescriptor(&plan.y), "tensor");
+            describe_tensor(plan.x, x);
+            describe_tensor(plan.y, y);
+            int count = 0;
+            bool chosen = false;
+            if (layer.transposed) {
+                cudnnConvolutionBwdDataAlgoPerf_t results[CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT];
+                dnn(heuristic ? cudnnGetConvolutionBackwardDataAlgorithm_v7(dnn_handle, state.filter, plan.x, state.conv, plan.y,
+                                                                            CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT, &count, results)
+                              : cudnnFindConvolutionBackwardDataAlgorithm(dnn_handle, state.filter, plan.x, state.conv, plan.y,
+                                                                          CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT, &count, results),
+                    "choose a transposed convolution algorithm");
+                for (int i = 0; i < count; ++i)
+                    if (results[i].status == CUDNN_STATUS_SUCCESS) {
+                        if (chosen) {
+                            plan.others.push_back({int(results[i].algo), results[i].memory});
+                            continue;
+                        }
+                        plan.algorithm = int(results[i].algo);
+                        plan.workspace = results[i].memory;
+                        chosen = true;
+                    }
+            } else {
+                cudnnConvolutionFwdAlgoPerf_t results[CUDNN_CONVOLUTION_FWD_ALGO_COUNT];
+                dnn(heuristic ? cudnnGetConvolutionForwardAlgorithm_v7(dnn_handle, plan.x, state.filter, state.conv, plan.y,
+                                                                       CUDNN_CONVOLUTION_FWD_ALGO_COUNT, &count, results)
+                              : cudnnFindConvolutionForwardAlgorithm(dnn_handle, plan.x, state.filter, state.conv, plan.y,
+                                                                     CUDNN_CONVOLUTION_FWD_ALGO_COUNT, &count, results),
+                    "choose a convolution algorithm");
+                for (int i = 0; i < count; ++i)
+                    if (results[i].status == CUDNN_STATUS_SUCCESS) {
+                        if (chosen) {
+                            plan.others.push_back({int(results[i].algo), results[i].memory});
+                            continue;
+                        }
+                        plan.algorithm = int(results[i].algo);
+                        plan.workspace = results[i].memory;
+                        chosen = true;
+                    }
+            }
+            if (!chosen) {
+                cudnnDestroyTensorDescriptor(plan.x);
+                cudnnDestroyTensorDescriptor(plan.y);
+                need(false, x.half ? "cuDNN has no bfloat16 convolution on this GPU; use fp32"
+                                   : "cuDNN has no algorithm for a convolution of this type and layout");
+            }
+            found = state.plans.emplace(key, plan).first;
+        }
+        Plan& plan = found->second;
+        const float one = 1, zero = 0;
+        // cuDNN can list an algorithm that then refuses the call: try the next one.
+        for (;;) {
+            if (plan.workspace > workspace_bytes) {
+                wait();
+                workspace.reset();
+                workspace = allocate(plan.workspace);
+                workspace_bytes = Pool::size_class(plan.workspace);
+            }
+            const cudnnStatus_t status = layer.transposed
+                ? cudnnConvolutionBackwardData(dnn_handle, &one, state.filter, state.weight.get(), plan.x, x.data.get(),
+                                               state.conv, cudnnConvolutionBwdDataAlgo_t(plan.algorithm),
+                                               workspace.get(), plan.workspace, &zero, plan.y, y.data.get())
+                : cudnnConvolutionForward(dnn_handle, &one, plan.x, x.data.get(), state.filter, state.weight.get(),
+                                          state.conv, cudnnConvolutionFwdAlgo_t(plan.algorithm), workspace.get(),
+                                          plan.workspace, &zero, plan.y, y.data.get());
+            if (status == CUDNN_STATUS_SUCCESS) break;
+            if (plan.others.empty())
+                throw std::runtime_error(
+                    std::string("cuDNN convolution: ") + cudnnGetErrorString(status) + " (" +
+                    (layer.transposed ? "transposed, " : "") + std::to_string(layer.in) + " to " +
+                    std::to_string(layer.out) + " channels, kernel " + std::to_string(layer.kernel[0]) + ", stride " +
+                    std::to_string(layer.stride[0]) + ", dilation " + std::to_string(layer.dilation[0]) + ", input " +
+                    std::to_string(x.shape.d) + "x" + std::to_string(x.shape.h) + "x" + std::to_string(x.shape.w) +
+                    (x.half ? ", bf16" : ", fp32") + (x.last ? ", channel-last)" : ", channel-first)"));
+            plan.algorithm = plan.others.front().first;
+            plan.workspace = plan.others.front().second;
+            plan.others.erase(plan.others.begin());
+        }
+        if (state.bias)
+            run(y.shape.count(), op::AddBias{{y.data.get(), y.half}, {y.shape.c, y.shape.voxels(), y.last},
+                                             static_cast<const float*>(state.bias.get())});
+    }
+
+    // The fused attention of cuDNN on float16 operands [batch, heads, tokens, width]. False if
+    // this build or this device has none; the reason goes to the standard error stream once.
+    bool attend(const void* q, const void* k, const void* v, void* out, std::size_t batch, std::size_t heads,
+                std::size_t tokens, std::size_t width, float scale) {
+#ifdef WF_NN_SDPA
+        std::string reason;
+        if (fused_attention(dnn_handle, q, k, v, out, batch, heads, tokens, width, scale, reason)) return true;
+        std::fprintf(stderr, "sprezzatura-nn: no fused attention, %s\n", reason.c_str());
+#else
+        (void)q, (void)k, (void)v, (void)out, (void)batch, (void)heads, (void)tokens, (void)width, (void)scale;
+#endif
+        return false;
+    }
+    // Row-major c[m, n] = alpha * a[m, k] * b for each matrix of the batch. In
+    // the column-major terms of cuBLAS every operand is its own transpose.
+    // `narrow` operands and results are float16; the sums are float32.
+    void product(const void* a, std::size_t a_stride, const void* b, std::size_t b_stride, void* c,
+                 std::size_t c_stride, std::size_t batch, std::size_t m, std::size_t n, std::size_t k,
+                 bool transposed, float alpha, bool narrow, bool narrow_result) {
+        const float zero = 0;
+        const cublasOperation_t first = transposed ? CUBLAS_OP_T : CUBLAS_OP_N;
+        const int lead = transposed ? int(k) : int(n);
+        if (!narrow && !narrow_result) {
+            blas(cublasSgemmStridedBatched(blas_handle, first, CUBLAS_OP_N, int(n), int(m), int(k), &alpha,
+                                           static_cast<const float*>(b), lead, (long long)b_stride,
+                                           static_cast<const float*>(a), int(k), (long long)a_stride, &zero,
+                                           static_cast<float*>(c), int(n), (long long)c_stride, int(batch)),
+                 "matrix product");
+            return;
+        }
+        const cudaDataType_t in = narrow ? CUDA_R_16F : CUDA_R_32F, out = narrow_result ? CUDA_R_16F : CUDA_R_32F;
+        blas(cublasGemmStridedBatchedEx(blas_handle, first, CUBLAS_OP_N, int(n), int(m), int(k), &alpha, b, in, lead,
+                                        (long long)b_stride, a, in, int(k), (long long)a_stride, &zero, c, out, int(n),
+                                        (long long)c_stride, int(batch), CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
+             "float16 matrix product");
+    }
+};
+
+} // namespace
+
+std::unique_ptr<Backend> make_cuda_backend(int device, const std::string& precision, const std::string& layout) {
+    need(precision == "fp32" || precision == "bf16", "precision is fp32 or bf16");
+    need(layout == "first" || layout == "last", "layout is first or last");
+    return std::make_unique<Engine<CudaExec>>(precision == "bf16", layout == "last", device);
+}
+
+} // namespace wf::nn

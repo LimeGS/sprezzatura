@@ -33,7 +33,8 @@ sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/spre
    `winding_surface_scroll.reduce_window`: oriented normals, phase, unsmoothed phase
    gradient, feather and embedding at every field node. Air windows get empty arrays
    without the model. The reply is one uncompressed NPZ per window, the same archive the
-   Python scroll path writes.
+   Python scroll path writes. The [native model worker](native-networks.md) also serves
+   this protocol. With a winding-surface v2 checkpoint its archives have no embedding.
 4. Write threads publish each archive and its record atomically.
 5. Synchronisation loads two grid layers at a time, computes the signed agreement of every
    pair of neighbouring windows (the core's `compute_overlap_coupling`), solves the Z2

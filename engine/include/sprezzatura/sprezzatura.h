@@ -25,6 +25,17 @@ extern "C" {
 #define SZ_API
 #endif
 
+/// Require callers to inspect non-void workflow C API return codes and strings.
+#if defined(__cplusplus) && __cplusplus >= 201703L
+#define SZ_NODISCARD [[nodiscard]]
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#define SZ_NODISCARD [[nodiscard]]
+#elif defined(__GNUC__) || defined(__clang__)
+#define SZ_NODISCARD __attribute__((warn_unused_result))
+#else
+#define SZ_NODISCARD
+#endif
+
 /// ABI version that sz_abi_version_v1 returns.
 #define SZ_ABI_VERSION 1u
 /// sz_run_v1 received invalid output slots, an invalid count or a null argument.
@@ -35,16 +46,16 @@ extern "C" {
 #define SZ_NO_MEMORY (-3)
 
 /// Return SZ_ABI_VERSION.
-SZ_API uint32_t sz_abi_version_v1(void);
+SZ_NODISCARD SZ_API uint32_t sz_abi_version_v1(void);
 
 /// Return the static JSON catalogue of commands. The library owns the text.
 /// Each entry has the command words, its options with type, requirement and
 /// default, the configuration schema it reads and its guide.
-SZ_API const char* sz_catalogue_v1(void);
+SZ_NODISCARD SZ_API const char* sz_catalogue_v1(void);
 
 /// Write the lowercase hexadecimal SHA-256 of the loaded library and a
 /// terminating NUL into sha256. Return 0, or -1 when the library cannot be read.
-SZ_API int sz_identity_v1(char sha256[65]);
+SZ_NODISCARD SZ_API int sz_identity_v1(char sha256[65]);
 
 /// Run one command. args holds the words after the program name, exactly as
 /// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.
@@ -56,7 +67,7 @@ SZ_API int sz_identity_v1(char sha256[65]);
 /// tolerance, 5 warning, 6 failed run,
 /// 128 + signal after sz_cancel_v1), or SZ_INVALID, SZ_BUSY or SZ_NO_MEMORY.
 /// The call does not install signal handlers. The `mcp` server is refused.
-SZ_API int sz_run_v1(const char* const* args, size_t count, char** result, char** error);
+SZ_NODISCARD SZ_API int sz_run_v1(const char* const* args, size_t count, char** result, char** error);
 
 /// Ask the active sz_run_v1 call to stop at its next checkpoint, as the first
 /// SIGINT does for the executable. Safe from any thread. No effect when idle.

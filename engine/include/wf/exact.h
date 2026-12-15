@@ -5,6 +5,8 @@
 /// Part of the versioned C SDK. The comments below state the buffer,
 /// ownership and status rules of each call.
 
+#include "wf/attributes.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,7 +53,8 @@ typedef struct {
 /// Returns zero on success. Discard the report on any error. The caller
 /// supplies at most 4096 nodes and 8192 stencil slots, and an optional
 /// 256-byte message buffer. The call never retains the input arrays.
-int wf_exact_verify_v1(const wf_exact_input_v1* input, wf_exact_report_v1* report, char error[256]);
+WF_NODISCARD int wf_exact_verify_v1(const wf_exact_input_v1* input, wf_exact_report_v1* report,
+                                    char error[256]);
 
 #ifdef __cplusplus
 }

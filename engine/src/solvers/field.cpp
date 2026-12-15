@@ -223,20 +223,13 @@ wf_field_report_v1 detail::replay_solve(const wf_field_input_v1& input,double* o
 extern "C" int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input, int policy,
                                                 double* output, size_t capacity, wf_field_report_v1* report,
                                                 wf_field_preconditioner_v1* metadata, char error[256]) {
-    if (error) error[0] = '\0';
-    try {
+    return wf::detail::abi_call(error, "unknown field solve failure", [&] {
         wf::arithmetic::require(input && report && output && metadata && capacity >= input->nodes,
                                 "invalid field solve buffers");
         wf::arithmetic::require(input->device == -1, "CPU field solve requires device -1");
         *metadata = {};
         *report = wf::solve(*input, output, policy, *metadata);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown field solve failure");
-    }
-    return 1;
+    });
 }
 
 extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
@@ -248,27 +241,19 @@ extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
 
 extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,
                                       size_t capacity, wf_field_report_v1* report, char error[256]) {
-    if (error) *error = 0;
-    try {
+    return wf::detail::abi_call(error, "unknown FP32 field solve failure", [&] {
         wf::arithmetic::require(input && report && output && capacity >= input->nodes,
                                 "invalid FP32 field solve buffers");
         wf::arithmetic::require(input->device == -1, "CPU field solve requires device -1");
         *report = wf::solve_fp32(*input, output);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown FP32 field solve failure");
-    }
-    return 1;
+    });
 }
 
 extern "C" int wf_field_solve_certified_v1(const wf_field_input_v1* input, int policy, double field_atol,
                                             double* output, size_t capacity, wf_field_report_v1* report,
                                             wf_field_preconditioner_v1* metadata, wf_field_accuracy_v1* accuracy,
                                             char error[256]) {
-    if (error) *error = 0;
-    try {
+    return wf::detail::abi_call(error, "unknown field certification failure", [&] {
         wf::arithmetic::require(input && report && output && metadata && accuracy && capacity >= input->nodes,
                                 "invalid certified field buffers");
         wf::arithmetic::require(input->device == -1 && field_atol > 0 && std::isfinite(field_atol),
@@ -276,11 +261,5 @@ extern "C" int wf_field_solve_certified_v1(const wf_field_input_v1* input, int p
         *metadata = {};
         *accuracy = {};
         *report = wf::solve(*input, output, policy, *metadata, field_atol, accuracy);
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown field certification failure");
-    }
-    return 1;
+    });
 }

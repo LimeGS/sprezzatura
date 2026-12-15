@@ -17,15 +17,7 @@ using wf::arithmetic::require;
 
 template<class T, class F> T guarded(char* error, T failure, F operation) noexcept {
     if (!error) return failure;
-    error[0] = '\0';
-    try {
-        return operation();
-    } catch (const std::exception& ex) {
-        wf::detail::fail(error, ex.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown consensus failure");
-    }
-    return failure;
+    return wf::detail::abi_guard(error, failure, "unknown consensus failure", operation);
 }
 }  // namespace
 

@@ -1,6 +1,7 @@
 import io
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,21 @@ from tools.qualification.bare_runtime import _libraries
 
 
 class Profiles(unittest.TestCase):
+    def test_array_adapters_keep_core_bounds_and_empty_solver(self):
+        def project(folder):
+            path = profiles.ROOT / folder / "pyproject.toml"
+            return tomllib.loads(path.read_text(encoding="utf-8"))["project"]
+
+        sdk = project(profiles.SOURCE)
+        core = project("components/core")["dependencies"]
+        (numpy,) = [item for item in core if item.startswith("numpy>=")]
+        (scipy,) = [item for item in core if item.startswith("scipy>=")]
+        self.assertEqual(sdk["dependencies"], [])
+        extras = sdk["optional-dependencies"]
+        self.assertEqual(extras["solver"], [])
+        self.assertEqual(extras["arrays"], [numpy])
+        self.assertCountEqual(extras["sparse"], [numpy, scipy])
+
     def test_cpu_loader_anonymous_mapping_and_named_dependencies(self):
         paths = {
             name: Path("/lib/x86_64-linux-gnu") / name

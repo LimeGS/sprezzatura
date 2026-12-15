@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <charconv>
@@ -25,12 +26,9 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/file.h>
 #include <unistd.h>
-#if __has_include(<execinfo.h>)
-#include <execinfo.h>
-#define WF_EVENTS_BACKTRACE 1
-#endif
 
 namespace wf::flow::events {
 namespace {
@@ -114,8 +112,20 @@ struct Nvml {
 
     static std::unique_ptr<Nvml> load() {
         const char* chosen = std::getenv("SPREZZATURA_NVML");
+        const char* target = "libnvidia-ml.so.1";
+        Path resolved;
+        if (chosen != nullptr) {
+            if (!*chosen) return nullptr;
+            const Path p(chosen);
+            std::error_code ec;
+            if (!p.is_absolute() || !fs::is_regular_file(fs::symlink_status(p, ec)) || ec)
+                return nullptr;
+            resolved = fs::canonical(p, ec);
+            if (ec) return nullptr;
+            target = resolved.c_str();
+        }
         auto n = std::make_unique<Nvml>();
-        n->library = dlopen(chosen ? chosen : "libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
+        n->library = dlopen(target, RTLD_NOW | RTLD_LOCAL);
         if (!n->library) return nullptr;
         auto symbol = [&](const char* name) { return dlsym(n->library, name); };
         const auto init = reinterpret_cast<int (*)()>(symbol("nvmlInit_v2"));
@@ -165,7 +175,7 @@ struct State {
     std::condition_variable wake;
     int fd = -1;
     ~State() { if (fd >= 0) ::close(fd); }
-    bool failed = false, closing = false;
+    bool failed = false, closing = false, crash_installed = false;
     std::uint64_t seq = 0, attempt = 1;
     std::string run_id, stage;
     Path output;
@@ -176,12 +186,15 @@ struct State {
     Clock::time_point gpu_busy;
     std::unique_ptr<Nvml> nvml;
     bool nvml_tried = false;
+    std::array<struct sigaction, 5> previous_signals{};
     struct Trend { double last = 0; std::size_t rises = 0; bool seen = false, warned = false; };
     std::map<std::string, Trend, std::less<>> trends;
 };
 
 State* state = nullptr;  // owned between open and close
 std::atomic<bool> stop_flag{false};
+
+constexpr std::array<int, 5> crash_signals{SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
 
 // Storage for the fatal signal record. The handler uses only these bytes.
 char crash_prefix[160];
@@ -270,6 +283,7 @@ void watch(State& s) {
 }
 
 void crash(int sig) {
+    const int saved_errno = errno;
     const int fd = crash_fd.load();
     const auto n = crash_length.load();
     if (fd >= 0 && n) {
@@ -285,12 +299,9 @@ void crash(int sig) {
         const auto ignored = ::write(fd, line, at);
         (void)ignored;
     }
-#ifdef WF_EVENTS_BACKTRACE
-    void* frames[64];
-    backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
-#endif
     // SA_RESETHAND restored the default action. Repeat the signal to keep
     // the original exit status and core dump behaviour.
+    errno = saved_errno;
     ::raise(sig);
 }
 
@@ -399,7 +410,7 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
     }
     const std::string prefix = R"({"v":1,"run_id":)" + quote_json(s.run_id) + R"(,"attempt":)" +
                                std::to_string(s.attempt) + R"(,"event":"crash","signal":)";
-    if (prefix.size() < sizeof crash_prefix) {
+    if (limits.install_crash_handler && prefix.size() < sizeof crash_prefix) {
         std::memcpy(crash_prefix, prefix.data(), prefix.size());
         crash_length.store(prefix.size());
         crash_fd.store(s.fd);
@@ -407,7 +418,9 @@ void open(const Path& file, std::string_view command, std::string_view binary_sh
         action.sa_handler = crash;
         action.sa_flags = static_cast<int>(SA_RESETHAND | SA_NODEFER);
         sigemptyset(&action.sa_mask);
-        for (int sig : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) sigaction(sig, &action, nullptr);
+        for (std::size_t i = 0; i < crash_signals.size(); ++i)
+            ::sigaction(crash_signals[i], &action, &s.previous_signals[i]);
+        s.crash_installed = true;
     }
     stop_flag.store(false);
     state = owned.release();
@@ -491,6 +504,11 @@ void close(std::string_view status, int exit_code, std::string_view result) {
     if (s->watchdog.joinable()) s->watchdog.join();
     state = nullptr;
     crash_fd.store(-1);
+    crash_length.store(0);
+    if (s->crash_installed) {
+        for (std::size_t i = 0; i < crash_signals.size(); ++i)
+            ::sigaction(crash_signals[i], &s->previous_signals[i], nullptr);
+    }
     std::lock_guard lock(s->mutex);
     emit(*s, "run.end", {},
          Fields{}.str("status", status).str("result", result).count("exit_code", static_cast<std::uint64_t>(exit_code))

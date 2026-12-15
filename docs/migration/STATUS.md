@@ -6,6 +6,7 @@ P01 is the first incomplete qualification gate. The full release remains open.
 ## Architecture repairs · 15 December 2026
 
 The [CPU checks](../../records/evidence/architecture-65.json) use synthetic inputs.
+The recorded local measurements precede the integration of the hardening changes in #66.
 The [winding stream](../guides/field/native-winding.md) binds reusable windows to the CT,
 plan, checkpoint, executable and provider identity. Regenerate legacy publications separately.
 The integrated CLI rejects stale field inputs at tile reuse and at standalone merge.
@@ -21,6 +22,12 @@ The frozen 58-chain CLI still disagrees at 714 nodes. Keep the original toleranc
 The two fold families passed 69 symmetric and 52 margin cases.
 A separate PyTorch run passed nine CPU tests with synthetic weights.
 
+Changing the signed gradient or removing an active subvoxel pair changed the
+field and TIFXYZ coordinates separately on a fixed CT. Both capacity scripts
+passed with a 128 MiB address limit. The installed CPU notebook now checks
+the same package identity in its kernel and isolated worker. The SDK offers
+[optional array and CSR adapters](../ref/sdk.md) without adding solver requirements.
+
 The [installed route replay](../../records/evidence/host-routes-60.json) covered all 60 commands.
 The [host product replay](../../records/evidence/host-products-65.json) failed.
 The original 59 had 45 passes, six failures, three blocked and five unexecuted.
@@ -35,6 +42,13 @@ Check the [per-operation assertions](../../records/operation-checks.json) on reo
 Retain the candidate image, execution and assessment receipts for the [release matrix](qualification.md#operation-products).
 The bare Docker comparison was blocked by the missing Docker executable.
 PostgreSQL, OIDC, independent workers, device validation and release qualification remain open.
+
+## C++20 engine and C ABI hardening · 15 December 2026
+
+Implemented mission-critical hardening items 1–6 against `base` `7e3455151c879e6edd359145cf0eba727bff03bb` without touching `components/`, `studio/`, `provenance/`, or `docs/specification.lock.json`. Changes cover C ABI exception/digest-length guards in `sz_run_v1`/`sz_identity_v1`, async-signal-safe crash handling with restoration on `events::close()` and `SPREZZATURA_SDK` handler opt-out restoring `C-SDK-022`, compiler/linker hardening (`WF_WERROR`, `WF_HARDEN`) plus IEEE-754/endianness `static_assert`s, a PR ASan+UBSan gate in `ci-fast.yml`, `UniqueFd`/`SOCK_CLOEXEC` RAII and Rule of Five completion, `WF_NODISCARD`/`SZ_NODISCARD` annotations plus unified `wf::detail::abi_guard`/`abi_call` translation, and strict runtime `dlopen()` path validation plus a LAPACK LP64/ILP64 ABI probe.
+
+- Verified checks: Release build with `-DWF_WERROR=ON -DWF_CT=ON` (`88/88` CTest, plus ELF `GNU_RELRO`/`BIND_NOW`/`__stack_chk_fail`; post-edit `engine/tests/sdk.cpp` `<regex>` removal syntax-checked under `-O3 -Werror` and executed in `RelWithDebInfo` ASan+UBSan `workflow-sdk`), `RelWithDebInfo` `-DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON` (`87/87` CTest passed across batched runs due to the 10-minute VM command limit with `workflow-sdk-python` gated off under sanitizers), post-merge against `35e1cdb` (`workflow-afv`, `workflow-afv-bounded-pages` at 44 MiB, `workflow-sdk`, and `workflow-sdk-python` `4/4` in Release `-DWF_WERROR=ON`; `workflow-afv` `1/1` under `RelWithDebInfo` ASan+UBSan), `make check-fast`, `tests/integration/ci_workflows.py` (`3/3`), `make spec-selftest`, `make deps-audit`, `make sources-check`, and `tools/packaging/package-cpp.sh`.
+- Open checks: `make docs-check` (Doxygen 1.9+ unavailable on this VM), CUDA builds (`-DWF_CUDA=ON`), and macOS `arm64`.
 
 ## Bounded AFV pages · 15 December 2026
 

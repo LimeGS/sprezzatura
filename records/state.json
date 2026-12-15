@@ -2,11 +2,13 @@
   "architecture_65": {
     "date": "2026-12-15",
     "pr": 65,
+    "merged_base": "8281b28bdbf42f57a614fbb42285a25f4dbccb53",
     "prior_main": "077466944e8717d8be461ff95c3c674c9f4c86e7",
     "qualification": "OPEN",
     "qualified": false,
     "hardware_only": false,
     "evidence": "evidence/architecture-65.json",
+    "cpu_followup": "See additional_cpu_checks for the installed notebook, optional adapters, sensitivity and bounded runs.",
     "route_operations": 60,
     "historical_operations": 59,
     "host_products": {
@@ -29,6 +31,32 @@
       "Historical scientific comparisons",
       "CUDA build and runtime evidence"
     ]
+  },
+  "engine_hardening": {
+    "date": "2026-12-15",
+    "base": "7e3455151c879e6edd359145cf0eba727bff03bb",
+    "platform": "Linux x86-64 CPU",
+    "contracts": ["C-SDK-022"],
+    "checks": {
+      "release_werror_ctest": 88,
+      "asan_ubsan_ctest_batched": 87,
+      "elf_relro_bind_now_stack_protector": "PASS",
+      "check_fast": "PASS",
+      "ci_workflows": "PASS",
+      "spec_selftest": "PASS",
+      "deps_audit": "PASS",
+      "sources_check": "PASS",
+      "package_cpp": "PASS",
+      "post_merge_afv_sdk_release_ctest": 4,
+      "post_merge_afv_asan_ubsan_ctest": 1
+    },
+    "open_checks": [
+      "make docs-check (Doxygen 1.9+ unavailable on this VM)",
+      "CUDA build and tests (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests"
+    ],
+    "qualified": false,
+    "scope": "C++20 engine, C ABI exception/signal safety, RAII/Rule of Five, WF_NODISCARD, strict dlopen path checks, and PR ASan/UBSan CI gating (items 1-6). No numerical change."
   },
   "afv_page_capacity": {
     "date": "2026-12-15",

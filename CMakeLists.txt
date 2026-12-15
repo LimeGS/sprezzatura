@@ -14,6 +14,8 @@ endif()
 include(engine/cmake/upstream.cmake)
 
 option(WF_SANITIZE "Enable address and undefined behavior sanitizers" OFF)
+option(WF_WERROR "Treat compiler warnings as errors" OFF)
+option(WF_HARDEN "Enable compiler and linker memory hardening flags" ON)
 option(WF_QUAL "Build the optional bounded CPU spline kernels" OFF)
 option(WF_GEOMETRY "Build the opt-in bounded surface and spiral kernels" OFF)
 option(WF_CT "Build the opt-in CPU surface-grid sampler" OFF)

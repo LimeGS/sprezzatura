@@ -266,11 +266,18 @@ public:
 };
 
 void device(const Path& path, Mesh& mesh, wf_slim_input_v1 in, wf_slim_output_v1& out) {
-    require(path.is_absolute() && std::filesystem::is_regular_file(path),
+    std::error_code ec;
+    require(path.is_absolute() &&
+                std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)) && !ec,
             "expected absolute path to a trusted cuDSS library");
+    const auto resolved = std::filesystem::canonical(path, ec);
+    require(!ec, "cannot resolve trusted cuDSS library");
     struct Closer { void operator()(void* h) const { dlclose(h); } };
-    std::unique_ptr<void,Closer> handle(dlopen(path.c_str(),RTLD_NOW | RTLD_LOCAL));
-    if (!handle) throw std::runtime_error(dlerror());
+    std::unique_ptr<void,Closer> handle(dlopen(resolved.c_str(),RTLD_NOW | RTLD_LOCAL));
+    if (!handle) {
+        const char* message = dlerror();
+        throw std::runtime_error(message ? message : "cannot load cuDSS SLIM library");
+    }
     const auto solve = reinterpret_cast<decltype(&wf_slim_solve_v1)>(dlsym(handle.get(),"wf_slim_solve_v1"));
     require(solve != nullptr, "cuDSS SLIM ABI missing");
     std::vector<double> xyz, seed, result(2*mesh.uv.size());

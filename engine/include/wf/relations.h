@@ -42,9 +42,10 @@ typedef struct {
 /// effective and factors each hold rows doubles. The shared capacity is the
 /// smaller buffer length. Keep both outputs disjoint from each other and the
 /// inputs. Zero on success. On failure discard both outputs.
-int wf_robust_weights_v1(const wf_field_input_v1* field, const double* x, size_t nodes,
-                         double delta, const double* center_weights, size_t center_count,
-                         double* effective, double* factors, size_t capacity, char error[256]);
+WF_NODISCARD int wf_robust_weights_v1(const wf_field_input_v1* field, const double* x, size_t nodes,
+                                      double delta, const double* center_weights, size_t center_count,
+                                      double* effective, double* factors, size_t capacity,
+                                      char error[256]);
 
 /// CPU FP64 profiled Huber loss and squared lower-bound hinges. field supplies
 /// the original quadratic rows, prescribed anchors (NaN for free) and the PCG
@@ -56,11 +57,12 @@ int wf_robust_weights_v1(const wf_field_input_v1* field, const double* x, size_t
 /// Supply disjoint writable arrays for field->nodes output values, field->rows
 /// final robust factors and outer_iterations history entries. On failure discard
 /// all outputs. On success use report->iterations entries of history.
-int wf_relations_solve_v1(const wf_field_input_v1* field, const wf_field_input_v1* lower,
-                          double delta, double field_atol, size_t outer_iterations, int policy,
-                          double* output, size_t capacity, double* factors, size_t factor_count,
-                          wf_relation_iteration_v1* history, size_t history_count,
-                          wf_relation_report_v1* report, char error[256]);
+WF_NODISCARD int wf_relations_solve_v1(const wf_field_input_v1* field, const wf_field_input_v1* lower,
+                                       double delta, double field_atol, size_t outer_iterations,
+                                       int policy, double* output, size_t capacity, double* factors,
+                                       size_t factor_count, wf_relation_iteration_v1* history,
+                                       size_t history_count, wf_relation_report_v1* report,
+                                       char error[256]);
 
 #ifdef __cplusplus
 }

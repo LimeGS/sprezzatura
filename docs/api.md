@@ -51,6 +51,7 @@ These rules apply to every C header unless its own comment says otherwise.
 
 | Header | Purpose |
 | --- | --- |
+| [attributes.h](../engine/include/wf/attributes.h) | Shared function attributes for the versioned C and C++ headers. |
 | [blocks.h](../engine/include/wf/blocks.h) | Block sweep geometry, crop preparation and the durable sweep cursor. |
 | [checkpoint.h](../engine/include/wf/checkpoint.h) | Durable block checkpoints: chunk codec, leased writer and manifest publication. |
 | [coarse.h](../engine/include/wf/coarse.h) | Host coarse space of the two-level block solver: assembly, factorization and correction. |

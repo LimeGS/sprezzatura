@@ -16,15 +16,7 @@ constexpr double free_node = std::numeric_limits<double>::quiet_NaN();
 
 template<class F>
 int invoke(char* error, F operation) noexcept {
-    try {
-        operation();
-        return 0;
-    } catch (const std::exception& e) {
-        wf::detail::fail(error, e.what());
-    } catch (...) {
-        wf::detail::fail(error, "unknown block engine exception");
-    }
-    return 1;
+    return wf::detail::abi_call(error, "unknown block engine exception", operation);
 }
 
 size_t product(size_t total, size_t n) {

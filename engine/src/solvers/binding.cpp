@@ -1,3 +1,4 @@
+#include "error_text.hpp"
 #include "wf/solver.h"
 #include "wf/prepared.hpp"
 
@@ -10,7 +11,7 @@ extern "C" int wf_solve_rows_v1(const char* data, size_t length, size_t budget,
                                 double* field, size_t capacity, wf_report_v1* result) {
     if (!result) return 1;
     *result = {};
-    try {
+    return wf::detail::abi_call(result->error, "unknown native failure", [&] {
         if (!data || !field || (amg != 0 && amg != 1) || (amg && width) ||
             (!width && (factor || workers != 1)))
             throw std::invalid_argument("invalid solver buffers or strategy");
@@ -32,11 +33,5 @@ extern "C" int wf_solve_rows_v1(const char* data, size_t length, size_t budget,
         result->converged = report.converged;
         std::snprintf(result->problem_sha256, sizeof result->problem_sha256, "%s", problem.digest().c_str());
         std::copy(state.field.begin(), state.field.end(), field);
-        return 0;
-    } catch (const std::exception& error) {
-        std::snprintf(result->error, sizeof result->error, "%s", error.what());
-    } catch (...) {
-        std::snprintf(result->error, sizeof result->error, "unknown native failure");
-    }
-    return 1;
+    });
 }

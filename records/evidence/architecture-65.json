@@ -189,5 +189,105 @@
     "Run all historical product checks and the extension together in an isolated runner with adequate disk, memory, cgroup v2 and pinned model files.",
     "Exercise the actual service stack and independent worker. Check the assigned image and product bytes for each attempt.",
     "Keep historical parity and physical validation separate."
-  ]
+  ],
+  "additional_cpu_checks": {
+    "method": "Independent synthetic runs on Linux x86-64. The notebook uses the installed CPU kernel. None of these runs qualifies a deployed product, a physical scroll, a model checkpoint or CUDA.",
+    "sensitivity": {
+      "reference": "Reduced signed tile fixture. One SPZPAIR1 constraint with endpoint B at x=8.25 voxels. PATH=/nonexistent. The test changes only one input per variant.",
+      "pair": "Remove the constraint.",
+      "gradient": "Multiply the left x gradient by 1.125 and rehash the tile.",
+      "rtol": 1e-08,
+      "changed_node_threshold": 1e-08,
+      "results": {
+        "pair": {
+          "relative": 6.407696091454231e-13,
+          "rows": 0,
+          "changed_nodes": 1151,
+          "maximum_absolute": 2.2391375393447808,
+          "changed_target": 0,
+          "tifxyz_x_changed": true,
+          "status": "PASS",
+          "field_sha256": "4166e16b91a56b71953acc1d85360103a3a8a43ac83aa581211db1b7da6f7da6",
+          "x_tif_sha256": "f943231cf157a0cd33686ace760cdda2117ea7c46ba5b313738d6ed9c3661d69",
+          "ct_sha256": "4ee38881bc91594433eec9b13dd0daa461159b173b9af45398e8b34b47cd94e7"
+        },
+        "gradient": {
+          "relative": 9.135320599625894e-13,
+          "rows": 1,
+          "changed_nodes": 1151,
+          "maximum_absolute": 0.21339152808156037,
+          "changed_target": 768,
+          "tifxyz_x_changed": true,
+          "status": "PASS",
+          "field_sha256": "8c39190c45f72b8a8e92ec0c3a8d38eada7cc75b24b9c3235afdb62594d9eb81",
+          "x_tif_sha256": "ad69857f5de9b112e983febe93a9cb95835de6cb4593af395eea819948c1d06c",
+          "ct_sha256": "4ee38881bc91594433eec9b13dd0daa461159b173b9af45398e8b34b47cd94e7"
+        },
+        "base": {
+          "relative": 8.918024533151973e-13,
+          "field_sha256": "46a5790187fc6e9e02f32e55a978b4dd3e3f420351eda25bfc49d00cdb265284",
+          "x_tif_sha256": "691fd9c9a5eed718a47904364e0ad82f2cf7c78b5e2034b0ff465fa4e7e4d7f1",
+          "ct_sha256": "4ee38881bc91594433eec9b13dd0daa461159b173b9af45398e8b34b47cd94e7",
+          "rows": 1
+        }
+      },
+      "regression": "engine/tests/winding_import.cpp"
+    },
+    "source_recheck": {
+      "profile": "Rebuild the changed winding fixture after comparing the full extracted tree. No Python discovery.",
+      "archive_sha256": "9ad288903175c3f799cfb78bf4ac5de5e70601417f6347375878c6e783e2b2e7",
+      "tests": 93,
+      "failures": 0
+    },
+    "bounded_cpu": {
+      "ulimit_kib": 131072,
+      "iterative": {
+        "observed_nodes": 7077888,
+        "windows": 216,
+        "stencil_rows": 524288,
+        "max_error": 5.07991e-13,
+        "resumed": true
+      },
+      "qual_stationary": {
+        "observed_nodes": 16842752,
+        "windows": 576,
+        "stencil_rows": 12166,
+        "sweeps": 0
+      }
+    },
+    "field_sdk": {
+      "scripts": 18,
+      "unittest_cases": 128,
+      "standalone_fibre_comparison": true,
+      "notebook_cases_included": 3,
+      "notebook_cuda_export": "NOT_RUN",
+      "cudss": "CPU test double only",
+      "scope": "Installed module payload before the optional metadata change. Includes the pinned notebook entry point repair."
+    },
+    "sdk_profiles": {
+      "sdk_source_tree": "b30e86dca5e5eb9338538cb5b275a4858208336d",
+      "wheel_sha256": "9013110ff90d2353c491a72a8d20d0f6bef1b220655f796d46d54ed1efcb50e4",
+      "minimal_checks": 37,
+      "arrays": "NumPy 2.4.6 only. Prolong a constant to 60 nodes exactly.",
+      "sparse": "NumPy 2.4.6 and SciPy 1.18.1. Also round-trip an 18 by 18 identity CSR matrix.",
+      "installation": "Each extra in its own empty environment using the locked local NumPy and SciPy wheels. Neither environment installed Torch or the integrated CLI."
+    },
+    "native_qual_and_geometry": 40,
+    "cpu_provider_synthetic": 9,
+    "prepared": 24,
+    "chart": 4,
+    "log_sha256": {
+      "source-with-pair": "1769295bb4ccf18b5de477f043eee3b20d123a06aad02c156d132a6c09e1ba20",
+      "nn-final": "e520f49abb0561a0260227da6a679fd1ec2377fdf6e1fe2f122a34308ec7b587",
+      "extras-test": "843bb0bc3af23d07da880b6cb590be3e25b4b2e9209e7422887f36216ea207a9",
+      "profiles-arrays": "8172575122c715f35da60eb079eb73b33522ca3d5700dbb3b95726e750ffba7b",
+      "field-sdk2": "45a76f1c4e8ac02a6feb61b7e4b07b5f77dbb696db5027c99903390812242d3e",
+      "geo-qual-retry": "b75b2b1d1ee22173dee989f4591b2c5a2ef1d89141eecb2a6e9d9a1fddfa2e87",
+      "fullcap": "9206b4f717314a313f6dffb9378d6db56fcc73a675efdf8a1d9ae5d6b75e855b",
+      "qualcap": "37e7af70818e0781e30174b6919e815a0d22e497a9cbf4113f2ad8051f071413",
+      "prep": "6862df88a315d1e24394e99eaf50f0a865ffb36ef626fa5f7944761972f7cd27",
+      "grid": "7f97c84d600e0c07da9ec09d318aa8202d3e1027df7592777b28516848c958c1",
+      "chart": "b82797e97f62210d6778688f657549a2da5509658130baa714887410d5c1911f"
+    }
+  }
 }

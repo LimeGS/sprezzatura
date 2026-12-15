@@ -47,6 +47,14 @@ sprezzatura --backend cpu plan tests/fixtures/oracle/coupled.rows
 python -I tests/integration/sdk_integration.py tests/fixtures/oracle
 ```
 
+Install only the adapters you use. The base package and `[solver]` keep
+the standard-library path. Use `python -m pip install './python/sprezzatura[arrays]'`
+for NumPy buffers, block adapters and checkpoint arrays. Choose
+`python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
+when exporting a coarse matrix or spilled constraints to CSR. Both options
+require a matching native library for solver calls. Install the paired Core
+and CLI wheels separately for `Reconstruction` and `scroll`.
+
 For full-support observations, supply gradients in turns per micrometre,
 flattened with X fastest. Use positive weights and positive XYZ spacing in
 micrometres. Each edge uses the arithmetic means of endpoint weights and

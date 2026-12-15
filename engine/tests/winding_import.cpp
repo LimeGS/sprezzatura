@@ -4,6 +4,7 @@
 #include "wf/arrays.hpp"
 #include <zlib.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -62,7 +63,7 @@ void archive(const Path& file, const std::map<std::string,Array>& members) {
         +little(members.size(),2)+little(central.size(),4)+little(local.size(),4)+little(0,2));
 }
 
-void tile(const Path& file, bool right, bool legacy, bool reduced=false) {
+void tile(const Path& file, bool right, bool legacy, bool reduced=false, double left_gradient=.125) {
     constexpr std::size_t n=6*8*16;
     Array probability{{6,8,16},std::vector<double>(n,.875)};
     Array phase=probability;
@@ -79,7 +80,7 @@ void tile(const Path& file, bool right, bool legacy, bool reduced=false) {
         // Stored orientation and gradients differ from local phase derivatives.
         auto gradient=normal, feather=probability;
         for (std::size_t i=0; i<n; ++i) {
-            gradient.data[3*i]=right ? -.5 : .125;
+            gradient.data[3*i]=right ? -.5 : left_gradient;
             feather.data[i]=right ? .25 : .75;
         }
         archive(file,{{"normal_xyz",normal},{"phase",phase},{"surface_prob",probability},
@@ -177,16 +178,16 @@ void streamed(const Path& dir, bool global=false) {
     throw std::runtime_error("accepted damaged tile cache");
 }
 
-void volume(const Path& dir, bool run) {
+void volume(const Path& dir, bool run, bool use_pair=true, float end_x=0) {
     // Use the signed prediction grid, same-fibre stencils and a separate
     // sampling CT. Verify both the published render and input identities.
     auto doc=read_json(dir/"recipe.json").object();
     doc.erase("ct");
     doc.erase("surface");
     doc["solver"]=parse_json(R"({"method":"schwarz","chunk":32,"spill_rows":true})");
-    doc["fibres"]=parse_json(R"({"fibre_pairs":"pairs.bin","spacing_um":[2,3,4],"origin_um":[10,20,30]})");
+    if (use_pair) doc["fibres"]=parse_json(R"({"fibre_pairs":"pairs.bin","spacing_um":[2,3,4],"origin_um":[10,20,30]})");
     write(dir/"source.json",Json(doc).dump());
-    const float pair[]{0,0,0,0,3,2,1};
+    const float pair[]{0,0,0,end_x,3,2,1};
     write(dir/"pairs.bin","SPZPAIR1"+std::string(reinterpret_cast<const char*>(pair),sizeof(pair))+little(0,4));
     const auto file=dir/"volume.json";
     write(file,R"({"schema":"sprezzatura-volume-v1","source":"source.json","ct":"ct.npy",
@@ -209,7 +210,8 @@ void volume(const Path& dir, bool run) {
     throw std::runtime_error("sealed volume accepted changed fibre pairs");
 }
 
-void reduced(const Path& dir, bool global, bool run=true) {
+void reduced(const Path& dir, bool global, bool run=true, double left_gradient=.125,
+             bool use_pair=true, float end_x=0) {
     fixture(dir);
     const auto manifest=dir/"winding_tiles.json";
     auto meta=read_json(manifest).object();
@@ -217,7 +219,7 @@ void reduced(const Path& dir, bool global, bool run=true) {
     for (std::size_t i=0;i<list.size();++i) {
         auto entry=list[i].object();
         const auto path=dir/entry.at("path").str();
-        tile(path,i!=0,false,true);
+        tile(path,i!=0,false,true,left_gradient);
         entry["sha256"]=Json(file_hash(path));
         list[i]=Json(entry);
     }
@@ -225,7 +227,44 @@ void reduced(const Path& dir, bool global, bool run=true) {
     if (global) meta["tile_signs"]=parse_json("[-1,1]");
     write(manifest,Json(meta).dump());
     if (run) streamed(dir,global);
-    if (global) volume(dir,run);
+    if (global) volume(dir,run,use_pair,end_x);
+}
+
+// An equal-x pair already fits the planar solution. Move its second endpoint
+// across the gradient so an ignored constraint changes the sampled product.
+void sensitivity(const Path& root) {
+    struct Product {
+        Array target,field;
+        std::string x,ct;
+    };
+    auto solve=[](const Path& dir,bool paired,double gradient) {
+        reduced(dir,true,false,gradient,paired,8.25f);
+        RunOptions options;
+        options.output=dir/"result";
+        options.binary_sha256=std::string(64,'a');
+        const auto result=parse_json(scroll_run(dir/"volume.json",options));
+        const auto receipt=read_json(options.output/"solve/complete/receipt.json");
+        check(result.at("status").str()=="COMPLETE" && result.at("global_converged").boolean() &&
+              receipt.at("relative").number()<=1e-8 &&
+              result.at("stencil_rows").size_value()==(paired ? 1u : 0u),"sensitivity solve");
+        return Product{load_array(options.output/"prepare/complete/target.npy"),
+                       load_array(options.output/"solve"/receipt.at("field").str()),
+                       file_hash(options.output/"products/render/data/tifxyz/x.tif"),
+                       file_hash(dir/"ct.npy")};
+    };
+    const auto original=solve(root/"original",true,.125);
+    const auto unpaired=solve(root/"unpaired",false,.125);
+    const auto adjusted=solve(root/"adjusted",true,.125*1.125);
+    check(original.target.data==unpaired.target.data && original.target.data!=adjusted.target.data,
+          "incorrect source of the prepared gradient");
+    for (const auto* other:{&unpaired,&adjusted}) {
+        check(original.ct==other->ct && original.x!=other->x,"insensitive TIFXYZ coordinates");
+        check(original.field.shape==other->field.shape,"sensitivity grid changed");
+        double delta=0;
+        for (std::size_t i=0;i<original.field.data.size();++i)
+            delta=std::max(delta,std::abs(original.field.data[i]-other->field.data.at(i)));
+        check(delta>1e-8,"insensitive field");
+    }
 }
 
 void tests(const Path& dir) {
@@ -247,6 +286,7 @@ void tests(const Path& dir) {
     streamed(dir/"legacy");
     reduced(dir/"global",true);
     reduced(dir/"reduced",false);
+    sensitivity(dir/"sensitivity");
     auto reject=[&](const std::string& before, const std::string& after) {
         auto bad=manifest;
         bad.replace(bad.find(before),before.size(),after);

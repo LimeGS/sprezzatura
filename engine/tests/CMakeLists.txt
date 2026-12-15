@@ -105,7 +105,9 @@ if(TARGET sprezzatura_sdk)
 
   # The standalone archive and CPU image carry only the native test harness.
   # A full checkout requires both the binding and its test, plus the interpreter.
-  if(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
+  if(WF_SANITIZE)
+    message(STATUS "Check Python bindings and extracted packages separately with the release build.")
+  elseif(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
     if(NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/src/sprezzatura/workflow.py" OR
        NOT EXISTS "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py")
       message(FATAL_ERROR "Incomplete Python workflow SDK test inputs")

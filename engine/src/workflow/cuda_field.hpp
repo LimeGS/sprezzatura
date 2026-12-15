@@ -63,11 +63,19 @@ struct CloseLibrary {
 
 inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibrary>& library) {
     const char* path = std::getenv("WF_CUDA_LIBRARY");
-    require(path && std::filesystem::is_regular_file(path),
-            "CUDA requires a WF_CUDA_LIBRARY path to a regular file");
-    const auto resolved = std::filesystem::canonical(path);
+    require(path && *path, "CUDA requires an absolute WF_CUDA_LIBRARY path to a regular file");
+    const std::filesystem::path chosen(path);
+    std::error_code ec;
+    require(chosen.is_absolute() &&
+                std::filesystem::is_regular_file(std::filesystem::symlink_status(chosen, ec)) && !ec,
+            "CUDA requires an absolute WF_CUDA_LIBRARY path to a regular file");
+    const auto resolved = std::filesystem::canonical(chosen, ec);
+    require(!ec, "cannot resolve WF_CUDA_LIBRARY");
     library.reset(dlopen(resolved.c_str(), RTLD_NOW | RTLD_LOCAL));
-    if (!library) throw std::runtime_error(dlerror());
+    if (!library) {
+        const char* message = dlerror();
+        throw std::runtime_error(message ? message : "cannot load WF_CUDA_LIBRARY");
+    }
     const auto symbol = dlsym(library.get(), fp32 ? "wf_field_solve_fp32_v1" : "wf_field_solve_v1");
     if (!symbol) throw std::runtime_error("missing CUDA field solver entry point");
     const auto run = reinterpret_cast<Solver>(symbol);

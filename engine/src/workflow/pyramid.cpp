@@ -37,9 +37,10 @@ void chunk(Bytes& bytes, const char* name, const Bytes& data) {
 }
 void write_tile(const Path& path, Index w, Index h, const Bytes& rows) {
     Bytes header;
+    header.reserve(13);
     append(header,w);
     append(header,h);
-    header.insert(header.end(),{8,4,0,0,0});
+    for (unsigned char b : {8,4,0,0,0}) header.push_back(b);
     uLongf n = compressBound(rows.size());
     Bytes payload(n);
     require(compress2(payload.data(),&n,rows.data(),rows.size(),6)==Z_OK,"cannot encode tile");

@@ -2,6 +2,7 @@
 
 Use the [repository rules](../AGENTS.md) for this checkout.
 Use the [component contracts](specs/imports.md) for the obligations that cross an import boundary.
+See [components/README.md](../components/README.md) for how the provenance-locked upstream copies are isolated from root CI.
 Keep the three imported trees intact. Apply editorial corrections here while their contents remain pinned.
 
 ## Select the correct source

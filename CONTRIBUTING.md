@@ -117,3 +117,4 @@ GitHub-hosted runners are not available for this repository.
 The [fast checks](.github/workflows/ci-fast.yml) run on the private gpu-1 runner.
 Follow the [runner guide](docs/migration/ci-runner.md) to set one up.
 When no runner is available, run `make check-fast`, `make docs-check` and the native CPU tests locally.
+Use the [pull request template](.github/pull_request_template.md) when opening a pull request.

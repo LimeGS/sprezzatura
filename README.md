@@ -146,8 +146,9 @@ Check the geometry against the original CT data before you interpret a flat imag
 | [Local worker](docs/ref/native-worker.md) or [Model Context Protocol server](docs/ref/native-mcp.md) | Process queued jobs or call local tools from an agent. | The standalone C++ executable. |
 | [Studio Web UI](studio/docs/RUNBOOK.md) | Manage jobs through the web application. | Separate services and a verified contract from the [integrated image](docs/migration/image.md). |
 
-For interactive examples, try the [CPU solver notebook](notebooks/prepared_cpu.ipynb)
-or the [mesh notebook](notebooks/prepared_mesh.ipynb).
+For interactive examples, browse the [Colab and Jupyter notebook collection](notebooks/README.md),
+try the [CPU solver notebook](notebooks/prepared_cpu.ipynb)
+or try the [mesh notebook](notebooks/prepared_mesh.ipynb).
 The [SDK example](docs/ref/sdk.md#from-a-verified-field-to-ct-and-tifxyz) connects a verified field to a CT scan and a surface export.
 
 ## Troubleshooting

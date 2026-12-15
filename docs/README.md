@@ -21,6 +21,7 @@ Learning paths. Each one runs from start to finish on data that the repository p
 - [Standalone scientific workflow](tutorials/native-workflow.md)
 - [Native single-GPU smoke test](tutorials/native-gpu.md)
 - [Replay a real CT crop](tutorials/native-real-crop.md)
+- [Google Colab notebook collection](../notebooks/README.md)
 
 ## How-to guides: field
 

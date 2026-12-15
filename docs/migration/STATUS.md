@@ -3,6 +3,19 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Google Colab notebook collection · 15 December 2026
+
+Added a 15-notebook Google Colab GPU collection under `notebooks/` organized by stage
+(`00_end_to_end/`, `01_inference/`, `02_field/`, `03_surfaces/`, and
+`04_flattening_and_export/`) alongside the [notebook index](../../notebooks/README.md).
+The existing CPU solver and mesh SDK notebooks (`notebooks/prepared_cpu.ipynb` and
+`notebooks/prepared_mesh.ipynb`) remain unchanged. Each Colab notebook provides pure-Python
+subcommand execution, Google Drive persistence with cached C++20/CUDA compilation, `# @param`
+form controls, `SYNTHETIC_SMOKE` validation toggles, and links to numerical verification
+gates without asserting physical sheet identity (`physical_review: "unassessed"`).
+`tests/unit/notebooks_test.py` validates format, unique cell IDs, Python AST syntax,
+Colab badges, README links, and CLI subcommands against `apps/native/workflow.cpp`.
+
 ## Repository layout reorganization · 15 December 2026
 
 The monorepo tree now separates Diátaxis docs (`docs/{tutorials,guides,ref,explanation,adr}`),

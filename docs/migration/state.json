@@ -1,4 +1,21 @@
 {
+  "scroll_tile_products": {
+    "date": "2026-12-15",
+    "base": "41ebebf69c42bc579492cf018ee85b6e44417c60",
+    "receipt": "evidence/scroll-products-54.json",
+    "receipt_sha256": "8f49d115e9f84f257487626f6a22d692e45541cdf6503e8c787945da0fab00cf",
+    "counts": {
+      "BLOCKED": 3,
+      "FAIL": 6,
+      "NOT_RUN": 5,
+      "PASS": 45
+    },
+    "profile_checks_passed": false,
+    "qualified": false,
+    "software_open": true,
+    "corruption_test": "tests/scroll_tile_product.py",
+    "scope": "Synthetic installed CPU operations. Local tile checks do not establish global convergence or physical acceptance."
+  },
   "paged_observation_preparation": {
     "date": "2026-12-15",
     "base": "881b0483c76406511961a5fd12e2d9e00c58caa9",
@@ -80,6 +97,22 @@
     "qualified": false,
     "software_open": true,
     "canonical_reference_cases": 30
+  },
+  "bounded_hash_replay": {
+    "date": "2026-12-15",
+    "base": "d73c4bdece8dcbd4403f21650ece7177a2325364",
+    "baseline": "Resource temporarily unavailable at preparation under RLIMIT_AS",
+    "test": "tests/session_capacity.py",
+    "platform": "Linux x86-64 Release CPU",
+    "limit_mib": 44,
+    "cases_passed": ["reference", "scalar", "fixed", "gauge"],
+    "windows_per_case": 891,
+    "max_residual": 0,
+    "max_anchor_error": 0,
+    "changed_mask_rejected": ["44 MiB", "inherited unlimited"],
+    "ctest_passed": 86,
+    "recovery_passed": ["ENOSPC", "SIGKILL"],
+    "qualified": false
   },
   "winding_stream": {
     "date": "2026-12-15",

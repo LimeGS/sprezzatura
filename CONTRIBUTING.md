@@ -80,6 +80,7 @@ The wheel requires external contract and migration files. Keep this test separat
   Omit `CORE` to compare against the rational oracle alone.
   Use `make baseline CORE=/path/to/winding-field CAMPAIGN=/different/new/path` to record the original API.
   Never overwrite an earlier campaign. See the [measurement protocol](docs/migration/benchmarks.md) and [ramp fixture](benchmarks/ramp.md).
+- To compare the stage throughput of two machines, run the [stage benchmark](docs/benchmark.md) on each.
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
   Follow the [private runner guide](docs/migration/ci-runner.md) to enable CI.
   Merge a pull request after its fast checks pass. Check the nightly Linux and Lean results before a release.

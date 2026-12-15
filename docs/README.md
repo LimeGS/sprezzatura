@@ -35,6 +35,10 @@ Tasks around the winding field.
 - [Compile fibre and separation constraints in C++](native-coherence.md)
 - [AFV fibre constraints in C++20](native-afv.md)
 - [Verify retained AFV imports and read raw Qual curves](native-retained.md)
+- [Fibre presence and tracing in one stream](native-fibres.md)
+- [Read same-fibre pairs](native-fibre-pairs.md)
+- [Ridge-graph fibre tracer](native-ridge.md)
+- [Native whole-scroll winding-surface inference](native-winding.md)
 - [Native scroll planning and execution](native-scroll.md)
 - [Global sweeps over a prepared grid](native-sweeps.md)
 - [Correct a winding field](native-correction.md)
@@ -107,6 +111,7 @@ Install, verify, run CI and recover hosts.
 - [Recovery and rollback](migration/rollback.md)
 - [Record encoded Zarr chunks for a resumable run](native-chunk-ledger.md)
 - [Local event log and watchdog](native-events.md)
+- [Compare the stage throughput of two machines](benchmark.md)
 
 ## Reference
 

@@ -3,7 +3,7 @@
 /// @file
 /// @brief Fibre-stream pairs (`pairs.bin`) as field constraint rows.
 ///
-/// Guide: docs/native-fibres.md
+/// Guide: docs/native-fibre-pairs.md
 
 #include "wf/solve.hpp"
 

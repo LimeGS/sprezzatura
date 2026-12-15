@@ -3,6 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Scroll tile products · 15 December 2026
+
+The [installed CPU run](evidence/scroll-products-54.json) on the #54
+wheels with the revised runner passed 45 operations. Six failed, three
+were blocked and five did not run. The full profile failed. The surface
+test adapter does not establish historical equivalence. Memory admission
+and disk reserves prevented several products. The geometry gate lacked
+its upstream atlas. The historical launcher still needs enforced cgroup
+limits, and the pinned Qual checkpoint was unavailable.
+
+The scroll test reopens the stored tile, checks all 5,120 mask entries
+and verifies 1,280 sheet centre assignments against one common origin.
+It rejects a missing or damaged payload, a rehashed empty mask, a shifted
+sheet and a single shifted row. Local tile solves passed. The sweep budget
+ended without global convergence. Physical acceptance remains open.
+
 ## Paged observation, anchor and reference preparation · 15 December 2026
 
 Full NPY gradients, weights, masks and optional fixed grids now use
@@ -20,6 +36,15 @@ rejected both the target and weight probes before publishing prepare.
 All 85 native tests and both interrupted sweep recovery probes passed.
 Other layouts, AMG, wider parity, the
 59-operation campaign and deployment still need work.
+
+## Hashing under a process limit · 15 December 2026
+
+On `d73c4bde`, the new parallel hash pool failed during preparation
+at 44 MiB with `Resource temporarily unavailable`. The bounded path now
+[hashes in the calling thread](../native-workflow.md). The Linux Release
+test repeats preparation, resume and both verification modes under the
+same limit. It also checks that ordinary verification can read the same
+receipts and that both paths reject a changed field mask.
 
 ## Whole-scroll winding-surface inference · 15 December 2026
 

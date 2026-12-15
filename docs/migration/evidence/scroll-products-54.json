@@ -1,0 +1,630 @@
+{
+  "counts": {
+    "BLOCKED": 3,
+    "FAIL": 6,
+    "NOT_RUN": 5,
+    "PASS": 45
+  },
+  "errors": [
+    {
+      "error": "RuntimeError",
+      "group": "export"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "atlas"
+    },
+    {
+      "error": "SystemExit",
+      "group": "constant_sheet"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "tifxyz"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "surface_pair"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "error": "ResourceUnavailable",
+      "group": "patch_resume"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "geometry_gate"
+    }
+  ],
+  "identity": {
+    "cli_python_sha256": "84e3e258a2a4e672196a0bc8ef72bb145d2ec9939728b212cc915934bf0a2e18",
+    "core_python_sha256": "28546d007d4d263ddbe9f409f670cca146f26f9b1e6dee4b5232782f3d5a2c9d",
+    "fixtures_sha256": "40967fd03b50f05f73336a05bb224e474bebea209b67411e452555e3d7959b5b",
+    "python": "3.12.16",
+    "research_sha256": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "versions": {
+      "Pillow": "13.0.0",
+      "libigl": "2.6.3",
+      "matplotlib": "3.10.8",
+      "numpy": "2.4.6",
+      "scipy": "1.18.1",
+      "tifffile": "2026.12.12",
+      "torch": "2.10.0+cpu",
+      "winding-field": "2.1.1",
+      "winding-field-cli": "2.1.1"
+    }
+  },
+  "matrix_sha256": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+  "operations": [
+    {
+      "exit_code": 0,
+      "host_path": "assemble",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.assemble",
+      "status": "PASS",
+      "stdout_sha256": "309b2a4b553812072f9473e1a036f409ef7116f50c810f2b320b069714568459"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "calibrate-spiral",
+      "observed": {
+        "status": "CALIBRATED"
+      },
+      "operation_id": "wf.calibrate_spiral",
+      "status": "PASS",
+      "stdout_sha256": "4af72ef3fa2b62da1bd83e4ddfd7f88a3e33a5385b385cdc45956b3d76ba8f1c"
+    },
+    {
+      "host_path": "constant-sheet flatten",
+      "operation_id": "wf.constant_sheet_flatten",
+      "reason": "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit.",
+      "status": "BLOCKED"
+    },
+    {
+      "host_path": "constant-sheet import-native",
+      "operation_id": "wf.constant_sheet_import_native",
+      "reason": "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit.",
+      "status": "BLOCKED"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "exit_code": 2,
+      "host_path": "constant-sheet prepare",
+      "operation_id": "wf.constant_sheet_prepare",
+      "reason": "entry point raised SystemExit",
+      "status": "FAIL",
+      "stderr_sha256": "d68bc6d7d6880290e585777dbbbd2de33a628f575861597fd56dabad1228e3b4",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "host_path": "constant-sheet render",
+      "operation_id": "wf.constant_sheet_render",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "constant-sheet status",
+      "observed": {
+        "calculated": 17,
+        "energy": 7.5,
+        "saved": 10,
+        "status": "RUNNING"
+      },
+      "operation_id": "wf.constant_sheet_status",
+      "status": "PASS",
+      "stdout_sha256": "2af3b3e8f2a40e023ce8e2de193c02d66b7b272e42733c19a3fb3a5af0898199"
+    },
+    {
+      "host_path": "constant-sheet validate",
+      "operation_id": "wf.constant_sheet_validate",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "correct-field",
+      "observed": {
+        "status": "GAIN"
+      },
+      "operation_id": "wf.correct_field",
+      "status": "PASS",
+      "stdout_sha256": "00e0ec57ebce040da00d03189d55d617b961d0c2590257c3be1731388f7032fe"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "ct-visuals",
+      "operation_id": "wf.ct_visuals",
+      "status": "PASS",
+      "stdout_sha256": "9e3be01e09a18355a88a4cd184bde03c0fb7520eab9e2d96202b8235ba1673d0"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "cut-range",
+      "observed": {
+        "pieces_with_geometry": 4,
+        "status": "PIECES_READY"
+      },
+      "operation_id": "wf.cut_range",
+      "status": "PASS",
+      "stdout_sha256": "5890c9d8ee74edd14e4d5241b7f91a2f1643c8be4daaae92ab14b8358188e2e3"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "demo",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.demo",
+      "status": "PASS",
+      "stdout_sha256": "4e6d210ce9b77fc3d2017daae1eb0c2f286b6731441e964474abf2f991eed599"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "doctor",
+      "operation_id": "wf.doctor",
+      "status": "PASS",
+      "stdout_sha256": "ae16f70da075b85d07a1bb58948172e489bb304fb43c6ee56bf8ad80cda70c63"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "exit_code": 1,
+      "host_path": "export-sheets",
+      "operation_id": "wf.export_sheets",
+      "reason": "entry point returned 1",
+      "status": "FAIL",
+      "stderr_sha256": "a4529f45c7106b642f9367921708acebb53ffff3fc089489306ee7ea281f9a3e",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "export-spiral-crossings",
+      "observed": {
+        "rays": 1030
+      },
+      "operation_id": "wf.export_spiral_crossings",
+      "status": "PASS",
+      "stdout_sha256": "15075ffdda52582be685c71ab8e7535a0b28f766fd5bcafce47de78f07a0ee11"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "export-uvw",
+      "observed": {
+        "status": "UVW_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.export_uvw",
+      "status": "PASS",
+      "stdout_sha256": "4d50183e92c39f137392be7ac2dec1fd1d2be65219f13eec44db769d29f8bbf5"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "extract-range",
+      "observed": {
+        "status": "RANGE_READY"
+      },
+      "operation_id": "wf.extract_range",
+      "status": "PASS",
+      "stdout_sha256": "98bcddce8275a91a8511af1a1715d68596337d91247146cb53ee2f67b5fe31c6"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "extract-spiral",
+      "observed": {
+        "status": "SPIRAL_READY"
+      },
+      "operation_id": "wf.extract_spiral",
+      "status": "PASS",
+      "stdout_sha256": "610ca5b1e2867dc3bc8c3a2d1144fca23c47dd629b4a8d7d6bf25766045d3bf2"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "fibres",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.fibres",
+      "status": "PASS",
+      "stdout_sha256": "4b9bdf7e425642d586709229bd4f0de05a00b0ad027134dda2ddce92b5448b0e"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "field",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.field",
+      "status": "PASS",
+      "stdout_sha256": "5c9d0a7ebbc4dc699ffb2fb8cac32d20afbb6198f602eece0eba4f9d15479a7b"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "field-advice",
+      "operation_id": "wf.field_advice",
+      "status": "PASS",
+      "stdout_sha256": "037325ef2d01624720ffd7759c9661035b56214ce15c719ed40e6c75a738eef1"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "field-converge",
+      "observed": {
+        "global_converged": true,
+        "status": "FIELD_READY"
+      },
+      "operation_id": "wf.field_converge",
+      "status": "PASS",
+      "stdout_sha256": "1eea8d53d739ad3932045f609ed7ed54208a85e2697d96cdc7cac70f6a325427"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "flatten",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.flatten",
+      "status": "PASS",
+      "stdout_sha256": "a7779e0ad92ff0644c39437799eff3e80c24d3dcebe06ee35cd4c89809b8af42"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "inspect",
+      "operation_id": "wf.inspect",
+      "status": "PASS",
+      "stdout_sha256": "212cd6b7e08a108ad544e3bd14db4065f5f30d8fd8838ed2efee12909c0cdd8d"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "join-ranges",
+      "observed": {
+        "status": "RANGE_READY"
+      },
+      "operation_id": "wf.join_ranges",
+      "status": "PASS",
+      "stdout_sha256": "93dda95221a1d2f1f2167710199ab2b71763ee92b98808372144cb532074b550"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "mesh",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.mesh",
+      "status": "PASS",
+      "stdout_sha256": "4b106797b0b8904b62ca90527d53700cb4dc42c96a93d94d2cba3b49f93d0b7d"
+    },
+    {
+      "host_path": "models",
+      "operation_id": "wf.models",
+      "reason": "Requires a pinned Qual V2 checkpoint in SPREZZATURA_QUAL_MODEL.",
+      "status": "BLOCKED"
+    },
+    {
+      "host_path": "winding_field.flattening.patch_continue",
+      "operation_id": "wf.patch_continue",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "patch-visuals",
+      "operation_id": "wf.patch_visuals",
+      "status": "PASS",
+      "stdout_sha256": "f4ce61bc9fb8e33d87d6708b9a29cb03912069ab96dba99c05bc58ed1506e3b1"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "plan",
+      "operation_id": "wf.plan",
+      "status": "PASS",
+      "stdout_sha256": "5d334affe6e76736be4fc29bc4efd6500eea6ba3de70922104b0b0ee7710b60e"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepare",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.prepare",
+      "status": "PASS",
+      "stdout_sha256": "36bed85f6530aedf3c5608e6d06afa93ad3767377b2d120c3b681f7dfe2c05e9"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared build",
+      "observed": {
+        "global_converged": false,
+        "status": "SWEEP_BUDGET_REACHED"
+      },
+      "operation_id": "wf.prepared_build",
+      "status": "PASS",
+      "stdout_sha256": "9424d7e8108cc9aa9cf8513d9b5ee263d09f7d2cba8bdebd395cef9a24dd289c"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared mesh",
+      "observed": {
+        "status": "MESH_READY"
+      },
+      "operation_id": "wf.prepared_mesh",
+      "status": "PASS",
+      "stdout_sha256": "43dadd05e91d130a6d463d4f4137bc31d5e116dc433ee1a40c550556eeaa18a8"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared ranges",
+      "observed": {
+        "admissible_chunks": 60
+      },
+      "operation_id": "wf.prepared_ranges",
+      "status": "PASS",
+      "stdout_sha256": "82fc17747639d190ec178b8a73f346cc7755539a3c65e76654e5625071033e79"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared render",
+      "observed": {
+        "status": "RENDERED_DIAGNOSTIC"
+      },
+      "operation_id": "wf.prepared_render",
+      "status": "PASS",
+      "stdout_sha256": "db2ba0ffd97b9b7160be60cc0c1ac2d75ed7d495d675d8242f2878c57d59c541"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared resume",
+      "observed": {
+        "global_converged": false,
+        "status": "SWEEP_BUDGET_REACHED"
+      },
+      "operation_id": "wf.prepared_resume",
+      "status": "PASS",
+      "stdout_sha256": "8b19ac01e43f9a6276e21f9716c1e14c80bcd7b581282cdb188f3902aef780f9"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared surfaces",
+      "observed": {
+        "status": "SURFACES_READY"
+      },
+      "operation_id": "wf.prepared_surfaces",
+      "status": "PASS",
+      "stdout_sha256": "5d61deeed9e03da6fd73a278890a4d496e020a6031c416a0310475f6d20bf945"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "prepared verify",
+      "observed": {
+        "global_converged": true,
+        "observed_nodes": 72,
+        "relative_residual": 7.507462476547383e-15,
+        "status": "VERIFIED"
+      },
+      "operation_id": "wf.prepared_verify",
+      "status": "PASS",
+      "stdout_sha256": "bcd446760a081e8091eb515a769b88f3a74a256f2799428201422332e2bb6a45"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "render",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.render",
+      "status": "PASS",
+      "stdout_sha256": "766bb8c763291a41ff41d5cbe582a9f7bbb9cc66f6c23293d46c0fb82dcb8d7e"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "resume",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.resume",
+      "status": "PASS",
+      "stdout_sha256": "6a79cfa669a3ba752d0393c76bdbaa763f3fb9ad7fb76b9e4762bfef2e6f3c29"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "run",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.run",
+      "status": "PASS",
+      "stdout_sha256": "f772af0fc67d0dd6b34dd89fa9eb16141fa07e4f3cb595a1289eb4e3ba3eeb26"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "run-watch",
+      "operation_id": "wf.run_watch",
+      "status": "PASS",
+      "stdout_sha256": "84006b056a6e4dfcd5e33036d743c72501cbea9b7145ce65852c1ee33151f07e"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "scroll counted-density",
+      "observed": {
+        "status": "COUNTED_READY"
+      },
+      "operation_id": "wf.scroll_counted_density",
+      "status": "PASS",
+      "stdout_sha256": "3abec153786306dab9be1974f63e0c2fad588a2787d10fbe38d178296180cb95"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "scroll merge",
+      "observed": {
+        "status": "MERGED"
+      },
+      "operation_id": "wf.scroll_merge",
+      "status": "PASS",
+      "stdout_sha256": "6e70bf86a49610e93d93ff287d80d96c6d37c8205b5d8a437f20d3e81f13b035"
+    },
+    {
+      "evidence": {
+        "afv_sha256": "5334622e0662457937fe4744d571d41731bdc7d75637c09d0864476ff486b742",
+        "plan_sha256": "b68559f1ada6c0fe3ab5455984da5479bdec560228f5014adf8fd6b14f6feab5"
+      },
+      "exit_code": 0,
+      "host_path": "scroll plan",
+      "observed": {
+        "status": "PLANNED",
+        "supported_tiles": 1
+      },
+      "operation_id": "wf.scroll_plan",
+      "status": "PASS",
+      "stdout_sha256": "6f3b17c191d72ae596d9ff86f2a90354f035f2c9a21be99ad348fcaa2687af61"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "scroll render-ct",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.scroll_render_ct",
+      "status": "PASS",
+      "stdout_sha256": "472b6d8bb9cff151002be113398a03a2767b5281c27193434665a99988976760"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "scroll site",
+      "observed": {
+        "status": "SITE_READY"
+      },
+      "operation_id": "wf.scroll_site",
+      "status": "PASS",
+      "stdout_sha256": "7d9743a001a686689778ff97169acff47063ccf5a056783dc349aaf59bc285dc"
+    },
+    {
+      "evidence": {
+        "afv_sha256": "5334622e0662457937fe4744d571d41731bdc7d75637c09d0864476ff486b742",
+        "checkpoint_sha256": "6549d9bec554c73b8eaf3cede01fde9af54cd2735b4427982b262a7521ff683f",
+        "chunk_sha256": "512fb98b0d0362bfefa50f012c91d35a5d4883f243876b730e13d2383a70fff2",
+        "global_converged": false,
+        "max_turn_error": 0.04357898235321045,
+        "observed_nodes": 3840,
+        "physical_acceptance": false,
+        "plan_sha256": "b68559f1ada6c0fe3ab5455984da5479bdec560228f5014adf8fd6b14f6feab5",
+        "sheet_centres": 1280
+      },
+      "exit_code": 0,
+      "host_path": "scroll tiles",
+      "observed": {
+        "DONE": 1,
+        "status": "TILES_DONE"
+      },
+      "operation_id": "wf.scroll_tiles",
+      "status": "PASS",
+      "stdout_sha256": "5f73581fb9221db258fba3e924f54d1745079a5d2e1b44c35a9cccda722426f7"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "sheet-atlas build",
+      "observed": {
+        "status": "VISUAL_ATLAS_READY"
+      },
+      "operation_id": "wf.sheet_atlas_build",
+      "status": "PASS",
+      "stdout_sha256": "ac28733b38f63b04257562f9500f8af58a930cad055c1e294d5d196c7e9e9cca"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "sheet-atlas query",
+      "operation_id": "wf.sheet_atlas_query",
+      "status": "PASS",
+      "stdout_sha256": "6a8c1e24409301915413d95dc4c9a2dee59c5c8865080376cd97f52f7aadfcaa"
+    },
+    {
+      "cause": "DISK_HEADROOM",
+      "exit_code": 1,
+      "host_path": "sheet-atlas verify",
+      "operation_id": "wf.sheet_atlas_verify",
+      "reason": "entry point returned 1",
+      "status": "FAIL",
+      "stderr_sha256": "50a5da8cce7ca64e07bb924e59cb4a569bf732272b6fff2e92703a1f1cb2a4b7",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "status",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.status",
+      "status": "PASS",
+      "stdout_sha256": "5bbced4d1c8b96ba7d1af60109c18ccbbf4ad6b1a40bb3129ce53e34be5fe607"
+    },
+    {
+      "host_path": "surface-atlas",
+      "operation_id": "wf.surface_atlas",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "surface-export",
+      "observed": {
+        "status": "EXPORTED_UNCERTIFIED"
+      },
+      "operation_id": "wf.surface_export",
+      "status": "PASS",
+      "stdout_sha256": "dc35a68fa35f95cb79318f558a10623fe1ea64c96019b1e50ce819f67f22b84e"
+    },
+    {
+      "cause": "FILE_MISSING",
+      "evidence": {
+        "gate_sha256": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+        "helena_revision": "94b07965d2687446f47ce9b7274b7477193bb74c",
+        "policy_sha256": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6"
+      },
+      "exit_code": 2,
+      "host_path": "surface-geometry-check",
+      "operation_id": "wf.surface_geometry_check",
+      "reason": "entry point returned 2",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "852145b0e30e8fac628f4f6664525d2be9ea3ee8dd8213edc86b6b56f1a94d8b"
+    },
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "91591d4a366094155d311aa515ad98d316fc4988eb1dc672fa30031fa1e32883",
+      "cause": "MEMORY_ADMISSION",
+      "exit_code": 2,
+      "host_path": "surface-probe",
+      "operation_id": "wf.surface_probe",
+      "reason": "entry point returned 2",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "42b5d4a6fd03d3c3747aef54203b5b8c5346ba557d88cd148249472f9ecc4154"
+    },
+    {
+      "cause": "RAM_HEADROOM",
+      "exit_code": 75,
+      "host_path": "tifxyz",
+      "operation_id": "wf.tifxyz",
+      "reason": "entry point returned 75",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "10115ecb4d56f2c27d4fddc9a1db3025b6ba22ab60b07e34385b76b028f801f5"
+    },
+    {
+      "exit_code": 0,
+      "host_path": "winding_field.tifxyz_build",
+      "operation_id": "wf.tifxyz_build",
+      "status": "PASS",
+      "stdout_sha256": "a7a5d10a1725551344f4321fd9ac48bbaef7764ffcab27bfcd50aec022612c5c"
+    },
+    {
+      "host_path": "verify-tifxyz",
+      "operation_id": "wf.verify_tifxyz",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    }
+  ],
+  "profile": "all",
+  "profile_checks_passed": false,
+  "qualified": false,
+  "runner_sha256": "ee00e1cb0b812ab6b33d745c29bec813b265ea89bac2248c432016e5d3ffae2d",
+  "schema": "sprezzatura-host-operation-products-1"
+}

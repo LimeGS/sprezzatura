@@ -12,6 +12,7 @@
 #include "wf/session.hpp"
 
 #include <openssl/evp.h>
+#include <sys/resource.h>
 
 #include <algorithm>
 #include <atomic>
@@ -396,13 +397,22 @@ std::string file_hash(const Path& path) {
 }
 
 namespace {
+// Eight default Linux thread stacks can reserve 64 MiB before the first
+// read. Leave at least half a tight address space for the workflow. Avoid
+// creating even a partial pool: joined stacks can stay mapped on resume.
+bool serial_hashing() {
+    constexpr rlim_t stack_budget = 8 * (8U << 20);
+    struct rlimit limit{};
+    return getrlimit(RLIMIT_AS, &limit) != 0 || limit.rlim_cur <= 2 * stack_budget;
+}
+
 // SHA-256 of several regular files on up to eight threads. The result order
 // follows the request and does not depend on the thread count.
 std::vector<std::string> file_hashes(const std::vector<Path>& paths) {
     std::vector<std::string> result(paths.size());
     const std::size_t workers=std::min<std::size_t>({paths.size(),8,
         std::max<std::size_t>(1,std::thread::hardware_concurrency())});
-    if (workers<2) {
+    if (workers<2 || serial_hashing()) {
         for (std::size_t i=0;i<paths.size();++i) result[i]=file_hash(paths[i]);
         return result;
     }

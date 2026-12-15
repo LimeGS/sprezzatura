@@ -36,6 +36,7 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Native scientific parity, paged verification and recovery evidence (#43).
 
 ### Fixed
+- Keep paged AFV import within a limited address space, including long segments.
 - The mesh database binding is validated before backup and after restore (#46).
 - Artifact identities are compared across PostgreSQL and API recovery (#45).
 

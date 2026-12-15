@@ -48,7 +48,11 @@ digest, and the caller compares the file again after the import. The
 workflow does this, so each run reads a large AFV for hashing at admission
 and at confirmation only. The importer computes the rows of the fibre
 segments on up to eight threads and appends them in file order, so the
-rows do not depend on the thread count.
+rows do not depend on the thread count. Under a finite address-space
+limit, the page importer emits rows on the calling thread. Resident
+imports do the same at 128 MiB or below. If the limit query fails,
+both paths use the calling thread. A segment of 65,536 rows or more
+bypasses the parallel batch and keeps its original interpolation grid.
 
 The fibre stream writes a second fibre source. See
 [same-fibre pairs](native-fibre-pairs.md).
@@ -148,5 +152,8 @@ origins, anisotropic spacing, multi-block continuity and fractional stencils.
 The suite checks clipping in both directions, holes, winding cuts and
 invalid inputs. It checks lag interpolation on a bend, paging, sweep restart,
 streamed verification and agreement with a resident CPU solve.
+On Linux without sanitizers, `workflow-afv-bounded-pages` checks 65,552
+rows from alternating fibres and 131,073 rows from two consecutive
+segments at a 44 MiB address-space limit.
 After building the workflow tests, run
-`ctest --test-dir build -R '^workflow-afv$' --output-on-failure`.
+`ctest --test-dir build -R '^workflow-afv(-bounded-pages)?$' --output-on-failure`.

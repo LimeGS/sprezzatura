@@ -1078,6 +1078,72 @@ def merge(run, d):
         assert np.ptp(values - truth(np.arange(320))) <= 1e-5
 
 
+def tile_product(plan, shape, spacing, frame):
+    """Verify the one-tile, five-sheet fixture independently of the job status."""
+    import numpy as np
+    from field_store import BlockStore
+
+    root = plan / "tiles/000-000-000"
+    report = read(root / "FIELD.json")
+    assert report["status"] == "FIELD_READY"
+    assert report["solver"]["local_solves_converged"] is True
+    assert report["solver"]["nonconverged_solves"] == 0
+    assert report["fibre_constraint_rows"] > 0
+    field = root / "field"
+    digest = sha(field / "CHECKPOINT.json")
+    assert digest == report["checkpoint_sha256"]
+    manifest = read(field / "CHECKPOINT.json")
+    identity = manifest["identity"]
+    assert manifest["shape"] == identity["shape"] == list(shape)
+    assert identity["spacing_xyz"] == spacing
+    assert identity["origin_xyz"] == [0, 0, 0]
+    assert manifest["chunk"] == identity["chunk"] == 64
+    assert set(manifest["chunks"]) == {"0-0-0"}
+    source = identity["source_identity"]
+    assert source["geometry"] == report["geometry"]
+    assert report["geometry"]["frame"] == frame
+    assert report["geometry"]["shape_zyx"] == list(shape)
+    assert report["geometry"]["spacing_xyz"] == spacing
+    assert read(root / "RUN.json")["fibres_input"]["sha256"] == sha(
+        plan / "fibres/000-000-000.afv"
+    )
+    assert (
+        source["fibres"]
+        == read(root / "FIBRES.json")["sha256"]
+        == sha(root / "fibres/fibres.sqlite")
+    )
+    winding = read(root / "WINDING_SURFACE.json")
+    assert winding["manifest_sha256"] == sha(plan.parent / "tiles.json")
+    assert winding["tile_hashes"]["tile"] == sha(plan.parent / "tile.npz")
+    assert source["orientation"] == report["orientation"]
+    assert source["orientation"]["winding_surface_sha256"] == sha(
+        root / "WINDING_SURFACE.json"
+    )
+    with BlockStore(field, shape, 64, identity, resume=True) as store:
+        assert store.verify().checkpoint_sha256 == digest
+        values = store.read((0, 0, 0), shape)
+        observed = store.read_observed((0, 0, 0), shape)
+    assert sha(field / "CHECKPOINT.json") == digest
+    assert np.isfinite(values).all() and values[0, 0, 0] == 0
+    # Synthetic phase (x - 2) / 4 has valleys at multiples of four.
+    expected = np.broadcast_to(np.arange(shape[2]) % 4 != 0, shape)
+    np.testing.assert_array_equal(observed, expected)
+    assert (np.diff(values, axis=2) > 0).all()
+    centres = values[:, :, 2::4]
+    turns = centres - centres[0, 0, 0]
+    indices = np.broadcast_to(np.arange(5), turns.shape)
+    assert (np.abs(turns - indices) < 0.5).all(), "incorrect sheet assignment"
+    return {
+        "checkpoint_sha256": digest,
+        "chunk_sha256": manifest["chunks"]["0-0-0"]["sha256"],
+        "observed_nodes": int(observed.sum()),
+        "sheet_centres": int(turns.size),
+        "max_turn_error": float(np.abs(turns - indices).max()),
+        "global_converged": report["global_converged"],
+        "physical_acceptance": report["physical_acceptance"],
+    }
+
+
 def tiles(run, d):
     import numpy as np
     from avf_spline_generator.afv import export_afv
@@ -1097,6 +1163,9 @@ def tiles(run, d):
     volume = Volume(source)
     try:
         frame = digest(volume.identity)
+        plan_identity = hashlib.sha256(
+            json.dumps(volume.identity, sort_keys=True, default=str).encode()
+        ).hexdigest()
     finally:
         volume.close()
     samples = _synthetic_tile_fields(shape, x_offset=0, spacing=9.6)
@@ -1122,6 +1191,7 @@ def tiles(run, d):
         {"source": str(source), "origin_xyz_um": [0.0] * 3, "spacing_xyz_um": spacing},
     )
     plan = d / "plan"
+    planned = {}
     with run(
         "scroll plan",
         "--surface-model",
@@ -1156,13 +1226,26 @@ def tiles(run, d):
         "--run-arg=300",
         "--output",
         plan,
+        evidence=planned,
     ) as r:
         assert r["status"] == "PLANNED" and r["supported_tiles"] == 1
-    with run("scroll tiles", plan, "--jobs", 1) as r:
+        document = read(plan / "TILES.json")
+        assert document["ct"]["identity_sha256"] == plan_identity
+        assert document["grid"]["shape_zyx"] == list(shape)
+        assert document["grid"]["spacing_um"] == spacing[0]
+        (tile_spec,) = document["tiles"]
+        assert tile_spec["id"] == "000-000-000" and tile_spec["supported"] is True
+        assert tile_spec["nodes_lo"] == [0, 0, 0]
+        assert tile_spec["nodes_hi"] == [n - 1 for n in shape]
+        assert tile_spec["fibres"]["fibres"] == len(fibres)
+        planned["plan_sha256"] = sha(plan / "TILES.json")
+        planned["afv_sha256"] = sha(plan / "fibres/000-000-000.afv")
+    product = planned.copy()
+    with run("scroll tiles", plan, "--jobs", 1, evidence=product) as r:
         assert r["status"] == "TILES_DONE" and r["DONE"] == 1
-        assert (
-            read(next((plan / "tiles").glob("*/FIELD.json")))["status"] == "FIELD_READY"
-        )
+        assert sha(plan / "TILES.json") == product["plan_sha256"]
+        assert sha(plan / "fibres/000-000-000.afv") == product["afv_sha256"]
+        product.update(tile_product(plan, shape, spacing, frame))
 
 
 def renders(run, d):

@@ -22,13 +22,14 @@ from pathlib import Path
 import numpy as np
 
 from . import geometry, reference, sheet
-from .curves import Curve
+from .curves import Curve, tree_of
 
 DRIFT_STEP = 0.25  # wraps per cm; smaller drift differences do not reorder tracers
 
 
 def clip(curves: list[Curve], lo, hi) -> list[Curve]:
-    """Pieces of each curve inside the box ``lo <= xyz < hi`` (voxels)."""
+    """Pieces of each curve inside the box ``lo <= xyz < hi`` (voxels). Every piece keeps the
+    reference identity of its curve, so a fibre that leaves and re-enters the box is one tree."""
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
     out = []
     for c in curves:
@@ -42,7 +43,7 @@ def clip(curves: list[Curve], lo, hi) -> list[Curve]:
                         c.xyz[a:b],
                         c.family,
                         None,
-                        c.meta,
+                        c.meta | {"tree": tree_of(c)},
                     )
                 )
     return out

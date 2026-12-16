@@ -79,6 +79,30 @@ def _nearest_two_trees(ref: _Samples, ref_tree_ids, pts, reach):
     return d1, t1, d2
 
 
+def _merge_duplicate_trees(ref: _Samples, tree_ids, radius, share=0.5):
+    """One id for reference trees that trace one fibre twice: at least ``share`` of the samples of
+    either tree lie within ``radius`` of the other. Paris 4 holds such duplicate annotations."""
+    sample_tree = tree_ids[ref.owner]
+    trees = np.unique(tree_ids)
+    parent = {t: t for t in trees}
+
+    def find(t):
+        while parent[t] != t:
+            t = parent[t]
+        return t
+
+    kd = {t: cKDTree(ref.xyz[sample_tree == t]) for t in trees}
+    for a, b in itertools.combinations(trees, 2):
+        pa, pb = ref.xyz[sample_tree == a], ref.xyz[sample_tree == b]
+        if not len(pa) or not len(pb):
+            continue
+        near_a = np.mean(kd[b].query(pa, distance_upper_bound=radius + 1e-9)[0] <= radius)
+        near_b = np.mean(kd[a].query(pb, distance_upper_bound=radius + 1e-9)[0] <= radius)
+        if max(near_a, near_b) >= share:
+            parent[find(a)] = find(b)
+    return np.array([find(t) for t in tree_ids])
+
+
 def coverage(ref_curves, pred_curves, p: RefParams) -> float:
     """Share of reference length within ``radius`` of any predicted point."""
     ref = _Samples(ref_curves, p.step)
@@ -106,6 +130,7 @@ def score(ref_curves: list[Curve], pred_curves: list[Curve], p: RefParams) -> di
     # Classify every predicted point: known reference tree, ambiguous or unannotated.
     tree_names = np.array([tree_of(c) for c in ref_curves])
     _, tree_ids = np.unique(tree_names, return_inverse=True)
+    tree_ids = _merge_duplicate_trees(ref, tree_ids, p.radius)
     d1, t1, d2 = _nearest_two_trees(
         ref, tree_ids, pred.xyz, p.radius + p.margin + p.step
     )

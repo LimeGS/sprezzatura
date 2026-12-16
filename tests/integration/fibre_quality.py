@@ -96,6 +96,31 @@ class ReferenceTest(unittest.TestCase):
         self.assertGreaterEqual(reference.coverage(REFS, prefix, p), 0.5)
         self.assertLess(len(prefix), len(TRACERS["perfect"]))
 
+    def test_a_fibre_that_reenters_the_crop_is_one_reference(self):
+        # A bow that leaves the box through Y = 30 and comes back. The trace stays inside.
+        t = np.linspace(0, 60, 241)
+        y = 10 + 25 * np.sin(np.pi * t / 60)
+        bow = np.c_[t, y, np.full_like(t, 5.0)]
+        refs = report.clip([curves.Curve("bow", bow, "H")], (0, 0, 0), (60, 30, 10))
+        self.assertEqual(len(refs), 2)
+        inside = np.c_[t, np.minimum(y, 29.5), np.full_like(t, 5.0)]
+        trace = report.clip([curves.Curve("t", inside, "H")], (0, 0, 0), (60, 30, 10))
+        self.assertEqual(len(trace), 1)
+        r = reference.score(refs, trace, reference.RefParams())
+        self.assertEqual(r["reference_switches"], 0)
+
+    def test_duplicate_annotations_are_one_reference(self):
+        t = np.linspace(0, 80, 321)
+        z = np.full_like(t, 5.0)
+        a = curves.Curve("a", np.c_[t, np.full_like(t, 10.0), z], "H")
+        # A second annotation of the same fibre that wanders up to 2.5 voxels aside.
+        wander = 10 + 2.5 * np.sin(t / 6)
+        b = curves.Curve("b", np.c_[t, wander, z], "H")
+        # The trace follows the second annotation, then the first.
+        trace = [curves.Curve("t", np.c_[t, np.where(t < 40, wander, 10.0), z], "H")]
+        r = reference.score([a, b], trace, reference.RefParams())
+        self.assertEqual(r["reference_switches"], 0)
+
 
 class ReportTest(unittest.TestCase):
     def test_ranking_puts_sheet_jumps_last(self):

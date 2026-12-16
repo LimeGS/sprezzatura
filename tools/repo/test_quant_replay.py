@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import quant_replay as qr
 
 # Generated products follow the native contracts. This fixture does not infer.
@@ -109,11 +110,91 @@ class ReplayTests(unittest.TestCase):
         with patch.dict(os.environ, {qr.PROFILE: "ambient-profile-must-not-leak"}):
             return qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
 
+    def test_candidate_maps(self):
+        data = np.zeros((5, 4, 4, 4), np.float32)
+        data[1] = np.arange(4)
+        data[2] = -1
+        raw = self.root / "cube.raw"
+        raw.write_bytes(bytes(4**3))
+        spec = {
+            "tile_sign": -1,
+            "recipe": {
+                "frame": "local",
+                "sheet_step": 2,
+                "surface": {"level": 1},
+                "grid": {"shape_zyx": [4, 4, 4], "spacing_xyz": [2, 2, 2]},
+                "ct": "stale",
+                "winding_manifest": "stale",
+            },
+        }
+        report = qr.score_maps(self.cli, spec, raw, data, data, self.target)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["penalty"], 0)
+        self.assertFalse((self.target / "deployment-profile.json").exists())
+        field = report["metrics"]["field"]
+        self.assertEqual(field["isolevel_turns"], 0.5)
+        self.assertEqual(field["isolevel_side_changes"], 0)
+        field["half_turn_exceedances"] = 1
+        self.assertIn(
+            "field exceeds half a turn",
+            qr.violations(report["metrics"], qr.LIMITS["winding"]),
+        )
+        self.assertEqual(
+            report["metrics"]["uv"]["reference_relative_area_error_p95"], 0
+        )
+        with np.load(self.target / "candidate/tile.npz") as tile:
+            np.testing.assert_allclose(tile["normal_xyz"][..., 0], 1)
+            np.testing.assert_allclose(tile["grad_phi_xyz"][..., 0], 0.5)
+            np.testing.assert_allclose(tile["grad_phi_xyz"][..., 1:], 0)
+            np.testing.assert_allclose(tile["surface_prob"], 0.5)
+        # The native mesher assigns equality to the low side of the level.
+        files = [
+            {
+                "field": self.target / arm / "supported.npy",
+                "uv": self.target / arm / "uv.npz",
+            }
+            for arm in ("bf16", "candidate")
+        ]
+        reference = np.zeros((2, 2, 2))
+        reference[0, 0, 0] = 0.5
+        candidate = reference.copy()
+        candidate[0, 0, 0] += 1e-6
+        np.save(files[0]["field"], reference)
+        np.save(files[1]["field"], candidate)
+        metrics = qr.compare(*files, spec["recipe"])
+        self.assertEqual(metrics["field"]["isolevel_side_changes"], 1)
+        with self.assertRaisesRegex(ValueError, "single-window"):
+            qr.score_maps(self.cli, spec, raw, data, data[1:], self.target)
+        spec["tile_sign"] = 0
+        with self.assertRaisesRegex(ValueError, "gauge"):
+            qr.score_maps(self.cli, spec, raw, data, data, self.target)
+
+    def test_unvalidated_profile_rejected(self):
+        qr.write(self.plan, {})
+        qr.write(
+            self.profile,
+            {
+                "schema": "sprezzatura-precision-v1",
+                "model": "winding",
+                "device": "cpu",
+                "status": "candidate",
+                "layers": {"layer": {}},
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "validated"):
+            qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
+        self.assertFalse(self.target.exists())
+
     def test_fibre_drift(self):
         report = self.run_fixture(air=1)
         self.assertFalse(report["passed"])
         self.assertFalse((self.target / "deployment-profile.json").exists())
         self.assertIn("family 0 length_loss_fraction", report["violations"])
+        report["metrics"]["fibres"]["families"][0].update(broken_link_fraction=1.0)
+        self.assertIn(
+            "family 0 broken_link_fraction",
+            qr.violations(report["metrics"], qr.LIMITS["qual"]),
+        )
         self.assertEqual(report["sha256"]["profile"], qr.digest(self.profile))
 
     def test_reuse_rejected(self):

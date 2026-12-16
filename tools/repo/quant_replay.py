@@ -21,6 +21,7 @@ LIMITS = {
         "max_length_loss": 0.005,
         "max_extra_traces": 0.01,
         "max_distance_samples": 1.0,
+        "max_link_change": 0.005,
     },
     "winding": {
         "max_level_change": 0.001,
@@ -132,9 +133,17 @@ def violations(results, limits):
                     family[key] is not None and family[key] <= limits[threshold],
                     f"family {i} {key}",
                 )
+            for key in ("broken_link_fraction", "merged_link_fraction"):
+                if key in family:
+                    require(
+                        family[key] is not None
+                        and family[key] <= limits["max_link_change"],
+                        f"family {i} {key}",
+                    )
         if "field" not in results:
             return failed
     field = results["field"]
+    require(field.get("half_turn_exceedances", 0) == 0, "field exceeds half a turn")
     shared = field["common_voxels"]
     denom = 2 * shared + field["lost_voxels"] + field["gained_voxels"]
     require(
@@ -176,6 +185,216 @@ def violations(results, limits):
             value is not None and value <= limits["max_distance_um"], f"{key} distance"
         )
     return failed
+
+
+def uv_area_error(path):
+    """Local area ratios after removal of a uniform change of UV scale."""
+    with np.load(path, allow_pickle=False) as mesh:
+        faces = mesh["faces"]
+        p, q, r = mesh["vertices_xyz"][faces].transpose(1, 0, 2)
+        area = np.linalg.norm(np.cross(q - p, r - p), axis=1)
+        a, b, c = mesh["uv"][faces].transpose(1, 0, 2)
+        u, v = b - a, c - a
+        uv = abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
+    valid = area > 0
+    if not valid.any() or not uv[valid].sum():
+        return None
+    factor = area[valid].sum() / uv[valid].sum()
+    return float(np.quantile(abs(factor * uv[valid] / area[valid] - 1), 0.95))
+
+
+def compare(a, b, recipe):
+    metrics = {k: compare_products(k, a[k], b[k]) for k in a}
+    if "field" in metrics:
+        uv = metrics["uv"]
+        uv["reference_relative_area_error_p95"] = uv_area_error(a["uv"])
+        uv["candidate_relative_area_error_p95"] = uv_area_error(b["uv"])
+        surface = recipe["surface"]
+        if "level" in surface:
+            level = float(surface["level"]) / float(recipe["sheet_step"])
+            changes = 0
+            for x, y in zip(
+                *(np.load(p["field"], mmap_mode="r") for p in (a, b)), strict=True
+            ):
+                common = np.isfinite(x) & np.isfinite(y)
+                changes += int((((x > level) != (y > level)) & common).sum())
+            metrics["field"].update(isolevel_turns=level, isolevel_side_changes=changes)
+    return metrics
+
+
+def _tile(maps, pitch):
+    """Approximate ratio-one FieldNode export for offline search on one window."""
+    check(np.isfinite(maps).all(), "nonfinite winding map")
+    with np.errstate(over="ignore"):
+        probability = 1 / (1 + np.exp(-maps[0]))
+    phase = maps[1]
+    gradient = np.stack(np.gradient(phase.astype(float), pitch)[::-1], axis=-1)
+    normal = np.moveaxis(maps[2:], 0, -1)
+    normal = (
+        normal / np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-6)
+    ).astype(float)
+    norm = np.linalg.norm(normal, axis=-1, keepdims=True)
+    normal /= np.where(norm > 1e-8, norm, 1)
+    normal[norm[..., 0] <= 1e-8] = 0
+    # Match the native radius-four Gaussian and nearest border extension.
+    weights = np.exp(-0.5 * np.arange(-4, 5) ** 2)
+    weights /= weights.sum()
+    smooth = gradient
+    for axis in range(3):
+        pad = [(0, 0)] * 4
+        pad[axis] = (4, 4)
+        rows = np.lib.stride_tricks.sliding_window_view(
+            np.pad(smooth, pad, mode="edge"), 9, axis=axis
+        )
+        smooth = rows @ weights
+    dot = np.sum(smooth * normal, axis=-1)
+    flip = np.sum(np.maximum(probability, 1e-3) * dot) < 0
+    normal[np.where(abs(dot) > 1e-6, dot < 0, flip)] *= -1
+    side = phase.shape[0]
+    coords = np.arange(side) + 0.5
+    ramp = np.clip(
+        np.minimum(coords, side - coords) / np.clip(side / 4, 1, 16), 1e-3, 1
+    )
+    feather = ramp[:, None, None] * ramp[None, :, None] * ramp
+    return {
+        "surface_prob": probability.astype("<f4"),
+        "phase": phase.astype("<f4"),
+        "grad_phi_xyz": gradient,
+        "normal_xyz": normal.astype("<f4"),
+        "feather": feather.astype("<f4"),
+    }
+
+
+def score_maps(binary, plan, raw, reference, candidate, output):
+    """Score a pair of offline Winding maps. Never creates a deployment profile."""
+    binary = Path(binary).resolve(strict=True)
+    output = Path(output).resolve()
+    recipe = dict(plan["recipe"])
+    grid = recipe["grid"]
+    shape = tuple(grid["shape_zyx"])
+    spacing = grid["spacing_xyz"]
+    step = float(recipe["sheet_step"])
+    side = shape[0]
+    sign = plan["tile_sign"]
+    check(
+        shape == (side,) * 3
+        and side >= 2
+        and candidate.shape == reference.shape == (5, *shape),
+        "need same-sized single-window Winding maps",
+    )
+    check(
+        len(spacing) == 3
+        and len(set(spacing)) == 1
+        and math.isfinite(spacing[0])
+        and spacing[0] > 0,
+        "need positive isotropic spacing",
+    )
+    check(
+        sign in (-1, 1) and math.isfinite(step) and step > 0,
+        "invalid gauge or sheet step",
+    )
+    check(
+        "level" in recipe["surface"]
+        and recipe["surface"].get("flattening", "lscm") != "spiral"
+        and "map_grid" not in recipe,
+        "need unit reduction, explicit isolevel and indexed UV export",
+    )
+    ct = np.fromfile(raw, dtype=np.uint8).reshape(shape)
+    output.mkdir(exist_ok=False)
+    np.save(output / "ct.npy", ct)
+    recipe["ct"] = str(output / "ct.npy")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SPREZZATURA_NN_")}
+    exported = []
+    for label, maps in (("bf16", reference), ("candidate", candidate)):
+        root = output / label
+        root.mkdir()
+        tile = root / "tile.npz"
+        np.savez(tile, **_tile(maps, spacing[0]))
+        manifest = root / "manifest.json"
+        write(
+            manifest,
+            {
+                "schema": "winding-tiles-v1",
+                "frame": recipe["frame"],
+                "spacing_xyz": spacing,
+                "voxel_um": spacing[0],
+                "tile_signs": [sign],
+                "tiles": [
+                    {
+                        "id": "sample",
+                        "origin_xyz": grid.get("origin_xyz", [0, 0, 0]),
+                        "shape_zyx": shape,
+                        "path": tile.name,
+                        "sha256": digest(tile),
+                    }
+                ],
+            },
+        )
+        write(root / "recipe.json", dict(recipe, winding_manifest=str(manifest)))
+        for action, args in (
+            ("run", ["--config", root / "recipe.json"]),
+            ("verify", []),
+        ):
+            with (root / (action + ".stderr")).open("xb") as err:
+                result = subprocess.run(
+                    [binary, action, *args, "--output", root / "run"],
+                    cwd=root,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err,
+                    check=False,
+                )
+            if result.returncode:
+                reason = (root / (action + ".stderr")).read_text(errors="replace")[
+                    -500:
+                ]
+                if label == "bf16":
+                    raise ValueError(
+                        f"reference reconstruction failed in {action}: {reason}"
+                    )
+                return {
+                    "passed": False,
+                    "penalty": 2.0,
+                    "violations": [f"candidate reconstruction failed in {action}"],
+                    "metrics": {},
+                    "reason": reason,
+                }
+        exported.append(products(root, "winding", step, True))
+    metrics = compare(*exported, recipe)
+    limits = LIMITS["winding"]
+    failed = violations(metrics, limits)
+    field, grid = metrics["field"], metrics["grid"]
+    common = field["common_voxels"]
+    dice = (
+        2 * common / (2 * common + field["lost_voxels"] + field["gained_voxels"])
+        if common
+        else 0.0
+    )
+    penalty = max(
+        (field["level_change_fraction"] or 0) / limits["max_level_change"],
+        (field["mae_turns"] or 0) / limits["max_phase_mae"],
+        (1 - min(dice, grid["coverage_dice"] or 0)) / (1 - limits["min_coverage_dice"]),
+        max(
+            metrics["mesh"]["hausdorff_p95"] or 0,
+            grid["hausdorff_p95"] or 0,
+            grid["paired_p95"] or 0,
+        )
+        / limits["max_distance_um"],
+        *(
+            abs(metrics[k]["candidate_area"] / metrics[k]["reference_area"] - 1)
+            / limits["max_area_change"]
+            for k in ("mesh", "uv")
+            if metrics[k]["reference_area"]
+        ),
+        2.0 if failed else 0.0,
+    )
+    return {
+        "passed": not failed,
+        "penalty": penalty,
+        "violations": failed,
+        "metrics": metrics,
+    }
 
 
 def replay(binary, worker, profile, plan, output):
@@ -365,7 +584,7 @@ def replay(binary, worker, profile, plan, output):
         "inputs changed during replay",
     )
     a, b = exported
-    report["metrics"] = {k: compare_products(k, a[k], b[k]) for k in a}
+    report["metrics"] = compare(a, b, recipe if solve else None)
     report["violations"] = violations(report["metrics"], limits)
     report["passed"] = not report["violations"]
     write(output / "comparison.json", report)

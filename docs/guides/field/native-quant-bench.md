@@ -1,5 +1,7 @@
 # Compare FP8 and NVFP4 with native BF16
 
+For mixed precision and native deployment, see the [profile guide](native-precision.md).
+
 This offline benchmark measures changes in network outputs. It does not change the
 precision of a production run. It uses the published Qual V2 and winding-surface
 V2 checkpoints pinned in `engine/src/nn/serve.hpp`. The worker rejects other files.

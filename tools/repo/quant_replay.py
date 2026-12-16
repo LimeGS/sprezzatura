@@ -369,6 +369,14 @@ def replay(binary, worker, profile, plan, output):
     report["violations"] = violations(report["metrics"], limits)
     report["passed"] = not report["violations"]
     write(output / "comparison.json", report)
+    if report["passed"] and solve:
+        # Preserve the exact bytes identified in the native stream receipts.
+        payload = profile.read_bytes()
+        check(
+            hashlib.sha256(payload).hexdigest() == hashes["profile"], "profile changed"
+        )
+        with (output / "deployment-profile.json").open("xb") as f:
+            f.write(payload)
     return report
 
 

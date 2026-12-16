@@ -112,11 +112,13 @@ class ReplayTests(unittest.TestCase):
     def test_fibre_drift(self):
         report = self.run_fixture(air=1)
         self.assertFalse(report["passed"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
         self.assertIn("family 0 length_loss_fraction", report["violations"])
         self.assertEqual(report["sha256"]["profile"], qr.digest(self.profile))
 
     def test_reuse_rejected(self):
         self.assertTrue(self.run_fixture()["passed"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
         with self.assertRaises(FileExistsError):
             qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
 
@@ -131,6 +133,10 @@ class ReplayTests(unittest.TestCase):
         report = self.run_fixture("winding")
         self.assertTrue(report["passed"])
         self.assertEqual(set(report["metrics"]), {"field", "mesh", "uv", "grid"})
+        self.assertEqual(
+            (self.target / "deployment-profile.json").read_bytes(),
+            self.profile.read_bytes(),
+        )
         for run in report["runs"].values():
             self.assertEqual(
                 [cmd[1] for cmd in run["commands"]], ["winding", "run", "verify"]

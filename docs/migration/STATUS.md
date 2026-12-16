@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Mixed precision and native replay
+
+The [profile workflow](../guides/field/native-precision.md) adds calibration,
+mixed precision search, optional BF16 retries and packed CUDA dispatch.
+The CPU build passed 97 CTest cases and 28 Python quantization tests.
+Qual FP8 failed the node-count limit. Winding FP8 passed a window check
+but failed the paired field and raster checks. The NVFP4 ablation failed
+on a separate window. No profile is promoted. Full-cohort inference and
+on-device CUDA qualification remain open.
+
 ## Native precision benchmark
 
 The [CPU pilot](../guides/field/native-quant-bench.md) compares FP8 Qual V2

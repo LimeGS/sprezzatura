@@ -22,6 +22,9 @@ inline Inventory discover() {
 #ifdef __linux__
     struct Driver {
         void* handle = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
+        Driver() = default;
+        Driver(const Driver&) = delete;
+        Driver& operator=(const Driver&) = delete;
         ~Driver() { if (handle) dlclose(handle); }
     } driver;
     if (!driver.handle) return {"driver_unavailable",{}};

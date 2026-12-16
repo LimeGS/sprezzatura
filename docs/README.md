@@ -41,6 +41,8 @@ Tasks around the winding field.
 - [Read same-fibre pairs](guides/field/native-fibre-pairs.md)
 - [Ridge-graph fibre tracer](guides/field/native-ridge.md)
 - [Native whole-scroll winding-surface inference](guides/field/native-winding.md)
+- [Precision calibration and profile search](guides/field/native-precision.md)
+- [BF16 agreement benchmark](guides/field/native-quant-bench.md)
 - [Native model worker](guides/field/native-networks.md)
 - [Native scroll planning and execution](guides/field/native-scroll.md)
 - [Global sweeps over a prepared grid](guides/field/native-sweeps.md)
@@ -96,6 +98,7 @@ Tasks that run or sample a trained model.
 - [Calibrated prediction sampling](guides/models/native-resample.md)
 - [Freeze a candidate evaluation split](guides/models/native-evaluation.md)
 - [Estimate unsigned arrival time](guides/models/native-arrival.md)
+- [Measure fibre tracer quality](guides/models/fibre-quality.md)
 
 ## How-to guides: operations
 

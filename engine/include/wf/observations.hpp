@@ -24,9 +24,13 @@ Observations orient_maps(Observations raw, const Geometry& geometry, double shee
 
 /// Aligned, frozen winding-surface predictions. ZYX probability is dimensionless
 /// in [0, 1]. ZYX phase uses turns. Normals are ZYX by 3, XYZ last.
-/// Supply sign +1 or -1. The caller handles inference, resampling and embeddings.
+/// Supply sign +1 or -1. When `confidence_weights` is true, valid nodes carry
+/// continuous probability- and vector-coherence weights instead of unit weight.
+/// Unsupported nodes carry `unobserved_weight`, which must lie in (0, 1]. A
+/// smaller value decouples air and gaps from the gradient prior.
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
-                     const Geometry& geometry, double sheet_step, int sign = 1);
+                     const Geometry& geometry, double sheet_step, int sign = 1,
+                     bool confidence_weights = false, double unobserved_weight = 1.e-3f);
 
 /// One aligned winding-surface prediction tile.
 struct WindingTile {
@@ -46,8 +50,15 @@ struct WindingTile {
 /// All tiles must lie on this same lattice and jointly cover every output node.
 /// Borrowed arrays stay valid throughout the call. The optional signs vector
 /// receives one sign per input tile, in input order, only after assembly succeeds.
+/// When `robust_sync` is true, sign agreement ignores overlap nodes with a
+/// probability below 0.2, squares the probability weights and ties tiles with
+/// a strong outward XY coherence to a shared gauge. Unsupported nodes carry
+/// `unobserved_weight`, which must lie in (0, 1].
 Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shape,
                            const Geometry& geometry, double sheet_step,
-                           std::vector<int>* signs = nullptr);
+                           std::vector<int>* signs = nullptr,
+                           bool confidence_weights = false,
+                           bool robust_sync = false,
+                           double unobserved_weight = 1.e-3f);
 
 } // namespace wf::flow

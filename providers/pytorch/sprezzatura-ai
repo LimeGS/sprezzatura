@@ -38,6 +38,7 @@ RIDGE = dict(
     contact=5.2,  # a second ridge of the family this near along the normal is a contact
     bump=0.12,  # rise over the running minimum, as a fraction of the node, that marks a second ridge
     fused=1.5,  # width over the median width of the window
+    weak_normal=True,  # keep nodes whose slab tensor fails slab_ratio and regularize their normal
 )
 
 
@@ -162,36 +163,40 @@ def ridge_nodes(probability, border, options=None):
     """Ridge nodes of both families in the core of one window.
 
     probability: [2, W, W, W] in 0..1, vertical then horizontal. Returns two [N, 10] tensors:
-    XYZ in window samples, fibre direction, sheet normal and strength. Nodes in doubt (a second
-    ridge of the family along the normal, a wide ridge, the other family stronger, no normal)
-    are not returned.
+    XYZ in window samples, fibre direction, sheet normal and strength. Nodes with a contact,
+    a wide ridge, or a stronger probability of the other family are not returned. Weak-normal
+    nodes are retained and regularised across both families when ``weak_normal`` is true.
     """
     import torch
 
     o = options or RIDGE
+    weak_normal = o.get("weak_normal", True)
     p = probability.float()
     width = p.shape[-1]
     s = _blur(p, o["smooth"], 3)
     slab_radius = max(2, min(int(2 * o["slab_sigma"]), border - 4))
     signed = _gradient(s[0] - s[1])
-    out = []
+    collected = []
     for f in (0, 1):
         inside = torch.zeros_like(s[f], dtype=torch.bool)
         inside[border:width - border, border:width - border, border:width - border] = True
         at = torch.nonzero((s[f] > o["min_strength"]) & inside)
         if not len(at):
-            out.append(p.new_zeros((0, 10)))
+            collected.append(None)
             continue
         # local maximum over the 26 neighbours is necessary for a maximum across the fibre
         # only when the fibre is straight; test the two cross axes by interpolation instead.
         t = _eigen3(_tensor(_gradient(s[f]), o["tangent_sigma"], 4, at), (0,))[1][:, :, 0].float()
         values, vectors = _eigen3(_tensor(signed, o["slab_sigma"], slab_radius, at), (2,))
         n = vectors[:, :, 0].float()
-        valid = values[:, 2] >= o["slab_ratio"] * values[:, 1].clamp(min=1e-12)
+        denom = values[:, 1].clamp(min=1e-12)
+        weak = values[:, 2] < o["slab_ratio"] * denom
+        ratio = (values[:, 2] / denom).float()
         n = n - (n * t).sum(1, keepdim=True) * t
         length = n.norm(dim=1)
-        valid &= length > 0.8
+        valid = length > 0.8
         at, t, n = at[valid], t[valid], n[valid] / length[valid, None]
+        weak, ratio = weak[valid], ratio[valid]
         pos = at.flip(1).float()
         b = torch.linalg.cross(n, t)
         s0 = s[f][at[:, 0], at[:, 1], at[:, 2]]
@@ -207,7 +212,7 @@ def ridge_nodes(probability, border, options=None):
                 keep &= s0 >= _sample(s[f], pos + sb * b + sn * n)
         keep &= (offset[0].abs() <= 0.6) & (offset[1].abs() <= 0.6)
         pos = (pos + offset[0][:, None] * b + offset[1][:, None] * n)[keep]
-        t, n = t[keep], n[keep]
+        t, n, weak, ratio = t[keep], n[keep], weak[keep], ratio[keep]
         s0 = _sample(s[f], pos)
         step = 0.5
         count = -int(-o["contact"] // step)
@@ -225,10 +230,65 @@ def ridge_nodes(probability, border, options=None):
                 half[first] = k * step
                 found |= first
             extent += half
-        clear = ~contact
+        clear = ~contact & ~weak
         reference = extent[clear].median() if clear.any() else extent.new_tensor(0.0)
         doubt = contact | (extent > o["fused"] * reference) | (_sample(s[1 - f], pos) > s0)
-        out.append(torch.cat([pos, t, n, s0[:, None]], dim=1)[~doubt])
+        if not weak_normal:
+            doubt |= weak
+        kept = ~doubt
+        collected.append((pos[kept], t[kept], n[kept], s0[kept], weak[kept], ratio[kept]))
+
+    if weak_normal and any(c is not None and bool(c[4].any()) for c in collected):
+        cell = 8
+        gw = (width + cell - 1) // cell
+        grid = torch.zeros((7, gw, gw, gw), dtype=torch.float64, device=p.device)
+        flat = grid.view(7, -1)
+        pairs = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))
+        for item in collected:
+            if item is None or not len(item[0]):
+                continue
+            pos, _, n, s0, weak, ratio = item
+            coords = (pos.clamp(min=0) // cell).long().clamp(max=gw - 1)
+            cell_idx = (coords[:, 2] * gw + coords[:, 1]) * gw + coords[:, 0]
+            w = s0.double() * torch.where(
+                weak,
+                torch.full_like(ratio, 0.02, dtype=torch.float64),
+                (ratio.double() - 1.0).clamp(0.5, 4.0),
+            )
+            nd = n.double()
+            for ch, (ia, ib) in enumerate(pairs):
+                flat[ch].scatter_add_(0, cell_idx, w * nd[:, ia] * nd[:, ib])
+            flat[6].scatter_add_(0, cell_idx, w)
+        grid = _blur(grid, 1.5, 3)
+        for idx, item in enumerate(collected):
+            if item is None or not bool(item[4].any()):
+                continue
+            pos, t, n, s0, weak, ratio = item
+            wpos = pos[weak] / float(cell) - 0.5
+            w_interp = _sample(grid[6], wpos)
+            has_w = w_interp > 0.05
+            if bool(has_w.any()):
+                t_mat = torch.zeros((len(wpos), 3, 3), dtype=torch.float64, device=p.device)
+                for ch, (ia, ib) in enumerate(pairs):
+                    t_mat[:, ia, ib] = t_mat[:, ib, ia] = _sample(grid[ch], wpos)
+                evec = _eigen3(t_mat, (2,))[1][:, :, 0].float()
+                wt = t[weak]
+                n_proj = evec - (evec * wt).sum(1, keepdim=True) * wt
+                plen = n_proj.norm(dim=1)
+                good = has_w & (plen > 0.3)
+                updated = n[weak].clone()
+                updated[good] = n_proj[good] / plen[good, None]
+                n = n.clone()
+                n[weak] = updated
+                collected[idx] = (pos, t, n, s0, weak, ratio)
+
+    out = []
+    for item in collected:
+        if item is None:
+            out.append(p.new_zeros((0, 10)))
+        else:
+            pos, t, n, s0, _, _ = item
+            out.append(torch.cat([pos, t, n, s0[:, None]], dim=1))
     return out
 
 

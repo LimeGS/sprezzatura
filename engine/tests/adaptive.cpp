@@ -31,6 +31,21 @@ int main() {
         cursor+=n;
     },[&]{return free;});
     check(cursor==7 && retry.target==2);
+    // A later OOM must retry the failed offset without replaying completed windows.
+    BatchControl partial;
+    partial.resize(4);
+    cursor=0;
+    bool retried=false;
+    partial.process(9,4,[&](std::size_t offset,std::size_t n) {
+        check(offset==cursor);
+        if (offset==4 && n==4) {
+            check(!retried);
+            retried=true;
+            throw DeviceExhausted();
+        }
+        cursor+=n;
+    },[&]{return free;});
+    check(retried && cursor==9 && partial.target==2);
     bool failed=false;
     try {
         retry.process(1,4,[](auto,auto){throw DeviceExhausted();},[&]{return free;});

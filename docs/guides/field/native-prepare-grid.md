@@ -44,8 +44,12 @@ misaligned inputs.
   numerical `threshold` accompanies it.
 * `presence` takes `probability` and an optional boolean `validity`.
   Invalid samples remove all support within the 40-node halo on every axis.
-* `winding` takes `probability`, `phase`, `normal` and an optional `sign`
-  of +1 or −1. Normal components append a trailing XYZ dimension of three.
+* `winding` takes `probability`, `phase`, `normal`, an optional `sign`
+  of +1 or −1, and an optional boolean `confidence_weights` (default `false`;
+  or top-level `winding_confidence_weights`, but not both). Normal components
+  append a trailing XYZ dimension of three. When enabled, observed nodal weights
+  scale continuously over [0.05, 1.0] from probability and directional vector
+  coherence instead of staying flat above the threshold.
 * `winding_manifest` is a path or pinned descriptor for a
   [winding-tiles-v1 archive](native-winding-import.md). The registration
   rules for frame, lattice and tile hashes apply. A grid may exceed
@@ -68,7 +72,10 @@ resumption.
   `shape_zyx`, `weights`, `targets` and `groups`.
 * `fibres.fibre_pairs` selects [same-fibre rows](native-fibre-pairs.md)
   from a `SPZPAIR1` stream. Supply the physical XYZ spacing and origin
-  of the source samples. The solver constructs stencils on the field grid.
+  of the source samples. When `winding_cuts` is enabled, preparation
+  streams the input against the prepared `winding` tiles,
+  writes a filtered `pairs.bin` under `complete/`, and pins its digest in
+  `solve.json`. The solver constructs stencils on the field grid.
 * Alternatively, `fibres` takes `qual`, an aligned two-channel probability map. Set
   `layout` to `2ZYX` (default) or `ZYX2`. Optional controls include a
   positive `weight` (default 3), `downsample` of 2 (default) or 4, and
@@ -78,8 +85,22 @@ resumption.
   cell limits before preparation. Choose either `fibres` or `constraints`
   when supplying these rows.
 
-Preparation forwards the optional boolean `solver.spill_rows` into
-`complete/solve.json` for [paged rows](native-sweeps.md#page-the-local-rows).
+Preparation forwards optional `solver.spill_rows` and positive
+`solver.robust_delta` into `complete/solve.json` for
+[paged rows](native-sweeps.md#page-the-local-rows) and Huber IRLS sweeps.
+Preparation also forwards `solver.min_normal_rate` in (0, 0.9] for
+[monotonicity rows](native-sweeps.md).
+The top-level boolean `winding_robust_sync` (requires `winding_manifest`)
+selects robust tile sign synchronization. Overlap couplings multiply the
+feathered normal and phase score by `pa * pb` and drop pairs with a
+probability below 0.2 on either side.
+A virtual radial gauge node in the XY plane connects tiles whose outward
+coherence is at least 0.6 in magnitude. This assumes a scroll axis along Z.
+The top-level `unobserved_weight` in (0, 1] (requires `winding` or
+`winding_manifest`) replaces the default weight `1e-3` of unobserved nodes.
+A smaller value decouples air and damaged regions from the observed sheets.
+`PREPARE.json` records `confidence_weights`, `robust_sync` and
+`unobserved_weight` only when they are set.
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

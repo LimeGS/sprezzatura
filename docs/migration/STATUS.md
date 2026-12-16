@@ -18,6 +18,76 @@ The two-level synthetic CPU SLIM comparison matched flattened and rendered
 files byte for byte. The full repository checks, GPU builds, numerical parity,
 device recovery and throughput measurements remain open.
 
+## Qual ridge integration
+
+The [margin measurement](../guides/field/native-ridge.md#measure-ambiguous-peaks-in-native-qual-profiles)
+uses the final node count after the weak-normal rule. The native test
+compares nodes with and without margin measurement and checks the score
+when weak nodes are excluded. The CPU pilots below used the earlier
+tracer. Recalibrate Qual retry thresholds with the integrated worker.
+No precision profile is enabled by default.
+
+## Zero sheet contamination and full-scroll guards · 16 December 2026
+
+Implemented opt-in sheet-contamination protections across the native C++20 field and surface stages on `feat/zero-sheet-contamination` from local `main` (`73f47327`), keeping default configurations and receipts unchanged (`0a0dd43`, `69bcc4b`, `543d0fd`, `cf30093`, plus full-scroll slab/sheet follow-ups): confidence-weighted fibre/winding fusion and Huber sweeps (`robust_delta`); path-integral fibre winding cuts (`fibres.path_cuts`); robust tile sign synchronization (`winding_robust_sync`); quadratic-hinge sweep monotonicity (`solver.min_normal_rate`); `unobserved_weight` air decoupling; held-out dislocation audit (`dislocation_span_sheets`); cell jump and target-normal cosine guards (`guard_surface_cells`, `SlabGuardOptions`, `surface.jump_guard_turns`, `surface.min_target_cosine`, `surface.target`) across resident extraction, `slab_cells` streaming, cut recovery, and `stitch`; resident and `slab_cells` render clearance (`clear_render_offsets`, `surface.max_sheet_fraction`, including stitched `sheets`); and opt-in chart bridge-neck excision and pruning (`max_stretch`, `min_chart_faces`, `lscm_face_stretch`).
+
+- Synthetic benchmarks: `[fusion-benchmark]` reduced `rmse_turns` `0.677611 -> 0.183783`, `damaged_rmse` `0.327012 -> 0.144614`, and `max_err` `1.41017 -> 0.292732`; `zero_contamination_e2e` reduced `foldback` `64 -> 0` and `contaminated` `147 -> 0`.
+- Verified CPU checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`103/103` CTest), `tools/ci/run_clang_tidy.py` (`50/50` hardened TUs), `RelWithDebInfo` ASan+UBSan (`12/12` workflow CTest targets), `make docs-check`, `make check-fast`, and `make verify-pilot`.
+- Open checks: CUDA runtime execution (`-DWF_CUDA=ON`), macOS `arm64`, full real-scroll CT qualification, and `make verify` release campaign.
+
+## Ridge-graph tracer and fibre-quality benchmark · 16 December 2026
+
+Audited and upgraded the ridge-graph fibre tracer (`engine/src/nn/`, `engine/src/workflow/ridge.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`) and `benchmarks/fibre_quality` (`sheet.py`, `reference.py`, `report.py`) on `claude/project-thread-gsy80o`: added coarse 3D orientation-tensor weak-normal regularisation, Darboux curved-sheet bridges with `trust` propagation into `pairs.bin`, canonical clamped Cubic Hermite bridge interpolation, halo-fit (`24 + 8 = 32`) options, anisotropic non-destructive dedup, 3D lexicographical position tie-breaking (`SDK-079`), `FlatGrid` spatial hashes, and single-pass cross-sectional consensus cutting; fixed benchmark empty/zero-coverage ranking, jump-ramp drift masking, curved inner-core normal transport, bidirectional consensus symmetry, `consensus_floor_on_reference`, and AABB/single-pass reference scoring.
+
+## BF16 kernel pilot
+
+The [paired CPU comparison](../guides/field/native-networks.md#paired-bf16-benchmark)
+measured 8.71× for Qual 64³ and 7.04× for Winding 32³ with a host-specific
+build, four threads and six timed passes per model. The portable build
+also improved in a single check. All tested maps matched byte for byte.
+The level-4 replay had no changed field levels and raster Dice 1.
+All 98 CPU CTest cases and 68 Python precision tests passed. Both SM 120
+test binaries built and skipped device execution. CUDA throughput,
+device geometry and Winding 192³ remain open. Production is unchanged.
+
+## BF16 layer timing and geometry
+
+The [cost-ranked pilot](../guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4)
+used 18 Winding and 14 Qual profiles. None at a modeled 1.25× or
+higher passed search. Winding failed validation and the diagnostic
+reconstruction. Qual validation returned `rejected`.
+The CPU build passed 97 CTest cases and 62 Python quantization tests.
+The SM 120 test built and skipped device execution. No profile was
+promoted. GPU speed and memory savings remain unmeasured.
+
+## Precision corrections and matched replay
+
+The [corrective trials](../guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4)
+use full-window and edge checks, native ridge margins, frozen-output
+distillation, selective channel protection and native reconstruction
+scores. The original two-block FP8 profile changed 94 rounded levels on
+two further Winding crops. An isolated projection with protected channels
+changed 24. One crop still failed core Dice. Qual flagged every evaluated
+window for a retry. No new profile qualified. The CPU build passed
+97 CTest cases and 50 quantization tests. The SM 120 smoke binary built
+and skipped execution without an accessible GPU.
+
+## Mixed precision and native replay
+
+The [profile workflow](../guides/field/native-precision.md) adds calibration,
+mixed precision search, optional BF16 retries and packed CUDA dispatch.
+The CPU build passed 97 CTest cases and 28 Python quantization tests.
+Qual FP8 failed the node-count limit. Winding FP8 passed a window check
+but failed the paired field and raster checks. The NVFP4 ablation failed
+on a separate window. No profile is promoted. Full-cohort inference and
+on-device CUDA qualification remain open.
+
+## Native precision benchmark
+
+The [CPU pilot](../guides/field/native-quant-bench.md) compares FP8 Qual V2
+and NVFP4 winding-surface V2 with native BF16 on three PHercParis4 cubes.
+The NN module passed six isolated CTest cases. CUDA and release qualification remain open.
+
 ## C++20 engine Wave-2 hardening · 15 December 2026
 
 Implemented Wave-2 mission-critical hardening items 7–12 and `engine/src/nn/` audit fixes against `main` `cf6ab212` without touching `components/`, `studio/`, `provenance/`, or `docs/specification.lock.json`. Added `WF_TSAN`, `WF_COVERAGE`, `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS`; removed global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leaks with concurrent stream testing in `engine/tests/sdk.cpp`; added descriptor-confined I/O (`engine/src/workflow/safe_io.hpp`) + `engine/tests/safe_io.cpp`; cleaned `-Wconversion -Wsign-conversion -Werror` across hardened targets with zero numerical changes; added `.clang-tidy` + `tools/ci/run_clang_tidy.py`; added 7 parser fuzz harnesses under `engine/fuzz/`; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving static library/SDK ABI compatibility; added `tools/ci/run_coverage.py` (`make coverage-native`), CI workflow checks in `.github/workflows/ci-fast.yml` and `.github/workflows/migration.yml`, and [C++20 coding standards](../ref/coding-standards.md).

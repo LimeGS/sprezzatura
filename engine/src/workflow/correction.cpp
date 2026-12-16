@@ -671,6 +671,45 @@ Json spans(const Samples& test,const Values& v,List lags) {
     return Json(out);
 }
 
+// Held-out fibre pieces whose corrected sheet statistic spans at least
+// `threshold` sheets. Such a piece crosses a sheet dislocation of the field
+// along a fibre that should stay on one sheet. At most 64 pieces are listed,
+// largest span first, with chain id, piece index, span and bounding box.
+Json dislocations(const Samples& test,const Model& model,double threshold) {
+    struct Hit { double span; ID id; I piece; Vec low,high; };
+    std::vector<Hit> hits;
+    double largest=0;
+    for(I i=0,j;i<test.size();i=j) {
+        j=i+1;
+        while(j<test.size() && test[j].piece==test[i].piece) ++j;
+        double lo=0,hi=0;
+        Hit hit{0,test[i].id,test[i].piece,test[i].point,test[i].point};
+        for(I k=i;k<j;++k) {
+            const double v=test[k].s+model.row(test[k].point).dot(model.c);
+            check(std::isfinite(v),"nonfinite corrected statistic");
+            lo=k==i?v:std::min(lo,v);
+            hi=k==i?v:std::max(hi,v);
+            for(I d=0;d<3;++d) {
+                hit.low[d]=std::min(hit.low[d],test[k].point[d]);
+                hit.high[d]=std::max(hit.high[d],test[k].point[d]);
+            }
+        }
+        hit.span=hi-lo;
+        largest=std::max(largest,hit.span);
+        if(hit.span>=threshold) hits.push_back(hit);
+    }
+    std::stable_sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.span>b.span;});
+    List listed;
+    for(I k=0;k<std::min<I>(hits.size(),64);++k) {
+        const auto& h=hits[k];
+        listed.push_back(Json(Object{{"chain_id",Json(Json::Number{std::to_string(h.id)})},{"piece",num(h.piece)},{"span_sheets",real(h.span)},
+            {"bbox_low_xyz",Json(List{real(h.low[0]),real(h.low[1]),real(h.low[2])})},
+            {"bbox_high_xyz",Json(List{real(h.high[0]),real(h.high[1]),real(h.high[2])})}}));
+    }
+    return Json(Object{{"threshold_sheets",real(threshold)},{"count",num(hits.size())},
+        {"max_span_sheets",real(largest)},{"pieces",Json(listed)}});
+}
+
 struct Score {
     Json scores,held_out,decision;
     std::string status="NO_GAIN";
@@ -920,7 +959,8 @@ std::string correct_field(const Path& config,const Path& output) {
         "chains","fibres_afv","fibres_geometry","family","verified_patches","apply","allow_no_gain","settings"};
     const std::set<std::string> tunable{"model","lattice_spacing_um","smoothness","support_weight","gradient_cap",
         "delta","fibre_step_um","fibre_r_min_um","max_fibres","seed","lags_um","decision_lag_um","max_lattice_nodes",
-        "bootstrap","patch_step_um","patch_erosion_cells","patch_weight","hv_offset_um","hv_pair_radius_um","min_hv_pairs"};
+        "bootstrap","patch_step_um","patch_erosion_cells","patch_weight","hv_offset_um","hv_pair_radius_um","min_hv_pairs",
+        "dislocation_span_sheets"};
     auto keys=doc.object();
     for(auto& [k,v]:keys) check(top.contains(k) || tunable.contains(k),"unknown correction key");
     if(doc.has("settings")) for(auto& [k,v]:doc.at("settings").object())
@@ -1076,6 +1116,8 @@ std::string correct_field(const Path& config,const Path& output) {
     }
     if(j.has("verified_patches")) report["verified_patches"]=Json(Object{{"dropped_holonomy",num(data.dropped)},
         {"before",patch_stats(data.train,first_patch,nullptr)},{"after",patch_stats(data.train,first_patch,&model)}});
+    if(j.has("dislocation_span_sheets"))
+        report["dislocations"]=dislocations(data.test,model,positive(j,"dislocation_span_sheets",.45));
     transaction::save_json(stage.path()/"SATISFACTION.json",Json(report).dump());
     inputs.verify();
     stage.publish(dest);

@@ -166,10 +166,10 @@ WF_NN_FN void eigenvector3(const double* s, double value, double* out) {
     }
 }
 
-// Measures one candidate voxel of one family. Writes twelve values: the centre
+// Measures one candidate voxel of one family. Writes thirteen values: the centre
 // XYZ, the fibre direction, the sheet normal, the strength, the width along the
-// normal and flags (1 contact, 2 other family stronger). `keep` is 0 for a
-// voxel that is no ridge centre.
+// normal, flags (1 contact, 2 other family stronger, 8 weak normal) and the slab
+// eigenvalue ratio. `keep` is 0 for a voxel that is no ridge centre.
 struct MeasureRidge {
     const float *own, *other;      // blurred probability of this and of the other family
     const float *tangent, *slab;   // blurred gradient products [6, v]
@@ -178,17 +178,21 @@ struct MeasureRidge {
     float slab_ratio, contact, bump;
     float* out;
     std::uint8_t* keep;
+    float* margins;
     WF_NN_FN void operator()(Size i) const {
         const Size v = width*width*width, voxel = at[i];
         keep[i] = 0;
-        double a[6], values[3], vector[3];
+        if (margins) margins[i] = 2.f;  // Outside the range of probability differences.
+        double a[6]{}, values[3]{}, vector[3]{};
         for (int k = 0; k < 6; ++k) a[k] = tangent[Size(k)*v+voxel];
         eigenvalues3(a, values);
         eigenvector3(a, values[0], vector);
         const float t[3]{float(vector[0]), float(vector[1]), float(vector[2])};
         for (int k = 0; k < 6; ++k) a[k] = slab[Size(k)*v+voxel];
         eigenvalues3(a, values);
-        if (!(values[2] >= double(slab_ratio)*(values[1] < 1e-12 ? 1e-12 : values[1]))) return;
+        const double second_eig = values[1] < 1e-12 ? 1e-12 : values[1];
+        const bool weak = !(values[2] >= double(slab_ratio)*second_eig);
+        const float slab_score = float(values[2]/second_eig);
         eigenvector3(a, values[2], vector);
         float n[3]{float(vector[0]), float(vector[1]), float(vector[2])};
         const float along = n[0]*t[0]+n[1]*t[1]+n[2]*t[2];
@@ -199,22 +203,38 @@ struct MeasureRidge {
         const Size vx = voxel % width, vy = (voxel / width) % width, vz = voxel / (width * width);
         float pos[3]{float(vx), float(vy), float(vz)};
         const float b[3]{n[1]*t[2]-n[2]*t[1], n[2]*t[0]-n[0]*t[2], n[0]*t[1]-n[1]*t[0]};
-        float s0 = own[voxel], offset[2];
+        float s0 = own[voxel], offset[2]{};
+        // When measuring risk, include narrow losses as well as narrow wins.
+        // The original inequalities still decide whether a node is retained.
+        bool peak = true;
+        float rival = 0;
         const float* axes[2]{b, n};
         for (int k = 0; k < 2; ++k) {
             const float* axis = axes[k];
             const float lo = sample(own, width, pos[0]-axis[0], pos[1]-axis[1], pos[2]-axis[2]);
             const float hi = sample(own, width, pos[0]+axis[0], pos[1]+axis[1], pos[2]+axis[2]);
-            if (!(s0 >= lo && s0 > hi)) return;
+            if (!(s0 >= lo && s0 > hi)) {
+                if (!margins) return;
+                peak = false;
+            }
+            if (lo > rival) rival = lo;
+            if (hi > rival) rival = hi;
             float curve = lo-2*s0+hi;
             if (curve > -1e-6f) curve = -1e-6f;
             offset[k] = .5f*(lo-hi)/curve;
         }
         for (int sb = -1; sb <= 1; sb += 2)
-            for (int sn = -1; sn <= 1; sn += 2)
-                if (!(s0 >= sample(own, width, pos[0]+float(sb)*b[0]+float(sn)*n[0], pos[1]+float(sb)*b[1]+float(sn)*n[1],
-                                   pos[2]+float(sb)*b[2]+float(sn)*n[2])))
-                    return;
+            for (int sn = -1; sn <= 1; sn += 2) {
+                const float value = sample(own, width, pos[0]+float(sb)*b[0]+float(sn)*n[0],
+                                           pos[1]+float(sb)*b[1]+float(sn)*n[1], pos[2]+float(sb)*b[2]+float(sn)*n[2]);
+                if (!(s0 >= value)) {
+                    if (!margins) return;
+                    peak = false;
+                }
+                if (value > rival) rival = value;
+            }
+        if (margins) margins[i] = s0 - rival;
+        if (!peak) return;
         if (!(fabsf(offset[0]) <= .6f && fabsf(offset[1]) <= .6f)) return;
         for (int k = 0; k < 3; ++k) pos[k] = pos[k]+offset[0]*b[k]+offset[1]*n[k];
         s0 = sample(own, width, pos[0], pos[1], pos[2]);
@@ -238,7 +258,7 @@ struct MeasureRidge {
             extent += half;
         }
         const bool stronger = sample(other, width, pos[0], pos[1], pos[2]) > s0;
-        float* record = out + 12*i;
+        float* record = out + 13*i;
         for (int k = 0; k < 3; ++k) {
             record[k] = pos[k];
             record[3+k] = t[k];
@@ -246,7 +266,8 @@ struct MeasureRidge {
         }
         record[9] = s0;
         record[10] = extent;
-        record[11] = float((touching ? 1 : 0) + (stronger ? 2 : 0));
+        record[11] = float((touching ? 1 : 0) + (stronger ? 2 : 0) + (weak ? 8 : 0));
+        record[12] = slab_score;
         keep[i] = 1;
     }
 };

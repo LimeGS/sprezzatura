@@ -60,7 +60,7 @@ struct Plan {
     Shape shape{};
     Vec spacing{};
     Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
-    double rtol=1e-8, local_rtol=1e-12;
+    double rtol=1e-8, local_rtol=1e-12, robust_delta=0, min_normal_rate=0;
     Path target,weights,mask,pairs;
     Path scratch;
     Index pair_count=0,hard_count=0;
@@ -109,13 +109,23 @@ struct Plan {
         if (j.has("solver")) {
             const auto& s=j.at("solver");
             keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
-                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows"});
+                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows","robust_delta",
+                    "min_normal_rate"});
             auto expect=[&](const char* key,const char* value) {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
             expect("method","schwarz");
             devices=device::sweep_devices(s);
             if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
+            if (s.has("robust_delta")) {
+                robust_delta=s.at("robust_delta").number();
+                require(std::isfinite(robust_delta) && robust_delta>0,"invalid robust_delta");
+            }
+            if (s.has("min_normal_rate")) {
+                min_normal_rate=s.at("min_normal_rate").number();
+                require(std::isfinite(min_normal_rate) && min_normal_rate>0 && min_normal_rate<=0.9,
+                        "invalid min_normal_rate");
+            }
             expect("dtype","float64");
             if (s.has("preconditioner")) {
                 const auto& name=s.at("preconditioner").str();
@@ -225,6 +235,7 @@ struct Plan {
             }
             archive.read(r,mask,count,root.parent_path());
         }
+        require(!(robust_delta>0 && archive.grouped()),"robust sweeps do not support consensus groups");
 
         // A single remote prior or hard point fixes the constant mode
         // everywhere. Scan bounded *cores* only, before any local solve.
@@ -444,7 +455,13 @@ struct Window {
         }
         if (p.fixed) fixed=p.fixed->crop(lo,hi).data;
         else fixed.assign(x.size(),std::numeric_limits<double>::quiet_NaN());
-        if (p.spill_rows) rows.replay=std::make_unique<disk::RowReplay>(p.scratch,x.size());
+        rows.robust_delta=p.robust_delta;
+        if (p.spill_rows) {
+            rows.replay=std::make_unique<disk::RowReplay>(p.scratch,x.size());
+            if (!solve && p.robust_delta>0)
+                rows.rhs_replay=std::make_unique<disk::RowReplay>(p.scratch,x.size());
+        }
+        if (!solve && p.gauge && lo==Shape{}) fixed.front()=0;
         if (p.reference) {
             const auto prior=p.reference->crop(lo,hi);
             auto lambda=p.penalty ? p.penalty->crop(lo,hi).data : Values(x.size(),*p.scalar_penalty);
@@ -456,9 +473,10 @@ struct Window {
         if (p.pair_count || p.archive.size()) {
             const disk::Crop crop(p.shape,lo,hi,field,p.fixed ? &*p.fixed : nullptr);
             rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight);
-            p.archive.restrict_to(crop,rows);
+            p.archive.restrict_to(crop,rows,x,solve ? std::span<const double>{} : std::span<const double>(fixed));
         }
-        if (rows.replay) rows.replay->append(rows);
+        rows.monotonicity(extent,core_lo,core_hi,lo,p.spacing,p.min_normal_rate,target,weights,support,x,fixed);
+        rows.flush_replays();
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
             // neighbour whose outer face lies on the physical boundary.
@@ -617,9 +635,12 @@ wf_global_v1 verify_global(const Plan& p,const Path& field) {
         auto rhs=in;
         zone.rows.bind(rhs,true);
         wf_global_norm_v1 region{};
-        if (zone.rows.replay)
-            wf::detail::replay_global(state,in,zone.support.data(),zone.support.size(),region,*zone.rows.replay);
-        else require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
+        if (zone.rows.replay) {
+            if (zone.rows.rhs_replay)
+                wf::detail::replay_global(state,in,rhs,zone.support.data(),zone.support.size(),
+                                          region,*zone.rows.replay,*zone.rows.rhs_replay);
+            else wf::detail::replay_global(state,in,zone.support.data(),zone.support.size(),region,*zone.rows.replay);
+        } else require(!wf_global_add_v1(&state,&in,&rhs,zone.support.data(),zone.support.size(),&region,error),error);
     }
     require(state.fixed_error==0 && state.total.free_nodes==p.count-p.hard_count-Index(p.gauge),
             "invalid global anchors");
@@ -722,6 +743,8 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
     if (p.spill_rows) receipt["spill_rows"]=Json(true);
+    if (p.robust_delta>0) receipt["robust_delta"]=number(p.robust_delta);
+    if (p.min_normal_rate>0) receipt["min_normal_rate"]=number(p.min_normal_rate);
     if (p.policy!=WF_FIELD_JACOBI)
         receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" : "spectral"));
     if (p.cuda_replay) receipt["row_operator"]=Json(std::string("host-paged-fp64"));

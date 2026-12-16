@@ -23,6 +23,227 @@
       "Real mesh cuDSS"
     ]
   },
+  "qual_ridge_integration": {
+    "main": "2051fe9b36a0d96ac0a2f0412858cd01d19f9c56",
+    "precision_branch": "f38dda90cf4a3d8f2f3eda5c7ccec4aa09b23246",
+    "test": "engine/tests/nn.cpp",
+    "metric": "ridge-margin-v1",
+    "denominator": "Final retained count per family, including accepted weak normals",
+    "profiles": "Recalibrate Qual retry thresholds after tracer changes"
+  },
+  "bf16_kernel_pilot": {
+    "base": "9ebe1524601e17dda9890f6d2bc8258f1935ebf8",
+    "candidate": "c13bc9c563492e959a6595f98fa17195768f9be5",
+    "guide": "docs/guides/field/native-networks.md#paired-bf16-benchmark",
+    "backend": "CPU BF16 emulation, FP32 convolution weights and sums",
+    "host": "AMD EPYC 9V74",
+    "threads": 4,
+    "build": "GCC 14.2 -O3 -march=native -DNDEBUG",
+    "inputs": "PHercParis4 pilot center crops at indices 158, 221 and 222",
+    "rounds": [
+      "AB",
+      "BA"
+    ],
+    "warmups_per_process": 1,
+    "timed_windows_per_process": 3,
+    "baseline_sha256": "931d4db67583c124e2d879e5af11141f6426d9ee5f2cc99cc2b1b49e8de552a6",
+    "candidate_sha256": "27238e7cd7d64bae11c5ea8d0fe571de0749b484d84e9eb9a5fd8f4d4e6fec3b",
+    "qual": {
+      "checkpoint_sha256": "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967",
+      "side": 64,
+      "border": 8,
+      "different_map_values": 0,
+      "matched_ridge_nodes": 949,
+      "unmatched_ridge_nodes": 0,
+      "baseline": {
+        "median_ms": 10100.845,
+        "p95_ms": 12287.175
+      },
+      "candidate": {
+        "median_ms": 1160.225,
+        "p95_ms": 1296.7775
+      },
+      "median_speedup": 8.7059,
+      "single_first_pass": {
+        "side": 128,
+        "baseline_ms": 71917.0,
+        "candidate_ms": 9221.66,
+        "different_map_values": 0
+      },
+      "portable_first_pass": {
+        "baseline_ms": 14452.5,
+        "candidate_ms": 3097.08,
+        "different_map_values": 0
+      }
+    },
+    "winding": {
+      "checkpoint_sha256": "c10f3599a2602764fd7ac61dd05076caa25ef7d4b5e4e6987d2603e524e3e83e",
+      "side": 32,
+      "border": 8,
+      "different_map_values": 0,
+      "reference_voxels": 48725,
+      "level_changes": 0,
+      "baseline": {
+        "median_ms": 2371.835,
+        "p95_ms": 2453.45
+      },
+      "candidate": {
+        "median_ms": 336.6875,
+        "p95_ms": 368.53425
+      },
+      "median_speedup": 7.0446,
+      "single_first_pass": {
+        "side": 64,
+        "baseline_ms": 11622.3,
+        "candidate_ms": 2046.41,
+        "different_map_values": 0
+      },
+      "portable_first_pass": {
+        "baseline_ms": 2985.8,
+        "candidate_ms": 894.635,
+        "different_map_values": 0
+      },
+      "additional_first_pass": {
+        "side": 96,
+        "index": 223,
+        "border": 12,
+        "baseline_ms": 38632.2,
+        "candidate_ms": 9228.23,
+        "different_map_values": 0
+      }
+    },
+    "diagnostic_reconstruction": {
+      "isolevel_turns": 4.0,
+      "common_voxels": 18514,
+      "level_changes": 0,
+      "isolevel_side_changes": 0,
+      "raster_dice": 1.0,
+      "mesh_hausdorff_max": 0.0,
+      "uv_hausdorff_max": 0.0
+    },
+    "cuda": "CUDA 13.5 SM 120 compiled and linked, device tests skipped (77), performance and geometry unverified",
+    "production_change": false,
+    "portable_build": "GCC 14.2 -O2 -fno-fast-math -ffp-contract=off, first pass on entry 158",
+    "checks": {
+      "cpu_ctest": 98,
+      "python_quant": 68,
+      "gpu_runtime": "skipped"
+    }
+  },
+  "precision_cost_search": {
+    "base": "8385d1038f8407464f2a955784b76bacc82fece0",
+    "guide": "docs/guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4",
+    "objective": "speed-quality",
+    "backend": "CPU BF16 with operand emulation",
+    "speed": "Modeled from BF16 layer costs and padded GEMM shapes",
+    "calibration_windows": 1,
+    "search_windows": 1,
+    "validation_windows": 2,
+    "winding": {
+      "source": "8531f19",
+      "side": 32,
+      "calibrated_layers": 77,
+      "tested": 18,
+      "passed_search": 0,
+      "selected_or_diagnostic_trial": 4,
+      "trial_layers": [
+        "decoder.block_192.first"
+      ],
+      "modeled_search_speedup": 1.026223,
+      "lowest_penalty_at_1_25x": 57.228052,
+      "validation_status": "rejected",
+      "validation_passes": 1,
+      "validation_violations": [
+        [
+          "max_level_change"
+        ],
+        []
+      ]
+    },
+    "qual": {
+      "source": "f0417fb",
+      "side": 64,
+      "calibrated_layers": 74,
+      "tested": 14,
+      "passed_search": 1,
+      "selected_or_diagnostic_trial": 3,
+      "trial_layers": [
+        "decoder.stages.5.convs.0.conv"
+      ],
+      "modeled_search_speedup": 1.038755,
+      "lowest_penalty_at_1_25x": 5.839416,
+      "validation_status": "rejected",
+      "validation_passes": 0,
+      "validation_violations": [
+        [
+          "min_dice[0]",
+          "max_unmatched[0]",
+          "min_dice[1]"
+        ],
+        [
+          "max_node_change[0]",
+          "max_unmatched[0]"
+        ]
+      ]
+    },
+    "winding_replay": {
+      "shared_field_samples": 18470,
+      "changed_levels": 43,
+      "raster_dice": 0.754159
+    },
+    "cpu_ctest_passed": 97,
+    "python_quant_tests_passed": 62,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "profiles_promoted": 0
+  },
+  "precision_corrections": {
+    "base": "8fc7b700821c0d72aa70fd11e1548b3b349838fe",
+    "guide": "docs/guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4",
+    "python_quant_tests_passed": 50,
+    "cpu_ctest_passed": 97,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "winding": {
+      "side": 32,
+      "validation_windows": 2,
+      "reference_samples": 42335,
+      "original_crossings": 94,
+      "search_selection_crossings": 40,
+      "protected_channel_crossings": 24,
+      "protected_channel_verdict": "rejected_core_dice"
+    },
+    "qual": {
+      "side": 64,
+      "margin_audit_windows": 3,
+      "retries_requested": 3,
+      "verdict": "rejected_retry_budget"
+    },
+    "profiles_promoted": 0
+  },
+  "nn_precision_study": {
+    "base": "f755681912dd2793f8698b9fc5c9d1fabf69357c",
+    "guide": "docs/guides/field/native-precision.md",
+    "cpu_ctest_passed": 97,
+    "python_quant_tests_passed": 28,
+    "cohorts_verified": {
+      "128": 256,
+      "192": 256
+    },
+    "full_cohort_inference": false,
+    "qual_fp8": "rejected_node_count",
+    "winding_fp8": "rejected_replay_field_and_raster",
+    "winding_nvfp4": "rejected_dice_and_level_changes",
+    "profiles_promoted": 0,
+    "cuda_verified": false
+  },
+  "nn_quant_benchmark": {
+    "base": "77988d694a326aa98b2c4e32af5dbe604b36973e",
+    "guide": "docs/guides/field/native-quant-bench.md",
+    "scope": "CPU, three PHercParis4 cubes at side 64, native BF16 reference",
+    "isolated_nn_ctest_passed": 6,
+    "cuda_verified": false
+  },
   "engine_hardening_wave2": {
     "date": "2026-12-15",
     "base": "cf6ab21286763801c7878c4535b7c94205e17926",
@@ -3146,5 +3367,55 @@
     "unit_test": "tests/unit/notebooks_test.py",
     "limits": "Unit tests verify JSON schema, pure-Python AST, Colab metadata, relative doc links, ASD-STE100 prose/comment rules, README links, and CLI subcommands; synthetic CPU smoke runs exercise CLI recipes locally, while Colab GPU inference and Drive mounts are interactive runtime workflows.",
     "physical_review": "unassessed"
+  },
+  "ridge_fibre_quality_audit": {
+    "date": "2026-12-16",
+    "scope": "Audit and upgrade of ridge-graph weak-normal sheet regularisation, Darboux curved-sheet bridge admission and trust propagation, canonical Cubic Hermite bridge interpolation, anisotropic dedup, flat spatial hashing, single-pass cross-sectional consensus cut and benchmarks/fibre_quality evaluation/ranking/speed on local branch claude/project-thread-gsy80o.",
+    "requirements": [
+      "SDK-076",
+      "SDK-077",
+      "SDK-078",
+      "SDK-079",
+      "SDK-080",
+      "SDK-081",
+      "SDK-082",
+      "SDK-083",
+      "SDK-084",
+      "SDK-085",
+      "SDK-086"
+    ],
+    "cpu": "PASS",
+    "limits": "Verified on synthetic curved scrolls, weak-normal single-family patches, ASan+UBSan, TSan, clang-tidy and Doxygen on CPU only. PyTorch provider CUDA execution and full Paris 4 CT scan evaluation are unmeasured on this VM (no GPU or Paris 4 volume present)."
+  },
+  "zero_sheet_contamination": {
+    "date": "2026-12-16",
+    "base": "73f473278066d720f3a41ec3e1af52d6604cd684",
+    "branch": "feat/zero-sheet-contamination",
+    "qualified": false,
+    "physical_review": "unassessed",
+    "scope": "Opt-in confidence-weighted fibre/winding fusion, Huber sweeps (robust_delta), path-integral winding cuts (path_cuts), robust tile sign sync (winding_robust_sync), quadratic-hinge monotonicity (min_normal_rate), unobserved_weight decoupling, dislocation_span_sheets audit, resident and slab_cells surface cell jump/target-normal cosine guards (guard_surface_cells, SlabGuardOptions, jump_guard_turns, min_target_cosine, surface.target) across extraction/recovery/stitching, resident and slab_cells render clearance (clear_render_offsets, max_sheet_fraction, stitched sheets), and opt-in bridge-neck excision/pruning (max_stretch, min_chart_faces, lscm_face_stretch).",
+    "benchmarks": {
+      "fusion_benchmark": {
+        "before": {"rmse_turns": 0.677611, "damaged_rmse": 0.327012, "max_err": 1.41017, "rows": 1949},
+        "after": {"rmse_turns": 0.183783, "damaged_rmse": 0.144614, "max_err": 0.292732, "rows": 1862}
+      },
+      "zero_contamination_e2e": {
+        "before": {"foldback": 64, "contaminated": 147, "cleared": 0},
+        "after": {"foldback": 0, "contaminated": 0, "vertices": 147, "excised": 0, "cleared": 0, "parity_diff": 1.6321e-08}
+      }
+    },
+    "checks": {
+      "release_werror_ctest": 103,
+      "clang_tidy_hardened_tus": 50,
+      "asan_ubsan_workflow_ctest": 12,
+      "docs_check": "PASS",
+      "check_fast": "PASS",
+      "verify_pilot": "PASS"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Real-scroll CT evaluation and make verify release qualification"
+    ]
   }
 }

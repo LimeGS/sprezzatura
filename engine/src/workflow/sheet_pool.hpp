@@ -11,6 +11,9 @@ namespace wf::flow::host {
 class SheetDevice {
     struct Driver {
         void* handle = nullptr;
+        Driver() = default;
+        Driver(const Driver&) = delete;
+        Driver& operator=(const Driver&) = delete;
         ~Driver() { if (handle) dlclose(handle); }
         template<class T> T symbol(const char* key) {
             auto fn = reinterpret_cast<T>(dlsym(handle,key));

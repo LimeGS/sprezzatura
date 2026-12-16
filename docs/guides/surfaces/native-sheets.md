@@ -80,8 +80,11 @@ remain available. For revised inputs or levels, use a new output directory.
 
 For consecutive turns use the optional [continuous sheet](native-stitch.md)
 mode. The `stitch` setting requests one additional mesh and TIFXYZ product
-published with the terminal receipt. The original per-turn outputs remain
-available. Use individual turn recovery or batch stitching separately.
+published with the terminal receipt. Both per-level outputs and `stitch` support
+`slab_cells`, `jump_guard_turns`, `min_target_cosine` (with optional `surface.target`),
+and `max_sheet_fraction`. When `max_sheet_fraction` is set, `stitch.json` adds
+`cleared_pixels`. The original per-turn outputs remain available. Use
+individual turn recovery or batch stitching separately.
 
 [CLI tests](../../../tests/scripts/native-sheets.sh) exercise solver reuse, imported
 support, ascending and descending levels, partial restarts, changed

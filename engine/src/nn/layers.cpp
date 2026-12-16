@@ -6,6 +6,11 @@ namespace wf::nn {
 namespace {
 constexpr float GROUP_EPS = 1e-5f;
 constexpr std::size_t GROUPS = 8;
+
+// Keep the orientation head and FP32 phasor refinement outside the decoder profile.
+Tensor decoder_apply(Backend& b, const Layer& layer, const Tensor& x) {
+    return layer.precision_name.starts_with("decoder.") ? b.benchmark_apply(layer, x) : b.apply(layer, x);
+}
 } // namespace
 
 Loader::Loader(Backend& backend, const std::map<std::string, Array>& tensors, std::string name)
@@ -35,8 +40,10 @@ Layer Loader::conv(const std::string& name, std::array<int, 3> stride, int dilat
         check(weight.shape[2+std::size_t(a)]%2 == 1, name + " has an even kernel");
         pad[std::size_t(a)] = int(weight.shape[2+std::size_t(a)]/2)*dilation;
     }
-    return b.convolution(weight, has(name + ".bias") ? &get(name + ".bias") : nullptr, stride, pad, false,
-                         {dilation, dilation, dilation});
+    auto layer = b.convolution(weight, has(name + ".bias") ? &get(name + ".bias") : nullptr, stride, pad, false,
+                               {dilation, dilation, dilation});
+    layer.precision_name = name;
+    return layer;
 }
 
 Layer Loader::up(const std::string& name) const {
@@ -50,7 +57,9 @@ Layer Loader::linear(const std::string& name) const {
     Array weight = get(name + ".weight");
     check(weight.shape.size() == 2, name + " is not a linear layer");
     weight.shape = {weight.shape[0], weight.shape[1], 1, 1, 1};
-    return b.convolution(weight, has(name + ".bias") ? &get(name + ".bias") : nullptr, {1, 1, 1}, {0, 0, 0}, false);
+    auto layer = b.convolution(weight, has(name + ".bias") ? &get(name + ".bias") : nullptr, {1, 1, 1}, {0, 0, 0}, false);
+    layer.precision_name = name;
+    return layer;
 }
 
 Normed Loader::normed(const std::string& convolution, const std::string& norm, std::array<int, 3> stride) const {
@@ -80,16 +89,16 @@ std::pair<Buffer, Buffer> Loader::projection(const std::string& name, std::size_
 }
 
 Tensor conv_norm_silu(Backend& b, const Normed& unit, const Tensor& x) {
-    auto y = b.apply(unit.conv, x);
+    auto y = decoder_apply(b, unit.conv, x);
     b.group_norm(y, GROUPS, unit.weight, unit.bias, GROUP_EPS, Act::silu);
     return y;
 }
 
 Tensor residual(Backend& b, const ResBlock& k, const Tensor& x) {
     auto y = conv_norm_silu(b, k.first, x);
-    auto z = b.apply(k.second.conv, y);
+    auto z = decoder_apply(b, k.second.conv, y);
     y = {};
-    const auto skip = k.project ? b.apply(k.skip, x) : x;
+    const auto skip = k.project ? decoder_apply(b, k.skip, x) : x;
     // silu(normalised z + skip) in one pass over z.
     b.group_norm(z, GROUPS, k.second.weight, k.second.bias, GROUP_EPS, Act::silu, 0, &skip);
     return z;

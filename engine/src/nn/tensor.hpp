@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,8 @@ struct Layer {
     std::size_t in = 0, out = 0;
     std::array<int, 3> kernel{1, 1, 1}, stride{1, 1, 1}, pad{0, 0, 0}, dilation{1, 1, 1};
     bool transposed = false;
+    // Checkpoint path, without group prefix or trailing .weight.
+    std::string precision_name;
 };
 
 /// The rotary position code of one attention layer: mixed frequencies
@@ -59,6 +62,8 @@ struct Rotary {
 struct RidgeMeasure {
     float smooth = 1, tangent_sigma = 2, slab_sigma = 6, slab_ratio = 2, min_strength = .25f;
     float contact = 5.2f, bump = .12f, fused = 1.5f;
+    bool weak_normal = true;  ///< Keep nodes whose slab tensor fails the ratio, with that weak normal.
+    double* margin_risk = nullptr;  ///< Optional window risk on the host, measured alongside the ridge nodes.
 };
 
 /// Field-node arrays of one winding-surface window. Arrays are in Z, Y, X order.
@@ -74,6 +79,12 @@ struct WindingNodes {
 class Backend {
 public:
     virtual ~Backend() = default;
+    // Optional named operation hook for calibration and precision profiles.
+    std::function<Tensor(const Layer&, const Tensor&)> benchmark_dispatch;
+    Tensor benchmark_apply(const Layer& layer, const Tensor& x) {
+        if (benchmark_dispatch) return benchmark_dispatch(layer, x);
+        return apply(layer, x);
+    }
     virtual std::string describe() const = 0;
 
     // Parameters.
@@ -99,6 +110,18 @@ public:
     /// Normalisation over the channels of each position, with an optional residual as in `group_norm`.
     virtual void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act,
                               const Tensor* residual = nullptr) = 0;
+    /// Qual stores the affine result in the activation precision before adding the skip.
+    virtual void instance_norm_add(Tensor& x, const Buffer& weight, const Buffer& bias, float eps,
+                                   const Tensor& skip, float slope) {
+        group_norm(x, x.shape.c, weight, bias, eps, Act::none);
+        add(x, skip, {}, Act::leaky, slope);
+    }
+    /// Normalise a copy of the transformer input. Keep the original for the skip connection.
+    virtual Tensor normalised_copy(const Tensor& x, const Buffer& weight, const Buffer& bias, float eps) {
+        auto y = concatenate({x});
+        channel_norm(y, weight, bias, eps, Act::none);
+        return y;
+    }
     virtual void activate(Tensor& x, Act act, float slope = 0) = 0;
     /// a = act(a + scale * b). `scale` holds one factor per channel or is empty.
     virtual void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope = 0) = 0;

@@ -27,4 +27,6 @@ using ScanRows=std::function<void(const VisitRow&)>;
 wf_field_report_v1 replay_solve(const wf_field_input_v1&,double*,const FieldReplay&,int,const ScanRows&);
 void replay_global(wf_global_v1&,const wf_field_input_v1&,const uint8_t*,std::size_t,
                    wf_global_norm_v1&,const FieldReplay&);
+void replay_global(wf_global_v1&,const wf_field_input_v1&,const wf_field_input_v1&,const uint8_t*,
+                   std::size_t,wf_global_norm_v1&,const FieldReplay&,const FieldReplay&);
 }

@@ -566,10 +566,10 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
         };
         for (std::uint32_t j = 0; j < cloud.size(); ++j) grid[key(cloud[j], 0, 0, 0)].push_back(j);
         std::vector<std::vector<std::size_t>> cuts(curves.size());
-        for (std::size_t c = 0; c < curves.size(); ++c) {
-            const auto& l = lines[c];
+        // Sheet changes along one direction of a line; `found` gets the cut samples.
+        const auto detect = [&](const Line& l, std::size_t c, std::vector<std::size_t>& found) {
             const std::size_t n = l.p.size();
-            if (n < 3) continue;
+            if (n < 3) return;
             // Offsets of the nearest sample of each neighbour along the normal, sorted by neighbour.
             std::vector<std::vector<std::pair<std::uint32_t,double>>> offsets(n);
             std::vector<P> normals(n);
@@ -681,10 +681,34 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
                             where = k;
                         }
                     }
-                    cuts[c].push_back(where);
+                    found.push_back(where);
                 }
                 i = j+1;
             }
+        };
+        // Both directions of each line: the windows look back along the line.
+        for (std::size_t c = 0; c < curves.size(); ++c) {
+            const auto& l = lines[c];
+            const std::size_t n = l.p.size();
+            if (n < 3) continue;
+            detect(l, c, cuts[c]);
+            Line r;
+            r.p.assign(l.p.rbegin(), l.p.rend());
+            r.t.resize(n);
+            r.arc.resize(n);
+            for (std::size_t k = 0; k < n; ++k) {
+                for (int d = 0; d < 3; ++d) r.t[k][d] = -l.t[n-1-k][d];
+                r.arc[k] = l.arc.back()-l.arc[n-1-k];
+            }
+            std::vector<std::size_t> reverse;
+            detect(r, c, reverse);
+            for (const auto k : reverse) cuts[c].push_back(n-1-k);
+            // One cut for cuts within two samples of each other.
+            std::sort(cuts[c].begin(), cuts[c].end());
+            std::vector<std::size_t> merged;
+            for (const auto k : cuts[c])
+                if (merged.empty() || k > merged.back()+2) merged.push_back(k);
+            cuts[c] = std::move(merged);
         }
         std::vector<QualCurve> out;
         std::size_t made = 0;

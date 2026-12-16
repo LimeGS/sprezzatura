@@ -180,12 +180,19 @@ def _tangents(xyz):
     return t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
 
 
+def _canonical(xyz):
+    """The curve from its lexicographically smaller end point (X, then Y, then Z)."""
+    return xyz[::-1] if tuple(xyz[-1]) < tuple(xyz[0]) else xyz
+
+
 def consensus_shift(curves: list[Curve], cp: ConsensusParams):
     """Per-curve shift (in sheets) of each trace relative to its neighbours across ``window``,
     and the jump count where that shift exceeds half a sheet."""
     radius = cp.radius or 2.5 * cp.sheet_spacing
     window = cp.window or 3.0 * cp.sheet_spacing
-    samples = [resample(c.xyz, cp.step) for c in curves]
+    # The windows look back along a curve, so each curve runs in one canonical direction:
+    # the stored direction of a curve does not change its count.
+    samples = [resample(_canonical(c.xyz), cp.step) for c in curves]
     pts = np.concatenate([s[0] for s in samples]) if samples else np.zeros((0, 3))
     tan = np.concatenate(
         [_tangents(s[0]) if len(s[0]) > 2 else np.zeros_like(s[0]) for s in samples]

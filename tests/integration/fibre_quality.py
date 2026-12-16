@@ -64,7 +64,7 @@ class SheetJumpTest(unittest.TestCase):
         self.assertGreaterEqual(got, 0.85 * PLANTED["sheet_jumper"])
         self.assertLessEqual(got, PLANTED["sheet_jumper"])
 
-    def test_consensus_does_not_depend_on_the_curve_order(self):
+    def test_consensus_does_not_depend_on_the_curve_order_or_direction(self):
         cp = sheet.ConsensusParams(sheet_spacing=SCENE.spacing)
         curves_ = TRACERS["sheet_jumper"]
         order = np.random.default_rng(5).permutation(len(curves_))

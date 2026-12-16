@@ -103,12 +103,14 @@ a point turn by more than 50 degrees.
 With `sheet_lock`, `ridge_consensus_cut` cuts each fibre where its
 neighbours of both families shift along the sheet normal. It follows
 the consensus of the benchmark. The normal at a sample is the cross
-product of the fibre direction and the mean direction of the crossing
-neighbours within 2.5 sheet spacings. The shift is the median change of
-the offsets of the common neighbours over 3 sheet spacings of arc. A
-shift above half a sheet spacing, sustained over one spacing, is a sheet
-change. The cut lies where the shift over 4 sheet steps is largest. The
-cut runs three passes. The recipe key `sheet_spacing_um` sets the
+product of the fibre direction and the main axis of the directions of
+the crossing neighbours within 2.5 sheet spacings. The shift is the
+median change of the offsets of the common neighbours over 3 sheet
+spacings of arc. A shift above half a sheet spacing, sustained over one
+spacing, is a sheet change. The cut checks both directions of each
+fibre and lies where the shift over 4 samples is largest. It runs three
+passes. The result does not depend on the order or the direction of the
+fibres. The recipe key `sheet_spacing_um` sets the
 spacing, by default 105.6 micrometres (11 samples of 9.6 micrometres
 on Paris 4).
 

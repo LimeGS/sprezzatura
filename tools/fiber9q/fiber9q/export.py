@@ -63,8 +63,7 @@ def load(path, digest, device="cpu"):
 @torch.no_grad()
 def bundle(folder, model, digest, layers, side):
     """Private builder. Caller verifies the source digest before loading weights."""
-    if not 8 <= side <= 192 or side % (2 ** (len(model.config["widths"]) - 1)):
-        raise ValueError("invalid side")
+    model.check_side(side)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
     ops = model.program(layers)

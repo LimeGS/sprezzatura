@@ -171,6 +171,17 @@ class Fiber9Q(nn.Module):
         self.head = nn.Conv3d(self.ops[-1]["in"], 16, 1)
         nn.init.zeros_(self.head.bias)
 
+    def check_side(self, side):
+        widths = self.config["widths"]
+        if not 8 <= side <= 192 or side % (2 ** (len(widths) - 1)):
+            raise ValueError("invalid side")
+        for i, (width, depth) in enumerate(
+            zip(widths, self.config["depths"], strict=True)
+        ):
+            channels = width * (self.config["expansion"] if depth else 1)
+            if channels * (side >> i) ** 3 > 2**31 - 1:
+                raise ValueError("tensor stride exceeds cuDNN limit")
+
     def eligible(self):
         result = {}
         for name, m in self.affines.items():
@@ -238,12 +249,11 @@ class Fiber9Q(nn.Module):
             x.ndim != 5
             or x.shape[1] != 1
             or x.shape[-3:] != (side,) * 3
-            or not 8 <= side <= 192
-            or side % (2 ** (len(self.config["widths"]) - 1))
             or not 0 <= mix <= 1
         ):
             raise ValueError("expected aligned, cubic N1ZYX and mix in [0,1]")
         layers = {} if layers is None else layers
+        self.check_side(side)
         acts = {"input": bf(x)}
         uses = self.uses.copy()
 

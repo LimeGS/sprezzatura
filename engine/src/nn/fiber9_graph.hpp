@@ -224,11 +224,15 @@ public:
         require(!widths.empty() && widths.size() <= 4 && widths.size() == depths.size(), "invalid hierarchy");
         const Size expansion = config.at("expansion").size_value();
         require(expansion && expansion <= 4, "invalid expansion");
+        require(side >= 8 && side <= 192 && side%(Size(1) << (widths.size()-1)) == 0, "invalid side");
         for (Size i = 0; i < widths.size(); ++i) {
             const Size width = widths[i].size_value();
             require(width && width%8 == 0 && width <= 512/expansion && depths[i].size_value() <= 8, "invalid level");
+            // cuDNN takes signed 32-bit element strides even on 64-bit hosts.
+            const Size d = side >> i;
+            const Size channels = width * (depths[i].size_value() ? expansion : 1);
+            require(channels*d*d*d <= Size(std::numeric_limits<int>::max()), "tensor stride exceeds cuDNN limit");
         }
-        require(side >= 8 && side <= 192 && side%(Size(1) << (widths.size()-1)) == 0, "invalid side");
         input = {1,1,side,side,side};
         const auto& ops = manifest.at("ops").array();
         require(!ops.empty() && ops.size() <= 2048, "invalid operation count");

@@ -199,3 +199,36 @@ def test_native_export(tmp_path, kind, monkeypatch):
     write_json(path, info)
     (path.parent / "weights.bin").write_bytes(b"truncated")
     reject(sha(path))
+
+
+def test_cudnn_stride_limit():
+    config = {"widths": [128], "depths": [1], "expansion": 4, "protect": ["stem"]}
+    model = Fiber9Q(config)
+    model.check_side(128)
+    with pytest.raises(ValueError, match="stride"):
+        model.check_side(192)
+
+
+def test_replay_rejects_changed_bundle(tmp_path):
+    from fiber9q.replay import bindings
+
+    folder = tmp_path / "A" / "candidate"
+    folder.mkdir(parents=True)
+    info = {"checkpoint_sha256": "a" * 64, "config": TINY, "side": 24, "profile": {}}
+    path = folder / "manifest.json"
+    write_json(path, info)
+    record = {"manifest_sha256": sha(path)}
+    study = {
+        "results": {
+            "A": {
+                "native": record,
+                "reference": record,
+                "checkpoint_sha256": info["checkpoint_sha256"],
+            }
+        },
+        "config": {"model": TINY, "side": 24},
+    }
+    assert len(list(bindings(tmp_path, study))) == 1
+    write_json(path, {**info, "side": 16})
+    with pytest.raises(ValueError, match="manifest"):
+        list(bindings(tmp_path, study))

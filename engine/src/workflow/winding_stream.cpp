@@ -4,6 +4,8 @@
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
 #include "stream_worker.hpp"
+#include "host_budget.hpp"
+#include "read_pool.hpp"
 #include "system_error.hpp"
 #include "transactions.hpp"
 
@@ -188,8 +190,9 @@ Settings parse(const Path& file, const Path& root) {
         return n;
     };
     s.batch = count("batch", s.batch, 1, 64);
-    s.readers = count("readers", s.readers, 1, 64);
-    s.writers = count("writers", s.writers, 1, 16);
+    const auto cpu = host::inspect().threads;
+    s.readers = count("readers", std::clamp<Index>(cpu/2, 1, 64), 1, 64);
+    s.writers = count("writers", std::clamp<Index>(cpu/4, 1, 16), 1, 16);
     if (j.has("engine")) s.engine = j.at("engine").str();
     require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
     return s;
@@ -699,7 +702,17 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         }
         load = seconds(begin);
 
-        Channel<Batch> ready(2*workers.size()+1, "winding stream");
+        Index largest = 0;
+        for (const auto& group : batches) {
+            const auto& shape = group.front()->shape;
+            largest = std::max(largest,group.size()*shape[0]*shape[1]*shape[2]);
+        }
+        const Index depth = host::inspect().depth(largest,workers.size());
+        const Index readers = std::min({s.readers, depth*s.batch, todo.size()});
+        result["readers"] = whole(readers);
+        result["writers"] = whole(s.writers);
+        result["read_ahead_batches"] = whole(depth);
+        Channel<Batch> ready(1, "winding stream");
         Channel<Reply> written(4*s.writers*s.batch, "winding stream");
         std::exception_ptr error;
         std::mutex guard;
@@ -711,35 +724,36 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         };
         std::thread producer([&] {
             try {
-                for (const auto& windows : batches) {
-                    if (stop()) break;
+                // Issue CT reads across batch boundaries, but keep the original
+                // grouping and FIFO dispatch. Futures own their decoded bytes.
+                using Input = std::pair<std::vector<U8>, U8>;
+                stream::ReadPool<Input> pool(readers);
+                std::deque<std::future<Input>> pending;
+                Index next = 0;
+                for (Index i=0; i<batches.size() && !stop(); ++i) {
                     const auto t0 = Clock::now();
-                    Batch b{windows, std::vector<std::vector<U8>>(windows.size()),
-                            std::vector<U8>(windows.size())};
-                    std::atomic<Index> next{0};
-                    std::exception_ptr inner;
-                    const auto read = [&] {
-                        try {
-                            for (Index k; (k = next.fetch_add(1)) < windows.size();) {
-                                const auto& w = *windows[k];
-                                auto& bytes = b.ct[k];
-                                bytes = window_bytes(reader, w);
+                    while (next < batches.size() && next-i < depth) {
+                        for (const auto* w : batches[next]) {
+                            pending.push_back(pool.submit([&,w]() -> Input {
+                                auto bytes = window_bytes(reader, *w);
                                 const auto [low, high] = std::minmax_element(bytes.begin(), bytes.end());
                                 const bool invalid = s.invalid && *low == *s.invalid && *high == *s.invalid;
                                 const bool dark = s.air_max && double(*high) <= *s.air_max;
-                                b.air[k] = invalid || dark;
-                            }
-                        } catch (...) {
-                            std::lock_guard lock(guard);
-                            if (!inner) inner = std::current_exception();
-                            next = windows.size();
+                                return {std::move(bytes), U8(invalid || dark)};
+                            }));
                         }
-                    };
-                    std::vector<std::thread> pool;
-                    for (Index t = 1; t < std::min(s.readers, windows.size()); ++t) pool.emplace_back(read);
-                    read();
-                    for (auto& t : pool) t.join();
-                    if (inner) std::rethrow_exception(inner);
+                        ++next;
+                    }
+                    const auto& windows = batches[i];
+                    Batch b{windows, {}, {}};
+                    b.ct.reserve(windows.size());
+                    b.air.reserve(windows.size());
+                    for (Index k=0; k<windows.size(); ++k) {
+                        auto input = pending.front().get();
+                        pending.pop_front();
+                        b.ct.push_back(std::move(input.first));
+                        b.air.push_back(input.second);
+                    }
                     read_ns += Index(seconds(t0)*1e9);
                     ready.push(std::move(b));
                 }
@@ -805,7 +819,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
 
     const auto t_sync = Clock::now();
     std::vector<int> signs;
-    const Index threads = std::max<Index>(2, std::thread::hardware_concurrency());
+    const Index threads = host::inspect().threads;
     auto audit = synchronise(s, tiles, signs, threads);
     const double h = s.voxel*double(s.ratio);
     Json::List items, sign_list;

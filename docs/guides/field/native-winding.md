@@ -22,8 +22,8 @@ is missing, the command fails.
 | `schema` | required | `sprezzatura-winding-v1` |
 | `ct` | required | uint8 NPY or local Zarr v2 of the plan's CT level, same voxel indices |
 | `batch` | plan `batch` | windows per worker request (1 to 64) |
-| `readers` | 4 | CT read threads |
-| `writers` | 2 | archive write threads |
+| `readers` | half the CPU budget, 1 to 64 | CT read threads |
+| `writers` | a quarter of the CPU budget, 1 to 16 | archive write threads |
 | `engine` | plan `compile` | `eager` or `compile` (`torch.compile`) |
 
 ## Flow
@@ -114,3 +114,18 @@ transport and the bounded channel shared with `sprezzatura fibres`.
 - Several disconnected components are turned outward together, not one by one.
 - The CT must be a local uint8 copy; remote Zarr is not read.
 - No GPU run and no real scan back these statements yet.
+
+## CT concurrency
+
+The native reader uses a persistent pool across batches. It keeps the plan order
+and the requested batch size. Explicit reader and writer counts override the CPU
+defaults. On Linux the defaults use process affinity and visible cgroup v2 CPU
+quotas. The read queue uses up to twice the worker count plus one batch.
+An eighth of observed available memory limits lookahead, with a one-batch
+minimum. This estimate covers queued input bytes only. Allow additional space
+for workers, active and ready batches, decode buffers, archives and sign sync.
+Without a memory reading the pool prepares one batch at a time.
+
+For new inference work, the result reports `readers`, `writers` and
+`read_ahead_batches`. The read timer measures submission and wait time on
+the producer. Decoding can overlap network execution.

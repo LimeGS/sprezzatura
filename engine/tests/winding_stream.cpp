@@ -3,6 +3,9 @@
 #include "wf/pipeline.hpp"
 #include "wf/json.hpp"
 
+#include "../src/workflow/host_budget.hpp"
+#include "../src/workflow/read_pool.hpp"
+#include <chrono>
 #include <zlib.h>
 
 #include <cmath>
@@ -295,6 +298,38 @@ void import_cases(const Path& root) {
     std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << saved << '\n';
 }
 
+void resource_cases(const Path& root) {
+    const auto dir = root/"limits";
+    fs::create_directory(dir);
+    std::ofstream(dir/"cpu.max") << "150000 100000";
+    std::ofstream(dir/"memory.max") << "1024";
+    std::ofstream(dir/"memory.high") << "768";
+    std::ofstream(dir/"memory.current") << "256";
+    host::Budget budget{64,2048};
+    budget.limit(dir);
+    check(budget.threads==1 && budget.available==512, "nested resource ceilings");
+    check(budget.depth(16,8)==4 && budget.depth(16,1)==3, "bounded lookahead");
+    std::ofstream(dir/"memory.current") << "4096";
+    budget.limit(dir);
+    check(budget.available==0 && budget.depth(16,8)==1, "pressure underflow");
+    fs::remove_all(dir);
+
+    stream::ReadPool<int> pool(4);
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    std::vector<std::future<int>> jobs;
+    for (int i=0;i<3;++i)
+        jobs.push_back(pool.submit([gate,i]{gate.wait(); return i;}));
+    auto last = pool.submit([]{return 3;});
+    const auto state = last.wait_for(std::chrono::seconds(5));
+    release.set_value();
+    check(state==std::future_status::ready && last.get()==3,"read across batches");
+    for (Index i=0;i<jobs.size();++i) check(jobs[i].get()==int(i),"read order");
+    auto bad = pool.submit([]() -> int {throw std::runtime_error("bad CT");});
+    reject([&]{bad.get();},"read failure");
+    check(pool.submit([]{return 5;}).get()==5,"pool recovery");
+}
+
 void cases(const Path& root, const Path& self) {
     write_ct(root);
     write_plan(root);
@@ -500,6 +535,7 @@ int main(int argc, char** argv) try {
         return provider(argv);
     check(argc == 1, "unknown test arguments");
     Scratch root;
+    resource_cases(root.dir);
     cases(root.dir, fs::canonical(argv[0]));
     return 0;
 } catch (const std::exception& ex) {

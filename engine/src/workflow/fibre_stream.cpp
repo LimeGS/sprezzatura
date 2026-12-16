@@ -5,6 +5,7 @@
 #include "wf/ridge.hpp"
 #include "arrays_detail.hpp"
 #include "stream_worker.hpp"
+#include "host_budget.hpp"
 #include "system_error.hpp"
 
 #include <algorithm>
@@ -127,8 +128,8 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     s.border = count("border", s.border, 0, 96);
     s.batch = count("batch", s.batch, 1, 64);
     // By default the decoders take a quarter of the threads and the tracers the rest.
-    const Index threads = std::max<Index>(4, std::thread::hardware_concurrency());
-    s.readers = count("readers", std::clamp<Index>(threads/4, 2, 8), 1, 64);
+    const Index threads = host::inspect().threads;
+    s.readers = count("readers", std::clamp<Index>(threads/4, 1, 8), 1, 64);
     s.tracers = count("tracers", std::clamp<Index>(threads > s.readers ? threads-s.readers : 1, 1, 256),
                       1, 256);
     s.block = count("trace_block", s.block, 16, 512);

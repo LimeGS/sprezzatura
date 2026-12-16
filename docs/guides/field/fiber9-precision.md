@@ -445,3 +445,94 @@ original study directory with its bundles. Append `--bin build/gpu
 ```bash
 python -m fiber9q.replay ../data9/manifest.json ../pilot "$STUDY_SHA256" ../replay
 ```
+
+## V2 BF16 training on a Blackwell GPU
+
+This separate training recipe preserves the 16 output channels, 9 µm
+lattice, BF16 graph, FP64 normalization moments and native worker. It
+starts from seed 301018 with fresh FP32 master weights and AdamW states.
+Use the same optional Python environment and compiler as the pilot.
+Run from a checkout with the compiler, OpenSSL headers and native BF16
+device support. The command builds a temporary CPU worker. Set
+`PYTHONPATH` as shown in the training module index.
+
+```bash
+python -u -m fiber9q.v2_colab --base /content --out /content/drive/MyDrive/Fiber9Q_9um/Fiber9Q_V2_96_B2_01 --until 10000
+```
+
+The launcher reuses verified Dataset004 output under the base directory.
+If the output is absent, it retrieves the original data under the
+[dataset terms](https://dl.ash2txt.org/LICENSE.txt). Use the same output
+directory to continue after a pause. The limit can increase without
+changing the learning rate schedule. An optional `--reference PT SHA256`
+checks a completed BF16 64³ reference only after training. A reference
+failure leaves the V2 results available. `--uc-hour` estimates the units
+for this invocation from a user-supplied hourly rate.
+
+### Window and batch choice
+
+A user-provided V1 benchmark on an RTX PRO 6000 Blackwell Server Edition
+used PyTorch 2.14.1+cu130, two workers, eight warmup updates and 24 timed
+updates. These observations exclude validation and checkpoint I/O.
+
+| Side | Physical batch | Accumulation | ms per update | Million voxels/s | Peak reserved GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 1 | 2 | 91.23 | 5.75 | 1.54 |
+| 64 | 2 | 1 | 66.07 | 7.94 | 2.85 |
+| 64 | 4 | 1 | 120.56 | 8.70 | 5.67 |
+| 96 | 2 | 1 | 225.24 | 7.86 | 9.54 |
+| 96 | 4 | 1 | 421.80 | 8.39 | 18.87 |
+| 128 | 2 | 1 | 524.34 | 8.00 | 22.34 |
+| 128 | 4 | 1 | 995.31 | 8.43 | 44.89 |
+
+V2 uses 96³ with two patches per forward and one forward per update.
+This keeps the 20,000-patch budget over 10,000 updates and expands the
+linear field from 576 to 864 µm. It has the shortest measured update
+among configurations with this larger field or more. The 37.54-minute
+extrapolation applies to V1 at this shape. Time V2 separately.
+
+### Supervision and model selection
+
+Each pair has one ordinary crop and one directed crop. Across eight
+patches, two target negative links and two target collisions or ambiguous
+traces near usable tangents. A missing pool falls back to ordinary sampling.
+Reviewed background draws take priority. All sampling is on the nine S5
+training cubes. A CPU comparison on the first 200 draws at 96³ increased
+negative-link occurrences from 418 to 508 and batches containing a negative
+from 86 to 93 of 100. Repeated links contribute to these sampling counts.
+
+The loss retains positive-unlabeled supervision. Only known incompatible
+edges receive the extra focal negative penalty. An absolute confidence
+term averages the two known families separately. The orientation term
+uses an acute angle with a smooth transition at eight degrees. Offset
+supervision combines signed XYZ, transverse displacement and normal-plane
+radius. The weights and the 80% coverage assumption are experimental.
+A missing background review still prevents estimating specificity.
+
+The preflight uses two temporary CPU updates with resume and native
+inference. The full run stores a checkpoint every 250 steps and at a
+pause. Every 500 steps it evaluates the same 40 fixed 64³ S1A views.
+The selection score gives 40% to the harmonic mean of V and H strict
+recall, 25% to continuity, 15% to negative edge rejection, 10% to
+one minus mean angle divided by 90 degrees, and 10% to one minus the
+mean of per-window median offset errors in voxels, clipped at zero.
+Each distinct negative edge contributes its average over repeated views.
+The rejection denominator has a floor of 32. Earlier steps win ties.
+Report the last and selected steps separately because repeated selection
+on S1A can bias the selected score. S3 stays closed.
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Preserve sampling across resume and keep unknown cells unlabelled | `v2_data.py`, `v2_loss.py` | `test_v2_data.py`, `test_v2_loss.py` |
+| Compare identical physical targets and count each negative once for ranking | `v2_eval.py` | `test_v2_eval.py` |
+| Recover optimizer, RNG, absolute patch index and prior candidates | `v2.py` | `test_v2_train.py` |
+| Preserve separate exports bound to the selected weights | `v2_colab.py` | `test_v2_train.py`, `results.json` |
+
+Inspect `last.json` for recovery and `best.json` for selection. They point
+into `checkpoints/` with SHA-256 digests. The final `results.json` includes
+both reports, per-cube diagnostics and an additional pass with 96³
+context scored on the original 64³ targets. Larger inputs are shifted
+inside the cube at its boundaries. That pass cannot change selection.
+The 64³ and 96³ exports each check one CPU window against PyTorch.
+These checks establish limited numerical evidence only. They do not
+qualify GPU deployment or downstream reconstruction.

@@ -1,4 +1,17 @@
 {
+  "fiber9q_v2": {
+    "base": "69750585c931bc45743d03b508490d35f34af968",
+    "training": "tools/fiber9q/fiber9q/v2_colab.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "training_side": 96,
+    "batch": 2,
+    "validation_side": 64,
+    "validation_windows": 40,
+    "test_windows": 0,
+    "cpu": "One paired update with the full architecture. One CPU parity window per export side. Tiny restart and export pilot.",
+    "gpu": "User-provided V1 timings only. V2 measurements pending.",
+    "production": "unchanged"
+  },
   "fiber9q": {
     "base": "9ebe1524601e17dda9890f6d2bc8258f1935ebf8",
     "guide": "docs/guides/field/fiber9-precision.md",

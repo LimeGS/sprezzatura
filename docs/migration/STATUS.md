@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Fiber9Q V2
+
+The [V2 BF16 experiment](../guides/field/fiber9-precision.md#v2-bf16-training-on-a-blackwell-gpu)
+uses 96³ physical pairs on S5 and compares checkpoints on fixed S1A views.
+One full CPU update on real paired patches passed. The resulting weights
+passed one native CPU parity check per side at 64³ and 96³. A small CPU
+run covered interruption, recovery, validation and export. The supplied
+Blackwell benchmark used the prior loss. V2 CUDA training, quality,
+reviewed background, S3 and downstream evidence remain open.
+
 ## Fiber9Q at 9 µm
 
 The [matched pilot](../guides/field/fiber9-precision.md#matched-cpu-pilot)

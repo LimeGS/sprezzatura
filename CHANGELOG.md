@@ -10,6 +10,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Native runtime profiles
 
+- Assemble the cuDSS matrix by vertex, record the SLIM backend and verify
+  both rendered sheets in the extended GPU check.
+- Reject incomplete operation evidence and requested backend mismatches.
 - Restore coarse CSR operators and solve with standard Python buffers.
 - Read regular local Zarr v3 arrays and reject damaged chunk paths.
 - Reject mismatched winding model weights and nonfinite embeddings.

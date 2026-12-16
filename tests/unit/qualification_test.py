@@ -719,7 +719,28 @@ class Qualification(unittest.TestCase):
         # Use a new, correctly hashed, unregistered file each time. No path
         # or previous digest can distinguish a renamed host record here.
         path = self.root / "unregistered.bin"
+        routes = json.loads(
+            (q.ROOT / "records/evidence/host-routes-60.json").read_bytes()
+        )
         for data in (
+            routes["operations"]["wf.assemble"],
+            {"result": routes["extensions"]["wf.scroll_surface"]},
+            {"status": "INCONCLUSIVE"},
+            {"status": "PENDING"},
+            {"status": "ROUTE_ONLY"},
+            {"status": "PASS", "kind": "CLASSIFICATION"},
+            {"status": "PASS", "kind": "ROUTE"},
+            {"status": "PASS", "assessment": {"fallback": True}},
+            {"status": "PASS", "assessment": {"skipped": True}},
+            {"status": "PASS", "requested_backend": "native", "backend": "python"},
+            {"status": "PASS", "results": [{"kind": "ROUTE"}]},
+            {"status": "PASS", "result": {"checks": {"equivalence": "SKIP"}}},
+            {"status": "PASS", "checks": [{"status": "SKIPPED"}]},
+            {"status": "PASS", "checks": {"numerical_parity": False}},
+            {"status": "PASS", "checks": {"surface": {"status": "BLOCKED"}}},
+            {"status": "PASS", "checks": {"field": {"fallback": True}}},
+            {"status": "PASS", "assessment": {"status": "UNVERIFIED"}},
+            {"status": "CLASSIFICATION_ONLY"},
             {"status": "PAUSED"},
             {"status": "RUNNING"},
             {"status": "SWEEP_BUDGET_REACHED"},

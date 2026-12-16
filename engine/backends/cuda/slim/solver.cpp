@@ -78,44 +78,63 @@ void gradients(const wf_slim_input_v1& input, Mesh& mesh) {
 }
 
 void topology(const int* faces, Mesh& mesh) {
-    // The stable insertion order is the resident solver's (local i, local j,
-    // face index), followed by a single proximal entry for every scalar DOF.
-    struct Entry { int row, col, ref; };
-    std::vector<Entry> entries;
-    const int nodes = 2 * mesh.n;
-    entries.reserve(21 * mesh.nf + nodes);
-    for (int i = 0; i < 6; ++i) {
-        for (int j = 0; j < 6; ++j) {
-            for (int f = 0; f < mesh.nf; ++f) {
-                const int row = 2 * faces[3 * f + i / 2] + i % 2;
-                const int col = 2 * faces[3 * f + j / 2] + j % 2;
-                if (row <= col) entries.push_back({row, col, 9 * f + 3 * (i / 2) + j / 2});
-            }
-        }
-    }
-    for (int i = 0; i < nodes; ++i) entries.push_back({i, i, -1});
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        return std::tie(a.row, a.col) < std::tie(b.row, b.col);
-    });
-    mesh.csr.resize(nodes + 1);
-    mesh.refs.reserve(entries.size());
-    for (const auto& e : entries) {
-        if (mesh.rows.empty() || mesh.rows.back() != e.row || mesh.cols.back() != e.col) {
-            mesh.rows.push_back(e.row);
-            mesh.cols.push_back(e.col);
-            mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
-            ++mesh.csr[e.row + 1];
-        }
-        mesh.refs.push_back(e.ref);
-    }
-    mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
-    std::partial_sum(mesh.csr.begin(), mesh.csr.end(), mesh.csr.begin());
+    // Reuse the incident-face lists for both the RHS and the upper matrix.
+    // Each vertex owns two consecutive scalar rows. Only the current vertex
+    // needs sorting scratch, even on a full sheet.
     mesh.rhs_offsets.resize(mesh.n + 1);
     mesh.rhs_refs.resize(3 * mesh.nf);
     for (int i = 0; i < 3 * mesh.nf; ++i) ++mesh.rhs_offsets[faces[i] + 1];
     std::partial_sum(mesh.rhs_offsets.begin(), mesh.rhs_offsets.end(), mesh.rhs_offsets.begin());
     auto next = mesh.rhs_offsets;
     for (int i = 0; i < 3 * mesh.nf; ++i) mesh.rhs_refs[next[faces[i]]++] = i;
+
+    struct Block { int vertex, local, face; };
+    std::vector<Block> blocks;
+    mesh.refs.reserve(21 * mesh.nf + 2 * mesh.n);
+    mesh.csr.reserve(2 * mesh.n + 1);
+    mesh.csr.push_back(0);
+    auto entry = [&](int row, int col) {
+        mesh.rows.push_back(row);
+        mesh.cols.push_back(col);
+        mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
+    };
+    for (int v = 0; v < mesh.n; ++v) {
+        blocks.clear();
+        for (int p = mesh.rhs_offsets[v]; p < mesh.rhs_offsets[v + 1]; ++p) {
+            const int corner = mesh.rhs_refs[p];
+            const int f = corner / 3;
+            for (int j = 0; j < 3; ++j) {
+                const int w = faces[3 * f + j];
+                if (w >= v) blocks.push_back({w, 3 * (corner % 3) + j, f});
+            }
+        }
+        // For fixed scalar axes, the resident assembly visits local vertex
+        // pairs first and face IDs last. Preserve this FP64 summation order.
+        std::sort(blocks.begin(), blocks.end(), [](const Block& a, const Block& b) {
+            return std::tie(a.vertex, a.local, a.face) < std::tie(b.vertex, b.local, b.face);
+        });
+        for (int axis = 0; axis < 2; ++axis) {
+            const int row = 2 * v + axis;
+            if (blocks.empty()) {
+                entry(row, row);
+                mesh.refs.push_back(-1);
+            }
+            for (std::size_t begin = 0; begin < blocks.size();) {
+                const int w = blocks[begin].vertex;
+                std::size_t end = begin + 1;
+                while (end < blocks.size() && blocks[end].vertex == w) ++end;
+                for (int col = 2 * w + (w == v ? axis : 0); col < 2 * w + 2; ++col) {
+                    entry(row, col);
+                    for (auto i = begin; i < end; ++i)
+                        mesh.refs.push_back(9 * blocks[i].face + blocks[i].local);
+                    if (row == col) mesh.refs.push_back(-1);
+                }
+                begin = end;
+            }
+            mesh.csr.push_back(static_cast<int>(mesh.cols.size()));
+        }
+    }
+    mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
 }
 
 void solve(const wf_slim_input_v1& in, wf_slim_output_v1& out) {

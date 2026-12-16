@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Direct SLIM follow-up · 15 December 2026
+
+On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
+checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
+sheet and two-sheet CLI replay passed locally. The extended GPU check
+now runs the CLI with the same plugin as the direct solver test and
+records backend, plugin digest, energy and product verification.
+The host checks cannot establish device execution. The GPU run and
+affected product comparisons remain open.
+
 ## Native dependency profiles · PR #72 · 15 December 2026
 
 At `3fecf5e9bce3`, the installed SDK passed 37 integration tests,

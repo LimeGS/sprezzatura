@@ -24,3 +24,12 @@ c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -fPIC -shared \
     -l:libcuda.so.1 -Wl,-z,defs -o "$build/libwf_cudss.so"
 sha256sum "$build/libwf_cudss.so"
 "$build/engine/tests/workflow_slim_cpu_test" --cudss "$build/libwf_cudss.so"
+# Exercise the exact plugin just tested through the native volume CLI. The
+# extended runner retains this log, while the large products stay in scratch.
+volume=$(mktemp -d "$build/slim-replay.XXXXXXXX")
+bash tests/scripts/native-slim-volume.sh "$build/sprezzatura" "$build/libwf_cudss.so" "$volume/products"
+for sheet in sheet-0000 sheet-0001; do
+    cat "$volume/products/run/products/$sheet/flatten/receipt.json"
+    cat "$volume/products/$sheet.json"
+done
+cat "$volume/products/verified.json"

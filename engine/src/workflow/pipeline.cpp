@@ -431,10 +431,22 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
                     std::vector<double>(disk.parent.begin(),disk.parent.end())},"<i8");
             }
             if (s.seed!="lscm") report << R"(,"seed":)" << quote_json(s.seed);
-            if (!s.cudss.empty())
+            const bool direct = s.flattening == "cuda-slim";
+            require(direct == !s.cudss.empty(), "SLIM backend and library disagree");
+            if (direct)
                 require(file_hash(s.cudss)==r.inputs.at(s.cudss),"cuDSS library changed");
-            auto metrics=s.cudss.empty()?refine_slim(mesh,s.iterations,s.rtol):
-                                           refine_cudss(mesh,s.iterations,s.rtol,s.cudss);
+            const auto metrics = direct ? refine_cudss(mesh,s.iterations,s.rtol,s.cudss)
+                                        : refine_slim(mesh,s.iterations,s.rtol);
+            report << R"(,"slim_backend":)" << quote_json(direct ? "cudss" : "cpu")
+                   << R"(,"metric_pass":)" << metrics.metric_pass
+                   << R"(,"accepted":)" << metrics.accepted
+                   << R"(,"clipped":)" << metrics.clipped
+                   << R"(,"backtracks":)" << metrics.backtracks;
+            if (direct) {
+                const auto& digest = r.inputs.at(s.cudss);
+                require(file_hash(s.cudss)==digest,"cuDSS library changed during refinement");
+                report << R"(,"cudss_sha256":)" << quote_json(digest);
+            }
             report << R"(,"iterations":)" << metrics.iterations << R"(,"energy":)" << metrics.final_energy
                    << R"(,"initial_energy":)" << metrics.initial_energy
                    << R"(,"converged":)" << metrics.converged;

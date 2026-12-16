@@ -69,6 +69,11 @@ The host requests no diagnostic trace. It expects one scalar for the initial
 energy, one bound per step, one energy per trial and the final UV array.
 Each rejected step exhausts all 12 trials.
 
+The assembler reuses the incident face lists to build the upper block
+rows one vertex at a time. It orders contributions by column, local
+pair and face to preserve the accumulation order. Each vertex retains
+its proximal diagonal even when it has no incident faces.
+
 The host checks the stopping history and recomputes both endpoint energies.
 It requires `abs(recomputed - recorded) <= 1e-10 * recorded` at both endpoints.
 Both returned UV axes must have a minimum of zero. Translation leaves energy
@@ -78,6 +83,12 @@ This route never switches to CPU. Building the CPU path requires
 neither CUDA nor Python. The host links the platform dynamic loader.
 
 ## Verification
+
+The flatten receipt records `slim_backend`, `metric_pass`, `accepted`,
+`clipped` and `backtracks`. A direct run also records `cudss_sha256`.
+The CLI checks the plugin digest before and after refinement. The extended
+GPU check reuses that plugin for the two-sheet replay and prints the
+flatten receipts and the results of both TIFXYZ checks.
 
 The [C++ tests](../../../engine/tests/slim_cpu.cpp) compare nine iterations and
 sample UVs to a separate dense SVD calculation. They also exercise the flip

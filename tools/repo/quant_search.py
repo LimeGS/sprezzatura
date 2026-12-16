@@ -11,6 +11,11 @@ import math
 from collections.abc import Callable, Iterable
 from typing import Any
 
+if __package__:
+    from . import quant_cost
+else:
+    import quant_cost
+
 LayerMap = dict[str, dict[str, Any]]
 Evaluator = Callable[[LayerMap], dict[str, Any]]
 BITS = {"bf16": 16, "fp8": 8, "nvfp4": 4.5}  # One scale byte per 16 FP4 values.
@@ -23,6 +28,7 @@ OBJECTIVES = (
     "quality",
     "experimental",
     "reference",
+    "speed-quality",
 )
 
 
@@ -192,8 +198,24 @@ def _check(calibration, budget, objective):
         inventory = {
             n: data
             for n, data in inventory.items()
-            if n.startswith("backbone.blocks.")
-            and n.endswith((".attn.qkv", ".mlp.fc1", ".mlp.fc2"))
+            if (
+                n.startswith("backbone.blocks.")
+                and n.endswith((".attn.qkv", ".mlp.fc1", ".mlp.fc2"))
+            )
+            or (
+                objective == "speed-quality"
+                and (
+                    (n.startswith("backbone.blocks.") and n.endswith(".attn.proj"))
+                    or (
+                        n.startswith("backbone.down_projection.")
+                        and n.endswith((".conv", ".final_proj"))
+                    )
+                    or (
+                        n.startswith("decoder.")
+                        and n.endswith((".0", ".first", ".second", ".skip"))
+                    )
+                )
+            )
         }
         if not inventory:
             raise ValueError("no eligible winding backbone layers")
@@ -239,6 +261,8 @@ def _rank(row: dict, objective: str, baseline_ms: float | None) -> tuple:
     result, cost = row["result"], row["cost"]
     memory = cost["weight_saving_fraction"]
     work = cost["mac_proxy_saving_fraction"]
+    if objective == "speed-quality":
+        work = 1 - 1 / cost["modeled_speedup"]
     if baseline_ms is not None:
         latency = result["latency_ms"]
         if not 0 < latency < math.inf:
@@ -248,7 +272,7 @@ def _rank(row: dict, objective: str, baseline_ms: float | None) -> tuple:
         return -result["penalty"], memory, work
     if objective == "memory":
         return memory, -result["penalty"], work
-    if objective == "throughput":
+    if objective in ("throughput", "speed-quality"):
         return work, -result["penalty"], memory
     return (memory + work) / 2, -result["penalty"], work
 
@@ -294,9 +318,22 @@ def sensitivity(
     alphas=(),
     clips=(1.0,),
     native_only: bool = False,
+    objective: str = "balanced",
 ) -> list[dict]:
     """Probe the last two Winding FC2 layers first, then high-MAC layers."""
-    inventory = _check(calibration, budget, "balanced")
+    inventory = _check(calibration, budget, objective)
+    if objective == "speed-quality":
+        formats = [w for w, _ in _formats(formats, True)]
+        choices = quant_cost.options(inventory, formats)
+        return [
+            _trial(
+                calibration,
+                evaluate,
+                "sensitivity",
+                {n: {"weights": f, "activations": f}},
+            )
+            for n, f, _ in choices[:budget]
+        ]
     grid = list(_factor_grid(alphas, clips))
     rows = []
     for candidate in _probes(inventory, _formats(formats, native_only), grid):
@@ -366,12 +403,14 @@ def optimize(
     clips=(1.0, 0.995, 0.975),
     sensitivity_history: list[dict] | None = None,
     baseline_ms: float | None = None,
+    reference_ms: float | None = None,
     native_only: bool = False,
 ) -> tuple[LayerMap, list[dict]]:
     """Select a jointly measured profile or return {} for reference precision.
 
     Provide baseline_ms only for kernel timing studies with latency_ms in each
-    result. Emulation defaults to nominal bit costs. Sensitivity rows from a
+    result. For speed-quality, provide reference_ms from a separate BF16
+    forward even in emulation mode. Other objectives default to nominal bit costs. Sensitivity rows from a
     previous sweep are hints only. History omits repeated input_max vectors.
     """
     inventory = _check(calibration, budget, objective)
@@ -395,13 +434,42 @@ def optimize(
             return
         seen.add(key)
         row = _trial(calibration, evaluate, phase, candidate)
+        if objective == "speed-quality":
+            result = row["result"]
+            row["cost"].update(
+                quant_cost.model(
+                    inventory, candidate, reference_ms, result.get("retry_fraction", 0)
+                )
+            )
+            if baseline_ms is not None and not result.get("unsupported"):
+                latency = result["latency_ms"]
+                if not 0 < latency < math.inf:
+                    raise ValueError("invalid latency measurement")
+                row["cost"]["measured_speedup"] = baseline_ms / latency
         history.append(row)
         if row["result"]["passed"]:
             rank = _rank(row, objective, baseline_ms)
-            if objective in ("throughput", "balanced") and rank[0] <= 0:
+            if (
+                objective in ("throughput", "balanced", "speed-quality")
+                and rank[0] <= 0
+            ):
                 return
             if best_rank is None or rank > best_rank:
                 best, best_rank = candidate, rank
+
+    if objective == "speed-quality":
+        if reference_ms is None or not 0 < reference_ms < math.inf:
+            raise ValueError("speed-quality requires a full BF16 forward time")
+        choices = quant_cost.options(inventory, [w for w, a in pairs if w == a])
+        total = max(reference_ms, sum(i["cost_ms"] for i in inventory.values()))
+        smooth = next((g for g in grid if "smoothquant_alpha" in g), {})
+        for phase, candidate in quant_cost.proposals(
+            choices, total, history, sensitivity_history or [], smooth
+        ):
+            test(phase, candidate)
+            if len(history) >= budget:
+                break
+        return expand(calibration, best), history
 
     def plan(names, pair, factors):
         cfg = dict(weights=pair[0], activations=pair[1], **factors)

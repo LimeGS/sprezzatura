@@ -59,6 +59,12 @@ def check(ok, message):
         raise ValueError(message)
 
 
+def forward_median(timing):
+    times = timing["forward_ms"]
+    # The first window can include initialization of convolution and GEMM plans.
+    return statistics.median(times[1:] or times)
+
+
 def aggregate(rows):
     check(rows, "empty evaluation split")
     penalties = [float(r["penalty"]) for r in rows]
@@ -182,6 +188,7 @@ class Study:
                     quant_bench.__file__,
                     geo.__file__,
                     search.__file__,
+                    search.quant_cost.__file__,
                     quant_dataset.__file__,
                     quant_distill.__file__,
                     quant_replay.__file__,
@@ -348,6 +355,35 @@ class Study:
         # protection here, and let the native stream pay for its own second pass.
         return dict(profile, reference_border=0, protect_phase=False)
 
+    def reference(self, split):
+        if split not in self.refs:
+            path = self.root / (split + "-bf16.bin")
+            metadata = self.root / (split + "-baseline.json")
+            if metadata.exists() and path.exists():
+                timing = read(metadata)
+                check(digest(path) == timing["sha256"], "changed BF16 reference")
+                shape = (
+                    len(self.windows(split)),
+                    self.maps,
+                    self.side,
+                    self.side,
+                    self.side,
+                )
+                self.refs[split] = np.memmap(path, mode="r", dtype="=f4", shape=shape)
+                return self.refs[split]
+            ref, timing = self.forward(split, "bf16", path)
+            timing["sha256"] = digest(path)
+            self.refs[split] = ref
+            save(self.root / (split + "-baseline.json"), timing)
+        return self.refs[split]
+
+    def reference_ms(self, split):
+        path = self.root / (split + "-baseline.json")
+        if not path.exists():
+            self.reference(split)
+        timing = read(path)
+        return forward_median(timing)
+
     def evaluate(self, layers, split="search"):
         profile = self.profile(layers)
         key = fingerprint(profile)
@@ -365,11 +401,7 @@ class Study:
             if cached.get("unsupported"):
                 return cached
             return dict(cached, **aggregate(cached["windows"]))
-        if split not in self.refs:
-            ref, timing = self.forward(split, "bf16", self.root / (split + "-bf16.bin"))
-            self.refs[split] = ref
-            save(self.root / (split + "-baseline.json"), timing)
-        ref = self.refs[split]
+        ref = self.reference(split)
         with tempfile.TemporaryDirectory(dir=self.root) as d:
             path = Path(d) / "candidate.json"
             save(path, self.raw_profile(profile))
@@ -410,12 +442,14 @@ class Study:
             del pred
         timing["reference_pass_required"] = self.dual
         result = dict(aggregate(rows), timing=timing, profile_sha256=key)
-        if self.args.accelerate and layers and not timing["accelerated_calls"]:
+        if self.args.accelerate and timing["accelerated_calls"] != len(layers) * len(
+            rows
+        ):
             result.update(
                 passed=False, penalty=max(2.0, result["penalty"]), unsupported=True
             )
         if self.args.accelerate and timing["forward_ms"]:
-            result["latency_ms"] = statistics.median(timing["forward_ms"])
+            result["latency_ms"] = forward_median(timing)
         save(dest, result)
         print(
             f"{split}: {len(layers)} layers, pass={result['passed']}, penalty={result['penalty']:.5g}",
@@ -430,6 +464,7 @@ class Study:
             self.cal,
             self.evaluate,
             budget=a.sensitivity_budget,
+            objective=a.objective,
             formats=a.formats,
             native_only=a.accelerate,
         )
@@ -447,25 +482,32 @@ class Study:
                 return raw
             policy = geo.fit_policy(raw["windows"])
             evaluation = dict(raw, passed=acceptable(raw, policy, a.max_retry))
+            retries = policy["calibration"]["fallback_fraction"]
+            evaluation["retry_fraction"] = retries
             if baseline_ms is not None and not self.dual:
-                retries = policy["calibration"]["fallback_fraction"]
                 evaluation["latency_ms"] = raw["latency_ms"] + retries * baseline_ms
             return evaluation
 
-        baseline_ms = None
-        if a.accelerate:
-            baseline_ms = self.evaluate({})["latency_ms"]
+        reference_ms = (
+            self.reference_ms("search")
+            if a.accelerate or a.objective == "speed-quality"
+            else None
+        )
+        baseline_ms = reference_ms if a.accelerate else None
         layers, trials = search.optimize(
             self.cal,
             score_candidate,
             objective=a.objective,
             baseline_ms=baseline_ms,
+            reference_ms=reference_ms,
             native_only=a.accelerate,
             budget=a.budget,
             formats=a.formats,
             sensitivity_history=history,
         )
         save(self.root / "search.json", trials)
+        if a.objective == "speed-quality":
+            save(self.root / "frontier.json", search.quant_cost.frontier(trials))
         # Keep the best rejected trial for diagnosis. Never promote it as a passing profile.
         feasible = bool(layers)
         if not feasible:
@@ -482,9 +524,7 @@ class Study:
                     "search", "profile", Path(tmp) / "test.bin", path
                 )
                 if "search" not in self.refs:
-                    self.refs["search"], _ = self.forward(
-                        "search", "bf16", Path(tmp) / "ref.bin"
-                    )
+                    self.reference("search")
                 exact = all(
                     np.array_equal(x.view("u4"), y.view("u4"))
                     for x, y in zip(test, self.refs["search"], strict=True)
@@ -557,10 +597,25 @@ class Study:
             and acceptable(search_score, policy, chosen["max_retry"])
             and acceptable(score, policy, chosen["max_retry"])
         )
+        speed = {}
+        if chosen["objective"] == "speed-quality":
+            baseline = self.reference_ms("validation")
+            retry = audit["fallback_fraction"] if audit else 0
+            speed = search.quant_cost.model(
+                self.cal["layers"], chosen["layers"], baseline, retry
+            )
+            if self.args.accelerate and not score.get("unsupported"):
+                speed["measured_speedup"] = baseline / (
+                    score["latency_ms"] + retry * baseline
+                )
+                ok = ok and speed["measured_speedup"] > 1
+            else:
+                ok = ok and speed["modeled_speedup"] > 1
         status = "validated" if ok else "rejected"
         report = dict(
             score,
             raw_passed=score["passed"],
+            speed=speed,
             accepted=ok,
             adaptive_audit=audit,
             status=status,
@@ -605,7 +660,14 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument(
         "--objective",
-        choices=("quality", "memory", "balanced", "throughput", "experimental"),
+        choices=(
+            "quality",
+            "memory",
+            "balanced",
+            "throughput",
+            "experimental",
+            "speed-quality",
+        ),
         default="balanced",
     )
     p.add_argument("--budget", type=int, default=32)

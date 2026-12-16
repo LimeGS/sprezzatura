@@ -51,7 +51,9 @@ Install only the adapters you use. The base package and `[solver]` keep
 the standard-library path. Use `python -m pip install './python/sprezzatura[arrays]'`
 for NumPy buffers, block adapters and checkpoint arrays. Choose
 `python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
-to exchange SciPy CSR matrices or spilled constraints. Both options
+to exchange SciPy CSR matrices. The paged verifier projects each stencil
+page with NumPy in CSR traversal order. The integrated Core package still
+requires SciPy to load and canonicalize constraints and check gauge. Both options
 require a matching native library for solver calls. Install the paired Core
 and CLI wheels separately for `Reconstruction` and `scroll`.
 

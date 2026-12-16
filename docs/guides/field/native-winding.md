@@ -44,8 +44,9 @@ is missing, the command fails.
    Python scroll path writes. The [native model worker](native-networks.md) also serves
    this protocol. With a winding-surface v2 checkpoint its archives have no embedding.
    The native worker prefers the averaged `ema_model` weights of v2. It uses raw
-   `model` weights only when the checkpoint contains no averaged tensors. An incomplete
-   averaged model with a missing orientation head fails before the first window.
+   `model` weights only when the checkpoint contains no averaged tensors. If both
+   groups are present, the worker checks matching parameter names and shapes in
+   both directions, including optional biases. A mismatch fails before the first window.
 4. Write threads publish each archive and its record atomically.
 5. Synchronisation loads two grid layers at a time. Before publication, it checks each
    embedding's ZIP checksum, lattice, channel count and every value for finite FP32 range.

@@ -78,14 +78,44 @@ inconsistent record fails the profile. Independent groups still run. The
 runner never imports groups from another attempt. Keep partial reports
 separate, even when they cover complementary operations.
 
-For each passing check, the isolated runner records the digest of the
+For each passing check, both modes record the digest of the
 parsed response and the number and digest of new or modified files at the
 assertion boundary. It hashes the sorted map of relative paths to file
 digests before the next command runs. `FILE_CHANGE` includes incidental
 writes such as cache updates. `RESPONSE` means that the assertions passed
 without a file change. Neither label establishes delivery.
 
-The [replay with per-operation hashes](../../records/evidence/host-products-checkpoints.json)
+The runner checks which command may produce each intermediate state.
+The isolated parent reopens the stage receipts, mesh objects, charts and
+field checkpoints against their recorded hashes. Later stages modify
+`RUN.json` and the chart databases, so the report keeps their hashes from
+the time of observation. The final workspace digest covers their later
+contents separately.
+
+Even if every host check passes, the report sets `delivery_verified` and
+`qualified` to `false`. The [release gate](qualification.md) rejects
+host reports, extracted observations and intermediate states offered as
+products. It rejects a skipped check or a declared fallback even if the
+execution and assessment both claim `PASS`. A nested result or a row
+keyed by operation ID can also report a checkpoint, a skipped check or a
+diagnostic outcome. The checker follows the current result and leaves
+prior pauses in the history of a completed restart. Retain the actual outputs and
+the independent assessment for every operation in the deployed campaign.
+
+The [restart replay](../../records/evidence/host-products-restart.json)
+matched field chunks and 40 image files across both paths. Each render
+contained eight TIFXYZ components and 4,308 observed CT pixels. The prepared
+field also matched its uninterrupted reference after a one-block stop.
+
+The full profile failed. Of 59 historical checks, 45 passed, six failed,
+five did not run and three lacked inputs. The 45 observations comprise
+29 file changes, six responses and ten checkpoints. Four commands failed
+memory admission. The geometry check lacked the upstream surface and
+`sheet-atlas verify` lacked the required 8 GiB of free disk space.
+The Atlas model extension remained blocked outside the historical count.
+Keep these results separate from earlier attempts.
+
+The [earlier replay with per-operation hashes](../../records/evidence/host-products-checkpoints.json)
 passed 46 of the 59 historical checks, including `scroll merge` and
 `sheet-atlas verify`. Of those 46 checks, 29 recorded file changes, seven
 checked responses without file changes and ten observed intermediate states.
@@ -120,8 +150,14 @@ each command's products or diagnostics before it records `PASS`.
 - The CT example checks stage receipts, mesh and UV files, chart assembly
   and observed CT samples. The prepare continuation starts from an empty
   synthetic stage journal. Resume completes a separate run paused after preparation.
+  The two runs must produce identical field chunks, rendered PNGs and XYZ
+  TIFFs. The runner reopens each mask and sheet, checks the four mask counts
+  and compares the alpha channel with the observed CT pixels. It also checks
+  the render and TIFXYZ receipts and the byte lengths and hashes of the
+  published coordinates and metadata.
 - The prepared field checks an analytical gradient, exact restart from one
-  committed block and a fresh global residual. The spiral examples measure
+  committed block and a fresh global residual. The build and restart must
+  agree on the bytes of every committed chunk. The spiral examples measure
   the fitted drift, radial crossing error and ownership of cut faces.
 - The tiled cases solve a planned tile using generated Winding Surface
   observations and AFV input. The runner checks the plan against the CT,

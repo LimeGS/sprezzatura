@@ -25,6 +25,15 @@ BASE_MATRIX = ROOT / "records/compatibility-59.csv"
 BASE_SHA = "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92"
 SURFACE = "scroll surface"
 EXTENSION = {SURFACE: "wf.scroll_surface"}
+INTERMEDIATE = {
+    **dict.fromkeys(
+        ("run", "prepare", "fibres", "field", "mesh", "flatten", "assemble"),
+        "PAUSED",
+    ),
+    "constant-sheet status": "RUNNING",
+    "prepared build": "SWEEP_BUDGET_REACHED",
+    "prepared resume": "SWEEP_BUDGET_REACHED",
+}
 
 
 def read(path):
@@ -242,6 +251,8 @@ class Replay:
         if isinstance(result, dict):
             for key in (
                 "status",
+                "skipped",
+                "fallback",
                 "global_converged",
                 "observed_nodes",
                 "relative_residual",
@@ -258,15 +269,20 @@ class Replay:
                     row.setdefault("observed", {})[key] = result[key]
         if evidence:
             row["evidence"] = evidence.copy()
+        if self.workspace:
+            validate_observation(row)
         row.pop("reason")
         row.update(status="PASS")
         print("PASS", name, flush=True)
 
     def exercise(self, group, root):
+        self.workspace = root / group.__name__
         try:
-            group(self.run, directory(root / group.__name__))
+            group(self.run, directory(self.workspace))
         except (SystemExit, Exception) as exc:  # noqa: BLE001 - record failures and continue independent groups
             self.record_error(group.__name__, exc)
+        finally:
+            self.workspace = None
 
     def record_error(self, group, exc):
         error = {"group": group, "error": type(exc).__name__}
@@ -318,6 +334,7 @@ class Replay:
             "extensions": [extension],
             "base_matrix_sha256": sha(BASE_MATRIX),
             "qualified": False,
+            "delivery_verified": False,
             "matrix_sha256": sha(MATRIX),
             "runner_sha256": sha(Path(__file__)),
             "profile": profile,
@@ -326,19 +343,11 @@ class Replay:
             "errors": self.errors,
             "operations": rows,
             "identity": self.identity,
-            **(
-                {
-                    "isolated_groups": self.groups,
-                    "observation_counts": {
-                        kind: sum(
-                            r.get("product", {}).get("kind") == kind for r in rows
-                        )
-                        for kind in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE")
-                    },
-                }
-                if self.groups
-                else {}
-            ),
+            "observation_counts": {
+                kind: sum(r.get("product", {}).get("kind") == kind for r in rows)
+                for kind in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE")
+            },
+            **({"isolated_groups": self.groups} if self.groups else {}),
         }
 
 
@@ -415,6 +424,100 @@ def diagnostics(run, d):
             r["state"] == "completed"
             and read(d / "watch/stdout.log")["preflight"]["ready"]
         )
+
+
+def verified_file(folder, name, record):
+    """Reopen one manifest member, including the byte count and digest."""
+    path = folder / name
+    if (
+        Path(name).name != name
+        or path.resolve(strict=True) != path
+        or not path.is_file()
+        or type(record["bytes"]) is not int
+        or path.stat().st_size != record["bytes"]
+        or not record["bytes"]
+        or sha(path) != record["sha256"]
+    ):
+        raise ValueError("invalid product file")
+    return record["sha256"]
+
+
+def field_chunks(folder):
+    chunks = read(folder / "CHECKPOINT.json")["chunks"]
+    if not chunks or len({item["path"] for item in chunks.values()}) != len(chunks):
+        raise ValueError("missing or duplicate field chunks")
+    return {
+        key: verified_file(folder, item["path"], item) for key, item in chunks.items()
+    }
+
+
+def rendered_products(root):
+    """Measure published pixels and coordinates independently of the CLI status."""
+    import numpy as np
+    from PIL import Image
+
+    files = {}
+    observed = 0
+    xyz = 0
+    partial = 0
+    for level in read(root / "SURFACES.json")["levels"]:
+        for component in level["components"]:
+            relative = Path(level["path"]) / component["path"]
+            folder = root / "surfaces" / relative
+            if (
+                len(relative.parts) != 2
+                or not relative.parts[0].startswith("level-")
+                or not relative.parts[1].startswith("component-")
+                or folder.resolve(strict=True) != folder
+                or str(relative / "mask.png") in files
+            ):
+                raise ValueError("invalid rendered component")
+            with (
+                Image.open(folder / "mask.png") as mask,
+                Image.open(folder / "sheet.png") as sheet,
+            ):
+                pixels = np.asarray(mask)
+                alpha = np.asarray(sheet.getchannel("A"))
+            counts = {
+                key: int(np.count_nonzero(pixels == value))
+                for value, key in enumerate(
+                    ("background", "unsupported_ct", "observed_ct", "ambiguous_xyz")
+                )
+            }
+            if (
+                list(pixels.shape) != component["grid"]["shape_yx"]
+                or sum(counts.values()) != pixels.size
+                or counts != component["counts"]
+                or not np.array_equal(alpha, (pixels == 2) * 255)
+            ):
+                raise ValueError("render mask and observations disagree")
+            observed += counts["observed_ct"]
+            for name in ("mask.png", "sheet.png"):
+                files[str(relative / name)] = sha(folder / name)
+            publication = read(folder / "TIFXYZ.json")
+            if (
+                read(folder / "RENDER.json") | {"tifxyz": publication} != component
+                or publication["status"] != "WRITTEN"
+            ):
+                raise ValueError("missing TIFXYZ publication")
+            entries = publication["manifest"]["files"]
+            verified_file(folder / "tifxyz", "meta.json", entries["meta.json"])
+            for name in ("x.tif", "y.tif", "z.tif"):
+                files[str(relative / "tifxyz" / name)] = verified_file(
+                    folder / "tifxyz", name, entries[name]
+                )
+            xyz += 1
+            partial += int(publication["partial_geometry"])
+    if not observed or not xyz:
+        raise ValueError("empty rendered product")
+    return {
+        "field_chunks_sha256": digest_object(field_chunks(root / "field")),
+        "render_files_sha256": digest_object(files),
+        "render_files": len(files),
+        "observed_ct": observed,
+        "xyz_components": xyz,
+        "partial_geometry_components": partial,
+    }
 
 
 def workflow(run, d):
@@ -524,7 +627,8 @@ def workflow(run, d):
                             "SELECT count(*) FROM charts WHERE status='MAPPED'"
                         ).fetchone()[0]
                 assert mapped > 0
-    with run("render", out) as r:
+    rendered = {"comparison": "stage_continuation"}
+    with run("render", out, evidence=rendered) as r:
         assert r["status"] == "COMPLETE"
         assert (
             sum(
@@ -534,16 +638,23 @@ def workflow(run, d):
             )
             > 0
         )
+        expected = rendered_products(out)
+        rendered.update(expected)
     checkpoint = sha(out / "field/CHECKPOINT.json")
     # Resume a distinct interrupted product. Do not count a completed no-op.
     frozen = sha(partial / "PREPARED.json")
     assert not (partial / "FIELD.json").exists()
-    with run("resume", partial) as r:
+    resumed = {"comparison": "restarted_after_prepare"}
+    with run("resume", partial, evidence=resumed) as r:
         assert r["status"] == "COMPLETE" and sha(partial / "PREPARED.json") == frozen
         assert (
             len(r["native_result"]["levels"]) > 0
             and sha(out / "field/CHECKPOINT.json") == checkpoint
         )
+        actual = rendered_products(partial)
+        if actual != expected:
+            raise ValueError("restart changed the stored field or render")
+        resumed.update(actual)
     with run("status", out) as r:
         assert (
             r["status"] == "COMPLETE"
@@ -578,9 +689,14 @@ def prepared(run, d):
 
     path, cfg = f.prepared(d, constraints=True)
     out = d / "field"
-    with run("prepared build", "--output", out, "--config", path) as r:
+    baseline = {}
+    with run(
+        "prepared build", "--output", out, "--config", path, evidence=baseline
+    ) as r:
         _, values, valid = f.stored(out)
         assert r["status"] == "SWEEP_BUDGET_REACHED" and valid.all()
+        reference_chunks = field_chunks(out)
+        baseline["field_chunks_sha256"] = digest_object(reference_chunks)
         np.testing.assert_allclose(
             values,
             np.broadcast_to(np.arange(6) * 0.25, values.shape),
@@ -595,10 +711,17 @@ def prepared(run, d):
 
     initial = f.workflow().run_field(path, split, stop=interrupted)
     assert initial["status"] == "CHECKPOINTED_STOP"
-    with run("prepared resume", "--output", split, "--config", path) as r:
+    restart = {}
+    with run(
+        "prepared resume", "--output", split, "--config", path, evidence=restart
+    ) as r:
         _, resumed, support = f.stored(split)
         assert r["status"] == "SWEEP_BUDGET_REACHED" and support.all()
         np.testing.assert_array_equal(values, resumed)
+        chunks = field_chunks(split)
+        if chunks != reference_chunks:
+            raise ValueError("restart changed the field chunks")
+        restart["field_chunks_sha256"] = digest_object(chunks)
     before = sha(cp)
     with run("prepared verify", "--output", split, "--config", path) as r:
         assert r["status"] == "VERIFIED" and r["global_converged"]
@@ -1793,7 +1916,11 @@ def observe_product(name, folder, before, result):
         "changes_sha256": digest_object(changes),
     }
     state = result.get("status") if isinstance(result, dict) else None
-    if state not in ("PAUSED", "RUNNING", "SWEEP_BUDGET_REACHED"):
+    if isinstance(result, dict) and (result.get("skipped") or result.get("fallback")):
+        raise ValueError("skipped operation or fallback")
+    if name in INTERMEDIATE and state != INTERMEDIATE[name]:
+        raise ValueError("unexpected checkpoint status")
+    if state not in INTERMEDIATE.values():
         return product
     product["kind"] = "CHECKPOINT"
     if name == "constant-sheet status":
@@ -1865,11 +1992,109 @@ def run_group(group, root):
     """Spawn target. Never start the outer campaign from a pool worker."""
     suite = Replay()
     suite.identity = installed()
-    suite.workspace = root / group.__name__
     suite.exercise(group, root)
     name = group.__name__
     with (root / f"{name}.json").open("x") as out:
         json.dump(group_record(suite, name, root), out, allow_nan=False)
+
+
+def validate_observation(row, workspace=None):
+    """Never infer a finished product from a host checkpoint or changed file."""
+    product = row.get("product")
+    if type(row["exit_code"]) is not int or row["exit_code"] != 0 or not product:
+        raise ValueError("missing successful dispatch or product")
+    route = row["host_path"]
+    state = row.get("observed", {}).get("status")
+    if state in (
+        "FAIL",
+        "FAILED",
+        "ERROR",
+        "SKIP",
+        "SKIPPED",
+        "CHECKPOINTED_STOP",
+        "PARTIAL",
+        "INCOMPLETE",
+        "BLOCKED",
+        "NOT_RUN",
+        "CANCELLED",
+        "RESOURCE_UNAVAILABLE",
+    ) or any(
+        source.get("skipped") or source.get("fallback")
+        for source in (row, row.get("observed", {}), product)
+    ):
+        raise ValueError("unsuccessful operation")
+    expected = INTERMEDIATE.get(route)
+    files = product.get("checkpoint_sha256", {})
+    changes = product["changed_files"]
+    if type(changes) is not int or changes < 0:
+        raise ValueError("invalid change count")
+    if bool(changes) == (product["changes_sha256"] == digest_object({})):
+        raise ValueError("inconsistent change inventory")
+    if expected:
+        if (
+            state != expected
+            or product["kind"] != "CHECKPOINT"
+            or not isinstance(files, dict)
+            or not files
+            or (changes == 0) != (route == "constant-sheet status")
+        ):
+            raise ValueError("invalid checkpoint evidence")
+        required = {
+            "run": {"run/RUN.json", "run/PREPARED.json"},
+            "prepare": {"continuation/RUN.json", "continuation/PREPARED.json"},
+            "fibres": {"continuation/RUN.json", "continuation/FIBRES.json"},
+            "field": {"continuation/RUN.json", "continuation/FIELD.json"},
+            "prepared build": {"field/CHECKPOINT.json"},
+            "prepared resume": {"split/CHECKPOINT.json"},
+            "constant-sheet status": {
+                "STATUS.json",
+                "LATEST.json",
+                "batch-000010-test/stdout.log",
+            },
+        }
+        if route in required:
+            if required[route] != files.keys():
+                raise ValueError("unexpected checkpoint inventory")
+        else:
+            suffix = {"mesh": ".obj", "flatten": ".npz", "assemble": "work.sqlite"}[
+                route
+            ]
+            if any(
+                not key.startswith("continuation/surfaces/")
+                or ".." in Path(key).parts
+                or not key.endswith(suffix)
+                for key in files
+            ):
+                raise ValueError("invalid checkpoint path")
+        if workspace is not None:
+            # The next stage updates its journal and the renderer updates
+            # the chart database. Other checkpoint members stay immutable.
+            for key, digest in files.items():
+                if (
+                    Path(key).name not in {"RUN.json", "work.sqlite"}
+                    and sha(workspace / key) != digest
+                ):
+                    raise ValueError("changed checkpoint member")
+    elif (
+        state in INTERMEDIATE.values()
+        or "checkpoint_sha256" in product
+        or product["kind"] != ("FILE_CHANGE" if changes else "RESPONSE")
+    ):
+        raise ValueError("invalid product observation")
+    if route in ("render", "resume") and (state != "COMPLETE" or not changes):
+        raise ValueError("missing completed render")
+    for digest in (
+        row["stdout_sha256"],
+        product["response_sha256"],
+        product["changes_sha256"],
+        *files.values(),
+    ):
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or bytes.fromhex(digest).hex() != digest
+        ):
+            raise ValueError("missing product digest")
 
 
 def accept_group(suite, name, root):
@@ -1897,26 +2122,7 @@ def accept_group(suite, name, root):
         ):
             raise ValueError("unexpected group operation")
         if row["status"] == "PASS":
-            product = row.get("product")
-            if row["exit_code"] != 0 or not product:
-                raise ValueError("missing successful dispatch or product")
-            checkpoint = row.get("observed", {}).get("status") in (
-                "PAUSED",
-                "RUNNING",
-                "SWEEP_BUDGET_REACHED",
-            )
-            if checkpoint != bool(product.get("checkpoint_sha256")) or checkpoint != (
-                product["kind"] == "CHECKPOINT"
-            ):
-                raise ValueError("invalid checkpoint evidence")
-            for digest in (
-                row["stdout_sha256"],
-                product["response_sha256"],
-                product["changes_sha256"],
-                *product.get("checkpoint_sha256", {}).values(),
-            ):
-                if len(digest) != 64 or len(bytes.fromhex(digest)) != 32:
-                    raise ValueError("missing product digest")
+            validate_observation(row, root / name)
         staged[route] = {**row, "group": name, "check": checks[row["operation_id"]]}
     receipt = {"record_sha256": sha(path), **record["inventory"]}
     suite.errors.extend(errors)
@@ -1974,11 +2180,12 @@ def execute(profile, *, isolate_groups=False):
                     "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit."
                 )
         with tempfile.TemporaryDirectory(prefix="host-operation-") as tmp:
+            root = Path(tmp).resolve(strict=True)
             for group in groups:
                 if isolate_groups:
-                    isolated_group(suite, group, Path(tmp))
+                    isolated_group(suite, group, root)
                 else:
-                    suite.exercise(group, Path(tmp))
+                    suite.exercise(group, root)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - preserve setup failures in the mandatory report
         suite.record_error("setup", exc)
     return suite.report(profile, blocked)

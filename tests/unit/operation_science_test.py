@@ -17,6 +17,7 @@ from tools.qualification.operation_science import (
     Replay,
     accept_group,
     checkpoint_recipe,
+    field_chunks,
     fingerprints,
     group_record,
     isolated_group,
@@ -24,6 +25,7 @@ from tools.qualification.operation_science import (
     matrix,
     observe_product,
     sha,
+    validate_observation,
 )
 
 
@@ -49,6 +51,54 @@ def interrupted_run(root):
 
 
 class OperationScienceTests(unittest.TestCase):
+    def test_field_chunks_reopen_each_unique_manifest_member(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            path = folder / "chunk.bin"
+            path.write_bytes(b"data")
+            item = {"path": path.name, "bytes": 4, "sha256": sha(path)}
+            checkpoint = folder / "CHECKPOINT.json"
+
+            def check(chunks):
+                checkpoint.write_text(json.dumps({"chunks": chunks}))
+                return field_chunks(folder)
+
+            self.assertEqual(check({"0": item}), {"0": item["sha256"]})
+            (folder / "alias").symlink_to(path)
+            for bad in (
+                {},
+                {"0": item, "1": item},
+                {"0": dict(item, path="alias")},
+                {"0": dict(item, bytes=0)},
+                {"0": dict(item, sha256="a" * 64)},
+            ):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    check(bad)
+            path.write_bytes(b"swap")
+            with self.assertRaisesRegex(ValueError, "invalid product file"):
+                check({"0": item})
+
+    def test_observation_kind_must_match_the_actual_file_changes(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "output").write_bytes(b"value")
+            row = {"host_path": "doctor", "exit_code": 0, "stdout_sha256": "a" * 64}
+            for before, expected, wrong in (
+                ({}, "FILE_CHANGE", "RESPONSE"),
+                (fingerprints(folder), "RESPONSE", "FILE_CHANGE"),
+            ):
+                product = observe_product("doctor", folder, before, {})
+                self.assertEqual(product["kind"], expected)
+                validate_observation(dict(row, product=product))
+                for changed in (
+                    {"kind": wrong},
+                    {"kind": "COMPLETE"},
+                    {"changed_files": 1 - product["changed_files"]},
+                    {"checkpoint_sha256": {}},
+                ):
+                    with self.subTest(changed=changed), self.assertRaises(ValueError):
+                        validate_observation(dict(row, product=product | changed))
+
     def test_mesh_checkpoint_requires_a_new_object_and_survives_later_changes(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -66,6 +116,43 @@ class OperationScienceTests(unittest.TestCase):
             expected = {str(mesh.relative_to(root)): sha(mesh)}
             mesh.write_bytes(b"later")
             self.assertEqual(product["checkpoint_sha256"], expected)
+
+    def test_negative_dispatch_and_intermediate_outputs_cannot_pass(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            row = {"host_path": "render", "exit_code": 0, "stdout_sha256": "a" * 64}
+            response = observe_product("render", folder, {}, {})
+            with self.assertRaisesRegex(ValueError, "missing completed render"):
+                validate_observation(
+                    dict(row, observed={"status": "COMPLETE"}, product=response)
+                )
+            (folder / "output").write_bytes(b"value")
+            product = observe_product("render", folder, {}, {})
+            for key in ("fallback", "skipped"):
+                with self.assertRaises(ValueError):
+                    observe_product("render", folder, {}, {key: True})
+            for observed in (
+                {"fallback": True},
+                {"skipped": True},
+                {"status": "BLOCKED"},
+                {"status": "CHECKPOINTED_STOP"},
+                {"status": "PARTIAL"},
+                {"status": "ERROR"},
+                {"status": "FAIL"},
+            ):
+                with self.subTest(observed=observed), self.assertRaises(ValueError):
+                    validate_observation(dict(row, observed=observed, product=product))
+
+    def test_parent_reopens_immutable_checkpoint_even_with_new_workspace_digest(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workflow").mkdir()
+            child = interrupted_run(root)
+            (root / "workflow/run/PREPARED.json").write_bytes(b"substituted")
+            record = group_record(child, "workflow", root)
+            (root / "workflow.json").write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "changed checkpoint member"):
+                accept_group(Replay(), "workflow", root)
 
     def test_interrupted_check_cannot_use_changed_or_stale_files(self):
         with TemporaryDirectory() as tmp:
@@ -137,6 +224,7 @@ class OperationScienceTests(unittest.TestCase):
                     {"FILE_CHANGE": 0, "CHECKPOINT": 1, "RESPONSE": 0},
                 )
                 self.assertFalse(report["qualified"])
+                self.assertFalse(report["delivery_verified"])
                 self.assertEqual(suite.rows["run"]["group"], "workflow")
                 self.assertIn("pause_after_preparation", suite.rows["run"]["check"])
             with self.assertRaises(ValueError):
@@ -185,6 +273,32 @@ class OperationScienceTests(unittest.TestCase):
                     accept_group(suite, "workflow", root)
                 self.assertEqual(suite.rows["run"]["status"], "NOT_RUN")
                 self.assertFalse(suite.groups)
+
+    def test_checkpoint_cannot_be_relabelled_or_promoted(self):
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            (root / "workflow").mkdir()
+            record = group_record(interrupted_run(root), "workflow", root)
+            row = record["rows"][0]
+            product = row["product"]
+            file_only = dict(product, kind="FILE_CHANGE")
+            del file_only["checkpoint_sha256"]
+            for changes in (
+                {"exit_code": False},
+                {"observed": {"status": "RUNNING"}},
+                {"observed": {}, "product": file_only},
+                {"observed": {"status": "COMPLETE"}, "product": file_only},
+                {"product": dict(product, changed_files=-1)},
+                {"product": dict(product, changed_files=True)},
+                {"product": dict(product, checkpoint_sha256={"other": "a" * 64})},
+            ):
+                with self.subTest(changes=changes):
+                    mutated = dict(record, rows=[dict(row, **changes)])
+                    (root / "workflow.json").write_text(json.dumps(mutated))
+                    suite = Replay()
+                    with self.assertRaises(ValueError):
+                        accept_group(suite, "workflow", root)
+                    self.assertEqual(suite.rows["run"]["status"], "NOT_RUN")
 
     def test_child_failure_does_not_credit_partial_output(self):
         with (
@@ -382,6 +496,7 @@ class OperationScienceTests(unittest.TestCase):
             cpu["counts"], {"PASS": 55, "BLOCKED": 4, "FAIL": 0, "NOT_RUN": 0}
         )
         self.assertTrue(cpu["profile_checks_passed"])
+        self.assertFalse(cpu["delivery_verified"])
         self.assertFalse(cpu["qualified"])
         self.assertFalse(suite.report("all", blockers)["profile_checks_passed"])
         suite.rows["run"].update(status="NOT_RUN")
@@ -401,6 +516,7 @@ class OperationScienceTests(unittest.TestCase):
             self.assertEqual(result["counts"]["PASS"], 59)
             self.assertEqual(result["extensions"][0]["status"], state)
             self.assertEqual(result["profile_checks_passed"], state == "PASS")
+            self.assertFalse(result["delivery_verified"])
         suite.extension.update(status="FAIL")
         self.assertFalse(
             suite.report("cpu", {"scroll surface": "missing"})["profile_checks_passed"]

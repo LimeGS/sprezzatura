@@ -179,13 +179,64 @@ class PreparedStorage(unittest.TestCase):
         original = verify(
             *args, fixed=fixed, constraints=rows.restrict, regions=expected
         )
-        streamed = verify(*args, fixed=fixed, constraint_normal=normal, regions=actual)
+        with patch.dict(sys.modules, {"scipy": None, "scipy.sparse": None}):
+            streamed = verify(
+                *args, fixed=fixed, constraint_normal=normal, regions=actual
+            )
         self.assertEqual(streamed, original)
         self.assertEqual(actual, expected)
         with self.assertRaisesRegex(ValueError, "single independent"):
             verify(*args, constraints=rows.restrict, constraint_normal=normal)
         with self.assertRaisesRegex(ValueError, "streamed constraint residual"):
             verify(*args, constraint_normal=lambda *_: np.nan)
+
+    def test_spill_projection_matches_csr_without_scipy(self):
+        from scipy.sparse import csr_matrix
+        from sprezzatura._constraint_spill import SpillConstraints
+
+        rng = np.random.default_rng(509)
+        shape = (2, 3, 6)
+        nodes = rng.integers(0, np.prod(shape), (83, 16))
+        coeff = rng.integers(-4, 5, nodes.shape) / 4
+        # The first row sums to 1 in column order, 0 in original slot order.
+        coeff[:3] = 0
+        nodes[0, :4], coeff[0, :4] = [2, 0, 1, 2], [0.25, 1, 1, 0.75]
+        nodes[1, :2], coeff[1, :2] = [3, 3], [1, -1]
+        arrays = {
+            "nodes": np.asfortranarray(nodes, dtype=">u8"),
+            "coefficients": coeff,
+            "shape_zyx": shape,
+            "targets": rng.normal(size=len(nodes)),
+            "weights": np.ones(len(nodes)),
+            "groups": np.full(len(nodes), -1),
+        }
+        arrays["targets"][0] = 0
+        paged = SpillConstraints(arrays, shape, 100)
+        nodes, coeff, _, targets, _ = StencilConstraints(**arrays).canonical_rows()
+        field = rng.normal(size=np.prod(shape))
+        field[:3] = [2**54, -(2**54), 1]
+        # Test complete, partial and empty interiors, including empty CSR rows.
+        for lo, hi in [((0, 0, 0), shape), ((0, 1, 2), (2, 3, 4)), (shape, shape)]:
+            ids = np.r_[0, 2, 1, rng.permutation(len(nodes))]
+            xyz = np.stack(np.unravel_index(nodes[ids], shape), axis=-1)
+            inside = ((xyz >= lo) & (xyz < hi)).all(axis=-1)
+            row, slot = np.nonzero(inside & (coeff[ids] != 0))
+            csr = csr_matrix(
+                (coeff[ids][row, slot], (row, nodes[ids][row, slot])),
+                shape=(len(ids), field.size),
+            )
+            outside = np.where(inside, 0.0, coeff[ids] * field[nodes[ids]])
+            expected = csr @ field - (targets[ids] - outside.sum(axis=1))
+            if hi == shape and lo != shape:
+                self.assertEqual(expected[0], 1)
+            with patch.dict(sys.modules, {"scipy": None, "scipy.sparse": None}):
+                page, residual = paged._project(ids, lo, hi, field)
+            np.testing.assert_array_equal(
+                page.rows, np.repeat(np.arange(len(ids)), np.diff(csr.indptr))
+            )
+            np.testing.assert_array_equal(page.indices, csr.indices)
+            self.assertEqual(page.data.tobytes(), csr.data.tobytes())
+            self.assertEqual(residual.tobytes(), expected.tobytes())
 
     def test_spill_gauge_and_malformed_inputs(self):
         from field_constraints import UnreliableGauge

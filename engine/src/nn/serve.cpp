@@ -313,6 +313,29 @@ int winding_identity(const std::vector<std::string>& a) {
     return 0;
 }
 
+// Optional biases, skips and residual scales affect inference too. Compare
+// parameter names and shapes in both directions without copying tensor data.
+bool surface_uses_ema(const Checkpoint& checkpoint) {
+    const auto& tensors = checkpoint.tensors;
+    const std::string raw = "model/", ema = "ema_model/";
+    const auto present = [&](const std::string& group) {
+        const auto it = tensors.lower_bound(group);
+        return it != tensors.end() && it->first.starts_with(group);
+    };
+    if (!present(ema)) return false;
+    if (!present(raw)) return true;
+    for (const auto& [name, tensor] : tensors) {
+        const bool averaged = name.starts_with(ema);
+        if (!averaged && !name.starts_with(raw)) continue;
+        const auto key = name.substr(averaged ? ema.size() : raw.size());
+        if (!key.starts_with("backbone.") && !key.starts_with("decoder.") && !key.starts_with("heads.")) continue;
+        const auto other = tensors.find((averaged ? raw : ema) + key);
+        if (other == tensors.end() || other->second.shape != tensor.shape)
+            throw std::runtime_error("winding-surface v2 model/EMA mismatch for " + key);
+    }
+    return true;
+}
+
 // A winding-surface model of either generation on its backend.
 struct Winding {
     std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the v2 phase refinement
@@ -334,16 +357,11 @@ struct Winding {
             return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
                    name.find(".all_modules.") == std::string::npos;
         });
-        const bool ema_orientation = checkpoint.tensors.contains("ema_model/heads.Q.0.weight");
-        const bool surface = ema_orientation || checkpoint.tensors.contains("model/heads.Q.0.weight");
+        const bool surface = checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
+                             checkpoint.tensors.contains("model/heads.Q.0.weight");
         trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
         if (surface) {
-            // Detect the EMA group independently of any one tensor. Missing Q
-            // in a damaged EMA must not silently select the raw training model.
-            const auto ema = checkpoint.tensors.lower_bound("ema_model/");
-            const bool averaged = ema != checkpoint.tensors.end() && ema->first.starts_with("ema_model/");
-            require(!averaged || ema_orientation, "incomplete winding-surface v2 EMA");
-            const auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
+            const auto weights = below(checkpoint, surface_uses_ema(checkpoint) ? "ema_model/" : "model/");
             const auto record = [&](const char* name, const char* otherwise) {
                 const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
                 return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;

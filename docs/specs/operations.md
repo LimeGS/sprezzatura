@@ -57,6 +57,8 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-010 | `docs/migration/qualification.md` | The release checker MUST reject gate artifacts with mismatched SHA-256 digests. | Declare 64 zeros as the digest of the existing multi-GPU receipt. Verify that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
 | OPS-011 | `docs/migration/qualification.md` | The release checker MUST reject duplicate keys in submitted JSON receipts. | Repeat a receipt key and recompute its file digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
 | OPS-012 | `docs/migration/qualification.md` | The CLI product gate MUST require passing CPU and CUDA comparisons. | Submit a passing CPU verdict without CUDA evidence. Confirm that the full product gate remains inconclusive. | TEST | `tests/unit/qualification_test.py` |
+| OPS-097 | `docs/migration/operation-replay.md` | The operation product gate MUST reject host observations as evidence of delivery. | Submit renamed observations and intermediate checkpoints with correct hashes. Require rejection. | TEST | `tests/unit/qualification_test.py` |
+| OPS-098 | `docs/migration/operation-replay.md` | The operation product gate MUST reject incomplete current results. | Nest skipped, diagnostic and paused results under a passing status. Require rejection. Accept a completed restart with a pause confined to its history. | TEST | `tests/unit/qualification_test.py` |
 
 ## C-OPS-003 Installed distributions
 

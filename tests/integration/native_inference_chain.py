@@ -115,9 +115,7 @@ def qual_checkpoint(path: Path) -> None:
     w.save(path, "network_weights")
 
 
-def winding_checkpoint(
-    path: Path, *, surface: bool = False, partial: bool = False
-) -> None:
+def winding_checkpoint(path: Path, *, surface: bool = False, fault: str = "") -> None:
     # The first model's full-resolution skip carries the CT ramp to the phase head.
     # One attention block and the remaining residual branches have zero weights.
     w = Weights()
@@ -193,12 +191,16 @@ def winding_checkpoint(
         # Leave a complete raw model with a different band prediction. The
         # averaged parameters must win, or fail if the EMA group is damaged.
         ema = Weights()
-        if partial:
-            ema.conv("heads.band", outputs=1)
-        else:
-            ema.tensors = w.tensors.copy()
-            ema.add("heads.band.bias", 1)
+        ema.tensors = w.tensors.copy()
+        ema.add("heads.band.bias", 1)
         w.add("heads.band.bias", 1)[0] = 2
+        if fault == "shape":
+            # Same number of values, incompatible dimensions in the raw model.
+            w.add("heads.band.bias", 1, 1)
+        elif fault == "extra":
+            ema.add("heads.phi_24.bias", 1)
+        elif fault:
+            del ema.tensors[fault]
         w.save(path, "model", cfg=cfg, ema=ema)
         return
     dec = "atlas.decoder."
@@ -451,16 +453,26 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
 
     (root / "bad/winding-surface").mkdir(parents=True)
     write("bad/winding-surface/PLAN.json", read("plan/winding-surface/PLAN.json"))
-    winding_checkpoint(root / "partial.pt", surface=True, partial=True)
-    try:
-        run(*infer[:-1], "bad", model="partial.pt")
-    except RuntimeError as exc:
-        require("incomplete winding-surface v2 EMA" in str(exc), exc)
-    else:
-        raise AssertionError("Partial EMA silently selected the raw surface model")
-    require(
-        not (root / "bad/winding-surface/winding_tiles.json").exists(), "partial EMA"
-    )
+    for fault in (
+        "heads.Q.0.weight",
+        "heads.Q.3.bias",
+        "backbone.blocks.0.attn.qkv.weight",
+        "decoder.block_48.skip.weight",
+        "shape",
+        "extra",
+    ):
+        model = f"bad-{fault}.pt"
+        winding_checkpoint(root / model, surface=True, fault=fault)
+        try:
+            run(*infer[:-1], "bad", model=model)
+        except RuntimeError as exc:
+            key = {"shape": "heads.band.bias", "extra": "heads.phi_24.bias"}.get(
+                fault, fault
+            )
+            require(f"winding-surface v2 model/EMA mismatch for {key}" in str(exc), exc)
+        else:
+            raise AssertionError(f"Damaged v2 EMA accepted: {fault}")
+        require(not (root / "bad/winding-surface/winding_tiles.json").exists(), fault)
 
     write(
         "source.json",

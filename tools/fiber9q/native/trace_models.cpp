@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <cfenv>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -132,10 +133,25 @@ Predictor::Predictor(std::string device, std::string kind, std::string path, std
 
 Predictor::~Predictor() = default;
 std::string Predictor::describe() const { return impl_->backend->describe(); }
+std::size_t Predictor::pool_peak_bytes() const {
+#ifdef WF_NN_CUDA
+    return impl_->backend->pool_peak_bytes();
+#else
+    return 0;
+#endif
+}
 
-std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<const std::uint8_t> ct, int border) {
+std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<const std::uint8_t> ct, int border,
+                                                                  double* network_s) {
+    using Clock = std::chrono::steady_clock;
     require(border >= 8 && std::size_t(border) < impl_->side/2, "invalid ridge border");
+    if (network_s) impl_->backend->wait();
+    const auto start = network_s ? Clock::now() : Clock::time_point{};
     auto p = impl_->infer(ct);
+    if (network_s) {
+        impl_->backend->wait();
+        *network_s += std::chrono::duration<double>(Clock::now()-start).count();
+    }
     // Use the backend's finite check so invalid probabilities cannot silently
     // become an empty trace. The pooled bytes are discarded, never traced.
     std::vector<std::uint8_t> pooled;
@@ -148,6 +164,7 @@ std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<con
                     std::ranges::all_of(node.normal, finite) && finite(node.strength), "nonfinite ridge node");
         }
     }
+    if (network_s) impl_->backend->wait();
     return nodes;
 }
 

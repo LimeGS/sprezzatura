@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace f9trace {
 namespace {
@@ -20,7 +21,7 @@ using Clock = std::chrono::steady_clock;
 using Dims = std::array<int, 3>;
 using Nodes = std::array<std::vector<RidgeNode>, 2>;
 using File = std::filesystem::path;
-constexpr int side = 128, border = 16, core = side-2*border;
+constexpr int border = 16;
 constexpr double pitch = 9., min_um = 150., tolerance = 2.;
 static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
 
@@ -30,6 +31,15 @@ void check(bool ok, const char* message) {
 template<class T>
 Json num(T x) { return Json(Json::Number{std::to_string(x)}); }
 
+int tile_side(std::string_view kind, std::string_view arg) {
+    check(kind=="qual" || kind=="fiber9q","expected qual or fiber9q");
+    if (arg=="128") return 128;
+    if (arg=="192") return 192;
+    if (kind=="fiber9q" && arg=="96") return 96;
+    if (kind=="fiber9q" && arg=="160") return 160;
+    throw std::invalid_argument("expected tile side 128 or 192 for Qual, or 96, 128, 160 or 192 for Fiber9Q");
+}
+
 struct Tile {
     int origin;
     double lo, hi;
@@ -38,7 +48,7 @@ struct Tile {
 
 // Distribute the overlap uniformly. The same half-open partition owns all
 // subvoxel positions, even when the data length is odd or shorter than a core.
-std::vector<Tile> partition(int n, std::vector<double>& seams) {
+std::vector<Tile> partition(int n, int core, std::vector<double>& seams) {
     const int count = (n+core-1)/core;
     auto start = [=](int i) { return count==1 ? (n-core)/2 : i*(n-core)/(count-1); };
     std::vector<Tile> output;
@@ -175,14 +185,25 @@ std::vector<Curve> trace(const Nodes& nodes, std::size_t& kinks) {
     return paths;
 }
 
-Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int& windows) {
+struct Timing {
+    int windows = 0;
+    double network_s = 0;
+    Clock::duration warmup{};
+    Json::List window_ms;
+};
+
+Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side,
+              bool timed, bool warm, Timing& timing) {
     const auto ct = read_ct(path,n);
-    const auto tx = partition(n[0],seams[0]), ty = partition(n[1],seams[1]), tz = partition(n[2],seams[2]);
+    const int core = side-2*border;
+    const auto tx = partition(n[0],core,seams[0]);
+    const auto ty = partition(n[1],core,seams[1]);
+    const auto tz = partition(n[2],core,seams[2]);
     Nodes output;
-    std::vector<std::uint8_t> data(side*side*side);
+    std::vector<std::uint8_t> data(std::size_t(side*side*side));
+    std::vector<int> ix(static_cast<std::size_t>(side));
     for (auto z : tz) for (auto y : ty) for (auto x : tx) {
-        std::array<int,side> ix{};
-        for (int i=0; i<side; ++i) ix[i] = reflect(x.origin+i,n[0]);
+        for (int i=0; i<side; ++i) ix[std::size_t(i)] = reflect(x.origin+i,n[0]);
         std::size_t k = 0;
         for (int w=0; w<side; ++w) {
             const auto plane = reflect(z.origin+w,n[2])*n[1];
@@ -191,7 +212,20 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int& win
                 for (int u : ix) data[k++] = ct[base+u];
             }
         }
-        auto nodes = model.predict(data,border);
+        if (warm && timing.windows==0) {
+            // Prime this worker once on real CT with the same synchronization
+            // as timed calls. Never add its nodes to the acquisition graph.
+            double ignored = 0;
+            const auto start = Clock::now();
+            model.predict(data,border,&ignored);
+            timing.warmup = Clock::now()-start;
+        }
+        const auto start = timed ? Clock::now() : Clock::time_point{};
+        auto nodes = model.predict(data,border,timed ? &timing.network_s : nullptr);
+        if (timed) {
+            const auto elapsed = std::chrono::duration<double,std::milli>(Clock::now()-start);
+            timing.window_ms.push_back(num(elapsed.count()));
+        }
         for (int f : {0,1}) {
             for (auto node : nodes[f]) {
                 auto& p = node.position;
@@ -201,9 +235,8 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int& win
                 if (x.owns(p[0]) && y.owns(p[1]) && z.owns(p[2])) output[f].push_back(node);
             }
         }
-        ++windows;
-        if (windows%25==0) std::cerr << "  " << windows << "/" << tx.size()*ty.size()*tz.size()
-                                      << " ventanas" << std::endl;
+        if (++timing.windows%25==0)
+            std::cerr << "  " << timing.windows << "/" << tx.size()*ty.size()*tz.size() << " ventanas" << std::endl;
     }
     return output;
 }
@@ -212,7 +245,7 @@ Json seconds(Clock::time_point start, Clock::time_point end) {
     return num(std::chrono::duration<double>(end-start).count());
 }
 
-Json run(Predictor& model, const Json& job) {
+Json run(Predictor& model, const Json& job, int side, bool timed, bool warm) {
     const File folder = job.at("folder").str();
     const auto& shape = job.at("zyx").array();
     check(shape.size()==3, "expected three dimensions");
@@ -224,8 +257,8 @@ Json run(Predictor& model, const Json& job) {
     }
     const auto t0 = Clock::now();
     Seams seams;
-    int windows = 0;
-    auto nodes = measure(model,folder/"ct.u8",n,seams,windows);
+    Timing timing;
+    auto nodes = measure(model,folder/"ct.u8",n,seams,side,timed,warm,timing);
     const auto t1 = Clock::now();
     std::size_t kinks = 0;
     auto paths = trace(nodes,kinks);
@@ -233,18 +266,32 @@ Json run(Predictor& model, const Json& job) {
     save(folder/"fibres.bin",paths);
     // The first read of any human geometry is after the trace is written.
     auto result = score(truth(folder/"truth.bin",n),paths,tolerance,seams);
-    return Json(Json::Object{
-        {"id",job.at("id")}, {"backend",Json(model.describe())}, {"windows",num(windows)},
+    const auto t3 = Clock::now();
+    Json::Object record{
+        {"id",job.at("id")}, {"backend",Json(model.describe())}, {"windows",num(timing.windows)},
         {"nodes_v",num(nodes[0].size())}, {"nodes_h",num(nodes[1].size())}, {"kinks",num(kinks)},
-        {"predict_ridge_s",seconds(t0,t1)}, {"link_s",seconds(t1,t2)},
-        {"save_score_s",seconds(t2,Clock::now())}, {"metrics",std::move(result)}
-    });
+        {"predict_ridge_s",seconds(t0,t1-timing.warmup)}, {"link_s",seconds(t1,t2)},
+        {"save_score_s",seconds(t2,t3)}, {"metrics",std::move(result)}
+    };
+    if (timed) {
+        const auto peak = model.pool_peak_bytes();
+        record.emplace("pool_peak_bytes",peak ? num(peak) : Json());
+        record.emplace("side",num(side));
+        record.emplace("network_s",num(timing.network_s));
+        record.emplace("warmup_s",num(std::chrono::duration<double>(timing.warmup).count()));
+        record.emplace("window_ms",Json(std::move(timing.window_ms)));
+    }
+    return Json(std::move(record));
 }
 
-void selftest() {
-    for (int n : {40,96,97,192,225,450}) {
+void check_partition(int side, std::size_t small, std::size_t large) {
+    const int core = side-2*border;
+    for (int n : {2,40,core-1,core,core+1,2*core,225,450}) {
         std::vector<double> seams;
-        auto tiles = partition(n,seams);
+        auto tiles = partition(n,core,seams);
+        check(seams.size()+1==tiles.size(),"invalid seam count");
+        if (n==225) check(tiles.size()==small,"incorrect small cube tiling");
+        if (n==450) check(tiles.size()==large,"incorrect large cube tiling");
         for (int i=-2; i<4*n-2; ++i) {
             auto x = .25*i;
             int owners = 0;
@@ -256,6 +303,13 @@ void selftest() {
         }
         check(reflect(-1,n)==1 && reflect(n,n)==n-2,"reflection error");
     }
+}
+
+void selftest() {
+    check_partition(96,4,8);
+    check_partition(128,3,5);
+    check_partition(160,2,4);
+    check_partition(192,2,3);
     Nodes nodes;
     for (int i=1; i<65; ++i)
         nodes[0].push_back({{float(i),5,2},{1,0,0},{0,0,1},1});
@@ -282,13 +336,17 @@ int main(int argc, char** argv) {
             selftest();
             return 0;
         }
-        check(argc==8,"usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON 128");
-        check(std::string(argv[7])=="128", "expected 128 cubed windows");
+        check(argc==8 || (argc==9 && std::string_view(argv[8])=="profile"),
+              "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE [profile]");
+        const int side = tile_side(argv[2],argv[7]);
+        const bool timed = argc==9;
         const auto jobs = wf::flow::read_json(argv[6]);
-        Predictor model(argv[1],argv[2],argv[3],argv[4],argv[5],128);
+        Predictor model(argv[1],argv[2],argv[3],argv[4],argv[5],side);
+        bool warm = timed;
         for (const auto& job : jobs.array()) {
             std::cerr << "  " << job.at("id").str() << std::endl;
-            std::cout << run(model,job).dump() << std::endl;
+            std::cout << run(model,job,side,timed,warm).dump() << std::endl;
+            warm = false;
         }
         return 0;
     } catch (const std::exception& e) {

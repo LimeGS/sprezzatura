@@ -3,6 +3,7 @@
 #include "wf/ridge.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -20,10 +21,15 @@ public:
               std::string checkpoint_pin, int side);
     ~Predictor();
     std::string describe() const;
+    /// Lifetime high-water mark for this predictor's CUDA allocation pool.
+    /// Zero when running the CPU reference.
+    std::size_t pool_peak_bytes() const;
 
     /// CT is contiguous uint8 ZYX. Returned families correspond to classes
     /// 1 and 2. Coordinates are XYZ in the full input tile, including halo.
-    std::array<std::vector<wf::flow::RidgeNode>, 2> predict(std::span<const std::uint8_t> ct, int border);
+    /// If supplied, accumulate synchronized network seconds through softmax.
+    std::array<std::vector<wf::flow::RidgeNode>, 2> predict(std::span<const std::uint8_t> ct, int border,
+                                                            double* network_s = nullptr);
 
 private:
     struct Impl;

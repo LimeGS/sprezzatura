@@ -64,6 +64,13 @@ else:
         d = root/"winding-surface"
         manifest = d/"winding_tiles.json"
         windows = 3 if conf["air"] == 2 else 1
+        plan = json.loads((d/"PLAN.json").read_bytes())
+        if plan["schema"] == "winding-surface-scroll-paged-v1":
+            windows = plan["count"]
+            for i, expected in enumerate(plan["pages"]):
+                page = d/f"windows-{i}.json"
+                assert sha(page) == expected
+                assert len(json.loads(page.read_bytes())) == min(2048, windows-2048*i)
         air = 1 if conf["air"] == 2 else 0
         sync = {"tile_count":windows,"overlap_edges":1 if windows>1 else 0}
         output(manifest, {"tiles":[],"sync":sync})
@@ -117,7 +124,14 @@ class ReplayTests(unittest.TestCase):
             "stream": {"air": air, "spacing_xyz": [1, 1, 1]},
         }
         if model == "winding" or solve:
-            plan.update(winding_plan="ct", recipe={"sheet_step": 1, "surface": {}})
+            plan.update(
+                winding_plan="PLAN.json", recipe={"sheet_step": 1, "surface": {}}
+            )
+            if model == "winding" and not (self.root / "PLAN.json").exists():
+                qr.write(
+                    self.root / "PLAN.json",
+                    {"schema": "winding-surface-scroll-v1", "windows": []},
+                )
         qr.write(self.plan, plan)
         with patch.dict(os.environ, {qr.PROFILE: "ambient-profile-must-not-leak"}):
             return qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
@@ -278,6 +292,74 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(
             set(report["metrics"]), {"fibres", "field", "mesh", "uv", "grid"}
         )
+
+    def paged_plan(self, count=1):
+        pages = []
+        for start in range(0, count, 2048):
+            page = self.root / f"windows-{len(pages)}.json"
+            qr.write(
+                page,
+                [
+                    {
+                        "id": f"w0000_0000_{i:04d}",
+                        "lo_zyx": [0, 0, 24 * i],
+                        "shape_zyx": [32] * 3,
+                    }
+                    for i in range(start, min(count, start + 2048))
+                ],
+            )
+            pages.append(qr.digest(page))
+        qr.write(
+            self.root / "PLAN.json",
+            {
+                "schema": "winding-surface-scroll-paged-v1",
+                "recipe": "atlas-winding-scroll-reduced-v1",
+                "ratio": 2,
+                "batch": 1,
+                "frame": "synthetic",
+                "voxel_spacing_um": 8,
+                "origin_xyz": [0, 0, 0],
+                "count": count,
+                "pages": pages,
+            },
+        )
+
+    def test_paged_winding_replay(self):
+        self.paged_plan(2049)
+        (self.root / "windows-2.json").write_bytes(b"stale")
+        report = self.run_fixture("winding")
+        self.assertTrue(report["passed"])
+        for arm in ("bf16", "profile"):
+            d = self.target / arm / "stream" / "winding-surface"
+            for name in ("PLAN.json", "windows-0.json", "windows-1.json"):
+                self.assertEqual(
+                    (d / name).read_bytes(), (self.root / name).read_bytes()
+                )
+            self.assertFalse((d / "windows-2.json").exists())
+
+    def test_corrupt_winding_page(self):
+        self.paged_plan()
+        (self.root / "windows-0.json").write_bytes(b"[{}]")
+        with self.assertRaisesRegex(ValueError, "winding page"):
+            self.run_fixture("winding")
+        self.assertFalse(self.target.exists())
+
+    def test_changed_winding_page_blocks_deployment(self):
+        self.paged_plan()
+        original = qr.products
+
+        def change_page(root, *args):
+            if root.name == "profile":
+                path = root.parent / "bf16/stream/winding-surface/windows-0.json"
+                path.write_bytes(b"[{}]")
+            return original(root, *args)
+
+        with (
+            patch.object(qr, "products", change_page),
+            self.assertRaisesRegex(ValueError, "changed during replay"),
+        ):
+            self.run_fixture("winding")
+        self.assertFalse((self.target / "deployment-profile.json").exists())
 
     def test_winding_pipeline(self):
         report = self.run_fixture("winding")

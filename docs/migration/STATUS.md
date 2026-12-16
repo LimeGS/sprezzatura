@@ -5,6 +5,24 @@ P01 is the first incomplete qualification gate. The full release remains open.
 
 ## Native dependency profiles · PR #72 · 15 December 2026
 
+At `3fecf5e9bce3`, the installed SDK passed 37 integration tests,
+seven solver binding tests and 25 prepared input tests. The 250 unit
+tests and rational pilot passed. The paged verifier now skips sorting
+exterior-only pages. Core still uses SciPy for constraint admission.
+Before that optimization, `99ecc4d365ec` passed 95 native CPU tests
+and 18 field SDK scripts. The local reader matched 288 Zarr v2 and
+408 regular v3 arrays. The recovery test preserved the last checkpoint
+after a forced kill and an injected disk error.
+
+The [restart replay](../../records/evidence/host-products-restart.json)
+matched 40 images and the field chunks across two paths. Of 59 host
+checks, 45 passed including ten intermediate states. Six failed, five
+did not run and three were blocked. The Atlas extension was blocked.
+Repeat with adequate disk, visible memory limits, pinned models and
+the pinned launcher. Deployed delivery and direct GPU execution remain open.
+
+### Earlier measurements
+
 The [CPU receipt](../../records/evidence/native-profiles-72.json) covers
 the tested tree at `63e5611e1d96`. The Release build passed
 95 native tests. The [separate packages](../guides/operations/native-package.md)

@@ -1,0 +1,6 @@
+# Python 3.12. Install a driver-compatible PyTorch 2.8 build first.
+torch==2.8.0
+numpy==2.3.5
+scipy==1.17.0
+tifffile==2026.12.12
+pytest==9.2.0

@@ -1,0 +1,7 @@
+*.sha256
+weights.bin
+*.npy
+*.npz
+*.nml
+*.tif
+*.bin

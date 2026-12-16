@@ -1,0 +1,13 @@
+Fibra 9 — entrenamiento de ejes de fibras
+Adapted from AFV V2 trainer, Qualzz, Apache License 2.0
+https://github.com/Qualzz/afv-fiber-9um-training-v2/tree/70b1f7bafe87872ba8c55d269a28adf229389bce
+The original license is in LICENSE. The 3D plan, model, training logic, optional
+geometry regularizer and loss definitions have been extracted, modified or
+rewritten. New code handles Dataset004, independent initialization, sparse
+supervision, review, evaluation and prediction. No upstream weights included.
+Third-party dependencies keep their own licenses.
+
+Data downloaded locally by the preparation script is subject to the original
+Vesuvius Challenge and EduceLab conditions at https://dl.ash2txt.org/LICENSE.txt
+Original data, derived annotations, local reviews and model checkpoints are not
+distributed with this code.

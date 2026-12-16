@@ -1,0 +1,6 @@
+{
+  "enc1_0_spatial": {"weights":"fp8", "activations":"fp8"},
+  "enc1_0_sum": {"precision":"fp32"},
+  "refine_n": {"precision":"fp32"},
+  "head": {"precision":"fp32"}
+}

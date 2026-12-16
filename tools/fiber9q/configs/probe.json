@@ -1,0 +1,49 @@
+{
+  "model": {
+    "widths": [
+      32,
+      64,
+      128,
+      192
+    ],
+    "depths": [
+      1,
+      2,
+      3,
+      3
+    ],
+    "expansion": 2,
+    "protect": [
+      "stem",
+      "refine"
+    ]
+  },
+  "side": 24,
+  "steps": 10000,
+  "accumulate": 2,
+  "seed": 301018,
+  "workers": 2,
+  "lr": 0.0003,
+  "decay": 0.01,
+  "clip": 1.0,
+  "warm": 0.7,
+  "ramp": 0.1,
+  "loss": {},
+  "distill_weight": 0.25,
+  "log_interval": 100,
+  "checkpoint_interval": 1000,
+  "ablations": [
+    [
+      0.5,
+      0.2
+    ],
+    [
+      0.7,
+      0.0
+    ]
+  ],
+  "budget": 256,
+  "warmup": 5,
+  "repeat": 20,
+  "windows": null
+}

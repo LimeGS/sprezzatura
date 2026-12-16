@@ -32,6 +32,11 @@ class OutputDistillation(unittest.TestCase):
         self.assertNotIn("output_adapter", self.base)
         self.assertEqual(adapter["windows"], 2)
         self.assertEqual(adapter["steps"], 16)
+        self.assertFalse(adapter["fp32_qdq"])
+        exact = qd.fit(
+            "winding", self.ref, self.pred, profile=dict(self.base, fp32_qdq=True)
+        )
+        self.assertTrue(exact["fp32_qdq"])
         self.assertEqual(len(adapter["factors"]), 1)
         factor = adapter["factors"][0]
         self.assertTrue(all(abs(x) <= 127 for x in factor["u"] + factor["v"]))

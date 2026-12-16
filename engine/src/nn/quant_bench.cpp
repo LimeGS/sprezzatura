@@ -129,21 +129,26 @@ void adapter_tests() {
         "model":"winding","side":2,"device":"cpu","checkpoint_sha256":"test",
         "layers":{"head":{"weights":"fp8"}},
         "output_adapter":{"schema":"winding-residual-v1","side":2,"device":"cpu",
-            "checkpoint_sha256":"test","accelerate":false,
+            "checkpoint_sha256":"test","accelerate":false,"fp32_qdq":false,
             "layers_sha256":"999424936ae3b1cfe5747203e1963fadee51b0eb86910e5994361f900f475b21",
             "factors":[{"u":[1,0,0,0,0],"v":[3,-1],"scale":0.5}]}
     })";
     quant::OutputAdapter(wf::flow::parse_json(raw)).apply(*b, p, t);
     check(!p.half && !t.half && b->download(p)[0] == .02f && b->download(t)[0] == -.0025f,
           "adapter clamp or precision");
+    const auto rejected = [](const std::string& changed) {
+        try {
+            (void)quant::OutputAdapter(wf::flow::parse_json(changed));
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
     auto changed = raw;
     changed.replace(changed.find("fp8"), 3, "bf16");
-    try {
-        (void)quant::OutputAdapter(wf::flow::parse_json(changed));
-    } catch (const std::exception&) {
-        return;
-    }
-    throw std::runtime_error("adapter reused across different profiles");
+    check(rejected(changed), "adapter reused across different profiles");
+    check(rejected(raw.substr(0, 1) + R"("fp32_qdq":true,)" + raw.substr(1)),
+          "adapter reused across operand staging modes");
 }
 
 void emit(Backend& b, const Tensor& x) {

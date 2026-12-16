@@ -102,6 +102,7 @@ def fit(model, teacher, student, *, profile, rank=1, steps=16):
         "device": profile["device"],
         "checkpoint_sha256": profile["checkpoint_sha256"],
         "accelerate": profile.get("accelerate", False),
+        "fp32_qdq": profile.get("fp32_qdq", False),
         "layers_sha256": hashlib.sha256(layers).hexdigest(),
         "windows": len(teacher),
         "steps": steps,

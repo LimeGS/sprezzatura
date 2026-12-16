@@ -47,6 +47,7 @@ public:
               a.at("checkpoint_sha256").str() == profile.at("checkpoint_sha256").str() &&
               a.at("device").str() == profile.at("device").str() &&
               a.at("accelerate").boolean() == (profile.has("accelerate") && profile.at("accelerate").boolean()) &&
+              a.at("fp32_qdq").boolean() == (profile.has("fp32_qdq") && profile.at("fp32_qdq").boolean()) &&
               !profile.at("layers").object().empty() &&
               a.at("layers_sha256").str() == digest(profile.at("layers").dump()));
         const auto& factors = a.at("factors").array();

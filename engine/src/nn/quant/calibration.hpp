@@ -3,8 +3,9 @@
 #include "wf/json.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <bit>
+#include <chrono>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -76,6 +77,36 @@ struct Observation {
     double sum_squared = 0;
     float max_abs = 0;
 
+    // Use one vote per window. The first window also covers small pilot studies.
+    std::vector<double> window_ms;
+    static double median_ms(std::vector<double> times) {
+        require(!times.empty(), "missing calibration time");
+        std::sort(times.begin(), times.end());
+        return (times[(times.size()-1)/2]+times[times.size()/2])/2;
+    }
+
+    Tensor measure(Backend& b, const Layer& layer, const Tensor& x) {
+        using Clock = std::chrono::steady_clock;
+        const bool first = window_ms.empty();
+        if (first) {
+            // The first call can include cuDNN algorithm selection.
+            const auto warmup = b.apply(layer, x);
+            b.wait();
+        }
+        Tensor y;
+        std::vector<double> times;
+        for (int i = 0; i < (first ? 3 : 1); ++i) {
+            y = {};
+            b.wait();
+            const auto start = Clock::now();
+            y = b.apply(layer, x);
+            b.wait();
+            times.push_back(std::chrono::duration<double, std::milli>(Clock::now()-start).count());
+        }
+        window_ms.push_back(median_ms(times));
+        return y;
+    }
+
     void observe(const Shape& s, const std::vector<float>& values) {
         require(input_max.size() == s.c && values.size() == s.count(), "bad input shape");
         const auto v = s.voxels();
@@ -111,7 +142,7 @@ inline std::shared_ptr<Observations> calibrate(Backend& b, const Weights& weight
     b.benchmark_dispatch = [stats, &b](const Layer& layer, const Tensor& x) {
         auto& entry = stats->at(layer.precision_name);
         entry.observe(x.shape, b.download(x));
-        auto y = b.apply(layer, x);
+        auto y = entry.measure(b, layer, x);
         entry.macs = y.shape.voxels()*entry.params;
         return y;
     };
@@ -130,6 +161,7 @@ inline std::string calibration_json(const Observations& stats, const std::string
     bool first = true;
     for (const auto& [key, e] : stats) {
         require(e.calls == windows && e.input_count > 0, "missing or repeated activation for " + key);
+        require(e.window_ms.size() == windows, "missing or repeated timing for " + key);
         if (!first) out << ',';
         first = false;
         auto hist = e.histogram;
@@ -137,6 +169,7 @@ inline std::string calibration_json(const Observations& stats, const std::string
         out << quote_json(key) << ":{\"input_max\":" << numbers(e.input_max)
             << ",\"input_histogram\":" << numbers(hist)
             << ",\"weight_max\":" << numbers(e.weight_max) << ",\"params\":" << e.params
+            << ",\"cost_ms\":" << Observation::median_ms(e.window_ms) << ",\"cost_samples\":" << windows+2
             << ",\"macs\":" << e.macs << ",\"shape\":" << numbers(e.shape)
             << ",\"max_abs\":" << e.max_abs << ",\"rms\":" << std::sqrt(e.sum_squared/double(e.input_count))
             << ",\"elements\":" << e.input_count/windows << '}';

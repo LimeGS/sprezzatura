@@ -81,8 +81,14 @@ void profile_tests() {
     obs.observe({1,2,1,1,2}, {8,4,4,std::numeric_limits<float>::max()});
     check(obs.input_max[0] == 16 && obs.input_max[1] == std::numeric_limits<float>::max() &&
           obs.histogram[0] == 1 && obs.histogram[4079] == 1, "streaming maxima and bins");
+    obs.window_ms = {9, 3};
     const auto metadata = parse_json(calibration_json({{"test", obs}}, "qual", "cpu", "test", 64, "hash", 2));
     check(metadata.at("layers").at("test").at("input_histogram").array().size() == 4080, "histogram width");
+    check(metadata.at("layers").at("test").at("cost_ms").number() == 6 &&
+          metadata.at("layers").at("test").at("cost_samples").size_value() == 4, "median layer cost");
+    obs.window_ms.pop_back();
+    check(rejects([&] { calibration_json({{"test", obs}}, "qual", "cpu", "test", 64, "hash", 2); }),
+          "accepted missing layer time");
     check(rejects([&] { validate_identity(metadata, "qual", "cpu", 64, "other"); }), "accepted wrong digest");
     check(rejects([&] { validate_identity(metadata, "qual", "cpu", 128, "hash"); }), "accepted wrong side");
     check(rejects([&] { quant::parse(parse_json(R"({"weights":"fp8","activations":"bad"})"), original); }),
@@ -99,6 +105,11 @@ void profile_tests() {
     auto layer = b->convolution(ws.begin()->second, nullptr, {1,1,1}, {0,0,0}, false);
     layer.precision_name = "encoder.stages.0.blocks.0.conv1.conv";
     const auto input = b->upload({1,2,1,1,2}, values.data());
+    Observation timed;
+    const auto expected = b->download(b->apply(layer, input));
+    for (int i = 0; i < 2; ++i)
+        check(b->download(timed.measure(*b, layer, input)) == expected, "timing changed output");
+    check(timed.window_ms.size() == 2 && timed.window_ms.front() > 0, "layer timing coverage");
     auto output = b->download(b->benchmark_apply(layer, input));
     check(output[0] == 3 && output[2] == -3 && states->at(layer.precision_name).calls == 1,
           "named weight-only dispatch");

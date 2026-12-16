@@ -288,6 +288,35 @@ int main(int argc, char** argv) {
     expect(code == 130, "cancel stops the follower with 128 + SIGINT, got " + std::to_string(code));
     expect(sprezzatura::run({"doctor"}).ok(), "the next call runs after a cancel");
 
+    // Concurrent host std::cout writing sees neither rdbuf() mutation nor output mixing.
+    {
+        std::ostringstream host_cout;
+        auto* saved_buf = std::cout.rdbuf(host_cout.rdbuf());
+        std::atomic<bool> stop_chatter{false};
+        std::atomic<bool> rdbuf_changed{false};
+        std::thread host_writer([&] {
+            for (int i = 0; !stop_chatter.load(std::memory_order_relaxed) && i < 2000; ++i) {
+                if (std::cout.rdbuf() != host_cout.rdbuf()) rdbuf_changed.store(true);
+                std::cout << "host:" << i << '\n';
+            }
+        });
+        auto wf_help = sprezzatura::run({"wfrows", "--help"});
+        expect(wf_help.ok() && wf_help.json.find("sprezzatura-native") != std::string::npos,
+               "wfrows --help returns via explicit stream");
+        for (int i = 0; i < 4; ++i) {
+            const auto doc = sprezzatura::run({"doctor"});
+            expect(doc.ok() && doc.json.find("binary_sha256") != std::string::npos,
+                   "doctor succeeds during concurrent std::cout writes");
+        }
+        stop_chatter.store(true, std::memory_order_relaxed);
+        host_writer.join();
+        std::cout.rdbuf(saved_buf);
+        expect(!rdbuf_changed.load(), "libsprezzatura did not mutate std::cout.rdbuf()");
+        expect(host_cout.str().find("sprezzatura-native") == std::string::npos &&
+                   host_cout.str().find("binary_sha256") == std::string::npos,
+               "SDK output did not leak into host std::cout");
+    }
+
     fs::remove_all(scratch);
     if (failures) return 1;
     std::cout << "sdk: " << commands.size() << " commands, PASS\n";

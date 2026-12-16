@@ -20,14 +20,14 @@ using Size = std::size_t;
 
 WF_NN_FN float from_bf16(std::uint16_t bits) {
     const std::uint32_t wide = std::uint32_t(bits) << 16;
-    float out;
+    float out = 0.0f;
     memcpy(&out, &wide, 4);
     return out;
 }
 
 // Round to nearest, ties to even.
 WF_NN_FN std::uint16_t to_bf16(float value) {
-    std::uint32_t bits;
+    std::uint32_t bits = 0;
     memcpy(&bits, &value, 4);
     if ((bits & 0x7fffffffu) > 0x7f800000u) return 0x7fc0;
     bits += 0x7fffu + ((bits >> 16) & 1u);
@@ -39,7 +39,7 @@ WF_NN_FN std::uint16_t to_half(float value) {
 #ifdef __CUDA_ARCH__
     return __half_as_ushort(__float2half(value));
 #else
-    std::uint32_t x;
+    std::uint32_t x = 0;
     memcpy(&x, &value, 4);
     const std::uint32_t sign = x >> 16 & 0x8000u;
     x &= 0x7fffffffu;
@@ -68,7 +68,7 @@ WF_NN_FN float from_half(std::uint16_t bits) {
     return __half2float(__ushort_as_half(bits));
 #else
     const std::uint32_t sign = std::uint32_t(bits & 0x8000u) << 16, e = bits >> 10 & 31u, m = bits & 0x3ffu;
-    std::uint32_t x;
+    std::uint32_t x = 0;
     if (e == 0) {
         const float small = float(m)*5.9604644775390625e-8f;  // m * 2^-24
         memcpy(&x, &small, 4);
@@ -78,7 +78,7 @@ WF_NN_FN float from_half(std::uint16_t bits) {
     } else {
         x = sign | (e+112) << 23 | m << 13;
     }
-    float out;
+    float out = 0.0f;
     memcpy(&out, &x, 4);
     return out;
 #endif

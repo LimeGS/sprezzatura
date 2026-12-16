@@ -13,6 +13,7 @@ set_target_properties(wf_cpu PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 wf_flags(wf_cpu)
+wf_strict_conversions(wf_cpu)
 
 if(WF_QUAL)
   add_library(wf_qual SHARED "${WF_UPSTREAM_QUAL_SPLINE}")
@@ -36,6 +37,7 @@ if(WF_CT)
   target_compile_features(wf_ct PUBLIC cxx_std_20)
   set_target_properties(wf_ct PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(wf_ct)
+  wf_strict_conversions(wf_ct)
   install(TARGETS wf_ct LIBRARY DESTINATION lib)
   install(FILES include/wf/ct.h DESTINATION include/wf)
 endif()
@@ -62,6 +64,7 @@ add_library(wf_solver SHARED ${WF_SOLVER_SOURCES})
 target_link_libraries(wf_solver PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads)
 set_target_properties(wf_solver PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 wf_flags(wf_solver)
+wf_strict_conversions(wf_solver)
 install(TARGETS wf_solver LIBRARY DESTINATION lib)
 install(FILES
   include/wf/attributes.h include/wf/error.h

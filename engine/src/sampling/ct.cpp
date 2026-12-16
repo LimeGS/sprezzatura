@@ -93,7 +93,7 @@ bool gather(wf_ct_read_v1 read, void* context, std::vector<Query>& queries,
     std::sort(queries.begin(), queries.end(), [](const Query& a, const Query& b) {
         return a.key < b.key;
     });
-    for (size_t first = 0, end; first < queries.size(); first = end) {
+    for (size_t first = 0, end = 0; first < queries.size(); first = end) {
         Index lo = queries[first].s.lower, hi{}, shape{};
         end = first;
         while (end < queries.size() && queries[first].key == queries[end].key) {

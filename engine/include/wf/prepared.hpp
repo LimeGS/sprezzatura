@@ -45,19 +45,19 @@ struct State {
 /// Spill mode uses a private scratch file per vector. With spill=false,
 /// storage stays resident. Indexing never exposes pointers into the mutable
 /// cache. Copies allocate independent backing stores.
-class PagedVector {
+class PagedVector {  // NOLINT(cppcoreguidelines-special-member-functions)
     struct Cache;
     std::unique_ptr<Cache> cache_;
     std::size_t count_ = 0;
     Vector resident_;
     double read(std::size_t i) const;
     void write(std::size_t i, double x);
-    struct Cell {
+    struct Cell {  // NOLINT(cppcoreguidelines-special-member-functions)
         PagedVector& owner;
         std::size_t i;
         operator double() const { return owner.read(i); }
         void operator=(double x) const { owner.write(i, x); }
-        void operator=(const Cell& other) const { owner.write(i, other); }
+        void operator=(const Cell& other) const { owner.write(i, other); }  // NOLINT(cert-oop54-cpp)
     };
 
 public:

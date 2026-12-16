@@ -145,6 +145,19 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/sanitized" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
+      - name: Check instrumented ThreadSanitizer and gcov line coverage
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build "$RUNNER_TEMP/tsan" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/tsan" -R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
+          rm -rf "$RUNNER_TEMP/tsan"
+          cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build "$RUNNER_TEMP/cov" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
+          python -I tools/ci/run_coverage.py --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
+          rm -rf "$RUNNER_TEMP/cov"
       - name: Retain the pilot for private evaluation only
         if: github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

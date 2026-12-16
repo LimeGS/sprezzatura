@@ -68,12 +68,12 @@ public:
         layer.transposed = transposed;
         layer.in = weight.shape[transposed ? 0 : 1];
         layer.out = weight.shape[transposed ? 1 : 0];
-        for (int a = 0; a < 3; ++a) layer.kernel[a] = int(weight.shape[2+a]);
+        for (std::size_t a = 0; a < 3; ++a) layer.kernel[a] = int(weight.shape[2+a]);
         layer.stride = stride;
         layer.pad = pad;
         layer.dilation = dilation;
         need(!bias || (bias->shape.size() == 1 && bias->data.size() == layer.out), "invalid convolution bias");
-        for (int a = 0; a < 3; ++a) {
+        for (std::size_t a = 0; a < 3; ++a) {
             need(stride[a] >= 1 && pad[a] >= 0 && layer.kernel[a] >= 1 && dilation[a] >= 1,
                  "invalid convolution geometry");
             need(!transposed || (layer.kernel[a] == stride[a] && !pad[a] && dilation[a] == 1),
@@ -111,7 +111,7 @@ public:
         need(s.c == layer.in, "convolution input channels differ");
         const Size in[3]{s.d, s.h, s.w};
         Size out[3];
-        for (int a = 0; a < 3; ++a) {
+        for (std::size_t a = 0; a < 3; ++a) {
             if (layer.transposed) out[a] = in[a]*Size(layer.stride[a]);
             else {
                 const Size reach = Size(layer.dilation[a])*Size(layer.kernel[a]-1)+1;

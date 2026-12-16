@@ -42,7 +42,7 @@ static_assert(spill_terms <= std::numeric_limits<std::uint32_t>::max());
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
 
 struct ScratchClose {
-    void operator()(std::FILE* f) const { std::fclose(f); }
+    void operator()(std::FILE* f) const { (void)std::fclose(f); }
 };
 using ScratchFile = std::unique_ptr<std::FILE, ScratchClose>;
 }  // namespace
@@ -66,15 +66,15 @@ template<class T> class PageCache {
     void transfer(Page& page, bool writing) {
         auto* data = reinterpret_cast<char*>(page.values.data());
         std::size_t left = sizeof(T) * width;
-        auto offset = page.index * left;
+        auto offset = static_cast<off_t>(page.index * left);
         const int fd = ::fileno(file.get());
         while (left) {
             const auto n = writing ? ::pwrite(fd, data, left, offset) : ::pread(fd, data, left, offset);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) throw std::runtime_error(std::is_same_v<T, double>
                 ? "field scratch IO failed" : "index scratch IO failed");
-            left -= n;
-            offset += n;
+            left -= static_cast<std::size_t>(n);
+            offset += static_cast<off_t>(n);
             data += n;
         }
     }
@@ -111,8 +111,8 @@ public:
     explicit PageCache(std::size_t n) {
         // Sparse zero-filled backing. An allocation failure is an IO error
         // on write, never a SIGBUS from touching an overcommitted mapping.
-        if (!file || ::ftruncate(::fileno(file.get()), ((n + width - 1) / width)
-                * width * sizeof(T)) < 0)
+        if (!file || ::ftruncate(::fileno(file.get()),
+                                 static_cast<off_t>(((n + width - 1) / width) * width * sizeof(T))) < 0)
             throw std::runtime_error(std::is_same_v<T, double>
                 ? "field scratch unavailable" : "index scratch unavailable");
     }
@@ -141,7 +141,10 @@ PagedVector::PagedVector(std::size_t n, bool spill) : count_(n) {
 }
 
 PagedVector::~PagedVector() = default;
-PagedVector::PagedVector(PagedVector&& other) noexcept : PagedVector() { swap(other); }
+PagedVector::PagedVector(PagedVector&& other) noexcept
+    : cache_(std::move(other.cache_)),
+      count_(std::exchange(other.count_, 0)),
+      resident_(std::move(other.resident_)) {}
 PagedVector::PagedVector(const PagedVector& other)
     : PagedVector(other.size(), other.cache_ != nullptr) {
     for (std::size_t i = 0; i < count_; ++i) write(i, other.read(i));
@@ -225,8 +228,8 @@ class RowData {
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) throw std::runtime_error("row scratch read failed");
             dest += n;
-            offset += n;
-            bytes -= n;
+            offset += static_cast<std::size_t>(n);
+            bytes -= static_cast<std::size_t>(n);
         }
     }
 
@@ -547,7 +550,7 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
         for (std::size_t j = 0; j < rows(); ++j) {
             touched.clear();
             for (const auto& term : row_at(j, buffer).terms)
-                if (!fixed_[term.index]) touched.push_back(term.index / width);
+                if (!fixed_[term.index]) touched.push_back(static_cast<std::uint32_t>(term.index / width));
             std::sort(touched.begin(), touched.end());
             touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
             std::uint32_t prior = 0;
@@ -617,7 +620,7 @@ void Problem::partition(std::size_t width, std::size_t workers, std::size_t fact
             for (std::size_t x = 0; x < n; ++x) {
                 const auto left = x / factor;
                 const auto span = std::min(factor, n - 1 - left * factor);
-                const double t = span ? static_cast<double>(x % factor) / span : 0;
+                const double t = span ? static_cast<double>(x % factor) / static_cast<double>(span) : 0;
                 axes[d].push_back({left, t});
             }
         }
@@ -697,7 +700,8 @@ template<class V> void Problem::correct_block(V& field, std::size_t block) const
     Problem local;
     if (file_) local.file_ = std::make_shared<RowFile>(count);
     local.shape_ = {1, 1, end - begin};
-    local.fixed_.assign(fixed_.begin() + begin, fixed_.begin() + end);
+    local.fixed_.assign(fixed_.begin() + static_cast<std::ptrdiff_t>(begin),
+                        fixed_.begin() + static_cast<std::ptrdiff_t>(end));
     local.anchors_ = PagedVector(end - begin, file_ != nullptr);
     local.diagonal_ = PagedVector(end - begin, file_ != nullptr);
     for (auto i = begin; i < end; ++i) local.diagonal_[i - begin] = diagonal_[i];
@@ -752,7 +756,7 @@ std::span<const Term> Problem::transfer(std::size_t i, std::array<Term, 8>& scra
         if (axes_[d].empty()) {
             point.left = x / factor_;
             const auto span = std::min(factor_, shape_[d] - 1 - point.left * factor_);
-            point.fraction = span ? static_cast<double>(x % factor_) / span : 0;
+            point.fraction = span ? static_cast<double>(x % factor_) / static_cast<double>(span) : 0;
         } else point = axes_[d][x];
         const auto [left, t] = point;
         const auto previous = length;

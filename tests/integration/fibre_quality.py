@@ -77,6 +77,17 @@ class SheetJumpTest(unittest.TestCase):
             sheet.consensus_shift(flipped, cp)["consensus_jumps"],
         )
 
+    def test_consensus_workers_give_the_same_result(self):
+        cp = sheet.ConsensusParams(sheet_spacing=SCENE.spacing)
+        curves_ = TRACERS["sheet_jumper"]
+        one, three = (sheet.consensus_shift(curves_, cp, w) for w in (1, 3))
+        for key in ("consensus_jumps", "curves_with_most_consensus_jumps"):
+            self.assertEqual(one[key], three[key])
+        # Partial sums change the rounding of the lengths only.
+        self.assertAlmostEqual(
+            one["consensus_scored_length_vox"], three["consensus_scored_length_vox"], 6
+        )
+
     def test_field_labelling_samples_a_volume(self):
         z = np.arange(40, dtype=float)[:, None, None] * np.ones((1, 8, 8))
         label = sheet.field_label(z, sheet_step=10.0)

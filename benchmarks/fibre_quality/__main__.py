@@ -65,6 +65,9 @@ def main(argv=None):
         "--sheet-spacing", type=float, help="voxels between sheets; enables consensus"
     )
     sc.add_argument("--radius", type=float, default=2.0)
+    sc.add_argument(
+        "--workers", type=int, default=1, help="processes for the consensus measurement"
+    )
     sc.add_argument("--out", type=Path, required=True)
 
     dm = sub.add_parser("demo", help="score the planted synthetic tracers")
@@ -121,6 +124,7 @@ def main(argv=None):
         label_name,
         a.sheet_spacing,
         reference.RefParams(radius=a.radius),
+        workers=a.workers,
     )
     report.write(result, a.out)
     sys.stdout.write(report.summary(result))

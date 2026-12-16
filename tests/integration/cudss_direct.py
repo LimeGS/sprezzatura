@@ -15,8 +15,41 @@ from scipy.sparse.linalg import spsolve
 from winding_field.flattening import slim_cuda
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.ci import bench_slim_direct as bench
 from tools.ci import check_cudss_direct as probe
 from tools.ci import direct_slim as native
+
+
+class TimingBounds(unittest.TestCase):
+    def test_disjoint_times(self):
+        row = dict.fromkeys(native.TIMINGS, 0.0)
+        row.update(seconds=10, setup_s=3, iteration_s=6, factor_s=5, compile_s=1)
+        stats = bench.bounds([row])
+        bounds = stats["ceiling_if_only_this_phase_changes"]
+        self.assertEqual(stats["target_s"], 1)
+        self.assertEqual(bounds["factor_s"], 2)
+        self.assertEqual(bounds["iteration_s"], 2.5)
+        self.assertEqual(bounds["setup_s"], 10 / 7)
+        for mutation in (
+            {"iteration_s": 8},
+            {"compile_s": 4},
+            {"search_s": 2},
+            {"host_setup_s": -1},
+            {"seconds": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                bench.bounds([row | mutation])
+        with self.assertRaises(ValueError):
+            bench.bounds([])
+
+    def test_paired_residuals(self):
+        rows = [
+            dict.fromkeys(native.TIMINGS, 0.0)
+            | dict(seconds=total, setup_s=setup, iteration_s=1)
+            for total, setup in ((10, 9), (11, 1), (14, 6))
+        ]
+        bounds = bench.bounds(rows)["ceiling_if_only_this_phase_changes"]
+        self.assertEqual(bounds["setup_s"], 11 / 8)
 
 
 class ProbeCriteria(unittest.TestCase):
@@ -192,6 +225,17 @@ class HostComparison(unittest.TestCase):
                     self.assertAlmostEqual(
                         metrics["final_energy"], 8.00051277984696, places=8
                     )
+
+    def test_permuted_vertex_and_face_order(self):
+        rng = np.random.default_rng(421)
+        xyz, faces, seed = probe.sheet(19, 23, warped=True, perforated=True)
+        order = rng.permutation(len(xyz))
+        mapped = np.argsort(order)[faces[rng.permutation(len(faces))]]
+        for k in range(3):
+            mapped[k::3] = np.roll(mapped[k::3], k, axis=1)
+        mesh = (xyz[order], mapped.astype(np.int32), seed[order])
+        result = self.run_host(mesh, 2, 0)
+        self.assertGreater(probe.quality(mesh, result, 2, 0)["min_signed_area"], 0)
 
     def test_rejected_trials_keep_last_accepted_chart(self):
         mesh = (probe.XYZ, probe.FACES, probe.SEED)

@@ -5,6 +5,12 @@ P01 is the first incomplete qualification gate. The full release remains open.
 
 ## Direct SLIM follow-up · 15 December 2026
 
+Against `b1e55e82b0ea`, [host topology](slim-direct.md#cpu-topology-experiment)
+was 1.41–1.62 times faster on three synthetic grids. All seven arrays
+matched. The 14 host tests passed. The extended GPU check now collects a
+warm profile. The [conditional bounds](slim-direct.md#conditional-limits-from-the-recorded-l4-solves)
+use older CuPy measurements. Direct GPU speedup remains unmeasured.
+
 On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
 checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
 sheet and two-sheet CLI replay passed locally. All 40 flatten and render

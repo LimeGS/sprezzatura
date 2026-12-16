@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -69,6 +71,7 @@ template<class T> struct Buffer {
 struct Module {
     nvrtcProgram program = nullptr;
     CUmodule code = nullptr;
+    CUfunction local{}, matrix{}, rhs{}, flip{}, trial{}, energy{}, reduction{};
     Module() = default;
     Module(const Module&) = delete;
     Module& operator=(const Module&) = delete;
@@ -77,14 +80,10 @@ struct Module {
         if (program) nvrtcDestroyProgram(&program);
     }
 
-    void compile(const char* source) {
-        int device = 0;
-        cudaDeviceProp props{};
-        check(cudaGetDevice(&device));
-        check(cudaGetDeviceProperties(&props, device));
-        const auto arch = "--gpu-architecture=sm_" + std::to_string(10 * props.major + props.minor);
+    std::vector<char> compile(int sm) {
+        const auto arch = "--gpu-architecture=sm_" + std::to_string(sm);
         const char* options[] = {"--std=c++11", "--fmad=false", arch.c_str()};
-        check(nvrtcCreateProgram(&program, source, "slim_cuda.cu", 0, nullptr, nullptr));
+        check(nvrtcCreateProgram(&program, wf_slim_kernels, "slim_cuda.cu", 0, nullptr, nullptr));
         if (nvrtcCompileProgram(program, 3, options) != NVRTC_SUCCESS) {
             size_t size = 0;
             check(nvrtcGetProgramLogSize(program, &size));
@@ -96,20 +95,44 @@ struct Module {
         check(nvrtcGetCUBINSize(program, &size));
         std::vector<char> blob(size);
         check(nvrtcGetCUBIN(program, blob.data()));
-        check(cuModuleLoadData(&code, blob.data()));
+        return blob;
     }
 
-    template<class... Args> void call(const char* name, int count, Args... args) {
-        CUfunction kernel;
-        check(cuModuleGetFunction(&kernel, code, name));
+    void load() {
+        int device = 0;
+        cudaDeviceProp props{};
+        check(cudaGetDevice(&device));
+        check(cudaGetDeviceProperties(&props, device));
+        const int sm = 10 * props.major + props.minor;
+        // This library embeds one immutable source and one set of FP64 flags.
+        // Keep only compiled bytes across calls. Modules and functions must
+        // belong to the current CUDA context, including after a device reset.
+        static std::mutex mutex;
+        static std::map<int, std::shared_ptr<const std::vector<char>>> binaries;
+        std::shared_ptr<const std::vector<char>> image;
+        {
+            std::lock_guard lock(mutex);
+            auto& slot = binaries[sm];
+            if (!slot) slot = std::make_shared<const std::vector<char>>(compile(sm));
+            image = slot;
+        }
+        check(cuModuleLoadData(&code, image->data()));
+        check(cuModuleGetFunction(&local, code, "local_step"));
+        check(cuModuleGetFunction(&matrix, code, "assemble_matrix"));
+        check(cuModuleGetFunction(&rhs, code, "assemble_rhs"));
+        check(cuModuleGetFunction(&flip, code, "flip_step"));
+        check(cuModuleGetFunction(&trial, code, "trial_uv"));
+        check(cuModuleGetFunction(&energy, code, "energy_faces"));
+        check(cuModuleGetFunction(&reduction, code, "wf_reduce"));
+    }
+
+    template<class... Args> void call(CUfunction kernel, int count, Args... args) {
         void* parameters[] = {&count, &args...};
         check(cuLaunchKernel(kernel, blocks(count), 1, 1, 256, 1, 1, 0, nullptr, parameters, nullptr));
     }
 
     // Each vertex has two scalar threads but the kernel expects the vertex count.
-    template<class... Args> void pairs(const char* name, int n, Args... args) {
-        CUfunction kernel;
-        check(cuModuleGetFunction(&kernel, code, name));
+    template<class... Args> void pairs(CUfunction kernel, int n, Args... args) {
         void* parameters[] = {&n, &args...};
         check(cuLaunchKernel(kernel, blocks(2 * n), 1, 1, 256, 1, 1, 0, nullptr, parameters, nullptr));
     }
@@ -128,7 +151,7 @@ class Device {
         double *output = first.ptr;
         int count = nf;
         while (count > 1) {
-            module.call("wf_reduce", count, input, output, minimum);
+            module.call(module.reduction, count, input, output, minimum);
             count = static_cast<int>(blocks(count));
             input = output;
             output = (input == first.ptr) ? second.ptr : first.ptr;
@@ -140,7 +163,7 @@ class Device {
     }
 
     double energy(double* current) {
-        module.call("energy_faces", nf, indices.ptr, grad.ptr, area.ptr, current, energies.ptr);
+        module.call(module.energy, nf, indices.ptr, grad.ptr, area.ptr, current, energies.ptr);
         return reduce(energies.ptr, 0);
     }
 
@@ -166,7 +189,7 @@ public:
         rhs_offsets.upload(mesh.rhs_offsets.data());
         rhs_refs.upload(mesh.rhs_refs.data());
         const auto start = Clock::now();
-        module.compile(wf_slim_kernels);
+        module.load();
         result.compile_s = elapsed(start);
         memory.sample();
     }
@@ -174,10 +197,10 @@ public:
     double initial_energy() { return energy(uv.ptr); }
 
     void assemble() {
-        module.call("local_step", nf, indices.ptr, grad.ptr, uv.ptr, terms.ptr);
-        module.call("assemble_matrix", nnz, offsets.ptr, refs.ptr, rows.ptr, cols.ptr, grad.ptr,
+        module.call(module.local, nf, indices.ptr, grad.ptr, uv.ptr, terms.ptr);
+        module.call(module.matrix, nnz, offsets.ptr, refs.ptr, rows.ptr, cols.ptr, grad.ptr,
                     area.ptr, terms.ptr, values.ptr);
-        module.pairs("assemble_rhs", n, rhs_offsets.ptr, rhs_refs.ptr, grad.ptr,
+        module.pairs(module.rhs, n, rhs_offsets.ptr, rhs_refs.ptr, grad.ptr,
                      area.ptr, terms.ptr, uv.ptr, rhs.ptr);
         if (auto* trace = memory.result.trace) {
             values.download(trace);
@@ -198,12 +221,12 @@ public:
     }
 
     double bound() {
-        module.call("flip_step", nf, indices.ptr, uv.ptr, solution.ptr, steps.ptr);
+        module.call(module.flip, nf, indices.ptr, uv.ptr, solution.ptr, steps.ptr);
         return reduce(steps.ptr, 1);
     }
 
     double trial(double step) {
-        module.pairs("trial_uv", n, uv.ptr, solution.ptr, step, candidate.ptr);
+        module.pairs(module.trial, n, uv.ptr, solution.ptr, step, candidate.ptr);
         const double total = energy(candidate.ptr);
         if (auto* trace = memory.result.trace) {
             candidate.download(trace + nnz + 4ULL * n);

@@ -10,6 +10,8 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Native runtime profiles
 
+- Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA
+  binaries in a loaded plugin and measure performance by phase.
 - Assemble the cuDSS matrix by vertex, record the SLIM backend and verify
   both rendered sheets in the extended GPU check.
 - Reject incomplete operation evidence and requested backend mismatches.

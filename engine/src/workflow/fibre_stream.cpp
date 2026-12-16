@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -68,6 +69,7 @@ struct Settings {
     // Arc lengths in micrometres of the same-fibre pairs that the ridge tracer writes.
     std::vector<double> pair_lags{250, 500, 1000, 2000};
     SheetLock lock;
+    std::string precision_profile_sha256;
     std::string digest; // SHA-256 of the recipe as read
 };
 
@@ -225,10 +227,12 @@ class Worker : public stream::Worker {
     static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
                                             const std::string& device, const Path& stage,
                                             const Settings& s) {
-        return {executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
+        std::vector<std::string> args{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
                 "--stream", std::to_string(s.window), std::to_string(s.border),
                 std::to_string(s.batch), s.precision, s.engine,
                 s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};
+        if (!s.precision_profile_sha256.empty()) args.push_back(s.precision_profile_sha256);
+        return args;
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
@@ -1447,7 +1451,9 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     require(provider.is_absolute(), "the provider path must be absolute");
     const ArrayReader* reader = nullptr;
     std::unique_ptr<ArrayReader> owner;
-    const auto s = parse(config, reader, owner);
+    auto s = parse(config, reader, owner);
+    if (const char* profile = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE"); profile && *profile)
+        s.precision_profile_sha256 = file_hash(profile);
     std::vector<std::string> names;
     for (std::size_t at = 0; at <= devices.size();) {
         const auto end = std::min(devices.find(',', at), devices.size());
@@ -1557,6 +1563,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["border"] = whole(s.border);
     report["batch"] = whole(s.batch);
     report["precision"] = Json(s.precision);
+    if (!s.precision_profile_sha256.empty())
+        report["precision_profile_sha256"] = Json(s.precision_profile_sha256);
     report["engine"] = Json(s.engine);
     report["air"] = whole(std::uint64_t(s.air));
     report["devices"] = whole(names.size());

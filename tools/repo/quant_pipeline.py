@@ -1,0 +1,796 @@
+"""Offline precision calibration, constrained search and independent verification."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from . import quant_bench, quant_dataset, quant_distill, quant_replay
+    from . import quant_geometry as geo
+    from . import quant_search as search
+else:
+    import quant_bench
+    import quant_dataset
+    import quant_distill
+    import quant_geometry as geo
+    import quant_replay
+    import quant_search as search
+
+
+def digest(path):
+    with Path(path).open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
+
+
+def encoded(data):
+    return json.dumps(
+        data, allow_nan=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def fingerprint(data):
+    return hashlib.sha256(encoded(data)).hexdigest()
+
+
+def save(path, data):
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(encoded(data) + b"\n")
+    os.replace(f.name, path)
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def forward_median(timing):
+    times = timing["forward_ms"]
+    # The first window can include initialization of convolution and GEMM plans.
+    return statistics.median(times[1:] or times)
+
+
+def aggregate(rows):
+    check(rows, "empty evaluation split")
+    penalties = [float(r["penalty"]) for r in rows]
+    check(all(math.isfinite(x) and x >= 0 for x in penalties), "invalid penalty")
+    return {
+        "passed": all(r["passed"] for r in rows),
+        "penalty": max(penalties),
+        "windows": rows,
+    }
+
+
+def protected_maps(reference, prediction, border, phase):
+    """Match the stream intervention before gradients and phase rounding."""
+    if not border and not phase:
+        return prediction
+    result = reference.copy() if border else prediction.copy()
+    if border:
+        core = (slice(None),) + (slice(border, -border),) * 3
+        result[core] = prediction[core]
+    if phase:
+        result[1] = reference[1]
+    return result
+
+
+def combine_reconstruction(row, reconstruction):
+    row["reconstruction"] = reconstruction
+    row["passed"] = row["passed"] and reconstruction["passed"]
+    row["penalty"] = max(row["penalty"], reconstruction["penalty"])
+    row["violations"].extend(
+        "reconstruction: " + v for v in reconstruction["violations"]
+    )
+
+
+class Study:
+    def __init__(self, args):
+        self.args = a = args
+        self.root = a.output
+        self.root.mkdir(parents=True, exist_ok=True)
+        if a.stage == "validate":
+            check(
+                (self.root / "candidate.json").is_file(), "optimize before validation"
+            )
+        self.manifest = quant_dataset.load_manifest(a.dataset)
+        self.side = s = self.manifest["side"]
+        check(0 <= a.border < s // 2, "invalid border")
+        check(
+            a.model != "qual" or (a.border >= 8 and a.border % 2 == 0 and s % 64 == 0),
+            "Qual requires a multiple of 64 and even border >= 8",
+        )
+        check(
+            not a.accelerate or a.device.startswith("cuda:"),
+            "accelerated mode requires CUDA",
+        )
+        check(a.budget > 0, "positive search budget required")
+        self.worker = a.worker or a.binary.with_name("sprezzatura-nn")
+        limits = dict(geo.DEFAULT_LIMITS[a.model])
+        for pair in a.limit:
+            name, value = pair.split("=", 1)
+            check(name in limits, f"unknown {a.model} limit {name}")
+            limits[name] = float(value)
+        check(
+            all(math.isfinite(x) and x >= 0 for x in limits.values()), "invalid limit"
+        )
+        self.dual = bool(a.reference_border or a.protect_phase)
+        check(
+            not a.adaptive or a.overlap_power == 1,
+            "adaptive retries require the original overlap weights",
+        )
+        check(0 <= a.reference_border < s // 2, "invalid reference border")
+        check(
+            not self.dual or a.objective in ("quality", "experimental"),
+            "two full forwards require the quality or experimental objective",
+        )
+        check(
+            a.model == "winding"
+            or not (
+                self.dual or a.distill or a.reconstruction_plan or a.overlap_power != 1
+            ),
+            "only Winding supports these map corrections",
+        )
+        check(
+            bool(a.coordinator) == bool(a.reconstruction_plan),
+            "supply both coordinator and reconstruction plan",
+        )
+        self.plans = read(a.reconstruction_plan) if a.reconstruction_plan else {}
+        if a.reconstruction_plan:
+            allowed = {
+                r["sha256"]
+                for r in self.manifest["windows"]
+                if r["split"] in ("search", "validation")
+            }
+            check(
+                isinstance(self.plans, dict)
+                and self.plans
+                and self.plans.keys() <= allowed,
+                "reconstruction plans must identify search or validation crops by digest",
+            )
+        self.adapters = {}
+        self.info = {
+            "fp32_qdq": a.device == "cpu" and not a.legacy_qdq,
+            "distill": a.distill,
+            "reference_border": a.reference_border,
+            "protect_phase": a.protect_phase,
+            "overlap_power": a.overlap_power,
+            "coordinator_sha256": digest(a.coordinator) if a.coordinator else None,
+            "plans_sha256": fingerprint(self.plans),
+            "model": a.model,
+            "side": s,
+            "device": a.device,
+            "border": a.border,
+            "checkpoint_sha256": digest(a.checkpoint),
+            "binary_sha256": digest(a.binary),
+            "worker_sha256": digest(self.worker) if a.model == "qual" else None,
+            "dataset_sha256": digest(a.dataset),
+            "accelerate": a.accelerate,
+            "limits": limits,
+            "code": {
+                Path(f).name: digest(f)
+                for f in (
+                    __file__,
+                    quant_bench.__file__,
+                    geo.__file__,
+                    search.__file__,
+                    search.quant_cost.__file__,
+                    quant_dataset.__file__,
+                    quant_distill.__file__,
+                    quant_replay.__file__,
+                )
+            },
+        }
+        self.info["settings"] = {
+            k: v for k, v in os.environ.items() if k.startswith("SPREZZATURA_NN_")
+        }
+        identity = self.root / "study.json"
+        if identity.exists():
+            check(
+                read(identity) == self.info,
+                "study inputs changed, choose a fresh output directory",
+            )
+        else:
+            check(not any(self.root.iterdir()), "unexpected files in output directory")
+            save(identity, self.info)
+        self.base = [
+            a.binary.resolve(),
+            a.device,
+            a.model,
+            a.checkpoint.resolve(),
+            str(s),
+        ]
+        self.maps = 2 if a.model == "qual" else 5
+        self.inputs = {}
+        self.refs = {}
+        self.cal = None
+
+    def windows(self, split):
+        return [r for r in self.manifest["windows"] if r["split"] == split]
+
+    def stage(self, split):
+        if split not in self.inputs:
+            records = self.windows(split)
+            check(records, f"missing {split} windows")
+            path = self.root / (split + ".raw")
+            with path.open("wb") as dst:
+                for row in records:
+                    data = Path(row["path"]).read_bytes()
+                    check(
+                        len(data) == self.side**3
+                        and hashlib.sha256(data).hexdigest() == row["sha256"],
+                        "CT changed during staging",
+                    )
+                    dst.write(data)
+                    if self.warmup(split):
+                        dst.write(data)
+            self.inputs[split] = path
+        return self.inputs[split]
+
+    def warmup(self, split):
+        # A single-window packed comparison needs a second, warm pass on
+        # both arms. Larger splits already omit the cold time from the median.
+        return (
+            self.args.accelerate
+            and split != "calibration"
+            and len(self.windows(split)) == 1
+        )
+
+    def forward(self, split, mode, output, extra=None):
+        cmd = self.base + [mode] + ([extra] if extra else [])
+        count = len(self.windows(split))
+        warmup = int(self.warmup(split))
+        source = self.stage(split)
+        t0 = time.perf_counter()
+        with (
+            (
+                tempfile.TemporaryFile(dir=self.root) if warmup else output.open("wb")
+            ) as dst,
+            source.open("rb") as src,
+        ):
+            proc = subprocess.run(
+                cmd,
+                stdin=src,
+                stdout=dst,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if proc.returncode:
+                raise RuntimeError(proc.stderr[-4000:])
+            if warmup:
+                dst.seek(self.maps * self.side**3 * 4)
+                with output.open("wb") as out:
+                    shutil.copyfileobj(dst, out)
+        shape = (count, self.maps, self.side, self.side, self.side)
+        check(
+            output.stat().st_size == math.prod(shape) * 4, "invalid native map length"
+        )
+        times = [
+            float(t) for t in re.findall(r"forward_ms\s+([0-9.eE+-]+)", proc.stderr)
+        ]
+        check(
+            len(times) == count + warmup and all(0 < t < math.inf for t in times),
+            "missing window timing",
+        )
+        counts = [int(t) for t in re.findall(r"accelerated_total (\d+)", proc.stderr)]
+        check(len(counts) == count + warmup, "missing dispatch counters")
+        timing = {
+            "accelerated_calls": counts[-1] - (counts[0] if warmup else 0),
+            "extra_warmup": bool(warmup),
+            "process_s": time.perf_counter() - t0,
+            "forward_ms": times[warmup:],
+            "log": proc.stderr[-2048:],
+        }
+        return np.memmap(output, mode="r", dtype="=f4", shape=shape), timing
+
+    def calibrate(self):
+        path = self.root / "calibration.json"
+        if not path.exists():
+            temp = self.root / "observations.tmp"
+            maps, timing = self.forward(
+                "calibration", "calibrate", self.root / "calibration.bin", temp
+            )
+            check(
+                all(np.isfinite(cube).all() for cube in maps),
+                "nonfinite calibration maps",
+            )
+            cal = read(temp)
+            check(
+                cal["layers"] and cal["windows"] == len(maps),
+                "calibration coverage mismatch",
+            )
+            cal["study_sha256"] = fingerprint(self.info)
+            save(self.root / "calibration-timing.json", timing)
+            del maps
+            if self.args.distill:
+                cal["teacher_sha256"] = digest(self.root / "calibration.bin")
+            else:
+                (self.root / "calibration.bin").unlink()
+            save(path, cal)
+            temp.unlink()
+        self.cal = read(path)
+        check(
+            self.cal["study_sha256"] == fingerprint(self.info), "unrelated calibration"
+        )
+        for key in ("model", "side", "device", "checkpoint_sha256"):
+            check(self.cal[key] == self.info[key], "calibration metadata mismatch")
+        if self.args.distill:
+            check(
+                digest(self.root / "calibration.bin") == self.cal["teacher_sha256"],
+                "changed teacher",
+            )
+        return self.cal
+
+    def profile(self, layers):
+        base = dict(
+            self.info,
+            schema="sprezzatura-precision-v1",
+            status="candidate",
+            layers=layers,
+            backend=self.cal["backend"],
+            calibration_sha256=fingerprint(self.cal),
+        )
+
+        if self.args.distill and any(
+            v["weights"] != "bf16" or v["activations"] != "bf16"
+            for v in layers.values()
+        ):
+            key = fingerprint(base)
+            if key not in self.adapters:
+                with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                    path = Path(tmp) / "base.json"
+                    save(path, self.raw_profile(base))
+                    student, _ = self.forward(
+                        "calibration", "profile", Path(tmp) / "student.bin", path
+                    )
+                    teacher = np.memmap(
+                        self.root / "calibration.bin",
+                        mode="r",
+                        dtype="=f4",
+                        shape=student.shape,
+                    )
+                    self.adapters[key] = quant_distill.fit(
+                        "winding", teacher, student, profile=base
+                    )
+                    del student, teacher
+            base["output_adapter"] = self.adapters[key]
+        return base
+
+    @staticmethod
+    def raw_profile(profile):
+        # The offline driver already has the exact paired reference. Apply
+        # protection here, and let the native stream pay for its own second pass.
+        return dict(profile, reference_border=0, protect_phase=False)
+
+    def reference(self, split):
+        if split not in self.refs:
+            path = self.root / (split + "-bf16.bin")
+            metadata = self.root / (split + "-baseline.json")
+            if metadata.exists() and path.exists():
+                timing = read(metadata)
+                check(digest(path) == timing["sha256"], "changed BF16 reference")
+                shape = (
+                    len(self.windows(split)),
+                    self.maps,
+                    self.side,
+                    self.side,
+                    self.side,
+                )
+                self.refs[split] = np.memmap(path, mode="r", dtype="=f4", shape=shape)
+                return self.refs[split]
+            check(
+                not any((self.root / (split + "-scores")).glob("*.json")),
+                "missing BF16 reference for cached scores",
+            )
+            ref, timing = self.forward(split, "bf16", path)
+            timing["sha256"] = digest(path)
+            self.refs[split] = ref
+            save(self.root / (split + "-baseline.json"), timing)
+        return self.refs[split]
+
+    def reference_ms(self, split):
+        self.reference(split)
+        timing = read(self.root / (split + "-baseline.json"))
+        times = timing["forward_ms"]
+        check(
+            len(times) == len(self.windows(split))
+            and all(0 < t < math.inf for t in times),
+            "invalid BF16 timings",
+        )
+        return forward_median(timing)
+
+    def evaluate(self, layers, split="search"):
+        profile = self.profile(layers)
+        key = fingerprint(profile)
+        directory = self.root / (split + "-scores")
+        directory.mkdir(exist_ok=True)
+        dest = directory / (key + ".json")
+        ref = self.reference(split)
+        baseline_sha256 = digest(self.root / (split + "-baseline.json"))
+        if dest.exists():
+            cached = read(dest)
+            check(
+                cached["profile_sha256"] == key
+                and cached.get("baseline_sha256") == baseline_sha256
+                and [r["sha256"] for r in cached["windows"]]
+                == [r["sha256"] for r in self.windows(split)],
+                "corrupt score cache",
+            )
+            if cached.get("unsupported"):
+                return cached
+            return dict(cached, **aggregate(cached["windows"]))
+        with tempfile.TemporaryDirectory(dir=self.root) as d:
+            path = Path(d) / "candidate.json"
+            save(path, self.raw_profile(profile))
+            pred, timing = self.forward(split, "profile", Path(d) / "maps.bin", path)
+            rows = []
+            for item, x, y in zip(self.windows(split), ref, pred, strict=True):
+                y = protected_maps(
+                    x, y, self.args.reference_border, self.args.protect_phase
+                )
+                row = geo.evaluate(
+                    self.args.model,
+                    x,
+                    y,
+                    self.args.border,
+                    self.worker,
+                    self.args.device,
+                    self.info["limits"],
+                )
+                if item["sha256"] in self.plans:
+                    plan = dict(
+                        self.plans[item["sha256"]],
+                        overlap_power=self.args.overlap_power,
+                    )
+                    check(
+                        digest(item["path"]) == item["sha256"],
+                        "reconstruction CT changed",
+                    )
+                    result = quant_replay.score_maps(
+                        self.args.coordinator,
+                        plan,
+                        Path(item["path"]),
+                        x,
+                        y,
+                        Path(d) / str(len(rows)),
+                    )
+                    combine_reconstruction(row, result)
+                rows.append(dict(row, sha256=item["sha256"]))
+            del pred
+        timing["reference_pass_required"] = self.dual
+        result = dict(
+            aggregate(rows),
+            timing=timing,
+            profile_sha256=key,
+            baseline_sha256=baseline_sha256,
+        )
+        if self.args.accelerate and timing["accelerated_calls"] != len(layers) * len(
+            rows
+        ):
+            result.update(
+                passed=False, penalty=max(2.0, result["penalty"]), unsupported=True
+            )
+        if self.args.accelerate and timing["forward_ms"]:
+            result["latency_ms"] = forward_median(timing)
+        save(dest, result)
+        print(
+            f"{split}: {len(layers)} layers, pass={result['passed']}, penalty={result['penalty']:.5g}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return result
+
+    def sensitivity(self):
+        a = self.args
+        history = search.sensitivity(
+            self.cal,
+            self.evaluate,
+            budget=a.sensitivity_budget,
+            objective=a.objective,
+            formats=a.formats,
+            native_only=a.accelerate,
+        )
+        save(self.root / "sensitivity.json", history)
+        return history
+
+    def optimize(self, history=None):
+        a = self.args
+
+        def score_candidate(config):
+            raw = self.evaluate(config)
+            if self.dual and baseline_ms is not None:
+                raw = dict(raw, latency_ms=raw["latency_ms"] + baseline_ms)
+            if not a.adaptive:
+                return raw
+            policy = geo.fit_policy(raw["windows"])
+            evaluation = dict(raw, passed=acceptable(raw, policy, a.max_retry))
+            retries = policy["calibration"]["fallback_fraction"]
+            evaluation["retry_fraction"] = retries
+            if baseline_ms is not None and not self.dual:
+                evaluation["latency_ms"] = raw["latency_ms"] + retries * baseline_ms
+            return evaluation
+
+        reference_ms = (
+            self.reference_ms("search")
+            if a.accelerate or a.objective == "speed-quality"
+            else None
+        )
+        baseline_ms = reference_ms if a.accelerate else None
+        layers, trials = search.optimize(
+            self.cal,
+            score_candidate,
+            objective=a.objective,
+            baseline_ms=baseline_ms,
+            reference_ms=reference_ms,
+            native_only=a.accelerate,
+            budget=a.budget,
+            formats=a.formats,
+            sensitivity_history=history,
+        )
+        save(self.root / "search.json", trials)
+        if a.objective == "speed-quality":
+            save(self.root / "frontier.json", search.quant_cost.frontier(trials))
+        # Keep the best rejected trial for diagnosis. Never promote it as a passing profile.
+        feasible = bool(layers)
+        if not feasible:
+            rejected = [
+                t
+                for t in trials
+                if t.get("layers") and not t["result"].get("unsupported")
+            ]
+            check(rejected, "no supported quantized candidate was evaluated")
+            trial = min(rejected, key=lambda t: t["result"]["penalty"])
+            layers = search.expand(self.cal, trial["layers"])
+        control = search.smoothing_control(layers)
+        if control and a.device == "cpu":
+            with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+                path = Path(tmp) / "control.json"
+                save(path, self.raw_profile(self.profile(control)))
+                test, _ = self.forward(
+                    "search", "profile", Path(tmp) / "test.bin", path
+                )
+                if "search" not in self.refs:
+                    self.reference("search")
+                exact = all(
+                    np.array_equal(x.view("u4"), y.view("u4"))
+                    for x, y in zip(test, self.refs["search"], strict=True)
+                )
+                save(
+                    self.root / "search-control.json",
+                    {"bitwise_equal": exact, "layers": sorted(control)},
+                )
+                check(exact or a.legacy_qdq, "SmoothQuant identity control failed")
+                del test
+        score = self.evaluate(layers)
+        policy = geo.fit_policy(score["windows"]) if a.adaptive else None
+        chosen = dict(
+            self.profile(layers),
+            objective=a.objective,
+            adaptive=policy,
+            max_retry=a.max_retry,
+            search_passed=bool(feasible and acceptable(score, policy, a.max_retry)),
+            search_score=score["profile_sha256"],
+        )
+        lock = self.root / "holdout.json"
+        check(
+            not lock.exists() or read(lock) == fingerprint(chosen),
+            "holdout locked to another candidate",
+        )
+        save(self.root / "selection.json", {"candidate_sha256": fingerprint(chosen)})
+        save(self.root / "candidate.json", chosen)
+        return chosen
+
+    def validate(self):
+        chosen = read(self.root / "candidate.json")
+        check(
+            read(self.root / "selection.json")["candidate_sha256"]
+            == fingerprint(chosen),
+            "changed candidate since optimization",
+        )
+        base = self.profile(chosen["layers"])
+        check(
+            chosen.keys()
+            == base.keys()
+            | {"objective", "adaptive", "max_retry", "search_passed", "search_score"},
+            "unexpected candidate keys",
+        )
+        for key, value in base.items():
+            check(chosen[key] == value, f"changed candidate {key}")
+        search_score = self.evaluate(chosen["layers"])
+        check(
+            search_score["profile_sha256"] == chosen["search_score"],
+            "candidate changed since search",
+        )
+        policy = chosen.get("adaptive")
+        if policy is not None:
+            check(
+                policy == geo.fit_policy(search_score["windows"]),
+                "policy changed after search",
+            )
+        dest = self.root / "validation.json"
+        lock = self.root / "holdout.json"
+        if lock.exists():
+            check(
+                read(lock) == fingerprint(chosen),
+                "holdout already used by another candidate",
+            )
+        else:
+            save(lock, fingerprint(chosen))
+        score = self.evaluate(chosen["layers"], "validation")
+        audit = geo.audit_policy(policy, score["windows"]) if policy else None
+        ok = (
+            chosen["search_passed"]
+            and acceptable(search_score, policy, chosen["max_retry"])
+            and acceptable(score, policy, chosen["max_retry"])
+        )
+        speed = {}
+        if chosen["objective"] == "speed-quality":
+            baseline = self.reference_ms("validation")
+            retry = audit["fallback_fraction"] if audit else 0
+            speed = search.quant_cost.model(
+                self.cal["layers"], chosen["layers"], baseline, retry
+            )
+            if self.args.accelerate and not score.get("unsupported"):
+                speed["estimated_retry_fraction"] = retry
+                speed["measured_speedup"] = baseline / (
+                    score["latency_ms"] + retry * baseline
+                )
+                ok = ok and speed["measured_speedup"] > 1
+            else:
+                ok = ok and speed["modeled_speedup"] > 1
+        status = "validated" if ok else "rejected"
+        report = dict(
+            score,
+            raw_passed=score["passed"],
+            speed=speed,
+            accepted=ok,
+            adaptive_audit=audit,
+            status=status,
+            candidate_sha256=fingerprint(chosen),
+        )
+        save(dest, report)
+        save(
+            self.root / "profile.json",
+            dict(chosen, status=status, validation_sha256=fingerprint(report)),
+        )
+        return report
+
+
+def acceptable(score, policy, max_retry):
+    if score.get("unsupported"):
+        return False
+    if not policy:
+        return score["passed"]
+    audit = geo.audit_policy(policy, score["windows"])
+    return (
+        audit["false_negatives"] == 0
+        and audit["accepted_count"] > 0
+        and audit["fallback_fraction"] <= max_retry
+    )
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "stage", choices=("calibrate", "sensitivity", "optimize", "validate", "run")
+    )
+    p.add_argument("--binary", type=Path, required=True)
+    p.add_argument(
+        "--worker",
+        type=Path,
+        help="sprezzatura-nn beside the quant executable by default",
+    )
+    p.add_argument("--model", required=True, choices=("qual", "winding"))
+    p.add_argument("--device", default="cpu")
+    p.add_argument("--dataset", type=Path, required=True)
+    p.add_argument("--checkpoint", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument(
+        "--objective",
+        choices=(
+            "quality",
+            "memory",
+            "balanced",
+            "throughput",
+            "experimental",
+            "speed-quality",
+        ),
+        default="balanced",
+    )
+    p.add_argument("--budget", type=int, default=32)
+    p.add_argument(
+        "--sensitivity-budget", type=int, help="default probes every eligible layer"
+    )
+    p.add_argument("--formats", default="fp8,nvfp4")
+    p.add_argument("--border", type=int, default=8)
+    p.add_argument("--limit", action="append", default=[], metavar="METRIC=VALUE")
+    p.add_argument(
+        "--accelerate",
+        action="store_true",
+        help="enable CUDA dispatch and measured latency ranking",
+    )
+    p.add_argument("--adaptive", action="store_true")
+    p.add_argument(
+        "--legacy-qdq", action="store_true", help="Reproduce BF16 upload after CPU Q/DQ"
+    )
+    p.add_argument(
+        "--reference-border",
+        type=int,
+        default=0,
+        help="Winding reference rim, requires a second forward",
+    )
+    p.add_argument(
+        "--protect-phase",
+        action="store_true",
+        help="Use BF16 phase, requires a second forward",
+    )
+    p.add_argument("--overlap-power", type=int, choices=(1, 2), default=1)
+    p.add_argument(
+        "--distill",
+        action="store_true",
+        help="Fit an int8 low-rank adapter on Winding calibration only",
+    )
+    p.add_argument("--coordinator", type=Path)
+    p.add_argument(
+        "--reconstruction-plan",
+        type=Path,
+        help="JSON mapping crop SHA256 to native Winding recipe and tile_sign",
+    )
+    p.add_argument("--max-retry", type=float, default=0.25)
+    a = p.parse_args()
+    check(0 <= a.max_retry <= 1, "invalid retry fraction")
+    # One writer per study. A concurrent trial must never replace a staged input.
+    import fcntl
+
+    a.output.mkdir(parents=True, exist_ok=True)
+    fd = os.open(a.output, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        execute(a)
+    finally:
+        os.close(fd)
+
+
+def execute(a):
+    study = Study(a)
+    study.calibrate()
+    history = None
+    if a.stage in ("sensitivity", "run"):
+        history = study.sensitivity()
+    if a.stage in ("optimize", "run"):
+        path = study.root / "sensitivity.json"
+        if history is None and path.exists():
+            history = read(path)
+        study.optimize(history)
+    if a.stage in ("validate", "run"):
+        report = study.validate()
+        print(
+            json.dumps(
+                {
+                    "status": report["status"],
+                    "report": str(study.root / "validation.json"),
+                }
+            )
+        )
+    else:
+        print(study.root)
+
+
+if __name__ == "__main__":
+    main()

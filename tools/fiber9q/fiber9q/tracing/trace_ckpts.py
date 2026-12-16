@@ -130,6 +130,50 @@ def _walk(root, policy, latest, scheduled):
     return result
 
 
+def _lineage(cohort, root, last):
+    """Read one pinned snapshot and verify every scheduled S1A entry."""
+    final = last["step"]
+    cfg = v2.config()
+    policy = _policy(cohort, root, verify_windows=True)
+    last_candidate, _, state = _restore(root, policy, last)
+    records = list(state["earlier_validations"])
+    steps = list(range(cfg["valid_every"], final, cfg["valid_every"]))
+    if final % cfg["valid_every"] == 0 or final == cfg["steps"]:
+        steps.append(final)
+        records.append(last)
+    elif last["score"] is not None:
+        raise ValueError("unexpected V2 score on an unscheduled step")
+    if [e["step"] for e in records] != steps or any(
+        e["score"] is None for e in records
+    ):
+        raise ValueError("incomplete V2 validation history")
+    for e in records:
+        _candidate(root, e)
+    ranked = sorted(records, key=lambda r: -r["score"])
+    # During training best.json may already describe a later snapshot.
+    if (
+        final == cfg["steps"]
+        and json.loads((root / "best.json").read_text()) != ranked[0]
+    ):
+        raise ValueError("best pointer conflicts with V2 validation history")
+    scheduled = dict(zip(steps, records, strict=True))
+    return policy, state, scheduled, ranked, last_candidate
+
+
+def _verified_steps(root, policy, scheduled, chosen, verified):
+    """Read only selected files. Each must carry the matching history prefix."""
+    steps = list(scheduled)
+    records = list(scheduled.values())
+    for step in chosen:
+        if step not in verified:
+            entry = scheduled[step]
+            candidate, _, snapshot = _restore(root, policy, entry)
+            if snapshot["earlier_validations"] != records[: steps.index(step)]:
+                raise ValueError("inconsistent V2 validation history")
+            verified[step] = candidate
+    return [verified[step] for step in chosen]
+
+
 def select(
     cohort: Cohort,
     v1: Path,
@@ -158,31 +202,10 @@ def select(
     v1_step = _v1_config()["steps"]
     ref = Candidate(f"V1-{v1_step:06d}", Path(v1), v1_sha, v1_step, None)
     _reference(ref, cohort)
-    policy = _policy(cohort, root, verify_windows=True)
-    last_candidate, _, state = _restore(root, policy, last)
-    records = list(state["earlier_validations"])
-    steps = list(range(cfg["valid_every"], final, cfg["valid_every"]))
-    if final % cfg["valid_every"] == 0 or final == cfg["steps"]:
-        steps.append(final)
-        records.append(last)
-    elif last["score"] is not None:
-        raise ValueError("unexpected V2 score on an unscheduled step")
-    if [e["step"] for e in records] != steps or any(
-        e["score"] is None for e in records
-    ):
-        raise ValueError("incomplete V2 validation history")
-    for e in records:
-        _candidate(root, e)
-    ranked = sorted(records, key=lambda r: -r["score"])
+    policy, state, scheduled, ranked, last_candidate = _lineage(cohort, root, last)
+    steps = list(scheduled)
     if not ranked and selection in ("best", "validated"):
         raise ValueError("V2 has not reached its first scheduled validation")
-    # During training best.json may already describe a later snapshot.
-    if (
-        final == cfg["steps"]
-        and json.loads((root / "best.json").read_text()) != ranked[0]
-    ):
-        raise ValueError("best pointer conflicts with V2 validation history")
-    scheduled = dict(zip(steps, records, strict=True))
     verified = {final: last_candidate}
     if selection == "top3":
         chosen = list(dict.fromkeys([e["step"] for e in ranked[:3]] + [final]))
@@ -209,14 +232,7 @@ def select(
                 chosen = sorted(verified)
             if not set(chosen).issubset(verified):
                 raise ValueError("requested step was not saved in the active lineage")
-    for step in chosen:
-        if step not in verified:
-            entry = scheduled[step]
-            candidate, _, snapshot = _restore(root, policy, entry)
-            if snapshot["earlier_validations"] != records[: steps.index(step)]:
-                raise ValueError("inconsistent V2 validation history")
-            verified[step] = candidate
-    return [ref, *(verified[step] for step in chosen)]
+    return [ref, *_verified_steps(root, policy, scheduled, chosen, verified)]
 
 
 def export_candidate(

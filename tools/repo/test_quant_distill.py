@@ -30,6 +30,7 @@ class OutputDistillation(unittest.TestCase):
             "999424936ae3b1cfe5747203e1963fadee51b0eb86910e5994361f900f475b21",
         )
         self.assertNotIn("output_adapter", self.base)
+        self.assertEqual(adapter["surface_input"], "scaled")
         self.assertEqual(adapter["windows"], 2)
         self.assertEqual(adapter["steps"], 16)
         self.assertFalse(adapter["fp32_qdq"])
@@ -57,6 +58,7 @@ class OutputDistillation(unittest.TestCase):
             ("winding", self.pred[1:], self.base),
             ("winding", self.pred, dict(self.base, output_adapter={})),
             ("winding", self.pred, dict(self.base, layers={})),
+            ("winding", self.pred, dict(self.base, surface_input="other")),
             ("winding", self.pred, dict(self.base, side=32)),
         ]:
             with self.assertRaises(ValueError):

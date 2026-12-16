@@ -403,6 +403,73 @@ def score_maps(binary, plan, raw, reference, candidate, output):
     }
 
 
+def stream_audit(root, model, receipt, manifest=None):
+    """Count actual network use. One replay process serves one device in batches of one."""
+    if model == "qual":
+        n = receipt["windows"]["predicted"]
+        edges = 0
+        log = (root / "fibres.stderr").read_bytes()
+        marker = b"Qual adaptive BF16 retry"
+    else:
+        stream = read(root / "winding.stdout")
+        sync = read(manifest)["sync"]
+        check(
+            stream["status"] == "READY"
+            and stream["windows_kept"] == 0
+            and stream["windows_inferred"] == stream["windows"] == sync["tile_count"]
+            and 0 <= stream["air_windows"] <= stream["windows"]
+            and stream["sync"] == sync,
+            "invalid winding stream counts",
+        )
+        n = stream["windows_inferred"] - stream["air_windows"]
+        # Native synchronisation creates an edge only for nonzero coupling
+        # of overlapping tiles with nonzero probability on shared samples.
+        edges = sync["overlap_edges"]
+        log = (root / "winding.stderr").read_bytes()
+        marker = b"Winding adaptive BF16 retry"
+    retries = log.count(marker)
+    protected = log.count(b"Winding protected BF16 pass")
+    check(0 <= retries <= n and 0 <= protected <= n, "invalid BF16 worker counts")
+    return {
+        "predicted": n,
+        "fallback_count": retries,
+        "fallback_fraction": retries / n if n else None,
+        "accepted_count": n - retries,
+        "protected_passes": protected,
+        "overlap_edges": edges,
+    }
+
+
+def stream_violations(config, runs):
+    ref, actual = (runs[k]["stream_audit"] for k in ("bf16", "profile"))
+    failed = []
+    if (
+        ref["predicted"] != actual["predicted"]
+        or ref["protected_passes"]
+        or ref["fallback_count"]
+    ):
+        failed.append("inconsistent BF16 control")
+    if actual["accepted_count"] == 0:
+        failed.append("no candidate window used")
+    dual = bool(config.get("reference_border") or config.get("protect_phase"))
+    if actual["protected_passes"] != (actual["predicted"] if dual else 0):
+        failed.append("protected BF16 pass count")
+    adaptive = config.get("adaptive") is not None
+    if adaptive:
+        limit = config["max_retry"]
+        check(0 <= limit <= 1, "invalid adaptive retry budget")
+        if actual["fallback_fraction"] is None or actual["fallback_fraction"] > limit:
+            failed.append("adaptive BF16 retry budget")
+    elif actual["fallback_count"]:
+        failed.append("unexpected BF16 retry")
+    if config.get("overlap_power", 1) == 2 and (
+        adaptive
+        or any(r["accepted_count"] < 2 or r["overlap_edges"] < 1 for r in (ref, actual))
+    ):
+        failed.append("unverified non-air overlap")
+    return failed
+
+
 def replay(binary, worker, profile, plan, output):
     plan = plan.resolve(strict=True)
     binary, worker, profile = (
@@ -562,6 +629,9 @@ def replay(binary, worker, profile, plan, output):
             "stream precision or checkpoint mismatch",
         )
         run["receipt_sha256"] = digest(receipt)
+        run["stream_audit"] = stream_audit(
+            root, model, identity, manifest if model == "winding" else None
+        )
         if solve:
             resolved = dict(recipe, ct=str(ct))
             if model == "winding":
@@ -592,6 +662,7 @@ def replay(binary, worker, profile, plan, output):
     a, b = exported
     report["metrics"] = compare(a, b, recipe if solve else None)
     report["violations"] = violations(report["metrics"], limits)
+    report["violations"].extend(stream_violations(config, report["runs"]))
     report["passed"] = not report["violations"]
     write(output / "comparison.json", report)
     if report["passed"] and solve:

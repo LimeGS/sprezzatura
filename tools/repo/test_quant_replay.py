@@ -54,6 +54,8 @@ else:
     ident = dict(checkpoint_sha256=sha(flag("checkpoint")))
     if action == "fibres":
         root.mkdir()
+        if profile and conf["air"] == 3:
+            print("Qual adaptive BF16 retry",file=sys.stderr)
         output(root/"fibres.json", dict(**device, **ident, windows={"predicted":1}, status="TRACED", worker_exit="clean"))
         (root/"pairs.bin").write_bytes(b"SPZPAIR1"+bytes(32))
         length = 1 if profile and conf["air"] == 1 else 2
@@ -61,7 +63,16 @@ else:
     elif action == "winding":
         d = root/"winding-surface"
         manifest = d/"winding_tiles.json"
-        output(manifest, {"tiles":[]})
+        windows = 3 if conf["air"] == 2 else 1
+        air = 1 if conf["air"] == 2 else 0
+        sync = {"tile_count":windows,"overlap_edges":1 if windows>1 else 0}
+        output(manifest, {"tiles":[],"sync":sync})
+        print(json.dumps(dict(status="READY",windows_kept=0,windows=windows,windows_inferred=windows,air_windows=air,sync=sync)))
+        if profile and conf["air"] == 3:
+            print("Winding adaptive BF16 retry",file=sys.stderr)
+        if profile and conf["air"] == 2:
+            for _ in range(windows-air):
+                print("Winding protected BF16 pass",file=sys.stderr)
         ident.update(provider_sha256=sha(flag("provider")), plan_sha256=sha(d/"PLAN.json"),
                      runtime={"devices":{"cpu":device}})
         output(d/"winding_receipt.json", dict(identity=ident, manifest_sha256=sha(manifest)))
@@ -85,7 +96,7 @@ class ReplayTests(unittest.TestCase):
         self.plan = self.root / "plan"
         self.target = self.root / "results"
 
-    def run_fixture(self, model="qual", air=0, solve=False):
+    def run_fixture(self, model="qual", air=0, solve=False, **profile):
         qr.write(
             self.profile,
             {
@@ -97,6 +108,7 @@ class ReplayTests(unittest.TestCase):
                 "status": "validated",
                 "side": 64,
                 "border": 8,
+                **profile,
             },
         )
         plan = {
@@ -193,6 +205,54 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "validated"):
             qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
         self.assertFalse(self.target.exists())
+
+    def test_observed_retry_fraction(self):
+        root = self.root
+        (root / "fibres.stderr").write_text("Qual adaptive BF16 retry\n")
+        profile = qr.stream_audit(root, "qual", {"windows": {"predicted": 4}})
+        (root / "fibres.stderr").write_text("")
+        bf16 = qr.stream_audit(root, "qual", {"windows": {"predicted": 4}})
+        runs = {"bf16": {"stream_audit": bf16}, "profile": {"stream_audit": profile}}
+        policy = {"adaptive": {"threshold": 0.6}, "max_retry": 0.25}
+        self.assertEqual(qr.stream_violations(policy, runs), [])
+        policy["max_retry"] = 0.2
+        self.assertEqual(
+            qr.stream_violations(policy, runs), ["adaptive BF16 retry budget"]
+        )
+
+    def test_retry_only_not_promoted(self):
+        report = self.run_fixture(
+            "winding", air=3, adaptive={"threshold": 0.1}, max_retry=0.25
+        )
+        self.assertIn("no candidate window used", report["violations"])
+        self.assertIn("adaptive BF16 retry budget", report["violations"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
+
+    def test_all_retries_even_permissive_budget(self):
+        report = self.run_fixture(
+            "qual", air=3, solve=True, adaptive={"threshold": 0.1}, max_retry=1
+        )
+        self.assertIn("no candidate window used", report["violations"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
+
+    def test_overlap_requires_coupled_windows(self):
+        report = self.run_fixture("winding", overlap_power=2)
+        self.assertIn("unverified non-air overlap", report["violations"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
+
+    def test_confirmed_overlap_with_protection(self):
+        report = self.run_fixture("winding", air=2, overlap_power=2, protect_phase=True)
+        self.assertTrue(report["passed"])
+        audit = report["runs"]["profile"]["stream_audit"]
+        self.assertEqual(audit["predicted"], 2)
+        self.assertEqual(audit["protected_passes"], 2)
+        self.assertEqual(audit["overlap_edges"], 1)
+        self.assertTrue((self.target / "deployment-profile.json").exists())
+
+    def test_missing_protection_fails(self):
+        report = self.run_fixture("winding", reference_border=2)
+        self.assertIn("protected BF16 pass count", report["violations"])
+        self.assertFalse((self.target / "deployment-profile.json").exists())
 
     def test_fibre_drift(self):
         report = self.run_fixture(air=1)

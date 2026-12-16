@@ -55,6 +55,18 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(arms["101"], [1, 0, 1, 1, 1])
         self.assertEqual([k for k, _ in surface.arms(a, b, False)], ["000", "111"])
 
+    def test_phase_split_holds_band_and_does_not_reorient_normals(self):
+        fields = ("phase", "grad_phi_xyz", "normal_xyz", "surface_prob", "feather")
+        a = dict.fromkeys(fields, 0)
+        b = dict.fromkeys(fields, 1)
+        arms = dict(surface.phase_arms(a, b))
+        self.assertEqual(len(arms), 6)
+        self.assertEqual(arms["010"], dict(a, grad_phi_xyz=1))
+        self.assertEqual(arms["101"], dict(a, phase=1, normal_xyz=1))
+        self.assertTrue(
+            all(row["surface_prob"] == row["feather"] == 0 for row in arms.values())
+        )
+
     def test_pair_on_identical_center_and_legacy_driver(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -121,6 +133,17 @@ sys.stdout.buffer.write(struct.pack("=f",value)*len(ct)*5)
                 ):
                     quant_bench.main()
                 self.assertEqual(json.loads(out.getvalue())["surface_input"], expected)
+
+    def test_diagnostic_requires_direct_level(self):
+        plan = {"surface": {"level": 0}}
+        surface.check_level(plan)
+        for recipe in (
+            {},
+            {"surface": {"level": 1, "turn": {}}},
+            dict(plan, map_grid={}),
+        ):
+            with self.assertRaisesRegex(ValueError, "direct surface level"):
+                surface.check_level(recipe)
 
     def test_probe_requires_matching_slim(self):
         surface.check_probe({"flattening": "slim"})

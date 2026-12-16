@@ -72,6 +72,18 @@ def arms(a, b, ablate):
             yield f"{i}{j}{k}", np.concatenate([m[i][:1], m[j][1:2], m[k][2:]])
 
 
+def check_level(recipe):
+    surface = recipe.get("surface", {})
+    level = surface.get("level")
+    check(
+        type(level) in (int, float)
+        and math.isfinite(level)
+        and "turn" not in surface
+        and "map_grid" not in recipe,
+        "diagnostic requires a direct surface level on the solve grid",
+    )
+
+
 def check_probe(surface):
     check(
         surface.get("flattening", "lscm") in ("lscm", "slim")
@@ -83,8 +95,37 @@ def check_probe(surface):
     )
 
 
-def reconstruct(args, recipe, sign, root, maps):
-    quant_replay.stage_tile(root, recipe, maps, sign, 1)
+PHASE_FIELDS = ("phase", "grad_phi_xyz", "normal_xyz")
+
+
+def phase_arms(a, b):
+    """Swap tile fields after normal orientation. Keep band and axes fixed."""
+    for bits in itertools.product((0, 1), repeat=3):
+        if all(bits) or not any(bits):
+            continue  # These are the two unmodified parent tiles.
+        arrays = dict(a)
+        for field, bit in zip(PHASE_FIELDS, bits, strict=True):
+            if bit:
+                arrays[field] = b[field]
+        yield "".join(map(str, bits)), arrays
+
+
+def split_phase(args, recipe, sign, out):
+    results = {}
+    for base, first, second in (("scaled", "000", "010"), ("raw", "101", "111")):
+        with (
+            np.load(out / first / "tile.npz") as a,
+            np.load(out / second / "tile.npz") as b,
+        ):
+            parents = dict(a), dict(b)
+        for code, arrays in phase_arms(*parents):
+            name = f"{base}-{code}"
+            quant_replay.stage_arrays(out / name, recipe, arrays, sign)
+            results[name] = reconstruct(args, recipe, out / name)
+    return results
+
+
+def reconstruct(args, recipe, root):
     result = {}
     for action, flags in (("run", ["--config", root / "recipe.json"]), ("verify", [])):
         proc = subprocess.run(
@@ -109,9 +150,13 @@ def reconstruct(args, recipe, sign, root, maps):
         mask = np.load(field_dir / "observed.npy").astype(bool)
         field = np.load(field_dir / "field.npy")[mask]
         result["observed"] = int(mask.sum())
+        result["field_sha256"] = digest(field_dir / "field.npy")
+        result["above_level"] = int((field > recipe["surface"]["level"]).sum())
         if field.size:
             result["range"] = [float(field.min()), float(field.max())]
     mesh = root / "run/mesh/data/mesh.obj"
+    if mesh.is_file():
+        result["mesh_sha256"] = digest(mesh)
     if args.uv_probe and mesh.is_file():
         method = recipe["surface"].get("flattening", "lscm")
         cmd = [args.uv_probe.resolve(), mesh]
@@ -136,7 +181,13 @@ def main(argv=None):
     parser.add_argument("--coordinator", type=Path)
     parser.add_argument("--uv-probe", type=Path)
     parser.add_argument("--ablate", action="store_true")
+    parser.add_argument(
+        "--split-phase",
+        action="store_true",
+        help="also swap tile fields after normal orientation",
+    )
     args = parser.parse_args(argv)
+    check(not args.split_phase or args.ablate, "phase split requires --ablate")
     check(bool(args.plan) == bool(args.coordinator), "need both plan and coordinator")
     check(args.plan or not (args.ablate or args.uv_probe), "diagnostics require a plan")
     side = args.side
@@ -201,6 +252,7 @@ def main(argv=None):
     if args.plan:
         plan = read(args.plan)
         recipe = dict(plan["recipe"], ct=str(out / "ct.npy"))
+        check_level(recipe)
         if args.uv_probe:
             check_probe(recipe["surface"])
         grid = recipe["grid"]
@@ -215,10 +267,14 @@ def main(argv=None):
         )
         np.save(out / "ct.npy", ct[crop])
         report["heads"] = ["band", "phase", "normal"]
-        report["reconstructions"] = {
-            code: reconstruct(args, recipe, plan["tile_sign"], out / code, m)
-            for code, m in arms(*maps, args.ablate)
-        }
+        sign = plan["tile_sign"]
+        report["reconstructions"] = {}
+        for code, m in arms(*maps, args.ablate):
+            quant_replay.stage_tile(out / code, recipe, m, sign, 1)
+            report["reconstructions"][code] = reconstruct(args, recipe, out / code)
+        if args.split_phase:
+            report["phase_fields"] = PHASE_FIELDS
+            report["phase_ablations"] = split_phase(args, recipe, sign, out)
     check(all(digest(p) == hashes[key] for key, p in paths.items()), "an input changed")
     save(out / "comparison.json", report)
     print(out / "comparison.json")

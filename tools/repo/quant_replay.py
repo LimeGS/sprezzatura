@@ -268,16 +268,20 @@ def _tile(maps, pitch):
 
 def stage_tile(root, recipe, maps, sign, power):
     """Write one Winding tile and the native solve inputs for an offline diagnostic."""
+    arrays = _tile(maps, recipe["grid"]["spacing_xyz"][0])
+    if power == 2:
+        arrays["feather"] *= arrays["feather"]
+    stage_arrays(root, recipe, arrays, sign)
+
+
+def stage_arrays(root, recipe, arrays, sign):
+    """Stage already oriented arrays, preserving the exact gradient and sign."""
     grid = recipe["grid"]
     spacing = grid["spacing_xyz"]
     shape = tuple(grid["shape_zyx"])
     root.mkdir()
     tile = root / "tile.npz"
-    arrays = _tile(maps, spacing[0])
-    if power == 2:
-        arrays["feather"] *= arrays["feather"]
     np.savez(tile, **arrays)
-    del arrays
     manifest = root / "manifest.json"
     write(
         manifest,

@@ -39,6 +39,7 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         slab = products(raw<float>(signed_volume.data), o.slab_sigma, slab_radius);
     }
     std::array<std::vector<flow::RidgeNode>, 2> out;
+    double exposure[2]{};
     for (int f = 0; f < 2; ++f) {
         auto mask = buffer<std::uint8_t>(v);
         exec.run(v, op::Candidate{family[f], width, border, o.min_strength, raw<std::uint8_t>(mask.data)});
@@ -51,9 +52,21 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         const auto candidates = store(at);
         auto records = buffer<float>(12*at.size());
         auto keep = buffer<std::uint8_t>(at.size());
+        Buffer margins;
+        if (o.margin_risk) margins = buffer<float>(at.size());
         exec.run(at.size(), op::MeasureRidge{family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
                                              raw<std::uint32_t>(candidates.data), width, o.slab_ratio, o.contact,
-                                             o.bump, raw<float>(records.data), raw<std::uint8_t>(keep.data)});
+                                             o.bump, raw<float>(records.data), raw<std::uint8_t>(keep.data),
+                                             raw<float>(margins.data)});
+        if (o.margin_risk) {
+            // A near tie has unit weight. A gap of 0.0001 has half weight.
+            // This is a ranking statistic, never an epsilon in peak selection.
+            for (const float gap : fetch<float>(margins, at.size())) {
+                if (gap == 2.f) continue;
+                const double distance = double(gap)*1e4;
+                exposure[f] += 1./(1.+distance*distance);
+            }
+        }
         const auto kept_flags = fetch<std::uint8_t>(keep, at.size());
         std::vector<std::uint32_t> kept;
         for (Size i = 0; i < at.size(); ++i)
@@ -86,6 +99,14 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
             node.strength = r[9];
             out[std::size_t(f)].push_back(node);
         }
+    }
+    if (o.margin_risk) {
+        double risk = 0;
+        for (Size f = 0; f < 2; ++f) {
+            const double count = double(std::max<Size>(1, out[f].size()));
+            risk = std::max(risk, exposure[f]/(count+exposure[f]));
+        }
+        *o.margin_risk = std::nearbyint(risk*1e6)/1e6;
     }
     return out;
 }

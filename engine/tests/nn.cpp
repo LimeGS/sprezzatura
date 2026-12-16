@@ -206,6 +206,33 @@ int main() try {
     check((data - header) % 64 == 0 && std::memcmp(archive.data()+data, values, sizeof values) == 0,
           "the data follows an aligned header");
 
+    // The centre of an anisotropic ridge is either on one voxel or halfway
+    // between two neighbours. Only the second case has a near tie.
+    {
+        auto backend = make_cpu_backend("fp32", "first");
+        const auto margin = [&](float centre) {
+            constexpr std::size_t side = 32;
+            std::vector<float> maps(2*side*side*side);
+            for (std::size_t z = 0; z < side; ++z)
+                for (std::size_t y = 0; y < side; ++y)
+                    for (std::size_t x = 0; x < side; ++x) {
+                        const float u = float(y)-centre, v = float(z)-16;
+                        maps[(z*side+y)*side+x] = std::exp(-u*u/32-v*v/2);
+                    }
+            auto input = backend->upload({1, 2, side, side, side}, maps.data());
+            const auto baseline = backend->ridge_nodes(input, 0, 8, {});
+            double risk = -1;
+            const auto measured = backend->ridge_nodes(input, 0, 8, {.margin_risk = &risk});
+            check(!baseline[0].empty() && measured[1].empty(), "ridge test needs a nonempty family");
+            check(baseline[0].size() == measured[0].size() &&
+                  std::memcmp(baseline[0].data(), measured[0].data(), baseline[0].size()*sizeof(baseline[0][0])) == 0,
+                  "measuring the margin preserves every node");
+            return risk;
+        };
+        const double sharp = margin(16.f), ambiguous = margin(15.5001f);
+        check(sharp >= 0 && sharp < ambiguous && ambiguous <= 1, "narrower peak margins raise the risk");
+    }
+
     // Operations of the surface model against values worked out by hand, in both storage types.
     for (const char* precision : {"fp32", "bf16"}) {
         const auto backend = make_cpu_backend(precision, "last");

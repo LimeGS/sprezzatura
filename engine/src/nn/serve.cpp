@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <limits>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -147,6 +148,10 @@ int fibres(const std::vector<std::string>& a) {
     auto backend = make_backend(a[1], precision, layout());
     const auto profile = quant::RuntimeProfile::load(digest);
     if (a.size() == 12) require(profile && profile.sha == a[11], "Qual precision profile changed");
+    const bool measure_margin = profile.adaptive && profile.json.at("adaptive").has("metric");
+    if (measure_margin)
+        require(profile.json.at("adaptive").at("metric").str() == "ridge-margin-v1" && border >= 8,
+                "unsupported Qual risk metric or border");
     const QualNet net = [&] {
         auto weights = below(checkpoint, "network_weights/");
         if (profile) {
@@ -185,7 +190,17 @@ int fibres(const std::vector<std::string>& a) {
         x = {};
         stages.mark("network");
         auto probabilities = backend->fibre_probabilities(logits);
-        if (profile.adaptive && profile.fallback(backend->download(probabilities))) {
+        std::array<std::vector<flow::RidgeNode>, 2> measured;
+        const auto retry = [&] {
+            if (!profile.adaptive) return false;
+            const auto values = backend->download(probabilities);
+            if (!measure_margin) return profile.fallback(values);
+            for (float v : values) if (!(v >= 0 && v <= 1)) return true;
+            double risk = 0;
+            measured = backend->ridge_nodes(probabilities, 0, border, {.margin_risk = &risk});
+            return risk >= profile.threshold;
+        }();
+        if (retry) {
             if (!reference) {
                 reference = make_backend(a[1], precision, layout());
                 reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "network_weights/"));
@@ -201,7 +216,8 @@ int fibres(const std::vector<std::string>& a) {
         reply.clear();
         if (output == "nodes") {
             for (std::size_t i = 0; i < count; ++i)
-                for (const auto& nodes : backend->ridge_nodes(probabilities, i, border, {})) {
+                for (const auto& nodes : measure_margin && !retry ? std::move(measured)
+                                                                  : backend->ridge_nodes(probabilities, i, border, {})) {
                     for (const auto& node : nodes) {
                         const float* values = node.position;
                         for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
@@ -669,6 +685,13 @@ int ridge(const std::vector<std::string>& a) {
     require(std::size_t(std::cin.gcount()) == values.size()*4, "short input");
     auto backend = make_backend(a[1], "fp32", "first");
     const auto p = backend->upload({1, 2, width, width, width}, values.data());
+    if (a[0] == "ridge-risk") {
+        for (float v : values) require(v >= 0 && v <= 1, "invalid ridge probability");
+        double risk = 0;
+        backend->ridge_nodes(p, 0, border, {.margin_risk = &risk});
+        std::cout << std::fixed << std::setprecision(6) << risk << '\n';
+        return 0;
+    }
     for (const auto& nodes : backend->ridge_nodes(p, 0, border, {})) {
         require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
         const auto n = std::uint32_t(nodes.size());
@@ -701,7 +724,7 @@ int command(const std::vector<std::string>& args) {
     if (args[0] == "--winding-identity") return winding_identity(args);
     if (args[0] == "winding-surface") return winding(args);
     if (args[0] == "inspect") return inspect(args);
-    if (args[0] == "ridge") return ridge(args);
+    if (args[0] == "ridge" || args[0] == "ridge-risk") return ridge(args);
     if (args[0] == "surface-maps") return surface_maps(args);
     if (args[0] == "selftest") {
         require(args.size() >= 2 && args.size() <= 4, "usage: selftest DEVICE [fp32|bf16] [first|last]");

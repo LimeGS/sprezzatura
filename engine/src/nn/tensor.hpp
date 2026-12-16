@@ -62,6 +62,7 @@ struct Rotary {
 struct RidgeMeasure {
     float smooth = 1, tangent_sigma = 2, slab_sigma = 6, slab_ratio = 2, min_strength = .25f;
     float contact = 5.2f, bump = .12f, fused = 1.5f;
+    double* margin_risk = nullptr;  ///< Optional window risk on the host, measured alongside the ridge nodes.
 };
 
 /// Field-node arrays of one winding-surface window. Arrays are in Z, Y, X order.

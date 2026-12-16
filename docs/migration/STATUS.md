@@ -3,6 +3,14 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Trace context sizes
+
+The [size comparison](../guides/field/fiber9-precision.md#comparing-inference-context-sizes)
+profiles Fiber9Q V2 at 96³, 128³, 160³ and 192³ and Qual V2 at 128³
+and 192³. Both CPU models reproduced the previous 128³ crop traces
+with profiling enabled. The SM120 build and simulated recovery tests
+passed. GPU measurements and trained checkpoint scores remain open.
+
 ## Paired trace comparison
 
 The [whole-cube benchmark](../guides/field/fiber9-precision.md#paired-whole-cube-tracing-at-9-µm)

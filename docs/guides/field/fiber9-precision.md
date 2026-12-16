@@ -639,3 +639,81 @@ The published Qual V2 and a one-update full Fiber9Q export passed one
 real CT crop through native CPU inference, linking and scoring. The
 CUDA worker compiled for SM120. GPU execution and a comparison of the
 trained checkpoints require a separate run.
+
+## Comparing inference context sizes
+
+Run the following experiment once V2 training is complete. Point
+`PRIOR` to the previous 22-model results directory. Use a separate
+directory for `CONTEXTS`. The prerequisites and reference data are the
+same as for the paired comparison above. Matplotlib is optional and is
+used only for `--plot`.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/tools/fiber9q:$PWD/tools/repo"
+python -m fiber9q.tracing.contexts --base "$LOCAL" --v2 "$V2_RUN" \
+    --previous "$PRIOR" --out "$CONTEXTS" --selection auto --top 3 --plot
+```
+
+The runner MUST freeze the same V2 steps for all four sides before
+inference. The default selection reads a compatible complete report
+from revision `439db54528128f8f62b670cd5e014b1d6348f6d0`. It checks the
+snapshot, 20 scheduled V2 identities, both references, protocol and
+cube support. It recomputes the ranking by balanced continuity and
+recall. If no report qualifies, the runner announces the fallback to
+the training run's S1A window ranking. Use `--selection traces` to
+require the report or `--selection windows` to use window scores.
+A comma-separated step list fixes the candidates explicitly. The
+runner requires the selected weights and the final V2 snapshot.
+It reads no V1 weights. The plan records the source and SHA-256.
+
+| Inference side | Owned core width before overlap | Windows on eight S1A cubes | Models |
+| --- | ---: | ---: | --- |
+| 96³ | 64 | 1,408 | Fiber9Q V2 |
+| 128³ | 96 | 412 | Fiber9Q V2 and Qual V2 |
+| 160³ | 128 | 176 | Fiber9Q V2 |
+| 192³ | 160 | 102 | Fiber9Q V2 and Qual V2 |
+
+Three V2 checkpoints give 14 configurations, 112 whole-cube results
+and 6,808 timed windows. Each context uses the same 9 µm voxels,
+16-sample halo, BF16 batch of one, tracing settings and human curves.
+Window size changes the normalization region and seam locations. The
+128³ reference uses fresh timings under this protocol. Compare only
+matching weights within this experiment. All selection and reporting
+use S1A. A top-three shortlist at 128³ can miss another step that
+performs better at a different size.
+
+Each configuration starts a separate native process. The process
+runs the first tile once to warm up before measuring the same tile.
+After interruption, only missing or invalid cubes run again. Each
+new process repeats the warm-up. Receipts bind the revision, device
+profile, cohort, step identity, side and trace digest. A CUDA allocation
+failure leaves that configuration out of the ranking and appears in
+`state.json`. Other worker failures stop the run. Retry the same
+command to reuse verified cubes. Use a new output root for a fresh
+timing trial. Keep the GPU free of concurrent work.
+
+| Field | Measurement |
+| --- | --- |
+| `network_s` | Synchronized wall time for input normalization, transfer, inference and probabilities. Included in `predict_ridge_s`. |
+| `window_p50_ms`, `window_p95_ms` | Median and 95th percentile across timed calls to the network and ridge detector. |
+| `trace_s` | Local CT read, tiling, inference, ridge selection and whole-cube links. Excludes compilation, weight loading, warm-up, scoring, output files and Drive copies. |
+| `effective_mvox_s` | Unique input voxels divided by trace seconds and one million. Overlap adds compute time without increasing the numerator. |
+| `pool_peak_gib` | Maximum reserved by the native CUDA allocator across workers for the configuration, including cached blocks, workspace and warm-up. |
+| `process_peak_gib` | Maximum sampled GPU memory of the worker PID across sessions, including the CUDA context. NVML polls about every 25 ms. Short peaks can be missed. The cell stays empty if a session lacks observations. |
+| `balanced_delta_pp`, `speedup_vs_128` | Change in balanced continuity in percentage points and ratio of 128³ trace time to measured trace time. Missing references leave these cells empty. |
+
+`leaderboard.csv` compares complete configurations. In `cubes.csv`,
+memory fields ending in `_so_far` accumulate through a worker session.
+Use the leaderboard to compare memory. `results.json` retains per-family
+support, latencies, failures and selection provenance. The optional
+`comparacion.png` shows quality, speed and allocator peak.
+
+The acceptance checks are `test_context_selection.py`,
+`test_context_worker.py`, `test_context_memory.py`,
+`test_context_report.py`, `test_context_matrix.py` and the native
+worker's `selftest`. The matrix test uses simulated CUDA telemetry.
+A real CPU crop at 128³ produced byte-identical traces and identical
+geometry scores with and without profiling for both the published
+Qual V2 weights and one-update Fiber9Q weights. CUDA 13.1 compiled for
+SM120. Trained checkpoint rankings, throughput and device memory
+measurements remain pending on the target GPU.

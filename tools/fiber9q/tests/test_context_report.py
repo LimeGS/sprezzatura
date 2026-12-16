@@ -128,8 +128,14 @@ def test_report_pairs_matching_weights_and_keeps_missing_vram_blank(tmp_path, ca
     for filename in ["leaderboard.csv", "cubes.csv"]:
         lines = list(csv.DictReader((folder / filename).read_text().splitlines()))
         assert len(lines) == 3
-        assert lines[0]["process_peak_gib"] == ""
-        assert float(lines[1]["process_peak_gib"]) == 4
+        column = "process_peak_gib"
+        if filename == "cubes.csv":
+            assert lines[0]["worker_session"] == "a"
+            assert "process_delta_gib" not in lines[0]
+            assert column not in lines[0]
+            column = "worker_process_peak_gib_so_far"
+        assert lines[0][column] == ""
+        assert float(lines[1][column]) == 4
         assert float(lines[1]["speedup_vs_128"]) == 2
 
 

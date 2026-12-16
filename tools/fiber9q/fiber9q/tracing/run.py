@@ -71,11 +71,17 @@ def protocol(cohort, device):
     }
 
 
-def _check(row, record):
+def _check(row, record, identity=None):
+    core = 96
+    if identity and "side" in identity:
+        from .context_worker import check_profile
+
+        check_profile(row, record, identity)
+        core = identity["side"] - 32
     m = record["metrics"]
     if (
         record["id"] != row["id"]
-        or record["windows"] != math.prod(math.ceil(n / 96) for n in row["shape"])
+        or record["windows"] != math.prod(math.ceil(n / core) for n in row["shape"])
         or m["pitch_um"] != 9
         or m["tolerance_voxels"] != 2
         or m["all"]["truth_runs"] + m["excluded_ambiguous_runs"]
@@ -102,14 +108,14 @@ def _cached(folder, row, identity):
             or sha256(curves) != doc["curves_sha256"]
         ):
             return None
-        _check(row, doc["result"])
+        _check(row, doc["result"], identity)
         return doc["result"]
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return None
 
 
 def _publish(folder, src, row, identity, record):
-    _check(row, record)
+    _check(row, record, identity)
     verify_traces(src, record["metrics"])
     checksum = sha256(src)
     with atomic(folder / "fibres.bin") as tmp:
@@ -140,14 +146,24 @@ def stream(cmd, rows, consume):
                 worker.wait()
 
 
-def evaluate(exe, spec, cohort, tmp, root, candidate):
+def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
     rows = cohort.splits["validation"]
     identity = {
         "protocol": digest(spec),
         "label": candidate.label,
         "checkpoint": candidate.sha256,
     }
-    folder = root / f"{candidate.label}-{candidate.sha256[:16]}"
+    label = candidate.label
+    launch = stream
+    side = 128
+    if profile_side is not None:
+        from .context_worker import profile_stream
+
+        side = profile_side
+        identity.update(side=side, device=spec["hardware"]["device"])
+        label += f"@{side}"
+        launch = profile_stream
+    folder = root / f"{label}-{candidate.sha256[:16]}"
     records, missing = {}, []
     for row in rows:
         cube = row["id"]
@@ -157,7 +173,7 @@ def evaluate(exe, spec, cohort, tmp, root, candidate):
         else:
             records[cube] = cached
     print(
-        f"\n{candidate.label} · {len(records)}/{len(rows)} cubos verificados",
+        f"\n{label} · {len(records)}/{len(rows)} cubos verificados",
         flush=True,
     )
     if missing:
@@ -165,7 +181,7 @@ def evaluate(exe, spec, cohort, tmp, root, candidate):
             path, pin, kind = candidate.path, QUAL_SHA, "qual"
         else:
             kind = "fiber9q"
-            path, pin = export_candidate(candidate, cohort, tmp / candidate.label)
+            path, pin = export_candidate(candidate, cohort, tmp / label, side)
         jobs = []
         for row in missing:
             cube = row["id"]
@@ -191,7 +207,7 @@ def evaluate(exe, spec, cohort, tmp, root, candidate):
                 flush=True,
             )
 
-        stream(
+        launch(
             [
                 exe,
                 spec["hardware"]["device"],
@@ -200,7 +216,8 @@ def evaluate(exe, spec, cohort, tmp, root, candidate):
                 pin,
                 candidate.sha256,
                 task,
-                "128",
+                str(side),
+                *(["profile"] if profile_side is not None else []),
             ],
             missing,
             consume,
@@ -225,6 +242,13 @@ def evaluate(exe, spec, cohort, tmp, root, candidate):
             for k in ("predict_ridge_s", "link_s", "save_score_s")
         },
     }
+    if profile_side is not None:
+        from .context_report import performance
+
+        result.update(
+            side=side,
+            performance=performance(ordered, [row["shape"] for row in rows], side),
+        )
     save_json(folder / "summary.json", result)
     return result
 

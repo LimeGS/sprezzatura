@@ -236,6 +236,26 @@ def publish(folder: Path, spec: dict, selection: dict, results: dict) -> Path:
         models[name].update(deltas[name])
         for i, row in enumerate(cubes[name]):
             row.update(_paired(row, cubes[ref][i] if ref else {}))
+    # Both memory counters are cumulative since process launch. They are
+    # comparable across complete configurations, never individual cubes.
+    for name, group in cubes.items():
+        for row, record in zip(group, results[name]["cubes"], strict=True):
+            row["worker_session"] = record["worker_session"]
+            for key in (
+                "pool_peak_bytes",
+                "pool_peak_gib",
+                "process_peak_bytes",
+                "process_peak_gib",
+                "memory_samples",
+            ):
+                row["worker_" + key + "_so_far"] = row.pop(key)
+            for key in (
+                "process_delta_gib",
+                "pool_delta_gib",
+                "sampled_sessions",
+                "worker_sessions",
+            ):
+                del row[key]
     leaderboard = [models[k] for k in order]
     _write(folder / "leaderboard.csv", leaderboard)
     _write(folder / "cubes.csv", [cube for k in order for cube in cubes[k]])

@@ -589,26 +589,30 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
                         }
                 if (hits.empty()) continue;
                 std::sort(hits.begin(), hits.end());
-                P mean{0, 0, 0};
-                const P* first = nullptr;
+                // The main axis of the crossing directions, independent of their order and signs.
+                double m[6]{};
+                int crossing = 0;
                 for (const auto j : hits) {
                     const auto& t = tangent[j];
                     if (!(std::abs(t[0]*l.t[i][0]+t[1]*l.t[i][1]+t[2]*l.t[i][2]) < cross)) continue;
-                    if (!first) first = &t;
-                    const double sign = (t[0]*(*first)[0]+t[1]*(*first)[1]+t[2]*(*first)[2]) < 0 ? -1. : 1.;
-                    for (int d = 0; d < 3; ++d) mean[d] += sign*t[d];
+                    m[0] += t[0]*t[0]; m[1] += t[0]*t[1]; m[2] += t[0]*t[2];
+                    m[3] += t[1]*t[1]; m[4] += t[1]*t[2]; m[5] += t[2]*t[2];
+                    ++crossing;
                 }
-                if (!first) continue;
-                P nrm{l.t[i][1]*mean[2]-l.t[i][2]*mean[1], l.t[i][2]*mean[0]-l.t[i][0]*mean[2],
-                      l.t[i][0]*mean[1]-l.t[i][1]*mean[0]};
+                if (!crossing) continue;
+                P axis{m[0] >= m[3] && m[0] >= m[5] ? 1. : 0., m[3] > m[0] && m[3] >= m[5] ? 1. : 0.,
+                       m[5] > m[0] && m[5] > m[3] ? 1. : 0.};
+                for (int it = 0; it < 48; ++it) {
+                    const P w{m[0]*axis[0]+m[1]*axis[1]+m[2]*axis[2], m[1]*axis[0]+m[3]*axis[1]+m[4]*axis[2],
+                              m[2]*axis[0]+m[4]*axis[1]+m[5]*axis[2]};
+                    const double size = std::hypot(w[0], w[1], w[2]);
+                    if (!(size > 0)) break;
+                    for (int d = 0; d < 3; ++d) axis[d] = w[d]/size;
+                }
+                P nrm{l.t[i][1]*axis[2]-l.t[i][2]*axis[1], l.t[i][2]*axis[0]-l.t[i][0]*axis[2],
+                      l.t[i][0]*axis[1]-l.t[i][1]*axis[0]};
                 const double size = std::hypot(nrm[0], nrm[1], nrm[2]);
-                // The benchmark's threshold is on the unnormalised mean of unit vectors divided by their count.
-                double count = 0;
-                for (const auto j : hits) {
-                    const auto& t = tangent[j];
-                    if (std::abs(t[0]*l.t[i][0]+t[1]*l.t[i][1]+t[2]*l.t[i][2]) < cross) ++count;
-                }
-                if (size/count < 1e-6) continue;
+                if (size < 1e-6) continue;
                 for (auto& v : nrm) v /= size;
                 if (i && has[i-1] && nrm[0]*normals[i-1][0]+nrm[1]*normals[i-1][1]+nrm[2]*normals[i-1][2] < 0)
                     for (auto& v : nrm) v = -v;

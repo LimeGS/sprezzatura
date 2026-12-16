@@ -215,8 +215,10 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
             if not len(cross):
                 offsets.append({})
                 continue
-            ct = tan[cross] * np.sign(tan[cross] @ tan[cross[0]])[:, None]
-            nrm = np.cross(own_t[i], ct.mean(0))
+            # The main axis of the crossing directions does not depend on their order or signs.
+            ct = tan[cross]
+            axis = np.linalg.eigh(ct.T @ ct)[1][:, -1]
+            nrm = np.cross(own_t[i], axis)
             nn = np.linalg.norm(nrm)
             if nn < 1e-6:
                 offsets.append({})

@@ -266,6 +266,11 @@ void run() {
         check(ridge_consensus_cut(clean, o) == 0, "consensus cut on clean sheets");
         auto jumped = scene(true);
         check(ridge_consensus_cut(jumped, o) == 1, "consensus cut misses a sheet jump");
+        // The cut does not depend on the order of the curves or their direction.
+        auto mixed = scene(true);
+        std::reverse(mixed.begin(), mixed.end());
+        for (std::size_t c = 0; c < mixed.size(); c += 2) std::reverse(mixed[c].points.begin(), mixed[c].points.end());
+        check(ridge_consensus_cut(mixed, o) == 1, "consensus cut depends on the curve order");
         bool split = true;
         for (const auto& curve : jumped)
             if (curve.family == 0 && curve.points.front()[1] == 20 && curve.points.front()[2] != curve.points.back()[2])

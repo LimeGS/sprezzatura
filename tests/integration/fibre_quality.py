@@ -64,6 +64,19 @@ class SheetJumpTest(unittest.TestCase):
         self.assertGreaterEqual(got, 0.85 * PLANTED["sheet_jumper"])
         self.assertLessEqual(got, PLANTED["sheet_jumper"])
 
+    def test_consensus_does_not_depend_on_the_curve_order(self):
+        cp = sheet.ConsensusParams(sheet_spacing=SCENE.spacing)
+        curves_ = TRACERS["sheet_jumper"]
+        order = np.random.default_rng(5).permutation(len(curves_))
+        flipped = [
+            curves.Curve(c.id, c.xyz[::-1] if k % 2 else c.xyz, c.family)
+            for k, c in enumerate(curves_[i] for i in order)
+        ]
+        self.assertEqual(
+            sheet.consensus_shift(curves_, cp)["consensus_jumps"],
+            sheet.consensus_shift(flipped, cp)["consensus_jumps"],
+        )
+
     def test_field_labelling_samples_a_volume(self):
         z = np.arange(40, dtype=float)[:, None, None] * np.ones((1, 8, 8))
         label = sheet.field_label(z, sheet_step=10.0)

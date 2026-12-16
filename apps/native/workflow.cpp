@@ -652,16 +652,14 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(fibre_stream(config,provider,weights,
-            device=="auto" ? host::automatic(host::discover()) : device,o));
+        return emit(fibre_stream(config,provider,weights,device,o));
     }
     if (command=="winding") {
         const auto provider=model_worker(args), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(winding_stream(config,provider,weights,
-            device=="auto" ? host::automatic(host::discover()) : device,o));
+        return emit(winding_stream(config,provider,weights,device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");

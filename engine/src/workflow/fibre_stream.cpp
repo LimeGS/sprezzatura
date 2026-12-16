@@ -207,9 +207,9 @@ class Worker : public stream::Worker {
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune)
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker") {}
+                         "presence worker",tune) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
         transmit(windows, count*window_bytes);
@@ -1243,7 +1243,9 @@ public:
 } // namespace
 
 std::string fibre_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                         const std::string& devices, const RunOptions& options) {
+                         const std::string& selection, const RunOptions& options) {
+    const bool tune = selection=="auto";
+    const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute(), "the provider path must be absolute");
     const ArrayReader* reader = nullptr;
     std::unique_ptr<ArrayReader> owner;
@@ -1274,7 +1276,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
     for (const auto& name : names)
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop,tune));
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {

@@ -1,6 +1,7 @@
 // CUDA backend: cuDNN convolutions, cuBLAS matrix products and the kernels
 // shared with the CPU reference backend. Built with WF_CUDA when cuDNN is found.
 #include "engine.hpp"
+#include "adaptive.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
@@ -12,6 +13,18 @@
 #include <vector>
 
 namespace wf::nn {
+// Worker processes own a single device, including the optional refinement pool.
+namespace {
+thread_local std::size_t cached_bytes = 0, live_bytes = 0, peak_bytes = 0, baseline = 0;
+}
+MemorySample device_memory() {
+    std::size_t free = 0, total = 0;
+    if (cudaMemGetInfo(&free,&total) != cudaSuccess)
+        throw std::runtime_error("cannot measure CUDA memory");
+    const auto growth = peak_bytes > baseline ? peak_bytes-baseline : 0;
+    baseline = peak_bytes = live_bytes;
+    return {free,total,cached_bytes,growth};
+}
 #ifdef WF_NN_SDPA
 bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const void* v, void* out,
                      std::size_t batch, std::size_t heads, std::size_t tokens, std::size_t width, float scale,
@@ -77,7 +90,7 @@ struct Pool {
     Pool& operator=(Pool&&) = delete;
     ~Pool() { release(); }
     void release() {
-        for (auto& [size, block] : spare) cudaFree(block);
+        for (auto& [size, block] : spare) { cudaFree(block); cached_bytes -= size; }
         spare.clear();
     }
     static std::size_t size_class(std::size_t bytes) {
@@ -89,14 +102,18 @@ struct Pool {
         if (const auto it = spare.find(bytes); it != spare.end()) {
             void* block = it->second;
             spare.erase(it);
+            cached_bytes -= bytes;
             return block;
         }
         void* block = nullptr;
-        if (cudaMalloc(&block, bytes) != cudaSuccess) {
+        if (auto status = cudaMalloc(&block, bytes); status != cudaSuccess) {
+            if (status != cudaErrorMemoryAllocation) cuda(status, "allocate device memory");
             cudaGetLastError();
             cuda(cudaDeviceSynchronize(), "synchronize");
             release();
-            cuda(cudaMalloc(&block, bytes), "allocate device memory");
+            status = cudaMalloc(&block, bytes);
+            if (status == cudaErrorMemoryAllocation) { cudaGetLastError(); throw DeviceExhausted(); }
+            cuda(status, "allocate device memory");
         }
         return block;
     }
@@ -196,7 +213,14 @@ struct CudaExec {
 
     std::shared_ptr<void> allocate(std::size_t bytes) {
         const std::size_t size = Pool::size_class(bytes);
-        return {pool->take(size), [pool = pool, size](void* block) { pool->spare.emplace(size, block); }};
+        auto* allocation = pool->take(size);
+        live_bytes += size;
+        peak_bytes = std::max(peak_bytes,live_bytes);
+        return {allocation, [pool = pool, size](void* block) {
+            pool->spare.emplace(size, block);
+            cached_bytes += size;
+            live_bytes -= size;
+        }};
     }
     template<class F> void run(std::size_t count, const F& kernel) const {
         if (!count) return;
@@ -394,6 +418,7 @@ struct CudaExec {
             if (plan.workspace > workspace_bytes) {
                 wait();
                 workspace.reset();
+                workspace_bytes = 0;
                 workspace = allocate(plan.workspace);
                 workspace_bytes = Pool::size_class(plan.workspace);
             }

@@ -238,9 +238,9 @@ class Worker : public stream::Worker {
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
            const Path& stage, const Settings& s, const Json& implementation,
-           std::function<bool()> interrupted)
+           std::function<bool()> interrupted, bool tune)
         : stream::Worker(command(executable, checkpoint, device, stage, s, implementation), std::move(interrupted),
-                         "winding worker") {}
+                         "winding worker",tune) {}
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
                                         const std::vector<std::vector<U8>>& ct,
@@ -299,11 +299,11 @@ bool advertises_identity(const Path& provider) {
 }
 
 Json runtime(const Path& provider, const std::set<std::string>& devices,
-             const std::string& engine, const std::function<bool()>& stop) {
+             const std::string& engine, const std::function<bool()>& stop, bool tune) {
     if (!advertises_identity(provider)) return Json();
     std::vector<std::string> args{provider.string(), "--winding-identity", engine};
     args.insert(args.end(), devices.begin(), devices.end());
-    stream::Worker probe(std::move(args), stop, "winding provider identity");
+    stream::Worker probe(std::move(args), stop, "winding provider identity",tune);
     U8 head[4];
     probe.receive(head, 4);
     Index size = 0;
@@ -620,7 +620,9 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
 } // namespace
 
 std::string winding_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                           const std::string& devices, const RunOptions& options) {
+                           const std::string& selection, const RunOptions& options) {
+    const bool tune = selection=="auto";
+    const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute() && !access(provider.c_str(), X_OK),
             "the provider must be an executable absolute path");
     require(valid_sha(options.binary_sha256), "invalid winding caller identity");
@@ -662,12 +664,22 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     for (const auto& name : profiles) devices_used.emplace_back(name);
     Json implementation;
     try {
-        implementation = runtime(provider, profiles, s.engine, stop);
+        implementation = runtime(provider, profiles, s.engine, stop,tune);
     } catch (...) {
         if (stop()) return pause(0);
         throw;
     }
     const bool reusable = !implementation.is_null();
+    if (reusable && profiles.size() > 1) {
+        const auto& info = implementation.at("devices");
+        const auto& first = info.at(*profiles.begin());
+        for (const auto& name : profiles) {
+            const auto& other = info.at(name);
+            require(other.at("precision").str() == first.at("precision").str() &&
+                    other.at("engine").str() == first.at("engine").str(),
+                    "winding workers disagree on precision or engine; select a common profile");
+        }
+    }
     const Json identity(Json::Object{
         {"schema", Json(std::string("sprezzatura-winding-run-v2"))},
         {"model", Json(std::string(recipe_name))}, {"binary_sha256", Json(options.binary_sha256)},
@@ -715,7 +727,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         fs::create_directories(stage);
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
-            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop));
+            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop,tune));
         const auto paused = [&] { return pause(kept+done); };
         try {
             for (auto& worker : workers) worker->ready();

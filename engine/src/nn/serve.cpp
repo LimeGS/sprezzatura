@@ -1,4 +1,6 @@
 #include "serve.hpp"
+#include "adaptive.hpp"
+#include <map>
 
 #include "atlas.hpp"
 #include "npz.hpp"
@@ -148,6 +150,9 @@ int fibres(const std::vector<std::string>& a) {
     std::cerr << "sprezzatura-nn: Qual V2, " << net.stages() << " stages, " << backend->describe() << '\n';
     const std::size_t size = window*window*window;
     std::vector<std::uint8_t> raw(batch*size), reply;
+    BatchControl control;
+    const bool tune = adaptive(a[1]);
+    std::vector<std::uint8_t> combined;
     Host host;
     Stages stages(*backend, {"receive", "normalize", "network", "softmax", "measure", "reply"});
     host.send("R", 1);
@@ -160,38 +165,45 @@ int fibres(const std::vector<std::string>& a) {
         require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
         host.receive(raw.data(), count*size);
         stages.mark("receive");
-        auto x = backend->bytes({count, 1, window, window, window}, raw.data());
-        backend->standardise(x, 10);
-        stages.mark("normalize");
-        auto logits = net.forward(x);
-        x = {};
-        stages.mark("network");
-        const auto probabilities = backend->fibre_probabilities(logits);
-        logits = {};
-        stages.mark("softmax");
-        reply.clear();
-        if (output == "nodes") {
-            for (std::size_t i = 0; i < count; ++i)
-                for (const auto& nodes : backend->ridge_nodes(probabilities, i, border, {})) {
-                    for (const auto& node : nodes) {
-                        const float* values = node.position;
-                        for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
+        combined.clear();
+        auto predict = [&](std::size_t offset, std::size_t length) {
+            auto x = backend->bytes({length, 1, window, window, window}, raw.data()+offset*size);
+            backend->standardise(x, 10);
+            stages.mark("normalize");
+            auto logits = net.forward(x);
+            x = {};
+            stages.mark("network");
+            const auto probabilities = backend->fibre_probabilities(logits);
+            logits = {};
+            stages.mark("softmax");
+            reply.clear();
+            if (output == "nodes") {
+                for (std::size_t i = 0; i < length; ++i)
+                    for (const auto& nodes : backend->ridge_nodes(probabilities, i, border, {})) {
+                        for (const auto& node : nodes) {
+                            const float* values = node.position;
+                            for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
+                        }
+                        require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
+                        const auto n = std::uint32_t(nodes.size());
+                        const unsigned char prefix[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
+                                                      (unsigned char)(n >> 24)};
+                        reply.insert(reply.end(), prefix, prefix+4);
+                        const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
+                        reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
                     }
-                    require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
-                    const auto n = std::uint32_t(nodes.size());
-                    const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
-                                                  (unsigned char)(n >> 24)};
-                    reply.insert(reply.end(), length, length+4);
-                    const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
-                    reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
-                }
-        } else {
-            require(backend->fibre_bytes(probabilities, border, output == "both", reply),
-                    "Qual V2 returned nonfinite predictions");
-        }
-        stages.mark("measure");
+            } else {
+                require(backend->fibre_bytes(probabilities, border, output == "both", reply),
+                        "Qual V2 returned nonfinite predictions");
+            }
+            stages.mark("measure");
+            if (tune) combined.insert(combined.end(),reply.begin(),reply.end());
+        };
+        if (tune) control.process(count,batch,predict,device_memory);
+        else predict(0,count);
+        const auto& payload = tune ? combined : reply;
         host.send("Y", 1);
-        host.send(reply.data(), reply.size());
+        host.send(payload.data(), payload.size());
         ++stages.batches;
         stages.windows += count;
         stages.mark("reply");
@@ -296,6 +308,7 @@ struct WindingBackend {
             {"attention_mib", Json(setting("SPREZZATURA_NN_ATTENTION_MIB"))},
             {"threads", Json(setting("SPREZZATURA_NN_THREADS"))}};
         if (device != "cpu") {
+            fields.emplace("adaptive_batch", Json(adaptive(device)));
             fields.emplace("visible_devices", Json(setting("CUDA_VISIBLE_DEVICES")));
             fields.emplace("tf32_override", Json(setting("NVIDIA_TF32_OVERRIDE")));
             fields.emplace("cublas_workspace", Json(setting("CUBLAS_WORKSPACE_CONFIG")));
@@ -458,6 +471,8 @@ int winding(const std::vector<std::string>& a) {
     const int invalid = a[7] == "none" ? -1 : int(whole(a[7], 0, 255, "invalid winding stream options"));
     const Winding model(a[1], a[2], a[9], a.size() == 11 ? &a[10] : nullptr);
     const auto& backend = model.backend;
+    const bool tune = adaptive(a[1]);
+    std::map<std::array<std::size_t,3>,BatchControl> controls;
     Host host;
     Stages stages(*backend, {"receive", "network", "reduce", "reply"});
     host.send("R", 1);
@@ -517,19 +532,23 @@ int winding(const std::vector<std::string>& a) {
                     group.push_back(i);
                     done[i] = true;
                 }
-            std::vector<std::uint8_t> bytes(group.size()*voxels);
-            for (std::size_t g = 0; g < group.size(); ++g)
-                model.pad(windows[group[g]].ct.data(), windows[group[g]].shape, padded, bytes.data() + g*voxels);
-            const auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
-            stages.mark("network");
-            for (std::size_t g = 0; g < group.size(); ++g) {
-                const auto& window = windows[group[g]];
-                const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
-                                                          window.shape, window.ct.data(), ratio, spacing, invalid);
-                require(nodes.finite, "winding-surface returned nonfinite predictions");
-                replies[group[g]] = archive(nodes, feather(window.shape, ratio));
-            }
-            stages.mark("reduce");
+            auto predict = [&](std::size_t offset, std::size_t length) {
+                std::vector<std::uint8_t> bytes(length*voxels);
+                for (std::size_t g = 0; g < length; ++g)
+                    model.pad(windows[group[offset+g]].ct.data(), windows[group[offset+g]].shape, padded, bytes.data() + g*voxels);
+                const auto maps = model.maps(backend->bytes({length, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                stages.mark("network");
+                for (std::size_t g = 0; g < length; ++g) {
+                    const auto& window = windows[group[offset+g]];
+                    const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
+                                                              window.shape, window.ct.data(), ratio, spacing, invalid);
+                    require(nodes.finite, "winding-surface returned nonfinite predictions");
+                    replies[group[offset+g]] = archive(nodes, feather(window.shape, ratio));
+                }
+                stages.mark("reduce");
+            };
+            if (tune) controls[padded].process(group.size(),batch,predict,device_memory);
+            else predict(0,group.size());
         }
         host.send("Y", 1);
         for (const auto& reply : replies) {

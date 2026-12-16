@@ -61,7 +61,7 @@ inline Budget inspect() {
 #ifdef __linux__
     cpu_set_t mask;
     if (sched_getaffinity(0,sizeof mask,&mask)==0)
-        b.threads = std::max(1, CPU_COUNT(&mask));
+        b.threads = static_cast<std::size_t>(std::max(1, CPU_COUNT(&mask)));
     std::ifstream info("/proc/meminfo");
     std::string line;
     while (std::getline(info,line)) {

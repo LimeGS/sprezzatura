@@ -316,6 +316,7 @@ void resource_cases(const Path& root) {
           "resource inventory");
     inventory.devices[0].major=7;
     reject([&]{host::automatic(inventory);},"mixed profiles");
+    check(host::automatic(inventory,true).ends_with("cuda:7"), "mixed inference profiles");
     inventory.devices.resize(1);
     check(host::automatic(inventory)=="cuda:0","single device");
     const auto dir = root/"limits";

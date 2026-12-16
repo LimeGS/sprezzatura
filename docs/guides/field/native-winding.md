@@ -135,11 +135,18 @@ the producer. Decoding can overlap network execution.
 
 ## Explicit CUDA discovery
 
-Pass `--device auto` to select every visible Linux CUDA ordinal
-with matching compute capability and total VRAM. Use an explicit list for
-mixed hardware. Missing devices or probe errors stop automatic selection.
-The existing backend and model requirements still apply. This mode does
-not measure throughput, test free VRAM, or change the numerical batch.
+Pass `--device auto` to use the visible Linux CUDA devices, including mixed
+capacities. Workers take the next available request from a shared queue.
+Use a common supported precision. Winding rejects conflicting precision or
+engine reports. Probe errors and missing devices stop automatic selection.
+
+The native CUDA worker starts with one window. It measures free VRAM,
+allocator peaks and elapsed time per input shape. It tests larger microbatches
+up to the configured `batch` limit and backs off under pressure or lower
+throughput. A failed CUDA pool allocation retries a smaller group. Failure at
+one window stops the worker. This policy preserves the requested precision.
+For fixed batches set `SPREZZATURA_NN_ADAPTIVE=0`. With a manual CUDA list,
+set it to `1` to enable tuning. A custom provider controls its own batches.
 Keep the original device list when resuming.
 
 Run `sprezzatura resources inspect --json` to read the host CPU estimate,

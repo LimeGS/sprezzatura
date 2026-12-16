@@ -3,6 +3,8 @@
 // a bounded channel between pipeline stages and the transport to one trusted
 // model worker per device over a private duplex socket at the child's fd 0.
 #include "arrays_detail.hpp"
+#include "stream_devices.hpp"
+#include <cstdlib>
 
 #include <cerrno>
 #include <condition_variable>
@@ -109,7 +111,8 @@ class Worker {
 protected:
     void fail(bool ok, const char* what) const { arrays::require(ok, name + " " + what); }
 public:
-    Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what)
+    Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what,
+           bool tune = false)
         : stop(std::move(interrupted)), name(std::move(what)) {
         std::vector<char*> args;
         for (auto& text : argv) args.push_back(text.data());
@@ -129,6 +132,14 @@ public:
         int yes = 1;
         fail(!setsockopt(parent.get(), SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "socket options failed");
 #endif
+        // Set a default only in the child, never in the embedding process.
+        std::vector<char*> environment;
+        char adaptive[] = "SPREZZATURA_NN_ADAPTIVE=1";
+        if (tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE")) {
+            for (auto p=environ; p && *p; ++p) environment.push_back(*p);
+            environment.push_back(adaptive);
+            environment.push_back(nullptr);
+        }
         posix_spawn_file_actions_t actions;
         int rc = posix_spawn_file_actions_init(&actions);
         if (!rc) {
@@ -136,7 +147,8 @@ public:
             if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, child.get(), STDIN_FILENO);
             if (!rc) rc = posix_spawn_file_actions_addclose(&actions, child.get());
             if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
-            if (!rc) rc = posix_spawn(&pid, args[0], &actions, nullptr, args.data(), environ);
+            if (!rc) rc = posix_spawn(&pid, args[0], &actions, nullptr, args.data(),
+                                      environment.empty() ? environ : environment.data());
             posix_spawn_file_actions_destroy(&actions);
         }
         child.reset();

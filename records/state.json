@@ -1,4 +1,28 @@
 {
+  "adaptive_workers_74": {
+    "base": "2cc4f61737d110f7cfe2785ab2ac7d997709d297",
+    "qualified": false,
+    "hardware_only": false,
+    "scope": "Partial Linux CPU build. Focused native sheet driver. No GPU throughput claim.",
+    "cpu_selftests": [
+      33,
+      33,
+      33,
+      33
+    ],
+    "cpu_streams": [
+      "fibre_stream",
+      "winding_stream"
+    ],
+    "synthetic_slim_levels_matched": 2,
+    "controller": "simulated memory pressure and OOM",
+    "open": [
+      "Full CI",
+      "CUDA build and execution",
+      "Mixed device throughput and numerical comparison",
+      "Real mesh cuDSS"
+    ]
+  },
   "engine_hardening_wave2": {
     "date": "2026-12-15",
     "base": "cf6ab21286763801c7878c4535b7c94205e17926",

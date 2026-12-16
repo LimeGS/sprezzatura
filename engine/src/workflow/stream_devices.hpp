@@ -54,7 +54,7 @@ inline Inventory discover() {
 #endif
 }
 
-inline std::string automatic(const Inventory& host) {
+inline std::string automatic(const Inventory& host, bool inference = false) {
     if (host.state!="ok" || host.devices.empty())
         throw std::invalid_argument("auto requires visible CUDA devices: "+host.state);
     if (host.devices.size()>16) throw std::invalid_argument("select at most 16 CUDA workers explicitly");
@@ -62,7 +62,7 @@ inline std::string automatic(const Inventory& host) {
     std::string result;
     for (std::size_t i=0;i<host.devices.size();++i) {
         const auto& d = host.devices[i];
-        if (d.major!=first.major || d.minor!=first.minor || d.total!=first.total)
+        if (!inference && (d.major!=first.major || d.minor!=first.minor || d.total!=first.total))
             throw std::invalid_argument("mixed CUDA profiles require explicit --device selection");
         if (i) result+=',';
         result+="cuda:"+std::to_string(i);

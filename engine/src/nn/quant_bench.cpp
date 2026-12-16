@@ -2,6 +2,9 @@
 #include "qual.hpp"
 #include "serve.hpp"
 #include "surface.hpp"
+#include "quant/emulation.hpp"
+#include <chrono>
+#include <fstream>
 #include <algorithm>
 #include <cmath>
 #include <charconv>
@@ -15,44 +18,73 @@ void check(bool ok, const char* why) {
     if (!ok) throw std::runtime_error(why);
 }
 
-// Saturating E4M3FN, including subnormals. Round to nearest even.
-float e4(float x) {
-    const float step = std::ldexp(1.f, std::ilogb(std::max(std::abs(x), 0.015625f))-3);
-    return std::clamp(std::nearbyint(x/step)*step, -448.f, 448.f);
-}
-float e2(float x) {
-    const float step = std::abs(x) < 2 ? .5f : std::abs(x) < 4 ? 1.f : 2.f;
-    return std::clamp(std::nearbyint(x/step)*step, -6.f, 6.f);
-}
-float peak(std::span<float> a) {
-    float m = 0;
-    for (float x : a) {
-        check(std::isfinite(x), "nonfinite operand");
-        m = std::max(m, std::abs(x));
-    }
-    return m;
-}
-void fp8(std::span<float> a) {
-    const float scale = peak(a)/448.f;
-    if (scale > 0) for (auto& x : a) x = scale*e4(x/scale);
+using namespace wf::nn::quant;
+
+void profile_tests() {
+    using wf::flow::parse_json;
+    const auto rejects = [](auto run) {
+        try { run(); } catch (const std::exception&) { return true; }
+        return false;
+    };
+    const Array original{{2,2,1,1,1}, {1,4,-1,-4}};
+    check(weight_maxima(original) == std::vector<float>({1,4}), "weight maxima axis");
+    const auto rule = parse_json(R"({"weights":"bf16","activations":"bf16",
+                                       "smoothquant_alpha":0.5,"input_max":[16,1]})");
+    auto policy = quant::parse(rule, original);
+    check(policy.smooth == std::vector<float>({4,.5f}), "smooth scales");
+    auto transformed = original;
+    rescale(transformed.data, policy.smooth, 1, false);
+    std::vector<float> x = {16,2,1,3};
+    emulate_input(x, {1,2,1,1,2}, policy);
+    check(x == std::vector<float>({4,.5f,2,6}) && transformed.data == std::vector<float>({4,2,-4,-2}),
+          "reciprocal scales");
+    check(x[0]*transformed.data[0]+x[2]*transformed.data[1] == 20, "smoothing changed product");
+    Policy clipped;
+    clipped.weights = "fp8";
+    clipped.weight_clip = .5f;
+    Array w{{2,2}, {1,4,2,8}};
+    emulate_weight(w, clipped);
+    check(w.data == std::vector<float>({1,2,2,4}), "clip per output channel");
+    Policy token;
+    token.activations = "fp8";
+    token.per_token = true;
+    std::vector<float> values = {1,4096,1,4096};
+    emulate_input(values, {1,2,1,1,2}, token);
+    check(values[0] == 1 && values[1] == 4096, "FP8 token scales");
+    Observation obs;
+    obs.input_max.resize(2);
+    obs.observe({1,2,1,1,2}, {1,-16,3,0});
+    obs.observe({1,2,1,1,2}, {8,4,4,std::numeric_limits<float>::max()});
+    check(obs.input_max[0] == 16 && obs.input_max[1] == std::numeric_limits<float>::max() &&
+          obs.histogram[0] == 1 && obs.histogram[4079] == 1, "streaming maxima and bins");
+    const auto metadata = parse_json(calibration_json({{"test", obs}}, "qual", "cpu", "test", 64, "hash", 2));
+    check(metadata.at("layers").at("test").at("input_histogram").array().size() == 4080, "histogram width");
+    check(rejects([&] { validate_identity(metadata, "qual", "cpu", 64, "other"); }), "accepted wrong digest");
+    check(rejects([&] { validate_identity(metadata, "qual", "cpu", 128, "hash"); }), "accepted wrong side");
+    check(rejects([&] { quant::parse(parse_json(R"({"weights":"fp8","activations":"bad"})"), original); }),
+          "accepted invalid format");
+    check(rejects([&] { quant::parse(parse_json(R"({"weights":"fp8","activations":"fp8","weight_clip":0})"), original); }),
+          "accepted zero scale");
+    check(rejects([&] { quant::parse(parse_json(R"({"weights":"nvfp4","activations":"bf16"})"), original); }),
+          "accepted incomplete FP4 block");
+    auto b = make_cpu_backend("bf16", "first");
+    Weights ws{{"encoder.stages.0.blocks.0.conv1.conv.weight", original}};
+    const auto doc = parse_json(R"({"model":"qual","device":"cpu","side":64,"checkpoint_sha256":"hash",
+        "layers":{"encoder.stages.0.blocks.0.conv1.conv":{"weights":"fp8","activations":"bf16","weight_clip":0.5}}})");
+    const auto states = quant::install(*b, ws, doc, "qual", "cpu", 64, "hash");
+    auto layer = b->convolution(ws.begin()->second, nullptr, {1,1,1}, {0,0,0}, false);
+    layer.precision_name = "encoder.stages.0.blocks.0.conv1.conv";
+    const auto input = b->upload({1,2,1,1,2}, values.data());
+    auto output = b->download(b->benchmark_apply(layer, input));
+    check(output[0] == 3 && output[2] == -3 && states->at(layer.precision_name).calls == 1,
+          "named weight-only dispatch");
+    layer.precision_name = "unlisted";
+    (void)b->benchmark_apply(layer, input);
+    check(states->begin()->second.calls == 1, "unlisted dispatch");
+    ws.clear();
+    check(rejects([&] { quant::install(*b, ws, doc, "qual", "cpu", 64, "hash"); }), "accepted unknown layer");
 }
 
-// Rows are output channels (weights) or tokens (activations).
-// stride is the distance between consecutive reduction channels in memory.
-void nvfp4(std::span<float> a, std::size_t rows, std::size_t channels, std::size_t stride) {
-    check(channels%16 == 0 && rows*channels == a.size() && (stride == 1 || stride == rows), "bad FP4 shape");
-    const float global = peak(a)/(448.f*6);
-    if (!global) return;
-    for (std::size_t r = 0; r < rows; ++r) {
-        for (std::size_t c = 0; c < channels; c += 16) {
-            float* p = a.data() + (stride == 1 ? r*channels+c : r+c*stride);
-            float m = 0;
-            for (std::size_t k = 0; k < 16; ++k) m = std::max(m, std::abs(p[k*stride]));
-            const float s = global*e4(m/(6*global));
-            for (std::size_t k = 0; k < 16; ++k) p[k*stride] = s ? s*e2(p[k*stride]/s) : 0.f;
-        }
-    }
-}
 void emit(Backend& b, const Tensor& x) {
     const auto a = b.download(x);
     for (auto v : a) check(std::isfinite(v), "nonfinite output");
@@ -63,6 +95,7 @@ void emit(Backend& b, const Tensor& x) {
 
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string(argv[1]) == "selftest") {
+        profile_tests();
         check(e4(500) == 448 && e4(-500) == -448 && e4(1.0625f) == 1 &&
               e4(1.1875f) == 1.25f && e4(1.f/512) == 1.f/512 && e4(1.f/1024) == 0, "E4M3");
         check(e2(.25f) == 0 && e2(.75f) == 1 && e2(-5) == -4 && e2(9) == 6, "E2M1");
@@ -70,7 +103,7 @@ int main(int argc, char** argv) try {
         rows[0] = 6; rows[1] = 5; rows[16] = 3; rows[17] = 1.2f; rows[33] = -6;
         for (std::size_t i = 0; i < 64; ++i) tokens[(i%32)*2+i/32] = rows[i];
         nvfp4(rows, 2, 32, 1);
-        nvfp4(tokens, 2, 32, 2);
+        nvfp4(tokens, 1, 32, 2);
         check(rows[1] == 4 && rows[17] == 1 && rows[33] == -6 && rows[63] == 0, "block scales");
         for (std::size_t i = 0; i < 64; ++i)
             check(tokens[(i%32)*2+i/32] == rows[i], "token channel order");
@@ -80,11 +113,14 @@ int main(int argc, char** argv) try {
         check(peak(zeros) == 0, "zero tensor");
         return 0;
     }
-    check(argc == 6, "usage: sprezzatura-nn-quant DEVICE qual|winding CHECKPOINT SIDE bf16|weights|both");
+    check(argc == 6 || argc == 7, "usage: sprezzatura-nn-quant DEVICE qual|winding CHECKPOINT SIDE bf16|weights|both|calibrate OUTPUT.json|profile PROFILE.json");
     const std::string model = argv[2], mode = argv[5];
     const bool qual = model == "qual";
     check(qual || model == "winding", "bad model");
-    check(mode == "bf16" || mode == "weights" || mode == "both", "bad mode");
+    const bool collecting = mode == "calibrate";
+    const bool custom = mode == "profile" || mode == "--profile";
+    check((argc == 6 && (mode == "bf16" || mode == "weights" || mode == "both")) ||
+          (argc == 7 && (collecting || custom)), "bad mode");
     std::size_t side = 0;
     const std::string size = argv[4];
     const auto parsed = std::from_chars(size.data(), size.data()+size.size(), side);
@@ -96,32 +132,27 @@ int main(int argc, char** argv) try {
     });
     check(ck.sha256 == (qual ? QUAL_SHA256 : SURFACE_SHA256), "wrong checkpoint digest");
     std::map<std::string, Array> weights;
-    std::size_t layers = 0;
-    for (auto& [key, w] : ck.tensors) {
-        const auto n = key.substr(prefix.size());
-        const bool target = qual ? (n.starts_with("encoder.stages.") || n.starts_with("decoder.stages.")) &&
-                                     n.ends_with(".conv.weight")
-                                 : n.starts_with("backbone.blocks.") && (n.ends_with(".attn.qkv.weight") ||
-                                     n.ends_with(".mlp.fc1.weight") || n.ends_with(".mlp.fc2.weight"));
-        if (target && mode != "bf16") {
-            ++layers;
-            if (qual) {
-                const auto width = w.data.size()/w.shape.at(0);
-                for (std::size_t i = 0; i < w.data.size(); i += width) fp8({w.data.data()+i, width});
-            } else nvfp4(w.data, w.shape.at(0), w.shape.at(1), 1);
-        }
-        weights.emplace(n, std::move(w));
-    }
-    check(mode == "bf16" || layers == (qual ? 74u : 30u), "unexpected weight coverage");
+    for (auto& [key, w] : ck.tensors) weights.emplace(key.substr(prefix.size()), std::move(w));
     auto b = make_backend(argv[1], "bf16", "first");
-    std::size_t calls = 0;
-    if (mode == "both") b->benchmark_input = [&](const Tensor& x) {
-        ++calls;
-        auto a = b->download(x);
-        if (qual) fp8(a);
-        else nvfp4(a, x.shape.voxels(), x.shape.c, x.shape.voxels());
-        return b->upload(x.shape, a.data());
-    };
+    const auto stats = collecting ? quant::calibrate(*b, weights, qual) : nullptr;
+    std::shared_ptr<quant::Policies> policies;
+    if (custom) {
+        const auto profile = wf::flow::read_json(argv[6]);
+        policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256,
+                                  profile.has("accelerate") && profile.at("accelerate").boolean());
+    } else if (mode == "weights" || mode == "both") {
+        const std::string format = qual ? "fp8" : "nvfp4";
+        Json::Object layers;
+        for (const auto& [key, w] : weights) {
+            if (!quant::target(key, qual)) continue;
+            layers.emplace(key.substr(0, key.size()-7), Json(Json::Object{
+                {"weights", Json(format)}, {"activations", Json(mode == "both" ? format : std::string("bf16"))}}));
+        }
+        check(layers.size() == (qual ? 74u : 30u), "unexpected layer count");
+        const Json profile(Json::Object{{"model", Json(model)}, {"device", Json(std::string(argv[1]))},
+            {"side", Json(Json::Number{size})}, {"checkpoint_sha256", Json(ck.sha256)}, {"layers", Json(std::move(layers))}});
+        policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256);
+    }
     std::cerr << model << ' ' << mode << ' ' << b->describe() << '\n';
     std::unique_ptr<Backend> fine;
     std::unique_ptr<QualNet> q;
@@ -136,21 +167,40 @@ int main(int argc, char** argv) try {
     std::vector<std::uint8_t> raw(side*side*side);
     std::size_t windows = 0;
     while (std::cin.read(reinterpret_cast<char*>(raw.data()), std::streamsize(raw.size()))) {
-        calls = 0;
+        b->wait();
+        const auto start = std::chrono::steady_clock::now();
         auto x = b->bytes({1,1,side,side,side}, raw.data());
+        std::vector<Tensor> outputs;
         if (qual) {
             b->standardise(x, 10);
-            emit(*b, b->fibre_probabilities(q->forward(x)));
+            outputs.push_back(b->fibre_probabilities(q->forward(x)));
         } else {
             const auto maps = w->forward(x, 255.f);
-            emit(*b, maps.band);
-            emit(*b, maps.phase);
-            emit(*b, b->orientation_normal(maps.orientation));
+            outputs = {maps.band, maps.phase, b->orientation_normal(maps.orientation)};
         }
-        check(mode != "both" || calls == layers, "unexpected activation coverage");
-        std::cerr << "window " << ++windows << " weights " << layers << " inputs " << calls << '\n';
+        b->wait();
+        const auto elapsed = std::chrono::steady_clock::now()-start;
+        std::cerr << "forward_ms " << std::chrono::duration<double, std::milli>(elapsed).count() << '\n';
+        for (const auto& output : outputs) emit(*b, output);
+        ++windows;
+        std::size_t layers = 0, inputs = 0, accelerated = 0;
+        if (policies) for (const auto& [name, policy] : *policies) {
+            quant::require(policy.calls == windows, "missing or repeated layer " + name);
+            layers += policy.weights != "bf16";
+            inputs += policy.activations != "bf16";
+            accelerated += policy.accelerated;
+        }
+        std::cerr << "window " << windows << " weights " << layers << " inputs " << inputs
+                  << " accelerated_total " << accelerated << '\n';
     }
     check(windows && std::cin.eof() && !std::cin.gcount(), "empty or partial input");
+    if (stats) {
+        const auto data = quant::calibration_json(*stats, model, argv[1], b->describe(), side, ck.sha256, windows);
+        std::ofstream out(argv[6]);
+        out << data;
+        out.close();
+        check(bool(out), "cannot write calibration");
+    }
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -3,6 +3,8 @@
 #include "atlas.hpp"
 #include "npz.hpp"
 #include "qual.hpp"
+#include "quant/runtime.hpp"
+#include "quant/emulation.hpp"
 #include "surface.hpp"
 #include "wf/json.hpp"
 
@@ -125,8 +127,10 @@ std::map<std::string, Array> below(const Checkpoint& checkpoint, const std::stri
     return out;
 }
 
+std::string digest(const std::string& data);
+
 int fibres(const std::vector<std::string>& a) {
-    require(a.size() == 11 && a[4] == "--stream", "usage: qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
+    require((a.size() == 11 || a.size() == 12) && a[4] == "--stream", "usage: qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
     const std::size_t window = whole(a[5], 1, 1024, "invalid stream geometry");
     const std::size_t border = whole(a[6], 0, 512, "invalid stream geometry");
     const std::size_t batch = whole(a[7], 1, 64, "invalid stream geometry");
@@ -141,7 +145,21 @@ int fibres(const std::vector<std::string>& a) {
     });
     trust(checkpoint, QUAL_SHA256);
     auto backend = make_backend(a[1], precision, layout());
-    const QualNet net(*backend, below(checkpoint, "network_weights/"));
+    const auto profile = quant::RuntimeProfile::load(digest);
+    if (a.size() == 12) require(profile && profile.sha == a[11], "Qual precision profile changed");
+    const QualNet net = [&] {
+        auto weights = below(checkpoint, "network_weights/");
+        if (profile) {
+            profile.check(precision, layout(), backend->describe());
+            require(batch == 1 && window == profile.side && border == profile.border,
+                    "Qual precision profile needs batch one and matching geometry");
+            quant::install(*backend, weights, profile.json, "qual", a[1], window, checkpoint.sha256, profile.accelerate);
+            std::cerr << "Qual precision profile " << profile.sha << '\n';
+        }
+        return QualNet(*backend, weights);
+    }();
+    std::unique_ptr<Backend> reference;
+    std::unique_ptr<QualNet> reference_net;
     const auto multiple = net.multiple();
     require(window%multiple[0] == 0 && window%multiple[1] == 0 && window%multiple[2] == 0,
             "the window does not fit the network strides");
@@ -166,7 +184,18 @@ int fibres(const std::vector<std::string>& a) {
         auto logits = net.forward(x);
         x = {};
         stages.mark("network");
-        const auto probabilities = backend->fibre_probabilities(logits);
+        auto probabilities = backend->fibre_probabilities(logits);
+        if (profile.adaptive && profile.fallback(backend->download(probabilities))) {
+            if (!reference) {
+                reference = make_backend(a[1], precision, layout());
+                reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "network_weights/"));
+            }
+            auto input = reference->bytes({1, 1, window, window, window}, raw.data());
+            reference->standardise(input, 10);
+            probabilities = reference->fibre_probabilities(reference_net->forward(input));
+            reference->wait();
+            std::cerr << "Qual adaptive BF16 retry\n";
+        }
         logits = {};
         stages.mark("softmax");
         reply.clear();
@@ -269,7 +298,9 @@ struct WindingBackend {
     std::string precision;
     std::unique_ptr<Backend> backend;
 
-    explicit WindingBackend(const std::string& device) {
+    quant::RuntimeProfile quantization;
+    explicit WindingBackend(const std::string& device, bool reference = false) {
+        if (!reference) quantization = quant::RuntimeProfile::load(digest);
         // The default precision of the PyTorch worker: bf16 on CUDA, fp32 on the CPU.
         const char* asked = std::getenv("SPREZZATURA_NN_PRECISION");
         precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
@@ -299,6 +330,14 @@ struct WindingBackend {
             fields.emplace("visible_devices", Json(setting("CUDA_VISIBLE_DEVICES")));
             fields.emplace("tf32_override", Json(setting("NVIDIA_TF32_OVERRIDE")));
             fields.emplace("cublas_workspace", Json(setting("CUBLAS_WORKSPACE_CONFIG")));
+        }
+        if (quantization) {
+            quantization.check(precision, layout(), backend->describe());
+            require(quantization.json.at("device").str() == device &&
+                    quantization.json.at("model").str() == "winding" &&
+                    setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled") == "scaled",
+                    "incompatible Winding precision profile");
+            fields.emplace("precision_profile_sha256", Json(quantization.sha));
         }
         fields.emplace("profile_sha256", Json(digest(Json(fields).dump())));
         return Json(std::move(fields));
@@ -334,13 +373,15 @@ struct Winding {
     float floor = 255;                       // least deviation of the v2 standardisation
     std::size_t channels = 0;                // embedding channels
 
+    quant::RuntimeProfile quantization;
     Winding(const std::string& device, const std::string& path, const std::string& engine = "eager",
-            const std::string* expected = nullptr) {
-        WindingBackend selected(device);
+            const std::string* expected = nullptr, bool reference = false) {
+        WindingBackend selected(device, reference);
         if (expected) {
             require(selected.profile(device, engine).at("profile_sha256").str() == *expected,
                     "winding backend differs from the requested profile");
         }
+        quantization = std::move(selected.quantization);
         backend = std::move(selected.backend);
         const auto& precision = selected.precision;
         const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
@@ -350,9 +391,10 @@ struct Winding {
         const bool averaged = checkpoint.tensors.count("ema_model/heads.Q.0.weight") > 0;
         const bool surface = averaged || checkpoint.tensors.count("model/heads.Q.0.weight") > 0;
         trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
+        require(!quantization || (surface && averaged), "precision profile requires winding-surface V2 EMA");
         if (surface) {
             // The published inference code loads the averaged weights.
-            const auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
+            auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
             const auto record = [&](const char* name, const char* otherwise) {
                 const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
                 return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;
@@ -368,6 +410,13 @@ struct Winding {
             const auto scale = setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled");
             require(scale == "scaled" || scale == "raw", "SPREZZATURA_NN_SURFACE_INPUT is scaled or raw");
             floor = scale == "raw" ? 1.f : 255.f;
+            if (quantization) {
+                quantization.check(precision, layout(), backend->describe());
+                require(scale == "scaled", "precision profile requires scaled surface input");
+                quant::install(*backend, weights, quantization.json, "winding", device, quantization.side,
+                               checkpoint.sha256, quantization.accelerate);
+                std::cerr << "Winding precision profile " << quantization.sha << '\n';
+            }
             if (precision == "bf16") fine = make_backend(device, "fp32", layout());
             second = std::make_unique<SurfaceNet>(Loader(*backend, weights, "winding-surface v2"),
                                                   fine ? *fine : *backend, weights, grid, turns);
@@ -458,6 +507,8 @@ int winding(const std::vector<std::string>& a) {
     const int invalid = a[7] == "none" ? -1 : int(whole(a[7], 0, 255, "invalid winding stream options"));
     const Winding model(a[1], a[2], a[9], a.size() == 11 ? &a[10] : nullptr);
     const auto& backend = model.backend;
+    std::unique_ptr<Winding> reference;
+    require(!model.quantization || batch == 1, "profiled Winding requires batch one");
     Host host;
     Stages stages(*backend, {"receive", "network", "reduce", "reply"});
     host.send("R", 1);
@@ -520,7 +571,16 @@ int winding(const std::vector<std::string>& a) {
             std::vector<std::uint8_t> bytes(group.size()*voxels);
             for (std::size_t g = 0; g < group.size(); ++g)
                 model.pad(windows[group[g]].ct.data(), windows[group[g]].shape, padded, bytes.data() + g*voxels);
-            const auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
+            require(!model.quantization || padded[0] == model.quantization.side,
+                    "Winding padded side differs from precision profile");
+            auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
+            if (model.quantization.adaptive && model.quantization.fallback(
+                    backend->download(maps.band), backend->download(maps.phase))) {
+                if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
+                maps = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                reference->backend->wait();
+                std::cerr << "Winding adaptive BF16 retry\n";
+            }
             stages.mark("network");
             for (std::size_t g = 0; g < group.size(); ++g) {
                 const auto& window = windows[group[g]];
@@ -553,6 +613,8 @@ int surface_maps(const std::vector<std::string>& a) {
     require(a.size() == 4, "usage: surface-maps DEVICE CHECKPOINT SIDE");
     const std::size_t side = whole(a[3], 8, 1024, "invalid side");
     const Winding model(a[1], a[2]);
+    require(!model.quantization || (side == model.quantization.side && !model.quantization.adaptive),
+            "surface-maps requires matching side and a fixed profile");
     require(bool(model.second), "surface-maps needs a winding-surface v2 checkpoint");
     std::vector<std::uint8_t> ct(side*side*side);
     while (std::cin.read(reinterpret_cast<char*>(ct.data()), std::streamsize(ct.size()))) {

@@ -139,6 +139,7 @@ struct Plan {
 };
 
 struct Convolution {
+    std::shared_ptr<Pool> pool;
     std::shared_ptr<void> weight, bias;
     cudnnFilterDescriptor_t filter = nullptr;
     cudnnConvolutionDescriptor_t conv = nullptr;
@@ -243,6 +244,7 @@ struct CudaExec {
     std::shared_ptr<void> convolution(const Layer& layer, const Array& weight, const Array* bias, bool half,
                                       bool last) {
         auto state = std::make_shared<Convolution>();
+        state->pool = pool;
         // Filter memory: [K, C, kd, kh, kw], or [K, kd, kh, kw, C] in channel-last order.
         const std::size_t outer = weight.shape[0], inner = weight.shape[1];
         const std::size_t taps = weight.shape[2]*weight.shape[3]*weight.shape[4];
@@ -469,3 +471,5 @@ std::unique_ptr<Backend> make_cuda_backend(int device, const std::string& precis
 }
 
 } // namespace wf::nn
+
+#include "quant/gpu.cuh"

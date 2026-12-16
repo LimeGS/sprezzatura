@@ -28,6 +28,7 @@ QualNet::QualNet(Backend& backend, const std::map<std::string, Array>& weights) 
         }
         Unit u;
         u.conv = b.convolution(weight, has(name + ".conv.bias") ? &get(name + ".conv.bias") : nullptr, stride, pad, false);
+        u.conv.precision_name = name + ".conv";
         u.norm = norm;
         if (norm) {
             const auto& gamma = get(name + ".norm.weight");

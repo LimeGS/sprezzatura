@@ -1,0 +1,51 @@
+#include "quant/runtime.hpp"
+#include <limits>
+#include <unistd.h>
+
+namespace {
+void check(bool ok) {
+    if (!ok) throw std::runtime_error("precision profile regression");
+}
+template<class F> void rejects(F f) {
+    try { f(); } catch (const std::exception&) { return; }
+    throw std::runtime_error("accepted invalid precision profile");
+}
+} // namespace
+
+int main() {
+    using wf::nn::quant::RuntimeProfile;
+    const auto key = "SPREZZATURA_NN_PRECISION_PROFILE";
+    const auto load = [] { return RuntimeProfile::load([](const auto& s) { return s; }); };
+    unsetenv(key);
+    check(!load());
+    char file[] = "quant-test-XXXXXX";
+    const int fd = mkstemp(file);
+    check(fd >= 0);
+    close(fd);
+    setenv(key, file, 1);
+    std::ofstream(file) << R"({"schema":"sprezzatura-precision-v1","status":"candidate","side":32})";
+    rejects(load);
+    const std::string raw = R"({"schema":"sprezzatura-precision-v1","status":"validated","side":32,)"
+                            R"("border":8,"backend":"test","adaptive":{"threshold":0.5}})";
+    std::ofstream(file) << raw;
+    const auto profile = load();
+    std::filesystem::remove(file);
+    check(profile.sha == raw && profile.adaptive);
+    profile.check("bf16", "first", "test");
+    rejects([&] { profile.check("fp32", "first", "test"); });
+    rejects([&] { profile.check("bf16", "first", "other"); });
+    constexpr std::size_t size = 32*32*32;
+    std::vector<float> band(size, 1), phase(size, .25f);
+    check(profile.fallback(band, phase));
+    phase.assign(size, 1.f);
+    check(!profile.fallback(band, phase));
+    band.assign(size, -1.f);
+    check(profile.fallback(band, phase));
+    std::vector<float> both(size*2, .5f);
+    check(profile.fallback(both));
+    both.assign(size*2, 0.f);
+    both[0] = .5f;
+    check(!profile.fallback(both));
+    both[1] = std::numeric_limits<float>::quiet_NaN();
+    check(profile.fallback(both));
+}

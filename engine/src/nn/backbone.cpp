@@ -72,6 +72,9 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
         t.proj = load.linear(unit + ".attn.proj");
         t.fc1 = load.linear(unit + ".mlp.fc1");
         t.fc2 = load.linear(unit + ".mlp.fc2");
+        t.qkv.precision_name = unit + ".attn.qkv";
+        t.fc1.precision_name = unit + ".mlp.fc1";
+        t.fc2.precision_name = unit + ".mlp.fc2";
         check(t.qkv.out == 3*dim && t.proj.in == dim && t.fc1.out == 2*t.fc2.in, unit + " widths differ");
         if (has(unit + ".gamma_1")) t.gamma1 = load.vector(unit + ".gamma_1", dim);
         if (has(unit + ".gamma_2")) t.gamma2 = load.vector(unit + ".gamma_2", dim);

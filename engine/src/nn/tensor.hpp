@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,8 @@ struct Layer {
     std::size_t in = 0, out = 0;
     std::array<int, 3> kernel{1, 1, 1}, stride{1, 1, 1}, pad{0, 0, 0}, dilation{1, 1, 1};
     bool transposed = false;
+    // Checkpoint path, without group prefix or trailing .weight.
+    std::string precision_name;
 };
 
 /// The rotary position code of one attention layer: mixed frequencies
@@ -74,10 +77,10 @@ struct WindingNodes {
 class Backend {
 public:
     virtual ~Backend() = default;
-    // Optional input transform for the offline precision benchmark.
-    std::function<Tensor(const Tensor&)> benchmark_input;
+    // Optional named operation hook for calibration and precision profiles.
+    std::function<Tensor(const Layer&, const Tensor&)> benchmark_dispatch;
     Tensor benchmark_apply(const Layer& layer, const Tensor& x) {
-        if (benchmark_input) return apply(layer, benchmark_input(x));
+        if (benchmark_dispatch) return benchmark_dispatch(layer, x);
         return apply(layer, x);
     }
     virtual std::string describe() const = 0;

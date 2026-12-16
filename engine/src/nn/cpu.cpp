@@ -1,6 +1,8 @@
-// CPU reference backend: plain float32 arithmetic on host memory. It defines
-// the expected result of every operation; it is not tuned for speed.
+// CPU reference backend. Preserve the reduction order and FP32 arithmetic.
 #include "engine.hpp"
+#include "cpu_convolution.hpp"
+#include "cpu_team.hpp"
+#include <string_view>
 
 #include <cstdlib>
 #include <new>
@@ -22,26 +24,17 @@ std::size_t workers() {
     return count;
 }
 
-// Calls body(first, end) on disjoint ranges that cover [0, count).
-template<class F> void ranges(std::size_t count, std::size_t grain, const F& body) {
-    const std::size_t parts = std::min(workers(), std::max<std::size_t>(1, count/std::max<std::size_t>(grain, 1)));
-    if (parts <= 1) {
-        body(std::size_t(0), count);
-        return;
-    }
-    std::vector<std::thread> pool;
-    std::vector<std::exception_ptr> errors(parts);
-    for (std::size_t t = 0; t < parts; ++t)
-        pool.emplace_back([&, t] {
-            try { body(count*t/parts, count*(t+1)/parts); } catch (...) { errors[t] = std::current_exception(); }
-        });
-    for (auto& thread : pool) thread.join();
-    for (auto& error : errors)
-        if (error) std::rethrow_exception(error);
+// Keep the team outside the template so all kernel types share its threads.
+void ranges(std::size_t count, std::size_t grain, const std::function<void(std::size_t, std::size_t)>& body) {
+    const auto parts = std::min(workers(), count/grain);
+    if (parts <= 1) return body(0, count);
+    thread_local CpuTeam team(workers());
+    team.run(count, parts, body);
 }
 
 struct Weights {
-    Array weight;
+    std::vector<float> weight;
+    bool packed = false;
     std::vector<float> bias;
 };
 
@@ -57,20 +50,64 @@ struct CpuExec {
             for (std::size_t i = first; i < end; ++i) kernel(i);
         });
     }
+    void run(std::size_t count, const op::Normalise& kernel) const {
+        if (kernel.map.last) return run<op::Normalise>(count, kernel);
+        ranges(count, 2048, [&](std::size_t first, std::size_t end) {
+            const auto width = kernel.map.c/kernel.groups;
+            while (first < end) {
+                const auto plane = first/kernel.map.v;
+                const auto limit = std::min(end, (plane+1)*kernel.map.v);
+                const auto ci = plane%kernel.map.c, group = plane/width;
+                for (; first < limit; ++first) kernel.apply(first, ci, group);
+            }
+        });
+    }
+    void run(std::size_t count, const op::CopyChannels& k) const {
+        if (k.from.last || k.to.last || k.x.half != k.y.half) return run<op::CopyChannels>(count, k);
+        const auto step = k.x.half ? 2u : 4u;
+        const auto width = k.from.c*k.from.v;
+        for (std::size_t i = 0; i < count; i += width) {
+            const auto at = (i/width*k.to.c+k.offset)*k.to.v;
+            std::memcpy(static_cast<std::byte*>(k.y.data)+at*step,
+                        static_cast<const std::byte*>(k.x.data)+i*step, width*step);
+        }
+    }
     void write(void* device, const void* host, std::size_t bytes) { std::memcpy(device, host, bytes); }
     void read(void* host, const void* device, std::size_t bytes) { std::memcpy(host, device, bytes); }
     void wait() {}
     std::string describe() const { return "cpu reference"; }
 
-    std::shared_ptr<void> convolution(const Layer&, const Array& weight, const Array* bias, bool, bool) {
+    std::shared_ptr<void> convolution(const Layer& layer, const Array& weight, const Array* bias, bool, bool) {
         auto state = std::make_shared<Weights>();
-        state->weight = weight;
+        const char* mode = std::getenv("SPREZZATURA_NN_CPU_CONV");
+        state->packed = cpu_conv::supported(layer) && !(mode && std::string_view(mode) == "direct");
+        auto elements = weight.data.size();
+        for (auto dimension : weight.shape) {
+            need(dimension && elements%dimension == 0, "invalid convolution weights");
+            elements /= dimension;
+        }
+        need(elements == 1 && (!bias || bias->data.size() == layer.out), "invalid convolution weights or bias");
+        // Preserve skipped taps for nonfinite weights and negative zero biases.
+        if (state->packed && layer.pad != std::array{0,0,0}) {
+            state->packed = std::all_of(weight.data.begin(), weight.data.end(), [](float v) { return std::isfinite(v); })
+                && (!bias || std::none_of(bias->data.begin(), bias->data.end(),
+                                          [](float v) { return v == 0 && std::signbit(v); }));
+        }
+        if (state->packed) {
+            state->weight.resize(weight.data.size());
+            cpu_conv::pack(layer, weight.data.data(), state->weight.data());
+        } else state->weight = weight.data;
         if (bias) state->bias = bias->data;
         return state;
     }
     void convolve(const Layer& layer, const float* x, Shape xs, float* y, Shape ys) const {
         const auto& state = *static_cast<const Weights*>(layer.state.get());
-        const float* weight = state.weight.data.data();
+        const float* weight = state.weight.data();
+        if (state.packed) {
+            cpu_conv::convolve(layer, weight, state.bias.empty() ? nullptr : state.bias.data(),
+                               x, xs, y, ys, workers(), [](std::size_t n, const auto& f) { ranges(n, 1, f); });
+            return;
+        }
         const long kd = layer.kernel[0], kh = layer.kernel[1], kw = layer.kernel[2];
         const long sd = layer.stride[0], sh = layer.stride[1], sw = layer.stride[2];
         const long pd = layer.pad[0], ph = layer.pad[1], pw = layer.pad[2];
@@ -108,9 +145,9 @@ struct CpuExec {
                                     for (long yy = 0; yy < OH; ++yy) {
                                         const long iy = yy*sh-ph+b*dh;
                                         if (iy < 0 || iy >= H) continue;
-                                        const float* row = in + (iz*H+iy)*W + shift;
+                                        const float* row = in + (iz*H+iy)*W;
                                         float* target = out + (z*OH+yy)*OW;
-                                        for (long xx = lo; xx <= hi; ++xx) target[xx] += tap*row[xx*sw];
+                                        for (long xx = lo; xx <= hi; ++xx) target[xx] += tap*row[xx*sw+shift];
                                     }
                                 }
                             }
@@ -129,6 +166,48 @@ struct CpuExec {
                  std::size_t c_stride, std::size_t batch, std::size_t m, std::size_t n, std::size_t k,
                  bool transposed, float alpha, bool narrow, bool narrow_result) const {
         const op::Real a{const_cast<void*>(a_data), narrow}, b{const_cast<void*>(b_data), narrow}, c{c_data, narrow_result};
+        // QK^T and softmax(QK^T)V repeatedly read the same half operands.
+        // Convert and tile K or V once per call, never expand the score matrix.
+        // Cap the extra scratch and retain the original path for tiny chunks.
+        constexpr auto rows = cpu_conv::filters, cols = cpu_conv::columns;
+        constexpr std::size_t max_floats = (128u << 20)/sizeof(float);
+        const auto blocks = (n+cols-1)/cols;
+        if (narrow && batch && m >= rows && k && blocks && blocks <= max_floats/cols/k/batch) {
+            std::vector<float> right(batch*blocks*k*cols);
+            ranges(batch*blocks, 1, [&](std::size_t first, std::size_t end) {
+                for (auto block = first; block < end; ++block) {
+                    const auto base = block/blocks*b_stride, col = block%blocks*cols;
+                    auto* patch = right.data()+block*k*cols;
+                    for (std::size_t t = 0; t < k; ++t)
+                        for (std::size_t j = 0; j < std::min(cols, n-col); ++j)
+                            patch[t*cols+j] = b.get(base+(transposed ? (col+j)*k+t : t*n+col+j));
+                }
+            });
+            const auto groups = (m+rows-1)/rows;
+            ranges(batch*groups, 1, [&](std::size_t first, std::size_t end) {
+                std::vector<float> left(k*rows);
+                for (auto item = first; item < end; ++item) {
+                    const auto at = item/groups, row = item%groups*rows;
+                    const auto height = std::min(rows, m-row);
+                    for (std::size_t i = 0; i < height; ++i)
+                        for (std::size_t t = 0; t < k; ++t) {
+                            const float value = a.get(at*a_stride+(row+i)*k+t);
+                            left[t*rows+i] = transposed ? value : alpha*value;
+                        }
+                    for (std::size_t j = 0; j < blocks; ++j) {
+                        alignas(64) float tile[rows*cols];
+                        cpu_conv::product(tile, cols, left.data(), right.data()+(at*blocks+j)*k*cols,
+                                          k, cols, true, nullptr);
+                        for (std::size_t i = 0; i < height; ++i)
+                            for (std::size_t p = 0; p < std::min(cols, n-j*cols); ++p) {
+                                const float value = tile[i*cols+p];
+                                c.set(at*c_stride+(row+i)*n+j*cols+p, transposed ? alpha*value : value);
+                            }
+                    }
+                }
+            });
+            return;
+        }
         ranges(batch*m, 1, [&](std::size_t first, std::size_t end) {
             std::vector<float> left(k), row(n);
             for (std::size_t item = first; item < end; ++item) {

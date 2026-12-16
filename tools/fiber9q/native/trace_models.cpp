@@ -70,9 +70,10 @@ struct Predictor::Impl {
     std::unique_ptr<nn::fiber9::Graph> fiber9;
 
     Impl(const std::string& device, const std::string& kind, const std::filesystem::path& path,
-         const std::string& digest, const std::string& checkpoint_pin, int width) : side(width) {
+         const std::string& digest, const std::string& checkpoint_pin, int width) {
         require(std::fegetround() == FE_TONEAREST, "round-to-nearest required");
         require(width > 16 && width <= 192 && width%2 == 0, "invalid trace tile side");
+        side = std::size_t(width);
         require(checkpoint_pin.size() == 64 &&
                 checkpoint_pin.find_first_not_of("0123456789abcdef") == std::string::npos,
                 "expected lowercase checkpoint SHA256");

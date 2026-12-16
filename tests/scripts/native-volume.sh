@@ -6,7 +6,7 @@ trap 'rm -rf -- "$t"' EXIT
 mkdir "$t/empty"
 invoke() {
     env -i PATH="$t/empty" LC_ALL=C HOME="$t" ASAN_OPTIONS="${ASAN_OPTIONS-}" \
-        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" "$bin" "$@"
+        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" ${SPREZZATURA_NVML+SPREZZATURA_NVML="$SPREZZATURA_NVML"} "$bin" "$@"
 }
 reject() {
     local code=0

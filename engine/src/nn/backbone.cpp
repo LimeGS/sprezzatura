@@ -72,9 +72,6 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
         t.proj = load.linear(unit + ".attn.proj");
         t.fc1 = load.linear(unit + ".mlp.fc1");
         t.fc2 = load.linear(unit + ".mlp.fc2");
-        t.qkv.precision_name = unit + ".attn.qkv";
-        t.fc1.precision_name = unit + ".mlp.fc1";
-        t.fc2.precision_name = unit + ".mlp.fc2";
         check(t.qkv.out == 3*dim && t.proj.in == dim && t.fc1.out == 2*t.fc2.in, unit + " widths differ");
         if (has(unit + ".gamma_1")) t.gamma1 = load.vector(unit + ".gamma_1", dim);
         if (has(unit + ".gamma_2")) t.gamma2 = load.vector(unit + ".gamma_2", dim);
@@ -120,7 +117,7 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
 }
 
 Tensor Backbone::embed_unit(const Normed& unit, const Tensor& x, Act act) const {
-    auto y = b.apply(unit.conv, x);
+    auto y = b.benchmark_apply(unit.conv, x);
     b.channel_norm(y, unit.weight, unit.bias, EMBED_EPS, act);
     return y;
 }
@@ -134,7 +131,7 @@ Features Backbone::forward(const Tensor& input) const {
     auto x = embed_unit(stem, input, Act::relu);
     for (const auto& stage : embed) {
         for (const auto& r : stage) {
-            auto y = b.apply(r.second.conv, embed_unit(r.first, x, Act::relu));
+            auto y = b.benchmark_apply(r.second.conv, embed_unit(r.first, x, Act::relu));
             Tensor residual = x;
             if (r.pool[0] > 1) residual = b.average_pool(residual, r.pool);
             if (r.project) residual = embed_unit(r.skip, residual, Act::none);
@@ -146,7 +143,7 @@ Features Backbone::forward(const Tensor& input) const {
     }
     out.skips.pop_back();  // the last stage only feeds the projection to tokens
     const std::array<std::size_t, 3> cells{s.d/8, s.h/8, s.w/8};
-    x = b.tokens(b.apply(final_proj, x), prefix_values, prefix_tokens);
+    x = b.tokens(b.benchmark_apply(final_proj, x), prefix_values, prefix_tokens);
     for (const auto& t : blocks) {
         Tensor y = b.benchmark_apply(t.qkv, [&] {
             auto normed = b.concatenate({x});
@@ -155,7 +152,7 @@ Features Backbone::forward(const Tensor& input) const {
         }());
         auto rotary = t.rotary;
         rotary.grid = cells;
-        y = b.apply(t.proj, b.attention(y, t.q_weight, t.k_weight, QK_EPS, rotary));
+        y = b.benchmark_apply(t.proj, b.attention(y, t.q_weight, t.k_weight, QK_EPS, rotary));
         b.add(x, y, t.gamma1, Act::none);
         y = b.concatenate({x});
         b.channel_norm(y, t.norm2_weight, t.norm2_bias, TOKEN_EPS, Act::none);

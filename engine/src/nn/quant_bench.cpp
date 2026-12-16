@@ -27,6 +27,16 @@ void profile_tests() {
         try { run(); } catch (const std::exception&) { return true; }
         return false;
     };
+    for (const std::string key : {"backbone.down_projection.stem.convs.0.conv.weight",
+                                  "backbone.down_projection.final_proj.weight",
+                                  "backbone.blocks.0.attn.proj.weight", "decoder.block_192.first.weight",
+                                  "decoder.skip0_proj.0.weight", "decoder.block_96.skip.weight"}) {
+        check(target(key, false) && !legacy_target(key, false) && !target(key, true),
+              "Winding profile changed the legacy or Qual inventory");
+    }
+    check(legacy_target("backbone.blocks.0.attn.qkv.weight", false) &&
+          !target("decoder.block_192.norm_first.weight", false) && !target("heads.Q.0.weight", false) &&
+          !target("heads.phasor.e0.first.weight", false), "Winding target boundary");
     const Array original{{2,2,1,1,1}, {1,4,-1,-4}};
     check(weight_maxima(original) == std::vector<float>({1,4}), "weight maxima axis");
     const auto rule = parse_json(R"({"weights":"bf16","activations":"bf16",
@@ -216,7 +226,7 @@ int main(int argc, char** argv) try {
         const std::string format = qual ? "fp8" : "nvfp4";
         Json::Object layers;
         for (const auto& [key, w] : weights) {
-            if (!quant::target(key, qual)) continue;
+            if (!quant::legacy_target(key, qual)) continue;
             layers.emplace(key.substr(0, key.size()-7), Json(Json::Object{
                 {"weights", Json(format)}, {"activations", Json(mode == "both" ? format : std::string("bf16"))}}));
         }

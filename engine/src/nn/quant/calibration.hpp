@@ -18,11 +18,22 @@ inline void require(bool ok, const std::string& why) {
     if (!ok) throw std::runtime_error("precision: " + why);
 }
 
-inline bool target(const std::string& n, bool qual) {
+// Preserve the original weights and both experiments for paired comparisons.
+inline bool legacy_target(const std::string& n, bool qual) {
     if (qual) return (n.starts_with("encoder.stages.") || n.starts_with("decoder.stages.")) &&
                      n.ends_with(".conv.weight");
     return n.starts_with("backbone.blocks.") && (n.ends_with(".attn.qkv.weight") ||
            n.ends_with(".mlp.fc1.weight") || n.ends_with(".mlp.fc2.weight"));
+}
+
+inline bool target(const std::string& n, bool qual) {
+    if (legacy_target(n, qual)) return true;
+    if (qual) return false;
+    if (n.starts_with("backbone.blocks.")) return n.ends_with(".attn.proj.weight");
+    if (n.starts_with("backbone.down_projection."))
+        return n.ends_with(".conv.weight") || n.ends_with(".final_proj.weight");
+    return n.starts_with("decoder.") && (n.ends_with(".0.weight") || n.ends_with(".first.weight") ||
+           n.ends_with(".second.weight") || n.ends_with(".skip.weight"));
 }
 
 // Shape [output, input, ...kernel taps]. Reduce over output channels and taps.
@@ -96,7 +107,7 @@ inline std::shared_ptr<Observations> calibrate(Backend& b, const Weights& weight
         layer.weight_max = weight_maxima(w);
         layer.input_max.resize(layer.weight_max.size());
     }
-    require(stats->size() == (qual ? 74u : 30u), "unexpected calibration layer count");
+    require(stats->size() == (qual ? 74u : 77u), "unexpected calibration layer count");
     b.benchmark_dispatch = [stats, &b](const Layer& layer, const Tensor& x) {
         auto& entry = stats->at(layer.precision_name);
         entry.observe(x.shape, b.download(x));

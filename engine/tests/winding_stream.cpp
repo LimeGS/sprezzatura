@@ -300,6 +300,13 @@ void import_cases(const Path& root) {
 }
 
 void resource_cases(const Path& root) {
+    host::Lookahead ahead(5);
+    ahead.sample(1);
+    check(ahead.depth==1,"shrink immediately");
+    ahead.sample(8);
+    check(ahead.depth==1,"transient recovery");
+    ahead.sample(8);
+    check(ahead.depth==2 && ahead.peak==5 && ahead.changes==2,"bounded recovery");
     host::Inventory inventory{"ok",{}};
     reject([&]{host::automatic(inventory);},"missing GPU");
     inventory.devices.resize(8,{10,3,1024});

@@ -127,7 +127,10 @@ for workers, active and ready batches, decode buffers, archives and sign sync.
 Without a memory reading the pool prepares one batch at a time.
 
 For new inference work, the result reports `readers`, `writers` and
-`read_ahead_batches`. The read timer measures submission and wait time on
+`read_ahead_batches`. The producer checks available memory each second while
+issuing work. Pressure reduces new submissions while scheduled reads drain.
+Two successive samples with headroom allow one additional batch. The result
+records `read_ahead_peak` and `read_ahead_changes`. The read timer measures submission and wait time on
 the producer. Decoding can overlap network execution.
 
 ## Explicit CUDA discovery

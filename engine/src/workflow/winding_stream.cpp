@@ -521,7 +521,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
             }
         };
         {
-            std::vector<std::thread> pool;
+            std::vector<std::jthread> pool;
             for (Index t = 1; t < std::min(threads, members.size()); ++t) pool.emplace_back(load);
             load();
             for (auto& t : pool) t.join();
@@ -557,7 +557,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
             }
         };
         {
-            std::vector<std::thread> pool;
+            std::vector<std::jthread> pool;
             for (Index t = 1; t < std::min(threads, pairs.size()); ++t) pool.emplace_back(couple);
             couple();
             for (auto& t : pool) t.join();
@@ -731,6 +731,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
             largest = std::max(largest,group.size()*shape[0]*shape[1]*shape[2]);
         }
         const Index depth = host::inspect().depth(largest,workers.size());
+        host::Lookahead lookahead(depth);
         const Index readers = std::min({s.readers, depth*s.batch, todo.size()});
         result["readers"] = whole(readers);
         result["writers"] = whole(s.writers);
@@ -753,9 +754,14 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                 stream::ReadPool<Input> pool(readers);
                 std::deque<std::future<Input>> pending;
                 Index next = 0;
+                auto sample_at = Clock::now()+std::chrono::seconds(1);
                 for (Index i=0; i<batches.size() && !stop(); ++i) {
                     const auto t0 = Clock::now();
-                    while (next < batches.size() && next-i < depth) {
+                    if (t0>=sample_at) {
+                        lookahead.sample(host::inspect().depth(largest,workers.size()));
+                        sample_at=t0+std::chrono::seconds(1);
+                    }
+                    while (next < batches.size() && next-i < lookahead.depth) {
                         for (const auto* w : batches[next]) {
                             pending.push_back(pool.submit([&,w]() -> Input {
                                 auto bytes = window_bytes(reader, *w);
@@ -785,47 +791,52 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         });
         std::atomic<Index> active{workers.size()};
         std::vector<std::thread> dispatchers;
-        for (Index i = 0; i < workers.size(); ++i)
-            dispatchers.emplace_back([&, w = workers[i].get(), device = names[i]] {
-                try {
-                    Batch b;
-                    while (ready.pop(b)) {
-                        auto archives = w->reduce(b.windows, b.ct, b.air);
-                        for (Index k = 0; k < b.windows.size(); ++k) {
-                            if (b.air[k]) ++air;
-                            written.push({b.windows[k], std::move(archives[k]),
-                                          sha256(b.ct[k].data(), b.ct[k].size()), device});
-                        }
-                    }
-                } catch (...) { fail(); }
-                if (--active == 0) written.close();
-            });
         std::vector<std::thread> writers;
         Index last_report = 0;
         std::mutex report_guard;
-        for (Index t = 0; t < s.writers; ++t)
-            writers.emplace_back([&] {
-                try {
-                    Reply r;
-                    while (written.pop(r)) {
-                        const auto t0 = Clock::now();
-                        const auto& w = *r.window;
-                        const auto archive = tiles/(w.id+".npz");
-                        write_atomic(archive, r.archive.data(), r.archive.size());
-                        const auto record = window_record(w, run_hash, r.device, r.ct_sha256,
-                                                          sha256(r.archive.data(), r.archive.size()));
-                        write_text(tiles/(w.id+".json"), record.dump() + "\n");
-                        write_ns += Index(seconds(t0)*1e9);
-                        const auto count = ++done;
-                        std::lock_guard lock(report_guard);
-                        if (count == todo.size() || count >= last_report+200) {
-                            last_report = count;
-                            std::fprintf(stderr, "{\"windows\":%zu,\"of\":%zu,\"air\":%zu,\"seconds\":%.1f}\n",
-                                         kept+count, s.windows.size(), air.load(), seconds(begin));
+        try {
+            for (Index i = 0; i < workers.size(); ++i)
+                dispatchers.emplace_back([&, w = workers[i].get(), device = names[i]] {
+                    try {
+                        Batch b;
+                        while (ready.pop(b)) {
+                            auto archives = w->reduce(b.windows, b.ct, b.air);
+                            for (Index k = 0; k < b.windows.size(); ++k) {
+                                if (b.air[k]) ++air;
+                                written.push({b.windows[k], std::move(archives[k]),
+                                              sha256(b.ct[k].data(), b.ct[k].size()), device});
+                            }
                         }
-                    }
-                } catch (...) { fail(); }
-            });
+                    } catch (...) { fail(); }
+                    if (--active == 0) written.close();
+                });
+            for (Index t = 0; t < s.writers; ++t)
+                writers.emplace_back([&] {
+                    try {
+                        Reply r;
+                        while (written.pop(r)) {
+                            const auto t0 = Clock::now();
+                            const auto& w = *r.window;
+                            const auto archive = tiles/(w.id+".npz");
+                            write_atomic(archive, r.archive.data(), r.archive.size());
+                            const auto record = window_record(w, run_hash, r.device, r.ct_sha256,
+                                                              sha256(r.archive.data(), r.archive.size()));
+                            write_text(tiles/(w.id+".json"), record.dump() + "\n");
+                            write_ns += Index(seconds(t0)*1e9);
+                            const auto count = ++done;
+                            std::lock_guard lock(report_guard);
+                            if (count == todo.size() || count >= last_report+200) {
+                                last_report = count;
+                                std::fprintf(stderr, "{\"windows\":%zu,\"of\":%zu,\"air\":%zu,\"seconds\":%.1f}\n",
+                                             kept+count, s.windows.size(), air.load(), seconds(begin));
+                            }
+                        }
+                    } catch (...) { fail(); }
+                });
+        } catch (...) {
+            // A host can refuse a new thread while other stages wait on queues.
+            fail();
+        }
         producer.join();
         for (auto& t : dispatchers) t.join();
         for (auto& t : writers) t.join();
@@ -833,6 +844,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
             if (stop()) return paused();
             std::rethrow_exception(error);
         }
+        result["read_ahead_peak"] = whole(lookahead.peak);
+        result["read_ahead_changes"] = whole(lookahead.changes);
         for (auto& worker : workers) worker->finish();
         std::error_code ec;
         fs::remove_all(stage, ec);

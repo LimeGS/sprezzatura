@@ -34,6 +34,28 @@ struct Budget {
     }
 };
 
+// A pressure signal cuts speculation immediately. Require two consecutive
+// samples with headroom before adding one batch. Never resize model batches.
+struct Lookahead {
+    std::size_t depth;
+    std::size_t peak;
+    unsigned growth = 0;
+    std::size_t changes = 0;
+    explicit Lookahead(std::size_t initial):depth(initial),peak(initial) {}
+    void sample(std::size_t ceiling) {
+        const auto before=depth;
+        if (ceiling<=depth) {
+            depth=std::max<std::size_t>(1,ceiling);
+            growth=0;
+        } else if (++growth==2) {
+            ++depth;
+            growth=0;
+        }
+        peak=std::max(peak,depth);
+        if (before!=depth) ++changes;
+    }
+};
+
 inline Budget inspect() {
     Budget b;
 #ifdef __linux__

@@ -34,6 +34,31 @@ Name the toolkit if the host has more than one:
 Set `CMAKE_CUDA_ARCHITECTURES` for a GPU that the compiler does not
 target by default, for example `75` for a GTX 1660.
 
+## Check the installed CLI on the CPU
+
+From the full checkout, point the test at the extracted CLI with
+`sprezzatura-nn` beside it. The package check runs this test with `WF_NN=ON`.
+
+```sh
+python3.12 -IS tests/integration/native_inference_chain.py /abs/sprezzatura-cli/bin/sprezzatura
+```
+
+The driver uses the Python standard library to create a small CT ramp and
+two synthetic checkpoints. It runs both native workers with an empty search
+path. The solver consumes the Qual V2 pairs and the first winding-surface
+network's tile. The test pauses and resumes the solve, checks the mesh,
+and compares the three exported layers with the CT ramp at the TIFXYZ
+coordinates. A second solve omits the pairs to check their effect on the
+field and the exported pixels.
+
+For the separate archives, pass the reconstruction executable and
+`--provider /abs/sprezzatura-nn/bin/sprezzatura-nn`. The package check
+compares the hashes of the pairs, field, OBJ and TIFF files from both
+installations. Each run also verifies its own workspace receipts on replay.
+
+This checks integration on synthetic data. Comparisons with published
+weights and hardware measurements have separate evidence below.
+
 ## Run
 
 ```sh
@@ -100,7 +125,9 @@ It has the same patch embedding and attention blocks. Its decoder
 resizes with trilinear weights. Its heads give the band, an orientation
 tensor and a phase whose integer levels are the sheets. It has no normal
 head and no embedding head. The worker loads the averaged weights
-(`ema_model`), as the published inference code does.
+(`ema_model`), as the published inference code does. If the averaged
+model is present but incomplete, the worker rejects the checkpoint.
+It cannot replace missing tensors with training weights.
 
 The phase has three parts. Coarse heads give it at half resolution in
 float32. The worker shifts each cube so that the band-weighted circular

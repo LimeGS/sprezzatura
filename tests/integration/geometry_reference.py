@@ -12,6 +12,7 @@ from pathlib import Path
 import igl
 import numpy as np
 import tifffile
+from skimage.filters import threshold_otsu
 from winding_field import (
     geometry_native,
     spiral_raster,
@@ -79,12 +80,14 @@ class Geometry(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "empty").mkdir()
 
-    def invoke(self, operation: str, config: dict, name: str) -> Path:
+    def invoke(
+        self, operation: str, config: dict, name: str, *, error: str | None = None
+    ) -> Path:
         job = self.root / (name + ".json")
         job.write_text(json.dumps(config, allow_nan=False))
         output = self.root / name
         result = subprocess.run(
-            [binary, operation, "--config", job, "--output", output],
+            [binary, *operation.split(), "--config", job, "--output", output],
             cwd=self.root,
             env={
                 "PATH": str(self.root / "empty"),
@@ -95,7 +98,11 @@ class Geometry(unittest.TestCase):
             capture_output=True,
             check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        if error is None:
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        else:
+            self.assertEqual(result.returncode, 1, result.stderr or result.stdout)
+            self.assertIn(error, result.stderr)
         return output
 
     def write_mesh(self, v: np.ndarray, f: np.ndarray) -> None:
@@ -303,6 +310,176 @@ class Geometry(unittest.TestCase):
             "faces, max XYZ error",
             float(np.nanmax(abs(actual - expected))),
         )
+
+    def test_otsu_calibration(self) -> None:
+        for dtype in (np.float16, np.float32, np.float64, np.uint16):
+            with self.subTest(dtype=dtype):
+                row = np.arange(5, dtype=dtype)
+                if dtype != np.uint16:
+                    row = row * dtype(0.01) + dtype(0.015)
+                ct = np.tile(row, (2, 4, 1))
+                np.save(self.root / "ct.npy", ct)
+                expected = float(threshold_otsu(ct.ravel()))
+                job = {
+                    "schema": "sprezzatura-native-v1",
+                    "frame": "ramp",
+                    "calibration": "synthetic",
+                    "sheet_step": 1,
+                    "grid": {
+                        "shape_zyx": ct.shape,
+                        "origin_xyz": [0] * 3,
+                        "spacing_xyz": [1] * 3,
+                    },
+                    "ct": "ct.npy",
+                }
+                name = "otsu-" + dtype.__name__
+                out = self.invoke("scroll prepare", job, name)
+                receipt = json.loads((out / "PREPARE.json").read_text())
+                self.assertEqual(receipt["threshold"], expected)
+                reference = self.invoke(
+                    "scroll prepare", job | {"threshold": expected}, name + "-fixed"
+                )
+                for key in ("target.npy", "weights.npy", "observed.npy"):
+                    np.testing.assert_array_equal(
+                        np.load(out / "complete" / key),
+                        np.load(reference / "complete" / key),
+                    )
+                if dtype != np.uint16:
+                    ct.fill(1)
+                    ct[..., -1] = np.nextafter(dtype(1), dtype(2))
+                    with self.assertRaisesRegex(ValueError, "Too many bins"):
+                        threshold_otsu(ct.ravel())
+                    np.save(self.root / "ct.npy", ct)
+                    rejected = self.invoke(
+                        "scroll prepare",
+                        job,
+                        name + "-narrow",
+                        error="repeated CT histogram edge",
+                    )
+                    self.assertFalse((rejected / "PREPARE.json").exists())
+
+    def test_masked_plane_components_and_holes(self) -> None:
+        # The missing row splits the plane. A separate missing node removes
+        # four cells in only the first component, across a slab boundary.
+        shape = (8, 13, 3)
+        field = np.indices(shape, dtype=float)[2]
+        valid = np.ones(shape, bool)
+        valid[:, 7, :] = False
+        valid[3, 3, :] = False
+        field[~valid] = np.nan
+        np.save(self.root / "field.npy", field)
+        np.save(self.root / "valid.npy", valid)
+        origin, spacing = [10, -20, 32], [2, 3, 4]
+        grid = {"shape_zyx": shape, "origin_xyz": origin, "spacing_xyz": spacing}
+        job = {
+            "schema": "sprezzatura-native-v1",
+            "frame": "masked-plane",
+            "calibration": "synthetic",
+            "sheet_step": 1,
+            "grid": grid,
+            "field": "field.npy",
+            "mask": "valid.npy",
+        }
+        for level in (1.0, 1.25):
+            _, v, f = surface_mesh._tile_mesh(
+                field,
+                valid,
+                np.zeros(3, int),
+                level,
+                np.array(origin),
+                np.array(spacing),
+            )
+            for depth in (0, 1, 3):
+                with self.subTest(level=level, slab_cells=depth):
+                    surface = {"level": level, "width": 31, "height": 29}
+                    if depth:
+                        surface["slab_cells"] = depth
+                    out = self.invoke(
+                        "run", job | {"surface": surface}, f"masked-{level}-{depth}"
+                    )
+                    xyz, faces, uv = mesh(out / "flatten/data/uv.obj")
+                    parts = self.plane_parts(xyz, faces)
+                    self.assertEqual(parts, self.plane_parts(v, f))
+                    self.assertEqual([p[1] for p in parts], [2, 1])
+                    _, scientific, quality = original.face_quality(xyz, faces, uv)
+                    self.assertTrue(scientific.all())
+                    self.assertEqual(quality["inverted_or_invalid_area_fraction"], 0)
+
+    def plane_parts(self, v: np.ndarray, f: np.ndarray) -> list[tuple]:
+        count, labels = igl.facet_components(f)
+        self.assertEqual(count, 2)
+        parts = []
+        for part in range(count):
+            used, inverse = np.unique(f[labels == part], return_inverse=True)
+            tri = inverse.reshape(-1, 3)
+            points = v[used]
+            areas = area_vectors(points, tri)
+            self.assertTrue((areas[:, 0] > 0).all())
+            loops = igl.boundary_loop_all(tri)
+            self.assertEqual(igl.euler_characteristic(tri), 2 - len(loops))
+            bounds = sorted(
+                (tuple(points[loop].min(0)), tuple(points[loop].max(0)))
+                for loop in loops
+            )
+            parts.append((bounds, len(loops), tuple(areas.sum(0))))
+        return sorted(parts)
+
+    def test_translated_uv_export(self) -> None:
+        # At this chart origin the world pitch is smaller than one UV ulp.
+        # The OBJ vertices, their texture coordinates and the grid are exact.
+        vertices = np.array([[0, 0, 2], [4, 0, 2], [4, 4, 2], [0, 4, 2]], float)
+        faces = np.array([[0, 1, 2], [0, 2, 3]], np.int64)
+        uv = vertices[:, :2] + [2**53, -(2**53)]
+        with (self.root / "shifted.obj").open("x") as stream:
+            np.savetxt(stream, vertices, fmt="v %.17g %.17g %.17g")
+            np.savetxt(stream, uv, fmt="vt %.17g %.17g")
+            for face in faces:
+                print("f", *(f"{i}/{i}" for i in face + 1), file=stream)
+        z, y, x = np.indices((5, 5, 5))
+        ct = (x + 10 * y + 100 * z).astype(np.uint16)
+        np.save(self.root / "ct.npy", ct)
+        job = {
+            "schema": "sprezzatura-native-v1",
+            "frame": "shifted",
+            "calibration": "synthetic",
+            "sheet_step": 1,
+            "grid": {
+                "shape_zyx": ct.shape,
+                "origin_xyz": [0, 0, 0],
+                "spacing_xyz": [1, 1, 1],
+            },
+            "mesh": "shifted.obj",
+            "ct": "ct.npy",
+            "surface": {
+                "flattening": "existing",
+                "pitch_um": 1,
+                "offsets_um": [-1, 0, 1],
+            },
+        }
+        out = self.invoke("run", job, "shifted")
+        xyz, tri, exported = mesh(out / "flatten/data/uv.obj")
+        np.testing.assert_array_equal(xyz, vertices)
+        np.testing.assert_array_equal(tri, faces)
+        np.testing.assert_array_equal(exported, uv)
+        # Independently interpolate in chart-local coordinates with libigl.
+        row, col = np.indices((5, 5))
+        points = np.column_stack((col.ravel(), row.ravel())).astype(float)
+        owner = (row > col).ravel().astype(np.int64)
+        corners = (uv - uv.min(axis=0))[faces[owner]]
+        bc = igl.barycentric_coordinates(points, *corners.transpose(1, 0, 2))
+        expected = igl.barycentric_interpolation(vertices, faces, bc, owner[:, None])
+        segment = out / "render/data/tifxyz"
+        np.testing.assert_array_equal(tifffile.imread(segment / "mask.tif"), 255)
+        for i, axis in enumerate("xyz"):
+            np.testing.assert_array_equal(
+                tifffile.imread(segment / f"{axis}.tif"), expected[:, i].reshape(5, 5)
+            )
+        for i in range(3):
+            layer = segment / "layers" / f"{i:04d}.tif"
+            np.testing.assert_array_equal(tifffile.imread(layer), ct[i + 1])
+            np.testing.assert_array_equal(
+                tifffile.imread(layer.with_name(f"{i:04d}-mask.tif")), 255
+            )
 
     def test_extraction_lscm_and_export(self) -> None:
         shape = (4, 5, 3)

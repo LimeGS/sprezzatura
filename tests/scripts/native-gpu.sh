@@ -51,7 +51,7 @@ if ((!cpu_only)); then
         slim=$build/engine/tests/workflow_slim_cpu_test
         [[ -x $slim ]] || fail "Missing test executable $slim"
         lib=$(realpath -e -- "$build/libwf_cudss.so")
-        tools+=("$slim" "$lib")
+        tools+=("$slim" "$lib" "$root/tests/scripts/native-slim-volume.sh")
     fi
 fi
 sha256sum -- "${tools[@]}" > "$out/tools.sha256"
@@ -158,6 +158,8 @@ if ((!cpu_only)); then
     if [[ $cudss == true ]]; then
         stage=cudss
         "$slim" --cudss "$lib" > "$out/cudss.log" 2>&1
+        stage=cudss-volume
+        bash "$root/tests/scripts/native-slim-volume.sh" "$cli" "$lib" "$out/cudss-volume"
     fi
     status=GPU_SMOKE_PASS
 fi

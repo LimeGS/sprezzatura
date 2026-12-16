@@ -193,6 +193,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "-B",
             build_dir,
             "-DWF_CT=ON",
+            "-DWF_WORKFLOW=ON",
             *(["-DWF_QUAL=ON", "-DWF_GEOMETRY=ON"] if cpu else []),
             "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON",
@@ -204,6 +205,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
+            "workflow_arrays_test",
             *(
                 ["grid_test", *FIELD_NATIVE, "wf_solver", "wf_qual", "wf_geometry"]
                 if cpu
@@ -229,6 +231,14 @@ def plan(action: str, out: Path) -> list[Check]:
             "tests/integration/native_ct.py",
             library,
             requires=("ct-native", "installed-identity"),
+        )
+        add(
+            "ct-zarr",
+            science,
+            "-I",
+            "tests/integration/native_zarr.py",
+            build_dir / "engine/tests/workflow_arrays_test",
+            requires=("ct-build", "installed-identity"),
         )
     if cpu:
         add(
@@ -949,6 +959,65 @@ _CONTROL_FILES = {
 }
 
 
+def _incomplete_operation(document, *, keyed=False):
+    """Reject host observations even when extracted from a report and renamed."""
+    if isinstance(document, list):
+        return any(map(_incomplete_operation, document))
+    if not isinstance(document, dict):
+        return False
+    if (
+        "profile_checks_passed" in document
+        or {"group", "rows", "inventory"} <= document.keys()
+        or {"operation_id", "host_path", "status"} <= document.keys()
+        or {"record_sha256", "workspace_sha256"} <= document.keys()
+    ):
+        return True
+    status = str(document.get("status", "")).strip().upper()
+    if (
+        str(document.get("kind", "")).strip().upper()
+        in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE")
+        or status.endswith("_DIAGNOSTIC")
+        or status
+        in (
+            "HOST_CHECKS_PASSED",
+            "PAUSED",
+            "RUNNING",
+            "SWEEP_BUDGET_REACHED",
+            "CHECKPOINTED_STOP",
+            "PARTIAL",
+            "INCOMPLETE",
+            "RESOURCE_UNAVAILABLE",
+            "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION",
+            "NOT_EVALUATED",
+            "UNMEASURED",
+            "ERROR",
+            "NOT_RUN",
+            "BLOCKED",
+            "FAIL",
+            "FAILED",
+            "SKIP",
+            "SKIPPED",
+            "CANCELLED",
+        )
+        or document.get("skipped", False) is not False
+        or document.get("fallback", False) is not False
+        or document.get("delivery_verified", True) is not True
+    ):
+        return True
+    # Follow the current assessment only. A successful restart may contain
+    # a history of earlier pauses. Collections can also use operation IDs.
+    if keyed:
+        return any(map(_incomplete_operation, document.values()))
+    for key in ("observed", "product", "result", "response"):
+        if key in document and _incomplete_operation(document[key]):
+            return True
+    return any(
+        _incomplete_operation(document[key], keyed=True)
+        for key in ("operations", "rows", "extensions", "results")
+        if key in document
+    )
+
+
 def _operation_products(folder, products, reserved, metadata, used):
     """Control files and another attempt's outputs cannot serve as the scientific result."""
     identities = set()
@@ -972,9 +1041,11 @@ def _operation_products(folder, products, reserved, metadata, used):
         # Also reject renamed host reports and unregistered control documents.
         if raw is not None:
             try:
-                data = json.loads(raw)
-            except (ValueError, RecursionError):
+                data = json.loads(raw, object_pairs_hook=_unique_fields)
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 data = None
+            if _incomplete_operation(data):
+                raise ValueError("incomplete operation or host observation")
             if isinstance(data, dict) and (
                 str(data.get("schema", "")).startswith(
                     (
@@ -983,7 +1054,6 @@ def _operation_products(folder, products, reserved, metadata, used):
                         "winding-field-studio/cli-contract",
                     )
                 )
-                or data.get("status") == "HOST_CHECKS_PASSED"
                 or {"campaign", "checks", "integrated_candidate"} <= data.keys()
                 or {"image_id", "contract_digest", "revision"} <= data.keys()
             ):
@@ -1096,6 +1166,7 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
                 and attempt.strip()
                 and attempt not in attempts
                 and job["schema"] == "sprezzatura-operation-execution-v1"
+                and not _incomplete_operation(job)
                 and all(job[key] == value for key, value in binding.items())
                 and type(job["exit"]) is int
                 and job["exit"] == 0
@@ -1113,6 +1184,7 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
             checks = verdict["checks"]
             if not (
                 verdict["schema"] == "sprezzatura-operation-assessment-v1"
+                and not _incomplete_operation(verdict)
                 and all(verdict[key] == value for key, value in binding.items())
                 and verdict["reopened"] is True
                 and verdict["skipped"] is False

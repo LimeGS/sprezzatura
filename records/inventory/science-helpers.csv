@@ -682,6 +682,8 @@ sdk.checkpoint,resources,sdk.checkpoint:Writer.close,Writer.__del__
 sdk.coarse,geometry,sdk.coarse:CoarseSpace.setup,_Box.shape
 sdk.coarse,binding,sdk.coarse:CoarseSpace.setup,_bindings _call CoarseSpace.__init__
 sdk.coarse,validation,sdk.coarse:CoarseSpace.setup,_index
+sdk.coarse,binding,sdk.coarse:CoarseSpace.import_csr,_buffer
+sdk.coarse,binding,sdk.coarse:CoarseSpace.solve,CoarseSpace._solve
 sdk.coarse,validation,sdk.coarse:CoarseSpace.restrict,_triple _mask
 sdk.coarse,geometry,sdk.coarse:CoarseSpace.restrict,CoarseSpace._box
 sdk.coarse,numerics,sdk.coarse:CoarseSpace.prolong_box,CoarseSpace._prolong

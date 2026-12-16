@@ -1,4 +1,36 @@
 {
+  "dependency_profiles_72": {
+    "pr": 72,
+    "base": "cf6ab21286763801c7878c4535b7c94205e17926",
+    "tested_commit": "3fecf5e9bce37418693ba70061428e2c01005610",
+    "tested_tree": "09e94833c039fbea06bd073ae137970b161156ba",
+    "local_checks": {
+      "unit": 250,
+      "rational_pilot": "PASS",
+      "installed_sdk": 37,
+      "solver_binding": 7,
+      "installed_prepared": 25,
+      "before_exterior_page_optimization": {
+        "commit": "99ecc4d365ecf5fade26ac44fc5ca147cf5d0daf",
+        "ctest_cpu": 95,
+        "field_sdk_scripts": 18
+      }
+    },
+    "qualification": "OPEN",
+    "qualified": false,
+    "hardware_only": false,
+    "native_evidence": "evidence/native-profiles-72.json",
+    "operation_evidence": "evidence/host-products-restart.json",
+    "operation_checks": {
+      "passed": 45,
+      "of_which_intermediate": 10,
+      "failed": 6,
+      "not_run": 5,
+      "blocked": 3,
+      "scroll_surface_extension": "BLOCKED",
+      "complete_delivery_verified": false
+    }
+  },
   "qual_ridge_integration": {
     "main": "2051fe9b36a0d96ac0a2f0412858cd01d19f9c56",
     "precision_branch": "f38dda90cf4a3d8f2f3eda5c7ccec4aa09b23246",

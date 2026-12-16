@@ -43,8 +43,8 @@ ctest --test-dir dist/check/build --output-on-failure --no-tests=error
 
 Supply an existing, trusted build of the same snapshot with
 `WF_WORKFLOW=ON`. Keep the index unchanged between the source and
-binary packaging commands. The script stages CMake components `cpp`
-and `cpp-sdk` under a temporary prefix. It checks the installed public
+binary packaging commands. The script stages the CLI, prepared solver,
+SDK and configured plugins under a temporary prefix. It checks the installed public
 headers and catalogue against the source snapshot. Keep a build record.
 Agreement between headers cannot establish binary provenance.
 
@@ -61,9 +61,21 @@ with the same name as the archive without the `.tar.gz` suffix.
 
 | Binary archive | Payload |
 | --- | --- |
+| `sprezzatura-solver.tar.gz` | `bin/sprezzatura-native` for prepared WFROWS1 systems |
+| `sprezzatura-reconstruction.tar.gz` | `bin/sprezzatura` for reconstruction from saved inputs, without an inference worker |
+| `sprezzatura-nn.tar.gz` | `bin/sprezzatura-nn` when `WF_NN=ON`. Supply the checkpoint separately. |
+| `sprezzatura-cuda.tar.gz` | `lib/libwf_cuda.so` when `WF_CUDA=ON`. Use the absolute path in `WF_CUDA_LIBRARY`. |
+| `sprezzatura-cudss.tar.gz` | `lib/libwf_cudss.so` when `WF_CUDSS=ON`. Use the absolute path in `WF_SLIM_LIBRARY`. |
 | `sprezzatura-cli.tar.gz` | `bin/sprezzatura` and, with `WF_NN=ON`, `bin/sprezzatura-nn` |
 | `sprezzatura-sdk.tar.gz` | `lib/libsprezzatura.so`, both static libraries, headers under `include/wf` and `include/sprezzatura`, catalogue and CMake package |
 | `sprezzatura-cpp.tar.gz` | Both payloads |
+
+For live inference with the reconstruction archive, pass the absolute path
+of the extracted model worker with `--provider`. Use the CLI archive for
+automatic discovery. For the GPU plugins, supply the required NVIDIA
+libraries and select the backend in the recipe. A packaged plugin gives
+no evidence of device execution. Keep the [GPU checks](../../tutorials/native-gpu.md)
+and the [cuDSS comparison](../../migration/slim-direct.md) separate.
 
 Set `CMAKE_PREFIX_PATH` to the extracted SDK directory.
 See the [SDK guide](../../ref/workflow-sdk.md) for the three CMake targets.
@@ -83,6 +95,11 @@ bash tests/scripts/check-cpp-package.sh dist/check/build "$(command -v python3.1
 
 The check extracts all archives, compares the separate and combined payloads
 and configures the source archive with Python discovery disabled.
+It reopens a prepared solve and compares the result with an uninterrupted solve.
+It runs the synthetic reconstruction with the isolated CLI and checks the
+resumed field and render. GPU archive checks use `nm` from binutils to verify
+the exported ABI. The build records its targets in `cpp-components.txt`.
+Reconfigure older build directories before packaging.
 An external consumer resolves `find_package(Sprezzatura)` only in the extracted
 SDK. It exercises the C ABI, the C++ interface and both static libraries.
 It compares the loaded library digest and catalogue to the extracted files.
@@ -91,6 +108,21 @@ The test removes its temporary directory on exit.
 
 A full Linux Git checkout with the workflow enabled also runs this check
 as `workflow-sdk-package` in CTest. Stage the relevant sources before the test.
+
+On Linux with glibc, the check also records the SHA-256 and size of each
+executable, the extracted payload size and the shared objects initialized
+during the CPU probes. To repeat the measurement, extract the solver,
+reconstruction and optional model archives into the same empty directory.
+
+```bash
+python3.12 -IS tools/qualification/native_profiles.py /path/to/extracted
+```
+
+The probe uses the glibc loader trace with an empty command search path.
+The count includes the loader and transitive libraries. It covers a small
+prepared solve, a synthetic reconstruction, their verification and the
+optional model self-test. Other codecs and devices can load more libraries.
+Python runs the measurement outside the native processes.
 
 The packager sorts archive paths and checksum entries. It writes zero
 owner and group IDs. Supply `SOURCE_DATE_EPOCH` as a nonnegative decimal

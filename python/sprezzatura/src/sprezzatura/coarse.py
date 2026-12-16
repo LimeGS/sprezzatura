@@ -1,7 +1,8 @@
 """Host bindings for the native two-level scientific Schwarz solver.
 
-SciPy CSR is the checkpoint exchange format. Matrix construction, factorization,
-iteration, restriction, interpolation and step decisions run in libwf_solver.
+The buffer API uses the standard library. The NumPy adapter also offers SciPy
+CSR exchange. Matrix construction, factorization, iteration, restriction,
+interpolation and step decisions run in the native library.
 """
 
 from __future__ import annotations
@@ -12,22 +13,65 @@ import operator
 import sys
 import time
 import weakref
+from array import array
 from collections.abc import Callable
 from functools import cache
-from typing import Any
-
-import numpy as np
-from numpy.typing import NDArray
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import EngineError
 from ._engine import library
 from .energy import _request
 from .field import _bind_rows, _Doubles, _Indices, _indices, _Input, _real, _Size
 
-_Vector = NDArray[np.float64]
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+    _Vector = NDArray[np.float64]
+    _BoolArray = NDArray[np.bool_]
+else:
+    _Vector = Any
+    _BoolArray = Any
+
+INDEX_CODE = "Q" if ct.sizeof(_Size) == 8 else "I"
 _Mask = ct.POINTER(ct.c_uint8)
 _Shape = _Size * 3
 _Norms = ct.c_double * 2
+
+
+class CoarseCSR(NamedTuple):
+    """Owned CSR buffers. Indices have native size_t width and values are doubles."""
+
+    indptr: array
+    indices: array
+    data: array
+
+
+def _buffer(value: Any, ctype: Any, name: str) -> Any:
+    """Pin a writable input through the C call or copy a read-only view."""
+    source = memoryview(value)
+    formats = ("d",) if ctype is ct.c_double else ("I", "L", "Q", "N")
+    native = "<" if sys.byteorder == "little" else ">"
+    code = source.format
+    if code.startswith(("@", "=", native)):
+        code = code[1:]
+    if (
+        source.ndim != 1
+        or not source.c_contiguous
+        or source.itemsize != ct.sizeof(ctype)
+        or code not in formats
+    ):
+        raise ValueError(f"invalid native coarse {name} buffer")
+    vector = ctype * len(source)
+    if not len(source):
+        # An empty array can expose an unaligned sentinel address.
+        return vector()
+    if source.readonly:
+        return vector.from_buffer_copy(source)
+    pinned = vector.from_buffer(source)
+    if ct.addressof(pinned) % ct.alignment(ctype):
+        raise ValueError(f"misaligned native coarse {name} buffer")
+    return pinned
 
 
 class _Box(ct.Structure):
@@ -143,8 +187,13 @@ def _call(fn: Any, *args: Any) -> None:
 
 
 def _index(value: Any) -> int:
+    if (
+        isinstance(value, bool)
+        or getattr(getattr(value, "dtype", None), "kind", None) == "b"
+    ):
+        raise ValueError("invalid coarse index")
     n = operator.index(value)
-    if isinstance(value, (bool, np.bool_)) or not 0 <= n <= sys.maxsize:
+    if not 0 <= n <= sys.maxsize:
         raise ValueError("invalid coarse index")
     return n
 
@@ -156,7 +205,9 @@ def _triple(values: Any) -> ct.Array[ct.c_size_t]:
     return _Shape(*xyz)
 
 
-def _mask(value: Any, shape: tuple[int, ...]) -> NDArray[np.bool_]:
+def _mask(value: Any, shape: tuple[int, ...]) -> _BoolArray:
+    import numpy as np
+
     result = np.require(value, requirements=["A", "C"])
     if result.dtype != np.bool_ or result.shape != shape:
         raise ValueError("free mask must match the coarse input")
@@ -194,6 +245,8 @@ class CoarseSpace:
     def _prolong(
         self, box: _Box | None, coords: Any, correction: _Vector, shape: tuple[int, ...]
     ) -> _Vector:
+        import numpy as np
+
         # Do not rescan the global vector for every crop. Native interpolation
         # checks each value it uses, including an exterior sample.
         data = np.require(correction, requirements=["C", "A"])
@@ -232,6 +285,8 @@ class CoarseSpace:
         free: Any,
         reference: _Vector | None = None,
     ) -> tuple[_Box, _Vector, ct.Array[ct.c_double]]:
+        import numpy as np
+
         box = self._box(lo, hi)
         data = _real(values, "coarse residual", box.shape)
         mask = _mask(free, box.shape)
@@ -265,6 +320,8 @@ class CoarseSpace:
         reference: float,
         item: tuple[_Box, _Vector, ct.Array[ct.c_double]],
     ) -> tuple[float, float]:
+        import numpy as np
+
         box, part, norms = item
         if (
             rhs.shape != (self.size,)
@@ -322,6 +379,8 @@ class CoarseSpace:
         cold_reference: bool,
     ) -> tuple[float, float] | None:
         """Run the ordered worker queue. Call the provider only on the caller thread."""
+        import numpy as np
+
         if rhs.shape != (self.size,) or rhs.dtype != np.float64 or not rhs.flags.carray:
             raise ValueError("invalid coarse rhs")
         failure: BaseException | None = None
@@ -426,24 +485,55 @@ class CoarseSpace:
         )
         del owners
 
-    @property
-    def matrix(self) -> Any:
-        from scipy.sparse import csr_matrix
-
+    def export_csr(self) -> CoarseCSR:
+        """Seal and copy the full operator into independent standard-library arrays."""
         count = _Size()
         _call(self._lib.wf_coarse_seal_v1, self._handle, ct.byref(count))
-        offsets = np.empty(self.size + 1, dtype=np.uintp)
-        columns = np.empty(count.value, dtype=np.uintp)
-        data = np.empty(count.value)
+        csr = CoarseCSR(
+            array(INDEX_CODE, [0]) * (self.size + 1),
+            array(INDEX_CODE, [0]) * count.value,
+            array("d", [0.0]) * count.value,
+        )
         _call(
             self._lib.wf_coarse_export_v1,
             self._handle,
             self.size,
             count,
-            offsets.ctypes.data_as(_Indices),
-            columns.ctypes.data_as(_Indices),
-            data.ctypes.data_as(_Doubles),
+            _buffer(csr.indptr, _Size, "offsets"),
+            _buffer(csr.indices, _Size, "columns"),
+            _buffer(csr.data, ct.c_double, "values"),
         )
+        return csr
+
+    def import_csr(self, indptr: Any, indices: Any, data: Any) -> None:
+        """Restore one canonical CSR matrix into a new space. C++ owns its copy."""
+        offsets = _buffer(indptr, _Size, "offsets")
+        columns = _buffer(indices, _Size, "columns")
+        values = _buffer(data, ct.c_double, "values")
+        if len(offsets) != self.size + 1 or len(columns) != len(values):
+            raise ValueError("invalid coarse CSR shape")
+        _call(
+            self._lib.wf_coarse_import_v1,
+            self._handle,
+            self.size,
+            len(values),
+            offsets,
+            columns,
+            values,
+        )
+
+    @property
+    def matrix(self) -> Any:
+        try:
+            from scipy.sparse import csr_matrix
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"numpy", "scipy"}:
+                raise
+            raise ImportError(
+                "install sprezzatura[sparse] or use export_csr()"
+            ) from exc
+
+        offsets, columns, data = self.export_csr()
         return csr_matrix((data, columns, offsets), shape=(self.size, self.size))
 
     @matrix.setter
@@ -453,21 +543,7 @@ class CoarseSpace:
         data = _real(matrix.data, "coarse operator")
         offsets = _indices(matrix.indptr, "coarse offsets", data.size + 1)
         columns = _indices(matrix.indices, "coarse columns", self.size)
-        if (
-            offsets.shape != (self.size + 1,)
-            or columns.shape != data.shape
-            or data.ndim != 1
-        ):
-            raise ValueError("invalid coarse CSR shape")
-        _call(
-            self._lib.wf_coarse_import_v1,
-            self._handle,
-            self.size,
-            data.size,
-            offsets.ctypes.data_as(_Indices),
-            columns.ctypes.data_as(_Indices),
-            data.ctypes.data_as(_Doubles),
-        )
+        self.import_csr(offsets, columns, data)
 
     def setup(self, direct_limit: int, floor: float) -> None:
         started = time.perf_counter()
@@ -489,16 +565,40 @@ class CoarseSpace:
         }
 
     def solve(self, rhs: _Vector, energy: bool) -> tuple[_Vector, float]:
+        import numpy as np
+
         data = _real(rhs, "coarse rhs", (self.size,))
-        result = _Result()
         correction = np.empty(self.size)
+        step = self._solve(
+            data.ctypes.data_as(_Doubles), correction.ctypes.data_as(_Doubles), energy
+        )
+        return correction, step
+
+    def solve_buffer(self, rhs: Any, energy: bool) -> tuple[array, float]:
+        """Solve with native double buffers. The caller owns the result."""
+        data = _buffer(rhs, ct.c_double, "rhs")
+        if len(data) != self.size or not all(map(math.isfinite, data)):
+            raise ValueError("invalid coarse rhs")
+        correction = array("d", [0.0]) * self.size
+        out = _buffer(correction, ct.c_double, "correction")
+        return correction, self._solve(data, out, energy)
+
+    def _solve(self, data: Any, correction: Any, energy: bool) -> float:
+        if getattr(getattr(energy, "dtype", None), "kind", None) == "b":
+            if energy.ndim != 0:
+                raise ValueError("expected a scalar coarse energy flag")
+            energy = bool(energy)
+        flag = operator.index(energy)
+        if flag not in (0, 1):
+            raise ValueError("invalid coarse energy flag")
+        result = _Result()
         _call(
             self._lib.wf_coarse_solve_v1,
             self._handle,
-            data.ctypes.data_as(_Doubles),
+            data,
             self.size,
-            int(energy),
-            correction.ctypes.data_as(_Doubles),
+            flag,
+            correction,
             result,
         )
         assert self.info is not None
@@ -507,7 +607,7 @@ class CoarseSpace:
             if self.info["method"] == "amg-pcg"
             else None
         )
-        return correction, result.step
+        return result.step
 
     def guard(
         self,
@@ -519,6 +619,8 @@ class CoarseSpace:
         local: bool | str,
         halo: int,
     ) -> tuple[float | None, bool]:
+        import numpy as np
+
         ratios = np.asarray(
             [row.get("relative_residual") for row in history], dtype=np.float64
         )

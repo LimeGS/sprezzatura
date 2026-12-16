@@ -1,5 +1,6 @@
 #include "wf/disk.hpp"
 #include "wf/mesh.hpp"
+#include "chart_detail.hpp"
 #include "system_error.hpp"
 #include "slabs_detail.hpp"
 
@@ -905,11 +906,15 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch,
         };
         const Index last_y = stop(1,h), last_x = stop(0,w);
         const auto& base = mesh.uv[f[0]];
+        // Subtract the chart origin before adding the sample displacement.
+        // Otherwise a large UV translation can round adjacent samples to the
+        // same point even when all three triangle vertices are distinct.
+        const UV local_base = diff(base,box.lo);
         const auto a = diff(mesh.uv[f[1]],base), b = diff(mesh.uv[f[2]],base);
         const double area = det(a,b);
         for (Index row = start(1); row <= last_y; ++row) {
             for (Index col = start(0); col <= last_x; ++col) {
-                const auto q = diff(UV{box.lo[0]+pitch*col,box.lo[1]+pitch*row},base);
+                const auto q = diff(UV{pitch*col,pitch*row},local_base);
                 const double u = det(q,b)/area, v = det(a,q)/area;
                 Vec bary{1-u-v,u,v};
                 require(finite(bary), "invalid barycentric weights");
@@ -1103,9 +1108,13 @@ Disk cut_component(const Mesh& source) {
     return result;
 }
 
+detail::ChartCheck detail::check_chart_details(const Mesh& mesh, bool enforce_distortion) {
+    const auto edges = topology(mesh).edges.size();
+    return {edges,validate_uv(mesh,mesh.uv,enforce_distortion).metric_pass};
+}
+
 bool check_chart(const Mesh& mesh, bool enforce_distortion) {
-    topology(mesh);
-    return validate_uv(mesh,mesh.uv,enforce_distortion).metric_pass;
+    return detail::check_chart_details(mesh,enforce_distortion).metric_pass;
 }
 
 Grid rasterize(const Mesh& mesh, std::size_t width, std::size_t height) {

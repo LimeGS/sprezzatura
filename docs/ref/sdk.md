@@ -51,9 +51,40 @@ Install only the adapters you use. The base package and `[solver]` keep
 the standard-library path. Use `python -m pip install './python/sprezzatura[arrays]'`
 for NumPy buffers, block adapters and checkpoint arrays. Choose
 `python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
-when exporting a coarse matrix or spilled constraints to CSR. Both options
+to exchange SciPy CSR matrices. The paged verifier projects each stencil
+page with NumPy in CSR traversal order. The integrated Core package still
+requires SciPy to load and canonicalize constraints and check gauge. Both options
 require a matching native library for solver calls. Install the paired Core
 and CLI wheels separately for `Reconstruction` and `scroll`.
+
+Use `sprezzatura.coarse.CoarseSpace` to restore and solve a coarse system
+with Python's standard library and the native solver. Set `WF_SOLVER_LIBRARY`
+to the matching shared library. Supply one-dimensional contiguous buffers
+in native byte order. Use unsigned `size_t` indices and binary64 values.
+Sort each row by column and omit duplicate indices. The native solver
+copies the input. The exported arrays remain valid after the space closes.
+
+```python
+from array import array
+from sprezzatura.coarse import INDEX_CODE, CoarseSpace
+
+space = CoarseSpace((1, 1, 3), 2)
+space.import_csr(array(INDEX_CODE, [0, 2, 4]),
+                 array(INDEX_CODE, [0, 1, 0, 1]),
+                 array("d", [4, -1, -1, 3]))
+snapshot = space.export_csr()
+space.setup(10, 0.0)
+correction, step = space.solve_buffer(array("d", [2, 5]), False)
+```
+
+Use `new_space.import_csr(*snapshot)` with the same grid and factor.
+The snapshot contains the operator. Keep the grid, factor and solver
+settings separately. The NumPy block and interpolation adapters still
+require the arrays profile.
+
+The native checkpoint identity includes the adapter source. Resume an
+existing native run with its original SDK. Use a fresh workspace when
+moving to a different binding.
 
 For full-support observations, supply gradients in turns per micrometre,
 flattened with X fastest. Use positive weights and positive XYZ spacing in

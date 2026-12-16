@@ -46,8 +46,11 @@ tests/scripts/native-gpu.sh --build build-gpu --cudss --output /tmp/native-smoke
 ```
 
 The separate cuDSS test checks energy and convergence on the small fixture
-and a fixed budget on a rolled sheet of 18,432 triangles. It leaves the CT
-recipe's flattening settings unchanged.
+and a fixed budget on a rolled sheet of 18,432 triangles. It also resumes
+a synthetic two-level volume and verifies both GPU-refined TIFXYZ products.
+It leaves the supplied CT recipe's flattening settings unchanged. To test
+SLIM without the field plugin, follow the
+[standalone instructions](../guides/surfaces/native-slim-cpu.md#verification).
 
 ## Supply a local CT crop
 
@@ -96,7 +99,8 @@ This threshold is a regression check. It provides no physical accuracy bound.
 
 Inspect `cpu/field/receipt.json`, `cuda/field/receipt.json`, the verification
 reports, `comparison.json` and `tools.sha256`. The optional cuDSS check writes
-`cudss.log`. A successful GPU run publishes `summary.json` with
+`cudss.log` and stores the volume receipts in `cudss-volume/`.
+A successful GPU run publishes `summary.json` with
 `GPU_SMOKE_PASS` and a separate `cudss_tested` flag. The harness checks
 `tools.sha256` again before publishing the summary.
 For a GPU run, keep `environment.txt` and any device inventory private.

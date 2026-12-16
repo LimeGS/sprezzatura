@@ -86,6 +86,27 @@ A numerical tolerance alone cannot establish segmentation accuracy.
   remove that marker. Repeat the command. A changed recipe, input or binary
   requires a fresh workspace. Each child enforces its own integrity checks.
 
+## Optional GPU flattening
+
+For a single level or a batch, the standalone CLI can refine each mesh
+with [direct cuDSS SLIM](../guides/surfaces/native-slim-cpu.md#optional-direct-cuda-solver).
+This experimental option affects only UV refinement. It leaves the global
+field solver unchanged and needs no Python environment or CuPy.
+Choose a trusted library and compute its digest on the execution host.
+
+```sh
+export WF_SLIM_LIBRARY="$(realpath /path/to/libwf_cudss.so)"
+sha256sum "$WF_SLIM_LIBRARY"
+```
+
+In the example above, add `"flattening": "cuda-slim"` and
+`"cudss": "<64 lowercase hex digits>"` to `surface` using the printed digest.
+Use a fresh output directory. Keep the canonical library path and hash
+unchanged on resume and verification. The manifest pins both before any
+sweeps. Loading or solving errors stop projection and leave the volume
+incomplete. Inspect each `flatten/receipt.json` for `projection`, energy
+and convergence. The spiral stitching profile still requires spiral projection.
+
 ## Capacity
 
 Observation preparation, field updates and field reads are blockwise.

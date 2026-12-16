@@ -98,7 +98,14 @@ archive "$source_dir"
 
 if [[ -n $build ]]; then
     install_dir=$work/install
-    for part in cpp cpp-sdk; do
+    enabled() {
+        grep -Fxq "$1=1" "$build/cpp-components.txt"
+    }
+    [[ -f $build/CMakeCache.txt ]] || fail "missing CMake cache"
+    for feature in NN CUDA CUDSS; do
+        grep -Exq "$feature=[01]" "$build/cpp-components.txt" || fail "reconfigure the workflow build"
+    done
+    for part in cpp cpp-sdk cpp-solver cpp-cuda cpp-cudss; do
         cmake --install "$build" --prefix "$install_dir" --component "$part"
     done
     # A directory install can pick up local files. Admit only known outputs
@@ -106,6 +113,7 @@ if [[ -n $build ]]; then
     special=$(find "$install_dir" ! -type d ! -type f -print -quit)
     [[ -z $special ]] || fail "non-regular file in CMake installation"
     [[ -x $install_dir/bin/sprezzatura ]] || fail "missing CLI executable"
+    [[ -x $install_dir/bin/sprezzatura-native ]] || fail "missing prepared solver"
     for header in "${headers[@]}"; do
         cmp "$install_dir/$header" "$source_dir/engine/$header"
     done
@@ -124,10 +132,26 @@ if [[ -n $build ]]; then
         (cd "$source_dir" && cp --parents "${common[@]}" README.md "$dest/")
         archive "$dest"
     }
-    # Keep the original combined artifact and allow independent deployments.
+    # A field solve with saved inputs does not need the model worker or the SDK.
+    package sprezzatura-solver bin/sprezzatura-native
+    package sprezzatura-reconstruction bin/sprezzatura
+    for feature in CUDA CUDSS; do
+        if enabled "$feature"; then
+            plugin=lib/libwf_${feature,,}.so
+            [[ -s $install_dir/$plugin ]] || fail "missing $plugin"
+            package "sprezzatura-${feature,,}" "$plugin"
+        elif [[ -e $install_dir/lib/libwf_${feature,,}.so ]]; then
+            fail "unexpected $feature plugin"
+        fi
+    done
+    # Preserve the combined and CLI distributions, including the configured worker.
     cli=(bin/sprezzatura)
-    if [[ -x $install_dir/bin/sprezzatura-nn ]]; then
+    if enabled NN; then
+        [[ -x $install_dir/bin/sprezzatura-nn ]] || fail "missing model worker"
+        package sprezzatura-nn bin/sprezzatura-nn
         cli+=(bin/sprezzatura-nn)
+    elif [[ -e $install_dir/bin/sprezzatura-nn ]]; then
+        fail "unexpected model worker"
     fi
     package sprezzatura-cpp "${cli[@]}" "${sdk[@]}"
     package sprezzatura-cli "${cli[@]}"

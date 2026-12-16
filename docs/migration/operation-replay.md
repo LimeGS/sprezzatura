@@ -63,6 +63,78 @@ path for every attempt. The [research checks](../../tools/qualification/operatio
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
+Add `--isolate-groups` to start each group in a fresh Python process.
+Use the script directly. A launcher that runs the campaign on import can
+restart it inside a `scroll merge` worker. Set `TMPDIR` to the private
+filesystem before starting Python. The runner creates a new directory there
+and keeps it until the last group finishes so later checks can open earlier
+products. Isolation preserves the resource limits and the product assertions.
+
+The parent reopens the files for each group. It checks the workspace digest,
+installed package identity, matrix and runner against the child record.
+The workspace digest covers fixtures and outputs. Each executed row names
+its [product check](../../records/operation-checks.json). A worker crash or
+inconsistent record fails the profile. Independent groups still run. The
+runner never imports groups from another attempt. Keep partial reports
+separate, even when they cover complementary operations.
+
+For each passing check, both modes record the digest of the
+parsed response and the number and digest of new or modified files at the
+assertion boundary. It hashes the sorted map of relative paths to file
+digests before the next command runs. `FILE_CHANGE` includes incidental
+writes such as cache updates. `RESPONSE` means that the assertions passed
+without a file change. Neither label establishes delivery.
+
+The runner checks which command may produce each intermediate state.
+The isolated parent reopens the stage receipts, mesh objects, charts and
+field checkpoints against their recorded hashes. Later stages modify
+`RUN.json` and the chart databases, so the report keeps their hashes from
+the time of observation. The final workspace digest covers their later
+contents separately.
+
+Even if every host check passes, the report sets `delivery_verified` and
+`qualified` to `false`. The [release gate](qualification.md) rejects
+host reports, extracted observations and intermediate states offered as
+products. It rejects a skipped check or a declared fallback even if the
+execution and assessment both claim `PASS`. A nested result or a row
+keyed by operation ID can also report a checkpoint, a skipped check or a
+diagnostic outcome. The checker follows the current result and leaves
+prior pauses in the history of a completed restart. Retain the actual outputs and
+the independent assessment for every operation in the deployed campaign.
+
+The [restart replay](../../records/evidence/host-products-restart.json)
+matched field chunks and 40 image files across both paths. Each render
+contained eight TIFXYZ components and 4,308 observed CT pixels. The prepared
+field also matched its uninterrupted reference after a one-block stop.
+
+The full profile failed. Of 59 historical checks, 45 passed, six failed,
+five did not run and three lacked inputs. The 45 observations comprise
+29 file changes, six responses and ten checkpoints. Four commands failed
+memory admission. The geometry check lacked the upstream surface and
+`sheet-atlas verify` lacked the required 8 GiB of free disk space.
+The Atlas model extension remained blocked outside the historical count.
+Keep these results separate from earlier attempts.
+
+The [earlier replay with per-operation hashes](../../records/evidence/host-products-checkpoints.json)
+passed 46 of the 59 historical checks, including `scroll merge` and
+`sheet-atlas verify`. Of those 46 checks, 29 recorded file changes, seven
+checked responses without file changes and ten observed intermediate states.
+The report counts them separately under `observation_counts.CHECKPOINT`
+and records their individual file digests under `product.checkpoint_sha256`.
+
+| State | Checks | Evidence at the time of observation |
+| --- | ---: | --- |
+| `PAUSED` | 7 | Run and stage receipts for preparation, fibres and field, then mesh objects, UV charts and mapped chart databases. |
+| `RUNNING` | 1 | Unchanged status, latest durable checkpoint and progress log for the interrupted batch. |
+| `SWEEP_BUDGET_REACHED` | 2 | Field checkpoints after build and resume. The separate verify command tests convergence. |
+
+Keep the [earlier group inventory](../../records/evidence/host-products-isolated.json)
+separate. The host lacked a visible cgroup memory controller.
+Four dispatches failed memory admission and the geometry check lacked a
+surface. Five operations did not run. Two historical launcher operations,
+the Qual V2 model and the separate Atlas extension lacked their inputs.
+The full profile failed.
+
 | Additional operation | Local inputs |
 | --- | --- |
 | `scroll surface` | Set `SPREZZATURA_WINDING_MODEL` to the pinned Atlas checkpoint. The replay checks the manifest, CT and tile digests and compares two overlapping reduced windows with full-resolution CPU predictions. |
@@ -78,8 +150,14 @@ each command's products or diagnostics before it records `PASS`.
 - The CT example checks stage receipts, mesh and UV files, chart assembly
   and observed CT samples. The prepare continuation starts from an empty
   synthetic stage journal. Resume completes a separate run paused after preparation.
+  The two runs must produce identical field chunks, rendered PNGs and XYZ
+  TIFFs. The runner reopens each mask and sheet, checks the four mask counts
+  and compares the alpha channel with the observed CT pixels. It also checks
+  the render and TIFXYZ receipts and the byte lengths and hashes of the
+  published coordinates and metadata.
 - The prepared field checks an analytical gradient, exact restart from one
-  committed block and a fresh global residual. The spiral examples measure
+  committed block and a fresh global residual. The build and restart must
+  agree on the bytes of every committed chunk. The spiral examples measure
   the fitted drift, radial crossing error and ownership of cut faces.
 - The tiled cases solve a planned tile using generated Winding Surface
   observations and AFV input. The runner checks the plan against the CT,
@@ -143,6 +221,7 @@ specified commit into a fresh directory outside either checkout.
   unset PYTHONPATH
   export PYTHONNOUSERSITE=1
   : "${HELENA_REPO:?}" "${SPREZZATURA_QUAL_MODEL:?}" "${SPREZZATURA_CHECKPOINT_APP:?}"
+  : "${SPREZZATURA_WINDING_MODEL:?}"
   rev=94b07965d2687446f47ce9b7274b7477193bb74c
   src=framework/stages/04-validation/scripts
   tools=$(mktemp -d "${RUNNER_TEMP:?}/helena.XXXXXXXX")
@@ -153,7 +232,7 @@ specified commit into a fresh directory outside either checkout.
   do
     git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
   done
-  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all \
+  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all --isolate-groups \
     --output "$RUNNER_TEMP/operation-science-all.json"
 )
 ```

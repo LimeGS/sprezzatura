@@ -8,6 +8,21 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Native runtime profiles
+
+- Restore coarse CSR operators and solve with standard Python buffers.
+- Read regular local Zarr v3 arrays and reject damaged chunk paths.
+- Reject mismatched winding model weights and nonfinite embeddings.
+- Recover paged scratch space on abrupt stops and preserve local UV spacing.
+- Check SLIM transfer counts and distinguish operation observations from deliveries.
+- Install the prepared solver, reconstruction CLI, model worker and optional GPU plugins separately.
+  See the [package guide](docs/guides/operations/native-package.md).
+- Read Zarr v2 chunks with integer Delta, Shuffle and standalone LZ4.
+  Preserve CT histogram precision when computing Otsu thresholds.
+- Apply validated sweep retention before reserving restart space.
+- Select a pinned cuDSS library for SLIM in a disk volume recipe.
+  Direct GPU execution still needs qualification.
+
 ### Changed
 - Optimised the native BF16 kernels for Qual and Winding. The [paired benchmark](docs/guides/field/native-networks.md#paired-bf16-benchmark) checks each output bit. The [precision study](docs/guides/field/native-precision.md) adds optional layer profiles and geometry checks. Recalibrate Qual ridge thresholds with the updated tracer.
 - Upgraded the ridge-graph fibre tracer (`engine/src/nn/`, [ridge.cpp](engine/src/workflow/ridge.cpp), [fibre_stream.cpp](engine/src/workflow/fibre_stream.cpp), `providers/pytorch/sprezzatura-ai`) and `benchmarks/fibre_quality` ([sheet.py](benchmarks/fibre_quality/sheet.py), [reference.py](benchmarks/fibre_quality/reference.py), [report.py](benchmarks/fibre_quality/report.py)): added coarse 3D orientation-tensor weak-normal regularisation, Darboux curved-sheet bridge admission (`bridge_reach` 24 + `bridge_tail` 8 <= 32-sample block halo) and `trust` propagation into `pairs.bin`, canonical clamped Cubic Hermite bridge interpolation, anisotropic non-destructive dedup, 3D lexicographical position tie-breaking (`SDK-079`), `FlatGrid` spatial hashes, single-pass cross-sectional slab consensus cutting with parallel-transported 5-tap Gaussian smoothed normals and zero-drop segment splitting, plus jump-ramp drift masking, bidirectional consensus window symmetry, AABB duplicate-tree pruning, single-pass `matched_prefix`, `consensus_floor_on_reference` and safe empty/zero-coverage ranking.

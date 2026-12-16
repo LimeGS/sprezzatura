@@ -105,13 +105,13 @@ std::string npz(const std::vector<std::pair<std::string,std::string>>& members) 
 // The synthetic model reads the CT as phase. Probability is CT/255 and the
 // normal is the CT gradient. On device "flip" some windows (picked by a
 // coarse hash of their bytes) come out turned over; the host must undo it.
-std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio, bool air, bool flip) {
+std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio, bool air, bool flip,
+                   const std::string& mode) {
     Index nodes[3];
     for (int d = 0; d < 3; ++d) nodes[d] = (shape[d]+ratio-1)/ratio;
     const Index count = nodes[0]*nodes[1]*nodes[2];
     std::vector<float> prob(count), phase(count), normal(3*count), feather(count, 1.f);
     std::vector<double> grad(3*count);
-    std::vector<std::uint16_t> embedding(2*count);
     Index sum = 0;
     for (auto c : ct) sum += c;
     const float s = flip && (sum / 997) % 2 ? -1.f : 1.f;
@@ -138,19 +138,29 @@ std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio,
                 }
             }
     const std::vector<Index> scalar{nodes[0], nodes[1], nodes[2]};
-    const std::vector<Index> vector{nodes[0], nodes[1], nodes[2], 3}, embed{nodes[0], nodes[1], nodes[2], 2};
-    return npz({{"surface_prob", npy("<f4", scalar, prob.data(), 4*count)},
-                {"normal_xyz", npy("<f4", vector, normal.data(), 12*count)},
-                {"phase", npy("<f4", scalar, phase.data(), 4*count)},
-                {"grad_phi_xyz", npy("<f8", vector, grad.data(), 24*count)},
-                {"feather", npy("<f4", scalar, feather.data(), 4*count)},
-                {"embedding", npy("<f2", embed, embedding.data(), 4*count)}});
+    const std::vector<Index> vector{nodes[0], nodes[1], nodes[2], 3};
+    std::vector<std::pair<std::string,std::string>> fields{
+        {"surface_prob", npy("<f4", scalar, prob.data(), 4*count)},
+        {"normal_xyz", npy("<f4", vector, normal.data(), 12*count)},
+        {"phase", npy("<f4", scalar, phase.data(), 4*count)},
+        {"grad_phi_xyz", npy("<f8", vector, grad.data(), 24*count)},
+        {"feather", npy("<f4", scalar, feather.data(), 4*count)}};
+    if (mode != "surface" && !(mode == "mixed" && air)) {
+        const Index channels = mode == "scalar" ? 1 : mode == "width" && air ? 3 : 2;
+        const std::vector<Index> embed{nodes[0], nodes[1], nodes[2], channels};
+        std::vector<std::uint16_t> embedding(channels*count);
+        if (mode == "nan") embedding.back() = 0x7e00; // last FP16, valid ZIP CRC
+        fields.emplace_back("embedding", npy("<f2", embed, embedding.data(), 2*embedding.size()));
+    }
+    return npz(fields);
 }
 
 // Stand-in worker: argv = exe winding-surface DEVICE CHECKPOINT STAGE --stream
 // RATIO SPACING INVALID BATCH ENGINE.
 int provider(char** argv) {
     const std::string device = argv[2];
+    std::string mode;
+    std::ifstream(Path(argv[3]).parent_path()/"output-mode") >> mode;
     const Index ratio = std::stoul(argv[6]), batch = std::stoul(argv[9]);
     if (device == "fail" || fs::exists(Path(argv[3]).parent_path()/"deny-start")) return 1;
     if (!write_all("R", 1)) return 1;
@@ -167,7 +177,8 @@ int provider(char** argv) {
             const Index shape[3]{meta[0], meta[1], meta[2]};
             std::vector<U8> ct(shape[0]*shape[1]*shape[2]);
             if (!read_all(ct.data(), ct.size())) return 1;
-            const auto archive = reduce(ct, shape, ratio, meta[3] == 1, device == "flip");
+            const auto archive = reduce(ct, shape, ratio, meta[3] == 1, device == "flip", mode);
+            if (mode == "nan" || mode == "scalar") mode.clear(); // one faulty reply
             put(reply, archive.size(), 8);
             reply += archive;
         }
@@ -306,15 +317,44 @@ void cases(const Path& root, const Path& self) {
     reject([&] { run(root, Path("relative"), "cpu", config); }, "relative provider");
     reject([&] { run(root, self, "fail", config); }, "worker failure");
 
+    const auto folder = root/"plan"/"winding-surface";
+    const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
+    const auto retry = [&] { return run(root, self, "retry", config); };
+    const auto mode = root/"output-mode";
+    for (const auto bad : {"nan", "scalar"}) {
+        std::ofstream(mode) << bad;
+        reject(retry, bad);
+        check(!fs::exists(folder/"winding_tiles.json"), "malformed embedding published");
+        fs::remove(mode);
+        const auto repaired = retry();
+        check(repaired.at("windows_inferred").size_value() == 1 &&
+              repaired.at("windows_kept").size_value() == total-1, "bad reply was not repaired selectively");
+        fs::remove(folder/"winding_tiles.json");
+        fs::remove(folder/"tiles"/"w0000_0000_0000.json");
+    }
+    const auto cpu = [&] { return run(root, self, "cpu", config); };
+    for (const auto mixed : {"mixed", "width"}) {
+        std::ofstream(mode) << mixed;
+        reject(cpu, mixed);
+        check(!fs::exists(folder/"winding_tiles.json"), "mixed embedding layouts published");
+    }
+    std::ofstream(mode) << "surface";
+    const auto surface = cpu();
+    check(surface.at("status").str() == "READY" &&
+          surface.at("sync").at("embedding_channels").size_value() == 0 &&
+          surface.at("windows_inferred").size_value() == total, "surface-only grid");
+    check(cpu().at("windows_inferred").size_value() == 0, "surface-only reuse");
+    fs::remove(mode);
+    fs::remove(folder/"winding_tiles.json");
+
     const auto first = run(root, self, "flip,flip", config);
     check(first.at("status").str() == "READY", "first run not ready");
-    const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
+    check(first.at("sync").at("embedding_channels").size_value() == 2, "embedding width");
     check(first.at("windows").size_value() == total, "window count");
     // Windows starting at z 64 hold only the invalid value.
     const Index air = starts(Y).size()*starts(X).size();
     check(first.at("air_windows").size_value() == air, "air windows");
 
-    const auto folder = root/"plan"/"winding-surface";
     const auto manifest = read_json(folder/"winding_tiles.json");
     check(manifest.at("schema").str() == "winding-tiles-v1", "manifest schema");
     check(manifest.at("frame").str() == "synthetic", "manifest frame");

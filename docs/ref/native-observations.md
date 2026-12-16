@@ -14,7 +14,14 @@ zero and the binary32 background weight 0.001. Empty support is an error.
 
 `classical_threshold(ct)` computes an Otsu threshold on up to 27 evenly
 placed 16³ patches, counting overlap. Integer intensities use their actual
-bins. Floating types use 256 bins. Pass an explicit threshold as the fourth
+bins. Floating types use 256 bins. Histogram edges and bin centers use
+the input precision. Weighted sums use float32 for float16 and float32
+input and float64 for float64 input. The upper class accumulates from the highest
+bin down. These details matter when an intensity lies on a float32 bin
+edge, where rounding can change which voxels exceed the threshold.
+Calibration returns the common value for a constant sample. For a
+nonconstant sample it rejects repeated bin edges in the input precision.
+Pass an explicit threshold as the fourth
 argument to `classical` to use a prior calibration. Samples must be finite.
 Handle invalid-value sentinels separately before selecting a valid crop.
 

@@ -1,4 +1,24 @@
 {
+  "slim_cudss_followup": {
+    "performance": {
+      "baseline": "b1e55e82b0ea4051abe654e6d5c24248601fd350",
+      "host_topology": "evidence/slim-topology-host.json",
+      "host_tests_passed": 14,
+      "paired_device_comparison": "NOT_RUN",
+      "direct_speedup": null
+    },
+    "parent": "db48e0b7c87eec968e4a98e91237d788e97ce324",
+    "local_checks": {
+      "cudss_host_tests_passed": 11,
+      "cpu_slim": "PASS",
+      "cpu_rolled": "PASS",
+      "cpu_two_sheet_replay": "PASS",
+      "cpu_fresh_vs_resumed_files_matched": 40
+    },
+    "device_run": "NOT_RUN",
+    "product_equivalence": "OPEN",
+    "qualified": false
+  },
   "dependency_profiles_72": {
     "pr": 72,
     "base": "cf6ab21286763801c7878c4535b7c94205e17926",

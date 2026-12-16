@@ -3,6 +3,24 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Direct SLIM follow-up · 15 December 2026
+
+Against `b1e55e82b0ea`, [host topology](slim-direct.md#cpu-topology-experiment)
+was 1.41–1.62 times faster on three synthetic grids. All seven arrays
+matched. The 14 host tests passed. The extended GPU check now collects a
+warm profile. The [conditional bounds](slim-direct.md#conditional-limits-from-the-recorded-l4-solves)
+use older CuPy measurements. Direct GPU speedup remains unmeasured.
+
+On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
+checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
+sheet and two-sheet CLI replay passed locally. All 40 flatten and render
+files matched across resumed and fresh CPU runs. The extended GPU check
+now compares seven cases to native CPU results, repeats each device
+solve, runs the CLI with the same plugin as the direct solver test and
+records backend, plugin digest, energy and product verification.
+The host checks cannot establish device execution. The GPU run and
+affected product comparisons remain open.
+
 ## Native dependency profiles · PR #72 · 15 December 2026
 
 At `3fecf5e9bce3`, the installed SDK passed 37 integration tests,

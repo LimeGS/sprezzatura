@@ -967,6 +967,7 @@ def _incomplete_operation(document, *, keyed=False):
         return False
     if (
         "profile_checks_passed" in document
+        or {"cli", "dispatch", "endpoint"} <= document.keys()
         or {"group", "rows", "inventory"} <= document.keys()
         or {"operation_id", "host_path", "status"} <= document.keys()
         or {"record_sha256", "workspace_sha256"} <= document.keys()
@@ -975,11 +976,16 @@ def _incomplete_operation(document, *, keyed=False):
     status = str(document.get("status", "")).strip().upper()
     if (
         str(document.get("kind", "")).strip().upper()
-        in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE")
+        in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE", "ROUTE", "CLASSIFICATION")
         or status.endswith("_DIAGNOSTIC")
         or status
         in (
             "HOST_CHECKS_PASSED",
+            "ROUTE_ONLY",
+            "CLASSIFICATION_ONLY",
+            "INCONCLUSIVE",
+            "PENDING",
+            "UNVERIFIED",
             "PAUSED",
             "RUNNING",
             "SWEEP_BUDGET_REACHED",
@@ -1002,13 +1008,26 @@ def _incomplete_operation(document, *, keyed=False):
         or document.get("skipped", False) is not False
         or document.get("fallback", False) is not False
         or document.get("delivery_verified", True) is not True
+        or (
+            "requested_backend" in document
+            and "backend" in document
+            and document["requested_backend"] != document["backend"]
+        )
     ):
         return True
+    checks = document.get("checks")
+    if isinstance(checks, (dict, list)):
+        for check in checks.values() if isinstance(checks, dict) else checks:
+            if isinstance(check, str):
+                if check.strip().upper() != "PASS":
+                    return True
+            elif check is False or check is None or _incomplete_operation(check):
+                return True
     # Follow the current assessment only. A successful restart may contain
     # a history of earlier pauses. Collections can also use operation IDs.
     if keyed:
         return any(map(_incomplete_operation, document.values()))
-    for key in ("observed", "product", "result", "response"):
+    for key in ("observed", "product", "result", "response", "assessment"):
         if key in document and _incomplete_operation(document[key]):
             return True
     return any(

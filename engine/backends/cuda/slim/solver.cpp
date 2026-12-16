@@ -3,9 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <future>
 #include <limits>
 #include <numeric>
-#include <tuple>
+#include <thread>
 
 namespace wf::slim_probe {
 namespace {
@@ -78,44 +79,105 @@ void gradients(const wf_slim_input_v1& input, Mesh& mesh) {
 }
 
 void topology(const int* faces, Mesh& mesh) {
-    // The stable insertion order is the resident solver's (local i, local j,
-    // face index), followed by a single proximal entry for every scalar DOF.
-    struct Entry { int row, col, ref; };
-    std::vector<Entry> entries;
-    const int nodes = 2 * mesh.n;
-    entries.reserve(21 * mesh.nf + nodes);
-    for (int i = 0; i < 6; ++i) {
-        for (int j = 0; j < 6; ++j) {
-            for (int f = 0; f < mesh.nf; ++f) {
-                const int row = 2 * faces[3 * f + i / 2] + i % 2;
-                const int col = 2 * faces[3 * f + j / 2] + j % 2;
-                if (row <= col) entries.push_back({row, col, 9 * f + 3 * (i / 2) + j / 2});
-            }
-        }
-    }
-    for (int i = 0; i < nodes; ++i) entries.push_back({i, i, -1});
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-        return std::tie(a.row, a.col) < std::tie(b.row, b.col);
-    });
-    mesh.csr.resize(nodes + 1);
-    mesh.refs.reserve(entries.size());
-    for (const auto& e : entries) {
-        if (mesh.rows.empty() || mesh.rows.back() != e.row || mesh.cols.back() != e.col) {
-            mesh.rows.push_back(e.row);
-            mesh.cols.push_back(e.col);
-            mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
-            ++mesh.csr[e.row + 1];
-        }
-        mesh.refs.push_back(e.ref);
-    }
-    mesh.offsets.push_back(static_cast<int>(mesh.refs.size()));
-    std::partial_sum(mesh.csr.begin(), mesh.csr.end(), mesh.csr.begin());
+    // Reuse the incident-face lists for both the RHS and the upper matrix.
+    // Each worker needs sorting scratch for only its current vertex.
     mesh.rhs_offsets.resize(mesh.n + 1);
     mesh.rhs_refs.resize(3 * mesh.nf);
     for (int i = 0; i < 3 * mesh.nf; ++i) ++mesh.rhs_offsets[faces[i] + 1];
     std::partial_sum(mesh.rhs_offsets.begin(), mesh.rhs_offsets.end(), mesh.rhs_offsets.begin());
     auto next = mesh.rhs_offsets;
     for (int i = 0; i < 3 * mesh.nf; ++i) mesh.rhs_refs[next[faces[i]]++] = i;
+
+    // Count the unique upper neighbours and all scalar contributions before
+    // writing. The two rows of each vertex then own disjoint output spans.
+    std::vector<int> seen(mesh.n, -1);
+    mesh.csr.resize(2 * mesh.n + 1);
+    int refs = 0;
+    for (int v = 0; v < mesh.n; ++v) {
+        next[v] = refs;
+        refs += 2;  // proximal diagonal
+        int neighbours = 0;
+        const int first = mesh.rhs_offsets[v], last = mesh.rhs_offsets[v + 1];
+        for (int p = first; p < last; ++p) {
+            const int base = 3 * (mesh.rhs_refs[p] / 3);
+            refs += 3;  // upper diagonal block
+            for (int j = 0; j < 3; ++j) {
+                const int w = faces[base + j];
+                if (w <= v) continue;
+                refs += 4;
+                if (seen[w] != v) {
+                    seen[w] = v;
+                    ++neighbours;
+                }
+            }
+        }
+        mesh.csr[2 * v + 1] = mesh.csr[2 * v] + 1 + (last != first) + 2 * neighbours;
+        mesh.csr[2 * v + 2] = mesh.csr[2 * v + 1] + 1 + 2 * neighbours;
+    }
+    next[mesh.n] = refs;
+    mesh.refs.resize(refs);
+    mesh.rows.resize(mesh.csr.back());
+    mesh.cols.resize(mesh.rows.size());
+    mesh.offsets.resize(mesh.rows.size() + 1);
+    mesh.offsets.back() = refs;
+
+    auto fill = [&](int first, int last) {
+        // The ABI limit 21*nf + 2*n < INT_MAX leaves 27 bits for a face.
+        // Sorting by (column vertex, local pair, face) preserves FP64 order.
+        constexpr int bits = 27;
+        std::vector<std::uint64_t> blocks;
+        for (int v = first; v < last; ++v) {
+            blocks.clear();
+            for (int p = mesh.rhs_offsets[v]; p < mesh.rhs_offsets[v + 1]; ++p) {
+                const int corner = mesh.rhs_refs[p], f = corner / 3;
+                for (int j = 0; j < 3; ++j) {
+                    const int w = faces[3 * f + j];
+                    const int local = 3 * (corner % 3) + j;
+                    if (w >= v)
+                        blocks.push_back((std::uint64_t(w) << 32) | (local << bits) | f);
+                }
+            }
+            std::sort(blocks.begin(), blocks.end());
+            int k = mesh.csr[2 * v], t = next[v];
+            for (int row = 2 * v; row < 2 * v + 2; ++row) {
+                auto entry = [&](int col) {
+                    mesh.rows[k] = row;
+                    mesh.cols[k] = col;
+                    mesh.offsets[k++] = t;
+                };
+                if (blocks.empty()) {
+                    entry(row);
+                    mesh.refs[t++] = -1;
+                }
+                for (std::size_t i = 0; i < blocks.size();) {
+                    const int w = static_cast<int>(blocks[i] >> 32);
+                    std::size_t end = i + 1;
+                    while (end < blocks.size() && static_cast<int>(blocks[end] >> 32) == w) ++end;
+                    for (int col = std::max(row, 2 * w); col < 2 * w + 2; ++col) {
+                        entry(col);
+                        for (auto p = i; p < end; ++p) {
+                            const auto value = static_cast<std::uint32_t>(blocks[p]);
+                            mesh.refs[t++] = static_cast<int>(9 * (value & ((1u << bits) - 1)) +
+                                                              (value >> bits));
+                        }
+                        if (row == col) mesh.refs[t++] = -1;
+                    }
+                    i = end;
+                }
+            }
+            require(k == mesh.csr[2 * v + 2] && t == next[v + 1], "SLIM row count mismatch");
+        }
+    };
+    // Bound parallelism and avoid worker startup for small charts.
+    const int workers = mesh.n < 32768 ? 1 : std::min({4, 1 + mesh.n / 32768,
+        static_cast<int>(std::max(1u, std::thread::hardware_concurrency()))});
+    std::vector<std::future<void>> pending;
+    for (int i = 1; i < workers; ++i) {
+        const int width = mesh.n / workers;
+        pending.push_back(std::async(std::launch::async, fill, (i - 1) * width, i * width));
+    }
+    fill((workers - 1) * (mesh.n / workers), mesh.n);
+    for (auto& task : pending) task.get();
 }
 
 void solve(const wf_slim_input_v1& in, wf_slim_output_v1& out) {

@@ -104,9 +104,11 @@ inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibr
 
 // The probe in cuda_solver has already accepted this library and device.
 // An explicit cell row request never falls back to the CSR entry point.
+// Without `required`, a library that lacks the entry point returns null.
 inline decltype(&wf_field_solve_cells_v1) cuda_cells_solver(
-        bool fp32, const std::unique_ptr<void, CloseLibrary>& library) {
+        bool fp32, const std::unique_ptr<void, CloseLibrary>& library, bool required = true) {
     const auto symbol = dlsym(library.get(), fp32 ? "wf_field_solve_cells_fp32_v1" : "wf_field_solve_cells_v1");
+    if (!symbol && !required) return nullptr;
     if (!symbol) throw std::runtime_error("CUDA library lacks the cell row entry point");
     return reinterpret_cast<decltype(&wf_field_solve_cells_v1)>(symbol);
 }

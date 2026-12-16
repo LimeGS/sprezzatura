@@ -184,7 +184,8 @@ Mesh surface(const Grid& grid,const SpiralOptions& p,const std::vector<Vec>& axi
 template<class Volume>
 StitchedSheet stitch(std::vector<Grid> grids,const std::vector<double>& levels,
                      const Volume& field,const Volume& mask,const Geometry& g,
-                     double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
+                     double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um,
+                     const SlabGuardOptions& guard={}) {
     check(grids.size()>=2 && grids.size()==levels.size(),"need matching turns and levels");
     validate_spiral(p);
     check(grids.size()<=65536/p.columns && grids.size()<=16'777'216/(p.columns*p.rows),
@@ -199,7 +200,12 @@ StitchedSheet stitch(std::vector<Grid> grids,const std::vector<double>& levels,
     StitchedSheet out;
     for (Index j=1;j<grids.size();++j) {
         const auto head=levels[direction==o.h?j:levels.size()-1-j];
-        out.recovered_nodes+=recover_turn_cut(grids[j-1],grids[j],field,mask,g,step,head,o,p,tolerance_um);
+        if constexpr (std::is_same_v<Volume,Path>)
+            out.recovered_nodes+=recover_turn_cut(grids[j-1],grids[j],field,mask,g,step,head,o,p,tolerance_um,guard);
+        else {
+            (void)guard;
+            out.recovered_nodes+=recover_turn_cut(grids[j-1],grids[j],field,mask,g,step,head,o,p,tolerance_um);
+        }
     }
     const auto axis=axis_rows(p);
     out.grid=combine(grids,p,axis);
@@ -216,7 +222,8 @@ StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& le
 
 StitchedSheet stitch_turns(std::vector<Grid> grids,const std::vector<double>& levels,
                            const Path& field,const Path& mask,const Geometry& g,
-                           double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um) {
-    return stitch(std::move(grids),levels,field,mask,g,step,o,p,tolerance_um);
+                           double step,const TurnOptions& o,const SpiralOptions& p,double tolerance_um,
+                           const SlabGuardOptions& guard) {
+    return stitch(std::move(grids),levels,field,mask,g,step,o,p,tolerance_um,guard);
 }
 } // namespace wf::flow

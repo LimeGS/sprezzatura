@@ -117,7 +117,7 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
 }
 
 Tensor Backbone::embed_unit(const Normed& unit, const Tensor& x, Act act) const {
-    auto y = b.apply(unit.conv, x);
+    auto y = b.benchmark_apply(unit.conv, x);
     b.channel_norm(y, unit.weight, unit.bias, EMBED_EPS, act);
     return y;
 }
@@ -131,31 +131,27 @@ Features Backbone::forward(const Tensor& input) const {
     auto x = embed_unit(stem, input, Act::relu);
     for (const auto& stage : embed) {
         for (const auto& r : stage) {
-            auto y = embed_unit(r.second, embed_unit(r.first, x, Act::relu), Act::none);
+            auto y = b.benchmark_apply(r.second.conv, embed_unit(r.first, x, Act::relu));
             Tensor residual = x;
             if (r.pool[0] > 1) residual = b.average_pool(residual, r.pool);
             if (r.project) residual = embed_unit(r.skip, residual, Act::none);
-            b.add(y, residual, {}, Act::relu);
+            // relu(normalised y + residual) in one pass over y.
+            b.channel_norm(y, r.second.weight, r.second.bias, EMBED_EPS, Act::relu, &residual);
             x = std::move(y);
         }
         out.skips.push_back(x);
     }
     out.skips.pop_back();  // the last stage only feeds the projection to tokens
     const std::array<std::size_t, 3> cells{s.d/8, s.h/8, s.w/8};
-    x = b.tokens(b.apply(final_proj, x), prefix_values, prefix_tokens);
+    x = b.tokens(b.benchmark_apply(final_proj, x), prefix_values, prefix_tokens);
     for (const auto& t : blocks) {
-        Tensor y = b.apply(t.qkv, [&] {
-            auto normed = b.concatenate({x});
-            b.channel_norm(normed, t.norm1_weight, t.norm1_bias, TOKEN_EPS, Act::none);
-            return normed;
-        }());
+        Tensor y = b.benchmark_apply(t.qkv, b.normalised_copy(x, t.norm1_weight, t.norm1_bias, TOKEN_EPS));
         auto rotary = t.rotary;
         rotary.grid = cells;
-        y = b.apply(t.proj, b.attention(y, t.q_weight, t.k_weight, QK_EPS, rotary));
+        y = b.benchmark_apply(t.proj, b.attention(y, t.q_weight, t.k_weight, QK_EPS, rotary));
         b.add(x, y, t.gamma1, Act::none);
-        y = b.concatenate({x});
-        b.channel_norm(y, t.norm2_weight, t.norm2_bias, TOKEN_EPS, Act::none);
-        y = b.apply(t.fc2, b.gated(b.apply(t.fc1, y)));
+        y = b.normalised_copy(x, t.norm2_weight, t.norm2_bias, TOKEN_EPS);
+        y = b.benchmark_apply(t.fc2, b.gated(b.benchmark_apply(t.fc1, y)));
         b.add(x, y, t.gamma2, Act::none);
     }
     b.channel_norm(x, norm_weight, norm_bias, TOKEN_EPS, Act::none);

@@ -9,9 +9,10 @@ the result shape and caller-owned binary64 values in C order.
 Use `array_shape` before requesting a half-open `load_crop`. Coordinates
 follow the stored axis order, including any channels. A crop uses only the
 necessary NPY runs or intersecting Zarr chunks. For repeated CT reads, use a
-single-consumer `ArrayReader` with an immutable source. It retains one
-decoded Zarr chunk between calls. References from `shape()` and `chunks()`
-expire with the reader. For NPY, `chunks()` returns an empty vector.
+single-consumer `ArrayReader` with an immutable source. `crop` accepts three-axis
+`Shape` bounds or `std::span` bounds over every stored axis, including channels.
+It retains one decoded Zarr chunk between calls. References from `shape()` and
+`chunks()` expire with the reader. For NPY, `chunks()` returns an empty vector.
 The calling workflow owns input hashes
 and frame information. Keep sources and destination parents private and
 unchanged while the workflow runs.

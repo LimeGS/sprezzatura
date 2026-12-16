@@ -52,6 +52,87 @@ void check_lengths(const Mesh& m) {
     }
 }
 
+void jump_guards() {
+    const Geometry geometry{{0,0,0},{1,1,1}};
+    Array smooth{{4,5,5},{}}, jump{{4,5,5},{}};
+    for (int z = 0; z < 4; ++z)
+        for (int y = 0; y < 5; ++y)
+            for (int x = 0; x < 5; ++x) {
+                smooth.data.push_back(x);
+                jump.data.push_back(x <= 2 ? x : x + 5);
+            }
+    std::size_t cut = 99;
+    const auto kept = guard_jumps(smooth, {}, 2.0, &cut);
+    check(cut == 0 && kept.shape == smooth.shape &&
+          std::all_of(kept.data.begin(), kept.data.end(), [](double v) { return v == 1.0; }),
+          "jump guard changed a smooth field");
+    const auto guarded = guard_jumps(jump, {}, 2.0, &cut);
+    check(cut == 40, "jump guard missed the jump cell");
+    for (std::size_t k = 0; k < guarded.data.size(); ++k) {
+        const auto x = k % 5;
+        check(guarded.data[k] == ((x == 2 || x == 3) ? 0.0 : 1.0), "jump guard cleared the wrong nodes");
+    }
+    const Mesh bridged = extract_mesh(jump, {}, geometry, 4.0);
+    check(!bridged.faces.empty(), "jump fixture has no bridge");
+    const Mesh clean = extract_mesh(jump, guarded, geometry, 0.5);
+    check(!clean.faces.empty(), "jump guard removed the clean sheet");
+    for (const auto& p : clean.vertices) check(p[0] < 2, "guarded mesh crosses the jump cell");
+    check(extract_mesh(jump, guarded, geometry, 0.5).vertices == extract_mesh(jump, {}, geometry, 0.5).vertices,
+          "jump guard changed a clean sheet");
+    rejects([&] { guard_jumps(jump, {}, 0.0); });
+    rejects([&] { guard_jumps(jump, Array{{2,2,2},std::vector<double>(8,1.0)}, 1.0); });
+}
+
+void surface_cell_guards_and_stretch() {
+    const Geometry geometry{{0,0,0},{1,1,1}};
+    Array smooth{{4,5,6},{}}, jump{{4,5,6},{}}, target{{4,5,6,3},{}};
+    for (int z = 0; z < 4; ++z)
+        for (int y = 0; y < 5; ++y)
+            for (int x = 0; x < 6; ++x) {
+                smooth.data.push_back(double(x));
+                jump.data.push_back(x <= 1 ? double(x) : double(x) + 5.0);
+                // x == 2, 3 orthogonal; x == 4, 5 flipped relative to (+1, 0, 0).
+                if (x == 4 || x == 5) target.data.insert(target.data.end(), {-1.0, 0.0, 0.0});
+                else target.data.insert(target.data.end(), {1.0, 0.0, 0.0});
+            }
+    std::size_t cut = 0;
+    const auto cos_only = guard_surface_cells(smooth, {}, geometry, 0.0, target, 0.5, &cut);
+    check(cut == 40, "normal cosine guard missed flipped cell");
+    for (std::size_t k = 0; k < cos_only.data.size(); ++k) {
+        const auto x = k % 6;
+        check(cos_only.data[k] == ((x == 4 || x == 5) ? 0.0 : 1.0),
+              "normal cosine guard cleared wrong nodes");
+    }
+    const auto both = guard_surface_cells(jump, {}, geometry, 2.0, target, 0.5, &cut);
+    check(cut == 80, "combined surface guard count mismatch");
+    for (std::size_t k = 0; k < both.data.size(); ++k) {
+        const auto x = k % 6;
+        check(both.data[k] == (x == 0 || x == 3 ? 1.0 : 0.0), "combined surface guard wrong nodes");
+    }
+    Array aligned{{4,5,6,3},{}};
+    for (std::size_t i = 0; i < 4 * 5 * 6; ++i) aligned.data.insert(aligned.data.end(), {1.0, 0.0, 0.0});
+    (void)guard_surface_cells(smooth, {}, geometry, 0.0, aligned, 0.5, &cut);
+    check(cut == 0, "surface guard excised aligned field");
+
+    rejects([&] { guard_surface_cells(smooth, {}, geometry, 0.0, aligned, std::nullopt); });
+    rejects([&] { guard_surface_cells(smooth, {}, geometry, 0.0, aligned, 1.1); });
+    rejects([&] { guard_surface_cells(smooth, {}, geometry, 0.0, Array{{4,5,6},std::vector<double>(120, 1.0)}, 0.5); });
+
+    const auto flat_s = lscm_face_stretch(square());
+    check(flat_s.size() == 2 && *std::max_element(flat_s.begin(), flat_s.end()) < 1e-8,
+          "planar stretch nonzero");
+    const Mesh tent{
+        {{0,0,0},{2,0,0},{2,2,0},{0,2,0},{1,1,3}},
+        {{0,1,4},{1,2,4},{2,3,4},{3,0,4}},
+        {}
+    };
+    const auto tent_s = lscm_face_stretch(tent);
+    check(tent_s.size() == 4 && *std::max_element(tent_s.begin(), tent_s.end()) > 0.2,
+          "curved tent stretch too small");
+    const Mesh multi{{{0,0,0},{1,0,0},{0,1,0},{3,0,0},{4,0,0},{3,1,0}}, {{0,1,2},{3,4,5}}, {}};
+    rejects([&] { (void)lscm_face_stretch(multi); });
+}
+
 void planes() {
     const Geometry geometry{{10,-20,32},{2,3,4}};
     Array field{{4,5,3},{}};
@@ -281,6 +362,8 @@ int main() {
     if (!mkdtemp(temporary)) return 2;
     int result = 0;
     try {
+        jump_guards();
+        surface_cell_guards_and_stretch();
         planes();
         cylinder();
         rasters();

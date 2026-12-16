@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -41,6 +42,27 @@ struct Case {
 
 using Values = std::vector<float>;
 
+// Compare each shortcut with the original operations on the very same backend.
+// The usual BF16 tolerance would hide lost rounding between the affine map and skip.
+void check_shortcuts(Backend& b) {
+    Case c{b};
+    const Shape s{2, 32, 3, 5, 7};
+    const auto weight = c.floats(s.c, .5f, 1), bias = c.floats(s.c, .2f, 0);
+    const auto x = c.input(s), skip = c.input(s);
+    const auto same = [](const Values& a, const Values& other) {
+        return a.size() == other.size() && !std::memcmp(a.data(), other.data(), a.size()*sizeof(float));
+    };
+    const auto before = b.download(x);
+    auto expected = b.Backend::normalised_copy(x, weight, bias, 1e-5f);
+    auto actual = b.normalised_copy(x, weight, bias, 1e-5f);
+    if (!same(before, b.download(x)) || !same(b.download(expected), b.download(actual)))
+        throw std::runtime_error("channel normalisation copy changed the input or result");
+    b.Backend::instance_norm_add(expected, weight, bias, 1e-5f, skip, .01f);
+    b.instance_norm_add(actual, weight, bias, 1e-5f, skip, .01f);
+    if (!same(b.download(expected), b.download(actual)))
+        throw std::runtime_error("fused instance normalisation changed the residual result");
+}
+
 // Every operation in a fixed order. Both backends draw the same random numbers.
 std::vector<std::pair<std::string, Values>> run(Backend& backend) {
     Case c{backend};
@@ -61,6 +83,12 @@ std::vector<std::pair<std::string, Values>> run(Backend& backend) {
       out.emplace_back("group norm", b.download(y)); }
     { auto y = c.input(s); b.channel_norm(y, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::relu);
       out.emplace_back("channel norm", b.download(y)); }
+    { auto y = c.input(s); const auto r = c.input(s);
+      b.group_norm(y, 4, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::silu, 0, &r);
+      out.emplace_back("group norm residual", b.download(y)); }
+    { auto y = c.input(s); const auto r = c.input(s);
+      b.channel_norm(y, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::relu, &r);
+      out.emplace_back("channel norm residual", b.download(y)); }
     { auto y = c.input(s); b.activate(y, Act::silu); out.emplace_back("activate", b.download(y)); }
     { auto y = c.input(s); b.add(y, c.input(s), c.floats(8, .5f, 0), Act::relu); out.emplace_back("add", b.download(y)); }
     out.emplace_back("average pool", b.download(b.average_pool(c.input(s), {2, 2, 2})));
@@ -151,6 +179,7 @@ int selftest(const std::string& device, const std::string& precision, const std:
     if (precision == "fp32") (void)::setenv("SPREZZATURA_NN_TF32", "0", 0);
     auto candidate = make_backend(device, precision, layout);
     const auto expected = run(*reference), found = run(*candidate);
+    check_shortcuts(*candidate);
     // bfloat16 keeps 8 bits of mantissa, so its limit is relative to the largest value.
     const double limit = precision == "bf16" ? 4e-2 : 2e-4;
     bool passed = true;

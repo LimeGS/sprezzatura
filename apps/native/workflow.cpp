@@ -156,9 +156,9 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
-  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE
+  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
                      [--device cuda:0[,cuda:1...]] --output NEW_DIR
-  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE
+  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
                       [--device cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
@@ -264,6 +264,17 @@ struct Args {
 // native worker sprezzatura-nn beside this program, or in the bin directory beside its
 // directory. SPREZZATURA_PROVIDER names another worker.
 std::string model_worker(Args& args) {
+#ifndef SPREZZATURA_SDK
+    // CLI only. Never change process-wide variables in an SDK host.
+    if (args.has("--precision-profile")) {
+        const auto file = args.take("--precision-profile");
+        if (file.empty() || !std::filesystem::is_regular_file(file))
+            throw Error("expected a precision profile file");
+        const auto path = std::filesystem::absolute(file);
+        if (::setenv("SPREZZATURA_NN_PRECISION_PROFILE", path.c_str(), 1) != 0)
+            throw Error("cannot configure precision profile");
+    }
+#endif
     if (args.has("--provider")) return args.take("--provider");
     if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
     Path self;

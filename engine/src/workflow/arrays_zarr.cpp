@@ -549,9 +549,12 @@ void ArrayReader::bytes(Shape lo, Shape hi, unsigned char* output) const {
                             impl_->absent);
 }
 std::size_t ArrayReader::absent_chunk_reads() const { return impl_->absent.load(); }
-Array ArrayReader::crop(Shape lo, Shape hi) const {
+Array ArrayReader::crop(std::span<const std::size_t> lo, std::span<const std::size_t> hi) const {
     if (!impl_->zarr) return load_crop(impl_->path, lo, hi);
     return arrays::zarr_read(impl_->path, *impl_->zarr, lo, hi, impl_->cache);
+}
+Array ArrayReader::crop(Shape lo, Shape hi) const {
+    return crop(arrays::Span(lo), arrays::Span(hi));
 }
 
 } // namespace wf::flow

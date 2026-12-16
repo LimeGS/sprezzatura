@@ -601,7 +601,7 @@ void visit(Shape lo, Shape end, Visit take) {
 
 // Agreement in direction and in centred phase. A constant phase offset in
 // either input does not influence the score. A one-node overlap has no volume.
-double coupling(const Tile& a, const Tile& b) {
+double coupling(const Tile& a, const Tile& b, bool robust) {
     Shape lo{}, end{};
     for (std::size_t d = 0; d < 3; ++d) {
         lo[d] = std::max(a.lo[d], b.lo[d]);
@@ -611,8 +611,9 @@ double coupling(const Tile& a, const Tile& b) {
     auto overlap = [&](const auto& accumulate) {
         visit(lo, end, [&](Shape at) {
             const auto i = a.index(at), j = b.index(at);
-            const double w = double(a.feather(at)) * b.feather(at)
-                           * a.probability[i] * b.probability[j];
+            double w = double(a.feather(at)) * b.feather(at)
+                     * a.probability[i] * b.probability[j];
+            if (robust) w *= prep::robust_weight(a.probability[i], b.probability[j]);
             if (w > 0) accumulate(i, j, w);
         });
     };
@@ -630,14 +631,31 @@ double coupling(const Tile& a, const Tile& b) {
     return moments.score();
 }
 
-std::vector<int> synchronize(const std::vector<Tile>& tiles) {
+// Robust synchronisation also ties confident tiles to the outward direction
+// of the scroll in XY, which orients components without shared overlaps.
+std::vector<int> synchronize(const std::vector<Tile>& tiles, bool robust) {
     const auto n = tiles.size();
     std::vector<prep::Edge> edges;
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = i+1; j < n; ++j)
-            if (const double w = coupling(tiles[i], tiles[j]); w != 0)
+            if (const double w = coupling(tiles[i], tiles[j], robust); w != 0)
                 edges.push_back({i,j,w});
-    return prep::sync_tiles(n,std::move(edges));
+    if (!robust) return prep::sync_tiles(n,std::move(edges));
+    std::vector<prep::Radial> radial(n);
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto& tile = tiles[t];
+        Shape end{};
+        for (std::size_t d = 0; d < 3; ++d) end[d] = tile.lo[d] + tile.shape[d];
+        visit(tile.lo, end, [&](Shape at) {
+            const auto i = tile.index(at);
+            const double p = tile.probability[i];
+            if (p < 0.2) return;
+            const auto& u = tile.normals[i];
+            radial[t].add(double(at[2]), double(at[1]), u[0], u[1], double(tile.feather(at)) * p * p);
+        });
+    }
+    const auto outward = prep::outward_coherence(radial);
+    return prep::sync_tiles(n,std::move(edges),outward);
 }
 
 } // namespace
@@ -687,9 +705,64 @@ void cache_tile(const WindingTile& input,const Geometry& geo,const WriteRecord& 
     }
 }
 
+double robust_weight(double pa,double pb) {
+    if (!(pa>=0.2 && pb>=0.2)) return 0;
+    return pa*pb;
+}
+
+void Radial::add(double px,double py,double vx,double vy,double w) {
+    if (!(w>0)) return;
+    weight+=w;
+    x+=w*px;
+    y+=w*py;
+    nx+=w*vx;
+    ny+=w*vy;
+    magnitude+=w*std::hypot(vx,vy);
+}
+
+std::vector<double> outward_coherence(std::span<const Radial> tiles) {
+    double mass=0,cx=0,cy=0;
+    for (const auto& t:tiles) {
+        mass+=t.weight;
+        cx+=t.x;
+        cy+=t.y;
+    }
+    std::vector<double> result(tiles.size());
+    if (!(mass>0)) return result;
+    cx/=mass;
+    cy/=mass;
+    for (std::size_t i=0;i<tiles.size();++i) {
+        const auto& t=tiles[i];
+        if (!(t.weight>0) || !(t.magnitude>0)) continue;
+        const double rx=t.x/t.weight-cx,ry=t.y/t.weight-cy,r=std::hypot(rx,ry);
+        // A tile on the centroid axis has no outward direction.
+        if (!(r>1.e-6*(1+std::hypot(cx,cy)))) continue;
+        result[i]=std::clamp((t.nx*rx+t.ny*ry)/(r*t.magnitude),-1.,1.);
+        require(std::isfinite(result[i]),"winding outward coherence overflow");
+    }
+    return result;
+}
+
 // Maximal spanning forest and spectral rounding use the original manifest
 // order, regardless of the order in which tile archives were decoded.
-std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges) {
+std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges,std::span<const double> outward) {
+    if (!outward.empty()) {
+        require(outward.size()==n,"winding outward coherence count mismatch");
+        std::vector<double> magnitudes;
+        magnitudes.reserve(edges.size());
+        for (const auto& e:edges) magnitudes.push_back(std::abs(e.weight));
+        double scale=1;
+        if (!magnitudes.empty()) {
+            const auto middle=magnitudes.begin()+std::ptrdiff_t(magnitudes.size()/2);
+            std::nth_element(magnitudes.begin(),middle,magnitudes.end());
+            if (*middle>0) scale=*middle;
+        }
+        for (std::size_t i=0;i<n;++i)
+            if (std::abs(outward[i])>=0.6) edges.push_back({i,n,0.05*scale*outward[i]});
+        auto signs=sync_tiles(n+1,std::move(edges));
+        signs.pop_back();
+        return signs;
+    }
     std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
         return std::abs(a.weight) > std::abs(b.weight);
     });
@@ -782,10 +855,11 @@ std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges) {
 
 namespace {
 Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& signs,
-                      Shape shape, double step) {
+                      Shape shape, double step, bool confidence_weights,
+                      double unobserved_weight = 1.e-3f) {
     const auto count = size(shape);
     auto out = allocate(shape);
-    Doubles summed(count);
+    Doubles summed(count), raw_mags(count);
     std::fill(out.weights.data.begin(), out.weights.data.end(), 0.);
     for (std::size_t t = 0; t < tiles.size(); ++t) {
         const auto& tile = tiles[t];
@@ -800,6 +874,7 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
             for (std::size_t d = 0; d < 3; ++d)
                 out.target.data[3*dst+d] += signs[t]*w*((1-p)*g[d] + p*projected*n[d]);
             out.weights.data[dst] += w*p;
+            raw_mags[dst] += w * length(g);
             summed[dst] += w;
         });
     }
@@ -807,12 +882,19 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
     for (std::size_t i = 0; i < count; ++i) {
         require(summed[i] > 1.e-12, "winding tiles do not cover the requested lattice");
         const float probability = as_float(out.weights.data[i] / summed[i]);
+        const double raw_mag = as_float(raw_mags[i] / summed[i]);
         Vec g{};
         for (std::size_t d = 0; d < 3; ++d) g[d] = as_float(out.target.data[3*i+d] / summed[i]);
         const double mag = length(g);
         const bool valid = probability >= 0.2f && mag > 1.e-7;
         out.mask.data[i] = valid;
-        out.weights.data[i] = valid ? 1 : 1.e-3f;
+        double node_weight = valid ? 1. : unobserved_weight;
+        if (valid && confidence_weights) {
+            const double qp = std::pow(std::clamp((double(probability) - 0.2) / 0.8, 0., 1.), 1.5);
+            const double qcoh = raw_mag > 1.e-12 ? std::clamp(mag / raw_mag, 0., 1.) : 0.;
+            node_weight = 0.05 + 0.95 * qp * qcoh;
+        }
+        out.weights.data[i] = as_float(node_weight);
         for (std::size_t d = 0; d < 3; ++d) {
             // The scientific CLI rounds normals and density separately before
             // multiplying them in its tile-sync orientation path.
@@ -913,14 +995,16 @@ void Summary::finish(bool winding) {
     if (*peak<0) for (double& component:axis) component=-component;
 }
 
-bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double step,int sign) const {
+bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double step,int sign,
+                      bool confidence_weights,double unobserved_weight) const {
     bool valid=false;
     if (sign) {
         Vec g{};
-        double probability=0;
+        double probability=0, raw_mag=0;
         if (sign==mosaic) {
             require(r[4]>1.e-12,"uncovered winding node");
             probability=as_float(r[3]/r[4]);
+            raw_mag=as_float(r[5]/r[4]);
             for (std::size_t d=0;d<3;++d) g[d]=as_float(r[d]/r[4]);
         } else {
             const double direction=std::abs(r[7])>1.e-6 ? r[7] : fallback;
@@ -931,6 +1015,7 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
             for (std::size_t d=0;d<3;++d)
                 g[d]=as_float(sign*w*((1-p)*r[4+d]+p*projected*r[d])/w);
             probability=as_float(w*p/w);
+            raw_mag=as_float(w*length({r[4],r[5],r[6]})/w);
         }
         const double mag=length(g);
         valid=probability>=0.2f && mag>1.e-7;
@@ -938,6 +1023,14 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
             const float value=valid ? as_float(g[d]/mag)*as_float(mag) : 0;
             r[d]=as_float(step*value);
         }
+        double node_weight = valid ? 1. : unobserved_weight;
+        if (valid && confidence_weights) {
+            const double qp = std::pow(std::clamp((probability - 0.2) / 0.8, 0., 1.), 1.5);
+            const double qcoh = raw_mag > 1.e-12 ? std::clamp(mag / raw_mag, 0., 1.) : 0.;
+            node_weight = 0.05 + 0.95 * qp * qcoh;
+        }
+        r[3]=as_float(node_weight);
+        return valid;
     } else {
         Vec direction=axis;
         if (concentration<=0.65) {
@@ -953,7 +1046,7 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
         const double scale=valid ? std::copysign(step*r[3],score) : 0;
         for (std::size_t d=0;d<3;++d) r[d]=as_float(scale*r[d]);
     }
-    r[3]=valid ? 1 : 1.e-3f;
+    r[3]=valid ? 1 : as_float(unobserved_weight);
     return valid;
 }
 
@@ -1038,18 +1131,22 @@ Observations lasagna(const Array& grad_mag, const Array& nx, const Array& ny, co
 }
 
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
-                     const Geometry& geo, double step, int sign) {
+                     const Geometry& geo, double step, int sign, bool confidence_weights,
+                     double unobserved_weight) {
     validate(geo, step);
+    require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     require(sign == 1 || sign == -1, "winding sign must be +1 or -1");
     const auto shape = scalar_shape(phase);
     std::vector<Tile> tiles;
     tiles.push_back(align({probability, normal, phase, {}}, shape, geo));
-    return assemble(tiles, {sign}, shape, step);
+    return assemble(tiles, {sign}, shape, step, confidence_weights, unobserved_weight);
 }
 
 Observations winding_tiles(std::span<const WindingTile> input, Shape shape, const Geometry& geo,
-                           double step, std::vector<int>* signs) {
+                           double step, std::vector<int>* signs, bool confidence_weights,
+                           bool robust_sync, double unobserved_weight) {
     validate(geo, step);
+    require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     size(shape);
     require(!input.empty(), "winding tiles required");
     std::vector<Tile> tiles;
@@ -1062,8 +1159,8 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
         global = global && tile.sign != 0;
         given.push_back(tile.sign);
     }
-    auto synced = global ? std::move(given) : synchronize(tiles);
-    auto out = assemble(tiles, synced, shape, step);
+    auto synced = global ? std::move(given) : synchronize(tiles, robust_sync);
+    auto out = assemble(tiles, synced, shape, step, confidence_weights, unobserved_weight);
     if (signs) *signs = std::move(synced);
     return out;
 }

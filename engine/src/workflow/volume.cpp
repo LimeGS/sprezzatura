@@ -93,7 +93,18 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
                                  pin(request.at("ct"),source.parent_path(),root);
     const bool shared=request.has("ct") && (!doc.has("ct") ||
         pin(request.at("ct"),source.parent_path(),root).at("path").str()==ct.at("path").str());
-    auto preview=projection::preview(request,doc,ct.at("path").str(),shared);
+    std::optional<Json> explicit_target;
+    if (surface.has("target")) {
+        explicit_target=pin(surface.at("target"),path.parent_path(),root);
+        sources.emplace(explicit_target->at("path").str(),explicit_target->at("sha256"));
+    }
+    auto preview_doc=doc.object();
+    if (explicit_target) {
+        auto surf=surface.object();
+        surf["target"]=*explicit_target;
+        preview_doc["surface"]=Json(std::move(surf));
+    }
+    auto preview=projection::preview(request,Json(std::move(preview_doc)),ct.at("path").str(),shared);
     if (request.has("winding_manifest")) {
         const auto& spec=request.at("winding_manifest");
         const auto manifest=separate(root,source.parent_path(),spec.is_string()?spec.str():spec.at("path").str());
@@ -153,9 +164,16 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
             "unexpected solved volume field");
     const auto data=read_json(solve_config);
     const auto mask_path=pin(data.at("observations").at("observed"),solve_config.parent_path(),products);
-    if (prepared)
+    std::optional<Json> target_path;
+    if (surface.has("min_target_cosine") && !surface.has("target"))
+        target_path=pin(data.at("observations").at("target"),solve_config.parent_path(),products);
+    if (prepared) {
         require(sources.at(mask_path.at("path").str()).str()==mask_path.at("sha256").str(),
                 "mask changed after global solve");
+        if (target_path)
+            require(sources.at(target_path->at("path").str()).str()==target_path->at("sha256").str(),
+                    "target changed after global solve");
+    }
     Object recipe;
     for (const auto* k:{"schema","frame","calibration","sheet_step","grid"}) {
         require(request.at(k).dump()==data.at(k).dump(),"prepared grid changed");
@@ -164,7 +182,11 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     recipe["field"]=Json(Object{{"path",Json(field.string())},{"sha256",solved.at("field_sha256")}});
     recipe["mask"]=mask_path;
     recipe["ct"]=ct;
-    recipe["surface"]=surface;
+    if (target_path || explicit_target) {
+        auto surf=surface.object();
+        surf["target"]=target_path ? *target_path : *explicit_target;
+        recipe["surface"]=Json(std::move(surf));
+    } else recipe["surface"]=surface;
     for (const auto* key:{"ct_grid","stitch"}) if (doc.has(key)) recipe[key]=doc.at(key);
     const Json document(std::move(recipe));
     if (!present(inputs)) publish(inputs,"recipe.json",document);
@@ -193,6 +215,7 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
             (prepared || file_hash(prep/"complete/receipt.json")==prep_digest.str()) &&
             file_hash(field)==solved.at("field_sha256").str() &&
             artifact_hash(mask_path.at("path").str())==mask_path.at("sha256").str() &&
+            (!target_path || artifact_hash(target_path->at("path").str())==target_path->at("sha256").str()) &&
             artifact_hash(ct.at("path").str())==ct.at("sha256").str(),"volume inputs changed");
     const Json report(Object{
         {"schema",Json(std::string("sprezzatura-volume-receipt-v1"))},

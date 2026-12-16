@@ -19,7 +19,8 @@ struct Summary {
     double concentration=0, fallback=0;
     void accumulate(const Record&, Shape, std::size_t node, bool winding);
     void finish(bool winding);
-    bool project(Record&, Shape, std::size_t node, const Geometry&, double step, int sign) const;
+    bool project(Record&, Shape, std::size_t node, const Geometry&, double step, int sign,
+                 bool confidence_weights = false) const;
 };
 
 double threshold(std::vector<double> samples, const std::string& dtype);

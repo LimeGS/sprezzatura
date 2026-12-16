@@ -110,7 +110,9 @@ struct Recipe {
     Vec fibre_pair_spacing{0,0,0};  ///< XYZ spacing of the fibre pair grid in micrometres (`spacing_um`).
     double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
     std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
+    std::vector<double> fibre_pair_lag_scales;  ///< Optional weight multipliers per lag (`lag_scales`).
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
+    bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).
@@ -124,9 +126,10 @@ struct Recipe {
     double fibre_weight = 3;  ///< Weight of fibre constraints (`fibres.weight`).
     int downsample = 2;  ///< Qual downsample factor, 2 or 4 (`fibres.downsample`).
     std::size_t max_pairs = 1U<<20;  ///< Largest number of AFV pairs (`fibres.max_pairs`).
-    bool winding_cuts = false;  ///< Cut AFV pairs at suspected winding changes (`fibres.winding_cuts`).
+    bool winding_cuts = false;  ///< Cut AFV or fibre-stream pairs at suspected winding changes (`fibres.winding_cuts`).
     double cut_phase_turns = 0.45;  ///< Phase difference in turns that cuts a pair (`fibres.cut_phase_turns`).
     double cut_min_cosine = 0.25;  ///< Smallest embedding cosine that keeps a pair (`fibres.cut_min_cosine`).
+    double soft_phase_turns = 0;  ///< Optional phase ramp start for soft fibre-pair winding cuts (`fibres.soft_phase_turns`).
     std::optional<Geometry> prior_geometry;  ///< Geometry of the prior field.
     std::string join = "overlap";  ///< Merge join: `overlap`, `coarse` or `none` (`merge.join`).
     std::size_t overlap = 0;  ///< Tile overlap in nodes (`merge.overlap`).

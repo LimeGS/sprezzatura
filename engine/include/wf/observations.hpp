@@ -24,9 +24,11 @@ Observations orient_maps(Observations raw, const Geometry& geometry, double shee
 
 /// Aligned, frozen winding-surface predictions. ZYX probability is dimensionless
 /// in [0, 1]. ZYX phase uses turns. Normals are ZYX by 3, XYZ last.
-/// Supply sign +1 or -1. The caller handles inference, resampling and embeddings.
+/// Supply sign +1 or -1. When `confidence_weights` is true, valid nodes carry
+/// continuous probability- and vector-coherence weights instead of unit weight.
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
-                     const Geometry& geometry, double sheet_step, int sign = 1);
+                     const Geometry& geometry, double sheet_step, int sign = 1,
+                     bool confidence_weights = false);
 
 /// One aligned winding-surface prediction tile.
 struct WindingTile {
@@ -48,6 +50,7 @@ struct WindingTile {
 /// receives one sign per input tile, in input order, only after assembly succeeds.
 Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shape,
                            const Geometry& geometry, double sheet_step,
-                           std::vector<int>* signs = nullptr);
+                           std::vector<int>* signs = nullptr,
+                           bool confidence_weights = false);
 
 } // namespace wf::flow

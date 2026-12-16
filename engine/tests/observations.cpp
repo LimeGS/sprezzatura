@@ -141,11 +141,65 @@ void winding_overlap() {
     invalid([&] { winding_tiles(outside, {2,3,12}, geo, 1.); });
 }
 
+void winding_confidence() {
+    const Geometry geo{{0,0,0}, {1,1,1}};
+    auto p = volume({2,3,5}, 0.5);
+    auto phase = p;
+    Array n{{2,3,5,3}, std::vector<double>(p.data.size() * 3, 0.)};
+    for (std::size_t i = 0; i < p.data.size(); ++i) {
+        const auto x = i % 5;
+        phase.data[i] = double(x);
+        n.data[3 * i] = 1.0;
+    }
+    p.data[1] = 0.19; // unsupported
+    p.data[2] = 0.20; // qp = 0 -> min supported weight 0.05
+    p.data[3] = 1.00; // qp = 1, aligned -> weight 1.0
+    const auto binary = winding(p, n, phase, geo, 1., 1, false);
+    const auto conf = winding(p, n, phase, geo, 1., 1, true);
+    check(conf.mask.data == binary.mask.data && conf.target.data == binary.target.data,
+          "confidence_weights changed mask or target");
+    check(binary.weights.data[2] == 1.0 && binary.weights.data[3] == 1.0,
+          "default winding weight changed");
+    check(conf.weights.data[1] == 1.e-3f, "unsupported confidence weight changed");
+    close(conf.weights.data[2], 0.05, 1.e-6);
+    close(conf.weights.data[3], 1.0, 1.e-6);
+    check(conf.weights.data[0] > 0.05 && conf.weights.data[0] < conf.weights.data[3],
+          "intermediate probability confidence ordering");
+
+    // Overlapping tiles with opposing phase gradients lower coherence qcoh.
+    auto prob_a = volume({5,3,4}, 1.0), ph_a = prob_a, ph_b = prob_a;
+    Array na{{5,3,4,3}, std::vector<double>(prob_a.data.size() * 3, 0.)};
+    Array nb = na;
+    for (std::size_t i = 0; i < prob_a.data.size(); ++i) {
+        const auto x = i % 4;
+        const auto z = i / 12;
+        ph_a.data[i] = double(x);
+        na.data[3 * i] = 1.0;
+        // Tile B flips on z>=3 while agreeing on majority z<3 (so signs={+1,+1}),
+        // keeping d(ph_b)/dz == 0 at both z=0 (agreed) and z=4 (cancelled).
+        ph_b.data[i] = z >= 3 ? (10.0 - double(x)) : double(x);
+        nb.data[3 * i] = z >= 3 ? -1.0 : 1.0;
+    }
+    const WindingTile tiles[]{{prob_a, na, ph_a, {}}, {prob_a, nb, ph_b, {0,0,1}}};
+    const auto merged = winding_tiles(tiles, {5,3,5}, geo, 1., nullptr, true);
+    const std::size_t agreed = (0 * 3 + 1) * 5 + 2;
+    const std::size_t partial_cancel = (4 * 3 + 1) * 5 + 1;
+    const std::size_t full_cancel = (4 * 3 + 1) * 5 + 2;
+    close(merged.weights.data[agreed], 1.0, 1.e-5);
+    check(merged.mask.data[partial_cancel] == 1.0 &&
+          merged.weights.data[partial_cancel] > 0.30 &&
+          merged.weights.data[partial_cancel] < 0.45,
+          "overlap coherence failed to downweight partially cancelled region");
+    check(merged.mask.data[full_cancel] == 0.0 && merged.weights.data[full_cancel] == 1.e-3f,
+          "full overlap cancellation should be unsupported");
+}
+
 } // namespace
 
 int main() {
     winding_phase();
     winding_overlap();
+    winding_confidence();
     planar_ct();
     radial_ct();
 }

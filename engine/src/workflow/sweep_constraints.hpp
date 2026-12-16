@@ -144,7 +144,9 @@ struct Crop {
 // Two target vectors share a local CSR. This is essential when a pair or
 // consensus row touches a free node beyond the one-node gradient halo.
 struct Rows : RowPage {
-    std::unique_ptr<RowReplay> replay;
+    Values rhs_weights;
+    std::unique_ptr<RowReplay> replay,rhs_replay;
+    double robust_delta=0;
     // A streamed audit can start in memory. Allocate scratch only when
     // the first page fills or the recipe explicitly requires row replay.
     Index audit_nodes=0;
@@ -153,16 +155,38 @@ struct Rows : RowPage {
         if (force) replay=std::make_unique<RowReplay>(std::filesystem::temp_directory_path(),nodes);
     }
 
-    void finish(double weight,double target,double origin,Label label=-1) {
+    void flush_replays() {
+        if (!replay || weights.empty()) return;
+        if (rhs_replay) {
+            RowPage rhs_page;
+            rhs_page.starts=starts;
+            rhs_page.columns=columns;
+            rhs_page.coefficients=coefficients;
+            rhs_page.weights=rhs_weights;
+            rhs_page.current=current;
+            rhs_page.rhs=rhs;
+            rhs_page.groups=groups;
+            rhs_replay->append(rhs_page);
+        }
+        replay->append(*this);
+        rhs_weights.clear();
+    }
+
+    void finish_dual(double w_cur,double w_rhs,double target,double origin,Label label=-1) {
         starts.push_back(columns.size());
-        weights.push_back(weight);
+        weights.push_back(w_cur);
+        rhs_weights.push_back(w_rhs);
         current.push_back(target);
         rhs.push_back(origin);
         groups.push_back(label);
         if ((replay || audit_nodes) && (weights.size()==4096 || columns.size()>=65536)) {
             if (!replay) stream_audit(audit_nodes,true);
-            replay->append(*this);
+            flush_replays();
         }
+    }
+
+    void finish(double weight,double target,double origin,Label label=-1) {
+        finish_dual(weight,weight,target,origin,label);
     }
 
     void add(Index a,double weight,double target,double origin,Index b=SIZE_MAX) {
@@ -205,6 +229,7 @@ struct Rows : RowPage {
             columns.reserve(columns.size()+slots);
             coefficients.reserve(coefficients.size()+slots);
             weights.reserve(weights.size()+rows);
+            rhs_weights.reserve(rhs_weights.size()+rows);
             current.reserve(current.size()+rows);
             rhs.reserve(rhs.size()+rows);
             groups.reserve(groups.size()+rows);
@@ -225,8 +250,10 @@ struct Rows : RowPage {
         });
     }
 
-    void stencils(const Crop& crop,const Archive& a,const wf::StencilLabels* labels=nullptr) {
+    void stencils(const Crop& crop,const Archive& a,const wf::StencilLabels* labels=nullptr,
+                  std::span<const double> local_x={},std::span<const double> local_fixed={}) {
         if (a.groups.empty()) return;
+        check(local_fixed.empty() || local_fixed.size()==local_x.size(),"mismatched robust fixed buffer");
         wf_stencils_v1 archive{};
         Label low[3],high[3];
         for (Index i=0;i<3;++i) {
@@ -262,11 +289,36 @@ struct Rows : RowPage {
         };
         const auto targets=shifted(live),anchors=shifted(fixed);
         for (Index r=0;r<view.rows;++r) {
+            double dot_cur=0,dot_rhs=0;
             for (Label j=view.indptr[r];j<view.indptr[r+1];++j) {
-                columns.push_back(static_cast<Index>(view.indices[j]));
-                coefficients.push_back(view.data[j]);
+                const auto col=static_cast<Index>(view.indices[j]);
+                const double coeff=view.data[j];
+                columns.push_back(col);
+                coefficients.push_back(coeff);
+                if (robust_delta>0 && !local_x.empty()) {
+                    check(col<local_x.size(),"robust crop column out of range");
+                    dot_cur=arithmetic::checked(dot_cur+arithmetic::multiply(coeff,local_x[col]));
+                    if (!local_fixed.empty()) {
+                        const double fx=std::isnan(local_fixed[col]) ? 0.0 : local_fixed[col];
+                        dot_rhs=arithmetic::checked(dot_rhs+arithmetic::multiply(coeff,fx));
+                    }
+                }
             }
-            finish(view.weights[r],targets[r],anchors[r],view.groups[r]);
+            if (robust_delta>0 && !local_x.empty()) {
+                check(view.groups[r]<0,"robust sweeps require ungrouped rows");
+                const double d_cur=std::abs(arithmetic::checked(dot_cur-targets[r]));
+                const double w_cur=arithmetic::multiply(view.weights[r],
+                    arithmetic::divide(robust_delta,std::max(d_cur,robust_delta)));
+                double w_rhs=w_cur;
+                if (!local_fixed.empty()) {
+                    const double d_rhs=std::abs(arithmetic::checked(dot_rhs-anchors[r]));
+                    w_rhs=arithmetic::multiply(view.weights[r],
+                        arithmetic::divide(robust_delta,std::max(d_rhs,robust_delta)));
+                }
+                finish_dual(w_cur,w_rhs,targets[r],anchors[r],view.groups[r]);
+            } else {
+                finish(view.weights[r],targets[r],anchors[r],view.groups[r]);
+            }
         }
     }
 
@@ -277,7 +329,7 @@ struct Rows : RowPage {
         in.indices=columns.data();
         in.data=coefficients.data();
         in.targets=fixed_only ? rhs.data() : current.data();
-        in.row_weights=weights.data();
+        in.row_weights=(fixed_only && !rhs_weights.empty()) ? rhs_weights.data() : weights.data();
         in.groups=groups.data();
     }
 };

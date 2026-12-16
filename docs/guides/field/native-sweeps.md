@@ -34,7 +34,8 @@ arrays with matching shapes. The example shows the current solver defaults.
     "rtol": 1e-8,
     "maxiter": 32,
     "local_rtol": 1e-12,
-    "local_maxiter": 4000
+    "local_maxiter": 4000,
+    "robust_delta": 0.25
   }
 }
 ```
@@ -51,7 +52,10 @@ supplied seed or zero, imposes hard values and checks the result.
 The current [solver](../../../engine/src/workflow/sweeps.cpp) rejects an explicit
 target below the last committed sweep. It accepts `maxiter` and `--sweeps`
 from 0 to 1,000,000 and `local_maxiter` from 1 to 1,000,000. Both
-`rtol` and `local_rtol` lie strictly between 0 and 1.
+`rtol` and `local_rtol` lie strictly between 0 and 1. An optional positive
+`robust_delta` enables iteratively reweighted Huber L2 weights on ungrouped
+stencil and fibre rows at the start of each sweep (rejected on grouped
+`constraints` archives).
 
 The solver stops early when the saved solution passes. A `PAUSED` receipt
 indicates an incomplete solve. Increase the target to continue. A local
@@ -213,11 +217,13 @@ subtracts the value at the global first node to choose a common zero
 gauge. A single block fixes the first node directly. Hard anchors,
 positive priors and absolute stencil observations suppress this shift.
 The global verification counts each free node once, including nodes
-outside the observed mask. `COMPLETE` requires all hard values to match
+outside the observed mask. When `robust_delta` is active, it reweights rows
+from the previous sweep field to form the active RHS and evaluates the final
+residual against those weights. `COMPLETE` requires all hard values to match
 exactly and the residual norm to be no larger than `rtol` times the
 reduced RHS norm. A zero RHS requires zero residual. For a nonzero seed
 with zero RHS, the next sweep substitutes the exact homogeneous solution.
-The receipt includes `implicit_gauge` and `max_anchor_error`.
+The receipt includes `implicit_gauge`, `max_anchor_error`, and `robust_delta`.
 This nominal FP64 check does not provide an interval error certificate
 or physical review.
 

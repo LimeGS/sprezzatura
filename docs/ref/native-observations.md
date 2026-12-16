@@ -38,7 +38,10 @@ gradient supervision are separate operations.
 
 `winding(probability, normal, phase, geometry, sheet_step)` takes ZYX
 probability in [0, 1], ZYX × 3 raw XYZ normals and ZYX phase in turns.
-The optional final sign accepts +1 or −1 and defaults to +1. Finite differences use physical
+The optional `sign` accepts +1 or −1 and defaults to +1. The optional
+`confidence_weights` boolean defaults to `false`; when `true`, observed
+nodal weights modulate continuously over [0.05, 1.0] by probability and
+unit-normal coherence rather than remaining binary above threshold. Finite differences use physical
 spacing, centred interior samples and first-order boundary differences.
 A nearest-edge Gaussian with sigma 1 smooths derivatives for orientation.
 Low-confidence signs use the probability-weighted vote over the tile.
@@ -48,7 +51,9 @@ magnitude above 1e-7 turns per micrometre. The implementation blends overlapping
 before rounding the effective probability to binary32. It compares that value with `0.2f`.
 
 For `winding_tiles`, pass nonnegative offsets in ZYX nodes. All inputs must
-align with the same lattice and cover the complete output. The caller owns
+align with the same lattice and cover the complete output; the optional trailing
+`confidence_weights` boolean applies the same continuous nodal weighting as
+`winding`. The caller owns
 the arrays throughout the call. Keep those arrays unchanged until return.
 The function writes the optional `signs` vector only after successful
 assembly. Each entry corresponds to the tile at the same input index.

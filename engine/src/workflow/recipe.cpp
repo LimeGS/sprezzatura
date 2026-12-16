@@ -370,15 +370,18 @@ void parse_tiles(Recipe& r, const Json& input) {
 
 void prediction(Recipe& r,const Json& j,bool tile) {
     if (tile) keys(j,{"probability","normal","phase","lo","embedding","feather"});
-    else keys(j,{"probability","normal","phase","sign","embedding","feather"});
+    else keys(j,{"probability","normal","phase","sign","embedding","feather","confidence_weights"});
     Predictions p{source(r,j,"probability"),source(r,j,"normal"),source(r,j,"phase"),{},
                   source(r,j,"embedding"),source(r,j,"feather"),{}};
     if (!p.probability || !p.normal || !p.phase) throw Error("incomplete winding-surface inputs");
     if (tile) p.offset = dimensions(j.at("lo"));
-    else if (j.has("sign")) {
-        auto v = j.at("sign").integer();
-        if (v != 1 && v != -1) throw Error("orientation sign must be 1 or -1");
-        r.sign = static_cast<int>(v);
+    else {
+        if (j.has("sign")) {
+            auto v = j.at("sign").integer();
+            if (v != 1 && v != -1) throw Error("orientation sign must be 1 or -1");
+            r.sign = static_cast<int>(v);
+        }
+        if (j.has("confidence_weights")) r.winding_confidence_weights = j.at("confidence_weights").boolean();
     }
     r.predictions.push_back(std::move(p));
 }
@@ -518,8 +521,9 @@ Recipe projection::preview(const Json& source,const Json& volume,const Path& ct,
     return r;
 }
 
-void parse_fibre_pairs(const Json& f, Recipe& r) {
-    keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","max_pairs"});
+void parse_fibre_pairs(const Json& f, Recipe& r, bool has_winding, bool has_embedding) {
+    keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","lag_scales","max_pairs",
+            "winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns"});
     auto vec=[&](const char* key, Vec& out) {
         const auto& values=f.at(key).array();
         if (values.size()!=3) throw Error("expected three fibre pair values");
@@ -539,6 +543,26 @@ void parse_fibre_pairs(const Json& f, Recipe& r) {
         }
         if (r.fibre_pair_lags.empty()) throw Error("expected at least one fibre pair lag");
     }
+    if (f.has("lag_scales")) {
+        for (const auto& s : f.at("lag_scales").array())
+            r.fibre_pair_lag_scales.push_back(positive(s.number()));
+        if (r.fibre_pair_lag_scales.size()>256) throw Error("too many fibre pair lag scales");
+        for (auto lag : r.fibre_pair_lags)
+            if (lag >= r.fibre_pair_lag_scales.size()) throw Error("missing fibre pair lag scale");
+    }
+    r.winding_cuts = f.has("winding_cuts") && f.at("winding_cuts").boolean();
+    if (f.has("cut_min_cosine") && !has_embedding)
+        throw Error("cut_min_cosine requires at least one embedding");
+    if ((r.winding_cuts && !has_winding) ||
+        (!r.winding_cuts && (f.has("cut_phase_turns") || f.has("cut_min_cosine") || f.has("soft_phase_turns"))))
+        throw Error("fibre pair winding cuts require aligned winding predictions");
+    r.cut_phase_turns = positive(real(f,"cut_phase_turns",0.45));
+    r.cut_min_cosine = real(f,"cut_min_cosine",0.25);
+    if (std::abs(r.cut_min_cosine)>1) throw Error("invalid cut cosine");
+    r.soft_phase_turns = real(f,"soft_phase_turns",0.0);
+    if (!std::isfinite(r.soft_phase_turns) || r.soft_phase_turns<0 ||
+        (r.soft_phase_turns>0 && r.soft_phase_turns>=r.cut_phase_turns))
+        throw Error("invalid soft fibre pair phase threshold");
     r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
     r.fibre_weight=positive(real(f,"weight",250));
     if (!r.max_pairs || r.max_pairs>std::vector<double>().max_size()/16)
@@ -559,7 +583,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -661,6 +685,13 @@ Recipe read_recipe(const Json& input, const Path& base) {
         for (const auto& it : input.at("winding_tiles").array()) prediction(r,it,true);
         if (r.predictions.empty()) throw Error("empty winding tile list");
     }
+    if (input.has("winding_confidence_weights")) {
+        if (input.has("winding") && input.at("winding").has("confidence_weights"))
+            throw Error("duplicate confidence_weights setting");
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("winding_confidence_weights requires winding inputs");
+        r.winding_confidence_weights = input.at("winding_confidence_weights").boolean();
+    }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
             throw Error("prediction receipt without predictions");
@@ -728,7 +759,9 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 parse_afv_lags(f,r);
                 r.max_pairs=count(f,"max_pairs",1U<<20);
             } else if (f.has("fibre_pairs")) {
-                parse_fibre_pairs(f,r);
+                const bool has_emb=std::any_of(r.predictions.begin(),r.predictions.end(),
+                                               [](const auto& p){return bool(p.embedding);});
+                parse_fibre_pairs(f,r,!r.predictions.empty(),has_emb);
                 r.fibre_pairs=source(r,f,"fibre_pairs",false);
             } else {
                 keys(f,{"qual","weight","downsample","layout","support"});
@@ -809,8 +842,8 @@ Observations observe(const Recipe& r, Array* map_support) {
         }
         if (views.size()==1 && views.front().offset_zyx==Shape{} && !views.front().gradient) {
             const auto& v = views.front();
-            obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign);
-        } else obs=winding_tiles(views,shape,m,r.sheet_step);
+            obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign,r.winding_confidence_weights);
+        } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights);
     } else {
         auto ct=r.ct.read();
         require_shape(ct,shape);
@@ -836,6 +869,21 @@ Observations observe(const Recipe& r, Array* map_support) {
 Constraints constraints_for(const Recipe& r, const Array& support, const Array* map_support,
                             bool sources_confirmed) {
     Constraints c;
+    std::vector<std::array<Array,4>> held;
+    std::vector<AfvTile> tiles;
+    auto load_winding=[&] {
+        if (!tiles.empty() || !r.winding_cuts) return;
+        held.reserve(r.predictions.size());
+        for (const auto& tile:r.predictions) {
+            const bool archived=tile.embedding.winding_shape[0]!=0;
+            held.push_back({tile.probability.read(),tile.phase.read(),
+                            archived ? Array{} : tile.embedding.read(),tile.feather.read()});
+            const auto& a=held.back();
+            tiles.push_back({a[0],a[1],tile.offset,tile.embedding && !archived ? &a[2] : nullptr,
+                             tile.feather?&a[3]:nullptr});
+            if (archived) tiles.back().embedding_at=winding_embedding(tile.embedding);
+        }
+    };
     if (r.afv) {
         AfvOptions options;
         options.caller_confirms=sources_confirmed;
@@ -845,19 +893,8 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         options.long_weight=r.long_weight;
         options.max_pairs=r.max_pairs;
         options.support=&support;
-        std::vector<std::array<Array,4>> held;
-        std::vector<AfvTile> tiles;
         if (r.winding_cuts) {
-            held.reserve(r.predictions.size());
-            for (const auto& tile:r.predictions) {
-                const bool archived=tile.embedding.winding_shape[0]!=0;
-                held.push_back({tile.probability.read(),tile.phase.read(),
-                                archived ? Array{} : tile.embedding.read(),tile.feather.read()});
-                const auto& a=held.back();
-                tiles.push_back({a[0],a[1],tile.offset,tile.embedding && !archived ? &a[2] : nullptr,
-                                 tile.feather?&a[3]:nullptr});
-                if (archived) tiles.back().embedding_at=winding_embedding(tile.embedding);
-            }
+            load_winding();
             options.winding=tiles;
             if (r.map_shape) {
                 options.winding_shape=*r.map_shape;
@@ -872,6 +909,17 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         auto options=fibre_pair_options(r);
         options.caller_confirms=sources_confirmed;
         options.support=&support;
+        if (r.winding_cuts) {
+            load_winding();
+            options.winding=tiles;
+            if (r.map_shape) {
+                options.winding_shape=*r.map_shape;
+                options.winding_grid=&r.map_geometry;
+            }
+            options.cut_phase_turns=r.cut_phase_turns;
+            options.cut_min_cosine=r.cut_min_cosine;
+            options.soft_phase_turns=r.soft_phase_turns;
+        }
         c=fibre_pair_constraints(r.fibre_pairs.path,r.shape,r.geometry,r.fibre_weight,options);
     }
     if (r.qual) {

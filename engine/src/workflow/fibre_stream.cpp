@@ -328,6 +328,8 @@ struct Fragment {
     int family = 0;
     std::vector<Vec> points; // physical XYZ
     std::vector<float> trust;
+    std::vector<float> surv;
+    std::vector<float> bridge_floor;
     bool open[2]{};
     Vec beyond[2]{};
 
@@ -342,6 +344,8 @@ struct Fragment {
     void turn() {
         std::reverse(points.begin(), points.end());
         std::reverse(trust.begin(), trust.end());
+        std::reverse(surv.begin(), surv.end());
+        std::reverse(bridge_floor.begin(), bridge_floor.end());
         std::swap(open[0], open[1]);
         std::swap(beyond[0], beyond[1]);
     }
@@ -658,7 +662,7 @@ class Stream {
                 return std::size_t(h);
             }
         };
-        std::unordered_map<Vec, float, Hash> confidence;
+        std::unordered_map<Vec, float, Hash> confidence, survival, bridge_min;
         std::vector<std::vector<float>> trust;
         const double cos_lim = std::cos(35.0 * 3.14159265358979323846 / 180.0);
         const double sin_lim = std::sqrt(1.0 - cos_lim * cos_lim);
@@ -792,6 +796,8 @@ class Stream {
                             const auto tb = align_tan(raw_tb);
                             const int steps = std::max(2, int(std::ceil(gap / 2.0)));
                             const float bridge_w = std::min(trust[c][k - 1], trust[c][k]);
+                            const float clamped_bw = std::clamp(bridge_w, 0.0f, 1.0f);
+                            const float step_surv = float(std::pow(double(clamped_bw), 1.0 / double(steps - 1)));
                             std::vector<Vec> mid;
                             mid.reserve(std::size_t(steps - 1));
                             for (int st = 1; st < steps; ++st) {
@@ -815,11 +821,16 @@ class Stream {
                             for (const Vec& mp : mid) {
                                 curve.points.push_back(mp);
                                 confidence[mp] = bridge_w;
+                                survival[mp] = step_surv;
+                                bridge_min[mp] = clamped_bw;
                             }
                         }
                     }
-                    curve.points.push_back(physical(nodes[f][i]));
-                    confidence[curve.points.back()] = trust[c][k];
+                    const Vec pt = physical(nodes[f][i]);
+                    curve.points.push_back(pt);
+                    confidence[pt] = trust[c][k];
+                    survival[pt] = 1.0f;
+                    bridge_min[pt] = 1.0f;
                 }
                 if (curve.points.size() >= 2) curves.push_back(std::move(curve));
             }
@@ -850,6 +861,10 @@ class Stream {
                     fragment.points.push_back(curve.points[i]);
                     const auto found = confidence.find(curve.points[i]);
                     fragment.trust.push_back(found == confidence.end() ? 0 : found->second);
+                    const auto found_surv = survival.find(curve.points[i]);
+                    fragment.surv.push_back(found_surv == survival.end() ? 1.0f : found_surv->second);
+                    const auto found_floor = bridge_min.find(curve.points[i]);
+                    fragment.bridge_floor.push_back(found_floor == bridge_min.end() ? 1.0f : found_floor->second);
                 }
                 if (i < count) {
                     fragment.open[1] = true;
@@ -900,15 +915,25 @@ class Stream {
         ++local.fibres[f.family];
         local.points[f.family] += n;
         local.length[f.family] += arc.back();
-        // Pairs of one lag do not overlap. The weight is the least confidence between the two points.
+        // Pairs of one lag do not overlap. The weight is the least point confidence,
+        // scaled by cumulative multiplicative survival across any serial bridges.
         for (Index k = 0; k < s.pair_lags.size(); ++k) {
             const double lag = s.pair_lags[k];
             if (arc.back() < lag) break;
             Index a = 0;
-            float weight = f.trust[0];
+            float min_trust = f.trust[0];
+            double prod_surv = 1.0;
+            double min_bridge = 1.0;
             for (Index i = 1; i < count; ++i) {
-                weight = std::min(weight, f.trust[i]);
+                min_trust = std::min(min_trust, f.trust[i]);
+                prod_surv *= double(f.surv[i]);
+                if (f.bridge_floor[i] < 1.0f) min_bridge = std::min(min_bridge, double(f.bridge_floor[i]));
                 if (arc[i]-arc[a] < lag) continue;
+                float weight = min_trust;
+                if (min_bridge < 1.0) {
+                    const double ratio = min_bridge > 0.0 ? std::min(1.0, prod_surv / min_bridge) : 0.0;
+                    weight = float(std::clamp(double(min_trust) * ratio, 0.0, 1.0));
+                }
                 const std::uint32_t tag = std::uint32_t(f.family) | std::uint32_t(k) << 8;
                 pairs.append(reinterpret_cast<const char*>(&xyz[3*a]), 12);
                 pairs.append(reinterpret_cast<const char*>(&xyz[3*i]), 12);
@@ -916,7 +941,9 @@ class Stream {
                 pairs.append(reinterpret_cast<const char*>(&tag), 4);
                 ++local.pairs[k];
                 a = i;
-                weight = f.trust[i];
+                min_trust = f.trust[i];
+                prod_surv = 1.0;
+                min_bridge = 1.0;
             }
         }
     }
@@ -944,6 +971,8 @@ class Stream {
                     if (side == 1) other->turn();
                     f.points.insert(f.points.end(), other->points.begin(), other->points.end());
                     f.trust.insert(f.trust.end(), other->trust.begin(), other->trust.end());
+                    f.surv.insert(f.surv.end(), other->surv.begin(), other->surv.end());
+                    f.bridge_floor.insert(f.bridge_floor.end(), other->bridge_floor.begin(), other->bridge_floor.end());
                     f.open[1] = other->open[1];
                     f.beyond[1] = other->beyond[1];
                     ++local.joins;

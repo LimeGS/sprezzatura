@@ -49,7 +49,8 @@ class CpuTeam {
     }
 
 public:
-    explicit CpuTeam(Size count) : errors(count) {
+    explicit CpuTeam(Size count) {
+        errors.resize(count);
         threads.reserve(count-1);
         try {
             for (Size i = 1; i < count; ++i) threads.emplace_back([this, i] { work(i); });

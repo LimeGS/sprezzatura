@@ -640,7 +640,7 @@ std::string plan(const Recipe& r) {
     return s.str();
 }
 
-std::string run(const Recipe& r,const RunOptions& o) {
+void initialize_workspace(const Recipe& r,const RunOptions& o) {
     validate_request(r,o);
     require(!o.output.empty() && o.output.has_filename(),"choose a new workflow directory");
     const auto output=fs::weakly_canonical(o.output);
@@ -653,8 +653,17 @@ std::string run(const Recipe& r,const RunOptions& o) {
     save_json(txn.path()/"PLAN.json",plan(r));
     save_json(txn.path()/"RUN.json",metadata(r,o,txn.path()/"PLAN.json"));
     txn.publish(output);
+}
+
+std::string run_initialized(const Recipe& r,const RunOptions& o) {
+    const auto output=fs::weakly_canonical(o.output);
     Lease lease(output,false);
     return process(r,o,false);
+}
+
+std::string run(const Recipe& r,const RunOptions& o) {
+    initialize_workspace(r,o);
+    return run_initialized(r,o);
 }
 // The provider writes only into the new private staging directory. The
 // generated recipe must be consumable offline before it becomes visible.

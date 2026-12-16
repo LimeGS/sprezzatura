@@ -1,4 +1,6 @@
 #include "serve.hpp"
+#include "adaptive.hpp"
+#include <map>
 
 #include "atlas.hpp"
 #include "npz.hpp"
@@ -173,6 +175,9 @@ int fibres(const std::vector<std::string>& a) {
     std::cerr << "sprezzatura-nn: Qual V2, " << net.stages() << " stages, " << backend->describe() << '\n';
     const std::size_t size = window*window*window;
     std::vector<std::uint8_t> raw(batch*size), reply;
+    BatchControl control;
+    const bool tune = adaptive(a[1]);
+    std::vector<std::uint8_t> combined;
     Host host;
     Stages stages(*backend, {"receive", "normalize", "network", "softmax", "measure", "reply"});
     host.send("R", 1);
@@ -185,66 +190,73 @@ int fibres(const std::vector<std::string>& a) {
         require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
         host.receive(raw.data(), count*size);
         stages.mark("receive");
-        auto x = backend->bytes({count, 1, window, window, window}, raw.data());
-        backend->standardise(x, 10);
-        stages.mark("normalize");
-        auto logits = net.forward(x);
-        x = {};
-        stages.mark("network");
-        auto probabilities = backend->fibre_probabilities(logits);
-        std::array<std::vector<flow::RidgeNode>, 2> measured;
-        const auto retry = [&] {
-            if (!profile.adaptive) return false;
-            const auto values = backend->download(probabilities);
-            if (!measure_margin) return profile.fallback(values);
-            for (float v : values) if (!(v >= 0 && v <= 1)) return true;
-            double risk = 0;
-            measured = backend->ridge_nodes(probabilities, 0, border, {.margin_risk = &risk});
-            return risk >= profile.threshold;
-        }();
-        if (retry) {
-            if (!reference) {
-                reference = make_backend(a[1], precision, layout());
-                reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "network_weights/"));
+        combined.clear();
+        auto predict = [&](std::size_t offset, std::size_t length) {
+            auto x = backend->bytes({length, 1, window, window, window}, raw.data()+offset*size);
+            backend->standardise(x, 10);
+            stages.mark("normalize");
+            auto logits = net.forward(x);
+            x = {};
+            stages.mark("network");
+            auto probabilities = backend->fibre_probabilities(logits);
+            std::array<std::vector<flow::RidgeNode>, 2> measured;
+            const auto retry = [&] {
+                if (!profile.adaptive) return false;
+                const auto values = backend->download(probabilities);
+                if (!measure_margin) return profile.fallback(values);
+                for (float v : values) if (!(v >= 0 && v <= 1)) return true;
+                double risk = 0;
+                measured = backend->ridge_nodes(probabilities, 0, border, {.margin_risk = &risk});
+                return risk >= profile.threshold;
+            }();
+            if (retry) {
+                if (!reference) {
+                    reference = make_backend(a[1], precision, layout());
+                    reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "network_weights/"));
+                }
+                auto input = reference->bytes({1, 1, window, window, window}, raw.data()+offset*size);
+                reference->standardise(input, 10);
+                probabilities = reference->fibre_probabilities(reference_net->forward(input));
+                reference->wait();
+                std::cerr << "Qual adaptive BF16 retry\n";
             }
-            auto input = reference->bytes({1, 1, window, window, window}, raw.data());
-            reference->standardise(input, 10);
-            probabilities = reference->fibre_probabilities(reference_net->forward(input));
-            reference->wait();
-            std::cerr << "Qual adaptive BF16 retry\n";
-        }
-        logits = {};
-        stages.mark("softmax");
-        reply.clear();
-        if (output == "nodes") {
-            for (std::size_t i = 0; i < count; ++i) {
-                // An adaptive profile has batch one and can reuse its measured nodes.
-                if (!measure_margin || retry) measured = backend->ridge_nodes(probabilities, i, border, {});
-                for (const auto& nodes : measured) {
-                    for (const auto& node : nodes) {
-                        for (float v : node.position) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                        for (float v : node.direction) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                        for (float v : node.normal) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                        require(std::isfinite(node.strength), "Qual V2 returned nonfinite predictions");
-                    }
-                    require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
-                    const auto n = std::uint32_t(nodes.size());
-                    const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
-                                                  (unsigned char)(n >> 24)};
-                    reply.insert(reply.end(), length, length+4);
-                    if (!nodes.empty()) {
-                        const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
-                        reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+            logits = {};
+            stages.mark("softmax");
+            reply.clear();
+            if (output == "nodes") {
+                for (std::size_t i = 0; i < length; ++i) {
+                    // An adaptive profile has batch one and can reuse its measured nodes.
+                    if (!measure_margin || retry) measured = backend->ridge_nodes(probabilities, i, border, {});
+                    for (const auto& nodes : measured) {
+                        for (const auto& node : nodes) {
+                            for (float v : node.position) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                            for (float v : node.direction) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                            for (float v : node.normal) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                            require(std::isfinite(node.strength), "Qual V2 returned nonfinite predictions");
+                        }
+                        require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
+                        const auto n = std::uint32_t(nodes.size());
+                        const unsigned char prefix[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
+                                                      (unsigned char)(n >> 24)};
+                        reply.insert(reply.end(), prefix, prefix+4);
+                        if (!nodes.empty()) {
+                            const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
+                            reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+                        }
                     }
                 }
+            } else {
+                require(backend->fibre_bytes(probabilities, border, output == "both", reply),
+                        "Qual V2 returned nonfinite predictions");
             }
-        } else {
-            require(backend->fibre_bytes(probabilities, border, output == "both", reply),
-                    "Qual V2 returned nonfinite predictions");
-        }
-        stages.mark("measure");
+            stages.mark("measure");
+            if (tune) combined.insert(combined.end(),reply.begin(),reply.end());
+        };
+        if (tune) control.process(count,batch,predict,device_memory);
+        else predict(0,count);
+        const auto& payload = tune ? combined : reply;
         host.send("Y", 1);
-        host.send(reply.data(), reply.size());
+        host.send(payload.data(), payload.size());
         ++stages.batches;
         stages.windows += count;
         stages.mark("reply");
@@ -351,6 +363,7 @@ struct WindingBackend {
             {"attention_mib", Json(setting("SPREZZATURA_NN_ATTENTION_MIB"))},
             {"threads", Json(setting("SPREZZATURA_NN_THREADS"))}};
         if (device != "cpu") {
+            fields.emplace("adaptive_batch", Json(adaptive(device)));
             fields.emplace("visible_devices", Json(setting("CUDA_VISIBLE_DEVICES")));
             fields.emplace("tf32_override", Json(setting("NVIDIA_TF32_OVERRIDE")));
             fields.emplace("cublas_workspace", Json(setting("CUBLAS_WORKSPACE_CONFIG")));
@@ -558,6 +571,8 @@ int winding(const std::vector<std::string>& a) {
     const int invalid = a[7] == "none" ? -1 : int(whole(a[7], 0, 255, "invalid winding stream options"));
     const Winding model(a[1], a[2], a[9], a.size() == 11 ? &a[10] : nullptr);
     const auto& backend = model.backend;
+    const bool tune = adaptive(a[1]);
+    std::map<std::array<std::size_t,3>,BatchControl> controls;
     std::unique_ptr<Winding> reference;
     require(!model.quantization || batch == 1, "profiled Winding requires batch one");
     const auto weights = [&](const std::array<std::size_t, 3>& shape) {
@@ -624,53 +639,57 @@ int winding(const std::vector<std::string>& a) {
                     group.push_back(i);
                     done[i] = true;
                 }
-            std::vector<std::uint8_t> bytes(group.size()*voxels);
-            for (std::size_t g = 0; g < group.size(); ++g)
-                model.pad(windows[group[g]].ct.data(), windows[group[g]].shape, padded, bytes.data() + g*voxels);
-            require(!model.quantization || padded[0] == model.quantization.side,
-                    "Winding padded side differs from precision profile");
-            auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
-            const auto& policy = model.quantization;
-            WindingMaps clean;
-            const auto ensure_clean = [&] {
-                if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
-                clean = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
-                reference->backend->wait();
-            };
-            if (policy.dual_pass()) {
-                require(padded == windows[first].shape, "dual pass requires a full-sized Winding window");
-                ensure_clean();
-                const auto restore = [&](Tensor& dst, const Tensor& src, bool phase) {
-                    if (!phase && !policy.reference_border) return;
-                    auto data = backend->download(dst);
-                    policy.restore(data, reference->backend->download(src), phase);
-                    dst = backend->exact(dst.shape, data.data());
+            auto predict = [&](std::size_t offset, std::size_t length) {
+                std::vector<std::uint8_t> bytes(length*voxels);
+                for (std::size_t g = 0; g < length; ++g)
+                    model.pad(windows[group[offset+g]].ct.data(), windows[group[offset+g]].shape, padded, bytes.data() + g*voxels);
+                require(!model.quantization || padded[0] == model.quantization.side,
+                        "Winding padded side differs from precision profile");
+                auto maps = model.maps(backend->bytes({length, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                const auto& policy = model.quantization;
+                WindingMaps clean;
+                const auto ensure_clean = [&] {
+                    if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
+                    clean = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                    reference->backend->wait();
                 };
-                restore(maps.phase, clean.phase, true);
-                restore(maps.normal, clean.normal, false);
-                restore(maps.band, clean.band, false);
-                std::cerr << "Winding protected BF16 pass\n";
-            }
-            const auto retry = [&] {
-                if (!model.quantization.adaptive) return false;
-                const auto normals = backend->download(maps.normal);
-                for (float v : normals) if (!std::isfinite(v)) return true;
-                return model.quantization.fallback(backend->download(maps.band), backend->download(maps.phase));
+                if (policy.dual_pass()) {
+                    require(padded == windows[group[offset]].shape, "dual pass requires a full-sized Winding window");
+                    ensure_clean();
+                    const auto restore = [&](Tensor& dst, const Tensor& src, bool phase) {
+                        if (!phase && !policy.reference_border) return;
+                        auto data = backend->download(dst);
+                        policy.restore(data, reference->backend->download(src), phase);
+                        dst = backend->exact(dst.shape, data.data());
+                    };
+                    restore(maps.phase, clean.phase, true);
+                    restore(maps.normal, clean.normal, false);
+                    restore(maps.band, clean.band, false);
+                    std::cerr << "Winding protected BF16 pass\n";
+                }
+                const auto retry = [&] {
+                    if (!model.quantization.adaptive) return false;
+                    const auto normals = backend->download(maps.normal);
+                    for (float v : normals) if (!std::isfinite(v)) return true;
+                    return model.quantization.fallback(backend->download(maps.band), backend->download(maps.phase));
+                };
+                if (retry()) {
+                    if (!policy.dual_pass()) ensure_clean();
+                    maps = std::move(clean);
+                    std::cerr << "Winding adaptive BF16 retry\n";
+                }
+                stages.mark("network");
+                for (std::size_t g = 0; g < length; ++g) {
+                    const auto& window = windows[group[offset+g]];
+                    const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
+                                                              window.shape, window.ct.data(), ratio, spacing, invalid);
+                    require(nodes.finite, "winding-surface returned nonfinite predictions");
+                    replies[group[offset+g]] = archive(nodes, weights(window.shape));
+                }
+                stages.mark("reduce");
             };
-            if (retry()) {
-                if (!policy.dual_pass()) ensure_clean();
-                maps = std::move(clean);
-                std::cerr << "Winding adaptive BF16 retry\n";
-            }
-            stages.mark("network");
-            for (std::size_t g = 0; g < group.size(); ++g) {
-                const auto& window = windows[group[g]];
-                const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
-                                                          window.shape, window.ct.data(), ratio, spacing, invalid);
-                require(nodes.finite, "winding-surface returned nonfinite predictions");
-                replies[group[g]] = archive(nodes, weights(window.shape));
-            }
-            stages.mark("reduce");
+            if (tune) controls[padded].process(group.size(),batch,predict,device_memory);
+            else predict(0,group.size());
         }
         host.send("Y", 1);
         for (const auto& reply : replies) {

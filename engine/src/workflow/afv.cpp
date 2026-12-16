@@ -1,3 +1,4 @@
+#include "host_budget.hpp"
 #include "afv_detail.hpp"
 #include "edge_samples.hpp"
 #include "stencil_fold.hpp"
@@ -158,7 +159,7 @@ class Sampler {
         if (queue.empty()) return;
         std::vector<std::vector<Term>> done(queue.size());
         std::vector<std::exception_ptr> failed(queue.size());
-        const auto workers=std::min<std::size_t>({8,std::max(1U,std::thread::hardware_concurrency()),
+        const auto workers=std::min<std::size_t>({8,host::inspect().threads,
                                                   queue.size()/64+1});
         std::atomic<std::size_t> cursor{0};
         auto work=[&] {

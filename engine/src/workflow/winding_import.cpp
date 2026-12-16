@@ -1,3 +1,4 @@
+#include "winding_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/arrays.hpp"
 #include "arrays_detail.hpp"
@@ -186,13 +187,16 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     };
     pin(path,file_hash(path));
     const auto j=read_json(path);
-    keys(j,{"schema","frame","voxel_um","spacing_xyz","tiles","model","checkpoint_sha256","ct_sha256",
+    const bool paged=j.at("schema").str()=="winding-tiles-paged-v1";
+    if (paged) keys(j,{"schema","frame","voxel_um","spacing_xyz","count","pages","model",
+                       "checkpoint_sha256","ct_sha256","sync"});
+    else keys(j,{"schema","frame","voxel_um","spacing_xyz","tiles","model","checkpoint_sha256","ct_sha256",
             "tile_signs","sync"});
     // A whole-scroll manifest carries global signs. Its tiles may extend past
     // the grid: tiles outside it are skipped and the rest are cropped to it.
-    const bool global=j.has("tile_signs");
+    const bool global=paged || j.has("tile_signs");
     std::vector<int> global_signs;
-    if (global) {
+    if (global && !paged) {
         for (const auto& v : j.at("tile_signs").array()) {
             const double sign=v.number();
             if (sign!=1 && sign!=-1) throw Error("winding tile signs must be +1 or -1");
@@ -201,7 +205,7 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         if (global_signs.size()!=j.at("tiles").array().size())
             throw Error("one winding tile sign per tile is required");
     }
-    if (j.at("schema").str()!="winding-tiles-v1" || j.at("frame").str()!=r.frame ||
+    if ((!paged && j.at("schema").str()!="winding-tiles-v1") || j.at("frame").str()!=r.frame ||
         !(j.at("voxel_um").number()>0)) throw Error("invalid winding manifest schema, frame or voxel size");
     spacing(j,r.source_geometry());
     if (j.has("model")) (void)j.at("model").str();
@@ -220,10 +224,7 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     std::vector<bool> covered(resident ? count : 0);
     std::set<std::string> ids;
     std::vector<Predictions> predictions;
-    std::size_t index=0;
-    for (const auto& tile : j.at("tiles").array()) {
-        const int global_sign=global ? global_signs[index] : 0;
-        ++index;
+    const auto append=[&](const Json& tile,int global_sign) {
         keys(tile,{"id","path","sha256","origin_xyz","shape_zyx","spacing_xyz"});
         const auto& id=tile.at("id").str();
         if (id.find_first_not_of(" \t\r\n")==std::string::npos || !ids.insert(id).second)
@@ -257,7 +258,7 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
                 throw Error("winding tile outside or misaligned with grid: " + id);
             p.offset[d]=static_cast<std::size_t>(offset);
         }
-        if (outside) continue;
+        if (outside) return;
         const auto file=tile_path(path.parent_path(),tile.at("path").str());
         const auto hash=file_hash(file);
         if (tile.at("sha256").str()!=hash) throw Error("winding tile checksum mismatch: " + id);
@@ -293,6 +294,23 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
                 std::fill_n(covered.begin()+start,shape[2],true);
             }
         predictions.push_back(std::move(p));
+    };
+    if (paged) {
+        winding_pages::visit(j,path.parent_path(),false,
+            [&](const Path& page,const std::string& hash,const Json::List& entries) {
+                pin(page,hash);
+                for (const auto& entry:entries) {
+                    const auto& pair=entry.array();
+                    if (pair.size()!=2) throw Error("expected a tile and sign");
+                    const auto sign=pair[1].number();
+                    if (sign!=1 && sign!=-1) throw Error("invalid page sign");
+                    append(pair[0],static_cast<int>(sign));
+                }
+            });
+    } else {
+        std::size_t index=0;
+        for (const auto& tile:j.at("tiles").array())
+            append(tile,global ? global_signs[index++] : 0);
     }
     if (predictions.empty() || std::find(covered.begin(),covered.end(),false)!=covered.end())
         throw Error("winding manifest does not cover the grid");

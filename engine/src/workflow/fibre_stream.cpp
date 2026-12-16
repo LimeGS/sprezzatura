@@ -5,6 +5,7 @@
 #include "wf/ridge.hpp"
 #include "arrays_detail.hpp"
 #include "stream_worker.hpp"
+#include "host_budget.hpp"
 #include "system_error.hpp"
 
 #include <algorithm>
@@ -131,8 +132,8 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     s.border = count("border", s.border, 0, 96);
     s.batch = count("batch", s.batch, 1, 64);
     // By default the decoders take a quarter of the threads and the tracers the rest.
-    const Index threads = std::max<Index>(4, std::thread::hardware_concurrency());
-    s.readers = count("readers", std::clamp<Index>(threads/4, 2, 8), 1, 64);
+    const Index threads = host::inspect().threads;
+    s.readers = count("readers", std::clamp<Index>(threads/4, 1, 8), 1, 64);
     s.tracers = count("tracers", std::clamp<Index>(threads > s.readers ? threads-s.readers : 1, 1, 256),
                       1, 256);
     s.block = count("trace_block", s.block, 16, 512);
@@ -236,9 +237,9 @@ class Worker : public stream::Worker {
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune)
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker") {}
+                         "presence worker",tune) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
         transmit(windows, count*window_bytes);
@@ -1447,7 +1448,9 @@ public:
 } // namespace
 
 std::string fibre_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                         const std::string& devices, const RunOptions& options) {
+                         const std::string& selection, const RunOptions& options) {
+    const bool tune = selection=="auto";
+    const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute(), "the provider path must be absolute");
     const ArrayReader* reader = nullptr;
     std::unique_ptr<ArrayReader> owner;
@@ -1480,7 +1483,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
     for (const auto& name : names)
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop,tune));
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {

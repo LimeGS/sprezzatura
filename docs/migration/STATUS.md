@@ -3,6 +3,31 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Adaptive workers · 16 December 2026
+
+Native inference can use different CUDA devices with a common precision.
+The adaptive controller limits microbatches within the configured request.
+Independent sheets can run concurrently, with one CUDA SLIM worker per visible
+device at most. The host memory estimate is advisory.
+
+On Linux CPU, the two stream tests passed. The neural worker passed 33 checks
+in each of four precision and layout combinations. The controller test used
+simulated pressure and allocation failure under ASan and UBSan. LeakSanitizer
+could not run under ptrace. A focused driver linked the native sheet pipeline.
+The two-level synthetic CPU SLIM comparison matched flattened and rendered
+files byte for byte.
+
+Integration with the precision profiles preserves sealed grid reads and
+verifies paged Winding inputs in both replay directories. The controller
+test reproduced a simulated allocation error reaching the precision fallback.
+It now retries a smaller batch without changing the arithmetic. Packed CUDA
+buffers share the native pool counters and release the scale cache at teardown.
+
+CUDA 13.5 compiled the SM 120 neural worker and both GPU test binaries.
+The worker passed all 33 CPU BF16 checks in channels-first layout. Both
+GPU tests returned skip code 77 on the CPU host. GPU numerical parity,
+recovery and throughput on mixed devices remain open.
+
 ## Direct SLIM follow-up · 15 December 2026
 
 Against `b1e55e82b0ea`, [host topology](slim-direct.md#cpu-topology-experiment)

@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -470,6 +471,47 @@ def stream_violations(config, runs):
     return failed
 
 
+def _winding_pages(plan: Path) -> dict[str, str]:
+    """Pin the native winding_pages::visit inputs without expanding large legacy plans."""
+    if plan.stat().st_size > 16 << 20:
+        # Only the native streaming legacy parser accepts plans of this size.
+        return {}
+    index = read(plan)
+    if index.get("schema") != "winding-surface-scroll-paged-v1":
+        return {}
+    count, pages = index.get("count"), index.get("pages")
+    width = 2048
+    check(
+        type(count) is int
+        and 0 < count <= 1 << 20
+        and "windows" not in index
+        and isinstance(pages, list)
+        and len(pages) == (count + width - 1) // width,
+        "invalid winding page count",
+    )
+    files = {}
+    for i, expected in enumerate(pages):
+        page = plan.with_name(f"windows-{i}.json")
+        check(
+            not page.is_symlink()
+            and page.is_file()
+            and page.stat().st_size <= 16 << 20,
+            "invalid winding page file",
+        )
+        payload = page.read_bytes()
+        check(
+            hashlib.sha256(payload).hexdigest() == expected,
+            "invalid winding page checksum",
+        )
+        rows = json.loads(payload)
+        check(
+            isinstance(rows, list) and len(rows) == min(width, count - i * width),
+            "invalid winding page length",
+        )
+        files[page.name] = expected
+    return files
+
+
 def replay(binary, worker, profile, plan, output):
     plan = plan.resolve(strict=True)
     binary, worker, profile = (
@@ -531,6 +573,13 @@ def replay(binary, worker, profile, plan, output):
     )
     hashes = {k: digest(p) for k, p in sources.items()}
     check(hashes["checkpoint"] == config["checkpoint_sha256"], "checkpoint mismatch")
+    staged = {}
+    if model == "winding":
+        index = sources["winding_plan"]
+        pages = _winding_pages(index)
+        for name, expected in pages.items():
+            sources[name] = index.with_name(name)
+            hashes[name] = expected
     output.mkdir(exist_ok=False)
     output = output.resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith("SPREZZATURA_NN_")}
@@ -587,7 +636,14 @@ def replay(binary, worker, profile, plan, output):
         if model == "winding":
             winding = folder / "winding-surface"
             winding.mkdir(parents=True)
-            (winding / "PLAN.json").write_bytes(sources["winding_plan"].read_bytes())
+            for key in ("winding_plan", *pages):
+                target = winding / ("PLAN.json" if key == "winding_plan" else key)
+                shutil.copyfile(sources[key], target)
+                check(
+                    digest(target) == hashes[key],
+                    "winding inputs changed during replay",
+                )
+                staged[target] = hashes[key]
         execute(
             "fibres" if model == "qual" else "winding",
             "--config",
@@ -656,7 +712,8 @@ def replay(binary, worker, profile, plan, output):
         run["products"] = {k: digest(path) for k, path in files.items()}
         exported.append(files)
     check(
-        all(digest(path) == hashes[k] for k, path in sources.items()),
+        all(digest(path) == hashes[k] for k, path in sources.items())
+        and all(digest(path) == expected for path, expected in staged.items()),
         "inputs changed during replay",
     )
     a, b = exported

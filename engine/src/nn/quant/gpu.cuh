@@ -11,11 +11,6 @@ using Byte = unsigned char;
 using Size = std::size_t;
 constexpr Size workspace_limit = 8u << 20;
 
-std::shared_ptr<void> scratch(const std::shared_ptr<Pool>& pool, Size bytes) {
-    const Size size = Pool::size_class(bytes);
-    return {pool->take(size), [pool, size](void* p) { pool->spare.emplace(size, p); }};
-}
-
 template<class T> std::shared_ptr<void> upload(const std::vector<T>& v) {
     if (v.empty()) return {};
     const Size bytes = v.size()*sizeof(T);
@@ -274,7 +269,7 @@ Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tens
     if (!count) return {};
     // A row is one output voxel. Tail rows are zero-padded to the same GEMM shape.
     const Size tile = std::min<Size>(8192,rounded(count,128));
-    const auto alloc = [&](Size bytes) { return scratch(conv.pool,bytes); };
+    const auto alloc = [&](Size bytes) { return pooled(conv.pool, bytes); };
     auto found = p.plans.find(tile);
     if (found == p.plans.end()) {
         auto plan = std::make_unique<Product>();

@@ -156,6 +156,7 @@ public:
         return timed("orientation normal", [&] { return inner_->orientation_normal(q); });
     }
     void wait() override { inner_->wait(); }
+    std::size_t pool_peak_bytes() const override { return inner_->pool_peak_bytes(); }
 
 };
 

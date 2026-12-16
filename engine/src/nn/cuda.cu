@@ -306,6 +306,7 @@ struct CudaExec {
         if (bytes) cuda(cudaMemcpy(host, source, bytes, cudaMemcpyDeviceToHost), "copy from the device");
     }
     void wait() { cuda(cudaDeviceSynchronize(), "synchronize"); }
+    std::size_t pool_peak_bytes() const { return pool->high_water; }
 
     // Blocks per group for the moments of `count` elements: about 16 elements per thread, at most 1024 blocks.
     static std::size_t moment_chunks(std::size_t count) {

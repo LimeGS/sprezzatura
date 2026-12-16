@@ -186,6 +186,9 @@ public:
 
     /// Waits for queued device work. Timers call it at stage boundaries.
     virtual void wait() = 0;
+    /// Highest live byte count in the native CUDA pool, including cached
+    /// blocks and managed workspaces. Zero when the backend has no pool.
+    virtual std::size_t pool_peak_bytes() const { return 0; }
 };
 
 /// `device` is "cpu" or "cuda:N". `precision` is "fp32" or "bf16"; `layout` is

@@ -268,6 +268,7 @@ int main() try {
         // Projection, means and shift.
         const float x[8]{1, 2, 3, 4, 10, 20, 30, 40};
         auto t = b.upload({1, 2, 1, 2, 2}, x);
+        check(b.pool_peak_bytes() == 0, "CPU allocations must not appear as CUDA memory");
         const auto y = b.download(b.project(t, b.floats({1, .5f, -1, 0}), b.floats({.25f, 0})));
         check(near(y[0], 6.25f) && near(y[3], 24.25f) && near(y[4], -1) && near(y[7], -4),
               "a projection is a linear map over the channels");

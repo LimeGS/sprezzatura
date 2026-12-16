@@ -69,6 +69,10 @@ public:
         return exec.describe() + (half ? " bf16" : " fp32") + (last ? " channel-last" : " channel-first");
     }
     void wait() override { exec.wait(); }
+    std::size_t pool_peak_bytes() const override {
+        if constexpr (requires { exec.pool_peak_bytes(); }) return exec.pool_peak_bytes();
+        return 0;
+    }
 
     Layer convolution(const Array& weight, const Array* bias, std::array<int, 3> stride, std::array<int, 3> pad,
                       bool transposed, std::array<int, 3> dilation) override {

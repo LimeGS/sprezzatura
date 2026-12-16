@@ -112,6 +112,63 @@ No winding field at 9.6 µm exists for this scan, so the sheet jumps come from c
 Switches between reference fibres and turns over 60 degrees were zero for all three tracers in this crop.
 The sheet lock removed 70 % of the unlocked length. Most cuts came from points without a sheet normal.
 Wall time per run was 77 s (`ridge`), 174 s (`qual`) and 234 s (`qual` with the lock).
+These numbers predate the fixes below. Read the second result instead.
+
+### Fixes after the first result
+
+Three faults changed the counts. Each fix has a check in `tests/integration/fibre_quality.py`.
+
+- A crop split a human fibre that leaves and re-enters the box into two references.
+  A tracer that followed it scored a switch. Every piece now keeps the identity of its fibre.
+- Paris 4 holds duplicate annotations of one fibre. Two references count as one when at least half
+  of either lies within the match radius of the other. The second crop holds two such pairs.
+- The consensus normal depended on the order of the curves, and the count on the direction of each curve.
+  The same ridge fibres scored 7.6 to 24.7 jumps per metre by order alone.
+  The normal now uses the main axis of the crossing directions, and each curve runs from its
+  lexicographically smaller end.
+
+### Consensus on the human fibres
+
+Score the human fibres for consensus jumps, with the fibres of one tracer as their neighbours.
+On the first crop the human fibres gave 135 jumps per metre with `qual` as neighbours, and 145 to 168
+before the order fix with any of the four tracers. On the second crop they gave 206.
+Of 37 jumps of one long ridge trace on human fibres, 28 had both window ends on the same human fibre.
+The consensus count therefore grows with the trace length that it can score.
+A tracer that cuts at every flagged jump scores few jumps and loses continuity and re-seeds.
+Use a winding field or a spiral fit for sheet jumps where one exists.
+
+### Second result
+
+OBSERVED on 2026-12-16 with the ridge changes of the [ridge guide](../field/native-ridge.md),
+two GTX 1660 GPUs, FP32 and batch 1. Crop 1 is the first crop and served to tune the ridge tracer.
+Crop 2 was held out: level-2 XYZ (2560, 3456, 12416) to (3072, 3968, 12928), 53 evaluation fibres, 219 mm.
+`ridge` runs with and without the sheet lock. Switches and turns are per metre.
+
+Crop 1:
+
+| Rank | Tracer | Jumps/m | Coverage | Continuity | Matched | Re-seeds/mm | Length mm | N50 mm | Switches | Turns |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `ridge`, sheet lock | 6.3 | 0.810 | 0.403 | 0.096 | 0.308 | 5709 | 2.11 | 0 | 0 |
+| 2 | `ridge` before the changes | 9.8 | 0.202 | 0.069 | 0.069 | 0.834 | 1535 | 0.231 | 0 | 0 |
+| 3 | `qual`, sheet lock | 12.7 | 0.272 | 0.111 | 0.105 | 0.838 | 1593 | 0.333 | 0 | 0 |
+| 4 | `ridge`, no lock | 126 | 0.813 | 0.457 | 0.127 | 0.129 | 5768 | 2.79 | 0 | 0 |
+| 5 | `qual`, no lock | 130 | 0.791 | 0.470 | 0.125 | 0.178 | 5244 | 3.22 | 0 | 0 |
+
+Crop 2:
+
+| Rank | Tracer | Jumps/m | Coverage | Continuity | Matched | Re-seeds/mm | Length mm | N50 mm | Switches | Turns |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `ridge`, sheet lock | 4.6 | 0.745 | 0.307 | 0.099 | 0.597 | 4732 | 1.43 | 0 | 0.3 |
+| 2 | `qual`, sheet lock | 14.7 | 0.244 | 0.092 | 0.091 | 0.848 | 1336 | 0.317 | 0 | 0 |
+| 3 | `ridge` before the changes | 17.9 | 0.191 | 0.062 | 0.062 | 0.889 | 1035 | 0.223 | 0 | 0 |
+| 4 | `ridge`, no lock | 176 | 0.751 | 0.337 | 0.095 | 0.351 | 4806 | 1.93 | 0 | 0.2 |
+| 5 | `qual`, no lock | 180 | 0.720 | 0.362 | 0.106 | 0.201 | 4310 | 2.48 | 6.8 | 0 |
+
+The ridge consensus cut uses the benchmark's consensus measure, so the jumps of `ridge` with the lock
+are not an independent check. Against `qual` without the lock, `ridge` with the lock still loses
+continuity, matched continuity, re-seeds and N50 on both crops. `ridge` without the lock wins
+coverage, length and, on crop 1, re-seeds and matched continuity.
+Wall time per `ridge` run was 78 to 121 s.
 
 ## Limits
 
@@ -119,4 +176,5 @@ Wall time per run was 77 s (`ridge`), 174 s (`qual`) and 234 s (`qual` with the 
 - A field labelling inherits the field's own errors. Read the labelling floor before you compare tracers.
 - A tracer and the field it is scored against can share an error. Prefer a labelling made without that tracer.
 - Consensus loses recall where many neighbours jump at the same place.
+- Consensus flags human fibres at 135 to 206 jumps per metre on Paris 4. Treat it as a relative count only.
 - The readers load whole files into memory. Crop large archives to a region first.

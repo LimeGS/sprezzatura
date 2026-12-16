@@ -34,6 +34,26 @@ Name the toolkit if the host has more than one:
 Set `CMAKE_CUDA_ARCHITECTURES` for a GPU that the compiler does not
 target by default, for example `75` for a GTX 1660.
 
+## Check the installed CLI on the CPU
+
+From the full checkout, point the test at the extracted CLI with
+`sprezzatura-nn` beside it. The package check runs this test with `WF_NN=ON`.
+
+```sh
+python3.12 -IS tests/integration/native_inference_chain.py /abs/sprezzatura-cli/bin/sprezzatura
+```
+
+The driver uses the Python standard library to create a small CT ramp and
+two synthetic checkpoints. It runs both native workers with an empty search
+path. The solver consumes the Qual V2 pairs and the first winding-surface
+network's tile. The test pauses and resumes the solve, checks the mesh,
+and compares the three exported layers with the CT ramp at the TIFXYZ
+coordinates. A second solve omits the pairs to check their effect on the
+field and the exported pixels.
+
+This checks integration on synthetic data. Comparisons with published
+weights and hardware measurements have separate evidence below.
+
 ## Run
 
 ```sh

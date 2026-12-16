@@ -2,11 +2,13 @@
 set -euo pipefail
 bin=$(realpath "$1")
 t=$(mktemp -d "$5/volume-XXXXXXXX")
+t=$(realpath "$t")
 trap 'rm -rf -- "$t"' EXIT
 mkdir "$t/empty"
+slim_library=
 invoke() {
     env -i PATH="$t/empty" LC_ALL=C HOME="$t" ASAN_OPTIONS="${ASAN_OPTIONS-}" \
-        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" "$bin" "$@"
+        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" WF_SLIM_LIBRARY="$slim_library" "$bin" "$@"
 }
 reject() {
     local code=0
@@ -49,6 +51,31 @@ cat >"$t/scan/volume.json" <<'JSON'
 {"schema":"sprezzatura-volume-v1","source":"source.json",
  "surface":{"slab_cells":2,"level":2.15,"pitch_um":1,"offsets_um":[-1.5,0,1.5]}}
 JSON
+# Direct SLIM is opt-in. A pinned, deliberately unloadable file lets a CPU
+# host check preflight, resume identity and failure at the projection boundary.
+printf abc >"$t/invalid.so"
+digest=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+sed "s/\"slab_cells\"/\"flattening\":\"cuda-slim\",\"cudss\":\"$digest\",\"slab_cells\"/" \
+    "$t/scan/volume.json" >"$t/scan/cuda.json"
+gpu=(scroll run --config "$t/scan/cuda.json" --output "$t/gpu")
+reject "${gpu[@]}"
+grep -q 'WF_SLIM_LIBRARY' "$t/rejected"
+slim_library="$t/scan/ct.npy" reject "${gpu[@]}"
+grep -q 'library hash mismatch' "$t/rejected"
+test ! -e "$t/gpu"
+slim_library="$t/invalid.so" invoke "${gpu[@]}" --sweeps 0 | grep -q PAUSED
+grep -Fq "$t/invalid.so" "$t/gpu/VOLUME.json"
+cp "$t/invalid.so" "$t/other.so"
+slim_library="$t/other.so" reject "${gpu[@]}"
+grep -q 'volume identity changed' "$t/rejected"
+test ! -e "$t/gpu/products"
+slim_library="$t/invalid.so" reject "${gpu[@]}"
+grep -q 'invalid.so' "$t/rejected"
+test -f "$t/gpu/solve/complete/receipt.json"
+test -f "$t/gpu/products/mesh/receipt.json"
+test ! -e "$t/gpu/products/flatten"
+test ! -e "$t/gpu/complete"
+bash "$(dirname "$0")/native-slim-volume.sh" "$bin" --cpu-only "$t/slim"
 for invalid in '"ct_grid":{"origin_xyz":[0,0,0]}' \
     '"ct_grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,0]}' \
     '"ct_grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]}'; do

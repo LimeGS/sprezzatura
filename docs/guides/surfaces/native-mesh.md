@@ -83,3 +83,10 @@ exchange only. Check the UV gate separately before using imported texture coordi
 anisotropic voxels, missing support, disconnected sheets, a developable
 half cylinder, malformed objects, ambiguous mesh connectivity, inverted
 UVs and overlaps that fall between sampled pixels.
+
+The [reference comparison](../../../tests/integration/geometry_reference.py)
+reopens the exported UV mesh of an anisotropic plane with two components
+and a hole. It compares oriented area, boundary extents and topology with
+the scikit-image surface using libigl. It covers levels on and between
+grid nodes with resident extraction and slabs of one and three cells.
+These fixtures do not establish equivalence on ambiguous cells or real scans.

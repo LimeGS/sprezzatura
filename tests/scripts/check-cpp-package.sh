@@ -15,9 +15,10 @@ for archive in cpp-source cli sdk cpp solver reconstruction; do
 done
 for feature in NN CUDA CUDSS; do
     archive="dist/sprezzatura-${feature,,}.tar.gz"
-    if grep -Eiq "^WF_$feature:BOOL=(ON|TRUE|YES|Y|1)$" "$build/CMakeCache.txt"; then
+    if grep -Fxq "$feature=1" "$build/cpp-components.txt"; then
         tar -xzf "$archive"
     else
+        grep -Fxq "$feature=0" "$build/cpp-components.txt"
         [[ ! -e $archive ]]
     fi
 done
@@ -30,7 +31,14 @@ cmp sprezzatura-reconstruction/bin/sprezzatura sprezzatura-cli/bin/sprezzatura
 for plugin in cuda cudss; do
     if [[ -d sprezzatura-$plugin ]]; then
         [[ ! -e sprezzatura-$plugin/bin ]]
-        readelf -h "sprezzatura-$plugin/lib/libwf_$plugin.so"
+        symbols=(wf_slim_solve_v1)
+        if [[ $plugin == cuda ]]; then
+            symbols=(wf_cuda_get_identity_v1 wf_field_solve{,_fp32,_cells,_cells_fp32,_replay}_v1)
+        fi
+        nm -D --defined-only "sprezzatura-$plugin/lib/libwf_$plugin.so" > "$plugin.symbols"
+        for symbol in "${symbols[@]}"; do
+            grep -E " T $symbol$" "$plugin.symbols"
+        done
     fi
 done
 bash "$root/tests/scripts/native-isolation.sh" "$work/sprezzatura-reconstruction/bin/sprezzatura" "$work"
@@ -66,3 +74,8 @@ env -i PATH=/nonexistent "$work/consumer/consumer" "${digest%% *}" "$sdk/share/s
 # Keep the binding test in the checkout. Neither native package supplies Python.
 env -i PATH=/nonexistent SPREZZATURA_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
     "$python" -B -P -S "$root/tests/integration/workflow_sdk.py" "$work/binding"
+
+if [[ -d sprezzatura-nn ]]; then
+    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+        "$work/sprezzatura-cli/bin/sprezzatura"
+fi

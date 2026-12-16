@@ -9,6 +9,7 @@ import csv
 import hashlib
 import io
 import json
+import multiprocessing
 import os
 import sqlite3
 import subprocess
@@ -143,6 +144,7 @@ class Replay:
         }
         self.errors = []
         self.identity = {}
+        self.groups = {}
 
     @contextmanager
     def run(self, name, *args, evidence=None, diagnostic=None):
@@ -320,6 +322,7 @@ class Replay:
             "errors": self.errors,
             "operations": rows,
             "identity": self.identity,
+            **({"isolated_groups": self.groups} if self.groups else {}),
         }
 
 
@@ -1749,7 +1752,104 @@ BASE = (
 )
 
 
-def execute(profile):
+def inventory(folder):
+    """Hash the whole synthetic group workspace, including its input fixtures."""
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("unexpected symbolic link in group workspace")
+        if path.is_file():
+            files[str(path.relative_to(folder))] = sha(path)
+    return {
+        "files": len(files),
+        "workspace_sha256": hashlib.sha256(json.dumps(files).encode()).hexdigest(),
+    }
+
+
+def provenance(suite, group, root):
+    return {
+        "group": group,
+        "identity": suite.identity,
+        "runner_sha256": sha(Path(__file__)),
+        "matrix_sha256": sha(MATRIX),
+        "inventory": inventory(root / group),
+    }
+
+
+def group_record(suite, group, root):
+    return {
+        **provenance(suite, group, root),
+        "errors": suite.errors,
+        "rows": [
+            row
+            for row in [*suite.rows.values(), suite.extension]
+            if row["status"] != "NOT_RUN"
+        ],
+    }
+
+
+def run_group(group, root):
+    """Spawn target. Never start the outer campaign from a pool worker."""
+    suite = Replay()
+    suite.identity = installed()
+    suite.exercise(group, root)
+    name = group.__name__
+    with (root / f"{name}.json").open("x") as out:
+        json.dump(group_record(suite, name, root), out, allow_nan=False)
+
+
+def accept_group(suite, name, root):
+    # Only read the private, new scratch root for this run. A group has no
+    # profile result and cannot serve as a campaign or as a retry cache.
+    path = root / f"{name}.json"
+    record = read(path)
+    rows = record.pop("rows")
+    errors = record.pop("errors")
+    if record != provenance(suite, name, root) or name in suite.groups:
+        raise ValueError("inconsistent group provenance")
+    if not rows and not errors:
+        raise ValueError("empty group")
+    checks = read(ROOT / "records/operation-checks.json")
+    targets = {**suite.rows, SURFACE: suite.extension}
+    staged = {}
+    for row in rows:
+        route = row["host_path"]
+        target = targets[route]
+        if (
+            route in staged
+            or target["status"] != "NOT_RUN"
+            or row["operation_id"] != target["operation_id"]
+            or row["status"] not in {"PASS", "FAIL"}
+        ):
+            raise ValueError("unexpected group operation")
+        if row["status"] == "PASS" and (
+            row["exit_code"] != 0 or len(row["stdout_sha256"]) != 64
+        ):
+            raise ValueError("missing successful dispatch")
+        staged[route] = {**row, "group": name, "check": checks[row["operation_id"]]}
+    receipt = {"record_sha256": sha(path), **record["inventory"]}
+    suite.errors.extend(errors)
+    for route, row in staged.items():
+        targets[route].update(row)
+    suite.groups[name] = receipt
+    print("GROUP", name, json.dumps(receipt), flush=True)
+
+
+def isolated_group(suite, group, root):
+    try:
+        process = multiprocessing.get_context("spawn").Process(
+            target=run_group, args=(group, root)
+        )
+        process.start()
+        process.join()
+        if process.exitcode != 0:
+            raise ChildProcessError("group worker failed")
+        accept_group(suite, group.__name__, root)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - continue independent groups
+        suite.record_error(group.__name__, exc)
+
+
+def execute(profile, *, isolate_groups=False):
     suite = Replay()
     blocked = {}
     try:
@@ -1784,7 +1884,10 @@ def execute(profile):
                 )
         with tempfile.TemporaryDirectory(prefix="host-operation-") as tmp:
             for group in groups:
-                suite.exercise(group, Path(tmp))
+                if isolate_groups:
+                    isolated_group(suite, group, Path(tmp))
+                else:
+                    suite.exercise(group, Path(tmp))
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - preserve setup failures in the mandatory report
         suite.record_error("setup", exc)
     return suite.report(profile, blocked)
@@ -1793,10 +1896,15 @@ def execute(profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("all", "cpu"), default="all")
+    parser.add_argument(
+        "--isolate-groups",
+        action="store_true",
+        help="Run groups in fresh processes and rehash their workspaces.",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     with args.output.open("x") as out:
-        result = execute(args.profile)
+        result = execute(args.profile, isolate_groups=args.isolate_groups)
         json.dump(result, out, allow_nan=False, indent=2, sort_keys=True)
         out.write("\n")
     for row in [*result["operations"], *result["extensions"]]:

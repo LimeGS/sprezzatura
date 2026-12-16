@@ -12,6 +12,9 @@ if(WF_WORKFLOW)
   set_target_properties(sprezzatura PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sprezzatura)
   install(TARGETS sprezzatura RUNTIME DESTINATION bin COMPONENT cpp)
+  # Report configured targets, including noncanonical CMake boolean values.
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cpp-components.txt"
+       CONTENT "NN=$<TARGET_EXISTS:sprezzatura-nn>\nCUDA=$<TARGET_EXISTS:wf_cuda>\nCUDSS=$<TARGET_EXISTS:wf_cudss>\n")
 endif()
 
 # In-process SDK: the same workflow sources as the executable, as a shared

@@ -54,6 +54,11 @@ CUDA 12 prefix with headers and libraries. Build target `wf_cudss`. The
 [build fragment](../../../engine/backends/cuda/slim/standalone.cmake) verifies and
 embeds the pinned CUDA sources. NVRTC compiles them on the selected device.
 Ensure the dynamic loader can resolve cuDSS and CUDA runtime libraries.
+Install the standalone plugin with
+`cmake --install build --prefix /path/to/prefix --component cpp-cudss`.
+It supplies `lib/libwf_cudss.so`. The plugin needs no CuPy, Python,
+external kernel source files or CUDA field plugin. For recipe selection,
+see [GPU flattening](../../tutorials/native-volume.md#optional-gpu-flattening).
 
 The host opens the library locally, calls `wf_slim_solve_v1`, checks sparse
 solve counts and transfers, validates stopping history and recomputes both
@@ -74,3 +79,17 @@ sheet, gate failures and invalid arguments. Invoke the test executable with
 with `--cudss /absolute/path/to/libwf_cudss.so` to require the real device
 on the small and rolled fixtures. CPU results provide no device evidence.
 Device correctness and performance still require a compatible GPU run.
+
+Test a trusted installed CLI and plugin independently of the CUDA field
+solver with a new output directory on a GPU host.
+
+```sh
+bash tests/scripts/native-slim-volume.sh /path/to/sprezzatura /path/to/libwf_cudss.so new-output
+```
+
+The [volume test](../../../tests/scripts/native-slim-volume.sh) resumes a
+paused solve, requires lower energy from both MVC seeds, checks the selected
+projection in each receipt, verifies both TIFXYZ products and rechecks the
+sealed workspace. Passing `--cpu-only` in place of the library runs the
+same fixture with CPU SLIM. This fixture checks integration. It cannot
+establish GPU equivalence on real scans.

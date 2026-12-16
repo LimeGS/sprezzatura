@@ -193,6 +193,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "-B",
             build_dir,
             "-DWF_CT=ON",
+            "-DWF_WORKFLOW=ON",
             *(["-DWF_QUAL=ON", "-DWF_GEOMETRY=ON"] if cpu else []),
             "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON",
@@ -204,6 +205,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--target",
             "ct_test",
+            "workflow_arrays_test",
             *(
                 ["grid_test", *FIELD_NATIVE, "wf_solver", "wf_qual", "wf_geometry"]
                 if cpu
@@ -229,6 +231,14 @@ def plan(action: str, out: Path) -> list[Check]:
             "tests/integration/native_ct.py",
             library,
             requires=("ct-native", "installed-identity"),
+        )
+        add(
+            "ct-zarr",
+            science,
+            "-I",
+            "tests/integration/native_zarr.py",
+            build_dir / "engine/tests/workflow_arrays_test",
+            requires=("ct-build", "installed-identity"),
         )
     if cpu:
         add(

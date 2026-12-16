@@ -1,0 +1,885 @@
+{
+  "base_matrix_sha256": "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92",
+  "counts": {
+    "BLOCKED": 3,
+    "FAIL": 5,
+    "NOT_RUN": 5,
+    "PASS": 46
+  },
+  "errors": [
+    {
+      "error": "RuntimeError",
+      "group": "export"
+    },
+    {
+      "error": "SystemExit",
+      "group": "constant_sheet"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "tifxyz"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "surface_pair"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "error": "ResourceUnavailable",
+      "group": "patch_resume"
+    },
+    {
+      "error": "RuntimeError",
+      "group": "geometry_gate"
+    }
+  ],
+  "extensions": [
+    {
+      "host_path": "scroll surface",
+      "operation_id": "wf.scroll_surface",
+      "reason": "Requires the pinned Atlas checkpoint in SPREZZATURA_WINDING_MODEL.",
+      "status": "BLOCKED"
+    }
+  ],
+  "identity": {
+    "cli_python_sha256": "40c6de54399fdf0ef177a65da433879b66812b6b98e23cebebeaaf6545a6e5ae",
+    "core_python_sha256": "28546d007d4d263ddbe9f409f670cca146f26f9b1e6dee4b5232782f3d5a2c9d",
+    "fixtures_sha256": "b922af6e48e1b0c36ac322b790f66142a9c2d9aca3913f0686de8264bae2cb80",
+    "python": "3.12.16",
+    "research_sha256": "030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174",
+    "versions": {
+      "Pillow": "13.0.0",
+      "libigl": "2.6.3",
+      "matplotlib": "3.10.8",
+      "numpy": "2.4.6",
+      "scipy": "1.18.1",
+      "tifffile": "2026.12.12",
+      "torch": "2.10.0+cpu",
+      "winding-field": "2.1.1",
+      "winding-field-cli": "2.1.1"
+    }
+  },
+  "isolated_groups": {
+    "atlas": {
+      "files": 48,
+      "record_sha256": "b50f8fbd447a87d79c0d9c1dc7d4e1034bb8c933aa0d600c8c27d9233c40ccc7",
+      "workspace_sha256": "173eed542d281089e5079d58122417e5661a7df347f57483d9c03506196662ae"
+    },
+    "build": {
+      "files": 4,
+      "record_sha256": "86fb584b6471344c12b20e34882cb6126f60c2887114626468d31a7eb0fe0eb1",
+      "workspace_sha256": "2e3acaccd899a78c898990900a7db8007d9479ebb9be37c55d216fa759022be3"
+    },
+    "calibration": {
+      "files": 4,
+      "record_sha256": "998e2763dc1e98c1c938a8cec00fa5535845e4578dc1db264940c26040f0c7d3",
+      "workspace_sha256": "9e6448e2123c85f7858b21c4fe359c9b2d6e9940547fbd5eb83d4cd842dd29ae"
+    },
+    "constant_sheet": {
+      "files": 9,
+      "record_sha256": "34f750d64375bf424faf309a3558d4bb92af10ad733dba07eba10bff499389c9",
+      "workspace_sha256": "92b6353c93b9a040558b2776b503ba746a780248c81790bb516c91dd109d354f"
+    },
+    "convergence": {
+      "files": 37,
+      "record_sha256": "c24b731e53766187d30a3a6456dc840f5f602250296a9c94302ea15ba9bd1a94",
+      "workspace_sha256": "b6022ca748098e47bb4ea761353a054d18da7be8d25beb26ac9527086758dec7"
+    },
+    "correction": {
+      "files": 16,
+      "record_sha256": "f6d2bb2610269dd168d7cd7ea32361af41636128e9e557806b5ac3259d215851",
+      "workspace_sha256": "6973d852bfbec863f9020f552c3a32caac7d33d14014e9f1de02a4843357af2d"
+    },
+    "crossings": {
+      "files": 14,
+      "record_sha256": "3d255c2204d81d77adf564e20bab2bc3e5e76bb3acc9370d46802c8c35b2b881",
+      "workspace_sha256": "6dcdf413cc7ccb9e9bd5fc71938f296ff04e79e78ce4dad13063e44985242ef0"
+    },
+    "density": {
+      "files": 17,
+      "record_sha256": "71ff96ced578c16a6bec608fbeac3fd11c9c895664e14ebf5db8e6243cdec605",
+      "workspace_sha256": "63b7ebd73c601c9577118f057a7fc13c082664350b8d114f23eb778c7d3ef557"
+    },
+    "diagnostics": {
+      "files": 2,
+      "record_sha256": "905ae9e4c40fbd09394fe52deca064aa3deabcf776bca273e3718744bc3f97d8",
+      "workspace_sha256": "5bf0d0c9104cd4f0f76a0655ed8a5cff27721f18a85e20484b1cf9346b0e9a83"
+    },
+    "export": {
+      "files": 9,
+      "record_sha256": "4bfcdea5588aca177a6b529822d46cf78c736b64c94ed0dfe9961f65341b96a3",
+      "workspace_sha256": "1abd36c2e9a741fcee457d6637cded6954c37dd53735d553001b103b2918a22d"
+    },
+    "geometry_gate": {
+      "files": 1,
+      "record_sha256": "4cb5ec37f45afbcb7d186c6b3c8d22ff86f82fa5f6340ef2ce2df9a34c3aeb67",
+      "workspace_sha256": "69b966f1a1a6f82463664a58c222c5be993e8068526173fc66baf3f1f1225bf2"
+    },
+    "merge": {
+      "files": 57,
+      "record_sha256": "5d832ff7963192eba0a849d6e12a01fc48ce4a73c79ba9c3552f23383ca354d8",
+      "workspace_sha256": "1bf699563e7c56b9f33751ebade4496b50ca16dc51cb3364caf2b1f8cf0e0383"
+    },
+    "patch_resume": {
+      "files": 13,
+      "record_sha256": "f75a83262ae13c8e22630c54454e917eb62c7a097fb605ddc1f8a4966cc7a21e",
+      "workspace_sha256": "b34d2d0bba25608ed394537a65fa47bccf260e4066ef90322e866448f5c1ae06"
+    },
+    "patches": {
+      "files": 8,
+      "record_sha256": "7b895b175a6dcdd2366ef74f78880b6402eb7bae7b22198c79c26828f90c6fbc",
+      "workspace_sha256": "92d1f41373f245b27b4309b442cfc3b59ac313826fb0d9ef10308856558779a4"
+    },
+    "prepared": {
+      "files": 19,
+      "record_sha256": "74673049f0733bb7bfe293df5b888b5456dafb0a6c472157f6748e488d912108",
+      "workspace_sha256": "87cd5bf25d2f928aadb4ad52d506dbb82f367bc91b989110ab44379ccb5e27f4"
+    },
+    "progress": {
+      "files": 4,
+      "record_sha256": "afff91e3a1684fd8aa994a3fa3aa07c7513770bc87b5dbaae7565378d4e6e35f",
+      "workspace_sha256": "97ab5b84ba6d3d70a47e5a77e945643f71834415dbb00dab44ec709c9a44d103"
+    },
+    "ranges": {
+      "files": 55,
+      "record_sha256": "ae5611f41563ea25c10016f4c151f27c1ca09ff876ea0a8c05b22f14c185d56b",
+      "workspace_sha256": "881e22590b6c3847a9a75c475644e571bb207aadbd32634629379b775718ed73"
+    },
+    "renders": {
+      "files": 44,
+      "record_sha256": "e91d288a0153e7e8e80e634740cf860e2342ba295eaeae4da8f5f560b4818bea",
+      "workspace_sha256": "af578e0fb3d3d6970be92309dd6bf8f0a321444a97bab7ae37c6af8adc8298e5"
+    },
+    "surface": {
+      "files": 10,
+      "record_sha256": "b6e63c526d5d6ce1650605123090fbe03708376326ee286f2f3e65b0c1e6e12e",
+      "workspace_sha256": "912947ce3da8121ade82032c31232f09da851af42fef2a903a09925698c4e390"
+    },
+    "surface_pair": {
+      "files": 21,
+      "record_sha256": "75f5c5673d7f2a6e1384c9290397876886f7e73858e3285d1ee55f2531b648de",
+      "workspace_sha256": "b7e182191ac4ebf384ed86f96fecd81ddf5ecdc0cd7ff0e30f980c0f1ae7611b"
+    },
+    "surfaces": {
+      "files": 98,
+      "record_sha256": "bb72dc797eada78bff84ebee654b69f65531ef8f8bcf6d3d5d9cbf2e1fa8ca79",
+      "workspace_sha256": "0391e575e06f22c9281e99729ac7cce9e9e0ff5a708c549aeba4fa11a0063bc0"
+    },
+    "tifxyz": {
+      "files": 5,
+      "record_sha256": "92f05ceee93f2f86df90a8d1228a9b96792427d2a85c38e56669494b46af6868",
+      "workspace_sha256": "b08dbe6caa4e5fd98d3a7c86f9e51ba8d7bbc6c3e62d7c8a0719f365119d35af"
+    },
+    "tiles": {
+      "files": 63,
+      "record_sha256": "c1e524d52b51c47a8dac6251ba7e66f5b928e8c6a6874d6c7b7e82c033505341",
+      "workspace_sha256": "44d9ebe98ce613b337e62dba0ad60b3e769212de4373db9a2fa9685301ac1608"
+    },
+    "uvw": {
+      "files": 58,
+      "record_sha256": "8d0c1364144999cc64d49e1ff8c0304f021fdf091f36ed156736d6ed2768bc6f",
+      "workspace_sha256": "40ab3421c17d17f357681cbe5c433cca41668fb6ae860e9c267abfed20d02b27"
+    },
+    "visuals": {
+      "files": 17,
+      "record_sha256": "e87a4304b8f2c1f64808582d5eca9062f39d85a5f247fd46bf2d30357fee4afe",
+      "workspace_sha256": "89e49bcafd98567c0475c1213bffa5030cf3e9ceeefdb73fe9618b41018411ec"
+    },
+    "workflow": {
+      "files": 706,
+      "record_sha256": "80352bde8fcb624c01cc48438b6ffceb2c1d892ec3cca8ed5ade28aa38c8275a",
+      "workspace_sha256": "983bfa6d74a594e0c6a74cf4a04b56430b15d21b88aaeecbf28ea3affe3af076"
+    }
+  },
+  "matrix_sha256": "f0f39bea372ebfe76f2cc6bbc7a3aad2951df101dd1f5debb1706c3ce1f3108d",
+  "operations": [
+    {
+      "check": "operation_science.workflow.mapped_charts_in_work_database",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "assemble",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.assemble",
+      "status": "PASS",
+      "stdout_sha256": "d609dbbc77bdea19e434e0d4a28a666d3e8d7494b1928798e607a1d0fcca1053"
+    },
+    {
+      "check": "operation_science.calibration.geometric_step_and_umbilicus",
+      "exit_code": 0,
+      "group": "calibration",
+      "host_path": "calibrate-spiral",
+      "observed": {
+        "status": "CALIBRATED"
+      },
+      "operation_id": "wf.calibrate_spiral",
+      "status": "PASS",
+      "stdout_sha256": "68c714f3c52f568fa0ce93d6a4fcb36592764f02bbe5d9f8d6f292156cdddd70"
+    },
+    {
+      "host_path": "constant-sheet flatten",
+      "operation_id": "wf.constant_sheet_flatten",
+      "reason": "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit.",
+      "status": "BLOCKED"
+    },
+    {
+      "host_path": "constant-sheet import-native",
+      "operation_id": "wf.constant_sheet_import_native",
+      "reason": "Requires a pinned 2f89bfc9 launcher in SPREZZATURA_CHECKPOINT_APP and an enforced cgroup v2 memory and swap limit.",
+      "status": "BLOCKED"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "check": "operation_science.constant_sheet.principal_and_disconnected_face_partition",
+      "exit_code": 2,
+      "group": "constant_sheet",
+      "host_path": "constant-sheet prepare",
+      "operation_id": "wf.constant_sheet_prepare",
+      "reason": "entry point raised SystemExit",
+      "status": "FAIL",
+      "stderr_sha256": "d68bc6d7d6880290e585777dbbbd2de33a628f575861597fd56dabad1228e3b4",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "host_path": "constant-sheet render",
+      "operation_id": "wf.constant_sheet_render",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "check": "operation_science.progress.durable_and_calculated_iterations_with_energy",
+      "exit_code": 0,
+      "group": "progress",
+      "host_path": "constant-sheet status",
+      "observed": {
+        "calculated": 17,
+        "energy": 7.5,
+        "saved": 10,
+        "status": "RUNNING"
+      },
+      "operation_id": "wf.constant_sheet_status",
+      "status": "PASS",
+      "stdout_sha256": "2af3b3e8f2a40e023ce8e2de193c02d66b7b272e42733c19a3fb3a5af0898199"
+    },
+    {
+      "host_path": "constant-sheet validate",
+      "operation_id": "wf.constant_sheet_validate",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "check": "operation_science.correction.affine_gradient_matches_negative_drift",
+      "exit_code": 0,
+      "group": "correction",
+      "host_path": "correct-field",
+      "observed": {
+        "status": "GAIN"
+      },
+      "operation_id": "wf.correct_field",
+      "status": "PASS",
+      "stdout_sha256": "166ece628910d7fc2d54045b268e5d5dcd946534f9f577f0b1c6848cbe784708"
+    },
+    {
+      "check": "operation_science.visuals.orthogonal_field_and_ct_planes",
+      "exit_code": 0,
+      "group": "visuals",
+      "host_path": "ct-visuals",
+      "operation_id": "wf.ct_visuals",
+      "status": "PASS",
+      "stdout_sha256": "b1a972f7f6dff21a10b4a0a8753c357087daa8f7258551cd9c4d260c2b122768"
+    },
+    {
+      "check": "operation_science.ranges.cut_pieces_preserve_face_ownership",
+      "exit_code": 0,
+      "group": "ranges",
+      "host_path": "cut-range",
+      "observed": {
+        "pieces_with_geometry": 4,
+        "status": "PIECES_READY"
+      },
+      "operation_id": "wf.cut_range",
+      "status": "PASS",
+      "stdout_sha256": "99049f43bd2c1d81105d3ccf37eb9521cfe5f3494fcbc3ffd87940087f04ac55"
+    },
+    {
+      "check": "operation_science.workflow.nonempty_flat_charts_and_images",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "demo",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.demo",
+      "status": "PASS",
+      "stdout_sha256": "cc50333a1d114f102cdf33955a1574b9e290150760fabf9908d472a8558f5363"
+    },
+    {
+      "check": "operation_science.diagnostics.reader_identity_and_ready_preflight",
+      "exit_code": 0,
+      "group": "diagnostics",
+      "host_path": "doctor",
+      "operation_id": "wf.doctor",
+      "status": "PASS",
+      "stdout_sha256": "ae16f70da075b85d07a1bb58948172e489bb304fb43c6ee56bf8ad80cda70c63"
+    },
+    {
+      "cause": "MEMORY_ADMISSION",
+      "check": "operation_science.export.finite_uv_and_face_count",
+      "exit_code": 1,
+      "group": "export",
+      "host_path": "export-sheets",
+      "operation_id": "wf.export_sheets",
+      "reason": "entry point returned 1",
+      "status": "FAIL",
+      "stderr_sha256": "a4529f45c7106b642f9367921708acebb53ffff3fc089489306ee7ea281f9a3e",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "check": "operation_science.crossings.ray_radii_match_crossing_levels",
+      "exit_code": 0,
+      "group": "crossings",
+      "host_path": "export-spiral-crossings",
+      "observed": {
+        "rays": 1030
+      },
+      "operation_id": "wf.export_spiral_crossings",
+      "status": "PASS",
+      "stdout_sha256": "551243d2c764bc5d54e48573066ce47d026519b8ac8360906db92836074a05e0"
+    },
+    {
+      "check": "operation_science.uvw.tifxyz_coordinate_profiles",
+      "exit_code": 0,
+      "group": "uvw",
+      "host_path": "export-uvw",
+      "observed": {
+        "status": "UVW_READY_DIAGNOSTIC"
+      },
+      "operation_id": "wf.export_uvw",
+      "status": "PASS",
+      "stdout_sha256": "c40b29e5cc9bcff80573ab5ba110100b30baea8db57f7952ac9c0cec09925c76"
+    },
+    {
+      "check": "operation_science.ranges.extracted_faces_match_reported_count",
+      "exit_code": 0,
+      "group": "ranges",
+      "host_path": "extract-range",
+      "observed": {
+        "status": "RANGE_READY"
+      },
+      "operation_id": "wf.extract_range",
+      "status": "PASS",
+      "stdout_sha256": "98bcddce8275a91a8511af1a1715d68596337d91247146cb53ee2f67b5fe31c6"
+    },
+    {
+      "check": "operation_science.correction.gain_hash_and_turn_coordinates",
+      "exit_code": 0,
+      "group": "correction",
+      "host_path": "extract-spiral",
+      "observed": {
+        "status": "SPIRAL_READY"
+      },
+      "operation_id": "wf.extract_spiral",
+      "status": "PASS",
+      "stdout_sha256": "610ca5b1e2867dc3bc8c3a2d1144fca23c47dd629b4a8d7d6bf25766045d3bf2"
+    },
+    {
+      "check": "operation_science.workflow.fibres_stage_receipt_digest",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "fibres",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.fibres",
+      "status": "PASS",
+      "stdout_sha256": "1cc471f66c12e60851509332b33f6562b1b9162a0dc45a9882df85b2df19c23c"
+    },
+    {
+      "check": "operation_science.workflow.field_stage_receipt_digest",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "field",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.field",
+      "status": "PASS",
+      "stdout_sha256": "f8917be135694d9f312de1f6dde71c271b74208c898846700467a905300e6317"
+    },
+    {
+      "check": "operation_science.convergence.observed_nodes_and_global_convergence",
+      "exit_code": 0,
+      "group": "convergence",
+      "host_path": "field-advice",
+      "operation_id": "wf.field_advice",
+      "status": "PASS",
+      "stdout_sha256": "ad90a7c147c89a585ebb8c6b62a6a7aa86ec09f4a126e4e5a386cf66af45690e"
+    },
+    {
+      "check": "operation_science.convergence.verified_convergence_reason",
+      "exit_code": 0,
+      "group": "convergence",
+      "host_path": "field-converge",
+      "observed": {
+        "global_converged": true,
+        "status": "FIELD_READY"
+      },
+      "operation_id": "wf.field_converge",
+      "status": "PASS",
+      "stdout_sha256": "b776a7ea6b07e607660748d10d1bd7e2288039c997114da609b0c2a15eb4503c"
+    },
+    {
+      "check": "operation_science.workflow.finite_uv_per_vertex",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "flatten",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.flatten",
+      "status": "PASS",
+      "stdout_sha256": "3fbb54dd0c35d88f7bc232e8ee27d5432192a34403146fa7ec73992394ae3db2"
+    },
+    {
+      "check": "operation_science.workflow.ct_shape_and_voxel_spacing",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "inspect",
+      "operation_id": "wf.inspect",
+      "status": "PASS",
+      "stdout_sha256": "48f3f163fad6b8182ccf50639915fd1d77330981f8bfba8dcca2671d85c93bb0"
+    },
+    {
+      "check": "operation_science.ranges.joined_faces_equal_union",
+      "exit_code": 0,
+      "group": "ranges",
+      "host_path": "join-ranges",
+      "observed": {
+        "status": "RANGE_READY"
+      },
+      "operation_id": "wf.join_ranges",
+      "status": "PASS",
+      "stdout_sha256": "93dda95221a1d2f1f2167710199ab2b71763ee92b98808372144cb532074b550"
+    },
+    {
+      "check": "operation_science.workflow.nonempty_level_mesh_objects",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "mesh",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.mesh",
+      "status": "PASS",
+      "stdout_sha256": "0f9ed75ebdc87bb4a7cd371ae553c0a527967fd427814207d60e05e6c9295b67"
+    },
+    {
+      "host_path": "models",
+      "operation_id": "wf.models",
+      "reason": "Requires a pinned Qual V2 checkpoint in SPREZZATURA_QUAL_MODEL.",
+      "status": "BLOCKED"
+    },
+    {
+      "host_path": "winding_field.flattening.patch_continue",
+      "operation_id": "wf.patch_continue",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "check": "operation_science.patches.sheet_scores_and_coverage_image",
+      "exit_code": 0,
+      "group": "patches",
+      "host_path": "patch-visuals",
+      "operation_id": "wf.patch_visuals",
+      "status": "PASS",
+      "stdout_sha256": "05c83991ef2408a87c1188cbb58e345f6d958b4b54beea0d909307d4e7575253"
+    },
+    {
+      "check": "operation_science.workflow.ct_shape_and_storage_estimate_without_output",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "plan",
+      "operation_id": "wf.plan",
+      "status": "PASS",
+      "stdout_sha256": "e4c0d171aa91c3951a3cf648492eb6388f7a79f4d939bd7e2806eb34e02254b3"
+    },
+    {
+      "check": "operation_science.workflow.prepared_stage_receipt_digest",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "prepare",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.prepare",
+      "status": "PASS",
+      "stdout_sha256": "cd9cfe6495df2aff0036eca8b700456b43c8d938ea41d697188d9a62ca824e54"
+    },
+    {
+      "check": "operation_science.prepared.support_and_linear_field_values",
+      "exit_code": 0,
+      "group": "prepared",
+      "host_path": "prepared build",
+      "observed": {
+        "global_converged": false,
+        "status": "SWEEP_BUDGET_REACHED"
+      },
+      "operation_id": "wf.prepared_build",
+      "status": "PASS",
+      "stdout_sha256": "fc8fd1cc6538d4491180807222905fd90d7300646b8678591b38fbcb4b4f5fd4"
+    },
+    {
+      "check": "operation_science.surfaces.nonempty_prepared_level_object",
+      "exit_code": 0,
+      "group": "surfaces",
+      "host_path": "prepared mesh",
+      "observed": {
+        "status": "MESH_READY"
+      },
+      "operation_id": "wf.prepared_mesh",
+      "status": "PASS",
+      "stdout_sha256": "7cd085671bc6655282c304bc4fb68f903de134905660769b2b54c0bfda9c3f29"
+    },
+    {
+      "check": "operation_science.surfaces.admissible_chunk_inventory",
+      "exit_code": 0,
+      "group": "surfaces",
+      "host_path": "prepared ranges",
+      "observed": {
+        "admissible_chunks": 60
+      },
+      "operation_id": "wf.prepared_ranges",
+      "status": "PASS",
+      "stdout_sha256": "be2b15ea4805dc9b25ebfa0045e726c3c2e29cf02061a0a902583549a705c66c"
+    },
+    {
+      "check": "operation_science.surfaces.render_size_and_nonempty_pixels",
+      "exit_code": 0,
+      "group": "surfaces",
+      "host_path": "prepared render",
+      "observed": {
+        "status": "RENDERED_DIAGNOSTIC"
+      },
+      "operation_id": "wf.prepared_render",
+      "status": "PASS",
+      "stdout_sha256": "e846ea3ca852909cf5668001ec07ac0f5782f0210f3896bb81b837e42d307579"
+    },
+    {
+      "check": "operation_science.prepared.resumed_field_equals_uninterrupted_field",
+      "exit_code": 0,
+      "group": "prepared",
+      "host_path": "prepared resume",
+      "observed": {
+        "global_converged": false,
+        "status": "SWEEP_BUDGET_REACHED"
+      },
+      "operation_id": "wf.prepared_resume",
+      "status": "PASS",
+      "stdout_sha256": "160c16ef1fea059a4b3d2bb6fc2459dfca1e6c6b7e12cb9ef66217442e92ef25"
+    },
+    {
+      "check": "operation_science.surfaces.prepared_mesh_and_rendered_image",
+      "exit_code": 0,
+      "group": "surfaces",
+      "host_path": "prepared surfaces",
+      "observed": {
+        "status": "SURFACES_READY"
+      },
+      "operation_id": "wf.prepared_surfaces",
+      "status": "PASS",
+      "stdout_sha256": "146947c30dc9b8e15e7e5bbf33437cb5c68e074c5fe9daeb9693b4cab08cc788"
+    },
+    {
+      "check": "operation_science.prepared.global_residual_and_unchanged_checkpoint",
+      "exit_code": 0,
+      "group": "prepared",
+      "host_path": "prepared verify",
+      "observed": {
+        "global_converged": true,
+        "observed_nodes": 72,
+        "relative_residual": 7.507462476547383e-15,
+        "status": "VERIFIED"
+      },
+      "operation_id": "wf.prepared_verify",
+      "status": "PASS",
+      "stdout_sha256": "86bc95d6dcbe208f1d2ae88956faac101d902bb62b1e52de497a48926caa3d55"
+    },
+    {
+      "check": "operation_science.workflow.observed_ct_pixels_across_levels",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "render",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.render",
+      "status": "PASS",
+      "stdout_sha256": "afb0d748e253c6f5c5696e11803d01b18e5df0b275f9a11ff95703e628b9e3f8"
+    },
+    {
+      "check": "operation_science.workflow.completed_levels_preserve_prepared_input",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "resume",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.resume",
+      "status": "PASS",
+      "stdout_sha256": "d734eca7ad41bc07d0573b38b1e1063cc59d974ca19ca6e62c482e4f7591985f"
+    },
+    {
+      "check": "operation_science.workflow.pause_after_preparation_only",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "run",
+      "observed": {
+        "status": "PAUSED"
+      },
+      "operation_id": "wf.run",
+      "status": "PASS",
+      "stdout_sha256": "bc019630b446d02ebe4f3907348d61b27f1fb20a5954f8fe48de04124f3d4857"
+    },
+    {
+      "check": "operation_science.diagnostics.completed_watch_with_ready_child_output",
+      "exit_code": 0,
+      "group": "diagnostics",
+      "host_path": "run-watch",
+      "operation_id": "wf.run_watch",
+      "status": "PASS",
+      "stdout_sha256": "f596013d29273cdc753d2ad6bb7c843198be9d5e5c73c49be4e3be9167468c5c"
+    },
+    {
+      "check": "operation_science.density.count_and_mean_sheet_spacing",
+      "exit_code": 0,
+      "group": "density",
+      "host_path": "scroll counted-density",
+      "observed": {
+        "status": "COUNTED_READY"
+      },
+      "operation_id": "wf.scroll_counted_density",
+      "status": "PASS",
+      "stdout_sha256": "ad1f2c29abe25feb240f9b8b97bb8b64796334976be05c9ea46f7b481ba96e6e"
+    },
+    {
+      "check": "operation_science.merge.seam_residual_and_analytic_field",
+      "exit_code": 0,
+      "group": "merge",
+      "host_path": "scroll merge",
+      "observed": {
+        "status": "MERGED"
+      },
+      "operation_id": "wf.scroll_merge",
+      "status": "PASS",
+      "stdout_sha256": "2b601d947a7df9c6963aba270cc9808401598ff236a81dd5890065a1f0f88b49"
+    },
+    {
+      "check": "operation_science.tiles.ct_identity_field_grid_and_afv_tile",
+      "evidence": {
+        "afv_sha256": "71dc9ffa8726d85341600ccdfce92c44d64675f5243ca2db56055ab74e7b0d49",
+        "plan_sha256": "d7b26c81c1047d9ebb49013fb55892199af1b2538389beb9c89bcd81f9038ebf"
+      },
+      "exit_code": 0,
+      "group": "tiles",
+      "host_path": "scroll plan",
+      "observed": {
+        "status": "PLANNED",
+        "supported_tiles": 1
+      },
+      "operation_id": "wf.scroll_plan",
+      "status": "PASS",
+      "stdout_sha256": "da921aee49e558b7f66dfa26c44d42c5ca337bf031bf506aecc15c482ed86c77"
+    },
+    {
+      "check": "operation_science.renders.observed_ct_in_scroll_components",
+      "exit_code": 0,
+      "group": "renders",
+      "host_path": "scroll render-ct",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.scroll_render_ct",
+      "status": "PASS",
+      "stdout_sha256": "b226d9071f74553a780950499c3e1964fa6481694f3b4c9a2fbd278ea0155d4a"
+    },
+    {
+      "check": "operation_science.renders.nonempty_dzi_pyramid",
+      "exit_code": 0,
+      "group": "renders",
+      "host_path": "scroll site",
+      "observed": {
+        "status": "SITE_READY"
+      },
+      "operation_id": "wf.scroll_site",
+      "status": "PASS",
+      "stdout_sha256": "72aa301f7f01e8e15dc70cf3428272688bcc87aa818dd0adc42a5af8d16bdba2"
+    },
+    {
+      "check": "operation_science.tile_product.reopened_field_fibre_rows_and_residual",
+      "evidence": {
+        "afv_sha256": "71dc9ffa8726d85341600ccdfce92c44d64675f5243ca2db56055ab74e7b0d49",
+        "checkpoint_sha256": "72d8562fbbf03304a32fd29267b2a4e5d4c0d4b3aa828ac4ac9a55863dd137cf",
+        "chunk_sha256": "512fb98b0d0362bfefa50f012c91d35a5d4883f243876b730e13d2383a70fff2",
+        "global_converged": false,
+        "independent_residual": {
+          "fixed_max_error": 0.0,
+          "fixed_storage_max_error": 0.0,
+          "free_nodes": 5119,
+          "gauge_codec_offset": null,
+          "global_converged": true,
+          "norm": "global free-node normal equations; fixed-node RHS elimination",
+          "observed_nodes": 3840,
+          "physical_acceptance": false,
+          "relative_residual": 8.014705010529497e-07,
+          "residual_l2": 0.00019658740586399044,
+          "rhs_l2": 245.28339546585852,
+          "rtol": 1e-06,
+          "status": "VERIFIED",
+          "total_nodes": 5120
+        },
+        "max_turn_error": 0.04357898235321045,
+        "observed_nodes": 3840,
+        "physical_acceptance": false,
+        "plan_sha256": "d7b26c81c1047d9ebb49013fb55892199af1b2538389beb9c89bcd81f9038ebf",
+        "sheet_centres": 1280
+      },
+      "exit_code": 0,
+      "group": "tiles",
+      "host_path": "scroll tiles",
+      "observed": {
+        "DONE": 1,
+        "status": "TILES_DONE"
+      },
+      "operation_id": "wf.scroll_tiles",
+      "status": "PASS",
+      "stdout_sha256": "5f73581fb9221db258fba3e924f54d1745079a5d2e1b44c35a9cccda722426f7"
+    },
+    {
+      "check": "operation_science.atlas.visual_sheet_inventory",
+      "exit_code": 0,
+      "group": "atlas",
+      "host_path": "sheet-atlas build",
+      "observed": {
+        "status": "VISUAL_ATLAS_READY"
+      },
+      "operation_id": "wf.sheet_atlas_build",
+      "status": "PASS",
+      "stdout_sha256": "ac28733b38f63b04257562f9500f8af58a930cad055c1e294d5d196c7e9e9cca"
+    },
+    {
+      "check": "operation_science.atlas.sheet_level_and_world_coordinates",
+      "exit_code": 0,
+      "group": "atlas",
+      "host_path": "sheet-atlas query",
+      "operation_id": "wf.sheet_atlas_query",
+      "status": "PASS",
+      "stdout_sha256": "6a8c1e24409301915413d95dc4c9a2dee59c5c8865080376cd97f52f7aadfcaa"
+    },
+    {
+      "check": "operation_science.atlas.full_delivery_and_verified_tiles",
+      "exit_code": 0,
+      "group": "atlas",
+      "host_path": "sheet-atlas verify",
+      "observed": {
+        "status": "FULL_ATLAS_DELIVERY_VERIFIED"
+      },
+      "operation_id": "wf.sheet_atlas_verify",
+      "status": "PASS",
+      "stdout_sha256": "fc63631cf066b192773f6c124c062a5db943a2f444ae267bcd413414fa1dcc23"
+    },
+    {
+      "check": "operation_science.workflow.completed_stages_equal_run_document",
+      "exit_code": 0,
+      "group": "workflow",
+      "host_path": "status",
+      "observed": {
+        "status": "COMPLETE"
+      },
+      "operation_id": "wf.status",
+      "status": "PASS",
+      "stdout_sha256": "d4ee796aff5590dfa3fdbb908472ecc180a224dd7850798d24116ac2cbc40bf7"
+    },
+    {
+      "host_path": "surface-atlas",
+      "operation_id": "wf.surface_atlas",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    },
+    {
+      "check": "operation_science.surface.valid_stack_intensities",
+      "exit_code": 0,
+      "group": "surface",
+      "host_path": "surface-export",
+      "observed": {
+        "status": "EXPORTED_UNCERTIFIED"
+      },
+      "operation_id": "wf.surface_export",
+      "status": "PASS",
+      "stdout_sha256": "95fc73763b246f9ac0e47e9bc7848f1abd32d71bede7d49b50d8fa621dba4cc1"
+    },
+    {
+      "cause": "FILE_MISSING",
+      "check": "operation_research.geometry_gate.pinned_gate_and_zero_fold_mask",
+      "evidence": {
+        "gate_sha256": "f209a23de37504c879feb70b2bfb1cae17ef070e202d8435f23a88799ae55ac6",
+        "helena_revision": "94b07965d2687446f47ce9b7274b7477193bb74c",
+        "policy_sha256": "503ffc0db06d720001bce38e776f4756e9e092472327ea1c51a4598de37814e6"
+      },
+      "exit_code": 2,
+      "group": "geometry_gate",
+      "host_path": "surface-geometry-check",
+      "operation_id": "wf.surface_geometry_check",
+      "reason": "entry point returned 2",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "d155bcf1187a950ea338d7067d3113e859864ef461f3db87b1b544f10061b8a3"
+    },
+    {
+      "backend": "C++ SLIM test adapter",
+      "backend_sha256": "391e10b8e4e90a5bdf00532b56f7cb6f40d4db7f93ee3f4851a3e5970db96647",
+      "cause": "MEMORY_ADMISSION",
+      "check": "operation_research.surface_pair.seed_coordinates_and_planar_ct_values",
+      "exit_code": 2,
+      "group": "surface_pair",
+      "host_path": "surface-probe",
+      "operation_id": "wf.surface_probe",
+      "reason": "entry point returned 2",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "09d624fbb32616f8cee827aa7453976b6582a8803d62dde37c80cbacd77e186d"
+    },
+    {
+      "cause": "RAM_HEADROOM",
+      "check": "operation_science.tifxyz.valid_z_samples_match_plane",
+      "exit_code": 75,
+      "group": "tifxyz",
+      "host_path": "tifxyz",
+      "operation_id": "wf.tifxyz",
+      "reason": "entry point returned 75",
+      "status": "FAIL",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout_sha256": "10115ecb4d56f2c27d4fddc9a1db3025b6ba22ab60b07e34385b76b028f801f5"
+    },
+    {
+      "check": "operation_science.build.predicates_library_hash_and_backend",
+      "exit_code": 0,
+      "group": "build",
+      "host_path": "winding_field.tifxyz_build",
+      "operation_id": "wf.tifxyz_build",
+      "status": "PASS",
+      "stdout_sha256": "a4ba3cdab2e7bc4eece59e4014f200cdfc852debe60bdd991e2bc0d85535fdc2"
+    },
+    {
+      "host_path": "verify-tifxyz",
+      "operation_id": "wf.verify_tifxyz",
+      "reason": "No dispatch. Inspect the preceding group or setup failure.",
+      "status": "NOT_RUN"
+    }
+  ],
+  "profile": "all",
+  "profile_checks_passed": false,
+  "qualified": false,
+  "runner_sha256": "964e1e5215e77cb5563c041ebf25cc7f8c617d17551f6583ca890f1bf43c981b",
+  "schema": "sprezzatura-host-operation-products-2"
+}

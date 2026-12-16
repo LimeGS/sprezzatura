@@ -99,16 +99,13 @@ archive "$source_dir"
 if [[ -n $build ]]; then
     install_dir=$work/install
     enabled() {
-        grep -Eiq "^WF_$1:BOOL=(ON|TRUE|YES|Y|1)$" "$build/CMakeCache.txt"
+        grep -Fxq "$1=1" "$build/cpp-components.txt"
     }
     [[ -f $build/CMakeCache.txt ]] || fail "missing CMake cache"
-    parts=(cpp cpp-sdk cpp-solver)
-    for feature in CUDA CUDSS; do
-        if enabled "$feature"; then
-            parts+=("cpp-${feature,,}")
-        fi
+    for feature in NN CUDA CUDSS; do
+        grep -Exq "$feature=[01]" "$build/cpp-components.txt" || fail "reconfigure the workflow build"
     done
-    for part in "${parts[@]}"; do
+    for part in cpp cpp-sdk cpp-solver cpp-cuda cpp-cudss; do
         cmake --install "$build" --prefix "$install_dir" --component "$part"
     done
     # A directory install can pick up local files. Admit only known outputs
@@ -143,6 +140,8 @@ if [[ -n $build ]]; then
             plugin=lib/libwf_${feature,,}.so
             [[ -s $install_dir/$plugin ]] || fail "missing $plugin"
             package "sprezzatura-${feature,,}" "$plugin"
+        elif [[ -e $install_dir/lib/libwf_${feature,,}.so ]]; then
+            fail "unexpected $feature plugin"
         fi
     done
     # Preserve the combined and CLI distributions, including the configured worker.
@@ -152,7 +151,7 @@ if [[ -n $build ]]; then
         package sprezzatura-nn bin/sprezzatura-nn
         cli+=(bin/sprezzatura-nn)
     elif [[ -e $install_dir/bin/sprezzatura-nn ]]; then
-        fail "model worker conflicts with the CMake cache"
+        fail "unexpected model worker"
     fi
     package sprezzatura-cpp "${cli[@]}" "${sdk[@]}"
     package sprezzatura-cli "${cli[@]}"

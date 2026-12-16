@@ -63,6 +63,29 @@ path for every attempt. The [research checks](../../tools/qualification/operatio
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
+Add `--isolate-groups` to start each group in a fresh Python process.
+Use the script directly. A launcher that runs the campaign on import can
+restart it inside a `scroll merge` worker. Set `TMPDIR` to the private
+filesystem before starting Python. The runner creates a new directory there
+and keeps it until the last group finishes so later checks can open earlier
+products. Isolation preserves the resource limits and the product assertions.
+
+The parent reopens the files for each group. It checks the workspace digest,
+installed package identity, matrix and runner against the child record.
+The workspace digest covers fixtures and outputs. Each executed row names
+its [product check](../../records/operation-checks.json). A worker crash or
+inconsistent record fails the profile. Independent groups still run. The
+runner never imports groups from another attempt. Keep partial reports
+separate, even when they cover complementary operations.
+
+The [isolated host replay](../../records/evidence/host-products-isolated.json)
+verified 46 of the 59 historical operations, including `scroll merge` and
+`sheet-atlas verify`. The host lacked a visible cgroup memory controller.
+Four dispatches failed memory admission and the geometry check lacked a
+surface. Five operations did not run. Two historical launcher operations,
+the Qual V2 model and the separate Atlas extension lacked their inputs.
+The full profile failed.
+
 | Additional operation | Local inputs |
 | --- | --- |
 | `scroll surface` | Set `SPREZZATURA_WINDING_MODEL` to the pinned Atlas checkpoint. The replay checks the manifest, CT and tile digests and compares two overlapping reduced windows with full-resolution CPU predictions. |
@@ -143,6 +166,7 @@ specified commit into a fresh directory outside either checkout.
   unset PYTHONPATH
   export PYTHONNOUSERSITE=1
   : "${HELENA_REPO:?}" "${SPREZZATURA_QUAL_MODEL:?}" "${SPREZZATURA_CHECKPOINT_APP:?}"
+  : "${SPREZZATURA_WINDING_MODEL:?}"
   rev=94b07965d2687446f47ce9b7274b7477193bb74c
   src=framework/stages/04-validation/scripts
   tools=$(mktemp -d "${RUNNER_TEMP:?}/helena.XXXXXXXX")
@@ -153,7 +177,7 @@ specified commit into a fresh directory outside either checkout.
   do
     git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
   done
-  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all \
+  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all --isolate-groups \
     --output "$RUNNER_TEMP/operation-science-all.json"
 )
 ```

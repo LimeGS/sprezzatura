@@ -15,13 +15,97 @@ from tools.qualification.operation_science import (
     EXTERNAL,
     MATRIX,
     Replay,
+    accept_group,
     checkpoint_recipe,
+    group_record,
+    isolated_group,
     main,
     matrix,
 )
 
 
 class OperationScienceTests(unittest.TestCase):
+    def test_isolated_record_cannot_replace_campaign_or_be_counted_twice(self):
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            (root / "workflow").mkdir()
+            (root / "workflow/result").write_bytes(b"example")
+            child = Replay()
+            child.rows["run"].update(status="PASS", exit_code=0, stdout_sha256="a" * 64)
+            child.errors.append({"group": "workflow", "error": "AssertionError"})
+            record = group_record(child, "workflow", root)
+            self.assertNotIn("profile_checks_passed", record)
+            self.assertNotIn("qualified", record)
+            (root / "workflow.json").write_text(json.dumps(record))
+            suite = Replay()
+            accept_group(suite, "workflow", root)
+            for profile in ("all", "cpu"):
+                report = suite.report(profile, {})
+                self.assertEqual(report["counts"]["NOT_RUN"], 58)
+                self.assertFalse(report["profile_checks_passed"])
+                self.assertEqual(report["errors"], child.errors)
+                self.assertEqual(report["isolated_groups"]["workflow"]["files"], 1)
+                self.assertEqual(suite.rows["run"]["group"], "workflow")
+                self.assertIn("pause_after_preparation", suite.rows["run"]["check"])
+            with self.assertRaises(ValueError):
+                accept_group(suite, "workflow", root)
+
+    def test_isolated_record_rejects_mutated_product_or_identity_and_duplicate_rows(
+        self,
+    ):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workflow").mkdir()
+            product = root / "workflow/result"
+            product.write_bytes(b"example")
+            child = Replay()
+            child.rows["run"].update(status="PASS", exit_code=0, stdout_sha256="a" * 64)
+            record = group_record(child, "workflow", root)
+            suite = Replay()
+            for changed in (
+                {"identity": {"python": "different"}},
+                {"matrix_sha256": "a" * 64},
+                {"runner_sha256": "a" * 64},
+                {"group": "diagnostics"},
+                {"rows": record["rows"] * 2},
+                {"rows": [dict(record["rows"][0], operation_id="wf.doctor")]},
+                {"rows": [dict(record["rows"][0], exit_code=1)]},
+                {"rows": []},
+                {"profile_checks_passed": True},
+                {},
+            ):
+                if not changed:
+                    product.write_bytes(b"changed")
+                (root / "workflow.json").write_text(json.dumps(record | changed))
+                with self.assertRaises(ValueError):
+                    accept_group(suite, "workflow", root)
+                self.assertEqual(suite.rows["run"]["status"], "NOT_RUN")
+                self.assertFalse(suite.groups)
+
+    def test_child_failure_does_not_credit_partial_output(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch(
+                "tools.qualification.operation_science.multiprocessing.get_context"
+            ) as context,
+            redirect_stderr(io.StringIO()),
+        ):
+            root = Path(tmp)
+            (root / "matrix").mkdir()
+            child = Replay()
+            child.rows["run"].update(status="PASS", exit_code=0, stdout_sha256="b" * 64)
+            (root / "matrix.json").write_text(
+                json.dumps(group_record(child, "matrix", root))
+            )
+            context.return_value.Process.return_value.exitcode = 1
+            suite = Replay()
+            isolated_group(suite, matrix, root)
+            context.assert_called_once_with("spawn")
+            self.assertEqual(
+                suite.errors, [{"group": "matrix", "error": "ChildProcessError"}]
+            )
+            self.assertEqual(suite.report("all", {})["counts"]["NOT_RUN"], 59)
+
     def test_active_matrix_is_an_extension_of_the_immutable_original(self):
         original = matrix()
         self.assertEqual(len(original), 59)

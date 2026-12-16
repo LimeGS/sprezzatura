@@ -1,0 +1,452 @@
+"""Run both CPU model workers and the disk solver on the same synthetic CT.
+
+Only this test driver uses Python. No training framework, installed SDK,
+external models, network, or scientific Python packages are needed.
+"""
+
+import ast
+import hashlib
+import json
+import math
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+import zlib
+from pathlib import Path
+
+
+def require(condition: bool, message: object) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def digest(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+class Weights:
+    """Build compact CPU float tensors with explicit convolution weights."""
+
+    def __init__(self) -> None:
+        self.tensors: dict[str, tuple[tuple[int, ...], list[float]]] = {}
+
+    def add(self, name: str, *shape: int) -> list[float]:
+        values = [0.0] * math.prod(shape)
+        self.tensors[name] = (shape, values)
+        return values
+
+    def conv(
+        self, name: str, inputs: int = 8, outputs: int = 8, size: int = 1
+    ) -> list[float]:
+        return self.add(name + ".weight", outputs, inputs, size, size, size)
+
+    def norm(self, name: str, channels: int = 8) -> None:
+        self.add(name + ".weight", channels)[:] = [1.0] * channels
+        self.add(name + ".bias", channels)
+
+    def save(self, path: Path, group: str) -> None:
+        # Write the same stored zip and protocol-2 tensor records as the
+        # checkpoint reader test in engine/tests/nn.cpp. Never unpickle data.
+        def text(value: str) -> bytes:
+            return b"X" + struct.pack("<I", len(value)) + value.encode("ascii")
+
+        def integer(value: int) -> bytes:
+            return b"J" + struct.pack("<i", value)
+
+        def numbers(shape: list[int] | tuple[int, ...]) -> bytes:
+            return b"(" + b"".join(map(integer, shape)) + b"t"
+
+        with zipfile.ZipFile(path, "x") as archive:
+            data = bytearray(b"\x80\x02}(" + text(group) + b"}(")
+            for index, (name, (shape, values)) in enumerate(self.tensors.items()):
+                strides = [math.prod(shape[i + 1 :]) for i in range(len(shape))]
+                data += text(name) + b"ctorch._utils\n_rebuild_tensor_v2\n(("
+                data += text("storage") + b"ctorch\nFloatStorage\n" + text(str(index))
+                data += text("cpu") + integer(len(values)) + b"tQ" + integer(0)
+                data += (
+                    numbers(shape)
+                    + numbers(strides)
+                    + b"\x89ccollections\nOrderedDict\n)RtR"
+                )
+                archive.writestr(
+                    zipfile.ZipInfo(f"tiny/data/{index}"),
+                    struct.pack(f"<{len(values)}f", *values),
+                )
+            archive.writestr(zipfile.ZipInfo("tiny/data.pkl"), data + b"uu.")
+            archive.writestr(zipfile.ZipInfo("tiny/version"), b"3\n")
+
+
+def qual_checkpoint(path: Path) -> None:
+    # The bright ridge passes through the encoder skip into class one.
+    w = Weights()
+
+    def unit(name: str, inputs: int = 1) -> list[float]:
+        w.norm(name + ".norm", 1)
+        return w.conv(name + ".conv", inputs, 1)
+
+    unit("encoder.stem.convs.0")[0] = 1
+    for stage in range(2):
+        for layer in (1, 2):
+            unit(f"encoder.stages.{stage}.blocks.0.conv{layer}")
+    w.conv("decoder.transpconvs.0", 1, 1, 2)
+    unit("decoder.stages.0.convs.0", 2)[1] = 1
+    w.conv("decoder.seg_layers.0", 1, 4)[1] = 2
+    w.add("decoder.seg_layers.0.bias", 4)[0] = 5
+    w.save(path, "network_weights")
+
+
+def winding_checkpoint(path: Path) -> None:
+    # The full-resolution skip carries the CT ramp to the phase head.
+    # One attention block and the remaining residual branches have zero weights.
+    w = Weights()
+
+    def unit(name: str, inputs: int = 8) -> None:
+        w.conv(name + ".conv", inputs)
+        w.norm(name + ".norm")
+
+    def block(name: str, inputs: int = 8) -> list[float]:
+        w.conv(name + ".first", inputs)
+        w.norm(name + ".norm_first")
+        w.conv(name + ".second")
+        w.norm(name + ".norm_second")
+        if inputs != 8:
+            return w.conv(name + ".skip", inputs)
+        return []
+
+    base = "atlas.backbone."
+    enc = base + "down_projection."
+    unit(enc + "stem.convs.0", 1)
+    for i in range(4):
+        stage = f"{enc}stages.{i}.blocks.0."
+        unit(stage + "conv1")
+        unit(stage + "conv2")
+        if i:
+            unit(stage + "skip.0")
+    w.conv(enc + "final_proj")
+    w.add(base + "cls_token", 1, 1, 8)
+    w.add(base + "reg_token", 1, 1, 8)
+    w.norm(base + "norm")
+    attn = base + "blocks.0."
+    for name in ("norm1", "norm2", "attn.q_norm", "attn.k_norm"):
+        w.norm(attn + name)
+    for name, width in (
+        ("attn.qkv", 24),
+        ("attn.proj", 8),
+        ("mlp.fc1", 16),
+        ("mlp.fc2", 8),
+    ):
+        w.add(attn + name + ".weight", width, 8)
+    w.add(attn + "rope_embed.radii", 1, 4)
+    w.add(attn + "rope_embed.angles", 1, 4, 2)
+    dec = "atlas.decoder."
+    for name in ("tokens", "skip0", "skip1", "skip2", "normal"):
+        w.conv(dec + name + ".0")
+        w.norm(dec + name + ".1")
+    for name in ("up1", "up2"):
+        w.conv(dec + name, size=2)
+    w.conv(dec + "up0", outputs=16, size=2)
+    block(dec + "bottom")
+    block(dec + "block2", 16)
+    w.conv(dec + "block1.first", 16)
+    w.norm(dec + "block1.norm_first")
+    w.conv(dec + "block1.second", outputs=16)
+    w.norm(dec + "block1.norm_second", 16)
+    block(dec + "block0", 17)[16] = 1
+    w.add(dec + "block0.skip.bias", 8)[0] = 4
+    block(dec + "refine")
+    w.conv(dec + "band", outputs=1)
+    w.add(dec + "band.bias", 1)[0] = 4
+    w.conv(dec + "normal.3", outputs=3)
+    w.add(dec + "normal.3.bias", 3)[0] = 1
+    w.conv("token_ctx.0")
+    w.norm("token_ctx.1")
+    block("embed_head.0", 16)
+    w.conv("embed_head.1")
+    block("phase_head.0", 16)[0] = 1
+    block("phase_head.1")
+    w.conv("phase_head.2", outputs=1)[0] = 1
+    w.save(path, "model")
+
+
+def field_values(path: Path, checksum: str) -> tuple[float, ...]:
+    """Check the actual grid values as well as the solver receipt."""
+    require(digest(path) == checksum, path)
+    data = path.read_bytes()
+    require(data[:8] == b"\x93NUMPY\x01\x00", path)
+    start = 10 + struct.unpack_from("<H", data, 8)[0]
+    header = ast.literal_eval(data[10:start].decode("ascii"))
+    require(
+        header == {"descr": "<f8", "fortran_order": False, "shape": (16, 16, 16)}, path
+    )
+    values = struct.unpack("<4096d", data[start:])
+    require(all(map(math.isfinite, values)), path)
+    return values
+
+
+def pixels(path: Path, shape_yx: list[int], fmt: str = "f") -> list[float]:
+    """Read the single deflated tile in this small native TIFXYZ product."""
+    raw = path.read_bytes()
+    require(raw[:4] == b"II*\0", path)
+    offset = struct.unpack_from("<I", raw, 4)[0]
+    count = struct.unpack_from("<H", raw, offset)[0]
+    entries = raw[offset + 2 : offset + 2 + 12 * count]
+    tag = {t: v for t, _, _, v in struct.iter_unpack("<HHII", entries)}
+    width, height, stride = tag[256], tag[257], tag[322]
+    require([height, width] == shape_yx, path)
+    sample = struct.Struct("<" + fmt)
+    require(0 < width <= stride and 0 < height <= tag[323], path)
+    require(tag[259] == 8 and tag[258] == 8 * sample.size, path)
+    data = zlib.decompress(raw[tag[324] : tag[324] + tag[325]])
+    return [
+        sample.unpack_from(data, (row * stride + col) * sample.size)[0]
+        for row in range(height)
+        for col in range(width)
+    ]
+
+
+def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
+    # Trilinear sampling in the ramp reproduces the affine CT intensity.
+    # The extracted level stays clear of the synthetic ridge at X=23.
+    shape = meta["shape_yx"]
+    mask = pixels(directory / "mask.tif", shape, "B")
+    valid = [i for i, flag in enumerate(mask) if flag]
+    require(len(valid) == meta["geometry_pixels"] > 0, meta)
+    require(
+        meta["ct_pixels"] == [len(valid)] * 3
+        and meta["depth_offsets_um"] == [-8, 0, 8],
+        meta,
+    )
+    require(meta["physical_acceptance"] is False, meta)
+    x, z, nx, nz = (
+        pixels(directory / f"{name}.tif", shape)
+        for name in ("x", "z", "normal-x", "normal-z")
+    )
+    center = {}
+    for j, depth in enumerate((-1, 0, 1)):
+        layer = pixels(directory / f"layers/{j:04d}.tif", shape)
+        layer_mask = pixels(directory / f"layers/{j:04d}-mask.tif", shape, "B")
+        for i in valid:
+            require(
+                layer_mask[i] and math.isfinite(x[i]) and math.isfinite(layer[i]),
+                (i, j),
+            )
+            u, v = x[i] + depth * nx[i], z[i] + depth * nz[i]
+            require(0 <= u < 22 and 0 <= v <= 31, (i, u, v))
+            expected = 10 + 3 * u + v
+            # Allow one float32 rounding at these intensities.
+            require(abs(layer[i] - expected) <= 2**-17, (i, j, layer[i], expected))
+            if depth == 0:
+                center[i] = (x[i], layer[i])
+    return center
+
+
+def exercise(binary: Path, root: Path) -> None:
+    def write(name: str, obj: dict) -> None:
+        (root / name).write_text(json.dumps(obj), encoding="utf-8")
+
+    def read(name: str | Path) -> dict:
+        return json.loads((root / name).read_text(encoding="utf-8"))
+
+    def run(*args: str | Path, model: str | None = None) -> dict:
+        env = {"PATH": "/nonexistent"}
+        if model:
+            env["SPREZZATURA_NN_CHECKPOINT_SHA256"] = digest(root / model)
+            args += ("--device", "cpu", "--checkpoint", model)
+        proc = subprocess.run(
+            [binary, *args],
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=120,
+        )
+        if proc.returncode:
+            raise RuntimeError(f"{args} failed: {proc.stderr} {proc.stdout}")
+        return json.loads(proc.stdout)
+
+    ct = bytes(
+        240 if x == 23 and abs(y - 16) <= 4 else 10 + 3 * x + z
+        for z in range(32)
+        for y in range(32)
+        for x in range(32)
+    )
+    header = (
+        b"{'descr': '|u1', 'fortran_order': False, 'shape': (32,32,32), }".ljust(117)
+        + b"\n"
+    )
+    (root / "ct.npy").write_bytes(
+        b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + ct
+    )
+    qual_checkpoint(root / "qual.pt")
+    winding_checkpoint(root / "atlas.pt")
+    pitch = [8] * 3
+    origin = [0] * 3
+    frame = "synthetic/ramp"
+    write(
+        "fibres.json",
+        {
+            "schema": "sprezzatura-fibres-v1",
+            "ct": "ct.npy",
+            "spacing_xyz": pitch,
+            "window": 64,
+            "border": 16,
+            "batch": 1,
+            "readers": 1,
+            "tracers": 1,
+            "precision": "fp32",
+            "pair_lags_um": [32],
+        },
+    )
+    run("fibres", "--config", "fibres.json", "--output", "fibres", model="qual.pt")
+    fibres = read("fibres/fibres.json")
+    (count,) = fibres["pairs"]["counts"]
+    pairs = (root / "fibres/pairs.bin").read_bytes()
+    require(fibres["status"] == "TRACED" and fibres["worker_exit"] == "clean", fibres)
+    require(fibres["checkpoint_sha256"] == digest(root / "qual.pt"), fibres)
+    require(fibres["windows"]["predicted"] == 1 and count > 0, fibres)
+    require(pairs[:8] == b"SPZPAIR1" and len(pairs) == 8 + count * 32, fibres)
+    for row in struct.iter_unpack("<8f", pairs[8:]):
+        require(
+            round(row[0]) == round(row[3]) == 23
+            and round(abs(row[5] - row[2])) == 4
+            and row[6] > 0,
+            row,
+        )
+    (root / "plan/winding-surface").mkdir(parents=True)
+    write(
+        "plan/winding-surface/PLAN.json",
+        {
+            "schema": "winding-surface-scroll-v1",
+            "recipe": "atlas-winding-scroll-reduced-v1",
+            "ratio": 2,
+            "batch": 1,
+            "voxel_spacing_um": 8,
+            "origin_xyz": origin,
+            "frame": frame,
+            "windows": [
+                {"id": "w0000_0000_0000", "lo_zyx": origin, "shape_zyx": [32] * 3}
+            ],
+        },
+    )
+    write(
+        "winding.json",
+        {
+            "schema": "sprezzatura-winding-v1",
+            "ct": "ct.npy",
+            "readers": 1,
+            "writers": 1,
+        },
+    )
+    infer = ("winding", "--config", "winding.json", "--output", "plan")
+    winding = run(*infer, model="atlas.pt")
+    require(winding["status"] == "READY" and winding["windows_inferred"] == 1, winding)
+    identity = read("plan/winding-surface/winding_receipt.json")["identity"]
+    require(identity["runtime"]["devices"]["cpu"]["engine"] == "native", identity)
+    require(identity["checkpoint_sha256"] == digest(root / "atlas.pt"), identity)
+    require(
+        identity["provider_sha256"] == digest(binary.with_name("sprezzatura-nn")),
+        identity,
+    )
+    replay = run(*infer, model="atlas.pt")
+    require(replay["windows_kept"] == 1 and replay["windows_inferred"] == 0, replay)
+    write(
+        "source.json",
+        {
+            "schema": "sprezzatura-native-v1",
+            "frame": frame,
+            "calibration": "synthetic CT ramp",
+            "sheet_step": 1,
+            "grid": {
+                "shape_zyx": [16] * 3,
+                "origin_xyz": origin,
+                "spacing_xyz": [16] * 3,
+            },
+            "fibres": {
+                "fibre_pairs": "fibres/pairs.bin",
+                "origin_um": origin,
+                "spacing_um": pitch,
+            },
+            "winding_manifest": "plan/winding-surface/winding_tiles.json",
+            "solver": {"method": "schwarz", "chunk": 32, "spill_rows": True},
+        },
+    )
+    write(
+        "volume.json",
+        {
+            "schema": "sprezzatura-volume-v1",
+            "source": "source.json",
+            "ct": "ct.npy",
+            "ct_grid": {"origin_xyz": origin, "spacing_xyz": pitch},
+            "surface": {
+                "slab_cells": 4,
+                "level": -1.65,
+                "pitch_um": 8,
+                "offsets_um": [-8, 0, 8],
+            },
+        },
+    )
+    scroll = ("scroll", "run", "--config", "volume.json", "--output", "out")
+    paused = run(*scroll, "--sweeps", "0")
+    require(paused == {"status": "PAUSED", "stage": "solve"}, paused)
+    volume = run(*scroll)
+    solve = read("out/solve/complete/receipt.json")
+    require(volume["status"] == "COMPLETE" and volume["global_converged"], volume)
+    require(volume["stencil_rows"] == count and solve["spill_rows"], solve)
+    require(volume["relative"] <= solve["rtol"] == 1e-8, solve)
+    field = field_values(root / "out/solve" / solve["field"], volume["field_sha256"])
+    mesh = read("out/products/mesh/receipt.json")["result"]
+    require(mesh["faces"] > 0 and mesh["vertices"] > 0, mesh)
+    tifxyz = Path("products/render/data/tifxyz")
+    product = root / "out" / tifxyz
+    verify = run("verify-tifxyz", "--source", product)
+    require(
+        verify["status"] == "PASS" and verify["physical_review"] == "unassessed", verify
+    )
+    meta = read(product / "meta.json")
+    center = check_render(product, meta)
+    require(run(*scroll) == volume, "Reopening changed the volume receipt")
+
+    # Removing only the fibre constraint must change the solution and export.
+    source = read("source.json")
+    del source["fibres"]
+    write("control-source.json", source)
+    write("control.json", dict(read("volume.json"), source="control-source.json"))
+    control = run("scroll", "run", "--config", "control.json", "--output", "control")
+    require(control["global_converged"] and control["stencil_rows"] == 0, control)
+    require(control["field_sha256"] != volume["field_sha256"], control)
+    control_solve = read("control/solve/complete/receipt.json")
+    control_field = field_values(
+        root / "control/solve" / control_solve["field"], control["field_sha256"]
+    )
+    require(field != control_field, "Identical field values with and without fibres")
+    control_product = root / "control" / tifxyz
+    control_meta = read(control_product / "meta.json")
+    require(control_meta["shape_yx"] == meta["shape_yx"], control_meta)
+    control_center = check_render(control_product, control_meta)
+    # Holes can contain NaNs. Compare only finite, jointly valid samples.
+    common = center.keys() & control_center.keys()
+    require(bool(common), "No shared valid samples")
+    for channel, name in enumerate(("x.tif", "layers/0001.tif")):
+        require(
+            any(center[i][channel] != control_center[i][channel] for i in common), name
+        )
+    print(
+        json.dumps(
+            {
+                "qual_pairs": count,
+                "winding_windows": winding["windows_inferred"],
+                "mesh": mesh,
+                "ct_pixels": meta["ct_pixels"],
+                "volume": volume,
+            },
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="native-inference-") as tmp:
+        exercise(Path(sys.argv[1]).resolve(strict=True), Path(tmp))

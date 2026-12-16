@@ -106,6 +106,18 @@ class Qualification(unittest.TestCase):
         for action in ("test-ct", "test-cpu", "verify", "qualify"):
             jobs = {job.name: job for job in q.plan(action, self.out)}
             self.assertIn("-DWF_CT=ON", jobs["ct-configure"].argv)
+            self.assertIn("-DWF_WORKFLOW=ON", jobs["ct-configure"].argv)
+            self.assertIn("workflow_arrays_test", jobs["ct-build"].argv)
+            self.assertEqual(
+                jobs["ct-zarr"].requires, ("ct-build", "installed-identity")
+            )
+            self.assertEqual(
+                jobs["ct-zarr"].argv[-2:],
+                (
+                    "tests/integration/native_zarr.py",
+                    str(self.out / "ct/engine/tests/workflow_arrays_test"),
+                ),
+            )
             self.assertEqual(jobs["ct-build"].requires, ("ct-configure",))
             self.assertEqual(jobs["ct-native"].requires, ("ct-build",))
             self.assertIn("--no-tests=error", jobs["ct-native"].argv)
@@ -168,6 +180,9 @@ class Qualification(unittest.TestCase):
         # root unittest. These can't be run as standalone field suites.
         separate = {
             "tests/integration/native_ct.py",
+            "tests/integration/native_zarr.py",
+            # The extracted solver and model worker run in workflow-sdk-package.
+            "tests/integration/native_inference_chain.py",
             "tests/integration/native_grid.py",
             "tests/integration/native_prepared.py",
             "tests/integration/native_observation.py",
@@ -196,6 +211,8 @@ class Qualification(unittest.TestCase):
         )
         self.assertFalse(scripts - separate - suites)
         self.assertFalse(suites & separate)
+        package = (q.ROOT / "tests/scripts/check-cpp-package.sh").read_text()
+        self.assertIn("tests/integration/native_inference_chain.py", package)
 
     def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
         for failure in (None, "tests/integration/native_field.py"):

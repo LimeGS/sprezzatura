@@ -32,6 +32,24 @@ Array volume(Shape shape, double initial = 0.) {
 }
 
 void planar_ct() {
+    // A float32 bin edge rounds onto the second intensity. Rebinning as
+    // float64 changes the classification of eight samples in this volume.
+    auto ramp = volume({2,4,5});
+    ramp.dtype = "<f4";
+    for (std::size_t i = 0; i < ramp.data.size(); ++i)
+        ramp.data[i] = 0.015f + static_cast<float>(i%5) * 0.01f;
+    check(classical_threshold(ramp) == 0.025078123435378075, "float32 Otsu bin changed");
+    // A constant volume has a defined threshold, but adjacent representable
+    // values cannot support 256 distinct histogram intervals.
+    auto narrow = volume({2,4,5}, 1.);
+    narrow.dtype = "<f4";
+    check(classical_threshold(narrow) == 1., "constant CT threshold changed");
+    narrow.data.back() = std::nextafter(1.f, 2.f);
+    invalid([&] { classical_threshold(narrow); });
+    narrow.dtype = "<f8";
+    narrow.data.back() = std::nextafter(1., 2.);
+    invalid([&] { classical_threshold(narrow); });
+
     // Frozen CLI probe. threshold_otsu over uint8 patches returns zero.
     // Torch density_normals sees the edge-repeated input halo, then the CLI
     // transforms directors to XYZ, calibrates and orients in physical units.

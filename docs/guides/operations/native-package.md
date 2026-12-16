@@ -97,7 +97,9 @@ The check extracts all archives, compares the separate and combined payloads
 and configures the source archive with Python discovery disabled.
 It reopens a prepared solve and compares the result with an uninterrupted solve.
 It runs the synthetic reconstruction with the isolated CLI and checks the
-resumed field and render. GPU archive checks require `readelf` from binutils.
+resumed field and render. GPU archive checks use `nm` from binutils to verify
+the exported ABI. The build records its targets in `cpp-components.txt`.
+Reconfigure older build directories before packaging.
 An external consumer resolves `find_package(Sprezzatura)` only in the extracted
 SDK. It exercises the C ABI, the C++ interface and both static libraries.
 It compares the loaded library digest and catalogue to the extracted files.

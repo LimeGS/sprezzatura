@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import quant_pipeline as qp
 
 FAKE = """#!/usr/bin/env python3
@@ -124,3 +125,73 @@ class Pipeline(unittest.TestCase):
         self.assertFalse(qp.acceptable(raw, {"threshold": 0.8}, 0.5))
         self.assertTrue(qp.acceptable(raw, {"threshold": 0.7}, 0.5))
         self.assertFalse(qp.acceptable(raw, {"threshold": None}, 1))
+
+    def test_dual_pass(self):
+        x = np.ones((5, 8, 8, 8))
+        y = np.zeros_like(x)
+        z = qp.protected_maps(x, y, 2, True)
+        self.assertTrue(np.all(z[1] == 1))
+        self.assertEqual(np.count_nonzero(z == 0), 4 * 4**3)
+        self.assertFalse(y.any())
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, "two full forwards"):
+            self.invoke("run", "--protect-phase")
+        with self.assertRaisesRegex(ValueError, "original overlap"):
+            self.invoke("run", "--adaptive", "--overlap-power", "2")
+
+    def test_unscored_adapter_rejected(self):
+        self.prepare()
+        self.invoke("optimize")
+        path = self.output / "candidate.json"
+        qp.save(path, dict(qp.read(path), output_adapter={"unexpected": True}))
+        with self.assertRaisesRegex(ValueError, "changed candidate"):
+            self.invoke("validate")
+        self.assertFalse((self.output / "holdout.json").exists())
+
+    def test_distill_only_calibration(self):
+        self.prepare()
+        with patch.object(qp.quant_distill, "fit", wraps=qp.quant_distill.fit) as fit:
+            self.invoke(
+                "run", "--distill", "--reference-border", "8", "--objective", "quality"
+            )
+            self.assertTrue(fit.called)
+        data = qp.read(self.output / "profile.json")
+        self.assertEqual(data["output_adapter"]["windows"], 1)
+        self.assertTrue(
+            qp.read(self.output / "validation.json")["timing"][
+                "reference_pass_required"
+            ]
+        )
+        (self.output / "calibration.bin").write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError, "changed teacher"):
+            self.invoke(
+                "validate",
+                "--distill",
+                "--reference-border",
+                "8",
+                "--objective",
+                "quality",
+            )
+
+    def test_reconstruction_rejection(self):
+        self.prepare()
+        plan = self.root / "plan"
+        rows = qp.read(self.dataset)["windows"]
+        qp.save(plan, {rows[-1]["sha256"]: {"tile_sign": 1}})
+        with patch.object(
+            qp.quant_replay,
+            "score_maps",
+            return_value={"passed": False, "penalty": 3, "violations": ["area"]},
+        ) as score:
+            self.invoke(
+                "run",
+                "--coordinator",
+                str(self.binary),
+                "--reconstruction-plan",
+                str(plan),
+            )
+        score.assert_called_once()
+        self.assertEqual(score.call_args.args[2].name, "validation")
+        report = qp.read(self.output / "validation.json")
+        self.assertEqual(report["status"], "rejected")
+        self.assertIn("reconstruction: area", report["windows"][0]["violations"])

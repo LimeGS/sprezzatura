@@ -31,7 +31,7 @@ int main() {
     const auto profile = load();
     std::ofstream(file) << R"({"schema":"sprezzatura-precision-v1","status":"validated","side":32,)"
                            R"("border":8,"backend":"test","model":"winding","protect_phase":true,)"
-                           R"("reference_border":4,"overlap_power":2,)"
+                           R"("reference_border":4,"overlap_power":1,)"
                            R"("adaptive":{"metric":"winding-margin-v1","threshold":0.5}})";
     const auto enhanced = load();
     check(enhanced.dual_pass() && enhanced.winding_margin);
@@ -63,7 +63,10 @@ int main() {
     enhanced.restore(test, ref, true);
     check(test == ref);
     std::vector<float> taper{1, .5f};
-    enhanced.taper(taper);
+    auto fixed = enhanced;
+    fixed.adaptive = false;
+    fixed.overlap_power = 2;
+    fixed.taper(taper);
     check(taper[0] == 1 && taper[1] == .25f);
     band.assign(size, -3.f);
     check(enhanced.fallback(band, phase));

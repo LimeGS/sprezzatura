@@ -141,7 +141,12 @@ def smoothing_control(layers: LayerMap) -> LayerMap:
             "activations": "bf16",
             **{
                 k: cfg[k]
-                for k in ("smoothquant_alpha", "smoothquant_pow2", "input_max")
+                for k in (
+                    "smoothquant_alpha",
+                    "smoothquant_pow2",
+                    "input_max",
+                    "protected_channels",
+                )
                 if k in cfg
             },
         }

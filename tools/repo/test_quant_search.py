@@ -181,7 +181,10 @@ class SearchTests(unittest.TestCase):
         _, rows = optimize(c, success, budget=12)
         row = next(r for r in rows if r["phase"] == "pow2")
         expanded = expand(c, row["layers"])
+        first = next(iter(expanded))
+        expanded[first]["protected_channels"] = [0]
         control = smoothing_control(expanded)
+        self.assertEqual(control[first]["protected_channels"], [0])
         self.assertEqual(set(control), set(expanded))
         for name, item in control.items():
             self.assertTrue(item["smoothquant_pow2"])

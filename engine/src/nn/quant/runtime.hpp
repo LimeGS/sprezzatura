@@ -70,7 +70,7 @@ struct RuntimeProfile {
         if (j.has("reference_border")) p.reference_border = j.at("reference_border").size_value();
         if (j.has("protect_phase")) p.protect_phase = j.at("protect_phase").boolean();
         if (j.has("overlap_power")) p.overlap_power = j.at("overlap_power").size_value();
-        if (p.reference_border >= p.side/2 || p.overlap_power < 1 || p.overlap_power > 2 ||
+        if ((p.adaptive && p.overlap_power != 1) || p.reference_border >= p.side/2 || p.overlap_power < 1 || p.overlap_power > 2 ||
             ((p.dual_pass() || p.overlap_power != 1) && j.at("model").str() != "winding"))
             throw std::runtime_error("invalid Winding protection");
         if (p.adaptive) {

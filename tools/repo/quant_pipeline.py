@@ -295,11 +295,7 @@ class Study:
             if proc.returncode:
                 raise RuntimeError(proc.stderr[-4000:])
             if self.args.model == "winding":
-                markers = re.findall(r"^surface_input (.*)$", proc.stderr, re.MULTILINE)
-                check(
-                    (markers or ["scaled"]) == [self.args.surface_input],
-                    "native benchmark surface input mismatch",
-                )
+                quant_bench.check_surface_input(proc.stderr, self.args.surface_input)
             if warmup:
                 dst.seek(self.maps * self.side**3 * 4)
                 with output.open("wb") as out:
@@ -371,7 +367,7 @@ class Study:
     def profile(self, layers):
         base = dict(
             self.info,
-            schema="sprezzatura-precision-v1",
+            schema=quant_replay.profile_schema(self.args.surface_input),
             status="candidate",
             layers=layers,
             backend=self.cal["backend"],

@@ -3,11 +3,22 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import numpy as np
+
+
+def check_surface_input(log: str, expected: str) -> None:
+    """Old native benchmarks always used scaled CT and omitted the marker."""
+    markers = [line for line in log.splitlines() if line.startswith("surface_input")]
+    if not markers and expected == "scaled":
+        return
+    if expected not in ("scaled", "raw") or markers != [f"surface_input {expected}"]:
+        raise ValueError("native benchmark surface input mismatch")
 
 
 def dice(a, b):
@@ -79,6 +90,12 @@ def main():
     parser.add_argument("--border", type=int, default=8)
     parser.add_argument("--device", default="cpu")
     parser.add_argument(
+        "--surface-input",
+        choices=("scaled", "raw"),
+        default="scaled",
+        help="CT scale shared by all Winding arms (default: scaled)",
+    )
+    parser.add_argument(
         "--ridge-worker", type=Path, help="native sprezzatura-nn for Qual node counts"
     )
     args = parser.parse_args()
@@ -95,6 +112,12 @@ def main():
         "device": args.device,
         "windows": [],
     }
+    env = os.environ.copy()
+    if args.model == "winding":
+        report["surface_input"] = args.surface_input
+        env["SPREZZATURA_NN_SURFACE_INPUT"] = args.surface_input
+    elif args.surface_input != "scaled":
+        parser.error("raw surface input requires Winding")
     for key, file in (("checkpoint", args.checkpoint), ("binary", args.binary)):
         with file.open("rb") as stream:
             report[key + "_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -120,7 +143,19 @@ def main():
                 mode,
             ]
             with open(Path(tmp) / "ct", "rb") as src, path.open("wb") as dst:
-                subprocess.run(cmd, stdin=src, stdout=dst, check=True)
+                process = subprocess.run(
+                    cmd,
+                    env=env,
+                    stdin=src,
+                    stdout=dst,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                )
+                sys.stderr.write(process.stderr)
+                process.check_returncode()
+                if args.model == "winding":
+                    check_surface_input(process.stderr, args.surface_input)
             if path.stat().st_size != np.prod(shape) * 4:
                 raise ValueError(f"wrong map size for {mode}")
             maps = np.memmap(path, dtype="=f4", mode="r", shape=shape)

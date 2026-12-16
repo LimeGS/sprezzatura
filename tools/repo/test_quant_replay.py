@@ -108,7 +108,9 @@ class ReplayTests(unittest.TestCase):
         qr.write(
             self.profile,
             {
-                "schema": "sprezzatura-precision-v1",
+                "schema": "sprezzatura-precision-v2"
+                if profile.get("surface_input") == "raw"
+                else "sprezzatura-precision-v1",
                 "model": model,
                 "device": "cpu",
                 "checkpoint_sha256": qr.digest(self.root / "ck"),
@@ -385,6 +387,8 @@ class ReplayTests(unittest.TestCase):
     def test_invalid_or_inconsistent_scale_stops_before_replay(self):
         cases = (
             ("winding", {"surface_input": "wrong"}),
+            ("winding", {"surface_input": "raw", "schema": "sprezzatura-precision-v1"}),
+            ("winding", {"schema": "sprezzatura-precision-v2"}),
             ("winding", {"plan_input": "raw"}),
             ("winding", {"surface_input": "raw", "plan_input": "scaled"}),
             ("winding", {"surface_input": "raw", "output_adapter": {}}),

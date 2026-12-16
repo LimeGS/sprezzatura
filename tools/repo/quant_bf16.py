@@ -14,9 +14,10 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import quant_geometry
+    from . import quant_bench, quant_geometry
     from .quant_pipeline import check, digest
 else:
+    import quant_bench
     import quant_geometry
     from quant_pipeline import check, digest
 
@@ -60,17 +61,7 @@ def forward(args, binary: Path, env: dict, inputs: Path, outputs: Path) -> dict:
     )
     check(" bf16 channel-first" in backend, "expected native BF16 channel-first")
     if args.model == "winding":
-        # Earlier binaries hard-coded scaled input and emitted no scale marker.
-        markers = [
-            line
-            for line in proc.stderr.splitlines()
-            if line.startswith("surface_input")
-        ]
-        check(
-            markers == [f"surface_input {args.surface_input}"]
-            or (not markers and args.surface_input == "scaled"),
-            "native Winding surface input mismatch",
-        )
+        quant_bench.check_surface_input(proc.stderr, args.surface_input)
     return {
         "backend": backend,
         "warmup_ms": times[: args.warmup],

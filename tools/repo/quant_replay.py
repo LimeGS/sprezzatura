@@ -266,6 +266,41 @@ def _tile(maps, pitch):
     }
 
 
+def stage_tile(root, recipe, maps, sign, power):
+    """Write one Winding tile and the native solve inputs for an offline diagnostic."""
+    grid = recipe["grid"]
+    spacing = grid["spacing_xyz"]
+    shape = tuple(grid["shape_zyx"])
+    root.mkdir()
+    tile = root / "tile.npz"
+    arrays = _tile(maps, spacing[0])
+    if power == 2:
+        arrays["feather"] *= arrays["feather"]
+    np.savez(tile, **arrays)
+    del arrays
+    manifest = root / "manifest.json"
+    write(
+        manifest,
+        {
+            "schema": "winding-tiles-v1",
+            "frame": recipe["frame"],
+            "spacing_xyz": spacing,
+            "voxel_um": spacing[0],
+            "tile_signs": [sign],
+            "tiles": [
+                {
+                    "id": "sample",
+                    "origin_xyz": grid.get("origin_xyz", [0, 0, 0]),
+                    "shape_zyx": shape,
+                    "path": tile.name,
+                    "sha256": digest(tile),
+                }
+            ],
+        },
+    )
+    write(root / "recipe.json", dict(recipe, winding_manifest=str(manifest)))
+
+
 def score_maps(binary, plan, raw, reference, candidate, output):
     """Score a pair of offline Winding maps. Never creates a deployment profile."""
     binary = Path(binary).resolve(strict=True)
@@ -310,34 +345,7 @@ def score_maps(binary, plan, raw, reference, candidate, output):
     exported = []
     for label, maps in (("bf16", reference), ("candidate", candidate)):
         root = output / label
-        root.mkdir()
-        tile = root / "tile.npz"
-        arrays = _tile(maps, spacing[0])
-        if label == "candidate" and power == 2:
-            arrays["feather"] *= arrays["feather"]
-        np.savez(tile, **arrays)
-        del arrays
-        manifest = root / "manifest.json"
-        write(
-            manifest,
-            {
-                "schema": "winding-tiles-v1",
-                "frame": recipe["frame"],
-                "spacing_xyz": spacing,
-                "voxel_um": spacing[0],
-                "tile_signs": [sign],
-                "tiles": [
-                    {
-                        "id": "sample",
-                        "origin_xyz": grid.get("origin_xyz", [0, 0, 0]),
-                        "shape_zyx": shape,
-                        "path": tile.name,
-                        "sha256": digest(tile),
-                    }
-                ],
-            },
-        )
-        write(root / "recipe.json", dict(recipe, winding_manifest=str(manifest)))
+        stage_tile(root, recipe, maps, sign, power if label == "candidate" else 1)
         for action, args in (
             ("run", ["--config", root / "recipe.json"]),
             ("verify", []),
@@ -512,6 +520,15 @@ def _winding_pages(plan: Path) -> dict[str, str]:
     return files
 
 
+def profile_schema(scale):
+    # Older production workers only accept v1 and ignore surface_input.
+    # Make it impossible for them to silently apply raw calibration to scaled CT.
+    if scale == "raw":
+        return "sprezzatura-precision-v2"
+    check(scale == "scaled", "unknown surface input")
+    return "sprezzatura-precision-v1"
+
+
 def _surface_input(metadata):
     # Legacy profiles always used scaled input, even if settings recorded
     # an unrelated ambient value for SPREZZATURA_NN_SURFACE_INPUT.
@@ -535,15 +552,13 @@ def replay(binary, worker, profile, plan, output):
     data, config = read(plan), read(profile)
     model, device = config["model"], config["device"]
     check(
-        config["schema"] == "sprezzatura-precision-v1"
-        and config["status"] == "validated"
-        and config["layers"]
-        and model in LIMITS,
+        config["status"] == "validated" and config["layers"] and model in LIMITS,
         "a validated quantized profile is required",
     )
     scale = _surface_input(config)
     check(
-        (model == "winding" or scale == "scaled")
+        config["schema"] == profile_schema(scale)
+        and (model == "winding" or scale == "scaled")
         and data.get("surface_input", scale) == scale,
         "invalid or conflicting surface input",
     )

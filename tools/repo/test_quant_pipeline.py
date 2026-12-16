@@ -137,6 +137,7 @@ class Pipeline(unittest.TestCase):
             )
         profile = qp.read(self.output / "profile.json")
         self.assertEqual(profile["settings"][key], "raw")
+        self.assertEqual(profile["schema"], "sprezzatura-precision-v2")
         self.assertEqual(profile["output_adapter"]["surface_input"], "raw")
         with self.assertRaisesRegex(ValueError, "inputs changed"):
             self.invoke("validate", "--distill")

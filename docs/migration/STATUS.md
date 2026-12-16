@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## BF16 kernel pilot
+
+The [paired CPU comparison](../guides/field/native-networks.md#paired-bf16-benchmark)
+measured 8.71× for Qual 64³ and 7.04× for Winding 32³ with a host-specific
+build, four threads and six timed passes per model. The portable build
+also improved in a single check. All tested maps matched byte for byte.
+The level-4 replay had no changed field levels and raster Dice 1.
+All 98 CPU CTest cases and 68 Python precision tests passed. Both SM 120
+test binaries built and skipped device execution. CUDA throughput,
+device geometry and Winding 192³ remain open. Production is unchanged.
+
 ## BF16 layer timing and geometry
 
 The [cost-ranked pilot](../guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4)

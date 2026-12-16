@@ -3,6 +3,17 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Winding input scale · 16 December 2026
+
+The [paired CPU study](../guides/field/winding-input.md) compares scaled
+and raw CT at fixed BF16 with the pinned Winding Surface V2 weights. The
+default remains scaled. The level 4 smoke test rejects the raw mesh at
+11.47% UV p95. Swapping only the explicit phase gradient reproduces rejection
+with both bands. SLIM still exceeds 2%. The same central CT with more context
+has no supported level 4 crossing in either arm. None of the four precision
+searches yielded a validated profile. Labelled multi-tile surfaces, a
+corrected upstream checkpoint and CUDA measurements remain open.
+
 ## Adaptive workers · 16 December 2026
 
 Native inference can use different CUDA devices with a common precision.

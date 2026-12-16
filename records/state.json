@@ -1,4 +1,22 @@
 {
+  "winding_input_study": {
+    "base": "31f4854fe605649a6da0e364acabcb45fec2d799",
+    "qualified": false,
+    "evidence": "evidence/winding-input.json",
+    "scope": "CPU Winding Surface V2, paired BF16 and independent FP8 and NVFP4 emulation",
+    "default_input": "scaled",
+    "validated_profiles": 0,
+    "uv_level_4": {
+      "scaled": "verified",
+      "raw": "rejected",
+      "limit": 0.02
+    },
+    "open": [
+      "Updated upstream checkpoint",
+      "Registered, labelled multi-tile evaluation",
+      "CUDA execution"
+    ]
+  },
   "adaptive_workers_74": {
     "base": "2cc4f61737d110f7cfe2785ab2ac7d997709d297",
     "qualified": false,

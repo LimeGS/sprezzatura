@@ -29,6 +29,9 @@ The imported components keep their own logs, for example the [Core changelog](co
   Direct GPU execution still needs qualification.
 
 ### Changed
+- Compare Winding CT scales at fixed BF16 and calibrate precision profiles
+  separately. The [offline diagnostic](docs/guides/field/winding-input.md)
+  measures phase spacing and isolates UV failures. The default remains scaled.
 - Verify paged Winding plans in both precision replays. Count packed buffers in
   the CUDA pool and preserve inference precision when retrying smaller batches.
 - Tune native CUDA inference within the configured batch limit on automatic device selection. Process independent sheet levels concurrently and retain receipt order.

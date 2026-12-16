@@ -6,6 +6,10 @@ This offline benchmark measures changes in network outputs. It does not change t
 precision of a production run. It uses the published Qual V2 and winding-surface
 V2 checkpoints pinned in `engine/src/nn/serve.hpp`. The worker rejects other files.
 
+For Winding, pass `--surface-input scaled` (default) or `--surface-input raw`
+to compare each precision with BF16 on the same input scale. Use the
+[paired CT study](winding-input.md) to compare the scales at fixed precision.
+
 ## Run
 
 Use a [native build](native-networks.md) with `WF_NN` enabled.

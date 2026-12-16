@@ -324,8 +324,12 @@ SPREZZATURA_NN_PRECISION_PROFILE="$PWD/winding-profile.json" SPREZZATURA_NN_PREC
 
 Use the native worker built with this version of the coordinator. Each invocation
 takes one device, batch size one, channel-first BF16 storage and the exact
-validated checkpoint, device and side. For Winding, use scaled input and ensure
-that every non-air padded window matches the calibrated side. For
+validated checkpoint, device and side. For Winding, match both the calibrated
+[input scale](winding-input.md) and the padded side on every non-air window.
+The default is `scaled`. A legacy profile without a top-level `surface_input`
+also means `scaled`, even if it captured a different environment setting.
+Only raw Winding uses `sprezzatura-precision-v2`. Older workers reject that
+schema. Calibration, adapter, profile, worker and replay must agree. For
 Qual, the border must match as well. The workflow passes the digest of the
 profile bytes to the Qual worker and records it in the receipt. Winding
 incorporates the digest in its device and implementation identities. A profile

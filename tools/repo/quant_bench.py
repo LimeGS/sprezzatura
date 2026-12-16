@@ -81,7 +81,7 @@ def main():
     if args.ridge_worker and (args.model != "qual" or args.border < 8):
         parser.error("ridge counts require Qual and a border of at least 8")
     shape = (len(args.cubes), 2 if args.model == "qual" else 5, side, side, side)
-    report = dict(model=args.model, side=side, border=args.border, device=args.device, windows=[])
+    report = {"model": args.model, "side": side, "border": args.border, "device": args.device, "windows": []}
     for key, file in (("checkpoint", args.checkpoint), ("binary", args.binary)):
         with file.open("rb") as stream:
             report[key + "_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -93,7 +93,7 @@ def main():
                 if len(ct) != side**3:
                     parser.error(f"{path} needs {side**3} bytes")
                 stream.write(ct)
-                report["windows"].append(dict(name=path.name, sha256=hashlib.sha256(ct).hexdigest()))
+                report["windows"].append({"name": path.name, "sha256": hashlib.sha256(ct).hexdigest()})
         for mode in ("bf16", "weights", "both"):
             path = directory / f"{mode}.bin"
             cmd = [args.binary.resolve(), args.device, args.model, args.checkpoint, str(side), mode]

@@ -7,6 +7,7 @@ external models, network, or scientific Python packages are needed.
 import argparse
 import ast
 import hashlib
+import itertools
 import json
 import math
 import struct
@@ -390,12 +391,39 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     require(fibres["checkpoint_sha256"] == digest(root / "qual.pt"), fibres)
     require(fibres["windows"]["predicted"] == 1 and count > 0, fibres)
     require(pairs[:8] == b"SPZPAIR1" and len(pairs) == 8 + count * 32, fibres)
-    for row in struct.iter_unpack("<8f", pairs[8:]):
+    # The ridge tracer can skip voxels and insert subvoxel bridge points.
+    # The pair ends at the first sampled point reaching the requested 3D arc.
+    require(fibres["pairs"]["lags_um"] == [32], fibres)
+    curves = (root / "fibres/fibres.bin").read_bytes()
+    require(curves[:8] == b"SPZFIBR1", fibres)
+    offset = 8
+    expected_pairs = []
+    while offset < len(curves):
+        family, size = struct.unpack_from("<BI", curves, offset)
+        offset += 5
+        require(family in (0, 1) and size >= 2, (family, size))
+        points = list(struct.iter_unpack("<3f", curves[offset : offset + 12 * size]))
+        require(len(points) == size, size)
+        offset += 12 * size
+        start, arc = points[0], 0.0
+        for a, b in itertools.pairwise(points):
+            arc += math.dist(a, b) * pitch[0]  # isotropic synthetic CT
+            if arc >= 32:
+                expected_pairs.append((start, b, family))
+                start, arc = b, 0.0
+    require(len(expected_pairs) == count, (expected_pairs, count))
+    for row, (a, b, family) in zip(
+        struct.iter_unpack("<7fI", pairs[8:]), expected_pairs, strict=True
+    ):
         require(
-            round(row[0]) == round(row[3]) == 23
-            and round(abs(row[5] - row[2])) == 4
-            and row[6] > 0,
-            row,
+            row[:3] == a
+            and row[3:6] == b
+            and round(a[0]) == round(b[0]) == 23
+            and abs(a[1] - 16) <= 4
+            and abs(b[1] - 16) <= 4
+            and 0 < row[6] <= 1
+            and row[7] == family,
+            (row, a, b, family),
         )
     (root / "plan/winding-surface").mkdir(parents=True)
     write(

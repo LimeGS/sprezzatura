@@ -54,9 +54,10 @@ struct SplitHeads {
         const bool rotate = t >= prefix;
         if (rotate) {
             const Size cell = t-prefix;
-            coords[0] = 2*((float(cell/(gh*gw))+.5f)/float(gd))-1;
-            coords[1] = 2*((float(cell/gw%gh)+.5f)/float(gh))-1;
-            coords[2] = 2*((float(cell%gw)+.5f)/float(gw))-1;
+            const Size gx = cell%gw, gy = (cell/gw)%gh, gz = cell/(gh*gw);
+            coords[0] = 2*((float(gz)+.5f)/float(gd))-1;
+            coords[1] = 2*((float(gy)+.5f)/float(gh))-1;
+            coords[2] = 2*((float(gx)+.5f)/float(gw))-1;
         }
         for (int which = 0; which < 2; ++which) {
             const Size first = (Size(which)*heads+head)*width;
@@ -178,8 +179,8 @@ struct Resize {
     Map from, to;
     Size d, h, w, od, oh, ow;
     WF_NN_FN float at(Size n, Size ci, Size z, Size yy, Size xx) const {
-        Size z0, z1, y0, y1, x0, x1;
-        float fz, fy, fx;
+        Size z0 = 0, z1 = 0, y0 = 0, y1 = 0, x0 = 0, x1 = 0;
+        float fz = 0.0f, fy = 0.0f, fx = 0.0f;
         linear_tap(z, d, od, &z0, &z1, &fz);
         linear_tap(yy, h, oh, &y0, &y1, &fy);
         linear_tap(xx, w, ow, &x0, &x1, &fx);

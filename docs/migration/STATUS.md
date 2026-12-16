@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## C++20 engine Wave-2 hardening · 15 December 2026
+
+Implemented Wave-2 mission-critical hardening items 7–12 and `engine/src/nn/` audit fixes against `main` `cf6ab212` without touching `components/`, `studio/`, `provenance/`, or `docs/specification.lock.json`. Added `WF_TSAN`, `WF_COVERAGE`, `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS`; removed global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leaks with concurrent stream testing in `engine/tests/sdk.cpp`; added descriptor-confined I/O (`engine/src/workflow/safe_io.hpp`) + `engine/tests/safe_io.cpp`; cleaned `-Wconversion -Wsign-conversion -Werror` across hardened targets with zero numerical changes; added `.clang-tidy` + `tools/ci/run_clang_tidy.py`; added 7 parser fuzz harnesses under `engine/fuzz/`; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving static library/SDK ABI compatibility; added `tools/ci/run_coverage.py` (`make coverage-native`), CI workflow checks in `.github/workflows/ci-fast.yml` and `.github/workflows/migration.yml`, and [C++20 coding standards](../ref/coding-standards.md).
+
+- Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON` (`103/103` post-merge CTest against `main` `cf6ab212`, including `workflow-safe_io`, concurrent `workflow-sdk`, `workflow-sdk-python`, `workflow-sdk-package`, `workflow-afv-bounded-pages`, `nn`, `nn-selftest-*`, and `7/7` `fuzz-*`), `tools/ci/run_clang_tidy.py` (`50/50` hardened TUs, `0` diagnostics), `RelWithDebInfo` ASan+UBSan+Fuzzers (`19/19` post-merge targeted tests passed across `7/7` `fuzz-*`, `nn`, `4/4` `nn-selftest-*`, `workflow-safe_io`, `workflow-sdk`, `workflow-events`, `workflow-afv`, `workflow-mcp`, `workflow-worker`, `workflow-queue`), `RelWithDebInfo` `-DWF_TSAN=ON` (`10/10` post-merge concurrent tests passed with zero data races/deadlocks), and `Debug` `-DWF_COVERAGE=ON` (`6/6` pre-merge targeted tests passed, `tools/ci/run_coverage.py`: `17.04%`, `6635/38943` lines across `185` files and `119` `.gcda` artifacts).
+- Open checks: `make docs-check` (Doxygen 1.9+ unavailable on this VM), CUDA builds (`-DWF_CUDA=ON`), macOS `arm64`, Clang `-DWF_LIBFUZZER=ON` libFuzzer runtime (`libclang_rt.fuzzer-x86_64.a` absent on VM), and GitHub repository settings (branch protection on `main` + second CPU runner).
+
 ## Worker fixes after #66 · 15 December 2026
 
 The [SDK-122 regression](../../engine/tests/sdk.cpp) detected temporary replacement

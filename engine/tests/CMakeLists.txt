@@ -57,7 +57,7 @@ if(WF_WORKFLOW)
       retained patch_keys chunk_ledger
       disk traces field_inputs orientation product_inputs sheet_checks query_checks
       lasagna_export guide patches predicates topology surface_charts coherence
-      handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation
+      handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation safe_io
       splice spiral_quality surface_audit recovery range arrays events error_text
       fetch observations solve tile_merge afv fibre_pairs qual mesh slim_cpu spiral render workflow
       prediction winding_import scroll sweeps stream_verify turn stitch
@@ -67,7 +67,7 @@ if(WF_WORKFLOW)
     wf_flags(workflow_${unit}_test)
     add_test(NAME workflow-${unit} COMMAND workflow_${unit}_test)
   endforeach()
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT WF_SANITIZE)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT WF_SANITIZE AND NOT WF_TSAN)
     add_test(NAME workflow-afv-bounded-pages COMMAND bash -ec
              "ulimit -Sv 45056 && exec \"$1\" --pages" bash $<TARGET_FILE:workflow_afv_test>)
   endif()
@@ -111,10 +111,9 @@ if(TARGET sprezzatura_sdk)
   set_target_properties(sdk_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
   wf_flags(sdk_test)
   add_test(NAME workflow-sdk COMMAND sdk_test "${CMAKE_BINARY_DIR}/sdk-test" $<TARGET_FILE:sprezzatura_sdk>)
-
   # The standalone archive and CPU image carry only the native test harness.
   # A full checkout requires both the binding and its test, plus the interpreter.
-  if(WF_SANITIZE)
+  if(WF_SANITIZE OR WF_TSAN)
     message(STATUS "Check Python bindings and extracted packages separately with the release build.")
   elseif(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
     if(NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/src/sprezzatura/workflow.py" OR

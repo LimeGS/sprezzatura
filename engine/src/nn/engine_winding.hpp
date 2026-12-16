@@ -27,7 +27,10 @@ WindingNodes Engine<Exec>::winding_nodes(const Tensor& band, const Tensor& norma
     // scipy.ndimage.gaussian_filter(sigma=1, mode="nearest")
     std::vector<double> kernel(9);
     double sum = 0;
-    for (int k = -4; k <= 4; ++k) sum += kernel[std::size_t(k+4)] = std::exp(-.5*double(k)*double(k));
+    for (std::size_t idx = 0; idx < 9; ++idx) {
+        const int k = static_cast<int>(idx) - 4;
+        sum += kernel[idx] = std::exp(-.5*double(k)*double(k));
+    }
     for (auto& value : kernel) value /= sum;
     const auto weights = store(kernel);
     auto smooth = buffer<double>(3*v), scratch = buffer<double>(3*v);

@@ -4,8 +4,10 @@
 #include <cuda_runtime.h>
 #include <cudnn.h>
 
+#include <charconv>
 #include <cstdio>
-#include <cstdlib>
+#include <limits>
+#include <string_view>
 
 namespace {
 
@@ -15,20 +17,30 @@ struct Mode {
     std::size_t bytes;
 };
 
+bool parse_int(const char* text, int& value, int min_v, int max_v) {
+    if (!text) return false;
+    const std::string_view sv(text);
+    const char* end = sv.data() + sv.size();
+    const auto res = std::from_chars(sv.data(), end, value);
+    return res.ec == std::errc{} && res.ptr == end && value >= min_v && value <= max_v;
+}
+
 // Best measured time in milliseconds, or a negative value with the reason on stdout.
 double measure(cudnnHandle_t handle, const Mode& mode, bool last, int channels, int width) {
-    cudnnTensorDescriptor_t x, y;
-    cudnnFilterDescriptor_t filter;
-    cudnnConvolutionDescriptor_t conv;
-    cudnnCreateTensorDescriptor(&x); cudnnCreateTensorDescriptor(&y);
-    cudnnCreateFilterDescriptor(&filter); cudnnCreateConvolutionDescriptor(&conv);
+    cudnnTensorDescriptor_t x = nullptr, y = nullptr;
+    cudnnFilterDescriptor_t filter = nullptr;
+    cudnnConvolutionDescriptor_t conv = nullptr;
+    cudnnStatus_t status = cudnnCreateTensorDescriptor(&x);
+    if (status == CUDNN_STATUS_SUCCESS) status = cudnnCreateTensorDescriptor(&y);
+    if (status == CUDNN_STATUS_SUCCESS) status = cudnnCreateFilterDescriptor(&filter);
+    if (status == CUDNN_STATUS_SUCCESS) status = cudnnCreateConvolutionDescriptor(&conv);
     const int dims[5] = {1, channels, width, width, width}, kernel[5] = {channels, channels, 3, 3, 3};
     const int pad[3] = {1, 1, 1}, unit[3] = {1, 1, 1};
     const int plane = width*width*width;
     const int first[5] = {channels*plane, plane, width*width, width, 1};
     const int final[5] = {channels*plane, 1, width*width*channels, width*channels, channels};
     double best = -1;
-    cudnnStatus_t status = cudnnSetTensorNdDescriptor(x, mode.type, 5, dims, last ? final : first);
+    if (status == CUDNN_STATUS_SUCCESS) status = cudnnSetTensorNdDescriptor(x, mode.type, 5, dims, last ? final : first);
     if (status == CUDNN_STATUS_SUCCESS) status = cudnnSetTensorNdDescriptor(y, mode.type, 5, dims, last ? final : first);
     if (status == CUDNN_STATUS_SUCCESS)
         status = cudnnSetFilterNdDescriptor(filter, mode.type, last ? CUDNN_TENSOR_NHWC : CUDNN_TENSOR_NCHW, 5, kernel);
@@ -41,29 +53,36 @@ double measure(cudnnHandle_t handle, const Mode& mode, bool last, int channels, 
         status = cudnnFindConvolutionForwardAlgorithm(handle, x, filter, conv, y, CUDNN_CONVOLUTION_FWD_ALGO_COUNT,
                                                       &count, results);
         for (int i = 0; status == CUDNN_STATUS_SUCCESS && i < count; ++i)
-            if (results[i].status == CUDNN_STATUS_SUCCESS && (best < 0 || results[i].time < best)) best = results[i].time;
+            if (results[i].status == CUDNN_STATUS_SUCCESS && (best < 0 || double(results[i].time) < best))
+                best = double(results[i].time);
         if (status == CUDNN_STATUS_SUCCESS && best < 0 && count > 0) status = results[0].status;
     }
     if (best < 0) std::printf("%-5s %-13s refused: %s\n", mode.name, last ? "channel-last" : "channel-first",
                               cudnnGetErrorString(status));
-    cudnnDestroyTensorDescriptor(x); cudnnDestroyTensorDescriptor(y);
-    cudnnDestroyFilterDescriptor(filter); cudnnDestroyConvolutionDescriptor(conv);
+    if (x) cudnnDestroyTensorDescriptor(x);
+    if (y) cudnnDestroyTensorDescriptor(y);
+    if (filter) cudnnDestroyFilterDescriptor(filter);
+    if (conv) cudnnDestroyConvolutionDescriptor(conv);
     return best;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    const int device = argc > 1 ? std::atoi(argv[1]) : 0;
-    const int channels = argc > 2 ? std::atoi(argv[2]) : 64, width = argc > 3 ? std::atoi(argv[3]) : 96;
-    if (channels < 1 || channels > 1024 || width < 8 || width > 256) {
+    int device = 0, channels = 64, width = 96;
+    if (argc > 4 || (argc > 1 && !parse_int(argv[1], device, 0, std::numeric_limits<int>::max())) ||
+        (argc > 2 && !parse_int(argv[2], channels, 1, 1024)) ||
+        (argc > 3 && !parse_int(argv[3], width, 8, 256))) {
         std::fprintf(stderr, "usage: sprezzatura-nn-fp8 [DEVICE [CHANNELS [WIDTH]]]\n");
         return 2;
     }
     if (cudaSetDevice(device) != cudaSuccess) { std::fprintf(stderr, "no CUDA device %d\n", device); return 1; }
-    cudaDeviceProp properties;
-    cudaGetDeviceProperties(&properties, device);
-    cudnnHandle_t handle;
+    cudaDeviceProp properties{};
+    if (cudaGetDeviceProperties(&properties, device) != cudaSuccess) {
+        std::fprintf(stderr, "cannot inspect CUDA device %d\n", device);
+        return 1;
+    }
+    cudnnHandle_t handle = nullptr;
     if (cudnnCreate(&handle) != CUDNN_STATUS_SUCCESS) { std::fprintf(stderr, "cuDNN did not start\n"); return 1; }
     std::printf("%s, compute capability %d.%d, cuDNN %zu\n", properties.name, properties.major, properties.minor,
                 cudnnGetVersion());
@@ -79,7 +98,7 @@ int main(int argc, char** argv) {
             if (best < 0 || time < best) best = time;
         }
     cudnnDestroy(handle);
-    if (fp8 < 0) std::printf("RESULT fp8 3D convolution is not available here\n");
+    if (fp8 <= 0 || fp32 <= 0) std::printf("RESULT fp8 3D convolution is not available here\n");
     else std::printf("RESULT fp8 is %.2fx float32 and %.2fx bfloat16\n", fp32/fp8, bf16 > 0 ? bf16/fp8 : 0.0);
     return 0;
 }

@@ -103,9 +103,16 @@ FieldSystem::FieldSystem(const wf_field_input_v1& p, const detail::FieldReplay* 
         const auto row = [&](size_t i) {
             return std::span(p.data, p.nnz).subspan(p.indptr[i], p.indptr[i + 1] - p.indptr[i]);
         };
-        require(extra ? extra->anchor() : constraints && absolute_witness(p.rows, p.row_weights, p.groups, row),
-                "missing or unresolved absolute constraint gauge");
-        const auto response = extra ? extra->matvec(Vector(p.nodes,1)) : constraints->matvec(Vector(p.nodes, 1));
+        Vector response;
+        if (extra) {
+            require(extra->anchor(), "missing or unresolved absolute constraint gauge");
+            response = extra->matvec(Vector(p.nodes, 1));
+        } else {
+            if (!constraints.has_value() || !absolute_witness(p.rows, p.row_weights, p.groups, row)) {
+                throw std::invalid_argument("missing or unresolved absolute constraint gauge");
+            }
+            response = constraints->matvec(Vector(p.nodes, 1));
+        }
         require(std::any_of(response.begin(), response.end(), [](double x) { return x != 0; }),
                 "absolute constraint gauge lost in normal equations");
     }

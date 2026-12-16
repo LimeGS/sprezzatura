@@ -54,7 +54,7 @@ python tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output ben
 
 Select stages with `--stages fibres,winding,coarse`. List several devices,
 for example `--device cuda:0,cuda:1`, to measure two GPUs. Set
-`WF_CUDA_CELL_ROWS=1` and `--coarse-dtype` to compare solver variants.
+`WF_CUDA_CELL_ROWS=0` or `1` and `--coarse-dtype` to compare solver variants.
 Use `--at Z,Y,X` to move the real crop from the scan centre to another
 region with papyrus.
 

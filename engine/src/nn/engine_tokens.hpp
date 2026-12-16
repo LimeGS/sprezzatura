@@ -17,6 +17,8 @@ struct AttentionTimes {
         const char* text = std::getenv("SPREZZATURA_NN_PROFILE");
         on = text && text[0] == '1' && !text[1];
     }
+    AttentionTimes(const AttentionTimes&) = delete;
+    AttentionTimes& operator=(const AttentionTimes&) = delete;
     void lap(int stage) {
         const auto now = std::chrono::steady_clock::now();
         if (stage >= 0) seconds[stage] += std::chrono::duration<double>(now-last).count();
@@ -26,9 +28,9 @@ struct AttentionTimes {
         if (!on || !(narrow+wide+fused)) return;
         const char* names[7]{"split heads", "scores product", "row maximum", "exponential", "values product", "join heads",
                               "fused attention"};
-        std::fprintf(stderr, "sprezzatura-nn attention stages: %zu fused calls, %zu with float16 scores, %zu with float32 scores\n",
-                     fused, narrow, wide);
-        for (int i = 0; i < 7; ++i) std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
+        (void)std::fprintf(stderr, "sprezzatura-nn attention stages: %zu fused calls, %zu with float16 scores, %zu with float32 scores\n",
+                           fused, narrow, wide);
+        for (int i = 0; i < 7; ++i) (void)std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
     }
 };
 // Bytes of the scores of one chunk of query rows: 1 GiB, or SPREZZATURA_NN_ATTENTION_MIB.
@@ -36,7 +38,12 @@ struct AttentionTimes {
 inline std::size_t score_bytes() {
     static const std::size_t bytes = [] {
         const char* text = std::getenv("SPREZZATURA_NN_ATTENTION_MIB");
-        const long asked = text ? std::atol(text) : 0;
+        long asked = 0;
+        if (text && *text) {
+            char* end = nullptr;
+            const long parsed = std::strtol(text, &end, 10);
+            if (end != text && *end == '\0') asked = parsed;
+        }
         return std::size_t(asked >= 1 && asked <= 4096 ? asked : 1024) << 20;
     }();
     return bytes;
@@ -103,8 +110,8 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
         try {
             return attend(qkv, q_weight, k_weight, eps, r, true);
         } catch (const std::runtime_error& error) {
-            std::fprintf(stderr, "sprezzatura-nn: FP16 attention failed (%s), retrying scores in FP32\n",
-                         error.what());
+            (void)std::fprintf(stderr, "sprezzatura-nn: FP16 attention failed (%s), retrying scores in FP32\n",
+                               error.what());
             narrow_scores = false;
         }
     }

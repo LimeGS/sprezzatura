@@ -138,16 +138,21 @@ Director principal(std::array<double, 6> packed) {
 template<class T>
 void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
                    bool derivative, std::vector<T>& scratch) {
+    require(sigma >= 0, "negative Gaussian sigma");
     const int radius = 4 * sigma;
-    Doubles kernel(2 * radius + 1);
+    const auto count = 2 * static_cast<std::size_t>(radius) + 1;
+    Doubles kernel(count);
     double total = 0;
-    for (int i = -radius; i <= radius; ++i) {
+    for (std::size_t idx = 0; idx < count; ++idx) {
+        const int i = static_cast<int>(idx) - radius;
         const double x = double(i) / sigma;
-        total += kernel[i + radius] = std::exp(-0.5 * x * x);
+        total += kernel[idx] = std::exp(-0.5 * x * x);
     }
-    for (int i = -radius; i <= radius; ++i)
-        kernel[i + radius] = kernel[i + radius] / total *
-                              (derivative ? double(i) / (sigma * sigma) : 1.);
+    for (std::size_t idx = 0; idx < count; ++idx) {
+        const int i = static_cast<int>(idx) - radius;
+        kernel[idx] = kernel[idx] / total *
+                      (derivative ? double(i) / (sigma * sigma) : 1.);
+    }
     scratch.assign(values.size(), T{});
     const auto width = static_cast<std::ptrdiff_t>(s[axis]);
     const std::size_t inner = stride(s, 2 - axis);
@@ -155,10 +160,11 @@ void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
     for (std::size_t outer = 0; outer < values.size(); outer += line) {
         auto* dest = scratch.data() + outer;
         const auto* src = values.data() + outer;
-        for (int k = -radius; k <= radius; ++k) {
-            const auto coefficient = static_cast<T>(kernel[k + radius]);
+        for (std::size_t idx = 0; idx < count; ++idx) {
+            const int k = static_cast<int>(idx) - radius;
+            const auto coefficient = static_cast<T>(kernel[idx]);
             const auto begin = std::min(line, std::size_t(std::max(0, -k)) * inner);
-            const auto end = std::max<std::ptrdiff_t>(0, width - std::max(0, k)) * inner;
+            const auto end = static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, width - std::max(0, k))) * inner;
             const auto delta = k * static_cast<std::ptrdiff_t>(inner);
             for (std::size_t j = 0; j < begin; ++j) dest[j] += coefficient * src[j % inner];
             for (std::size_t j = begin; j < end; ++j)
@@ -173,8 +179,8 @@ void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
 template<class T>
 void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -1) {
     std::vector<T> scratch;
-    for (int axis = 0; axis < 3; ++axis)
-        gaussian_axis(values, shape, axis, sigma, derivative == axis, scratch);
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        gaussian_axis(values, shape, axis, sigma, derivative == static_cast<int>(axis), scratch);
 }
 
 // Otsu uses one bin per distinct integer intensity or 256 equal-width bins
@@ -197,7 +203,12 @@ double otsu(Doubles samples, const std::string& dtype) {
         require(width > 0 && std::isfinite(width), "unrepresentable CT histogram");
         counts.resize(256);
         for (int i = 0; i < 256; ++i) bins.push_back(lo + (i + 0.5) * width);
-        for (double v : samples) ++counts[std::min<std::size_t>(255, (v - lo) / width)];
+        for (double v : samples) {
+            const double scaled = (v - lo) / width;
+            const auto bin = scaled >= 255.0 ? std::size_t{255}
+                                             : static_cast<std::size_t>(std::max(0.0, scaled));
+            ++counts[bin];
+        }
     }
     double sum = 0;
     for (std::size_t i = 0; i < bins.size(); ++i) sum += counts[i] * bins[i];
@@ -205,7 +216,7 @@ double otsu(Doubles samples, const std::string& dtype) {
     for (std::size_t i = 0; i + 1 < bins.size(); ++i) {
         left_sum += bins[i] * counts[i];
         left += counts[i];
-        const double right = samples.size() - left;
+        const double right = static_cast<double>(samples.size()) - left;
         if (!left || !right) continue;
         const double delta = left_sum / left - (sum - left_sum) / right;
         const double score = left * right * delta * delta;
@@ -244,7 +255,7 @@ float sample(const Floats& material, Shape s, Shape pos, const FVec& n, float si
         const double at = std::clamp(double(pos[j]) + sign*n[j], 0., double(s[j] - 1));
         lo[j] = static_cast<std::size_t>(at);
         hi[j] = std::min(lo[j] + 1, s[j] - 1);
-        frac[j] = static_cast<float>(at - lo[j]);
+        frac[j] = static_cast<float>(at - static_cast<double>(lo[j]));
     }
     float value = 0;
     for (unsigned k = 0; k < 8; ++k) {
@@ -260,7 +271,7 @@ std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
     std::array<Floats, 6> tensors;
     {
         std::array<Floats, 3> gradients{material, material, material};
-        for (int a = 0; a < 3; ++a) gaussian(gradients[a], s, 1, a);
+        for (std::size_t a = 0; a < 3; ++a) gaussian(gradients[a], s, 1, static_cast<int>(a));
         std::size_t k = 0;
         for (std::size_t a = 0; a < 3; ++a)
             for (std::size_t b = a; b < 3; ++b) {
@@ -279,7 +290,7 @@ std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
                                   tensors[3][i], tensors[4][i], tensors[5][i]});
         coherent[i] = coherent[i] > 0.02f && p.anisotropy > 0.3;
         if (coherent[i])
-            for (int d = 0; d < 3; ++d) normals[i][d] = static_cast<float>(p.axis[d]);
+            for (std::size_t d = 0; d < 3; ++d) normals[i][d] = static_cast<float>(p.axis[d]);
     }
     return normals;
 }
@@ -290,7 +301,7 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
     Shape s = extent;
     for (auto& n : s) n += 2 * halo;
     Floats material(size(s));
-    auto source = [&](std::size_t coord, int axis) {
+    auto source = [&](std::size_t coord, std::size_t axis) {
         return std::clamp(start[axis] + coord, halo, shape[axis] - 1 + halo) - halo;
     };
     for (std::size_t z = 0; z < s[0]; ++z)
@@ -320,7 +331,7 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
                 const auto idx = offset(s, z+halo, y+halo, x+halo);
                 if (coherent[idx] <= 0.2f) continue;
                 Vec world{};
-                for (int axis = 0; axis < 3; ++axis)
+                for (std::size_t axis = 0; axis < 3; ++axis)
                     world[axis] = normal[idx][2 - axis] / geo.spacing[axis];
                 const double norm = length(world);
                 const double rate = density[idx] * norm;
@@ -331,7 +342,7 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
                 out.mask.data[dst] = 1;
                 // Reuse weights and target as staging for density and signed normals.
                 out.weights.data[dst] = as_float(rate);
-                for (int d = 0; d < 3; ++d)
+                for (std::size_t d = 0; d < 3; ++d)
                     out.target.data[dst*3+d] = as_float(world[d] / norm);
             }
 }
@@ -351,7 +362,7 @@ void orient_classical(Observations& result, Shape s, const Geometry& geo, double
         auto value=raw(i);
         result.mask.data[i]=summary.project(value,s,i,geo,step,0);
         result.weights.data[i]=value[3];
-        std::copy_n(value.begin(),3,result.target.data.begin()+3*i);
+        std::copy_n(value.begin(),3,result.target.data.begin()+static_cast<std::ptrdiff_t>(3*i));
         observed |= result.mask.data[i]!=0;
     }
     require(observed, "no oriented sheets in observation grid");
@@ -400,7 +411,7 @@ void erode_support(Observations& out, Shape shape, const Array& validity) {
         if (!current[i]) {
             out.mask.data[i] = 0;
             out.weights.data[i] = 1.e-3f;
-            std::fill_n(out.target.data.begin()+3*i, 3, 0.);
+            std::fill_n(out.target.data.begin()+static_cast<std::ptrdiff_t>(3*i), 3, 0.);
         }
 }
 
@@ -408,10 +419,10 @@ void erode_support(Observations& out, Shape shape, const Array& validity) {
 // Only the local orientation decision uses the Gaussian-smoothed derivative.
 float feather_at(Shape at, Shape shape, Shape lo={}) {
     double w = 1;
-    for (int d = 0; d < 3; ++d) {
+    for (std::size_t d = 0; d < 3; ++d) {
         const auto local = at[d] - lo[d];
-        const double span = std::clamp(shape[d] / 4., 1., 16.);
-        const double edge = 0.5 + std::min(local, shape[d] - 1 - local);
+        const double span = std::clamp(static_cast<double>(shape[d]) / 4., 1., 16.);
+        const double edge = 0.5 + static_cast<double>(std::min(local, shape[d] - 1 - local));
         w *= std::clamp(edge / span, 1.e-3, 1.);
     }
     return static_cast<float>(w);
@@ -442,7 +453,7 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
     // A cropped reduced tile may be one node thick; the others need neighbours.
     const auto shape = tile.gradient ? thin_shape(phase) : scalar_shape(phase);
     const auto count = phase.data.size();
-    for (int d = 0; d < 3; ++d)
+    for (std::size_t d = 0; d < 3; ++d)
         require(shape[d] <= output[d] && tile.offset_zyx[d] <= output[d] - shape[d],
                 "winding tile is outside the output lattice");
     require(probability.shape == phase.shape && probability.data.size() == count,
@@ -473,7 +484,7 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
             const Vec raw{normal.data[3*i], normal.data[3*i+1], normal.data[3*i+2]};
             const double length_n = length(raw);
             require(std::isfinite(length_n), "winding normal overflow");
-            for (int d = 0; d < 3; ++d) {
+            for (std::size_t d = 0; d < 3; ++d) {
                 out.gradients[i][d] = tile.gradient->data[3*i+d];
                 require(std::isfinite(out.gradients[i][d]), "winding gradient overflow");
                 if (length_n > 1.e-8) out.normals[i][d] = static_cast<float>(raw[d] / length_n);
@@ -482,7 +493,7 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
         return out;
     }
     Doubles smooth(count), score(count);
-    for (int d = 0; d < 3; ++d) {
+    for (std::size_t d = 0; d < 3; ++d) {
         const auto delta = stride(shape, d);
         const auto width = shape[2-d];
         for (std::size_t i = 0; i < count; ++i) {
@@ -508,7 +519,7 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
             score[i] = 0;
             continue;
         }
-        for (int d = 0; d < 3; ++d)
+        for (std::size_t d = 0; d < 3; ++d)
             out.normals[i][d] = static_cast<float>(raw[d] / length_n);
         score[i] /= length_n;
         require(std::isfinite(score[i]), "winding orientation overflow");
@@ -538,7 +549,7 @@ void visit(Shape lo, Shape end, Visit take) {
 // either input does not influence the score. A one-node overlap has no volume.
 double coupling(const Tile& a, const Tile& b) {
     Shape lo{}, end{};
-    for (int d = 0; d < 3; ++d) {
+    for (std::size_t d = 0; d < 3; ++d) {
         lo[d] = std::max(a.lo[d], b.lo[d]);
         end[d] = std::min(a.lo[d] + a.shape[d], b.lo[d] + b.shape[d]);
         if (end[d] <= lo[d] + 1) return 0;
@@ -725,14 +736,14 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
     for (std::size_t t = 0; t < tiles.size(); ++t) {
         const auto& tile = tiles[t];
         Shape end{};
-        for (int d = 0; d < 3; ++d) end[d] = tile.lo[d] + tile.shape[d];
+        for (std::size_t d = 0; d < 3; ++d) end[d] = tile.lo[d] + tile.shape[d];
         visit(tile.lo, end, [&](Shape at) {
             const auto i = tile.index(at), dst = offset(shape, at[0], at[1], at[2]);
             const auto& g = tile.gradients[i];
             const auto& n = tile.normals[i];
             const double p = tile.probability[i], w = tile.feather(at);
             const double projected = std::max(0., g[0]*n[0] + g[1]*n[1] + g[2]*n[2]);
-            for (int d = 0; d < 3; ++d)
+            for (std::size_t d = 0; d < 3; ++d)
                 out.target.data[3*dst+d] += signs[t]*w*((1-p)*g[d] + p*projected*n[d]);
             out.weights.data[dst] += w*p;
             summed[dst] += w;
@@ -743,12 +754,12 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
         require(summed[i] > 1.e-12, "winding tiles do not cover the requested lattice");
         const float probability = as_float(out.weights.data[i] / summed[i]);
         Vec g{};
-        for (int d = 0; d < 3; ++d) g[d] = as_float(out.target.data[3*i+d] / summed[i]);
+        for (std::size_t d = 0; d < 3; ++d) g[d] = as_float(out.target.data[3*i+d] / summed[i]);
         const double mag = length(g);
         const bool valid = probability >= 0.2f && mag > 1.e-7;
         out.mask.data[i] = valid;
         out.weights.data[i] = valid ? 1 : 1.e-3f;
-        for (int d = 0; d < 3; ++d) {
+        for (std::size_t d = 0; d < 3; ++d) {
             // The scientific CLI rounds normals and density separately before
             // multiplying them in its tile-sync orientation path.
             const float value = valid ? as_float(g[d] / mag) * as_float(mag) : 0;
@@ -807,7 +818,7 @@ Records winding_core(const Array& probability,const Array& normal,const Array& p
     Records raw;
     raw.reserve(extent[0]*extent[1]*extent[2]);
     Shape end;
-    for (int d=0;d<3;++d) end[d]=start[d]+extent[d];
+    for (std::size_t d=0;d<3;++d) end[d]=start[d]+extent[d];
     visit(start,end,[&](Shape at) {
         const auto i=tile.index(at);
         const auto& n=tile.normals[i];
@@ -825,9 +836,9 @@ void Summary::accumulate(const Record& r,Shape s,std::size_t i,bool winding) {
     } else if (r[3]>0) {
         ++count;
         std::size_t k=0;
-        for (int a=0;a<3;++a) {
-            centre[a]+=(i/stride(s,a))%s[2-a];
-            for (int b=a;b<3;++b) matrix[k++]+=r[a]*r[b];
+        for (std::size_t a=0;a<3;++a) {
+            centre[a]+=static_cast<double>((i/stride(s,a))%s[2-a]);
+            for (std::size_t b=a;b<3;++b) matrix[k++]+=r[a]*r[b];
         }
     }
 }
@@ -838,7 +849,7 @@ void Summary::finish(bool winding) {
         return;
     }
     require(count!=0,"no supported sheets in observation grid");
-    for (double& c:centre) c/=count;
+    for (double& c:centre) c/=static_cast<double>(count);
     auto director=principal(matrix);
     axis=director.axis;
     concentration=director.concentration;
@@ -856,20 +867,20 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
         if (sign==mosaic) {
             require(r[4]>1.e-12,"uncovered winding node");
             probability=as_float(r[3]/r[4]);
-            for (int d=0;d<3;++d) g[d]=as_float(r[d]/r[4]);
+            for (std::size_t d=0;d<3;++d) g[d]=as_float(r[d]/r[4]);
         } else {
             const double direction=std::abs(r[7])>1.e-6 ? r[7] : fallback;
-            if (direction<0) for(int d=0;d<3;++d) r[d]=-r[d];
+            if (direction<0) for(std::size_t d=0;d<3;++d) r[d]=-r[d];
             const Shape at{i/(s[1]*s[2]),i/s[2]%s[1],i%s[2]};
             const double p=r[3], w=feather_at(at,s);
             const double projected=std::max(0.,r[4]*r[0]+r[5]*r[1]+r[6]*r[2]);
-            for (int d=0;d<3;++d)
+            for (std::size_t d=0;d<3;++d)
                 g[d]=as_float(sign*w*((1-p)*r[4+d]+p*projected*r[d])/w);
             probability=as_float(w*p/w);
         }
         const double mag=length(g);
         valid=probability>=0.2f && mag>1.e-7;
-        for (int d=0;d<3;++d) {
+        for (std::size_t d=0;d<3;++d) {
             const float value=valid ? as_float(g[d]/mag)*as_float(mag) : 0;
             r[d]=as_float(step*value);
         }
@@ -883,10 +894,10 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
             for (double& component:direction) component/=mag;
         }
         double score=0;
-        for (int d=0;d<3;++d) score+=r[d]*direction[d];
+        for (std::size_t d=0;d<3;++d) score+=r[d]*direction[d];
         valid=r[3]>0 && std::abs(score)>0.15;
         const double scale=valid ? std::copysign(step*r[3],score) : 0;
-        for (int d=0;d<3;++d) r[d]=as_float(scale*r[d]);
+        for (std::size_t d=0;d<3;++d) r[d]=as_float(scale*r[d]);
     }
     r[3]=valid ? 1 : 1.e-3f;
     return valid;
@@ -951,7 +962,7 @@ Observations orient_maps(Observations raw, const Geometry& geo, double step) {
         if (raw.mask.data[i]) {
             require(raw.weights.data[i] > 0, "positive supported density required");
         } else {
-            std::fill_n(raw.target.data.begin() + 3*i, 3, 0.);
+            std::fill_n(raw.target.data.begin() + static_cast<std::ptrdiff_t>(3*i), 3, 0.);
             raw.weights.data[i] = 1.e-3f;
         }
     }

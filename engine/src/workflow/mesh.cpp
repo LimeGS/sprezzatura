@@ -287,6 +287,42 @@ Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometr
     return builder.finish();
 }
 
+Array guard_jumps(const Array& field, const Array& mask, double max_cell_span, std::size_t* excised) {
+    require(field.shape.size() == 3 && field.data.size() == field.shape[0]*field.shape[1]*field.shape[2],
+            "jump guard requires a ZYX field");
+    require(mask.shape.empty() || (mask.shape == field.shape && mask.data.size() == field.data.size()),
+            "jump guard mask must match the field");
+    require(std::isfinite(max_cell_span) && max_cell_span > 0, "jump guard span must be finite and positive");
+    const Index nz = field.shape[0], ny = field.shape[1], nx = field.shape[2];
+    Array out{field.shape, mask.shape.empty() ? std::vector<double>(field.data.size(), 1.0) : mask.data};
+    std::vector<char> cut(field.data.size(), 0);
+    const auto at = [&](Index z, Index y, Index x) { return (z*ny + y)*nx + x; };
+    for (Index z = 0; z + 1 < nz; ++z)
+        for (Index y = 0; y + 1 < ny; ++y)
+            for (Index x = 0; x + 1 < nx; ++x) {
+                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                bool supported = true;
+                for (Index c = 0; c < 8 && supported; ++c) {
+                    const Index k = at(z + (c & 1), y + ((c >> 1) & 1), x + ((c >> 2) & 1));
+                    const double v = field.data[k];
+                    supported = out.data[k] != 0 && std::isfinite(v);
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+                if (!supported || hi - lo <= max_cell_span) continue;
+                for (Index c = 0; c < 8; ++c)
+                    cut[at(z + (c & 1), y + ((c >> 1) & 1), x + ((c >> 2) & 1))] = 1;
+            }
+    Index count = 0;
+    for (Index k = 0; k < cut.size(); ++k)
+        if (cut[k] && out.data[k] != 0) {
+            out.data[k] = 0;
+            ++count;
+        }
+    if (excised) *excised = count;
+    return out;
+}
+
 namespace {
 Index obj_index(std::string_view token, Index count) {
     long long k = 0;

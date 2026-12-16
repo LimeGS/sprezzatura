@@ -10,6 +10,13 @@ namespace wf::flow {
 /// Linear interpolation on six conforming tetrahedra per supported ZYX cell.
 /// The default constructed mask denotes full support. Normals point uphill.
 Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometry, double level);
+/// Clear the support of all eight corners of each fully supported ZYX cell
+/// whose field range exceeds max_cell_span. A sheet jump then cannot bridge
+/// two sheets inside one cell. The default constructed mask denotes full support.
+/// The result is a binary mask with the field shape. excised receives the
+/// number of cleared nodes.
+Array guard_jumps(const Array& field, const Array& mask, double max_cell_span,
+                  std::size_t* excised = nullptr);
 
 /// Indexed triangles only. Texture coordinates, if present, must be per vertex.
 /// The writer publishes a new file without replacing an existing artifact.

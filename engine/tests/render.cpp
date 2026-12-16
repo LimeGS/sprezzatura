@@ -197,6 +197,35 @@ void run(const Path& root) {
     ct.shape[0] = std::numeric_limits<std::size_t>::max();
     reject([&]{ export_tifxyz(root / "invalid", grid, geometry, ct, offsets); });
 }
+void render_clearance() {
+    const Geometry geometry{{0,0,0},{1,1,1}};
+    Array field{{4,4,4},{}};
+    for (int z = 0; z < 4; ++z)
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) field.data.push_back(0.1 * x);
+    const auto make = [] {
+        Grid g{{{2,2,3},{}},{{2,2,3},{}},{{2,2},{1,1,1,1}}};
+        for (int i = 0; i < 4; ++i) {
+            g.xyz.data.insert(g.xyz.data.end(), {0.5 + i * 0.5, 1.5, 1.5});
+            g.normals.data.insert(g.normals.data.end(), {1, 0, 0});
+        }
+        return g;
+    };
+    auto near = make();
+    check(clear_render_offsets(near, field, {}, geometry, 1.0, {-2.0, 0.0, 2.0}, 0.5) == 0);
+    check(near.mask.data == std::vector<double>{1, 1, 1, 1});
+    auto far = make();
+    check(clear_render_offsets(far, field, {}, geometry, 1.0, {-6.0, 6.0}, 0.5) == 4);
+    check(far.mask.data == std::vector<double>{0, 0, 0, 0});
+    auto outside = make();
+    outside.xyz.data[0] = 40;
+    check(clear_render_offsets(outside, field, {}, geometry, 1.0, {2.0}, 0.5) == 1 &&
+          outside.mask.data[0] == 0 && outside.mask.data[1] == 1);
+    auto flat = make();
+    check(clear_render_offsets(flat, field, {}, geometry, 1.0, {0.0}, 0.5) == 0);
+    reject([&] { auto g = make(); clear_render_offsets(g, field, {}, geometry, 1.0, {1.0}, 0.0); });
+    reject([&] { auto g = make(); clear_render_offsets(g, field, {}, geometry, 0.0, {1.0}, 0.5); });
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -205,7 +234,10 @@ int main(int argc, char** argv) {
                               : fs::temp_directory_path() / ("wf-render-" + std::to_string(::getpid()));
         check(fs::create_directory(root));
         if (argc==3 && std::string(argv[1])=="--deep") deep_stack(root);
-        else run(root);
+        else {
+            render_clearance();
+            run(root);
+        }
         if (argc != 2) fs::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

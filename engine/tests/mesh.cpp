@@ -52,6 +52,37 @@ void check_lengths(const Mesh& m) {
     }
 }
 
+void jump_guards() {
+    const Geometry geometry{{0,0,0},{1,1,1}};
+    Array smooth{{4,5,5},{}}, jump{{4,5,5},{}};
+    for (int z = 0; z < 4; ++z)
+        for (int y = 0; y < 5; ++y)
+            for (int x = 0; x < 5; ++x) {
+                smooth.data.push_back(x);
+                jump.data.push_back(x <= 2 ? x : x + 5);
+            }
+    std::size_t cut = 99;
+    const auto kept = guard_jumps(smooth, {}, 2.0, &cut);
+    check(cut == 0 && kept.shape == smooth.shape &&
+          std::all_of(kept.data.begin(), kept.data.end(), [](double v) { return v == 1.0; }),
+          "jump guard changed a smooth field");
+    const auto guarded = guard_jumps(jump, {}, 2.0, &cut);
+    check(cut == 40, "jump guard missed the jump cell");
+    for (std::size_t k = 0; k < guarded.data.size(); ++k) {
+        const auto x = k % 5;
+        check(guarded.data[k] == ((x == 2 || x == 3) ? 0.0 : 1.0), "jump guard cleared the wrong nodes");
+    }
+    const Mesh bridged = extract_mesh(jump, {}, geometry, 4.0);
+    check(!bridged.faces.empty(), "jump fixture has no bridge");
+    const Mesh clean = extract_mesh(jump, guarded, geometry, 0.5);
+    check(!clean.faces.empty(), "jump guard removed the clean sheet");
+    for (const auto& p : clean.vertices) check(p[0] < 2, "guarded mesh crosses the jump cell");
+    check(extract_mesh(jump, guarded, geometry, 0.5).vertices == extract_mesh(jump, {}, geometry, 0.5).vertices,
+          "jump guard changed a clean sheet");
+    rejects([&] { guard_jumps(jump, {}, 0.0); });
+    rejects([&] { guard_jumps(jump, Array{{2,2,2},std::vector<double>(8,1.0)}, 1.0); });
+}
+
 void planes() {
     const Geometry geometry{{10,-20,32},{2,3,4}};
     Array field{{4,5,3},{}};
@@ -263,6 +294,7 @@ int main() {
     if (!mkdtemp(temporary)) return 2;
     int result = 0;
     try {
+        jump_guards();
         planes();
         cylinder();
         rasters();

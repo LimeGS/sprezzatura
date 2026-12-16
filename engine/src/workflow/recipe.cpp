@@ -248,7 +248,8 @@ void parse_solve(Recipe& r, const Json& input) {
     }
 }
 void parse_surface(Recipe& r, const Json& j) {
-    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells"});
+    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells",
+            "jump_guard_turns","max_sheet_fraction"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -260,6 +261,16 @@ void parse_surface(Recipe& r, const Json& j) {
             throw Error("slabs require standalone field and mask arrays");
         if (r.shape[2]>arrays::resident_values()/(s.slab_cells+1)/r.shape[1])
             throw Error("slab exceeds input limits");
+    }
+    if (j.has("jump_guard_turns")) {
+        s.jump_guard_turns=positive(j.at("jump_guard_turns").number());
+        if (!s.level || s.slab_cells || r.mesh || r.tifxyz)
+            throw Error("jump_guard_turns requires a resident field surface without slabs");
+    }
+    if (j.has("max_sheet_fraction")) {
+        s.max_sheet_fraction=j.at("max_sheet_fraction").number();
+        if (!(s.max_sheet_fraction>0 && s.max_sheet_fraction<=1) || !s.level || r.mesh || r.tifxyz)
+            throw Error("max_sheet_fraction must be in (0, 1] for a field surface");
     }
     if (j.has("turn")) {
         if (r.tifxyz || r.mesh || !s.level) throw Error("turn extraction requires a field and integer level");

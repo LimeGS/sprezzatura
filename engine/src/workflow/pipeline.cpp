@@ -385,6 +385,7 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     Mesh mesh;
+    std::optional<std::size_t> excised;
     if (r.mesh) mesh=read_obj(r.mesh.path);
     else if (r.surface.slab_cells) {
         const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
@@ -393,13 +394,19 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
                            r.sheet_step,r.surface.turn);
     } else {
         const auto field=load_array(o.output/"field/data/field.npy");
-        const auto mask=load_array(o.output/"field/data/observed.npy");
+        auto mask=load_array(o.output/"field/data/observed.npy");
+        if (r.surface.jump_guard_turns>0) {
+            std::size_t cut=0;
+            mask=guard_jumps(field,mask,r.surface.jump_guard_turns*std::abs(r.sheet_step),&cut);
+            excised=cut;
+        }
         mesh=r.surface.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*r.surface.level,*r.surface.turn)
                             : extract_mesh(field,mask,r.geometry,*r.surface.level);
     }
     write_obj(dir/"mesh.obj",mesh);
     return R"({"vertices":)" + std::to_string(mesh.vertices.size())
-        + R"(,"faces":)" + std::to_string(mesh.faces.size()) + "}";
+        + R"(,"faces":)" + std::to_string(mesh.faces.size())
+        + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string()) + "}";
 }
 std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     auto mesh=read_obj(o.output/"mesh/data/mesh.obj");
@@ -456,12 +463,21 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     auto base=o.output/"flatten/data";
     auto grid = r.tifxyz ? read_tifxyz(r.tifxyz.path) :
         Grid{load_array(base/"xyz.npy"),load_array(base/"normals.npy"),load_array(base/"mask.npy")};
+    std::optional<std::size_t> cleared;
+    if (r.surface.max_sheet_fraction>0) {
+        const bool imported=r.field && r.surface.slab_cells;
+        const auto field=load_array(imported ? r.field.path : o.output/"field/data/field.npy");
+        const auto mask=load_array(imported ? r.mask.path : o.output/"field/data/observed.npy");
+        cleared=clear_render_offsets(grid,field,mask,r.geometry,r.sheet_step,r.surface.offsets_um,
+                                     r.surface.max_sheet_fraction);
+    }
     auto target=dir/"tifxyz";
     if (r.ct.key.empty() && r.ct.lo.empty())
         export_tifxyz(target,grid,r.ct_geometry,r.ct.path,r.surface.offsets_um);
     else export_tifxyz(target,grid,r.ct_geometry,r.ct.read(),r.surface.offsets_um);
     verify_tifxyz(target);
-    return R"({"offsets_um":)" + numbers(r.surface.offsets_um) + R"(,"shape":)" + numbers(grid.mask.shape)+"}";
+    return R"({"offsets_um":)" + numbers(r.surface.offsets_um) + R"(,"shape":)" + numbers(grid.mask.shape)
+        + (cleared ? R"(,"cleared_pixels":)" + std::to_string(*cleared) : std::string()) + "}";
 }
 
 std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size_t chunk=0) {

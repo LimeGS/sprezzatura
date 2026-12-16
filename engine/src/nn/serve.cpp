@@ -574,8 +574,13 @@ int winding(const std::vector<std::string>& a) {
             require(!model.quantization || padded[0] == model.quantization.side,
                     "Winding padded side differs from precision profile");
             auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
-            if (model.quantization.adaptive && model.quantization.fallback(
-                    backend->download(maps.band), backend->download(maps.phase))) {
+            const auto retry = [&] {
+                if (!model.quantization.adaptive) return false;
+                const auto normals = backend->download(maps.normal);
+                for (float v : normals) if (!std::isfinite(v)) return true;
+                return model.quantization.fallback(backend->download(maps.band), backend->download(maps.phase));
+            };
+            if (retry()) {
                 if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
                 maps = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
                 reference->backend->wait();

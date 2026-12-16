@@ -1,0 +1,141 @@
+"""Exercise process isolation and product gates with a tiny CLI fixture."""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import quant_replay as qr
+
+# Generated products follow the native contracts. This fixture does not infer.
+FIXTURE = r"""
+import hashlib, json, os, struct, sys
+from pathlib import Path
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def output(p, value):
+    p.write_text(json.dumps(value))
+
+def flag(name):
+    return Path(sys.argv[sys.argv.index("--"+name)+1])
+
+action = sys.argv[1]
+root = flag("output")
+profile = os.getenv("SPREZZATURA_NN_PRECISION_PROFILE")
+if action == "verify":
+    assert (root/"field/data/field.npy").exists()
+elif action == "run":
+    import numpy as np
+    recipe = json.loads(flag("config").read_text())
+    source = recipe["winding_manifest"] if "winding_manifest" in recipe else recipe["fibres"]["fibre_pairs"]
+    assert Path(source).exists()
+    field, mesh, flat = [root / path / "data" for path in ("field", "mesh", "flatten")]
+    for f in field, mesh, flat:
+        f.mkdir(parents=True)
+    np.save(field/"field.npy", np.zeros((3, 3, 3)))
+    np.save(field/"observed.npy", np.ones((3, 3, 3), bool))
+    v = "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+    (mesh/"mesh.obj").write_text(v+"f 1 2 3\n")
+    (flat/"uv.obj").write_text(v+"vt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n")
+    np.save(flat/"xyz.npy", np.ones((3, 3, 3)))
+    np.save(flat/"mask.npy", np.ones((3, 3), bool))
+else:
+    assert os.environ["SPREZZATURA_NN_PRECISION"] == "bf16"
+    conf = json.loads(flag("config").read_text())
+    assert conf["batch"] == 1
+    device = dict(precision="bf16")
+    if profile:
+        device["precision_profile_sha256"] = sha(profile)
+    ident = dict(checkpoint_sha256=sha(flag("checkpoint")))
+    if action == "fibres":
+        root.mkdir()
+        output(root/"fibres.json", dict(**device, **ident, windows={"predicted":1}, status="TRACED", worker_exit="clean"))
+        (root/"pairs.bin").write_bytes(b"SPZPAIR1"+bytes(32))
+        length = 1 if profile and conf["air"] == 1 else 2
+        (root/"fibres.bin").write_bytes(b"SPZFIBR1"+struct.pack("<BI6f",0,2,0,0,0,length,0,0))
+    elif action == "winding":
+        d = root/"winding-surface"
+        manifest = d/"winding_tiles.json"
+        output(manifest, {"tiles":[]})
+        ident.update(provider_sha256=sha(flag("provider")), plan_sha256=sha(d/"PLAN.json"),
+                     runtime={"devices":{"cpu":device}})
+        output(d/"winding_receipt.json", dict(identity=ident, manifest_sha256=sha(manifest)))
+    else:
+        raise AssertionError("unexpected command")
+"""
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "spaces;here"
+        self.root.mkdir()
+        self.cli = self.root / "fixture"
+        self.cli.write_text("#!" + sys.executable + "\n" + FIXTURE)
+        self.cli.chmod(0o700)
+        (self.root / "ct").write_bytes(b"ct")
+        (self.root / "ck").write_bytes(b"checkpoint")
+        self.profile = self.root / "profile"
+        self.plan = self.root / "plan"
+        self.target = self.root / "results"
+
+    def run_fixture(self, model="qual", air=0, solve=False):
+        qr.write(
+            self.profile,
+            {
+                "schema": "sprezzatura-precision-v1",
+                "model": model,
+                "device": "cpu",
+                "checkpoint_sha256": qr.digest(self.root / "ck"),
+                "layers": {"a": {}},
+                "status": "validated",
+                "side": 64,
+                "border": 8,
+            },
+        )
+        plan = {
+            "checkpoint": "ck",
+            "ct": "ct",
+            "stream": {"air": air, "spacing_xyz": [1, 1, 1]},
+        }
+        if model == "winding" or solve:
+            plan.update(winding_plan="ct", recipe={"sheet_step": 1, "surface": {}})
+        qr.write(self.plan, plan)
+        with patch.dict(os.environ, {qr.PROFILE: "ambient-profile-must-not-leak"}):
+            return qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
+
+    def test_fibre_drift(self):
+        report = self.run_fixture(air=1)
+        self.assertFalse(report["passed"])
+        self.assertIn("family 0 length_loss_fraction", report["violations"])
+        self.assertEqual(report["sha256"]["profile"], qr.digest(self.profile))
+
+    def test_reuse_rejected(self):
+        self.assertTrue(self.run_fixture()["passed"])
+        with self.assertRaises(FileExistsError):
+            qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
+
+    def test_constrained_solver(self):
+        report = self.run_fixture(solve=True)
+        self.assertTrue(report["passed"])
+        self.assertEqual(
+            set(report["metrics"]), {"fibres", "field", "mesh", "uv", "grid"}
+        )
+
+    def test_winding_pipeline(self):
+        report = self.run_fixture("winding")
+        self.assertTrue(report["passed"])
+        self.assertEqual(set(report["metrics"]), {"field", "mesh", "uv", "grid"})
+        for run in report["runs"].values():
+            self.assertEqual(
+                [cmd[1] for cmd in run["commands"]], ["winding", "run", "verify"]
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

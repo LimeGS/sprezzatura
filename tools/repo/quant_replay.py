@@ -1,0 +1,381 @@
+"""Replay a native workflow with BF16 and one validated profile in fresh roots."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from .quant_geometry import compare_products
+else:
+    from quant_geometry import compare_products
+
+
+LIMITS = {
+    "qual": {
+        "max_length_loss": 0.005,
+        "max_extra_traces": 0.01,
+        "max_distance_samples": 1.0,
+    },
+    "winding": {
+        "max_level_change": 0.001,
+        "max_phase_mae": 0.005,
+        "min_coverage_dice": 0.995,
+        "max_distance_um": 1.0,
+        "max_area_change": 0.01,
+    },
+}
+PROFILE = "SPREZZATURA_NN_PRECISION_PROFILE"
+
+
+def check(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def write(path, data):
+    with path.open("x") as f:
+        json.dump(data, f, indent=2, sort_keys=True, allow_nan=False)
+
+
+def obj(path, target, uv=False):
+    """Convert native indexed triangular OBJ with one optional UV per vertex."""
+    vertices, coords, faces = [], [], []
+    with path.open() as lines:
+        for line in lines:
+            tag, *values = line.split()
+            if tag in ("v", "vt"):
+                check(len(values) == (3 if tag == "v" else 2), "invalid OBJ coordinate")
+                (vertices if tag == "v" else coords).append(list(map(float, values)))
+            else:
+                check(tag == "f" and len(values) == 3, "expected a native triangle")
+                face = []
+                for token in values:
+                    parts = token.split("/")
+                    check(
+                        len(parts) == 1 or parts == [parts[0], parts[0]],
+                        "unaligned UV index",
+                    )
+                    face.append(int(parts[0]) - 1)
+                faces.append(face)
+    check(not uv or len(vertices) == len(coords), "missing UV coordinates")
+    with target.open("xb") as f:
+        np.savez(f, vertices_xyz=vertices, uv=coords, faces=faces)
+
+
+def products(root, model, step, solve):
+    files = {"fibres": root / "stream/fibres.bin"} if model == "qual" else {}
+    if not solve:
+        return files
+    run = root / "run"
+    field = run / "field/data"
+    flat = run / "flatten/data"
+    values = np.load(field / "field.npy", allow_pickle=False)
+    mask = np.load(field / "observed.npy", allow_pickle=False)
+    check(
+        mask.shape == values.shape
+        and mask.dtype.kind == "b"
+        and np.isfinite(values[mask]).all(),
+        "invalid field support",
+    )
+    # Express field differences in turns, preserving the common physical frame.
+    np.save(root / "supported.npy", np.where(mask, values / step, np.nan))
+    obj(run / "mesh/data/mesh.obj", root / "surface.npz")
+    obj(flat / "uv.obj", root / "uv.npz", uv=True)
+    np.savez(
+        root / "grid.npz",
+        points_xyz=np.load(flat / "xyz.npy", allow_pickle=False),
+        valid=np.load(flat / "mask.npy", allow_pickle=False),
+    )
+    return dict(
+        **files,
+        field=root / "supported.npy",
+        mesh=root / "surface.npz",
+        uv=root / "uv.npz",
+        grid=root / "grid.npz",
+    )
+
+
+def violations(results, limits):
+    failed = []
+
+    def require(ok, reason):
+        if not ok:
+            failed.append(reason)
+
+    if "fibres" in results:
+        groups = results["fibres"]["families"]
+        require(any(g["reference_traces"] for g in groups), "no reference fibres")
+        for i, family in enumerate(groups):
+            if not family["reference_traces"] and not family["candidate_traces"]:
+                continue
+            for key, threshold in (
+                ("length_loss_fraction", "max_length_loss"),
+                ("excess_trace_fraction", "max_extra_traces"),
+                ("hausdorff_p95", "max_distance_samples"),
+            ):
+                require(
+                    family[key] is not None and family[key] <= limits[threshold],
+                    f"family {i} {key}",
+                )
+        if "field" not in results:
+            return failed
+    field = results["field"]
+    shared = field["common_voxels"]
+    denom = 2 * shared + field["lost_voxels"] + field["gained_voxels"]
+    require(
+        shared and 2 * shared / denom >= limits["min_coverage_dice"], "field support"
+    )
+    for key, threshold in (
+        ("level_change_fraction", "max_level_change"),
+        ("mae_turns", "max_phase_mae"),
+    ):
+        require(field[key] is not None and field[key] <= limits[threshold], key)
+    for product in ("mesh", "uv"):
+        item = results[product]
+        a, b = item["reference_topology"], item["candidate_topology"]
+        require(a["euler"] == b["euler"], f"{product} Euler characteristic")
+        for key in (
+            "nonmanifold_edges",
+            "zero_area_faces",
+            "negative_orientation_faces",
+        ):
+            require(b.get(key, 0) <= a.get(key, 0), f"{product} {key}")
+        require(
+            item["reference_area"] > 0
+            and abs(item["candidate_area"] / item["reference_area"] - 1)
+            <= limits["max_area_change"],
+            f"{product} area change",
+        )
+    grid = results["grid"]
+    require(
+        grid["coverage_dice"] is not None
+        and grid["coverage_dice"] >= limits["min_coverage_dice"],
+        "raster coverage",
+    )
+    for key, value in (
+        ("mesh", results["mesh"]["hausdorff_p95"]),
+        ("grid", grid["hausdorff_p95"]),
+        ("paired", grid["paired_p95"]),
+    ):
+        require(
+            value is not None and value <= limits["max_distance_um"], f"{key} distance"
+        )
+    return failed
+
+
+def replay(binary, worker, profile, plan, output):
+    plan = plan.resolve(strict=True)
+    binary, worker, profile = (
+        p.resolve(strict=True) for p in (binary, worker, profile)
+    )
+    data, config = read(plan), read(profile)
+    model, device = config["model"], config["device"]
+    check(
+        config["schema"] == "sprezzatura-precision-v1"
+        and config["status"] == "validated"
+        and config["layers"]
+        and model in LIMITS,
+        "a validated quantized profile is required",
+    )
+    checkpoint, ct = [
+        (plan.parent / data[key]).resolve(strict=True) for key in ("checkpoint", "ct")
+    ]
+    sources = {
+        "binary": binary,
+        "worker": worker,
+        "profile": profile,
+        "plan": plan,
+        "ct": ct,
+        "checkpoint": checkpoint,
+    }
+    stream = dict(data["stream"], ct=str(ct), batch=1)
+    solve = model == "winding" or "recipe" in data
+    step = 1.0
+    if model == "qual":
+        stream.update(
+            schema="sprezzatura-fibres-v1",
+            precision="bf16",
+            window=config["side"],
+            border=config["border"],
+            tracer="ridge",
+        )
+    else:
+        stream.update(schema="sprezzatura-winding-v1")
+        sources["winding_plan"] = (plan.parent / data["winding_plan"]).resolve(
+            strict=True
+        )
+    if solve:
+        recipe = data["recipe"]
+        step = float(recipe["sheet_step"])
+        check(
+            step > 0
+            and math.isfinite(step)
+            and recipe["surface"].get("flattening", "lscm") != "spiral",
+            "need positive sheet_step and indexed UV export",
+        )
+    limits = dict(LIMITS[model])
+    if solve:
+        limits.update(LIMITS["winding"])
+    check(not data.get("limits", {}).keys() - limits.keys(), "unknown replay limit")
+    limits.update(data.get("limits", {}))
+    check(
+        all(math.isfinite(t) and t >= 0 for t in limits.values()),
+        "invalid replay limit",
+    )
+    hashes = {k: digest(p) for k, p in sources.items()}
+    check(hashes["checkpoint"] == config["checkpoint_sha256"], "checkpoint mismatch")
+    output.mkdir(exist_ok=False)
+    output = output.resolve()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SPREZZATURA_NN_")}
+    env.update(
+        SPREZZATURA_NN_PRECISION="bf16",
+        SPREZZATURA_NN_LAYOUT="first",
+        SPREZZATURA_NN_SURFACE_INPUT="scaled",
+    )
+    for name in (
+        "SPREZZATURA_NN_THREADS",
+        "SPREZZATURA_NN_TF32",
+        "SPREZZATURA_NN_ATTENTION_MIB",
+    ):
+        if name in config.get("settings", {}):
+            env[name] = str(config["settings"][name])
+    report = {
+        "model": model,
+        "device": device,
+        "sha256": hashes,
+        "limits": limits,
+        "runs": {},
+    }
+    write(output / "inputs.json", report)
+    exported = []
+    for label in ("bf16", "profile"):
+        root = output / label
+        root.mkdir()
+        expected = hashes["profile"] if label == "profile" else None
+        if expected:
+            env[PROFILE] = str(profile)
+        run = report["runs"][label] = {"commands": []}
+
+        def execute(command, *args, root=root, run=run):
+            argv = [str(binary), command, *map(str, args)]
+            run["commands"].append(argv)
+            write(root / (command + ".argv.json"), argv)
+            with (
+                (root / (command + ".stdout")).open("xb") as out,
+                (root / (command + ".stderr")).open("xb") as err,
+            ):
+                subprocess.run(
+                    argv,
+                    cwd=root,
+                    env=dict(env),
+                    stdin=subprocess.DEVNULL,
+                    stdout=out,
+                    stderr=err,
+                    check=True,
+                    shell=False,
+                )
+
+        write(root / "stream.json", stream)
+        folder = root / "stream"
+        if model == "winding":
+            winding = folder / "winding-surface"
+            winding.mkdir(parents=True)
+            (winding / "PLAN.json").write_bytes(sources["winding_plan"].read_bytes())
+        execute(
+            "fibres" if model == "qual" else "winding",
+            "--config",
+            root / "stream.json",
+            "--provider",
+            worker,
+            "--device",
+            device,
+            "--checkpoint",
+            checkpoint,
+            "--output",
+            folder,
+        )
+        if model == "qual":
+            receipt = folder / "fibres.json"
+            identity = runtime = read(receipt)
+            check(
+                identity["status"] == "TRACED"
+                and identity["windows"]["predicted"] > 0
+                and identity["worker_exit"] == "clean",
+                "empty or incomplete Qual stream",
+            )
+        else:
+            receipt = winding / "winding_receipt.json"
+            proof = read(receipt)
+            identity = proof["identity"]
+            runtime = identity["runtime"]["devices"][device]
+            manifest = winding / "winding_tiles.json"
+            check(
+                proof["manifest_sha256"] == digest(manifest)
+                and identity["plan_sha256"] == hashes["winding_plan"]
+                and identity["provider_sha256"] == hashes["worker"],
+                "winding identity mismatch",
+            )
+        check(
+            identity["checkpoint_sha256"] == hashes["checkpoint"]
+            and runtime.get("precision_profile_sha256") == expected
+            and runtime["precision"] == "bf16",
+            "stream precision or checkpoint mismatch",
+        )
+        run["receipt_sha256"] = digest(receipt)
+        if solve:
+            resolved = dict(recipe, ct=str(ct))
+            if model == "winding":
+                resolved["winding_manifest"] = str(manifest)
+            else:
+                pairs = folder / "pairs.bin"
+                check(
+                    pairs.stat().st_size > 8,
+                    "Qual solve needs nonempty pair constraints",
+                )
+                run["pairs_sha256"] = digest(pairs)
+                resolved["fibres"] = dict(
+                    recipe.get("fibres", {}),
+                    fibre_pairs=str(pairs),
+                    spacing_um=stream["spacing_xyz"],
+                )
+            write(root / "recipe.json", resolved)
+            run["recipe_sha256"] = digest(root / "recipe.json")
+            execute("run", "--config", root / "recipe.json", "--output", root / "run")
+            execute("verify", "--output", root / "run")
+        files = products(root, model, step, solve)
+        run["products"] = {k: digest(path) for k, path in files.items()}
+        exported.append(files)
+    check(
+        all(digest(path) == hashes[k] for k, path in sources.items()),
+        "inputs changed during replay",
+    )
+    a, b = exported
+    report["metrics"] = {k: compare_products(k, a[k], b[k]) for k in a}
+    report["violations"] = violations(report["metrics"], limits)
+    report["passed"] = not report["violations"]
+    write(output / "comparison.json", report)
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("binary", "worker", "profile", "plan", "output"):
+        parser.add_argument("--" + option, type=Path, required=True)
+    result = replay(**vars(parser.parse_args()))
+    print(json.dumps(result, indent=2, allow_nan=False))
+    raise SystemExit(0 if result["passed"] else 2)

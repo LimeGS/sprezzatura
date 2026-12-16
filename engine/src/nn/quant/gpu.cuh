@@ -58,6 +58,9 @@ __host__ __device__ inline void group16(const float* values, float global, Byte*
 }
 
 struct Product {
+    // Retain the activation scale storage for the descriptor lifetime. The
+    // owning Packed object destroys its plans before its weight scales.
+    std::shared_ptr<void> input_sf;
     cublasLtHandle_t handle{};
     cublasLtMatmulDesc_t op{};
     cublasLtMatrixLayout_t a{}, b{}, d{};
@@ -105,6 +108,8 @@ struct Packed {
     Size m, k;
     float clip;
     std::shared_ptr<void> codes, factor, sf, smooth;
+    // M, K and formats are immutable. N alone varies across tiled products.
+    std::map<Size,std::unique_ptr<Product>> plans;
 };
 
 struct Input {
@@ -243,8 +248,8 @@ std::shared_ptr<void> prepare(const Array& weight, const std::string& format, fl
 
 Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tensor& x) {
     if (!packed || !x.half || layer.transposed || !layer.state || x.shape.c != layer.in) return {};
-    const auto& p = *static_cast<const Packed*>(packed.get());
-    const auto& conv = *static_cast<const Convolution*>(layer.state.get());
+    auto& p = *static_cast<Packed*>(packed.get());
+    auto& conv = *static_cast<Convolution*>(layer.state.get());
     int device = 0;
     cuda(cudaGetDevice(&device), "check packed weight device");
     if (device != p.device || p.m != layer.out || (p.four && !CudaExec::pointwise(layer))) return {};
@@ -270,9 +275,25 @@ Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tens
     // A row is one output voxel. Tail rows are zero-padded to the same GEMM shape.
     const Size tile = std::min<Size>(8192,rounded(count,128));
     const auto alloc = [&](Size bytes) { return scratch(conv.pool,bytes); };
-    auto sf = p.four ? alloc(sf_bytes(tile,p.k)) : std::shared_ptr<void>{};
-    Product product;
-    if (!product.setup(p.m,tile,p.k,p.four,p.sf.get(),sf.get())) return {};
+    auto found = p.plans.find(tile);
+    if (found == p.plans.end()) {
+        auto plan = std::make_unique<Product>();
+        if (p.four) {
+            const auto bytes = sf_bytes(tile,p.k);
+            auto& cached = conv.pool->quant_scales[bytes];
+            plan->input_sf = cached.lock();
+            if (!plan->input_sf) {
+                plan->input_sf = alloc(bytes);
+                cached = plan->input_sf;
+            }
+        }
+        if (!plan->setup(p.m,tile,p.k,p.four,p.sf.get(),plan->input_sf.get())) return {};
+        // Bound descriptor and scale storage even if many window shapes run.
+        if (p.plans.size() >= 4) p.plans.erase(p.plans.begin());
+        found = p.plans.emplace(tile,std::move(plan)).first;
+    }
+    auto& product = *found->second;
+    const auto& sf = product.input_sf;
     auto work = alloc(workspace_limit), codes = alloc(tile*p.k/(p.four ? 2 : 1));
     auto result = alloc(tile*p.m*2), peak = alloc(sizeof(float));
     Tensor y{shape,alloc(shape.count()*2),true,x.last};
@@ -304,6 +325,7 @@ Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tens
                                            static_cast<const float*>(conv.bias.get()));
         cuda(cudaGetLastError(),"restore quantized product scales");
     }
+    conv.offload(p.m*p.k);
     return y;
 }
 } // namespace wf::nn::gpu

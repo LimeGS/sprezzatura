@@ -70,6 +70,10 @@ __global__ void group_moments(op::Span x, op::Map map, std::size_t groups, doubl
 // Device memory by size class. A released block serves the next request of its class.
 struct Pool {
     std::multimap<std::size_t, void*> spare;
+    // cuBLASLt descriptors retain their scale pointers. The backend queues all
+    // products on the same default stream, so equal-size activation scales can
+    // share a buffer. Weak references avoid a cycle through the pool deleter.
+    std::map<std::size_t, std::weak_ptr<void>> quant_scales;
     Pool() = default;
     Pool(const Pool&) = delete;
     Pool& operator=(const Pool&) = delete;
@@ -141,6 +145,29 @@ struct Plan {
 struct Convolution {
     std::shared_ptr<Pool> pool;
     std::shared_ptr<void> weight, bias;
+    std::vector<std::uint16_t> fallback;
+    // Keep the exact BF16 filter in cuDNN order for lazy restoration. Only the
+    // first successful packed operation pays a device-to-host copy.
+    void offload(std::size_t elements) {
+        if (!weight || weight.use_count() != 1) return;
+        const auto bytes = elements*sizeof(std::uint16_t);
+        if (fallback.empty()) {
+            std::vector<std::uint16_t> host(elements);
+            cuda(cudaMemcpy(host.data(),weight.get(),bytes,cudaMemcpyDeviceToHost), "save fallback filter");
+            fallback.swap(host);
+        }
+        // This allocation normally returns to the pool. Drop just that block
+        // so that the CUDA allocator can actually reclaim the filter memory.
+        auto* block = weight.get();
+        weight.reset();
+        const auto [first,last] = pool->spare.equal_range(Pool::size_class(bytes));
+        for (auto it = first; it != last; ++it) {
+            if (it->second != block) continue;
+            pool->spare.erase(it);
+            cuda(cudaFree(block), "release fallback filter");
+            return;
+        }
+    }
     cudnnFilterDescriptor_t filter = nullptr;
     cudnnConvolutionDescriptor_t conv = nullptr;
     std::map<std::array<std::size_t, 4>, Plan> plans;
@@ -325,6 +352,13 @@ struct CudaExec {
 
     void convolve(const Layer& layer, const Tensor& x, Tensor& y) {
         auto& state = *static_cast<Convolution*>(layer.state.get());
+        if (!state.weight) {
+            need(x.half && !state.fallback.empty(), "missing fallback filter");
+            const auto bytes = state.fallback.size()*sizeof(std::uint16_t);
+            auto restored = allocate(bytes);
+            write(restored.get(),state.fallback.data(),bytes);
+            state.weight = std::move(restored);
+        }
         if (pointwise_gemm && pointwise(layer)) {
             try {
                 pointwise_product(layer, state, x, y);

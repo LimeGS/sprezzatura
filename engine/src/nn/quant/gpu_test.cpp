@@ -41,11 +41,21 @@ bool compare(const char* layout, const char* format, bool volume) {
     for (int pass = 0; pass < 2; ++pass) {
         if (pass) std::fill(data.begin(),data.end(),0.f);
         const auto x = device->upload(shape,data.data());
+        auto a = device->download(x);
+        quant::emulate_input(a,shape,p);
+        const auto emulated = device->upload(shape,a.data());
+        const auto before = device->download(device->apply(layer,emulated));
         const auto y = gpu::apply(packed,layer,x);
         if (!y.data) return false;
         const auto actual = device->download(y);
-        auto a = device->download(x);
-        quant::emulate_input(a,shape,p);
+        // A second packed operation must reuse its plan without the BF16 filter.
+        const auto cached = gpu::apply(packed,layer,x);
+        if (!cached.data || device->download(cached) != actual)
+            throw std::runtime_error("cached GPU plan changed its result");
+        // Emulate a later shape without a packed plan. The fallback must
+        // restore the original filter in the correct memory order.
+        if (device->download(device->apply(layer,emulated)) != before)
+            throw std::runtime_error("CUDA filter changed during fallback");
         const auto expected = host->download(host->apply(oracle,host->upload(shape,a.data())));
         if (expected.size() != actual.size()) throw std::runtime_error("packed output shape");
         double error = 0, magnitude = 0;

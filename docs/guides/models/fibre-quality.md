@@ -74,6 +74,45 @@ The benchmark sorts the tracers by these keys, in this order:
 
 Values are rounded to two significant figures before sorting.
 
+## Compare tracers on Paris 4
+
+The organisers' evaluation fibres are traced on the ESRF scan `20260411134726`.
+Run every tracer on that scan. Qual's published AFV of Paris 4 is on the DLS scan `20230205180739`.
+The registration between the two scans has residuals up to 51 µm, so do not score that AFV against these fibres.
+
+1. Download every `*.json` in `https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/eval_fibers/` to `eval_fibers/`.
+2. Copy a crop of level 2 (9.6 µm) of `PHercParis4/volumes/20260411134726-2.400um*.zarr` to a uint8 ZYX NPY file.
+   Choose the crop where the evaluation fibres are densest.
+3. Run [`sprezzatura fibres`](../field/native-fibres.md) once per tracer on the crop. Use `spacing_xyz` 9.6.
+   Set `tracer` and `sheet_lock` per tracer, for example `qual` without the lock, `qual` with the lock and `ridge`.
+4. Score the runs. `fibres.bin` holds indices of the cropped array, so offset them by the crop origin in XYZ.
+
+```bash
+python -m benchmarks.fibre_quality score \
+  --trace qual-v2=runs/A/fibres.bin --trace qual-lock=runs/B/fibres.bin --trace ridge=runs/C/fibres.bin \
+  --trace-offset 4096 2432 11392 --crop 4096 2432 11392 4608 2944 11904 \
+  --reference eval_fibers/ --voxel-um 9.6 --sheet-spacing 11 --out score
+```
+
+Check that the coverage of at least one tracer is well above zero before you read the rank.
+A coverage near zero means a wrong frame, offset or axis order.
+
+### First result
+
+OBSERVED on 2026-12-16 with commit `e021666`, two GTX 1660 GPUs, FP32 and batch 1.
+The crop is level-2 XYZ (4096, 2432, 11392) to (4608, 2944, 11904). It holds 57 evaluation fibres and 224 mm of reference.
+No winding field at 9.6 µm exists for this scan, so the sheet jumps come from consensus only.
+
+| Rank | Tracer | Consensus jumps/m | Coverage | Continuity | Matched continuity | Re-seeds/mm | Length mm | N50 mm |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `qual`, sheet lock | 10.9 | 0.272 | 0.111 | 0.105 | 0.838 | 1590 | 0.333 |
+| 2 | `ridge` | 13.2 | 0.202 | 0.069 | 0.069 | 0.834 | 1530 | 0.231 |
+| 3 | `qual`, no lock | 131 | 0.791 | 0.470 | 0.125 | 0.178 | 5240 | 3.22 |
+
+Switches between reference fibres and turns over 60 degrees were zero for all three tracers in this crop.
+The sheet lock removed 70 % of the unlocked length. Most cuts came from points without a sheet normal.
+Wall time per run was 77 s (`ridge`), 174 s (`qual`) and 234 s (`qual` with the lock).
+
 ## Limits
 
 - Only Paris 4 has public human fibres. The sheet and geometry measurements run on any scroll.

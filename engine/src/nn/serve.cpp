@@ -509,6 +509,11 @@ int winding(const std::vector<std::string>& a) {
     const auto& backend = model.backend;
     std::unique_ptr<Winding> reference;
     require(!model.quantization || batch == 1, "profiled Winding requires batch one");
+    const auto weights = [&](const std::array<std::size_t, 3>& shape) {
+        auto result = feather(shape, ratio);
+        model.quantization.taper(result);
+        return result;
+    };
     Host host;
     Stages stages(*backend, {"receive", "network", "reduce", "reply"});
     host.send("R", 1);
@@ -554,7 +559,7 @@ int winding(const std::vector<std::string>& a) {
                 empty.normal_xyz.assign(3*nodes, 0);
                 empty.grad_phi_xyz.assign(3*nodes, 0);
                 empty.embedding.assign(nodes*empty.channels, 0);
-                replies[i] = archive(empty, feather(windows[i].shape, ratio));
+                replies[i] = archive(empty, weights(windows[i].shape));
             }
         // Windows with one network input size run as one batch.
         std::vector<bool> done(count, false);
@@ -574,6 +579,27 @@ int winding(const std::vector<std::string>& a) {
             require(!model.quantization || padded[0] == model.quantization.side,
                     "Winding padded side differs from precision profile");
             auto maps = model.maps(backend->bytes({group.size(), 1, padded[0], padded[1], padded[2]}, bytes.data()));
+            const auto& policy = model.quantization;
+            WindingMaps clean;
+            const auto ensure_clean = [&] {
+                if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
+                clean = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                reference->backend->wait();
+            };
+            if (policy.dual_pass()) {
+                require(padded == windows[first].shape, "dual pass requires a full-sized Winding window");
+                ensure_clean();
+                const auto restore = [&](Tensor& dst, const Tensor& src, bool phase) {
+                    if (!phase && !policy.reference_border) return;
+                    auto data = backend->download(dst);
+                    policy.restore(data, reference->backend->download(src), phase);
+                    dst = backend->exact(dst.shape, data.data());
+                };
+                restore(maps.phase, clean.phase, true);
+                restore(maps.normal, clean.normal, false);
+                restore(maps.band, clean.band, false);
+                std::cerr << "Winding protected BF16 pass\n";
+            }
             const auto retry = [&] {
                 if (!model.quantization.adaptive) return false;
                 const auto normals = backend->download(maps.normal);
@@ -581,9 +607,8 @@ int winding(const std::vector<std::string>& a) {
                 return model.quantization.fallback(backend->download(maps.band), backend->download(maps.phase));
             };
             if (retry()) {
-                if (!reference) reference = std::make_unique<Winding>(a[1], a[2], a[9], nullptr, true);
-                maps = reference->maps(reference->backend->bytes({1, 1, padded[0], padded[1], padded[2]}, bytes.data()));
-                reference->backend->wait();
+                if (!policy.dual_pass()) ensure_clean();
+                maps = std::move(clean);
                 std::cerr << "Winding adaptive BF16 retry\n";
             }
             stages.mark("network");
@@ -592,7 +617,7 @@ int winding(const std::vector<std::string>& a) {
                 const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
                                                           window.shape, window.ct.data(), ratio, spacing, invalid);
                 require(nodes.finite, "winding-surface returned nonfinite predictions");
-                replies[group[g]] = archive(nodes, feather(window.shape, ratio));
+                replies[group[g]] = archive(nodes, weights(window.shape));
             }
             stages.mark("reduce");
         }
@@ -618,7 +643,7 @@ int surface_maps(const std::vector<std::string>& a) {
     require(a.size() == 4, "usage: surface-maps DEVICE CHECKPOINT SIDE");
     const std::size_t side = whole(a[3], 8, 1024, "invalid side");
     const Winding model(a[1], a[2]);
-    require(!model.quantization || (side == model.quantization.side && !model.quantization.adaptive),
+    require(!model.quantization || (side == model.quantization.side && !model.quantization.adaptive && !model.quantization.dual_pass()),
             "surface-maps requires matching side and a fixed profile");
     require(bool(model.second), "surface-maps needs a winding-surface v2 checkpoint");
     std::vector<std::uint8_t> ct(side*side*side);

@@ -2,6 +2,7 @@
 
 #include "wf/json.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -18,6 +19,27 @@ struct RuntimeProfile {
     std::size_t side = 0, border = 0;
     bool accelerate = false, adaptive = false;
     double threshold = 0;
+    bool winding_margin = false, protect_phase = false;
+    std::size_t reference_border = 0, overlap_power = 1;
+
+    bool dual_pass() const { return reference_border || protect_phase; }
+
+    // Blend only after both networks have finished, before computing gradients.
+    // The protected phase covers the whole volume, including its boundaries.
+    void restore(std::vector<float>& dst, const std::vector<float>& ref, bool phase) const {
+        const auto volume = side*side*side;
+        if (!volume || dst.size() != ref.size() || dst.size()%volume)
+            throw std::runtime_error("inconsistent reference maps");
+        if (phase && protect_phase) { dst = ref; return; }
+        const auto inside = [&](std::size_t i) { return i >= reference_border && i < side-reference_border; };
+        for (std::size_t i = 0; i < dst.size(); ++i)
+            if (!inside(i%side) || !inside(i/side%side) || !inside(i/side/side%side)) dst[i] = ref[i];
+    }
+
+    void taper(std::vector<float>& weights) const {
+        if (overlap_power == 2)
+            for (auto& w : weights) w *= w;
+    }
 
     explicit operator bool() const { return !sha.empty(); }
 
@@ -45,7 +67,19 @@ struct RuntimeProfile {
         p.border = j.at("border").size_value();
         if (p.border >= p.side/2 || j.at("backend").str().empty())
             throw std::runtime_error("invalid precision profile geometry or backend");
+        if (j.has("reference_border")) p.reference_border = j.at("reference_border").size_value();
+        if (j.has("protect_phase")) p.protect_phase = j.at("protect_phase").boolean();
+        if (j.has("overlap_power")) p.overlap_power = j.at("overlap_power").size_value();
+        if (p.reference_border >= p.side/2 || p.overlap_power < 1 || p.overlap_power > 2 ||
+            ((p.dual_pass() || p.overlap_power != 1) && j.at("model").str() != "winding"))
+            throw std::runtime_error("invalid Winding protection");
         if (p.adaptive) {
+            if (j.at("adaptive").has("metric")) {
+                p.winding_margin = j.at("adaptive").at("metric").str() == "winding-margin-v1";
+                if (!(p.winding_margin ? j.at("model").str() == "winding" :
+                      j.at("model").str() == "qual" && j.at("adaptive").at("metric").str() == "ridge-margin-v1"))
+                    throw std::runtime_error("incompatible precision risk metric");
+            }
             const auto& t = j.at("adaptive").at("threshold");
             p.threshold = t.is_null() ? 0.0 : t.number();
             if (!(p.threshold >= 0 && p.threshold <= 1.000001))
@@ -69,6 +103,20 @@ struct RuntimeProfile {
             throw std::runtime_error("adaptive map size mismatch");
         for (float v : values) if (!std::isfinite(v)) return true;
         for (float v : phase) if (!std::isfinite(v)) return true;
+        if (winding_margin) {
+            if (qual) throw std::runtime_error("missing Winding phase");
+            constexpr float cutoff = -1.38629436f;
+            std::size_t near = 0, observed = 0;
+            for (std::size_t i = 0; i < volume; ++i) {
+                if (std::abs(values[i]-cutoff) <= .0625f) ++near;
+                if (values[i] < cutoff) continue;
+                ++observed;
+                const double v = phase[i];
+                if (std::abs(v-std::nearbyint(v)) >= .48) ++near;
+            }
+            const auto risk = observed ? std::min(1., double(near)/double(observed)) : 1.;
+            return std::nearbyint(risk*1e6)/1e6 >= threshold;
+        }
         double sum = 0;
         std::size_t count = 0;
         for (auto z = border; z < side-border; ++z)

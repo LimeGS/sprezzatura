@@ -42,6 +42,7 @@ Tasks around the winding field.
 - [Ridge-graph fibre tracer](guides/field/native-ridge.md)
 - [Native whole-scroll winding-surface inference](guides/field/native-winding.md)
 - [Precision calibration and profile search](guides/field/native-precision.md)
+- [Fiber9Q training and native precision at 9 µm](guides/field/fiber9-precision.md)
 - [BF16 agreement benchmark](guides/field/native-quant-bench.md)
 - [Native model worker](guides/field/native-networks.md)
 - [Native scroll planning and execution](guides/field/native-scroll.md)

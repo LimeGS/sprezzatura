@@ -1,0 +1,412 @@
+# Fiber9Q at 9 µm
+
+**Decision. Keep the published BF16 route in production.** Fiber9Q is an
+experimental fibre detector. It has a separate worker, model ID, checkpoint
+format and experiment directory. No result changes the published Qual or
+Winding hash lists. The [precision guide](native-precision.md) describes
+the original benchmark.
+
+## Scope and acceptance
+
+The primary constraint is geometry. A comparison MUST use the same
+checkpoint in both precision modes, the same native build, device, window
+order, shape and batch of one. Training comparisons also use the same
+initialization, crops, augmentations, optimizer and update count. Window
+averages MUST NOT override any failed gate.
+
+| Requirement | Observable check | Evidence |
+| --- | --- | --- |
+| Preserve manual supervision | Reject changed source identities, reviewed masks without provenance, overlap between roles and an unguarded final split | `test_data.py`, `test_pipeline.py`, run `cohort.json` |
+| Simulate both low precision operands | Compare encoded filters, activation rounding, scale restoration and gradients | `test_quant.py`, `test_quant_native.py`, `nn-quant-cuda` |
+| Preserve the graph | Rebuild from config, check hashes, reject inconsistent topology, check logits for each export | `nn-fiber9`, `test_model.py`, `test_pipeline.py`, run `preflight/check.json` |
+| Preserve supervision during transfer | Suppress harmful teacher gradients at known sites and use no teacher label on unknown sites | `test_losses.py` |
+| Separate selection from validation | Measure layer costs, search isolated and joint profiles, check per-window drift, topology and seams | `test_search.py`, `test_geometry.py`, `test_stream.py`, variant `report.json` |
+| Check the downstream products | Compare authenticated reconstructions and reject corrupt inputs | `test_downstream.py`, separate comparison report |
+
+The model predicts fibre families. It does not predict absolute winding
+phase. Apply phase and mesh controls to the downstream products when
+available. The target speed ratios are 1.25, 1.50 and 1.80. They apply
+only to matched native GPU trials that satisfy all geometric constraints.
+No code in this study promotes a profile.
+
+## Design
+
+The main configuration has 6,920,368 FP32 master parameters, 107 operations
+and 44 bias-free convolutions. The widths are 32, 64, 128 and 192. The
+encoder depths are 1, 2, 3 and 3. Stride-two 3D convolutions reduce the
+grid. Each residual block uses a dense 3³ spatial filter and two 1³
+projections with a twofold expansion. The last group scale starts at
+0.25. The decoder projects on the coarse grid before trilinear resize,
+adds the fine skip and applies a residual block. This retains a direct
+fine-grid path to the output and avoids a concatenation buffer. The
+native graph releases each activation after its last consumer.
+
+Full-resolution spatial filters have large arithmetic costs. For example,
+one 32-to-32 3³ filter on a 64³ grid uses 7.25 billion multiply-adds.
+That is a shape calculation. Actual ranking uses the synchronized BF16
+operation times. The one-channel stem has an unaligned reduction dimension.
+The final refinement filter, the stem and the joint geometric projection
+have high sensitivity or low potential gain. The initial policy protects
+these operations. Of the 44 convolutions, 42 can be probed in FP8.
+Normalizations use double moments, FP32 channel coefficients, SiLU where
+specified, and BF16 output by default. Residual sums and resize can keep
+FP32 output. The last projection uses FP32 by default. Change the
+`protect` list and the named operation policies in the JSON files. A
+shape check still applies. See [an example](../../../tools/fiber9q/configs/fp8-example.json).
+
+The caller supplies normalized CT. Convert each 9 µm uint8 window to
+FP32, subtract its own mean and divide by the larger of its population
+standard deviation and 10. Use NCDHW with spatial axes Z, Y and X.
+The worker returns 16 raw FP32 logits per location, in channel planes.
+
+| Zero-based channels | Decode |
+| --- | --- |
+| 0, 1, 2 | Softmax over these three channels only. Background, vertical, horizontal |
+| 3 | Sigmoid for the centre |
+| 4–6 | Normalize XYZ. Axes have sign symmetry |
+| 7–9 | Apply 0.5 times tanh for the local XYZ position offset in samples |
+| 10–15 | Sigmoid for positive Z, Y, X edges at distances 1 and 4 |
+
+The native Qual extractor consumes only the two family probabilities.
+The direction, offset and link heads have additional metrics. They do
+not silently replace its node extractor.
+
+## Data and loss
+
+Use the [Dataset004 source terms](https://dl.ash2txt.org/LICENSE.txt).
+The preparation code checks SHA-256 for 31 human NML and TIFF pairs,
+excludes the unusable pair and rejected geometry, then resamples 7.91 µm
+CT and polylines onto the 9 µm grid. It retains 12,368 runs. It does not
+read model predictions. All training starts from independent initialization.
+The original AFV attribution and license are in `tools/fiber9q/fiber9`.
+
+| Role | Physical source | Cubes | Windows in the pilot |
+| --- | --- | ---: | ---: |
+| Train | S5 | 9 | One sampled crop per update |
+| Calibration | S5 | 3 | 15 |
+| Search | S5 | 3 | 15 |
+| Validation | S1A | 8 | 40 |
+| Final | S3 | 7 | 0 of 35 |
+
+The partition uses sorted physical source boxes and a minimum gap of
+192 original samples between roles on the same scroll. It keeps complete
+cubes together. Earlier R2 prototypes saw all S5 and S1A. Do not reuse
+their weights. Evaluation uses a fixed anchor, an overlapping window,
+a boundary, a difficult region and an extreme region per cube. The
+anchor favors rare annotated families where possible. The search
+partition has more H labels. These windows characterize the labeled
+regions and do not estimate population prevalence.
+
+The original sparse loss includes positive and unlabeled risk, conditional
+family classification, centres, direction and directed affinities. The
+assumed annotation coverage of 0.80 is a hyperparameter. Unknown voxels
+are never assigned hard background. A reviewed mask needs its review
+history and exclusion zone. A gap between parts of one trace does not
+supply a negative link. Opposite confident families on different parents
+can supply negative edges. There are no reviewed background voxels in
+the pilot. A background false-positive rate cannot be inferred.
+
+The default geometric weight is 1. The proxies are subvoxel displacement,
+a local transverse soft ridge, continuity and a family count deficit.
+Consistency compares the same crop and weights against the high precision
+path without a gradient through the reference. Its weight is 0.25.
+The frozen teacher in F is the completed A checkpoint. It only contributes
+on supervised evidence with target-dependent gates and has weight 0.25.
+Other arms have zero distillation weight. The activation penalty has
+weight 0.001. It penalizes large channel peaks and imbalance. The teacher
+gates reduce conflict locally. They cannot guarantee a global accuracy gain.
+
+## Precision and search
+
+The first 70 percent of updates use BF16. Over the next 10 percent each
+selected convolution interpolates between its BF16 and simulated outputs.
+The last 20 percent use the full target profile. The optimizer is AdamW
+with FP32 states, gradient clipping and cosine decay after warmup.
+Gradient accumulation preserves a single input per quantizer call.
+Only the simulated path uses a straight-through gradient.
+
+For FP8, divide each weight row by its own clipped maximum divided by
+448. Use one dynamic activation maximum for the window. SmoothQuant
+divides the input by a diagonal and multiplies the filter columns by
+the same diagonal before clipping. E4M3 uses finite saturation and
+round-to-nearest-even. A zero group gives zero codes. Reject invalid
+data, scales and outputs. Keep the FP32 reduction, round its result to
+BF16, multiply by the restoration factors, then round to BF16 again.
+CUDA QAT represents the low-bit operands in BF16 for cuDNN. It does not
+measure packed throughput. Reduction order can change individual
+predictions. Numerical parity is measured separately from geometry.
+
+The FP8 reduction size must be divisible by 16, with output width
+divisible by 8. NVFP4 is experimental for unit-stride 1³ layers with
+input width divisible by 32. E2M1 pairs use the low nibble first and
+groups of 16 share E4M3 scales. The export pads the scale array for
+cuBLASLt. CUDA must accept the packed path for every selected layer.
+Unsupported paths fail the run.
+
+Calibration records magnitude histograms, channel maxima, outliers,
+layer times and clipping proposals. Search probes isolated layers,
+combinations and reduced sets. It tests per-layer alpha, optional
+power-of-two smoothing and clipping. Its ranking charges estimated
+packing traffic, extra launches, alignment, padding and scratch space.
+The 8,000 GB/s and 2 µs prior values are assumptions. The estimated
+frontier memory covers affine storage and scratch. The GPU study uses
+actual end-to-end timings to rank speed. A rejected search retains a
+diagnostic trial for the controlled experiment. Its selected policy
+remains BF16.
+
+The validation report checks core, boundary and complete window. It
+keeps all Qual controls from `quant_geometry.py`. Minimum family Dice
+is 0.995. Probability MAE is at most 0.001. The node count change and
+unmatched fraction are each at most 0.005. Median displacement is at
+most 0.1 samples. Orientation, 26-connected component changes, centre,
+offset, new edge failures and overlapping windows are also checked.
+Each family must have mask and matched-node evidence across the set.
+Use the validation shortlist to inspect intermediate checkpoints.
+Its score averages available family recalls, continuity and centre
+recall, plus complements of observed error rates. The fixed-step
+comparison always uses the final weights.
+
+## Reproduce the study
+
+Start in the repository root with Python 3.12 and a fresh virtual
+environment. Use a compatible PyTorch build for the target. The offline
+Python dependencies serve training, TIFF preparation, geometric metrics
+and tests only. Use an empty data directory and a new result path for
+each run. Keep private files outside the checkout.
+
+```bash
+cmake -S . -B build/cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_WERROR=ON
+cmake --build build/cpp --parallel 2
+ctest --test-dir build/cpp --output-on-failure
+python -m pip install -r tools/fiber9q/requirements.txt
+export PYTHONPATH="$PWD/tools/fiber9q:$PWD/tools/repo"
+export SPREZZATURA_NN_THREADS=2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -m pytest -q tools/fiber9q/tests
+python -m fiber9.prepare --cache ../cache004 --output ../data9 --jobs 1
+python -m fiber9q.study ../data9/manifest.json ../smoke
+python -m fiber9q.study ../data9/manifest.json ../probe --config tools/fiber9q/configs/probe.json --preflight-only
+python -m fiber9q.study ../data9/manifest.json ../pilot --config tools/fiber9q/configs/pilot.json
+```
+
+Use `--offline` on the prepare command if all pinned files are cached.
+An existing verified Fiber9 R2 manifest can be used directly. The default
+smoke uses 20 updates. The pilot uses 200. Both use widths 8 and 32,
+depths 0 and 1, 24³ windows and a small search budget. The probe checks
+the main architecture at 24³. A study first trains a separate two-update
+mixed model and verifies weight changes, save, reload, export and native
+inference. When dimensions differ it also checks the configured model
+and input size. The preflight stops for a logit MAE above 0.01 or a
+family probability MAE above 0.001. These are transport checks. They
+cannot grant acceptance.
+
+For a Blackwell host with CUDA 13.1, cuDNN 9 and cuBLASLt, install
+PyTorch with CUDA support. Set `CUDNN_ROOT` to the installation prefix.
+For SM120 change the architecture from 100 to 120. Expose exactly one
+target GPU to the whole run. Do not change the visible device between
+experiments.
+
+```bash
+cmake -S . -B build/gpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=100 -DCUDNN_ROOT="$CUDNN_ROOT"
+cmake --build build/gpu --target sprezzatura-nn sprezzatura-nn-fiber9 nn_gpu_quant_test --parallel 2
+ctest --test-dir build/gpu -R '^(nn-fiber9|nn-quant-cuda)$' --output-on-failure
+python -m fiber9q.study ../data9/manifest.json ../gpu-smoke --bin build/gpu --device cuda:0
+python -m fiber9q.study ../data9/manifest.json ../gpu-study --bin build/gpu --device cuda:0 --config tools/fiber9q/configs/study.json
+```
+
+The full study uses 10,000 optimizer updates per trained arm and 64³
+windows. It saves the A optimizer and weights at each branch point.
+Calibration and search use the earliest common prefix at 5,000 steps
+when both schedule alternatives are enabled. C applies this fixed
+profile after A finishes. D and F reuse it for QAT. E searches again
+with smoothing required. G requires both packed types. All use the same
+absolute crop indices and LR schedule. F uses the independent final
+A as teacher. Training time includes crop loading and the shared prefix
+once per arm. It excludes checkpoint serialization, search and the
+separate cost of fitting the teacher. See `teacher_training_s` and
+`search/protocol.json`. The three “C”, “E” and “G” search reports
+include sensitivity, history, frontier and protected layers.
+
+On an A100 use the single-model trainer for BF16 or simulated QAT.
+The A100 cannot measure packed FP8 or NVFP4 in this runtime. This
+entry point runs its preflight with the CPU reference. Use the study
+for native GPU measurements. Omit `--profile` to train the BF16 arm.
+Use `--resume PATH SHA256` with the same configuration and a new
+output directory to continue. A distilled resume also requires
+`--teacher PATH SHA256`. Specify `--until` to stop at an earlier update.
+
+```bash
+python -m fiber9q.run ../data9/manifest.json ../qat --device cuda:0 --config tools/fiber9q/configs/study.json --profile tools/fiber9q/configs/fp8-example.json
+```
+
+### Run a pinned export
+
+Obtain checkpoint and manifest digests from a trusted run record.
+A digest stored next to an untrusted file is insufficient. The new
+checkpoint schema is `fiber9q-train-v1`. The loader checks the expected
+SHA-256 before restricted PyTorch deserialization. It verifies the FP32
+state and operation policy. Use `--bf16` to export the shadow model or
+`--profile JSON` to override the training policy.
+
+```bash
+python -m fiber9q.export "$CHECKPOINT" "$CHECKPOINT_SHA256" ../bundle --side 64
+build/cpp/sprezzatura-nn-fiber9 ../bundle/manifest.json "$MANIFEST_SHA256" cpu 1 3 0 "$CHECKPOINT_SHA256" < window.f32 > logits.f32
+```
+
+Only the export step needs Python. The worker reads one or more
+normalized little-endian float32 windows. Each record has `side³`
+values. Its output has `16 * side³` values per record. The last four
+arguments are warmup count, repeat count, profiling flag and optional
+source checkpoint digest. The `fiber9q-v1` manifest binds the source
+checkpoint, configuration, graph, precision policy and SHA-256 of the
+adjacent `weights.bin`. The runtime checks shapes, graph order, profile
+consistency, stream length, codes and scales before execution.
+
+In graph order each BF16 convolution stores BF16-rounded values in FP32
+containers. This is an interchange convention, not the runtime allocation
+size. A packed convolution stores row-major codes, FP32 output factors,
+the FP32 input diagonal and optional padded block scales. Normalizations
+and the final head store weights then bias. No optimizer state enters
+the bundle.
+
+### Interpret the reports
+
+`comparison.csv` and `comparison.json` contain the compact table. The
+full study records each window and overlap in each variant's
+`report.json`. A native timing sample covers normalized input upload,
+forward, synchronization and output download. The timer excludes model
+load, process startup, pipes, file I/O, ridge extraction and the solver.
+A separate synchronized pass times each operation. The worker reports
+inference throughput, P50 and P95 via the study aggregator. The ratio
+uses the matching BF16 median divided by the candidate median.
+
+CUDA memory counters track peak and steady reservations of the native
+allocator and packed allocations, including cached blocks and workspace.
+They exclude external library internals and CUDA context overhead.
+The device-wide sample can include other processes. CPU memory figures
+are null. `accelerated` must match the number of packed requests on CUDA.
+The training simulator is never used to report accelerator speed.
+
+Run `python -m fiber9q.final MANIFEST STUDY STUDY_SHA256 VARIANT` only
+after freezing one study choice. For a GPU study also pass `--bin build/gpu`.
+It checks the study digest, cohort, binaries, saved profile, completed
+checkpoint and validation gates before writing an exclusive choice record
+and reading S3. Each study allows only one such directory. The operator
+must preserve it across copies. Never tune on this result.
+
+For matched reconstructions with authenticated CT and pair constraints,
+use the [downstream comparator](../../../tools/fiber9q/fiber9q/downstream.py).
+Each trusted run manifest supplies the two physical inputs, model, traces,
+recipe, receipts and verification hashes listed in that module. The
+comparator checks the recipe digest and product chain. It cannot certify
+that an external producer traced the stated predictions.
+
+```bash
+python -m fiber9q.downstream --bf16 B/run.json --bf16-sha256 "$SHA_B" --candidate Q/run.json --candidate-sha256 "$SHA_Q" --out comparison.json
+```
+
+The Fiber9Q worker accepts preprocessed windows. It is not a drop-in
+provider for the pinned QualNet reconstruction stream. A matched real
+trace producer, nonempty physical pairs and a verified solve from both
+arms remain necessary before a deployment decision. A synthetic native
+fixture exercises the solver, mesh, flatten, raster and verify stages.
+It checks that displaced traces and altered products fail.
+
+## Matched CPU pilot
+
+Two updates of the **full** architecture on one training stream at
+24³ completed, including reload, export and a native forward. For one
+additional training crop the worst family MAE between PyTorch and native
+CPU was 0.000307 in BF16 and 0.000000070 for the mixed 42-layer probe.
+The full BF16 and mixed exports occupied 27,702,438 and 6,777,376 bytes
+respectively. These are smoke checks. No 10,000-step training run or
+GPU timings were obtained.
+
+The table uses the smaller pilot architecture, 200 updates per trained
+arm, 15 calibration windows, 15 search windows, 40 validation windows
+and 8 overlaps. The CPU configuration used one PyTorch thread, two
+native worker threads, seed 301018, batch one and a 24³ input. Each
+window had one warmup and three measured trials, for 120 latencies per
+arm. The worker executed BF16 or emulated the packed products in C++.
+The CPU ratio is relative to each arm's own BF16 weights. CPU timing
+variation can exceed the differences between profiles. All GPU speed,
+peak VRAM and steady VRAM values remain **unmeasured**.
+
+| Arm | Policy | Low layers | Balanced family accuracy | Axis error ° | Continuity | Worst family MAE | Failed windows |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | BF16 | 0 | 53.52% | 54.48 | 86.19% | 0.000000 | 0/40 |
+| B | FP8 PTQ, all eligible | 4 | 53.53% | 54.46 | 86.11% | 0.000918 | 40/40 |
+| C | Selective FP8 PTQ | 1 | 53.47% | 54.48 | 86.19% | 0.000302 | 14/40 |
+| D | Selective FP8 QAT | 1 | 53.42% | 54.49 | 86.19% | 0.000316 | 17/40 |
+| E | QAT with SmoothQuant | 1 | 53.46% | 54.48 | 86.19% | 0.000279 | 13/40 |
+| F | QAT with teacher | 1 | 52.58% | 54.59 | 86.29% | 0.000231 | 13/40 |
+| G | FP8 and NVFP4 QAT | 3 | 53.34% | 54.52 | 86.14% | 0.001034 | 36/40 |
+| D1 | D with 50/20/30 | 1 | 53.13% | 54.49 | 86.19% | 0.000280 | 10/40 |
+| D2 | D with 70/0/30 | 1 | 53.22% | 54.49 | 86.19% | 0.000304 | 14/40 |
+
+| Arm | Median ms | P95 ms | Windows/s | CPU ratio | Train state KiB | Bundle KiB | Train s | Extra training |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 24.20 | 37.14 | 37.37 | 1.00× | 517.3 | 165.2 | 8.52 | +0.0% |
+| B | 22.84 | 30.92 | 40.72 | 1.06× | 517.3 | 73.1 | 8.52 | +0.0% |
+| C | 21.44 | 28.91 | 44.79 | 1.13× | 517.3 | 84.6 | 8.52 | +0.0% |
+| D | 21.28 | 31.20 | 43.92 | 0.97× | 517.6 | 84.6 | 10.54 | +23.7% |
+| E | 20.24 | 31.45 | 44.94 | 0.92× | 517.9 | 85.2 | 10.68 | +25.4% |
+| F | 19.49 | 28.13 | 49.16 | 1.00× | 517.6 | 84.6 | 11.09 | +30.3% |
+| G | 22.13 | 31.31 | 41.97 | 0.97× | 517.7 | 73.1 | 10.68 | +25.4% |
+| D1 | 20.94 | 30.14 | 43.02 | 1.01× | 517.6 | 84.6 | 11.30 | +32.6% |
+| D2 | 20.25 | 32.20 | 45.44 | 1.00× | 517.6 | 84.6 | 10.57 | +24.1% |
+
+The [compact result file](../../../records/fiber9q-pilot.json) includes
+node support, mask Dice, worst displacements, native binary hashes and
+the protocol. Family accuracy is conditional on a labeled axis and
+averaged across windows that contain both labels. Axis error is the mean
+sign-invariant angle on valid tangents. Continuity is the fraction of
+positive links whose endpoints and predicted link survive. MAE is the
+worst full-window family mean relative to the same arm in BF16.
+The failure count uses all individual window gates. Aggregate evidence,
+overlap and framework parity checks apply separately.
+
+### Findings and recommendation
+
+No compressed arm passed. The anchor comparison for A has zero failed
+windows against itself, but **the H mask lacks interior support at 0.5**.
+The two family recalls at the independent Qual threshold are zero on
+labeled axes. A combined foreground threshold gives 98.43% recall while
+marking 66.12% of voxels as foreground. This is a weak detector.
+Without reviewed background, that apparent recall does not establish
+specificity. Keep the earlier production model unchanged.
+
+The CPU BF16 profiler placed `enc1_0_spatial` first at 5.97 ms,
+followed by `down1` at 3.21 ms and protected `refine` at 2.87 ms.
+These are medians from 15 separate profiling forwards. The 1³ reduce
+and expand layers took 1.05 and 1.04 ms. The C, E and G searches
+each used 12 trials. None returned an acceptable frontier point.
+C, D and F used the diagnostic FP8 spatial filter with a 0.995 weight
+clip. E used that filter with alpha 0.5. G used FP8 for that filter
+and the expansion, with NVFP4 for reduction. Compare these as complete
+policies. E changes smoothing and clipping together.
+
+The highest absolute framework discrepancy in mean family probability
+was below 0.000048. Small changes still altered node counts or matches
+in two windows for A, one for D and one for E. D1 had the fewest
+failed windows of the compressed arms. It still failed 10 of 40.
+The 50/20/30 schedule is a retest candidate only. Two complete pilot
+runs gave identical geometry and supervision reports. CPU timings varied.
+The tabulated second run used the persistent ridge worker. It completed
+in 143.30 s, including a 16.89 s calibration and search stage.
+
+Use the 32/64/128/192 model and high precision geometric head for the
+next BF16 training experiment. Verify both families, human negatives,
+orientation and real trajectories before ranking compressed alternatives.
+Repeat isolated FP8 tests on measured GPU time leaders. If individual
+node checks fail, protect those layers. Do not widen a tolerance to
+obtain a speed target. No measured evidence supports 1.25×, 1.50× or
+1.80× on a GPU. The genuine S3 evaluation remains sealed.
+
+### Verification scope
+
+The CPU checks include a 180-case exact host operand comparison, an
+optimizer restart, malformed input rejections and the native downstream
+fixture. Both workers and the CUDA quantization test compiled and linked
+for SM100 with CUDA 13.1, cuDNN 9 and cuBLASLt. No GPU or compatible
+driver was available for kernel execution. Hardware results, real
+reconstruction and the full training campaign remain open.

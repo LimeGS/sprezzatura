@@ -1,4 +1,26 @@
 {
+  "fiber9q": {
+    "base": "9ebe1524601e17dda9890f6d2bc8258f1935ebf8",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "pilot": "records/fiber9q-pilot.json",
+    "study_sha256": "08c6ed959e7fd333ad8e53577a1a1a07d3bd770a1bae3e31868aa6c0812db07b",
+    "architecture": "32/64/128/192, 6,920,368 parameters, 16 logits",
+    "preflight": "full model, two QAT updates, 24 cubed, native CPU parity checked",
+    "pilot_steps": 200,
+    "pilot_widths": [
+      8,
+      32
+    ],
+    "calibration_windows": 15,
+    "search_windows": 15,
+    "validation_windows": 40,
+    "overlap_pairs": 8,
+    "test_windows": 0,
+    "geometry_accepted": [],
+    "production": "existing BF16 path",
+    "gpu": "SM100 build only. No CUDA execution or VRAM measurement.",
+    "physical_review": "unassessed"
+  },
   "precision_cost_search": {
     "base": "8385d1038f8407464f2a955784b76bacc82fece0",
     "guide": "docs/guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4",

@@ -3,6 +3,18 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Fiber9Q at 9 µm
+
+The [matched pilot](../guides/field/fiber9-precision.md#matched-cpu-pilot)
+compared seven arms and two schedule controls on 40 validation windows
+with the CPU reference. None qualified. The best compressed diagnostic
+still failed 10 windows. The small BF16 control lacked interior H mask
+support. The existing production route is unchanged. The larger model
+passed two training updates and native export at 24³. The CUDA SM100
+build linked. Device measurements, reviewed background, real downstream
+reconstruction, the full training campaign and S3 assessment remain open.
+See the [pilot record](../../records/fiber9q-pilot.json).
+
 ## BF16 layer timing and geometry
 
 The [cost-ranked pilot](../guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4)

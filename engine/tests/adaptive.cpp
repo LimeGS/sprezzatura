@@ -27,7 +27,13 @@ int main() {
     std::size_t cursor=0;
     retry.process(7,4,[&](std::size_t offset,std::size_t n) {
         check(offset==cursor);
-        if (n>2) throw DeviceExhausted();
+        // Attention and convolution treat runtime errors as unsupported precision.
+        // Allocation failures must reach the batch controller with precision intact.
+        try {
+            if (n>2) throw DeviceExhausted();
+        } catch (const std::runtime_error&) {
+            throw std::logic_error("allocation failure triggered a precision fallback");
+        }
         cursor+=n;
     },[&]{return free;});
     check(cursor==7 && retry.target==2);

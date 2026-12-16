@@ -3,12 +3,15 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <new>
 #include <stdexcept>
 #include <string>
 
 namespace wf::nn {
-struct DeviceExhausted : std::runtime_error {
-    DeviceExhausted() : std::runtime_error("CUDA device memory exhausted") {}
+// Precision capability probes catch runtime_error. An allocation failure must
+// instead reach the batch controller so the retry retains the same arithmetic.
+struct DeviceExhausted : std::bad_alloc {
+    const char* what() const noexcept override { return "CUDA device memory exhausted"; }
 };
 
 struct MemorySample {

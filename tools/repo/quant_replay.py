@@ -276,6 +276,8 @@ def score_maps(binary, plan, raw, reference, candidate, output):
     step = float(recipe["sheet_step"])
     side = shape[0]
     sign = plan["tile_sign"]
+    power = plan.get("overlap_power", 1)
+    check(type(power) is int and power in (1, 2), "invalid overlap power")
     check(
         shape == (side,) * 3
         and side >= 2
@@ -309,7 +311,11 @@ def score_maps(binary, plan, raw, reference, candidate, output):
         root = output / label
         root.mkdir()
         tile = root / "tile.npz"
-        np.savez(tile, **_tile(maps, spacing[0]))
+        arrays = _tile(maps, spacing[0])
+        if label == "candidate" and power == 2:
+            arrays["feather"] *= arrays["feather"]
+        np.savez(tile, **arrays)
+        del arrays
         manifest = root / "manifest.json"
         write(
             manifest,

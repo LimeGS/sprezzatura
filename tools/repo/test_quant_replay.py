@@ -118,6 +118,7 @@ class ReplayTests(unittest.TestCase):
         raw.write_bytes(bytes(4**3))
         spec = {
             "tile_sign": -1,
+            "overlap_power": 2,
             "recipe": {
                 "frame": "local",
                 "sheet_step": 2,
@@ -142,7 +143,11 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(
             report["metrics"]["uv"]["reference_relative_area_error_p95"], 0
         )
+        with np.load(self.target / "bf16/tile.npz") as baseline:
+            feather = baseline["feather"]
+            self.assertEqual(feather[0, 0, 0], 0.125)
         with np.load(self.target / "candidate/tile.npz") as tile:
+            np.testing.assert_array_equal(tile["feather"], feather * feather)
             np.testing.assert_allclose(tile["normal_xyz"][..., 0], 1)
             np.testing.assert_allclose(tile["grad_phi_xyz"][..., 0], 0.5)
             np.testing.assert_allclose(tile["grad_phi_xyz"][..., 1:], 0)
@@ -165,6 +170,10 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(metrics["field"]["isolevel_side_changes"], 1)
         with self.assertRaisesRegex(ValueError, "single-window"):
             qr.score_maps(self.cli, spec, raw, data, data[1:], self.target)
+        spec["overlap_power"] = 3
+        with self.assertRaisesRegex(ValueError, "overlap power"):
+            qr.score_maps(self.cli, spec, raw, data, data, self.target)
+        del spec["overlap_power"]
         spec["tile_sign"] = 0
         with self.assertRaisesRegex(ValueError, "gauge"):
             qr.score_maps(self.cli, spec, raw, data, data, self.target)

@@ -8,6 +8,16 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Native runtime profiles
+
+- Install the prepared solver, reconstruction CLI, model worker and optional GPU plugins separately.
+  See the [package guide](docs/guides/operations/native-package.md).
+- Read Zarr v2 chunks with integer Delta, Shuffle and standalone LZ4.
+  Preserve CT histogram precision when computing Otsu thresholds.
+- Apply validated sweep retention before reserving restart space.
+- Select a pinned cuDSS library for SLIM in a disk volume recipe.
+  Direct GPU execution still needs qualification.
+
 ### Changed
 - Show reconstruction outputs and measured comparisons in the [README](README.md). Move installation and the CPU demo to the [quick start](docs/tutorials/quick-start.md).
 - Hardened the C++20 engine, C ABI boundaries, signal handling, and PR CI checks: guarded `sz_run_v1` and `sz_identity_v1` against uncaught exceptions and undersized digest buffers; made the crash signal handler async-signal-safe with previous handler restoration on `events::close()` and a `SPREZZATURA_SDK` opt-out restoring `C-SDK-022`; added `WF_WERROR`, `WF_HARDEN` (`-Wformat=2`, `-fstack-protector-strong`, `-D_GLIBCXX_ASSERTIONS`, Linux `_FORTIFY_SOURCE=3`, full RELRO `BIND_NOW`), and IEEE-754/little-endian `static_assert` checks; enabled `-DWF_WERROR=ON` and an ASan/UBSan gate in `ci-fast.yml`; completed RAII (`UniqueFd` with `SOCK_CLOEXEC`) and Rule of Five definitions on system handles; added `WF_NODISCARD`/`SZ_NODISCARD` across public C/C++ headers with unified `wf::detail::abi_guard`/`abi_call` translation; and enforced strict regular-file path validation for runtime `dlopen()` overrides alongside a LAPACK LP64/ILP64 ABI probe.

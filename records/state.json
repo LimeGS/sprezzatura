@@ -1,4 +1,24 @@
 {
+  "dependency_profiles_72": {
+    "pr": 72,
+    "base": "cf6ab21286763801c7878c4535b7c94205e17926",
+    "tested_commit": "63e5611e1d96529739b849b0491997b45df7e4a3",
+    "tested_tree": "6ac1ee7833e3af3e4a746c384e28355eda39ffef",
+    "qualification": "OPEN",
+    "qualified": false,
+    "hardware_only": false,
+    "native_evidence": "evidence/native-profiles-72.json",
+    "operation_evidence": "evidence/host-products-checkpoints.json",
+    "operation_checks": {
+      "passed": 46,
+      "of_which_intermediate": 10,
+      "failed": 5,
+      "not_run": 5,
+      "blocked": 3,
+      "scroll_surface_extension": "BLOCKED",
+      "complete_delivery_verified": false
+    }
+  },
   "architecture_65": {
     "date": "2026-12-15",
     "pr": 65,

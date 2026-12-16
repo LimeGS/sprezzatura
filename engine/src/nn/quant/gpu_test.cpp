@@ -1,6 +1,7 @@
 // Native cuBLASLt product vs the emulation oracle with the same smoothing and clipping.
 // Exercise both memory orders, bias, padded tails, a second tile and repeated use of a packed filter.
 #include "emulation.hpp"
+#include "adaptive.hpp"
 #include <cuda_runtime_api.h>
 #include <cmath>
 #include <cstdio>
@@ -45,8 +46,15 @@ bool compare(const char* layout, const char* format, bool volume) {
         quant::emulate_input(a,shape,p);
         const auto emulated = device->upload(shape,a.data());
         const auto before = device->download(device->apply(layer,emulated));
+        // Reset the peak immediately before dispatch. The output and
+        // temporary products coexist before offloading the BF16 filter.
+        (void)device_memory();
         const auto y = gpu::apply(packed,layer,x);
         if (!y.data) return false;
+        const auto memory = device_memory();
+        if (memory.peak_growth <= y.shape.count()*sizeof(std::uint16_t) || !memory.cached ||
+            memory.cached > memory.total)
+            throw std::runtime_error("invalid packed CUDA pool accounting");
         const auto actual = device->download(y);
         // A second packed operation must reuse its plan without the BF16 filter.
         const auto cached = gpu::apply(packed,layer,x);
@@ -87,6 +95,10 @@ int main() try {
         complete &= compare(layout,"fp8",false);
         complete &= compare(layout,"fp8",true);
         if (sm >= 100) complete &= compare(layout,"nvfp4",false);
+        // All model pools have been destroyed. An offloaded filter must
+        // leave no credit, even after repeated restoration and eviction.
+        if (wf::nn::device_memory().cached != 0)
+            throw std::runtime_error("CUDA pool credit after teardown");
     }
     if (!complete) std::fprintf(stderr,"no cuBLASLt candidate for a requested shape\n");
     return complete ? 0 : 77;

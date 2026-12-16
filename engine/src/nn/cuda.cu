@@ -157,6 +157,23 @@ struct Pool {
     }
 };
 
+// Both native tensors and packed scratch buffers must account for the
+// rounded block on every ownership transition, including cache hits.
+std::shared_ptr<void> pooled(const std::shared_ptr<Pool>& pool, std::size_t bytes) {
+    const std::size_t size = Pool::size_class(bytes);
+    auto* allocation = pool->take(size);
+    live_bytes += size;
+    peak_bytes = std::max(peak_bytes, live_bytes);
+    return {allocation, [pool = pool, size](void* block) mutable {
+        pool->spare.emplace(size, block);
+        cached_bytes += size;
+        live_bytes -= size;
+        // quant_scales keeps weak references to the shared control block.
+        // Drop its deleter's strong pool reference when the last owner exits.
+        pool.reset();
+    }};
+}
+
 struct Plan {
     cudnnTensorDescriptor_t x = nullptr, y = nullptr;
     int algorithm = 0;
@@ -202,6 +219,7 @@ struct Convolution {
         const auto [first,last] = pool->spare.equal_range(Pool::size_class(bytes));
         for (auto it = first; it != last; ++it) {
             if (it->second != block) continue;
+            cached_bytes -= it->first;
             pool->spare.erase(it);
             cuda(cudaFree(block), "release fallback filter");
             return;
@@ -274,17 +292,7 @@ struct CudaExec {
         if (dnn_handle) cudnnDestroy(dnn_handle);
     }
 
-    std::shared_ptr<void> allocate(std::size_t bytes) {
-        const std::size_t size = Pool::size_class(bytes);
-        auto* allocation = pool->take(size);
-        live_bytes += size;
-        peak_bytes = std::max(peak_bytes,live_bytes);
-        return {allocation, [pool = pool, size](void* block) {
-            pool->spare.emplace(size, block);
-            cached_bytes += size;
-            live_bytes -= size;
-        }};
-    }
+    std::shared_ptr<void> allocate(std::size_t bytes) { return pooled(pool, bytes); }
     template<class F> void run(std::size_t count, const F& kernel) const {
         if (!count) return;
         const unsigned block = 256;

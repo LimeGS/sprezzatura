@@ -17,7 +17,6 @@ class MapTests(unittest.TestCase):
         ref[2] = 1
         other = ref.copy()
         other[2] = -1
-        other[1, 0] = 2
         row = geo.evaluate("winding", ref, other, 1)
         self.assertTrue(row["passed"])
         self.assertEqual(row["penalty"], 0)
@@ -32,9 +31,55 @@ class MapTests(unittest.TestCase):
             "undefined_normals", geo.evaluate("winding", ref, other, 1)["violations"]
         )
 
+    def test_full_support_and_edge(self):
+        ref = np.zeros((5, 4, 4, 4), "f")
+        ref[0] = -1
+        ref[2] = 1
+        other = ref.copy()
+        other[1, 0] = 2
+        row = geo.evaluate("winding", ref, other, 1)
+        self.assertIsNone(row["metrics"]["band_dice"])
+        self.assertEqual(row["metrics"]["full"]["reference_voxels"], 64)
+        self.assertEqual(row["metrics"]["edge"]["reference_voxels"], 56)
+        self.assertEqual(row["metrics"]["edge"]["half_turn_exceedances"], 16)
+        self.assertIn("max_level_change[edge]", row["violations"])
+        self.assertIn("max_gradient_mae[full]", row["violations"])
+        self.assertEqual(geo.fit_policy([row])["metric"], "winding-margin-v1")
+        other[0, 0] = -2
+        self.assertIn(
+            "min_dice[full]", geo.evaluate("winding", ref, other, 1)["violations"]
+        )
+
+    def test_full_risk(self):
+        ref = np.zeros((5, 4, 4, 4), "f")
+        self.assertEqual(geo.risk("winding", ref, 1), 0.0)
+        ref[0, 0] = geo.SUPPORT_LOGIT
+        ref[1, 3] = 0.49
+        self.assertEqual(geo.risk("winding", ref, 1), 0.5)
+        ref[0, 0] -= 0.01
+        self.assertEqual(geo.risk("winding", ref, 1), 0.666667)
+        with self.assertRaises(ValueError):
+            geo.fit_policy(
+                [
+                    {"risk": 0.1, "risk_metric": m, "passed": True}
+                    for m in ["old", "new"]
+                ]
+            )
+
+    def test_matching_even_with_equal_count(self):
+        ref = np.zeros((3, 10))
+        ref[:, 0] = [0, 1, 2]
+        ref[:, 3] = 1
+        test = ref.copy()
+        test[-1, 0] = 0.01
+        match = geo._nodes(ref, test)
+        self.assertEqual(match["count_change"], 0)
+        self.assertEqual(match["matched_nodes"], 2)
+        self.assertAlmostEqual(match["unmatched_fraction"], 1 / 3)
+
     def test_empty_and_undefined(self):
         a = np.zeros((5, 4, 4, 4), "f")
-        a[0] = -1
+        a[0] = -2
         self.assertEqual(geo.risk("winding", a, 0), 1)
         self.assertTrue(geo.evaluate("winding", a, a, 0)["passed"])
         b = a.copy()
@@ -56,17 +101,21 @@ class MapTests(unittest.TestCase):
         a[0] = 0.5
         self.assertEqual(geo.risk("qual", a, 8), 0.5)
         with patch.object(
-            geo.subprocess, "check_output", side_effect=[payload(1), payload(1.5)]
+            geo.subprocess,
+            "check_output",
+            side_effect=[payload(1), payload(1.5), b"0.85"],
         ):
             row = geo.evaluate("qual", a, a, 8, "worker")
         self.assertEqual(row["violations"], ["max_node_median[0]"])
         self.assertEqual(row["penalty"], 5)
+        self.assertEqual(row["risk"], 0.85)
+        self.assertEqual(geo.fit_policy([row])["metric"], "ridge-margin-v1")
         json.dumps(row, allow_nan=False)
         with patch.object(
-            geo.subprocess, "check_output", side_effect=[payload(1), bytes(8)]
+            geo.subprocess, "check_output", side_effect=[payload(1), bytes(8), b"0.55"]
         ):
             row = geo.evaluate("qual", a, a, 8, "worker")
-        self.assertEqual(row["violations"], ["max_node_change[0]"])
+        self.assertEqual(row["violations"], ["max_node_change[0]", "max_unmatched[0]"])
         with (
             patch.object(geo.subprocess, "check_output", return_value=bytes(9)),
             self.assertRaises(ValueError),
@@ -113,6 +162,15 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             geo.compare_products("fibres", self.a, self.b)
 
+    def test_trace_continuity(self):
+        trace = np.array([[i, 0, 0] for i in range(4)], float)
+        self.assertEqual(geo._broken_links([trace], [trace[::-1]]), 0)
+        self.assertAlmostEqual(
+            geo._broken_links([trace], [trace[:2], trace[2:]]), 1 / 3
+        )
+        self.assertEqual(geo._broken_links([trace], []), 1)
+        self.assertIsNone(geo._broken_links([], [trace]))
+
     def test_mesh_and_flattening(self):
         xyz = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
         np.savez(self.a, vertices_xyz=xyz, faces=[[0, 1, 2]], uv=xyz[:, :2])
@@ -138,6 +196,13 @@ class ExportTests(unittest.TestCase):
         row = geo.compare_products("field", str(self.a) + ".npy", str(self.b) + ".npy")
         self.assertEqual(row["level_change_fraction"], 0.5)
         self.assertEqual(row["lost_voxels"], 1)
+        self.assertEqual(row["half_turn_exceedances"], 1)
+        np.save(self.a, [[[0.49999]]])
+        np.save(self.b, [[[0.50001]]])
+        row = geo.compare_products("field", str(self.a) + ".npy", str(self.b) + ".npy")
+        self.assertEqual(row["level_changes"], 1)
+        self.assertEqual(row["half_turn_exceedances"], 0)
+        self.assertAlmostEqual(row["max_rounded_change_turns"], 0.00002)
 
 
 if __name__ == "__main__":

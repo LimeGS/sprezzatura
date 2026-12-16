@@ -21,17 +21,24 @@ else:
     from quant_bench import dice, metrics
 
 
+# The workflow accepts probability >= 0.2. Compare the raw float32 logits.
+SUPPORT_LOGIT = np.float32(-1.38629436)
+RISK_METRIC = {"winding": "winding-margin-v1", "qual": "ridge-margin-v1"}
+
+
 DEFAULT_LIMITS = {
     "qual": {
         "min_dice": 0.995,
         "max_probability_mae": 0.001,
         "max_node_change": 0.005,
+        "max_unmatched": 0.005,
         "max_node_median": 0.1,
         "max_axis_median": 0.5,
     },
     "winding": {
         "min_dice": 0.995,
         "max_phase_mae": 0.005,
+        "max_gradient_mae": 0.005,
         "max_level_change": 0.001,
         "max_axis_median": 0.5,
         "max_axis_p95": 2.0,
@@ -57,15 +64,40 @@ def _core(model, maps, border):
     return maps[:, sl, sl, sl]
 
 
-def risk(model, maps, border):
-    """Map-only uncertainty on the retained core, rounded to a millionth."""
+def risk(model, maps, border, worker=None, device="cpu"):
+    """Use the exact native ridge margin or count decisions near a winding threshold."""
     core = _core(model, maps, border)
     if model == "qual":
-        p = core.astype(np.float64)
-        score = np.mean(4 * p * (1 - p))
-    else:
-        u = core[1][core[0] >= 0].astype(np.float64)
-        score = np.mean(2 * np.abs(u - np.rint(u))) if u.size else 1.0
+        if worker is None:
+            # Preserve the historical map-only diagnostic for direct callers.
+            # evaluate() always requires the native worker for Qual.
+            p = core.astype(np.float64)
+            return float(np.rint(np.mean(4 * p * (1 - p)) * 1e6) / 1e6)
+        if border < 8:
+            raise ValueError("Qual needs a native ridge worker and border >= 8")
+        cmd = [
+            Path(worker).resolve(),
+            "ridge-risk",
+            device,
+            str(maps.shape[-1]),
+            str(border),
+        ]
+        raw = subprocess.check_output(
+            cmd, input=np.asarray(maps, dtype="=f4").tobytes()
+        )
+        score = float(raw)
+        if not 0 <= score <= 1:
+            raise ValueError("invalid ridge risk")
+        return score
+
+    logits = np.asarray(maps[0], dtype=np.float32)
+    support = logits >= SUPPORT_LOGIT
+    phase = maps[1][support].astype(np.float64)
+    if not phase.size:
+        return 1.0
+    near_band = int(np.count_nonzero(np.abs(logits - SUPPORT_LOGIT) <= 0.0625))
+    near_phase = int(np.count_nonzero(np.abs(phase - np.rint(phase)) >= 0.48))
+    score = min(1.0, (near_band + near_phase) / phase.size)
     return float(np.rint(score * 1e6) / 1e6)
 
 
@@ -114,6 +146,11 @@ def fit_policy(rows, max_false_negative=0.0):
     elif rows:
         threshold = max(r["risk"] for r in rows) + 0.5e-6
     policy = {"threshold": threshold, "max_false_negative": max_false_negative}
+    kinds = {row.get("risk_metric") for row in rows}
+    if len(kinds) > 1:
+        raise ValueError("cannot mix risk metrics")
+    if kinds and None not in kinds:
+        policy["metric"] = kinds.pop()
     policy["calibration"] = audit_policy(policy, rows)
     return policy
 
@@ -172,17 +209,25 @@ def _nodes(a, b):
         "count_change": abs(len(a) - len(b)) / max(1, len(a)),
     }
     if not len(a) or not len(b):
+        report.update(matched_nodes=0, unmatched_fraction=float(len(a) != len(b)))
         return report
     # Inspect both directions to catch missing and surplus sections separately.
-    distances, angles = [], []
+    distances, angles, indices = [], [], []
     for x, y in ((a, b), (b, a)):
         d, idx = _nearest(x[:, :3], y[:, :3])
         theta, missing = _angles(x[:, 3:6], y[idx, 3:6])
         if missing:
             raise ValueError("undefined ridge direction")
+        indices.append(idx)
         distances.append(d)
         angles.append(theta)
+    # Mutual nearest neighbours within half a sample cannot use the same
+    # node twice, even if missing and surplus nodes cancel in the count.
+    mutual = indices[1][indices[0]] == np.arange(len(a))
+    matches = int((mutual & (distances[0] <= 0.5)).sum())
     report.update(
+        matched_nodes=matches,
+        unmatched_fraction=(max(len(a), len(b)) - matches) / max(len(a), len(b)),
         median_samples=max(float(np.median(d)) for d in distances),
         p95_samples=max(float(np.quantile(d, 0.95)) for d in distances),
         axis_median_deg=max(float(np.median(t)) for t in angles),
@@ -190,10 +235,11 @@ def _nodes(a, b):
     return report
 
 
-def _new_jumps(a, b):
+def _new_jumps(a, b, mask=None):
     # Edges inside the fixed reference band with new jumps above half a turn.
     jumps = edges = 0
-    mask = a[0] >= 0
+    if mask is None:
+        mask = a[0] >= 0
     for axis in range(3):
         x, y = (np.moveaxis(m[1], axis, 0) for m in (a, b))
         band = np.moveaxis(mask, axis, 0)
@@ -205,6 +251,57 @@ def _new_jumps(a, b):
             ).sum()
         )
     return jumps / edges if edges else None
+
+
+def _winding_region(ref, test, support, candidate, delta, gradient):
+    """The full probability support precedes the solver's gradient validity test."""
+    n = int(support.sum())
+    result = {
+        "reference_voxels": n,
+        "candidate_voxels": int(candidate.sum()),
+        "band_dice": dice(support, candidate),
+    }
+    if not n:
+        return result
+    error = np.abs(delta[support])
+    x, y = ref[1][support], test[1][support]
+    flips = np.rint(x) != np.rint(y)
+    angles, missing = _angles(
+        ref[2:, support].T.astype(float), test[2:, support].T.astype(float)
+    )
+    result.update(
+        level_changes=int(flips.sum()),
+        level_change_fraction=float(flips.mean()),
+        half_turn_exceedances=int((error > 0.5).sum()),
+        max_abs_turns=float(error.max()),
+        max_rounded_change_turns=float(error[flips].max(initial=0)),
+        phase_mae_turns=float(error.mean()),
+        gradient_mae_turns_per_sample=float(gradient[support].mean()),
+        axis_median_deg=float(np.median(angles)) if angles.size else None,
+        axis_p95_deg=float(np.quantile(angles, 0.95)) if angles.size else None,
+        undefined_normals=missing,
+        new_jump_fraction=_new_jumps(ref, test, support),
+    )
+    return result
+
+
+def _regions(ref, test, border):
+    # Finite differences across the crop boundary remain observable in
+    # the full window. Use native one-sided stencils at the outer faces.
+    delta = test[1].astype(float) - ref[1]
+    squared = np.zeros_like(delta)
+    if delta.shape[0] > 1:
+        for axis in range(3):
+            derivative = np.gradient(delta, axis=axis)
+            squared += derivative * derivative
+    gradient = np.sqrt(squared)
+    support, candidate = (m[0] >= SUPPORT_LOGIT for m in (ref, test))
+    yield "full", _winding_region(ref, test, support, candidate, delta, gradient)
+    if border:
+        core = (slice(border, -border),) * 3
+        support[core] = False
+        candidate[core] = False
+        yield "edge", _winding_region(ref, test, support, candidate, delta, gradient)
 
 
 def evaluate(model, ref, test, border, worker=None, device="cpu", limits=None):
@@ -250,6 +347,7 @@ def evaluate(model, ref, test, border, worker=None, device="cpu", limits=None):
             suffix = f"[{i}]"
             gate("min_dice", result["dice_by_family"][i], suffix)
             gate("max_node_change", node["count_change"], suffix)
+            gate("max_unmatched", node["unmatched_fraction"], suffix)
             gate("max_node_median", node.get("median_samples"), suffix)
             gate("max_axis_median", node.get("axis_median_deg"), suffix)
     else:
@@ -271,10 +369,30 @@ def evaluate(model, ref, test, border, worker=None, device="cpu", limits=None):
             gate("max_axis_median", result["axis_median_deg"])
             gate("max_axis_p95", result["axis_p95_deg"])
             gate("max_discontinuity", result["new_jump_fraction"])
+        for name, region in _regions(ref, test, border):
+            result[name] = region
+            suffix = f"[{name}]"
+            gate("min_dice", region["band_dice"], suffix)
+            if region["reference_voxels"]:
+                if region["undefined_normals"]:
+                    violations.append("undefined_normals" + suffix)
+                    errors["undefined_normals" + suffix] = (
+                        1 + region["undefined_normals"] / region["reference_voxels"]
+                    )
+                for key, value in (
+                    ("max_phase_mae", "phase_mae_turns"),
+                    ("max_gradient_mae", "gradient_mae_turns_per_sample"),
+                    ("max_level_change", "level_change_fraction"),
+                    ("max_axis_median", "axis_median_deg"),
+                    ("max_axis_p95", "axis_p95_deg"),
+                    ("max_discontinuity", "new_jump_fraction"),
+                ):
+                    gate(key, region[value], suffix)
     return {
         "passed": not violations,
         "penalty": max(errors.values(), default=0.0),
-        "risk": risk(model, test, border),
+        "risk": risk(model, test, border, worker, device),
+        "risk_metric": RISK_METRIC[model],
         "metrics": result,
         "violations": violations,
     }
@@ -317,6 +435,20 @@ def _fibres(path):
     return groups
 
 
+def _broken_links(source, target):
+    """Fraction of adjacent samples whose nearest matches change trace or exceed one sample."""
+    if not source:
+        return None
+    if not target:
+        return 1.0
+    distances, idx = _nearest(np.concatenate(source), np.concatenate(target))
+    labels = np.repeat(np.arange(len(target)), [len(t) for t in target])[idx]
+    links = np.ones(len(idx) - 1, dtype=bool)
+    links[np.cumsum([len(t) for t in source])[:-1] - 1] = False
+    broken = (labels[1:] != labels[:-1]) | (distances[1:] > 1) | (distances[:-1] > 1)
+    return float(broken[links].mean())
+
+
 def _trace_comparison(ref, test):
     result = []
     for a, b in zip(_fibres(ref), _fibres(test), strict=True):
@@ -330,6 +462,8 @@ def _trace_comparison(ref, test):
         result.append(
             dict(
                 **distance,
+                broken_link_fraction=_broken_links(a, b),
+                merged_link_fraction=_broken_links(b, a),
                 reference_length=la,
                 candidate_length=lb,
                 reference_traces=len(a),
@@ -391,7 +525,8 @@ def compare_products(kind, reference, candidate):
         ]
         if a.shape != b.shape or a.ndim != 3:
             raise ValueError("expected equal ZYX field grids")
-        changed = present = lost = gained = 0
+        changed = present = lost = gained = large = 0
+        peak = peak_changed = 0.0
         error = 0.0
         for x, y in zip(a, b, strict=True):
             u, v = np.isfinite(x), np.isfinite(y)
@@ -399,10 +534,19 @@ def compare_products(kind, reference, candidate):
             present += int(valid.sum())
             lost += int((u & ~v).sum())
             gained += int((v & ~u).sum())
-            error += float(np.abs(x[valid].astype(float) - y[valid]).sum())
-            changed += int((np.rint(x[valid]) != np.rint(y[valid])).sum())
+            delta = np.abs(x[valid].astype(float) - y[valid])
+            flips = np.rint(x[valid]) != np.rint(y[valid])
+            error += float(delta.sum())
+            changed += int(flips.sum())
+            large += int((delta > 0.5).sum())
+            peak = max(peak, float(delta.max(initial=0)))
+            peak_changed = max(peak_changed, float(delta[flips].max(initial=0)))
         return {
             "common_voxels": present,
+            "level_changes": changed,
+            "max_abs_turns": peak if present else None,
+            "max_rounded_change_turns": peak_changed if changed else None,
+            "half_turn_exceedances": large,
             "lost_voxels": lost,
             "gained_voxels": gained,
             "mae_turns": error / present if present else None,

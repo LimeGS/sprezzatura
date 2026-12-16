@@ -95,7 +95,7 @@ void profile_tests() {
           "missing Winding input scale");
     check_surface_input(raw_stats, raw_ct);
     check_surface_input(scaled_stats, scaled_ct);
-    const auto legacy = parse_json(R"({"model":"winding"})");
+    const auto legacy = parse_json(R"({"model":"winding","settings":{"SPREZZATURA_NN_SURFACE_INPUT":"raw"}})");
     check_surface_input(legacy, scaled_ct);
     check(rejects([&] { check_surface_input(legacy, raw_ct); }) &&
           rejects([&] { check_surface_input(raw_stats, scaled_ct); }) &&

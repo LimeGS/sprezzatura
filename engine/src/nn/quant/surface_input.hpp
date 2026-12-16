@@ -33,8 +33,10 @@ inline float input_floor(SurfaceInput input) {
 
 // Older profiles and adapters were generated exclusively with scaled CT.
 inline SurfaceInput profile_input(const flow::Json& profile) {
-    const auto input = profile.has("surface_input") ? surface_input(profile.at("surface_input").str())
-                                                     : SurfaceInput::scaled;
+    // Legacy settings recorded the process environment, but the benchmark
+    // ignored it and always used the 255 floor.
+    if (!profile.has("surface_input")) return SurfaceInput::scaled;
+    const auto input = surface_input(profile.at("surface_input").str());
     const auto key = "SPREZZATURA_NN_SURFACE_INPUT";
     if (profile.has("settings") && profile.at("settings").has(key) &&
         surface_input(profile.at("settings").at(key).str()) != input)

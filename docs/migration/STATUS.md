@@ -13,7 +13,9 @@ support. The existing production route is unchanged. The larger model
 passed two training updates and native export at 24³. The CUDA SM100
 build linked. Device measurements, reviewed background, real downstream
 reconstruction, the full training campaign and S3 assessment remain open.
-See the [pilot record](../../records/fiber9q-pilot.json).
+The [pilot record](../../records/fiber9q-pilot.json) and the
+[replay](../../records/fiber9q-replay.json) agree on geometry after the
+BF16 kernel update to `f38dda9`.
 
 ## BF16 kernel pilot
 

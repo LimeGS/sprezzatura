@@ -411,3 +411,37 @@ fixture. Both workers and the CUDA quantization test compiled and linked
 for SM100 with CUDA 13.1, cuDNN 9 and cuBLASLt. No GPU or compatible
 driver was available for kernel execution. Hardware results, real
 reconstruction and the full training campaign remain open.
+
+### Replay after the BF16 kernel update
+
+The CPU pilot above used the worker before the merge of upstream
+`f38dda9`. Replaying its frozen exports after the merge gave identical
+window metrics, ridge reports and overlap checks across **all nine arms**.
+The binary changed. The [replay record](../../../records/fiber9q-replay.json)
+identifies both workers through the replay digest and source study.
+The following table supersedes the earlier CPU timings for this kernel
+revision. It is a separate paired measurement. It does not isolate the
+effect of any single optimization.
+
+| Arm | Median ms | P95 ms | Windows/s | Own BF16 median ms | CPU ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 10.18 | 18.19 | 88.48 | 10.18 | 1.000× |
+| B | 13.77 | 23.78 | 66.04 | 10.01 | 0.727× |
+| C | 10.42 | 14.65 | 91.10 | 9.95 | 0.954× |
+| D | 10.80 | 18.10 | 86.29 | 9.92 | 0.918× |
+| E | 10.69 | 19.22 | 85.80 | 9.70 | 0.907× |
+| F | 10.67 | 15.46 | 88.98 | 10.21 | 0.957× |
+| G | 13.52 | 24.26 | 63.74 | 10.41 | 0.770× |
+| D1 | 10.52 | 18.68 | 87.23 | 10.49 | 0.998× |
+| D2 | 10.92 | 19.82 | 72.28 | 9.92 | 0.908× |
+
+Use a trusted digest of the source study's `summary.json`. Replay
+verifies the data fingerprint, window list, manifests, weight blobs,
+source checkpoint identity and unquantized reference. It uses the saved
+policies and does not train, select or read the final set. Retain the
+original study directory with its bundles. Append `--bin build/gpu
+--device cuda:0` on a compatible Blackwell host.
+
+```bash
+python -m fiber9q.replay ../data9/manifest.json ../pilot "$STUDY_SHA256" ../replay
+```

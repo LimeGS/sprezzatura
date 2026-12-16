@@ -5,7 +5,8 @@
       "cudss_host_tests_passed": 11,
       "cpu_slim": "PASS",
       "cpu_rolled": "PASS",
-      "cpu_two_sheet_replay": "PASS"
+      "cpu_two_sheet_replay": "PASS",
+      "cpu_fresh_vs_resumed_files_matched": 40
     },
     "device_run": "NOT_RUN",
     "product_equivalence": "OPEN",

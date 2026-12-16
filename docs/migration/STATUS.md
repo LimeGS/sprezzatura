@@ -7,8 +7,10 @@ P01 is the first incomplete qualification gate. The full release remains open.
 
 On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
 checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
-sheet and two-sheet CLI replay passed locally. The extended GPU check
-now runs the CLI with the same plugin as the direct solver test and
+sheet and two-sheet CLI replay passed locally. All 40 flatten and render
+files matched across resumed and fresh CPU runs. The extended GPU check
+now compares seven cases to native CPU results, repeats each device
+solve, runs the CLI with the same plugin as the direct solver test and
 records backend, plugin digest, energy and product verification.
 The host checks cannot establish device execution. The GPU run and
 affected product comparisons remain open.

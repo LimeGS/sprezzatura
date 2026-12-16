@@ -45,13 +45,24 @@ grep -Fq '"status":"COMPLETE"' "$out/complete.json"
 grep -q '"global_converged":true' "$out/complete.json"
 invoke "${volume[@]}" >"$out/verified.json"
 cmp "$out/complete.json" "$out/verified.json"
+# An independent solve must reproduce the resumed payloads. Receipt parent
+# hashes include run identity, so compare the actual data trees.
+invoke scroll run --config "$out/volume.json" --output "$out/fresh" >"$out/fresh.json"
+grep -Fq '"status":"COMPLETE"' "$out/fresh.json"
+grep -Fq '"global_converged":true' "$out/fresh.json"
 for sheet in sheet-0000 sheet-0001; do
     product="$out/run/products/$sheet"
+    fresh="$out/fresh/products/$sheet"
+    for stage in flatten render; do
+        diff -qr "$product/$stage/data" "$fresh/$stage/data"
+    done
     receipt="$product/flatten/receipt.json"
     grep -Fq "\"slim_backend\":\"$backend\"" "$receipt"
+    grep -Fq "\"slim_backend\":\"$backend\"" "$fresh/flatten/receipt.json"
     grep -Fq '"metric_pass":true' "$receipt"
     if [[ $backend == cudss ]]; then
         grep -Fq "\"cudss_sha256\":\"${digest%% *}\"" "$receipt"
+        grep -Fq "\"cudss_sha256\":\"${digest%% *}\"" "$fresh/flatten/receipt.json"
     elif grep -Fq '"cudss_sha256"' "$receipt"; then
         exit 1
     fi

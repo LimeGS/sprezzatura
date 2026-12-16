@@ -30,6 +30,10 @@ volume=$(mktemp -d "$build/slim-replay.XXXXXXXX")
 bash tests/scripts/native-slim-volume.sh "$build/sprezzatura" "$build/libwf_cudss.so" "$volume/products"
 for sheet in sheet-0000 sheet-0001; do
     cat "$volume/products/run/products/$sheet/flatten/receipt.json"
+    cat "$volume/products/fresh/products/$sheet/flatten/receipt.json"
+    cat "$volume/products/run/products/$sheet/render/receipt.json"
+    cat "$volume/products/fresh/products/$sheet/render/receipt.json"
     cat "$volume/products/$sheet.json"
 done
 cat "$volume/products/verified.json"
+cat "$volume/products/fresh.json"

@@ -99,7 +99,12 @@ timings and translated UVs. Invoke the test executable with
 `--rolled` for a 9,409-vertex sheet. Twelve CPU iterations give energy
 8.000512779846906 against the historical value 8.00051277984696. Invoke it
 with `--cudss /absolute/path/to/libwf_cudss.so` to require the real device
-on the small and rolled fixtures. CPU results provide no device evidence.
+on seven cases. These cover one step, convergence, flip prevention,
+backtracking, a cylinder, a perforated strip and the rolled sheet.
+The native test compares all decisions, energies and UVs against CPU
+SLIM and requires byte-identical coordinates and energies from a second
+device solve. This complements the separate [CuPy comparison](../../migration/slim-direct.md).
+CPU results provide no device evidence.
 Device correctness and performance still require a compatible GPU run.
 
 Test a trusted installed CLI and plugin independently of the CUDA field
@@ -112,6 +117,7 @@ bash tests/scripts/native-slim-volume.sh /path/to/sprezzatura /path/to/libwf_cud
 The [volume test](../../../tests/scripts/native-slim-volume.sh) resumes a
 paused solve, requires lower energy from both MVC seeds, checks the selected
 projection in each receipt, verifies both TIFXYZ products and rechecks the
-sealed workspace. Passing `--cpu-only` in place of the library runs the
+sealed workspace. It also runs from scratch and compares all flatten and
+render data files byte for byte. Passing `--cpu-only` in place of the library runs the
 same fixture with CPU SLIM. This fixture checks integration. It cannot
 establish GPU equivalence on real scans.

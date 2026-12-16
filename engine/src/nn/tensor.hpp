@@ -109,6 +109,18 @@ public:
     /// Normalisation over the channels of each position, with an optional residual as in `group_norm`.
     virtual void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act,
                               const Tensor* residual = nullptr) = 0;
+    /// Qual stores the affine result in the activation precision before adding the skip.
+    virtual void instance_norm_add(Tensor& x, const Buffer& weight, const Buffer& bias, float eps,
+                                   const Tensor& skip, float slope) {
+        group_norm(x, x.shape.c, weight, bias, eps, Act::none);
+        add(x, skip, {}, Act::leaky, slope);
+    }
+    /// Normalise a copy of the transformer input. Keep the original for the skip connection.
+    virtual Tensor normalised_copy(const Tensor& x, const Buffer& weight, const Buffer& bias, float eps) {
+        auto y = concatenate({x});
+        channel_norm(y, weight, bias, eps, Act::none);
+        return y;
+    }
     virtual void activate(Tensor& x, Act act, float slope = 0) = 0;
     /// a = act(a + scale * b). `scale` holds one factor per channel or is empty.
     virtual void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope = 0) = 0;

@@ -118,11 +118,11 @@ Tensor QualNet::forward(const Tensor& ct) const {
     std::vector<Tensor> skips;
     for (const auto& stage : encoder) {
         for (const auto& block : stage) {
-            auto y = run(block.second, run(block.first, x, Act::leaky), Act::none);
+            auto y = b.benchmark_apply(block.second.conv, run(block.first, x, Act::leaky));
             Tensor residual = x;
             if (block.pool != std::array<int, 3>{1, 1, 1}) residual = b.average_pool(residual, block.pool);
             if (block.project) residual = run(block.skip, residual, Act::none);
-            b.add(y, residual, {}, Act::leaky, SLOPE);
+            b.instance_norm_add(y, block.second.weight, block.second.bias, EPS, residual, SLOPE);
             x = std::move(y);
         }
         skips.push_back(x);

@@ -61,6 +61,7 @@ else:
         length = 1 if profile and conf["air"] == 1 else 2
         (root/"fibres.bin").write_bytes(b"SPZFIBR1"+struct.pack("<BI6f",0,2,0,0,0,length,0,0))
     elif action == "winding":
+        device["surface_input"] = os.environ["SPREZZATURA_NN_SURFACE_INPUT"]
         d = root/"winding-surface"
         manifest = d/"winding_tiles.json"
         windows = 3 if conf["air"] == 2 else 1
@@ -103,7 +104,7 @@ class ReplayTests(unittest.TestCase):
         self.plan = self.root / "plan"
         self.target = self.root / "results"
 
-    def run_fixture(self, model="qual", air=0, solve=False, **profile):
+    def run_fixture(self, model="qual", air=0, solve=False, plan_input=None, **profile):
         qr.write(
             self.profile,
             {
@@ -132,6 +133,8 @@ class ReplayTests(unittest.TestCase):
                     self.root / "PLAN.json",
                     {"schema": "winding-surface-scroll-v1", "windows": []},
                 )
+        if plan_input is not None:
+            plan["surface_input"] = plan_input
         qr.write(self.plan, plan)
         with patch.dict(os.environ, {qr.PROFILE: "ambient-profile-must-not-leak"}):
             return qr.replay(self.cli, self.cli, self.profile, self.plan, self.target)
@@ -360,6 +363,79 @@ class ReplayTests(unittest.TestCase):
         ):
             self.run_fixture("winding")
         self.assertFalse((self.target / "deployment-profile.json").exists())
+
+    def test_raw_replay_uses_profile_for_both_arms(self):
+        with patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="scaled"):
+            report = self.run_fixture("winding", surface_input="raw")
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["surface_input"], "raw")
+        self.assertEqual(qr.read(self.target / "inputs.json")["surface_input"], "raw")
+        for run in report["runs"].values():
+            self.assertEqual(run["surface_input"], "raw")
+
+    def test_legacy_profile_uses_scaled_despite_ambient_raw(self):
+        with patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"):
+            report = self.run_fixture(
+                "winding",
+                plan_input="scaled",
+                settings={"SPREZZATURA_NN_SURFACE_INPUT": "raw"},
+            )
+        self.assertEqual(report["surface_input"], "scaled")
+
+    def test_invalid_or_inconsistent_scale_stops_before_replay(self):
+        cases = (
+            ("winding", {"surface_input": "wrong"}),
+            ("winding", {"plan_input": "raw"}),
+            ("winding", {"surface_input": "raw", "plan_input": "scaled"}),
+            ("winding", {"surface_input": "raw", "output_adapter": {}}),
+            (
+                "winding",
+                {"surface_input": "scaled", "output_adapter": {"surface_input": "raw"}},
+            ),
+            (
+                "winding",
+                {
+                    "surface_input": "raw",
+                    "settings": {"SPREZZATURA_NN_SURFACE_INPUT": "scaled"},
+                },
+            ),
+            ("qual", {"surface_input": "raw"}),
+            ("qual", {"plan_input": "raw"}),
+        )
+        for index, (model, options) in enumerate(cases):
+            self.profile = self.root / f"profile-{index}"
+            self.plan = self.root / f"plan-{index}"
+            with (
+                self.subTest(model=model, options=options),
+                self.assertRaisesRegex(ValueError, "surface input"),
+            ):
+                self.run_fixture(model, **options)
+            self.assertFalse(self.target.exists())
+
+    def test_wrong_or_missing_receipt_input_blocks_deployment(self):
+        original = qr.read
+
+        def read_receipt(path):
+            obj = original(path)
+            if path.name == "winding_receipt.json" and arm in path.parts:
+                device = obj["identity"]["runtime"]["devices"]["cpu"]
+                if arm == "bf16":
+                    del device["surface_input"]
+                else:
+                    device["surface_input"] = "scaled"
+            return obj
+
+        for arm in ("bf16", "profile"):
+            self.profile = self.root / f"profile-{arm}"
+            self.plan = self.root / f"plan-{arm}"
+            self.target = self.root / f"results-{arm}"
+            with (
+                self.subTest(arm=arm),
+                patch.object(qr, "read", side_effect=read_receipt),
+                self.assertRaisesRegex(ValueError, "surface input"),
+            ):
+                self.run_fixture("winding", surface_input="raw")
+            self.assertFalse((self.target / "deployment-profile.json").exists())
 
     def test_winding_pipeline(self):
         report = self.run_fixture("winding")

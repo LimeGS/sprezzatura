@@ -59,6 +59,18 @@ def forward(args, binary: Path, env: dict, inputs: Path, outputs: Path) -> dict:
         (s for s in proc.stderr.splitlines() if s.startswith(args.model + " bf16 ")), ""
     )
     check(" bf16 channel-first" in backend, "expected native BF16 channel-first")
+    if args.model == "winding":
+        # Earlier binaries hard-coded scaled input and emitted no scale marker.
+        markers = [
+            line
+            for line in proc.stderr.splitlines()
+            if line.startswith("surface_input")
+        ]
+        check(
+            markers == [f"surface_input {args.surface_input}"]
+            or (not markers and args.surface_input == "scaled"),
+            "native Winding surface input mismatch",
+        )
     return {
         "backend": backend,
         "warmup_ms": times[: args.warmup],
@@ -117,16 +129,23 @@ def benchmark(args) -> dict:
         "invalid side",
     )
     check(0 <= 2 * args.border < args.side, "invalid border")
+    env = dict(os.environ)
     if args.model == "qual":
+        check(args.surface_input == "scaled", "raw surface input requires Winding")
         check(args.border >= 8 and args.border % 2 == 0, "Qual needs even border >= 8")
         args.worker = args.worker or args.candidate.with_name("sprezzatura-nn")
-    env = dict(os.environ)
+    else:
+        env["SPREZZATURA_NN_SURFACE_INPUT"] = args.surface_input
     candidate_env = env.copy()
     for pair in args.candidate_setting:
         name, sep, value = pair.partition("=")
         check(
             sep and re.fullmatch("SPREZZATURA_NN_[A-Z0-9_]+", name),
             "invalid candidate setting",
+        )
+        check(
+            name != "SPREZZATURA_NN_SURFACE_INPUT",
+            "set the same surface input for both builds with --surface-input",
         )
         candidate_env[name] = value
     arms = {
@@ -145,6 +164,8 @@ def benchmark(args) -> dict:
         "rounds": [],
         "passed": True,
     }
+    if args.model == "winding":
+        report["surface_input"] = args.surface_input
     for name, (binary, settings) in arms.items():
         check(
             settings.get("SPREZZATURA_NN_PROFILE") != "1",
@@ -199,6 +220,12 @@ def main(argv=None):
         "--worker", type=Path, help="Qual ridge worker next to candidate by default"
     )
     parser.add_argument("--model", choices=("winding", "qual"), required=True)
+    parser.add_argument(
+        "--surface-input",
+        choices=("scaled", "raw"),
+        default="scaled",
+        help="Winding v2 input normalization for both builds (default: scaled)",
+    )
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--side", type=int, required=True)
     parser.add_argument("--border", type=int, default=8)

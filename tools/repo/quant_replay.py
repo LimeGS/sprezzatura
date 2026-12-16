@@ -512,6 +512,21 @@ def _winding_pages(plan: Path) -> dict[str, str]:
     return files
 
 
+def _surface_input(metadata):
+    # Legacy profiles always used scaled input, even if settings recorded
+    # an unrelated ambient value for SPREZZATURA_NN_SURFACE_INPUT.
+    if "surface_input" not in metadata:
+        return "scaled"
+    scale = metadata["surface_input"]
+    check(
+        scale in ("scaled", "raw")
+        and metadata.get("settings", {}).get("SPREZZATURA_NN_SURFACE_INPUT", scale)
+        == scale,
+        "invalid or inconsistent profile surface input",
+    )
+    return scale
+
+
 def replay(binary, worker, profile, plan, output):
     plan = plan.resolve(strict=True)
     binary, worker, profile = (
@@ -526,6 +541,17 @@ def replay(binary, worker, profile, plan, output):
         and model in LIMITS,
         "a validated quantized profile is required",
     )
+    scale = _surface_input(config)
+    check(
+        (model == "winding" or scale == "scaled")
+        and data.get("surface_input", scale) == scale,
+        "invalid or conflicting surface input",
+    )
+    if "output_adapter" in config:
+        check(
+            _surface_input(config["output_adapter"]) == scale,
+            "adapter surface input mismatch",
+        )
     checkpoint, ct = [
         (plan.parent / data[key]).resolve(strict=True) for key in ("checkpoint", "ct")
     ]
@@ -586,7 +612,7 @@ def replay(binary, worker, profile, plan, output):
     env.update(
         SPREZZATURA_NN_PRECISION="bf16",
         SPREZZATURA_NN_LAYOUT="first",
-        SPREZZATURA_NN_SURFACE_INPUT="scaled",
+        SPREZZATURA_NN_SURFACE_INPUT=scale,
     )
     for name in (
         "SPREZZATURA_NN_THREADS",
@@ -602,6 +628,8 @@ def replay(binary, worker, profile, plan, output):
         "limits": limits,
         "runs": {},
     }
+    if model == "winding":
+        report["surface_input"] = scale
     write(output / "inputs.json", report)
     exported = []
     for label in ("bf16", "profile"):
@@ -671,6 +699,11 @@ def replay(binary, worker, profile, plan, output):
             proof = read(receipt)
             identity = proof["identity"]
             runtime = identity["runtime"]["devices"][device]
+            check(
+                runtime.get("surface_input") == scale,
+                f"{label} Winding surface input mismatch",
+            )
+            run["surface_input"] = runtime["surface_input"]
             manifest = winding / "winding_tiles.json"
             check(
                 proof["manifest_sha256"] == digest(manifest)

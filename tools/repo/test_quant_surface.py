@@ -1,6 +1,14 @@
 """Synthetic planes and input-scale conventions for the offline Winding comparison."""
 
+import json
+import os
+import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import quant_bench
@@ -46,3 +54,81 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(arms["010"], [0, 1, 0, 0, 0])
         self.assertEqual(arms["101"], [1, 0, 1, 1, 1])
         self.assertEqual([k for k, _ in surface.arms(a, b, False)], ["000", "111"])
+
+    def test_pair_on_identical_center_and_legacy_driver(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            binary = root / "native"
+            binary.write_text(
+                "#!"
+                + sys.executable
+                + "\n"
+                + """
+import os, struct, sys
+device,model,ck,side,mode=sys.argv[1:]
+scale=os.environ["SPREZZATURA_NN_SURFACE_INPUT"]
+assert model=="winding" and scale in ("scaled", "raw")
+print("surface_input",scale,file=sys.stderr)
+ct=sys.stdin.buffer.read()
+assert len(ct)==int(side)**3
+value = 0 if mode=="bf16" else 1
+sys.stdout.buffer.write(struct.pack("=f",value)*len(ct)*5)
+"""
+            )
+            binary.chmod(0o700)
+            cube = root / "ct.raw"
+            cube.write_bytes(bytes(32**3))
+            output = root / "result"
+            with (
+                patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"),
+                redirect_stdout(StringIO()),
+            ):
+                surface.main(
+                    [
+                        "--binary",
+                        str(binary),
+                        "--cube",
+                        str(cube),
+                        "--checkpoint",
+                        str(cube),
+                        "--side",
+                        "32",
+                        "--center-side",
+                        "16",
+                        "--spacing-um",
+                        "7.91",
+                        "--output",
+                        str(output),
+                    ]
+                )
+            report = json.loads((output / "comparison.json").read_text())
+            self.assertEqual(report["comparison"]["common"], 16**3)
+            self.assertEqual(report["comparison"]["band_dice"], 1.0)
+            for mode in ("scaled", "raw"):
+                self.assertEqual(
+                    (output / f"{mode}.log").read_text().strip(),
+                    f"surface_input {mode}",
+                )
+            cmd = ["quant_bench.py", str(binary), "winding", str(cube), "32", str(cube)]
+            for option, expected in (
+                ([], "scaled"),
+                (["--surface-input", "raw"], "raw"),
+            ):
+                with (
+                    patch.object(sys, "argv", cmd + option),
+                    patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"),
+                    redirect_stdout(StringIO()) as out,
+                ):
+                    quant_bench.main()
+                self.assertEqual(json.loads(out.getvalue())["surface_input"], expected)
+
+    def test_probe_requires_matching_slim(self):
+        surface.check_probe({"flattening": "slim"})
+        for key, value in (
+            ("seed", "mvc"),
+            ("iterations", 1),
+            ("rtol", 0.1),
+            ("flattening", "spiral"),
+        ):
+            with self.assertRaisesRegex(ValueError, "UV probe"):
+                surface.check_probe({"flattening": "slim", key: value})

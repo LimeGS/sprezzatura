@@ -1,6 +1,7 @@
 """Compare both CT scales at fixed Winding BF16. Never exports a precision profile."""
 
 import argparse
+import hashlib
 import itertools
 import json
 import math
@@ -71,6 +72,17 @@ def arms(a, b, ablate):
             yield f"{i}{j}{k}", np.concatenate([m[i][:1], m[j][1:2], m[k][2:]])
 
 
+def check_probe(surface):
+    check(
+        surface.get("flattening", "lscm") in ("lscm", "slim")
+        and "spiral" not in surface
+        and surface.get("seed", "lscm") == "lscm"
+        and surface.get("iterations", 200) == 200
+        and surface.get("rtol", 1e-6) == 1e-6,
+        "UV probe requires LSCM or default CPU SLIM",
+    )
+
+
 def reconstruct(args, recipe, sign, root, maps):
     quant_replay.stage_tile(root, recipe, maps, sign, 1)
     result = {}
@@ -102,7 +114,6 @@ def reconstruct(args, recipe, sign, root, maps):
     mesh = root / "run/mesh/data/mesh.obj"
     if args.uv_probe and mesh.is_file():
         method = recipe["surface"].get("flattening", "lscm")
-        check(method in ("lscm", "slim"), "UV probe requires LSCM or default CPU SLIM")
         cmd = [args.uv_probe.resolve(), mesh]
         if method == "slim":
             cmd.append("--slim")
@@ -183,11 +194,15 @@ def main(argv=None):
         "center_side": n,
         "spacing_um": args.spacing_um,
         "ct_std": float(ct.std(ddof=1)),
+        "center_sha256": hashlib.sha256(ct[crop].tobytes()).hexdigest(),
+        "maps_sha256": {k: digest(out / f"{k}.bin") for k in SCALES},
         "comparison": compare(*maps, args.spacing_um),
     }
     if args.plan:
         plan = read(args.plan)
         recipe = dict(plan["recipe"], ct=str(out / "ct.npy"))
+        if args.uv_probe:
+            check_probe(recipe["surface"])
         grid = recipe["grid"]
         check(
             grid["spacing_xyz"] == [args.spacing_um] * 3

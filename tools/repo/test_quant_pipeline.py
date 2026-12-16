@@ -195,3 +195,78 @@ class Pipeline(unittest.TestCase):
         report = qp.read(self.output / "validation.json")
         self.assertEqual(report["status"], "rejected")
         self.assertIn("reconstruction: area", report["windows"][0]["violations"])
+
+    def prepare_cost(self, packed=False, slow=False):
+        self.prepare()
+        fixture = FAKE.replace('"macs":256,', '"macs":32768,"cost_ms":0.6,')
+        fixture = fixture.replace(
+            "    Path(extra[0])",
+            '    layers["decoder.block_192.first"] = next(iter(layers.values()))\n'
+            "    Path(extra[0])",
+        )
+        if packed:
+            fixture = (
+                fixture.split("assert payload")[0]
+                + """
+assert len(payload) == (n if mode=="calibrate" else 2*n)
+for i in range(len(payload)//n):
+    for value in (1., 0., 1., 0., 0.):
+        sys.stdout.buffer.write(struct.pack("=f", value)*n)
+    latency = 1.5 if mode!="profile" else 1.0
+    print("forward_ms", latency if i else 99, file=sys.stderr)
+    print("accelerated_total", (i+1)*int(mode=="profile"), file=sys.stderr)
+"""
+            )
+            if slow:
+                fixture = fixture.replace(
+                    "else 1.0", "else (2.0 if payload[0]==3 else 1.0)"
+                )
+        self.binary.write_text(fixture)
+
+    def test_cost_study_and_cached_baseline(self):
+        self.prepare_cost()
+        args = ("--objective", "speed-quality", "--formats", "fp8")
+        self.invoke("run", *args)
+        frontier = qp.read(self.output / "frontier.json")
+        self.assertEqual(frontier["speed_source"], "modeled")
+        self.assertEqual(frontier["frontier"][0]["layers"], 2)
+        self.assertIsNone(frontier["lowest_error_at_speed"]["1.8"])
+        report = qp.read(self.output / "validation.json")
+        self.assertTrue(report["accepted"])
+        self.assertAlmostEqual(report["speed"]["modeled_speedup"], 1.5 / 0.9)
+        self.assertNotIn("measured_speedup", report["speed"])
+        self.invoke("validate", *args)
+        self.assertEqual(report, qp.read(self.output / "validation.json"))
+        (self.output / "search-bf16.bin").write_bytes(b"changed")
+        for path in (self.output / "search-scores").glob("*.json"):
+            path.unlink()
+        with self.assertRaisesRegex(ValueError, "changed BF16 reference"):
+            self.invoke("optimize", *args)
+
+    def test_partial_dispatch_and_validation_latency_regression(self):
+        self.prepare_cost(packed=True, slow=True)
+        self.invoke(
+            "run",
+            "--objective",
+            "speed-quality",
+            "--formats",
+            "fp8",
+            "--device",
+            "cuda:0",
+            "--accelerate",
+        )
+        trials = qp.read(self.output / "search.json")
+        self.assertTrue(trials[1]["result"]["unsupported"])
+        self.assertNotIn("measured_speedup", trials[1]["cost"])
+        frontier = qp.read(self.output / "frontier.json")
+        self.assertEqual(frontier["speed_source"], "packed")
+        self.assertEqual([p["trial"] for p in frontier["frontier"]], [0])
+        self.assertTrue(qp.read(self.output / "candidate.json")["search_passed"])
+        report = qp.read(self.output / "validation.json")
+        self.assertEqual(report["speed"]["measured_speedup"], 0.75)
+        self.assertTrue(report["raw_passed"])
+        self.assertFalse(report["accepted"])
+
+    def test_median_excludes_initialization(self):
+        self.assertEqual(qp.forward_median({"forward_ms": [42]}), 42)
+        self.assertEqual(qp.forward_median({"forward_ms": [120, 2, 4]}), 3)

@@ -73,8 +73,6 @@ def proposals(choices, total, history, probes, smooth):
                 while gain / total >= 1 - 1 / target:
                     target = next(targets, math.inf)
         plans.append(prefix)
-    for layers in plans:
-        yield "coverage", layers
 
     def ranked():
         # External scores can suggest proposals but cannot establish acceptance.
@@ -96,8 +94,15 @@ def proposals(choices, total, history, probes, smooth):
         return sorted(scores.items(), key=lambda x: x[1][0], reverse=True)
 
     # Re-test promising layers together. Preserve BF16 for failed probes.
-    if probes:
-        yield "joint", {n: c for n, ((ok, _), c) in ranked() if ok}
+    passing = {n: c for n, ((ok, _), c) in ranked() if ok}
+    if passing:
+        name = next(iter(passing))
+        yield "recheck", {name: passing[name]}
+    for layers in plans:
+        yield "coverage", layers
+    while len(passing) > 1:
+        yield "joint", passing
+        passing = dict(list(passing.items())[: len(passing) // 2])
     for index, (name, fmt, _) in enumerate(choices, 1):
         yield "isolated", {name: rule(fmt)}
         if index % 3 == 0 or index == len(choices):
@@ -138,10 +143,13 @@ def frontier(trials: list[dict]) -> dict:
     for p in sorted(points, key=lambda p: (-p["speedup"], p["penalty"])):
         if not best or p["penalty"] < best[-1]["penalty"]:
             best.append(p)
+    source = "modeled"
+    if any("measured_speedup" in r["cost"] for r in trials):
+        source = "packed"
+        if any(r["result"].get("retry_fraction") for r in trials):
+            source = "packed_with_estimated_retries"
     return {
-        "speed_source": "packed"
-        if any("measured_speedup" in r["cost"] for r in trials)
-        else "modeled",
+        "speed_source": source,
         "frontier": best,
         "lowest_error_at_speed": {
             str(t): min(

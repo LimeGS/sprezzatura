@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -236,15 +237,32 @@ class Study:
                         "CT changed during staging",
                     )
                     dst.write(data)
+                    if self.warmup(split):
+                        dst.write(data)
             self.inputs[split] = path
         return self.inputs[split]
+
+    def warmup(self, split):
+        # A single-window packed comparison needs a second, warm pass on
+        # both arms. Larger splits already omit the cold time from the median.
+        return (
+            self.args.accelerate
+            and split != "calibration"
+            and len(self.windows(split)) == 1
+        )
 
     def forward(self, split, mode, output, extra=None):
         cmd = self.base + [mode] + ([extra] if extra else [])
         count = len(self.windows(split))
+        warmup = int(self.warmup(split))
         source = self.stage(split)
         t0 = time.perf_counter()
-        with source.open("rb") as src, output.open("wb") as dst:
+        with (
+            (
+                tempfile.TemporaryFile(dir=self.root) if warmup else output.open("wb")
+            ) as dst,
+            source.open("rb") as src,
+        ):
             proc = subprocess.run(
                 cmd,
                 stdin=src,
@@ -253,8 +271,12 @@ class Study:
                 text=True,
                 check=False,
             )
-        if proc.returncode:
-            raise RuntimeError(proc.stderr[-4000:])
+            if proc.returncode:
+                raise RuntimeError(proc.stderr[-4000:])
+            if warmup:
+                dst.seek(self.maps * self.side**3 * 4)
+                with output.open("wb") as out:
+                    shutil.copyfileobj(dst, out)
         shape = (count, self.maps, self.side, self.side, self.side)
         check(
             output.stat().st_size == math.prod(shape) * 4, "invalid native map length"
@@ -263,15 +285,16 @@ class Study:
             float(t) for t in re.findall(r"forward_ms\s+([0-9.eE+-]+)", proc.stderr)
         ]
         check(
-            len(times) == count and all(0 < t < math.inf for t in times),
+            len(times) == count + warmup and all(0 < t < math.inf for t in times),
             "missing window timing",
         )
         counts = [int(t) for t in re.findall(r"accelerated_total (\d+)", proc.stderr)]
-        check(len(counts) == count, "missing dispatch counters")
+        check(len(counts) == count + warmup, "missing dispatch counters")
         timing = {
-            "accelerated_calls": counts[-1],
+            "accelerated_calls": counts[-1] - (counts[0] if warmup else 0),
+            "extra_warmup": bool(warmup),
             "process_s": time.perf_counter() - t0,
-            "forward_ms": times,
+            "forward_ms": times[warmup:],
             "log": proc.stderr[-2048:],
         }
         return np.memmap(output, mode="r", dtype="=f4", shape=shape), timing
@@ -378,10 +401,14 @@ class Study:
         return self.refs[split]
 
     def reference_ms(self, split):
-        path = self.root / (split + "-baseline.json")
-        if not path.exists():
-            self.reference(split)
-        timing = read(path)
+        self.reference(split)
+        timing = read(self.root / (split + "-baseline.json"))
+        times = timing["forward_ms"]
+        check(
+            len(times) == len(self.windows(split))
+            and all(0 < t < math.inf for t in times),
+            "invalid BF16 timings",
+        )
         return forward_median(timing)
 
     def evaluate(self, layers, split="search"):
@@ -511,8 +538,12 @@ class Study:
         # Keep the best rejected trial for diagnosis. Never promote it as a passing profile.
         feasible = bool(layers)
         if not feasible:
-            rejected = [t for t in trials if t.get("layers")]
-            check(rejected, "no quantized candidate was evaluated")
+            rejected = [
+                t
+                for t in trials
+                if t.get("layers") and not t["result"].get("unsupported")
+            ]
+            check(rejected, "no supported quantized candidate was evaluated")
             trial = min(rejected, key=lambda t: t["result"]["penalty"])
             layers = search.expand(self.cal, trial["layers"])
         control = search.smoothing_control(layers)
@@ -605,6 +636,7 @@ class Study:
                 self.cal["layers"], chosen["layers"], baseline, retry
             )
             if self.args.accelerate and not score.get("unsupported"):
+                speed["estimated_retry_fraction"] = retry
                 speed["measured_speedup"] = baseline / (
                     score["latency_ms"] + retry * baseline
                 )

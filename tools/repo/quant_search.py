@@ -2,8 +2,9 @@
 
 Every budget unit buys one full candidate evaluation. A profile must pass the
 joint check before selection, even when all its layers passed individually.
-Unlisted layers keep the native reference precision. Estimated savings refer
-only to the calibrated operations, excluding padding and auxiliary buffers.
+Unlisted layers keep the native reference precision. Nominal bit savings refer
+only to the eligible operations. The speed-quality objective uses a separate
+full-forward reference and accounts for packed GEMM row padding.
 """
 
 import json
@@ -277,14 +278,14 @@ def _rank(row: dict, objective: str, baseline_ms: float | None) -> tuple:
     return (memory + work) / 2, -result["penalty"], work
 
 
-def _trial(calibration, evaluate, phase, candidate):
+def _trial(calibration, inventory, evaluate, phase, candidate):
     result = evaluate(expand(calibration, candidate))
     if type(result["passed"]) is not bool or not 0 <= result["penalty"] < math.inf:
         raise ValueError("invalid evaluation verdict or penalty")
     return {
         "phase": phase,
         "layers": candidate,
-        "cost": _cost(calibration["layers"], candidate),
+        "cost": _cost(inventory, candidate),
         "result": result,
     }
 
@@ -320,7 +321,7 @@ def sensitivity(
     native_only: bool = False,
     objective: str = "balanced",
 ) -> list[dict]:
-    """Probe the last two Winding FC2 layers first, then high-MAC layers."""
+    """Probe layers by expected time saved or the original FC2 and MAC order."""
     inventory = _check(calibration, budget, objective)
     if objective == "speed-quality":
         formats = [w for w, _ in _formats(formats, True)]
@@ -328,6 +329,7 @@ def sensitivity(
         return [
             _trial(
                 calibration,
+                inventory,
                 evaluate,
                 "sensitivity",
                 {n: {"weights": f, "activations": f}},
@@ -339,7 +341,7 @@ def sensitivity(
     for candidate in _probes(inventory, _formats(formats, native_only), grid):
         if budget is not None and len(rows) >= budget:
             break
-        rows.append(_trial(calibration, evaluate, "sensitivity", candidate))
+        rows.append(_trial(calibration, inventory, evaluate, "sensitivity", candidate))
     return rows
 
 
@@ -433,7 +435,7 @@ def optimize(
         if key in seen:
             return
         seen.add(key)
-        row = _trial(calibration, evaluate, phase, candidate)
+        row = _trial(calibration, inventory, evaluate, phase, candidate)
         if objective == "speed-quality":
             result = row["result"]
             row["cost"].update(

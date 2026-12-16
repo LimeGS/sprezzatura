@@ -133,3 +133,28 @@ class CostTests(unittest.TestCase):
 
             best, _ = search(layers, slow, baseline_ms=100)
             self.assertEqual(best, {})
+
+    def test_sensitivity_singleton_must_be_rechecked(self):
+        layers = {MLP: layer(8), DECODER: layer(50, shape=CONV)}
+        probe = {
+            "layers": {MLP: {"weights": "fp8", "activations": "fp8"}},
+            "result": success({}),
+        }
+        best, history = search(
+            layers,
+            lambda _: {"passed": False, "penalty": 2.0},
+            sensitivity_history=[probe],
+            budget=1,
+        )
+        self.assertEqual(best, {})
+        self.assertEqual(history[0]["layers"], probe["layers"])
+        self.assertFalse(history[0]["result"]["passed"])
+
+    def test_invalid_timing_and_retry_cost(self):
+        with self.assertRaisesRegex(ValueError, "timing"):
+            search({MLP: layer(float("nan"))})
+        best, trials = search(
+            {MLP: layer(20)}, lambda _: dict(success({}), retry_fraction=0.25)
+        )
+        self.assertFalse(best)
+        self.assertLess(trials[0]["cost"]["modeled_speedup"], 1)

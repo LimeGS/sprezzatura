@@ -27,7 +27,7 @@ The command writes `fibre_quality.json` and `fibre_quality.md` to `--out`.
 
 | Input | Format |
 | --- | --- |
-| `--trace` | AFV v1 archive, trace JSON (`curves` with `points_xyz`) or NPZ (`points_xyz`, `offsets`) |
+| `--trace` | AFV v1 archive, `sprezzatura fibres` output `fibres.bin`, trace JSON (`curves` with `points_xyz`) or NPZ (`points_xyz`, `offsets`) |
 | `--reference` | Organisers' `eval_fibers/` folder, fiber-continuity reference JSON or trace JSON |
 | `--field` | Winding field `W` as NPY or Zarr, ZYX order |
 | `--spiral-fit` | Spiral fit that `spiralfiteval` reads (optional package) |

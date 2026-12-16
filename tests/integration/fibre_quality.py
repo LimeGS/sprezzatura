@@ -142,6 +142,13 @@ class ReaderTest(unittest.TestCase):
             )
             self.assertEqual(curves.load_any(js)[0].length(), 2.0)
 
+            spz = Path(tmp) / "fibres.bin"
+            rec = bytes([1]) + np.uint32(3).tobytes() + pts.astype("<f4").tobytes()
+            spz.write_bytes(b"SPZFIBR1" + rec + rec)
+            got = curves.load_any(spz)
+            self.assertEqual([c.family for c in got], ["H", "H"])
+            np.testing.assert_allclose(got[1].xyz, pts)
+
             fibres = Path(tmp) / "eval"
             fibres.mkdir()
             line = [[float(i), 0.0, 0.0] for i in range(40)]

@@ -111,6 +111,23 @@ def load_npz(path, scale=1.0, offset=(0.0, 0.0, 0.0)) -> list[Curve]:
     ]
 
 
+def load_spzfibr(path, scale=1.0, offset=(0.0, 0.0, 0.0)) -> list[Curve]:
+    """Read ``sprezzatura fibres`` output ``fibres.bin``: magic ``SPZFIBR1``, then records of
+    family byte (0 V, 1 H), uint32 point count and that many float32 XYZ sample indices."""
+    data = Path(path).read_bytes()
+    if data[:8] != b"SPZFIBR1":
+        raise ValueError(f"{path}: not a SPZFIBR1 file")
+    out, pos, k = [], 8, 0
+    while pos < len(data):
+        family = "V" if data[pos] == 0 else "H"
+        n = int(np.frombuffer(data, "<u4", 1, pos + 1)[0])
+        pts = np.frombuffer(data, "<f4", 3 * n, pos + 5).reshape(n, 3)
+        pos += 5 + 12 * n
+        out.append(Curve(str(k), _frame(pts, scale, offset), family))
+        k += 1
+    return out
+
+
 def _trace_scale(fiber: dict) -> float:
     """Grid the fibre was traced on (L0 voxels per trace voxel), as spiralfiteval reads it."""
     c = Counter(
@@ -184,6 +201,8 @@ def load_any(path, scale=1.0, offset=(0.0, 0.0, 0.0)) -> list[Curve]:
         return load_afv(p, scale, offset)
     if p.suffix == ".npz":
         return load_npz(p, scale, offset)
+    if p.suffix == ".bin":
+        return load_spzfibr(p, scale, offset)
     head = json.loads(p.read_text())
     if isinstance(head, dict) and "trees" in head:
         return load_nml_reference(p, scale, offset)

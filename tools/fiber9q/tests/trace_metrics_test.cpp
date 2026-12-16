@@ -102,6 +102,13 @@ void cases() {
     expect(mixture,"longest_fraction",.5);
     expect(mixture,"observed_centerline_f1",2./3.);
     expect(mixture,"observed_chamfer_um",45.);
+    expect(mixture,"reverse_distance_um",0);
+    expect(mixture,"predicted_near_truth_um",90);
+    const auto extra=score({v},{v,miss},2.).at("all");
+    expect(extra,"reverse_distance_um",90);
+    expect(extra,"predicted_near_truth_um",90);
+    expect(extra,"observed_chamfer_um",45.);
+    expect(extra,"observed_centerline_f1",2./3.);
 
     // Force the spatial index beyond a leaf. Long edges may have both
     // endpoints far away from the closest projected point.

@@ -208,6 +208,8 @@ struct Totals {
             {"axial_deg",ratio(angle*180/std::numbers::pi,matched)},
             {"distance_um",std::isfinite(forward) ? ratio(forward*pitch,length) : Json()},
             {"capped_distance_um",ratio(capped*pitch,length)},
+            {"reverse_distance_um",std::isfinite(reverse) ? ratio(reverse*pitch,predicted) : Json()},
+            {"predicted_near_truth_um",number(near_truth*pitch)},
             {"observed_chamfer_um",symmetric ? number(.5*pitch*(forward/length+reverse/predicted)) : Json()},
             {"observed_centerline_f1",length>0 && predicted>0 ?
                 number(f1_den>0 ? std::min(1.,2*matched*near_truth/f1_den) : 0.) : Json()},

@@ -84,13 +84,13 @@ struct BatchControl {
             } catch (const DeviceExhausted&) {
                 if (n == 1) throw;
                 backoff(n/2);
-                std::fprintf(stderr,"sprezzatura-nn: VRAM exhausted, retry batch %zu\n",target);
+                (void)std::fprintf(stderr,"sprezzatura-nn: VRAM exhausted, retry batch %zu\n",target);
                 continue;
             }
             const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
             observe(n,elapsed,limit,before,probe());
             if (target != n && n == count-offset && n > 1)
-                std::fprintf(stderr,"sprezzatura-nn: batch %zu, next target %zu, available %zu bytes\n",
+                (void)std::fprintf(stderr,"sprezzatura-nn: batch %zu, next target %zu, available %zu bytes\n",
                              n,target,before.available);
             offset += n;
         }

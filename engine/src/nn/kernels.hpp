@@ -110,13 +110,27 @@ struct Span {
     }
 };
 
+// Quotient and remainder of item indices. A device divides 32-bit integers
+// several times faster than 64-bit ones, and nearly every index fits.
+WF_NN_FN Size over(Size a, Size b) { return (a | b) >> 32 ? a/b : Size(std::uint32_t(a)/std::uint32_t(b)); }
+WF_NN_FN Size rest(Size a, Size b) { return (a | b) >> 32 ? a%b : Size(std::uint32_t(a)%std::uint32_t(b)); }
+
 // Index of (sample, channel, voxel) in channel-first or channel-last order.
 struct Map {
     Size c, v;
     bool last;
     WF_NN_FN Size at(Size n, Size ci, Size vi) const { return n*c*v + (last ? vi*c+ci : ci*v+vi); }
     // The channel-first index `i` in storage order.
-    WF_NN_FN Size plain(Size i) const { return at(i/(c*v), i/v%c, i%v); }
+    WF_NN_FN Size plain(Size i) const {
+        if (!last) return i;
+        const Size inner = rest(i, c*v);
+        return i-inner + rest(inner, v)*c + over(inner, v);
+    }
+    // The channel of the storage index `i`.
+    WF_NN_FN Size channel(Size i) const {
+        const Size inner = rest(i, c*v);
+        return last ? rest(inner, c) : over(inner, v);
+    }
 };
 
 WF_NN_FN float activation(float x, Act act, float slope) {
@@ -193,7 +207,7 @@ struct Deviation {
     }
 };
 
-// y = act(weight * (x - mean) * scale + bias), in storage order.
+// y = act(weight * (x - mean) * scale + bias [+ residual]), in storage order.
 struct Normalise {
     Span x;
     Map map;
@@ -201,11 +215,12 @@ struct Normalise {
     const float *mean, *scale, *weight, *bias;
     Act act;
     float slope;
+    Span residual{nullptr, false};  // same shape and storage as x, or none
     WF_NN_FN void operator()(Size i) const {
-        const Size n = i/(map.c*map.v), rest = i%(map.c*map.v);
-        const Size ci = map.last ? rest%map.c : rest/map.v, group = n*groups + ci/(map.c/groups);
+        const Size ci = map.channel(i), group = over(i, map.c*map.v)*groups + over(ci, map.c/groups);
         float value = (x.get(i)-mean[group])*scale[group];
         if (weight) value = value*weight[ci] + bias[ci];
+        if (residual.data) value += residual.get(i);
         x.set(i, activation(value, act, slope));
     }
 };
@@ -217,6 +232,7 @@ struct ChannelNorm {
     const float *weight, *bias;
     float eps;
     Act act;
+    Span residual{nullptr, false};  // same shape and storage as x, or none
     WF_NN_FN void operator()(Size i) const {
         const Size n = i/map.v, vi = i%map.v;
         float sum = 0;
@@ -230,7 +246,9 @@ struct ChannelNorm {
         const float scale = 1/sqrtf(squares/float(map.c)+eps);
         for (Size ci = 0; ci < map.c; ++ci) {
             const Size at = map.at(n, ci, vi);
-            x.set(at, activation(weight[ci]*((x.get(at)-mean)*scale)+bias[ci], act, 0));
+            float value = weight[ci]*((x.get(at)-mean)*scale)+bias[ci];
+            if (residual.data) value += residual.get(at);
+            x.set(at, activation(value, act, 0));
         }
     }
 };
@@ -241,8 +259,7 @@ struct AddBias {
     Map map;
     const float* bias;
     WF_NN_FN void operator()(Size i) const {
-        const Size rest = i%(map.c*map.v);
-        x.set(i, x.get(i) + bias[map.last ? rest%map.c : rest/map.v]);
+        x.set(i, x.get(i) + bias[map.channel(i)]);
     }
 };
 
@@ -260,9 +277,8 @@ struct Add {
     Act act;
     float slope;
     WF_NN_FN void operator()(Size i) const {
-        const Size rest = i%(map.c*map.v), ci = map.last ? rest%map.c : rest/map.v;
         const float other = b.get(i);
-        a.set(i, activation(a.get(i) + (scale ? scale[ci]*other : other), act, slope));
+        a.set(i, activation(a.get(i) + (scale ? scale[map.channel(i)]*other : other), act, slope));
     }
 };
 
@@ -272,8 +288,8 @@ struct AveragePool {
     Map from, to;
     Size h, w, oh, ow, sd, sh, sw;
     WF_NN_FN void operator()(Size i) const {
-        const Size vi = i%to.v, ci = i/to.v%to.c, n = i/(to.c*to.v);
-        const Size z = vi/(oh*ow), yy = vi/ow%oh, xx = vi%ow;
+        const Size vi = rest(i, to.v), ci = rest(over(i, to.v), to.c), n = over(i, to.c*to.v);
+        const Size z = over(vi, oh*ow), yy = rest(over(vi, ow), oh), xx = rest(vi, ow);
         float sum = 0;
         for (Size dz = 0; dz < sd; ++dz)
             for (Size dy = 0; dy < sh; ++dy)
@@ -289,7 +305,7 @@ struct CopyChannels {
     Map from, to;
     Size offset;
     WF_NN_FN void operator()(Size i) const {
-        const Size vi = i%from.v, ci = i/from.v%from.c, n = i/(from.c*from.v);
+        const Size vi = rest(i, from.v), ci = rest(over(i, from.v), from.c), n = over(i, from.c*from.v);
         y.set(to.at(n, offset+ci, vi), x.get(from.at(n, ci, vi)));
     }
 };

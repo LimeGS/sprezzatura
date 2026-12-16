@@ -131,11 +131,12 @@ Features Backbone::forward(const Tensor& input) const {
     auto x = embed_unit(stem, input, Act::relu);
     for (const auto& stage : embed) {
         for (const auto& r : stage) {
-            auto y = embed_unit(r.second, embed_unit(r.first, x, Act::relu), Act::none);
+            auto y = b.apply(r.second.conv, embed_unit(r.first, x, Act::relu));
             Tensor residual = x;
             if (r.pool[0] > 1) residual = b.average_pool(residual, r.pool);
             if (r.project) residual = embed_unit(r.skip, residual, Act::none);
-            b.add(y, residual, {}, Act::relu);
+            // relu(normalised y + residual) in one pass over y.
+            b.channel_norm(y, r.second.weight, r.second.bias, EMBED_EPS, Act::relu, &residual);
             x = std::move(y);
         }
         out.skips.push_back(x);

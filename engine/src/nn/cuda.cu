@@ -36,6 +36,37 @@ template<class F> __global__ void each(F kernel, std::size_t count) {
     if (i < count) kernel(i);
 }
 
+// Sum and sum of squares of the elements of each group, one partial per block: grid (chunks, samples*groups).
+// Consecutive threads read consecutive elements of the group, so the reads coalesce in channel-first order.
+constexpr unsigned MOMENT_THREADS = 256;
+__global__ void group_moments(op::Span x, op::Map map, std::size_t groups, double* partial) {
+    const std::size_t chunks = gridDim.x, chunk = blockIdx.x, item = blockIdx.y;
+    const std::size_t n = item/groups, group = item%groups, width = map.c/groups, count = width*map.v;
+    double sum = 0, squares = 0;
+    for (std::size_t j = chunk*MOMENT_THREADS + threadIdx.x; j < count; j += chunks*MOMENT_THREADS) {
+        const std::size_t at = map.last ? n*map.c*map.v + (j/width)*map.c + group*width + j%width
+                                        : (n*map.c + group*width)*map.v + j;
+        const double value = x.get(at);
+        sum += value;
+        squares += value*value;
+    }
+    __shared__ double sums[MOMENT_THREADS], squared[MOMENT_THREADS];
+    sums[threadIdx.x] = sum;
+    squared[threadIdx.x] = squares;
+    __syncthreads();
+    for (unsigned half = MOMENT_THREADS/2; half; half /= 2) {
+        if (threadIdx.x < half) {
+            sums[threadIdx.x] += sums[threadIdx.x+half];
+            squared[threadIdx.x] += squared[threadIdx.x+half];
+        }
+        __syncthreads();
+    }
+    if (!threadIdx.x) {
+        partial[2*(item*chunks+chunk)] = sums[0];
+        partial[2*(item*chunks+chunk)+1] = squared[0];
+    }
+}
+
 // Device memory by size class. A released block serves the next request of its class.
 struct Pool {
     std::multimap<std::size_t, void*> spare;
@@ -182,6 +213,19 @@ struct CudaExec {
         if (bytes) cuda(cudaMemcpy(host, source, bytes, cudaMemcpyDeviceToHost), "copy from the device");
     }
     void wait() { cuda(cudaDeviceSynchronize(), "synchronize"); }
+
+    // Blocks per group for the moments of `count` elements: about 16 elements per thread, at most 1024 blocks.
+    static std::size_t moment_chunks(std::size_t count) {
+        const std::size_t per_block = std::size_t(MOMENT_THREADS)*16;
+        return std::clamp<std::size_t>((count+per_block-1)/per_block, 1, 1024);
+    }
+    void moments(op::Span x, op::Map map, std::size_t samples, std::size_t groups, std::size_t chunks,
+                 double* partial) const {
+        need(samples*groups <= 65535, "too many normalisation groups for one kernel");
+        group_moments<<<dim3(unsigned(chunks), unsigned(samples*groups)), MOMENT_THREADS>>>(x, map, groups, partial);
+        cuda(cudaGetLastError(), "launch a kernel");
+    }
+
     std::string describe() const {
         cudaDeviceProp properties{};
         int driver = 0, runtime = 0, cublas = 0;
@@ -243,8 +287,53 @@ struct CudaExec {
                                        x.last ? final : first), "tensor");
     }
 
+    // A 1x1x1 convolution with unit stride is a matrix product over the positions. cuBLAS runs it
+    // with float32 sums in either storage; SPREZZATURA_NN_POINTWISE=cudnn keeps cuDNN.
+    bool pointwise_gemm = !setting("SPREZZATURA_NN_POINTWISE", "cudnn");
+    static bool pointwise(const Layer& layer) {
+        for (int a = 0; a < 3; ++a)
+            if (layer.kernel[a] != 1 || layer.stride[a] != 1 || layer.pad[a] || layer.dilation[a] != 1) return false;
+        return !layer.transposed;
+    }
+    void pointwise_product(const Layer& layer, const Convolution& state, const Tensor& x, Tensor& y) {
+        const auto& s = x.shape;
+        const std::size_t v = s.voxels(), k = layer.in, m = layer.out;
+        need(v < (std::size_t(1) << 31) && s.n < (std::size_t(1) << 31), "a tensor is too large for cuBLAS");
+        const cudaDataType_t type = x.half ? CUDA_R_16BF : CUDA_R_32F;
+        const float one = 1, zero = 0;
+        // The filter is a row-major [out, in] matrix in both orders.
+        if (x.last) {
+            // Row-major y[n*v, m] = x[n*v, k] w^T: column-major y^T[m, n*v] = w[m, k] x^T[k, n*v].
+            blas(cublasGemmEx(blas_handle, CUBLAS_OP_T, CUBLAS_OP_N, int(m), int(s.n*v), int(k), &one,
+                              state.weight.get(), type, int(k), x.data.get(), type, int(k), &zero, y.data.get(), type,
+                              int(m), CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
+                 "pointwise convolution");
+        } else {
+            // Row-major y[n][m, v] = w[m, k] x[n][k, v]: column-major y^T[v, m] = x^T[v, k] w^T[k, m].
+            blas(cublasGemmStridedBatchedEx(blas_handle, CUBLAS_OP_N, CUBLAS_OP_N, int(v), int(m), int(k), &one,
+                                            x.data.get(), type, int(v), (long long)(k*v), state.weight.get(), type,
+                                            int(k), 0, &zero, y.data.get(), type, int(v), (long long)(m*v), int(s.n),
+                                            CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT),
+                 "pointwise convolution");
+        }
+        if (state.bias)
+            run(y.shape.count(), op::AddBias{{y.data.get(), y.half}, {y.shape.c, y.shape.voxels(), y.last},
+                                             static_cast<const float*>(state.bias.get())});
+    }
+
     void convolve(const Layer& layer, const Tensor& x, Tensor& y) {
         auto& state = *static_cast<Convolution*>(layer.state.get());
+        if (pointwise_gemm && pointwise(layer)) {
+            try {
+                pointwise_product(layer, state, x, y);
+                return;
+            } catch (const std::exception& error) {
+                // cuBLAS can refuse the operand type. cuDNN runs these layers from here on.
+                std::fprintf(stderr, "sprezzatura-nn: no matrix product for pointwise layers (%s); cuDNN runs them\n",
+                             error.what());
+                pointwise_gemm = false;
+            }
+        }
         need(x.shape.count() < (std::size_t(1) << 31) && y.shape.count() < (std::size_t(1) << 31),
              "a tensor is too large for cuDNN");
         const std::array<std::size_t, 4> key{x.shape.n, x.shape.d, x.shape.h, x.shape.w};

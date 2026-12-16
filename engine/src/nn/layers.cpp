@@ -89,8 +89,9 @@ Tensor residual(Backend& b, const ResBlock& k, const Tensor& x) {
     auto y = conv_norm_silu(b, k.first, x);
     auto z = b.apply(k.second.conv, y);
     y = {};
-    b.group_norm(z, GROUPS, k.second.weight, k.second.bias, GROUP_EPS, Act::none);
-    b.add(z, k.project ? b.apply(k.skip, x) : x, {}, Act::silu);
+    const auto skip = k.project ? b.apply(k.skip, x) : x;
+    // silu(normalised z + skip) in one pass over z.
+    b.group_norm(z, GROUPS, k.second.weight, k.second.bias, GROUP_EPS, Act::silu, 0, &skip);
     return z;
 }
 

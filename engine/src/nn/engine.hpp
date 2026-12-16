@@ -43,9 +43,18 @@ protected:
     std::pair<Buffer, Buffer> deviation(const Tensor& x, Size groups, double eps, double floor, bool unbiased) {
         const auto& s = x.shape;
         need(groups && s.c%groups == 0, "invalid normalisation groups");
-        const Size width = s.c/groups, length = std::max<Size>(1, 4096/width), chunks = (s.voxels()+length-1)/length;
-        auto partial = buffer<double>(2*s.n*groups*chunks);
-        exec.run(s.n*groups*chunks, op::Moments{span(x), map(x), groups, chunks, length, raw<double>(partial.data)});
+        const Size width = s.c/groups;
+        Size length = std::max<Size>(1, 4096/width), chunks = (s.voxels()+length-1)/length;
+        Buffer partial;
+        if constexpr (requires { exec.moment_chunks(Size{}); }) {
+            // Coalesced block reductions over the contiguous elements of each group.
+            chunks = exec.moment_chunks(width*s.voxels());
+            partial = buffer<double>(2*s.n*groups*chunks);
+            exec.moments(span(x), map(x), s.n, groups, chunks, raw<double>(partial.data));
+        } else {
+            partial = buffer<double>(2*s.n*groups*chunks);
+            exec.run(s.n*groups*chunks, op::Moments{span(x), map(x), groups, chunks, length, raw<double>(partial.data)});
+        }
         auto mean = buffer<float>(s.n*groups), scale = buffer<float>(s.n*groups);
         exec.run(s.n*groups, op::Deviation{raw<double>(partial.data), chunks, double(width*s.voxels()), eps, floor,
                                            unbiased, raw<float>(mean.data), raw<float>(scale.data)});
@@ -134,18 +143,26 @@ public:
         exec.run(x.shape.count(), op::Normalise{span(x), map(x), 1, raw<float>(mean.data), raw<float>(scale.data),
                                                 nullptr, nullptr, Act::none, 0});
     }
+    op::Span residual_span(const Tensor& x, const Tensor* residual) const {
+        if (!residual) return {nullptr, false};
+        need(residual->shape == x.shape && residual->half == x.half && residual->last == x.last,
+             "the residual differs from the normalised tensor");
+        return span(*residual);
+    }
     void group_norm(Tensor& x, Size groups, const Buffer& weight, const Buffer& bias, float eps, Act act,
-                    float slope) override {
+                    float slope, const Tensor* residual) override {
         need(weight.count == x.shape.c && bias.count == x.shape.c, "normalisation parameters differ");
         const auto [mean, scale] = deviation(x, groups, eps, 0, false);
         exec.run(x.shape.count(), op::Normalise{span(x), map(x), groups, raw<float>(mean.data),
                                                 raw<float>(scale.data), raw<float>(weight.data),
-                                                raw<float>(bias.data), act, slope});
+                                                raw<float>(bias.data), act, slope, residual_span(x, residual)});
     }
-    void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act) override {
+    void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act,
+                      const Tensor* residual) override {
         need(weight.count == x.shape.c && bias.count == x.shape.c, "normalisation parameters differ");
         exec.run(x.shape.n*x.shape.voxels(),
-                 op::ChannelNorm{span(x), map(x), raw<float>(weight.data), raw<float>(bias.data), eps, act});
+                 op::ChannelNorm{span(x), map(x), raw<float>(weight.data), raw<float>(bias.data), eps, act,
+                                 residual_span(x, residual)});
     }
     void activate(Tensor& x, Act act, float slope) override {
         exec.run(x.shape.count(), op::Activate{span(x), act, slope});

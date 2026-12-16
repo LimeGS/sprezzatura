@@ -69,6 +69,15 @@ directors resident. It checks candidate overlaps in quadratic tile count.
 Resampling between lattices, centerline anchoring and learned constraints
 are outside this API.
 
+The optional trailing `unobserved_weight` of `winding` and `winding_tiles`
+lies in (0, 1] and defaults to `1e-3`. It sets the weight of unsupported nodes.
+Supported nodes and targets do not change. The `robust_sync` argument of
+`winding_tiles` defaults to `false`. When `true`, couplings multiply the
+feathered normal and phase overlap score by both probabilities and ignore
+overlaps with a probability below 0.2 on either side.
+A virtual gauge node then orients components by radial outward coherence
+in the XY plane. A tile on the centroid axis gives no gauge coupling.
+
 ## Checks
 
 [The native tests](../../engine/tests/observations.cpp) exercise planar and

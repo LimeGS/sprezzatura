@@ -2,9 +2,11 @@
 #include "../src/workflow/row_replay.hpp"
 #include "../src/solvers/field_replay_cuda.hpp"
 #include "wf/arrays.hpp"
+#include "wf/mesh.hpp"
 #include "wf/observations.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/prepare_grid.hpp"
+#include "wf/render.hpp"
 #include "wf/stream_verify.hpp"
 
 #include <algorithm>
@@ -1458,6 +1460,123 @@ void monotonicity_sweeps(const Path& dir) {
     }
 }
 
+// Sweep, jump guard, extraction and render clearance on one contaminated
+// stack of sheets. The true sheet L lies at x = 4 L. A crease rotates and
+// weakens the observed gradient, an air gap removes support, and jumper rows
+// claim a reversed winding across one sheet. A vertex of level L is
+// contaminated when its nearest true sheet is not L.
+void zero_contamination_e2e(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 4, ny = 4, nx = 16, count = nz * ny * nx;
+    constexpr double rate = 0.25;  // field change per voxel; one sheet = 4 voxels
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+    Array grad{{nz, ny, nx, 3}, std::vector<double>(3 * count, 0.)};
+    Array w{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array m{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array fixed{{nz, ny, nx}, std::vector<double>(count, NAN)};
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y)
+            for (std::size_t x = 0; x < nx; ++x) {
+                const auto k = idx(z, y, x);
+                if (x == 6 || x == 7) {  // crease / damaged papyrus
+                    grad.data[3 * k] = 0.18;
+                    grad.data[3 * k + 1] = 0.06;
+                    w.data[k] = 0.5;
+                } else if (x == 14 && (y == 1 || y == 2)) {  // localized air pocket outside sheet 3
+                    w.data[k] = 0.05;
+                    m.data[k] = 0.;
+                } else {
+                    grad.data[3 * k] = rate;
+                }
+                if (x == 0) fixed.data[k] = 0.;
+                if (x == nx - 1) fixed.data[k] = rate * double(nx - 1);
+            }
+    save_array(dir / "g.npy", grad);
+    save_array(dir / "w.npy", w);
+    save_array(dir / "m.npy", m, "|b1");
+    save_array(dir / "fixed.npy", fixed);
+    const std::size_t nr = nz * ny;
+    Array nodes{{nr, 2}, std::vector<double>(2 * nr)}, coeffs{{nr, 2}, std::vector<double>(2 * nr)};
+    for (std::size_t z = 0, r = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y, ++r) {
+            nodes.data[2 * r] = double(idx(z, y, 5));
+            nodes.data[2 * r + 1] = double(idx(z, y, 9));
+            coeffs.data[2 * r] = 1.;
+            coeffs.data[2 * r + 1] = -1.;
+        }
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", nodes, true);
+        add("coefficients", coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>(nr, -1)}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, std::vector<double>(nr, 0.8)}, false);
+        add("targets", Array{{nr}, std::vector<double>(nr, 1.5)}, false);  // jumper: reversed sheet
+    });
+    const auto config = dir / "e2e.json";
+    auto solve = [&](const std::string& name, std::size_t chunk, const std::string& extra) {
+        write(config,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/e2e","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[4,4,16]},)"
+              R"("observations":{"target":"g.npy","weights":"w.npy","observed":"m.npy"},)"
+              R"("fixed":"fixed.npy","constraints":"rows.npz","solver":{"method":"schwarz","chunk":)" +
+              std::to_string(chunk) +
+              R"(,"local_rtol":1e-12,"rtol":1e-9,"maxiter":320)" + extra + "}}");
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'e');
+        op.output = dir / name;
+        auto result = parse_json(scroll_solve(config, op));
+        check(result.at("global_converged").boolean(), "e2e fixture did not converge");
+        check(parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == result.dump(),
+              "e2e fixture failed verification");
+        return load_array(op.output / result.at("field").str());
+    };
+    const Geometry geometry{{0, 0, 0}, {1, 1, 1}};
+    struct Audit { std::size_t foldback = 0, contaminated = 0, vertices = 0, excised = 0, cleared = 0; };
+    auto audit = [&](const Array& field) {
+        Audit a;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x + 1 < nx; ++x)
+                    if (field.data[idx(z, y, x + 1)] - field.data[idx(z, y, x)] <= 0) ++a.foldback;
+        const auto mask = guard_jumps(field, {}, 0.75, &a.excised);
+        for (double level : {1.0, 2.0, 3.0}) {
+            Mesh mesh;
+            try { mesh = extract_mesh(field, mask, geometry, level); }
+            catch (const std::exception&) { ++a.contaminated; continue; }  // a lost sheet also fails
+            Grid grid{{{1, mesh.vertices.size(), 3}, {}}, {{1, mesh.vertices.size(), 3}, {}},
+                      {{1, mesh.vertices.size()}, std::vector<double>(mesh.vertices.size(), 1.)}};
+            for (const auto& p : mesh.vertices) {
+                ++a.vertices;
+                if (std::lround(p[0] / 4.) != std::lround(level)) ++a.contaminated;
+                grid.xyz.data.insert(grid.xyz.data.end(), {p[0], p[1], p[2]});
+                grid.normals.data.insert(grid.normals.data.end(), {1., 0., 0.});
+            }
+            a.cleared += clear_render_offsets(grid, field, {}, geometry, 1., {-1., 0., 1.}, 0.5);
+        }
+        return a;
+    };
+    const auto plain_field = solve("plain", 4, "");
+    const auto guarded_field = solve("guarded", 4, R"(,"robust_delta":0.1,"min_normal_rate":0.5)");
+    const auto single_field = solve("guarded-single", 16, R"(,"robust_delta":0.1,"min_normal_rate":0.5)");
+    double max_parity_diff = 0.;
+    for (std::size_t k = 0; k < count; ++k)
+        max_parity_diff = std::max(max_parity_diff, std::abs(guarded_field.data[k] - single_field.data[k]));
+    check(max_parity_diff <= 1e-7, "e2e multi-block and single-block parity mismatch");
+    const auto before = audit(plain_field);
+    const auto after = audit(guarded_field);
+    std::cout << "zero_contamination_e2e BEFORE foldback=" << before.foldback
+              << " contaminated=" << before.contaminated << " cleared=" << before.cleared
+              << " | AFTER foldback=" << after.foldback << " contaminated=" << after.contaminated
+              << " vertices=" << after.vertices << " excised=" << after.excised
+              << " cleared=" << after.cleared << " parity_diff=" << max_parity_diff << '\n';
+    check(before.foldback > 0 && before.contaminated > 0, "e2e fixture did not contaminate without guards");
+    check(after.foldback == 0 && after.contaminated == 0 && after.vertices > 0 && after.cleared == 0,
+          "e2e guards left sheet contamination");
+    Grid over{{{1, 1, 3}, {4., 1.5, 1.5}}, {{1, 1, 3}, {1., 0., 0.}}, {{1, 1}, {1.}}};
+    check(clear_render_offsets(over, guarded_field, {}, geometry, 1., {-3., 3.}, 0.5) == 1,
+          "render clearance failed to clear over-reaching offset");
+}
+
 void fusion_benchmark(const Path& dir) {
     fs::create_directories(dir);
     constexpr std::size_t nz = 8, ny = 12, nx = 24, n = nz * ny * nx;
@@ -1696,6 +1815,7 @@ int main(int argc,char** argv) try {
     malformed(tmp.dir/"invalid");
     robust_sweeps(tmp.dir/"robust");
     monotonicity_sweeps(tmp.dir/"monotone");
+    zero_contamination_e2e(tmp.dir/"e2e");
     fusion_benchmark(tmp.dir/"fusion");
     return 0;
 } catch (const std::exception& e) {

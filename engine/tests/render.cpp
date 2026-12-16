@@ -197,7 +197,7 @@ void run(const Path& root) {
     ct.shape[0] = std::numeric_limits<std::size_t>::max();
     reject([&]{ export_tifxyz(root / "invalid", grid, geometry, ct, offsets); });
 }
-void render_clearance() {
+void render_clearance(const Path& root) {
     const Geometry geometry{{0,0,0},{1,1,1}};
     Array field{{4,4,4},{}};
     for (int z = 0; z < 4; ++z)
@@ -225,6 +225,34 @@ void render_clearance() {
     check(clear_render_offsets(flat, field, {}, geometry, 1.0, {0.0}, 0.5) == 0);
     reject([&] { auto g = make(); clear_render_offsets(g, field, {}, geometry, 1.0, {1.0}, 0.0); });
     reject([&] { auto g = make(); clear_render_offsets(g, field, {}, geometry, 0.0, {1.0}, 0.5); });
+
+    // Streamed clearance parity across Z-slab boundaries, partial mask, and empty mask.
+    Array sfield{{8,4,4},{}}, smask{{8,4,4}, std::vector<double>(128, 1.0)};
+    for (int z = 0; z < 8; ++z)
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x) sfield.data.push_back((z < 4 ? 0.4 : 0.1) * double(x));
+    smask.data[std::size_t((5 * 4 + 0) * 4 + 1)] = 0.0;
+    const auto fp = root / "clear_field.npy", mp = root / "clear_mask.npy";
+    save_array(fp, sfield);
+    save_array(mp, smask, "|b1");
+    const Grid sgrid{
+        {{2,2,3},{1.5,1.5,1.5, 1.5,2.5,5.5, 1.5,0.5,5.5, 40.0,1.5,5.5}},
+        {{2,2,3},{1,0,0, 1,0,0, 1,0,0, 1,0,0}},
+        {{2,2},{1,1,1,1}}
+    };
+    auto res_partial = sgrid, res_empty = sgrid;
+    const auto c_partial = clear_render_offsets(res_partial, sfield, smask, geometry, 1.0, {-2.0, 2.0}, 0.5);
+    const auto c_empty = clear_render_offsets(res_empty, sfield, {}, geometry, 1.0, {-2.0, 2.0}, 0.5);
+    check(c_partial == 3 && res_partial.mask.data == std::vector<double>{0, 1, 0, 0});
+    check(c_empty == 2 && res_empty.mask.data == std::vector<double>{0, 1, 1, 0});
+    for (std::size_t slab : {std::size_t{1}, std::size_t{2}, std::size_t{4}}) {
+        auto st_partial = sgrid, st_empty = sgrid;
+        check(clear_render_offsets(st_partial, fp, mp, geometry, 1.0, {-2.0, 2.0}, 0.5, slab) == c_partial);
+        check(st_partial.mask.data == res_partial.mask.data);
+        check(clear_render_offsets(st_empty, fp, Path{}, geometry, 1.0, {-2.0, 2.0}, 0.5, slab) == c_empty);
+        check(st_empty.mask.data == res_empty.mask.data);
+    }
+    reject([&] { auto g = sgrid; clear_render_offsets(g, fp, mp, geometry, 1.0, {2.0}, 0.5, 0); });
 }
 } // namespace
 
@@ -235,7 +263,7 @@ int main(int argc, char** argv) {
         check(fs::create_directory(root));
         if (argc==3 && std::string(argv[1])=="--deep") deep_stack(root);
         else {
-            render_clearance();
+            render_clearance(root);
             run(root);
         }
         if (argc != 2) fs::remove_all(root);

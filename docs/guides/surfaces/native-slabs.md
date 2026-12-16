@@ -46,25 +46,31 @@ paths visit the same tetrahedra in the same order. They apply the same
 orientation and topology checks to the completed indexed mesh.
 The optional signed cut recovery and [turn stitching](native-stitch.md)
 read one original Z plane per requested projection row and check the
-support of that plane. Adjacent signed charts must meet the same
-monotonicity and normal tests as the resident path.
+support of that plane. Pass an optional `SlabGuardOptions` to `extract_slabs`,
+`recover_turn_cut`, `recover_turn_neighbors` and `stitch_turns` to apply
+`guard_surface_cells` across slab Z boundaries. Each slab checks one adjacent
+plane above and below its boundary so excised nodes match resident extraction
+exactly. Adjacent signed charts must meet the same monotonicity and normal
+tests as the resident path.
 
 ## Resource limits and verification
 
 The field working set per scalar input is at most
 `(slab_cells + 1) × Y × X` decoded values, subject to the
 [resident array limit](../../ref/native-arrays.md). Each value
-uses eight bytes. Budget also for mask, Zarr chunk decoding, per-slab
-intersection keys and mesh construction. The mesh, topology checks,
-projection grids and final rendered product still have resident limits.
+uses eight bytes. When `min_target_cosine` is set, the `[Z, Y, X, 3]` target
+crop reads `3 × (slab_cells + 1) × Y × X` values under the same limit. Budget
+also for mask, Zarr chunk decoding, per-slab intersection keys and mesh
+construction. The mesh, topology checks, projection grids and final rendered
+product still have resident limits.
 The extractor supports up to 1,000,000 vertices and 2,000,000 triangles.
 The [native algorithm](native-mesh.md) uses conforming tetrahedra.
 Equality to the resident implementation does not imply a Lewiner
 triangulation.
 
 The [native tests](../../../engine/tests/slabs.cpp) compare vertices, face
-indices, masks, seam recovery and orientation for oblique planes,
-integer levels and tilted spirals in both winding directions. They also
+indices, masks, guarded boundaries, seam recovery and orientation for oblique
+planes, integer levels and tilted spirals in both winding directions. They also
 check unsupported regions, malformed late inputs and truncated Zarr
 chunks. The fixtures compare vertex values and ordered face indices
 exactly. They do not establish file-byte equivalence for other inputs.

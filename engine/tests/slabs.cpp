@@ -217,6 +217,99 @@ void zarr(const Path& dir) {
     fs::resize_file(file/"2.0.0",2);
     reject([&]{ extract_slabs(file,{},{},1.37,2); });
 }
+void guards(const Path& dir) {
+    const Geometry g{{0,0,0},{1,1,1}};
+    Array field{{7,16,16},{}}, mask{{7,16,16},std::vector<double>(7*16*16,1.0)},
+          target{{7,16,16,3},{}};
+    for (int z=0;z<7;++z)
+        for (int y=0;y<16;++y)
+            for (int x=0;x<16;++x) {
+                const bool jump=(z<=3 && y>=8 && x>=8);
+                field.data.push_back(0.5*double(x)+(jump?5.0:0.0));
+                const bool flip=(z>=2 && z<=4 && y<4 && x>=4 && x<=7);
+                target.data.insert(target.data.end(),{flip?-1.0:1.0,0.0,0.0});
+            }
+    const auto fp=dir/"guard-f.npy", mp=dir/"guard-m.npy", tp=dir/"guard-t.npy";
+    save_array(fp,field);
+    save_array(mp,mask,"|b1");
+    save_array(tp,target,"<f4");
+    const auto tz=dir/"guard-t.zarr";
+    fs::create_directory(tz);
+    std::ofstream(tz/".zarray")<<R"({"zarr_format":2,"shape":[7,16,16,3],"chunks":[2,8,8,3],)"
+                                <<R"("dtype":"<f8","order":"C","filters":null,"fill_value":0,"compressor":null})";
+    for (int cz=0;cz<4;++cz) {
+        const Index z0=static_cast<Index>(cz*2);
+        for (int cy=0;cy<2;++cy) {
+            const Index y0=static_cast<Index>(cy*8);
+            for (int cx=0;cx<2;++cx) {
+                const Index x0=static_cast<Index>(cx*8);
+                std::ofstream out(tz/(std::to_string(cz)+"."+std::to_string(cy)+"."+std::to_string(cx)+".0"),
+                                  std::ios::binary);
+                for (Index dz=0;dz<2;++dz)
+                    for (Index dy=0;dy<8;++dy)
+                        for (Index dx=0;dx<8;++dx)
+                            for (Index c=0;c<3;++c) {
+                                double v=0.0;
+                                if (z0+dz<7 && y0+dy<16 && x0+dx<16)
+                                    v=target.data[(((z0+dz)*16+(y0+dy))*16+(x0+dx))*3+c];
+                                out.write(reinterpret_cast<const char*>(&v),sizeof(double));
+                            }
+            }
+        }
+    }
+    std::size_t res_cut=0;
+    const auto guarded=guard_surface_cells(field,mask,g,2.0,target,0.5,&res_cut);
+    check(res_cut>0,"expected resident slab fixture to excise nodes");
+    const auto ref=extract_mesh(field,guarded,g,2.25);
+    for (Index slab:std::array<Index,4>{1,2,3,6}) {
+        std::size_t npy_cut=0;
+        const auto m_npy=extract_slabs(fp,mp,g,2.25,slab,1.0,std::nullopt,{2.0,tp,0.5},&npy_cut);
+        same(ref,m_npy);
+        check(npy_cut==res_cut,"slab guard count mismatch");
+    }
+    std::size_t zarr_cut=0;
+    same(ref,extract_slabs(fp,mp,g,2.25,2,1.0,std::nullopt,{2.0,tz,0.5},&zarr_cut));
+    check(zarr_cut==res_cut,"zarr slab target guard count mismatch");
+
+    Array sfield{{7,65,65},std::vector<double>(7*65*65)}, smask{sfield.shape,std::vector<double>(7*65*65,1.0)},
+          starget{{7,65,65,3},std::vector<double>(3*7*65*65)};
+    for (int z=0;z<7;++z)
+        for (int y=0;y<65;++y)
+            for (int x=0;x<65;++x) {
+                const Index id=static_cast<Index>((z*65+y)*65+x);
+                sfield.data[id]=2.0*std::hypot(double(x)-32.0,double(y)-32.0)/5.5;
+                const double s=(z>=2 && z<=4 && y>=30 && y<=34 && x>=44 && x<=48) ? -1.0 : 1.0;
+                starget.data[3*id]=s*(double(x)-32.0);
+                starget.data[3*id+1]=s*(double(y)-32.0);
+                starget.data[3*id+2]=0.0;
+            }
+    const auto sfp=dir/"sg-f.npy", smp=dir/"sg-m.npy", stp=dir/"sg-t.npy";
+    save_array(sfp,sfield);
+    save_array(smp,smask,"|b1");
+    save_array(stp,starget,"<f4");
+    SpiralOptions p;
+    p.umbilicus={{32,32,0},{32,32,6}};
+    p.rows=5;
+    p.z_start=1;
+    p.columns=256;
+    p.smoothing_um=0;
+    const TurnOptions o{p.umbilicus,1,0.37,"mid",{}};
+    const SlabGuardOptions sguard{2.0,stp,0.5};
+    const auto gm=guard_surface_cells(sfield,smask,g,2.0,starget,0.5);
+    const auto ga=spiral_grid(extract_slabs(sfp,smp,g,2,2,2,o,sguard),p);
+    const auto gb=spiral_grid(extract_slabs(sfp,smp,g,3,2,2,o,sguard),p);
+    const auto s_res=stitch_turns({ga,gb},{2,3},sfield,gm,g,2,o,p,0.2);
+    const auto s_disk=stitch_turns({ga,gb},{2,3},sfp,smp,g,2,o,p,0.2,sguard);
+    same(s_res.mesh,s_disk.mesh);
+    check(s_disk.grid.mask.data==s_res.grid.mask.data &&
+          s_disk.recovered_nodes==s_res.recovered_nodes,"guarded stitch mismatch");
+    auto r_res=ga, r_disk=ga;
+    const auto n_res=recover_turn_neighbors(r_res,sfield,gm,g,2,2,o,p,0.2,true,true);
+    const auto n_disk=recover_turn_neighbors(r_disk,sfp,smp,g,2,2,o,p,0.2,true,true,1,sguard);
+    check(n_res==n_disk && r_res.mask.data==r_disk.mask.data,"guarded neighbor recovery mismatch");
+    reject([&]{ extract_slabs(fp,mp,g,2.25,2,1.0,std::nullopt,{0.0,tp,-2.0}); });
+    reject([&]{ extract_slabs(fp,mp,g,2.25,2,1.0,std::nullopt,{0.0,Path{},0.5}); });
+}
 } // namespace
 
 int main(int argc,char** argv) try {
@@ -230,6 +323,7 @@ int main(int argc,char** argv) try {
     turns(tmp.dir);
     zarr(tmp.dir);
     cuts(tmp.dir);
+    guards(tmp.dir);
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

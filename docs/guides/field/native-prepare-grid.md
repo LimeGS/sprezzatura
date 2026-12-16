@@ -88,6 +88,19 @@ resumption.
 Preparation forwards optional `solver.spill_rows` and positive
 `solver.robust_delta` into `complete/solve.json` for
 [paged rows](native-sweeps.md#page-the-local-rows) and Huber IRLS sweeps.
+Preparation also forwards `solver.min_normal_rate` in (0, 0.9] for
+[monotonicity rows](native-sweeps.md).
+The top-level boolean `winding_robust_sync` (requires `winding_manifest`)
+selects robust tile sign synchronization. Overlap couplings multiply the
+feathered normal and phase score by `pa * pb` and drop pairs with a
+probability below 0.2 on either side.
+A virtual radial gauge node in the XY plane connects tiles whose outward
+coherence is at least 0.6 in magnitude. This assumes a scroll axis along Z.
+The top-level `unobserved_weight` in (0, 1] (requires `winding` or
+`winding_manifest`) replaces the default weight `1e-3` of unobserved nodes.
+A smaller value decouples air and damaged regions from the observed sheets.
+`PREPARE.json` records `confidence_weights`, `robust_sync` and
+`unobserved_weight` only when they are set.
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

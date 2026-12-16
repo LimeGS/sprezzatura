@@ -17,6 +17,8 @@ struct Layout {
     bool fortran;
     std::size_t bytes;
     bool zero_fill = false; // an absent chunk holds zeros
+    bool delta = false;
+    std::size_t shuffle = 0;
 };
 
 Dims dimensions(const Json& input) {
@@ -46,23 +48,41 @@ Layout metadata(const Path& root) {
     const auto separator = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
     require((order == "C" || order == "F") && (separator == "." || separator == "/"),
             "unsupported Zarr layout");
-    const auto& filters = meta.at("filters");
-    require(filters.is_null() || (filters.is_array() && filters.array().empty()),
-            "Zarr filters are unsupported");
     const auto& compressor = meta.at("compressor");
     std::string codec;
     if (!compressor.is_null()) {
         codec = compressor.at("id").str();
-        require(codec == "zlib" || codec == "gzip" || codec == "blosc" || codec == "zstd",
+        require(codec == "zlib" || codec == "gzip" || codec == "blosc" || codec == "zstd" || codec == "lz4",
                 "unsupported Zarr compressor");
     }
     const bool zero_fill = !meta.has("fill_value") || meta.at("fill_value").is_null() ||
         (meta.at("fill_value").is_number() && meta.at("fill_value").number() == 0);
-    return {type, std::move(shape), std::move(chunks), codec, separator, order == "F", n * type.width,
-            zero_fill};
+    Layout layout{type, std::move(shape), std::move(chunks), codec, separator, order == "F",
+                  n * type.width, zero_fill};
+    // Admit only length-preserving transforms. The compressed size bound and
+    // the exact padded extent apply before and after each filter.
+    const auto& filters = meta.at("filters");
+    if (!filters.is_null()) for (const auto& filter : filters.array()) {
+        const auto& id = filter.at("id").str();
+        if (id == "delta") {
+            require(!layout.delta && !layout.shuffle && (type.kind == 'u' || type.kind == 'i') &&
+                    Type(filter.at("dtype").str()).name == type.name &&
+                    (!filter.has("astype") || Type(filter.at("astype").str()).name == type.name) &&
+                    filter.object().size() == (filter.has("astype") ? 3u : 2u),
+                    "unsupported Zarr delta filter");
+            layout.delta = true;
+        } else if (id == "shuffle") {
+            const auto width = filter.has("elementsize") ? filter.at("elementsize").size_value() : 4u;
+            require(!layout.shuffle && width && width <= 8 && layout.bytes % width == 0 &&
+                    filter.object().size() == (filter.has("elementsize") ? 2u : 1u),
+                    "unsupported Zarr shuffle filter");
+            layout.shuffle = width;
+        } else throw std::runtime_error("unsupported Zarr filter");
+    }
+    return layout;
 }
 
-// These two codecs are optional on hosts that only process NumPy files.
+// These codecs are optional on hosts that only process NumPy files.
 // Resolve a fixed system library name, never a path supplied by array metadata.
 class Library {
     void* handle_;
@@ -115,7 +135,27 @@ Bytes zstd(View input, std::size_t n) {
     return output;
 }
 
-Bytes read_chunk(const Path& root, const Layout& layout, const Dims& index) {
+Bytes lz4(View input, std::size_t n) {
+    // numcodecs stores a little-endian decoded byte count, then one LZ4 block.
+    require(input.size() > 4, "missing LZ4 block");
+    std::uint32_t declared = 0;
+    for (unsigned i = 0; i < 4; ++i) declared |= std::uint32_t(input[i]) << (8 * i);
+    require(declared == n, "bad LZ4 chunk size");
+#ifdef __APPLE__
+    static const Library lib("liblz4.1.dylib");
+#else
+    static const Library lib("liblz4.so.1");
+#endif
+    static const auto decode = lib.symbol<int(*)(const char*, char*, int, int)>("LZ4_decompress_safe");
+    Bytes output(n);
+    const auto actual = decode(reinterpret_cast<const char*>(input.data() + 4),
+                               reinterpret_cast<char*>(output.data()),
+                               static_cast<int>(input.size() - 4), static_cast<int>(n));
+    require(actual == static_cast<int>(n), "invalid LZ4 block");
+    return output;
+}
+
+Bytes decompress_chunk(const Path& root, const Layout& layout, const Dims& index) {
     Path file_name = root;
     std::string name;
     for (auto number : index) {
@@ -136,7 +176,36 @@ Bytes read_chunk(const Path& root, const Layout& layout, const Dims& index) {
     if (layout.codec.empty()) return bytes;
     if (layout.codec == "blosc") return blosc(bytes, layout.bytes);
     if (layout.codec == "zstd") return zstd(bytes, layout.bytes);
+    if (layout.codec == "lz4") return lz4(bytes, layout.bytes);
     return inflate_exact(bytes, layout.bytes, layout.codec == "gzip" ? MAX_WBITS + 16 : MAX_WBITS);
+}
+
+Bytes read_chunk(const Path& root, const Layout& layout, const Dims& index) {
+    auto bytes = decompress_chunk(root, layout, index);
+    // Undo filters on the complete physical chunk before indexing or cropping.
+    if (layout.shuffle > 1) {
+        Bytes restored(bytes.size());
+        const auto count = bytes.size() / layout.shuffle;
+        for (std::size_t lane = 0; lane < layout.shuffle; ++lane)
+            for (std::size_t i = 0; i < count; ++i)
+                restored[i * layout.shuffle + lane] = bytes[lane * count + i];
+        bytes = std::move(restored);
+    }
+    if (layout.delta) {
+        // Add modulo the stored width, including for signed integers. A new
+        // chunk begins with an absolute value and has no inter-chunk carry.
+        const auto width = layout.type.width;
+        for (std::size_t offset = width; offset < bytes.size(); offset += width) {
+            unsigned carry = 0;
+            for (std::size_t i = 0; i < width; ++i) {
+                const auto p = offset + (layout.type.big ? width - 1 - i : i);
+                const unsigned sum = bytes[p - width] + bytes[p] + carry;
+                bytes[p] = static_cast<unsigned char>(sum);
+                carry = sum >> 8;
+            }
+        }
+    }
+    return bytes;
 }
 
 bool advance(Dims& cursor, const Dims& lo, const Dims& hi) {

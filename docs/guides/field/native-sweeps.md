@@ -308,12 +308,22 @@ for one more generation and fails at once otherwise, naming the bytes
 needed and free. On Linux it reserves every block of the new field with
 `posix_fallocate`. Allow separate space for scratch files and receipts.
 
-`--keep-sweeps K` keeps the field of only the latest K sweeps. For each
-older sweep the solver writes a `PRUNED` marker, then removes its
-`field.npy`. The receipt chain still binds every field digest, and the
-latest field always stays. A missing field without a marker is damage.
-Each repeat hashes all retained fields, so long histories can involve
-significant I/O.
+`--keep-sweeps K` keeps the latest K field files. Use K of at least one.
+On restart the solver checks the history and the sweep target first.
+It applies the retention limit before it reserves the next field, even
+if the target is unchanged or the solve has converged. To reclaim space
+after a disk error, repeat the solve with a smaller retention limit.
+Reserve some space for markers, receipts and scratch files. Increasing
+the limit cannot restore a field that a previous run removed.
+
+For each older sweep the solver publishes and synchronizes a `PRUNED`
+marker before it removes `field.npy`. The receipt chain still binds
+every field digest. A missing field requires a valid marker. The latest
+field must always be present and unmarked. If both files remain after
+an interruption, verification still checks the field. A subsequent
+solve with the same retention limit finishes the removal. Verification
+alone never removes fields. Each repeat hashes all retained fields, so
+long histories can involve significant I/O.
 
 ## Optional capacity probes
 

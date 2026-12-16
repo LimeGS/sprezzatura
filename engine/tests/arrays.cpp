@@ -183,6 +183,41 @@ void test_zarr(const Path& root) {
         check(load_crop(folder,{0,0,0},{1,1,1}).data == std::vector<double>{0}, "partial volume");
     }
 }
+
+void test_zarr_filters(const Path& root) {
+    const auto folder = root / "filtered.zarr";
+    std::filesystem::create_directory(folder);
+    const auto meta = folder / ".zarray", chunk = folder / "0.0.0";
+    // Frozen numcodecs 0.17.1 Delta + Shuffle + Zlib bytes for the CLI's
+    // test_checked_native_snapshot_preserves_filtered_layout (ZYX = 2x3x4).
+    const std::string prefix = R"({"zarr_format":2,"shape":[2,3,4],"chunks":[2,3,4],)"
+        R"("dtype":">u2","compressor":{"id":"zlib","level":1},"order":)";
+    const std::string filters = R"("filters":[{"id":"delta","dtype":">u2","astype":">u2"},)"
+        R"({"id":"shuffle","elementsize":2}]})";
+    for (bool column_major : {false, true}) {
+        write_bytes(meta, prefix + (column_major ? R"("F",)" : R"("C",)") + filters);
+        write_bytes(chunk, column_major
+            ? std::string{"\x78\x01\x63\x60\xf8\x8f\x15\x32\xf0\xfc\x00\xc2\xb7\x18\x24\x00\x0f\xd6\x16\x0d", 20}
+            : std::string{"\x78\x01\x63\x60\xc0\x01\x18\xb1\x03\x00\x01\x44\x00\x18", 14});
+        const auto crop = load_crop(folder, {0,1,1}, {2,3,4});
+        check(crop.data == std::vector<double>{5,6,7,9,10,11,17,18,19,21,22,23}, "filtered Zarr crop");
+    }
+    for (const auto* bad : {R"({"id":"shuffle","elementsize":0})", R"({"id":"shuffle","elementsize":5})",
+                            R"({"id":"delta","dtype":"<u2"})", R"({"id":"delta","dtype":">u2","astype":"|u1"})",
+                            R"({"id":"quantize"})", R"({"id":"shuffle","unknown":1})"}) {
+        write_bytes(meta, prefix + R"("C","filters":[)" + bad + "]}");
+        reject([&]{ array_shape(folder); }, "unsupported Zarr filter metadata");
+    }
+    // Each padded chunk starts a new delta stream. The 0xff delta wraps modulo 256.
+    write_bytes(meta, R"({"zarr_format":2,"shape":[1,1,5],"chunks":[1,1,3],"dtype":"|u1","order":"C",)"
+        R"("filters":[{"id":"delta","dtype":"|u1"}],"fill_value":0,"compressor":null})");
+    write_bytes(chunk, std::string{"\x01\xff\x09", 3});
+    write_bytes(folder / "0.0.1", std::string{"\xff\x02\xff", 3});
+    ArrayReader reader(folder);
+    std::vector<unsigned char> bytes(4);
+    reader.bytes({0,0,1}, {1,1,5}, bytes.data());
+    check(bytes == std::vector<unsigned char>{0,9,255,1}, "byte crop across delta chunks");
+}
 } // namespace
 
 // The resident limit follows usable memory between two fixed bounds.
@@ -205,13 +240,23 @@ void test_resident_limit() {
     reject([&] { (void)arrays::product(wide, arrays::resident_values()); }, "oversized shape accepted");
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 4 && std::string_view(argv[1]) == "--compare") {
+            // Optional science environment supplies a vc_reader reference.
+            const auto expected = load_array(argv[3]);
+            const auto observed = load_array(argv[2]);
+            check(observed.shape == expected.shape && observed.dtype == expected.dtype &&
+                  observed.data == expected.data, "Zarr reference mismatch");
+            return 0;
+        }
+        check(argc == 1, "expected --compare ZARR NPY or no arguments");
         test_resident_limit();
         Directory test;
         test_npy(test.root);
         test_npz(test.root);
         test_zarr(test.root);
+        test_zarr_filters(test.root);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

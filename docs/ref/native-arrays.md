@@ -47,10 +47,19 @@ unchanged while the workflow runs.
   1 MiB metadata file. A chunk must decode to its full padded extent
   within 256 MiB. A missing chunk is an error even if metadata declares
   a fill value. Raw, zlib and gzip chunks work with the linked zlib.
-  Blosc and Zstandard chunks need the corresponding installed native
+  Blosc, Zstandard and LZ4 chunks need the corresponding installed native
   library with ABI major 1. The reader loads each library by fixed name
   on demand. Blosc requires `blosc_cbuffer_validate` and
-  `blosc_decompress_ctx`. Unsupported codecs or filters fail explicitly.
+  `blosc_decompress_ctx`. For standalone `lz4`, install liblz4. The
+  numcodecs representation has a four-byte little-endian decoded length
+  followed by one LZ4 block. The length must match the padded chunk.
+* The reader supports the Zarr v2 filters `delta` and `shuffle` alone or
+  in that order. For Delta, use an integer `dtype` that matches the array.
+  Omit `astype` or set it to the same dtype. Each chunk starts with an
+  absolute value. Shuffle accepts an `elementsize` of 1 to 8 bytes
+  (default 4) that divides the padded chunk size. Allow one additional
+  chunk buffer for unshuffling. The reader restores stored bytes before
+  cropping or converting to C order. Other codecs and filters fail explicitly.
 * The reader limits each array or crop to eight axes and to the
   resident limit of the machine. One array may use a quarter of the
   usable memory: the limit is that memory in bytes divided by 32. It
@@ -72,3 +81,13 @@ unchanged while the workflow runs.
 The [native tests](../../engine/tests/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and
 Zarr edge chunks. They require no Python interpreter or network.
+
+To compare against the installed scientific CLI environment, build the
+`workflow_arrays_test` target and run the [differential check](../../tests/integration/native_zarr.py).
+It uses numcodecs to encode synthetic chunks and verifies the decoded bytes
+with vc_reader. The C++ executable compares the reconstructed array with
+the original NPY values. This separate check needs all three codec libraries.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/integration/native_zarr.py build/cpp/engine/tests/workflow_arrays_test
+```

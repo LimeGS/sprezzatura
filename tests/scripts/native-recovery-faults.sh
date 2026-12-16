@@ -14,16 +14,23 @@ cli=("$build/sprezzatura" scroll solve --config "$t/input/recipe.json")
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <string_view>
 #include <unistd.h>
+extern "C" int posix_fallocate(int fd,off_t offset,off_t length) {
+    static const auto next=reinterpret_cast<decltype(&posix_fallocate)>(dlsym(RTLD_NEXT,"posix_fallocate"));
+    const auto occupied=std::getenv("SWEEP_FULL_UNTIL_REMOVED");
+    if (occupied && access(occupied,F_OK)==0) return ENOSPC;
+    return next(fd,offset,length);
+}
 extern "C" ssize_t pwrite(int fd,const void* data,size_t n,off_t offset) {
     static const auto next=reinterpret_cast<decltype(&pwrite)>(dlsym(RTLD_NEXT,"pwrite"));
     char link[64],path[4096];
     std::snprintf(link,sizeof(link),"/proc/self/fd/%d",fd);
     const auto count=readlink(link,path,sizeof(path));
-    if (count>0 && offset>128 && std::string_view(path,count).ends_with("/field.npy")) {
-        const char* fault=std::getenv("SWEEP_FAULT");
-        if (fault && std::string_view(fault)=="kill") std::raise(SIGKILL);
+    const char* fault=std::getenv("SWEEP_FAULT");
+    if (fault && count>0 && offset>128 && std::string_view(path,count).ends_with("/field.npy")) {
+        if (std::string_view(fault)=="kill") std::raise(SIGKILL);
         errno=ENOSPC;
         return -1;
     }
@@ -55,3 +62,26 @@ for fault in full kill; do
     diff -r "$t/reference" "$root"
     echo "$fault recovery passed"
 done
+
+# A paused run cannot reserve another field while the oldest is present.
+# The same reservation must succeed after applying retention at restart.
+root=$t/pressure
+"${cli[@]}" --output "$root" --sweeps 1 >"$t/start"
+sha256sum "$root"/sweep-{0,1}/* >"$t/hashes"
+pressure=(env -i PATH=/nonexistent LC_ALL=C LD_PRELOAD="$t/fault.so"
+          SWEEP_FULL_UNTIL_REMOVED="$root/sweep-0/field.npy" "${cli[@]}" --output "$root" --sweeps 2)
+status=0
+"${pressure[@]}" >"$t/log" 2>&1 || status=$?
+test "$status" -eq 1
+grep -E 'ENOSPC|No space left on device' "$t/log"
+sha256sum -c "$t/hashes"
+test ! -e "$root/sweep-2"
+"${pressure[@]}" --keep-sweeps 1 >"$t/resumed"
+cmp "$t/expected" "$t/resumed"
+for n in 0 1; do
+    test -s "$root/sweep-$n/PRUNED"
+    test ! -e "$root/sweep-$n/field.npy"
+    cmp "$t/reference/sweep-$n/receipt.json" "$root/sweep-$n/receipt.json"
+done
+diff -r "$t/reference/sweep-2" "$root/sweep-2"
+echo "retention recovery passed"

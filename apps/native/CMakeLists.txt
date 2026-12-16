@@ -2,7 +2,7 @@ add_executable(sprezzatura-native main.cpp)
 target_link_libraries(sprezzatura-native PRIVATE wf_cpu)
 set_target_properties(sprezzatura-native PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 wf_flags(sprezzatura-native)
-install(TARGETS sprezzatura-native RUNTIME DESTINATION bin)
+install(TARGETS sprezzatura-native RUNTIME DESTINATION bin COMPONENT cpp-solver)
 
 if(WF_WORKFLOW)
   add_executable(sprezzatura workflow.cpp mcp.cpp worker.cpp worker_queue.cpp main.cpp)

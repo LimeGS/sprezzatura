@@ -141,4 +141,8 @@ On Linux, use a Release build and a C++ compiler. Run
 injects a full-disk error and then a kill signal into separate test
 solves. Each solve writes to a temporary directory. The test checks
 that the previous checkpoint stayed intact and compares the restarted
-output with an uninterrupted solve. It does not fill the disk.
+output with an uninterrupted solve. A separate probe refuses to reserve
+the next field until the solver reclaims the oldest field. It repeats
+the solve with [retention](native-sweeps.md#reserve-storage) and compares
+the final field and receipts with the uninterrupted run. The probes do
+not fill the disk.

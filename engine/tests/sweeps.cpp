@@ -1078,6 +1078,70 @@ void parallel_replay(const Path& dir,int devices,int chunk) {
     }
 }
 
+void retention(const Path& base) {
+    const auto config=fixture(base);
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    o.output=base/"run";
+    o.iterations=3;
+    auto run=[&]{return parse_json(scroll_solve(config,o));};
+    auto audit=[&]{return parse_json(verify_sweeps(config,o.output,o.binary_sha256));};
+    const auto paused=run();
+    check(paused.at("status").str()=="PAUSED","unexpected early convergence");
+    const auto oldest=o.output/"sweep-0", next=o.output/"sweep-1";
+    const auto marker=oldest/"PRUNED";
+    const auto latest=o.output/paused.at("field").str();
+    const auto original=file_hash(latest);
+    o.keep_sweeps=2;
+    o.iterations=1;
+    reject(run);
+    check(fs::exists(oldest/"field.npy") && !fs::exists(marker),"invalid restart pruned history");
+
+    // The absolute target is unchanged. A new generation might not fit
+    // until the caller can reclaim an old field on this restart.
+    o.iterations=3;
+    check(run().dump()==paused.dump() && !fs::exists(oldest/"field.npy") &&
+          !fs::exists(next/"field.npy") && fs::exists(o.output/"sweep-2/field.npy") &&
+          file_hash(latest)==original && audit().dump()==paused.dump(),"restart ignored retention");
+
+    // A stop between publication of a marker and removal of the payload
+    // leaves both files. A verifier must not finish the removal.
+    const auto pending=o.output/"sweep-2";
+    fs::create_symlink(marker,pending/"PRUNED");
+    reject(audit);
+    reject(run);
+    check(fs::exists(pending/"field.npy"),"linked marker removed a field");
+    fs::remove(pending/"PRUNED");
+    fs::copy_file(marker,pending/"PRUNED");
+    check(audit().dump()==paused.dump() && fs::exists(pending/"field.npy"),"audit pruned history");
+    o.keep_sweeps=1;
+    check(run().dump()==paused.dump() && !fs::exists(pending/"field.npy") &&
+          file_hash(latest)==original && audit().dump()==paused.dump(),"incomplete retention on replay");
+    write(marker,"truncated");
+    reject(audit);
+    reject(run);
+    fs::copy_file(next/"PRUNED",marker,fs::copy_options::overwrite_existing);
+    const auto latest_marker=latest.parent_path()/"PRUNED";
+    fs::copy_file(marker,latest_marker);
+    reject(audit);
+    reject(run);
+    fs::remove(latest_marker);
+    o.keep_sweeps=0;
+    reject(run);
+    check(file_hash(latest)==original && audit().dump()==paused.dump(),"invalid retention removed latest");
+
+    o.output=base/"bad";
+    reject(run);
+    check(!fs::exists(o.output),"zero retention created a workspace");
+    o.output=base/"run";
+    o.keep_sweeps=1;
+    o.iterations=4;
+    const auto resumed=run();
+    o.output=base/"control";
+    o.keep_sweeps.reset();
+    check(run().dump()==resumed.dump(),"retention changed the solution");
+}
+
 void audit_sweeps(const Path& base) {
     const auto config=fixture(base);
     RunOptions o;
@@ -1265,6 +1329,7 @@ int main(int argc,char** argv) try {
     parallel_replay(tmp.dir/"parallel",0,1);
     parallel_replay(tmp.dir/"ragged",0,2);
     exercise(tmp.dir);
+    retention(tmp.dir/"retention");
     audit_sweeps(tmp.dir/"audit");
     paged(tmp.dir/"paged");
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);

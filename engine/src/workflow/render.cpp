@@ -1,8 +1,10 @@
+#include "arrays_detail.hpp"
 #include "wf/render.hpp"
 #include "system_error.hpp"
 #include "render_detail.hpp"
 
 #include "wf/arrays.hpp"
+#include "wf/grid.hpp"
 #include "wf/ct.h"
 #include "wf/json.hpp"
 
@@ -18,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -604,5 +607,163 @@ std::vector<float> render_detail::intensity(const Path& directory, const Grid& g
 
 void verify_tifxyz(const Path& directory) {
     (void)read_tifxyz(directory);
+}
+
+namespace {
+template <class Value>
+bool pixel_clears_offsets(XYZ p, const Geometry& geometry, double reach, double limit_scale, Value&& value) {
+    bool ok = std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+    const auto centre = ok ? value(p) : std::nullopt;
+    double squared = 0;
+    for (Index a = 0; a < 3 && ok; ++a) {
+        const double h = geometry.spacing[a];
+        XYZ up = p, down = p;
+        up[a] += h;
+        down[a] -= h;
+        const auto fu = value(up), fd = value(down);
+        double d = 0;
+        if (fu && fd) d = (*fu - *fd) / (2 * h);
+        else if (fu && centre) d = (*fu - *centre) / h;
+        else if (fd && centre) d = (*centre - *fd) / h;
+        else ok = false;
+        squared += d * d;
+    }
+    const double gradient = std::sqrt(squared);
+    return ok && std::isfinite(gradient) && gradient > 0 && reach <= limit_scale / gradient;
+}
+
+double validate_clearance(const Grid& grid, const std::vector<Index>& field_shape,
+                          const Geometry& geometry, double sheet_step,
+                          const std::vector<double>& offsets, double max_sheet_fraction) {
+    require(field_shape.size() == 3 && field_shape[0] >= 2 && field_shape[1] >= 2 && field_shape[2] >= 2,
+            "clearance requires a ZYX field");
+    const Index pixels = grid.mask.data.size();
+    require(grid.xyz.data.size() == 3 * pixels && grid.mask.shape.size() == 2 &&
+            grid.mask.shape[0] > 0 && grid.mask.shape[1] > 0 &&
+            pixels / grid.mask.shape[0] == grid.mask.shape[1] &&
+            grid.mask.shape[0] * grid.mask.shape[1] == pixels,
+            "invalid XYZ or mask shape");
+    for (double m : grid.mask.data) require(m == 0 || m == 1, "mask must contain only 0 or 1");
+    require(std::isfinite(sheet_step) && sheet_step != 0, "clearance requires a finite nonzero sheet step");
+    require(std::isfinite(max_sheet_fraction) && max_sheet_fraction > 0 && max_sheet_fraction <= 1,
+            "max_sheet_fraction must be in (0, 1]");
+    for (Index a = 0; a < 3; ++a)
+        require(std::isfinite(geometry.origin[a]) && std::isfinite(geometry.spacing[a]) && geometry.spacing[a] > 0,
+                "invalid field geometry");
+    double reach = 0;
+    for (double o : offsets) {
+        require(std::isfinite(o), "nonfinite offset");
+        reach = std::max(reach, std::abs(o));
+    }
+    return reach;
+}
+}  // namespace
+
+std::size_t clear_render_offsets(Grid& grid, const Array& field, const Array& mask, const Geometry& geometry,
+                                 double sheet_step, const std::vector<double>& offsets,
+                                 double max_sheet_fraction) {
+    const double reach = validate_clearance(grid, field.shape, geometry, sheet_step, offsets, max_sheet_fraction);
+    const Index nz = field.shape[0], ny = field.shape[1], nx = field.shape[2];
+    require(field.data.size() / nz / ny == nx && field.data.size() == nz * ny * nx,
+            "clearance requires a ZYX field");
+    const bool empty_mask = mask.shape.empty() && mask.data.empty();
+    require(empty_mask || (mask.shape == field.shape && mask.data.size() == field.data.size()),
+            "clearance mask must match the field");
+    std::unique_ptr<bool[]> owned;
+    std::span<const bool> support;
+    if (!empty_mask) {
+        owned = std::make_unique<bool[]>(mask.data.size());
+        for (Index k = 0; k < mask.data.size(); ++k) {
+            require(mask.data[k] == 0 || mask.data[k] == 1, "invalid support bit");
+            owned[k] = mask.data[k] != 0;
+        }
+        support = {owned.get(), mask.data.size()};
+    }
+    if (reach == 0) return 0;
+    const PhysicalGrid world{{nz, ny, nx}, geometry.origin, geometry.spacing};
+    const auto value = [&](XYZ p) { return world.interpolate(field.data, p, support); };
+    const double limit_scale = max_sheet_fraction * std::abs(sheet_step);
+    const Index pixels = grid.mask.data.size();
+    Index cleared = 0;
+    for (Index i = 0; i < pixels; ++i) {
+        if (grid.mask.data[i] == 0) continue;
+        const XYZ p{grid.xyz.data[3*i], grid.xyz.data[3*i+1], grid.xyz.data[3*i+2]};
+        if (pixel_clears_offsets(p, geometry, reach, limit_scale, value)) continue;
+        grid.mask.data[i] = 0;
+        ++cleared;
+    }
+    return cleared;
+}
+
+std::size_t clear_render_offsets(Grid& grid, const Path& field, const Path& mask,
+                                 const Geometry& geometry, double sheet_step,
+                                 const std::vector<double>& offsets,
+                                 double max_sheet_fraction, std::size_t slab_cells) {
+    require(slab_cells > 0, "clearance requires a positive slab depth");
+    const ArrayReader field_reader(field);
+    std::optional<ArrayReader> mask_reader;
+    if (!mask.empty()) mask_reader.emplace(mask);
+    const double reach =
+        validate_clearance(grid, field_reader.shape(), geometry, sheet_step, offsets, max_sheet_fraction);
+    const Index nz = field_reader.shape()[0], ny = field_reader.shape()[1], nx = field_reader.shape()[2];
+    require(!mask_reader || mask_reader->shape() == field_reader.shape(), "clearance mask must match the field");
+    if (reach == 0) return 0;
+    const Index plane = ny * nx;
+    const Index max_planes = std::max<Index>(6, arrays::resident_values() / std::max<Index>(1, plane));
+    const Index step_z = std::max<Index>(1, std::min(slab_cells, max_planes - 5));
+    const PhysicalGrid world{{nz, ny, nx}, geometry.origin, geometry.spacing};
+    const double limit_scale = max_sheet_fraction * std::abs(sheet_step);
+    std::vector<std::vector<Index>> buckets(nz - 1);
+    const Index pixels = grid.mask.data.size();
+    Index cleared = 0;
+    for (Index i = 0; i < pixels; ++i) {
+        if (grid.mask.data[i] == 0) continue;
+        const XYZ p{grid.xyz.data[3*i], grid.xyz.data[3*i+1], grid.xyz.data[3*i+2]};
+        const bool ok = std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+        if (!ok || !world.point_stencil(p)) {
+            grid.mask.data[i] = 0;
+            ++cleared;
+            continue;
+        }
+        const double gz = std::clamp((p[2] - geometry.origin[2]) / geometry.spacing[2], 0.0, double(nz - 2));
+        buckets[std::min<Index>(static_cast<Index>(gz), nz - 2)].push_back(i);
+    }
+    for (Index z0 = 0; z0 < nz - 1; z0 += step_z) {
+        const Index z1 = std::min(nz - 1, z0 + step_z);
+        bool any = false;
+        for (Index z = z0; z < z1 && !any; ++z) any = !buckets[z].empty();
+        if (!any) continue;
+        const Index crop_lo = z0 > 1 ? z0 - 2 : 0;
+        const Index crop_hi = std::min(nz, z1 + 3);
+        const auto sub_f = field_reader.crop({crop_lo, 0, 0}, {crop_hi, ny, nx});
+        const std::optional<Array> sub_m =
+            mask_reader ? std::optional<Array>{mask_reader->crop({crop_lo, 0, 0}, {crop_hi, ny, nx})} : std::nullopt;
+        if (sub_m)
+            for (double m : sub_m->data) require(m == 0 || m == 1, "invalid support bit");
+        const Index lo_offset = crop_lo * plane;
+        const Index local_nodes = (crop_hi - crop_lo) * plane;
+        const auto value = [&](XYZ q) -> std::optional<double> {
+            const auto terms = world.point_stencil(q);
+            if (!terms) return std::nullopt;
+            double result = 0;
+            for (auto [idx, weight] : *terms) {
+                if (weight == 0) continue;
+                require(idx >= lo_offset && idx - lo_offset < local_nodes, "slabbed render stencil out of bounds");
+                const Index local = idx - lo_offset;
+                if (sub_m && sub_m->data[local] == 0) return std::nullopt;
+                if (!std::isfinite(sub_f.data[local])) return std::nullopt;
+                result += sub_f.data[local] * weight;
+            }
+            return std::isfinite(result) ? std::optional{result} : std::nullopt;
+        };
+        for (Index z = z0; z < z1; ++z)
+            for (Index i : buckets[z]) {
+                const XYZ p{grid.xyz.data[3*i], grid.xyz.data[3*i+1], grid.xyz.data[3*i+2]};
+                if (pixel_clears_offsets(p, geometry, reach, limit_scale, value)) continue;
+                grid.mask.data[i] = 0;
+                ++cleared;
+            }
+    }
+    return cleared;
 }
 }  // namespace wf::flow

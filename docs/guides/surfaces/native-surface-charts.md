@@ -15,13 +15,22 @@ count or depth. The maximum values are eight charts and three cuts per path.
 
 Read `CHARTS.json`. Each numbered directory has a disk mesh, `faces.npy` and
 `vertices.npy`. The arrays map local indices to original indices. Seams can
-duplicate vertices. Each source face appears once. The full source mesh and
-the edge index must fit in RAM. Tied eigenvalues can change the cuts.
+duplicate vertices. Each source face appears once unless optional filtering is
+enabled. The full source mesh and the edge index must fit in RAM. Tied
+eigenvalues can change the cuts.
+
+Optional keys `max_stretch` (> 0) and `min_chart_faces` (>= 1) prune bridge
+necks and small islands before export. The command detaches nonmanifold pinch
+vertices into local corner fans, computes per-face LSCM distortion on each
+chart, excises faces above `max_stretch` over up to four rounds, and drops
+components below `min_chart_faces`. When either key is set, `CHARTS.json` adds
+`excised_faces` and `dropped_faces`. Without them, `CHARTS.json` does not change.
 
 [Fit each disk](native-disk.md) and verify the UV maps before use.
 The [patch API](native-patches.md) can align shared seams. To view separate
 charts with known anchors, [build a CT atlas](native-atlas.md). This
-partition uses a face budget. It cannot guarantee a distortion limit.
+partition uses a face budget. It cannot guarantee a distortion limit unless
+`max_stretch` prunes high-distortion faces.
 
 ## Check face ownership at median ties
 

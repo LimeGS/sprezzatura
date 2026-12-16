@@ -54,8 +54,9 @@ distances in the same unit.
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
 | `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
 | `pair_lags_um` | 250, 500, 1000, 2000 | Rising arc lengths of the [same-fibre pairs](native-ridge.md#write-same-fibre-pairs) of the tracer `ridge`. An empty list writes no pairs. |
-| `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the neighbour consensus only. |
+| `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the ridge consensus cut only. |
 | `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
+| `sheet_spacing_um` | 105.6 | With `ridge`: distance between neighbouring sheets for the [consensus cut](native-ridge.md#trace-a-block). |
 
 Each window keeps its core, `window - 2 * border` samples per axis. The
 cores start at the first selected sample and step by one core. The last
@@ -134,7 +135,7 @@ coordinator takes both digests before the first window.
 
 | Field | Meaning |
 | --- | --- |
-| `block_counters` | Seeds and sheet lock cuts, summed over blocks. A halo cell counts in each block that reads it. |
+| `block_counters` | Seeds and sheet lock cuts, summed over blocks. A halo cell counts in each block that reads it. `kinks` counts the kink cuts of the tracer `ridge`. |
 | `absent_chunk_reads` | Reads of Zarr chunks that are absent and yield the fill value. |
 | `worker_exit` | `clean`, or `failed after the last reply` if a worker failed while it closed. |
 | `peak_resident_bytes` | Peak resident memory of the coordinator without the workers. |

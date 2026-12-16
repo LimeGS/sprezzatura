@@ -81,10 +81,12 @@ one more accepted digest, for a test model.
 | `SPREZZATURA_NN_PRECISION` | `fp32`, `bf16` | Winding-surface storage. The default is `bf16` on CUDA and `fp32` on a GPU without a bfloat16 convolution. |
 | `SPREZZATURA_NN_SURFACE_INPUT` | `scaled`, `raw` | [Input scale](#winding-surface-v2) of winding-surface v2. The default is `scaled`. |
 | `SPREZZATURA_NN_THREADS` | a count | Threads of the CPU backend. |
-| `SPREZZATURA_NN_ALGORITHMS` | `heuristic` | cuDNN picks the algorithm without a measurement. |
+| `SPREZZATURA_NN_CPU_CONV` | `direct` | Disable CPU convolution tiling only. Other optimisations stay active. |
+| `SPREZZATURA_NN_ALGORITHMS` | `heuristic`, `shared` | The default measures each layer. The heuristic skips measurement. Shared mode reuses measured cuDNN rankings for identical BF16 convolution shapes within one backend. |
 | `SPREZZATURA_NN_PROFILE` | `1` | The worker prints the time of each device operation to the standard error stream when it ends. |
 | `SPREZZATURA_NN_ATTENTION_MIB` | 1 to 4096 | Size of the attention scores of one chunk of query rows in MiB. The default is 1024. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
+| `SPREZZATURA_NN_POINTWISE` | `cudnn` | Runs the 1×1×1 convolutions in cuDNN. By default the CUDA backend runs them as cuBLAS matrix products with float32 sums. |
 
 The worker records the requested `ENGINE` and reports `native` as the effective engine.
 It has no Python compile step. See the [winding identity protocol](native-winding.md#recovery-and-publication).
@@ -157,11 +159,17 @@ surface decided between them.
 
 One set of kernels serves both backends. The CPU backend runs them in
 threads. The CUDA backend runs them as device kernels, convolutions in
-cuDNN and attention products in cuBLAS.
+cuDNN and attention products in cuBLAS. It runs a 1×1×1 convolution with
+unit stride, such as the linear layers of the transformer, as one cuBLAS
+matrix product over the positions. A normalisation that ends a residual
+unit adds the skip and applies the activation in the same pass. The
+CUDA backend reduces the group statistics of a normalisation with one
+block per part of a group, so consecutive threads read consecutive
+values.
 
 ## Check a backend
 
-`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 31
+`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 33
 operations on fixed data and compares each with the CPU float32
 reference. The limit is 2e-4 of the largest value for `fp32` and 4e-2
 for `bf16`. Run it on each new GPU before a stream.
@@ -174,6 +182,96 @@ and bfloat16. It is a probe. The worker has no FP8 mode.
 from standard input. For each cube it writes the band, the orientation
 tensor, the phase and the aligned half-resolution phase as float32. Use
 it to compare the v2 network with the published implementation.
+
+## Paired BF16 benchmark
+
+Build `sprezzatura-nn-quant` twice with the same compiler and flags, once
+from `9ebe152` and once with the new kernels. Keep each build separate.
+Build `sprezzatura-nn` beside the candidate for the Qual ridge check.
+Use the pinned checkpoints, one raw uint8 cube per file and fresh report
+paths. For example, run these commands from the repository root.
+
+```sh
+export SPREZZATURA_NN_THREADS=4
+python tools/repo/quant_bf16.py --baseline "$OLD/sprezzatura-nn-quant" \
+  --candidate "$NEW/sprezzatura-nn-quant" --model qual --checkpoint "$QUAL" \
+  --side 64 --output "$OUT/qual.json" "$CT"/qual64/*.raw
+python tools/repo/quant_bf16.py --baseline "$OLD/sprezzatura-nn-quant" \
+  --candidate "$NEW/sprezzatura-nn-quant" --model winding --checkpoint "$WINDING" \
+  --side 32 --output "$OUT/winding.json" "$CT"/winding32/*.raw
+```
+
+The default two rounds reverse the run order. Each process first repeats
+the first window once to warm up. The native timer starts before input
+conversion and stops after the device finishes the forward pass. It
+excludes checkpoint load, weight packing and output transfer. The report
+includes hashes, warmup times, the median and p95 of the timed passes,
+and [geometric checks](native-precision.md). A nonfinite value, a single
+changed output bit including the border or warmup, a failed geometry
+check or a different map digest across rounds fails the comparison.
+
+### CPU measurements
+
+The pilot compared `9ebe152` with `c13bc9c` on an AMD EPYC 9V74 with
+four threads, GCC 14.2 and `-O3 -march=native -DNDEBUG`. Both builds
+used channel-first storage, the published V2 checkpoints and the CPU
+BF16 emulation. Convolution weights and sums stayed in FP32. The three
+crops per model came from entries 158, 221 and 222 of the
+[PHercParis4 pilot](native-precision.md#cost-ranked-cpu-pilot-on-phercparis4).
+Each build ran six timed passes per model with an eight-sample border
+for geometry. The Qual 128³ and Winding 64³ checks used entry 221.
+They overlap the smaller sample. Winding 96³
+used a separate crop from entry 223. Each larger check measured the
+first pass per build and used a border of one eighth of the side.
+
+| Model and side | Statistic | Before (ms) | After (ms) | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| Qual 64³ | Median | 10100.85 | 1160.23 | 8.71× |
+| Winding 32³ | Median | 2371.84 | 336.69 | 7.04× |
+| Qual 128³ | Single first pass | 71917.00 | 9221.66 | 7.80× |
+| Winding 64³ | Single first pass | 11622.30 | 2046.41 | 5.68× |
+| Winding 96³ | Single first pass | 38632.20 | 9228.23 | 4.19× |
+
+The portable Release build used `-O2 -fno-fast-math -ffp-contract=off`
+on the same host. In a separate first pass on entry 158, Qual 64³ went
+from 14452.50 to 3097.08 ms (4.67×) and Winding 32³ from 2985.80 to
+894.64 ms (3.34×). Compare timings within a build configuration.
+
+All map bytes matched. Both Qual fibre families had Dice 1 and every
+ridge node matched. Winding had zero changed rounded levels. A separate
+diagnostic reconstruction at level 4 had 18,514 shared field samples,
+zero level changes and raster Dice 1. Mesh and UV topology matched.
+The maximum Hausdorff distance was zero for both.
+
+Separate profiles attributed 96.6% of Qual 64³ and 92.1% of the BF16
+part of Winding 32³ to convolutions. The CPU backend now tiles spatial
+positions and filters while preserving the reduction order. Threads
+persist across operations. After the convolution change, attention took
+48.5% of the BF16 time on Winding 64³. The CPU now converts the right
+operand once per product and reuses it across row tiles. The right
+operand buffer has a 128 MiB limit. Larger products retain the direct
+path. A second instrumented pass on Winding 64³ measured 0.370 s for
+attention, down from 1.482 s before the product change. The same 64³
+map also matched with `SPREZZATURA_NN_ATTENTION_MIB=1` to force multiple
+chunks.
+
+Qual fuses normalisation, residual addition and activation with the
+original BF16 rounding. Winding normalises into the destination
+without a preliminary copy.
+
+### CUDA checks
+
+The CUDA changes reduce block barriers for normalisation and simplify
+indexing for contiguous BF16 channels. CUDA 13.5 compiled and linked the
+SM 120 test binaries. Both device tests skipped because the host had no
+NVIDIA GPU. Run `ctest --test-dir "$NEW" -R 'nn-cuda-bf16|nn-quant-cuda'`
+on a supported GPU. Repeat the paired benchmark with `--device cuda:0`
+on 128³ Qual and 192³ Winding cubes. Check default algorithms first.
+Run a separate comparison with
+`--candidate-setting SPREZZATURA_NN_ALGORITHMS=shared` to assess the
+effect on the first pass. Keep profiling in a separate run.
+These CPU timings give no estimate of CUDA latency, VRAM or whole-scroll
+throughput. The pilot did not measure Winding at side 192.
 
 ## Measured agreement
 

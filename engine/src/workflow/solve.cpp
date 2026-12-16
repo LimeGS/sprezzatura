@@ -712,12 +712,14 @@ template<class Emit> void extra_rows(const Input& in, Emit emit) {
 Solution solve(const Observations& observations, const Geometry& geometry,
                const SolveOptions& options, const Constraints& constraints) {
     const Profile profile(options, constraints);
-    // Opt-in until hardware evidence covers the cell row entry points.
+    // A resident FP64 CUDA solve uses cell rows unless WF_CUDA_CELL_ROWS=0 selects CSR rows.
+    // FP32 uses them only on request.
     const bool resident = profile.device >= 0 && !profile.schwarz && !profile.relations;
     const char* choice = resident ? std::getenv("WF_CUDA_CELL_ROWS") : nullptr;
     require(!choice || !std::strcmp(choice, "0") || !std::strcmp(choice, "1"),
             "WF_CUDA_CELL_ROWS expects 0 or 1");
-    const bool describe = choice && *choice == '1';
+    const bool requested = choice && *choice == '1';
+    const bool describe = requested || (resident && !choice && !profile.fp32);
     Input in(observations, geometry, constraints, profile.fp32, !profile.relations, describe);
     in.request.device = profile.device;
     in.request.rtol = options.rtol;
@@ -767,8 +769,10 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             const auto run = profile.device >= 0 ? cuda_solver(profile.fp32, profile.device, library) :
                                                    wf_field_solve_fp32_v1;
             const auto described = in.cell_rows ? in.cell_rows->description() : wf_field_cells_v1{};
-            if (described.rows) {
-                if (device::cuda_cells_solver(profile.fp32, library)(&in.request, &described, x, n, &report, error))
+            // Without a request, a library that lacks the entry points solves the CSR rows.
+            const auto cells = described.rows ? device::cuda_cells_solver(profile.fp32, library, requested) : nullptr;
+            if (cells) {
+                if (cells(&in.request, &described, x, n, &report, error))
                     throw std::runtime_error(wf::error_text(error));
             } else if (run(&in.request, x, n, &report, error)) {
                 throw std::runtime_error(wf::error_text(error));

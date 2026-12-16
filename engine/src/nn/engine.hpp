@@ -43,9 +43,18 @@ protected:
     std::pair<Buffer, Buffer> deviation(const Tensor& x, Size groups, double eps, double floor, bool unbiased) {
         const auto& s = x.shape;
         need(groups && s.c%groups == 0, "invalid normalisation groups");
-        const Size width = s.c/groups, length = std::max<Size>(1, 4096/width), chunks = (s.voxels()+length-1)/length;
-        auto partial = buffer<double>(2*s.n*groups*chunks);
-        exec.run(s.n*groups*chunks, op::Moments{span(x), map(x), groups, chunks, length, raw<double>(partial.data)});
+        const Size width = s.c/groups;
+        Size length = std::max<Size>(1, 4096/width), chunks = (s.voxels()+length-1)/length;
+        Buffer partial;
+        if constexpr (requires { exec.moment_chunks(Size{}); }) {
+            // Coalesced block reductions over the contiguous elements of each group.
+            chunks = exec.moment_chunks(width*s.voxels());
+            partial = buffer<double>(2*s.n*groups*chunks);
+            exec.moments(span(x), map(x), s.n, groups, chunks, raw<double>(partial.data));
+        } else {
+            partial = buffer<double>(2*s.n*groups*chunks);
+            exec.run(s.n*groups*chunks, op::Moments{span(x), map(x), groups, chunks, length, raw<double>(partial.data)});
+        }
         auto mean = buffer<float>(s.n*groups), scale = buffer<float>(s.n*groups);
         exec.run(s.n*groups, op::Deviation{raw<double>(partial.data), chunks, double(width*s.voxels()), eps, floor,
                                            unbiased, raw<float>(mean.data), raw<float>(scale.data)});
@@ -92,16 +101,27 @@ public:
         exec.run(shape.count(), op::FromBytes{raw<std::uint8_t>(staged.data), span(x)});
         return x;
     }
+    void pack(const float* source, Tensor& x) {
+        if (x.half && !x.last)
+            exec.run(x.shape.count(), op::PackBF16{source, raw<std::uint16_t>(x.data)});
+        else
+            exec.run(x.shape.count(), op::Pack{source, span(x), map(x)});
+    }
     Tensor upload(Shape shape, const float* data) override {
+        if (!half && !last) return exact(shape, data);
         auto staged = buffer<float>(shape.count());
         exec.write(staged.data.get(), data, shape.count()*4);
         auto x = make(shape);
-        exec.run(shape.count(), op::Pack{raw<float>(staged.data), span(x), map(x)});
+        pack(raw<float>(staged.data), x);
         return x;
     }
     Buffer plain(const Tensor& x) {
+        if (!x.half && !x.last) return {x.data, x.shape.count()};
         auto out = buffer<float>(x.shape.count());
-        exec.run(x.shape.count(), op::Unpack{span(x), map(x), raw<float>(out.data)});
+        if (!x.last)
+            exec.run(x.shape.count(), op::UnpackBF16{raw<std::uint16_t>(x.data), raw<float>(out.data)});
+        else
+            exec.run(x.shape.count(), op::Unpack{span(x), map(x), raw<float>(out.data)});
         return out;
     }
     std::vector<float> download(const Tensor& x) override { return fetch<float>(plain(x), x.shape.count()); }
@@ -123,9 +143,13 @@ public:
         if constexpr (Exec::native_convolution) exec.convolve(layer, x, y);
         else {
             const auto source = plain(x);
-            auto target = buffer<float>(y.shape.count());
-            exec.convolve(layer, raw<float>(source.data), s, raw<float>(target.data), y.shape);
-            exec.run(y.shape.count(), op::Pack{raw<float>(target.data), span(y), map(y)});
+            if (!y.half && !y.last) {
+                exec.convolve(layer, raw<float>(source.data), s, raw<float>(y.data), y.shape);
+            } else {
+                auto target = buffer<float>(y.shape.count());
+                exec.convolve(layer, raw<float>(source.data), s, raw<float>(target.data), y.shape);
+                pack(raw<float>(target.data), y);
+            }
         }
         return y;
     }
@@ -134,18 +158,45 @@ public:
         exec.run(x.shape.count(), op::Normalise{span(x), map(x), 1, raw<float>(mean.data), raw<float>(scale.data),
                                                 nullptr, nullptr, Act::none, 0});
     }
-    void group_norm(Tensor& x, Size groups, const Buffer& weight, const Buffer& bias, float eps, Act act,
-                    float slope) override {
+    op::Span residual_span(const Tensor& x, const Tensor* residual) const {
+        if (!residual) return {nullptr, false};
+        need(residual->shape == x.shape && residual->half == x.half && residual->last == x.last,
+             "the residual differs from the normalised tensor");
+        return span(*residual);
+    }
+    void normalise(Tensor& x, Size groups, const Buffer& weight, const Buffer& bias, float eps, Act act,
+                   float slope, const Tensor* residual, bool round_before_add) {
         need(weight.count == x.shape.c && bias.count == x.shape.c, "normalisation parameters differ");
         const auto [mean, scale] = deviation(x, groups, eps, 0, false);
         exec.run(x.shape.count(), op::Normalise{span(x), map(x), groups, raw<float>(mean.data),
                                                 raw<float>(scale.data), raw<float>(weight.data),
-                                                raw<float>(bias.data), act, slope});
+                                                raw<float>(bias.data), act, slope, residual_span(x, residual),
+                                                round_before_add});
     }
-    void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act) override {
+    void group_norm(Tensor& x, Size groups, const Buffer& weight, const Buffer& bias, float eps, Act act,
+                    float slope, const Tensor* residual) override {
+        normalise(x, groups, weight, bias, eps, act, slope, residual, false);
+    }
+    void instance_norm_add(Tensor& x, const Buffer& weight, const Buffer& bias, float eps,
+                           const Tensor& skip, float slope) override {
+        if (x.data == skip.data) return Backend::instance_norm_add(x, weight, bias, eps, skip, slope);
+        normalise(x, x.shape.c, weight, bias, eps, Act::leaky, slope, &skip, true);
+    }
+    void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act,
+                      const Tensor* residual) override {
         need(weight.count == x.shape.c && bias.count == x.shape.c, "normalisation parameters differ");
         exec.run(x.shape.n*x.shape.voxels(),
-                 op::ChannelNorm{span(x), map(x), raw<float>(weight.data), raw<float>(bias.data), eps, act});
+                 op::ChannelNorm{span(x), span(x), map(x), raw<float>(weight.data), raw<float>(bias.data), eps, act,
+                                 residual_span(x, residual)});
+    }
+    Tensor normalised_copy(const Tensor& x, const Buffer& weight, const Buffer& bias, float eps) override {
+        if (x.half != half || x.last != last) return Backend::normalised_copy(x, weight, bias, eps);
+        need(weight.count == x.shape.c && bias.count == x.shape.c, "normalisation parameters differ");
+        auto y = make(x.shape);
+        exec.run(x.shape.n*x.shape.voxels(),
+                 op::ChannelNorm{span(x), span(y), map(x), raw<float>(weight.data), raw<float>(bias.data), eps,
+                                 Act::none});
+        return y;
     }
     void activate(Tensor& x, Act act, float slope) override {
         exec.run(x.shape.count(), op::Activate{span(x), act, slope});

@@ -50,7 +50,9 @@ struct Crop {
 
 void accumulate(wf_global_v1& state, const wf_field_input_v1& p,
                 const wf_field_input_v1& reference, const uint8_t* observed,
-                size_t count, wf_global_norm_v1& region,const wf::detail::FieldReplay* extra=nullptr) {
+                size_t count, wf_global_norm_v1& region,
+                const wf::detail::FieldReplay* extra=nullptr,
+                const wf::detail::FieldReplay* rhs_extra=nullptr) {
     const Crop crop(state);
     require(state.completed < crop.blocks && p.fixed && p.initial && observed &&
             count == crop.nodes && p.nodes == count && reference.nodes == count &&
@@ -67,7 +69,7 @@ void accumulate(wf_global_v1& state, const wf_field_input_v1& p,
         if (std::isfinite(p.fixed[i])) fixed[i] = p.fixed[i];
     }
     const auto residual = wf::detail::replay_residual(p,{p.initial,count},extra,false);
-    const auto rhs = wf::detail::replay_residual(reference,fixed,extra,true);
+    const auto rhs = wf::detail::replay_residual(reference,fixed,rhs_extra ? rhs_extra : extra,true);
     region = {};
     for (size_t z = crop.begin[0]; z < crop.end[0]; ++z)
         for (size_t y = crop.begin[1]; y < crop.end[1]; ++y)
@@ -110,6 +112,15 @@ void wf::detail::replay_global(wf_global_v1& state,const wf_field_input_v1& inpu
                                const FieldReplay& extra) {
     auto next=state;
     accumulate(next,input,input,observed,count,region,&extra);
+    state=next;
+}
+
+void wf::detail::replay_global(wf_global_v1& state,const wf_field_input_v1& current,
+                               const wf_field_input_v1& reference,const uint8_t* observed,
+                               size_t count,wf_global_norm_v1& region,
+                               const FieldReplay& current_extra,const FieldReplay& rhs_extra) {
+    auto next=state;
+    accumulate(next,current,reference,observed,count,region,&current_extra,&rhs_extra);
     state=next;
 }
 

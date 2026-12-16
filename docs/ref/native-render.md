@@ -8,6 +8,18 @@ NPY or Zarr v2 crops with the native array reader. Keep inputs immutable and
 record their identities in the enclosing run. In-memory sampling uses the
 same trilinear stencil.
 
+`clear_render_offsets(grid, field, mask, geometry, sheet_step, offsets,
+max_sheet_fraction)` clears each covered pixel whose largest absolute depth
+offset exceeds `max_sheet_fraction * |sheet_step| / |grad field|`. The
+gradient uses central differences at one field spacing and one-sided
+differences at the support boundary. A pixel without a gradient is cleared.
+XYZ and normals do not change. A file-backed overload also accepts `Path` field
+and optional `Path` mask arrays with `slab_cells`, binning covered pixels by Z
+plane across bounded Z crops with identical clearance results. The recipe key
+`surface.max_sheet_fraction` in (0, 1] applies clearance in the render stage and
+adds `cleared_pixels` to the render report (and to `stitch.json` in `sheets`
+mode). Layer samples then cannot reach the neighbouring sheet.
+
 Create an empty private staging directory before calling `export_tifxyz`.
 The writer reads back each plane for a bitwise comparison. After
 `verify_tifxyz` succeeds, publish the directory. On interruption, preserve

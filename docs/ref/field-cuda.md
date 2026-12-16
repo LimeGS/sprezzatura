@@ -91,10 +91,15 @@ atomic updates. Results can differ in rounding from the CSR entry points.
 In FP32 the device rounds each point coefficient separately. The CSR form
 rounds the difference of two coefficients on a shared node once.
 
-The C++ workflow requests cell rows when `WF_CUDA_CELL_ROWS=1` selects them
-for a resident CUDA solve. Rows of two eight-slot stencils without a group
-qualify. The default remains CSR. A library without the entry points fails
-that request. Schwarz blocks and the Python SDK use CSR rows.
+The C++ workflow uses cell rows for a resident FP64 CUDA solve. Rows of two
+eight-slot stencils without a group qualify. `WF_CUDA_CELL_ROWS=0` selects
+CSR rows. `WF_CUDA_CELL_ROWS=1` requests cell rows, also in FP32, and a
+library without the entry points fails that request. Without the variable,
+such a library solves the CSR rows. Schwarz blocks and the Python SDK use
+CSR rows. On a GTX 1660, a slab of the PHerc0483A coarse field with
+38.9 million nodes and 2.3 million rows had a peak of 2578 MiB with cell rows
+and 3146 MiB with CSR rows. The iteration counts matched on a smaller slab.
+A production device has not run this comparison.
 
 Run the [cell row check](../../engine/tests/field_cells.cpp) on the host
 without arguments. Add the library and a device ordinal for the hardware

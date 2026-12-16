@@ -8,7 +8,8 @@ mkdir "$t/empty"
 slim_library=
 invoke() {
     env -i PATH="$t/empty" LC_ALL=C HOME="$t" ASAN_OPTIONS="${ASAN_OPTIONS-}" \
-        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" WF_SLIM_LIBRARY="$slim_library" "$bin" "$@"
+        UBSAN_OPTIONS="${UBSAN_OPTIONS-}" WF_SLIM_LIBRARY="$slim_library" \
+        ${SPREZZATURA_NVML+SPREZZATURA_NVML="$SPREZZATURA_NVML"} "$bin" "$@"
 }
 reject() {
     local code=0

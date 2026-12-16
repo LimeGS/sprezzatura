@@ -87,6 +87,8 @@ jobs:
         if: steps.plan.outputs.native == 'true'
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          # The uninstrumented NVIDIA driver library leaks inside nvmlInit; heartbeats skip it here.
+          SPREZZATURA_NVML: ""
         run: |
           cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build "$RUNNER_TEMP/sanitized" --parallel 4
@@ -96,6 +98,8 @@ jobs:
         if: steps.plan.outputs.native == 'true'
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          # The uninstrumented NVIDIA driver library leaks inside nvmlInit; heartbeats skip it here.
+          SPREZZATURA_NVML: ""
         run: |
           cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build "$RUNNER_TEMP/tsan" --parallel 4

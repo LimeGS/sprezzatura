@@ -117,6 +117,7 @@ struct Settings {
     Path ct;
     Index batch = 2, readers = 4, writers = 2;
     std::string engine = "eager";
+    bool robust_sync = false;  // Robust tile sign synchronisation.
     Index ratio = 1;
     double voxel = 1;               // CT micrometres
     std::array<double,3> origin{};  // XYZ micrometres
@@ -130,7 +131,7 @@ Settings parse(const Path& file, const Path& root) {
     const auto j = read_json(file);
     for (const auto& [key, value] : j.object()) {
         (void)value;
-        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine"};
+        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine","robust_sync"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown winding stream key: " + key);
     }
@@ -192,6 +193,7 @@ Settings parse(const Path& file, const Path& root) {
     s.writers = count("writers", s.writers, 1, 16);
     if (j.has("engine")) s.engine = j.at("engine").str();
     require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
+    if (j.has("robust_sync")) s.robust_sync = j.at("robust_sync").boolean();
     return s;
 }
 
@@ -410,7 +412,7 @@ Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Di
 // Signed Z2 affinity on the shared nodes, as compute_overlap_coupling in the
 // Python core: feather times probability of both tiles, direction agreement
 // and centred phase correlation.
-double coupling(const Reduced& a, const Reduced& b) {
+double coupling(const Reduced& a, const Reduced& b, bool robust) {
     Dims lo{}, end{};
     for (int d = 0; d < 3; ++d) {
         lo[d] = std::max(a.lo[d], b.lo[d]);
@@ -425,7 +427,8 @@ double coupling(const Reduced& a, const Reduced& b) {
             for (Index y = lo[1]; y < end[1]; ++y)
                 for (Index x = lo[2]; x < end[2]; ++x) {
                     const auto i = index(a, z, y, x), j = index(b, z, y, x);
-                    const double w = double(a.feather[i])*b.feather[j]*a.probability[i]*b.probability[j];
+                    double w = double(a.feather[i])*b.feather[j]*a.probability[i]*b.probability[j];
+                    if (robust) w *= prep::robust_weight(a.probability[i], b.probability[j]);
                     if (w > 0) accumulate(i, j, w);
                 }
     };
@@ -442,6 +445,7 @@ double coupling(const Reduced& a, const Reduced& b) {
 
 struct Outward {
     double weight = 0, position[2]{}, dot = 0, gradient[2]{};
+    prep::Radial radial;  // Squared-probability outward coherence sums for robust synchronisation.
 };
 
 // Probability-weighted sums for the radial flux of the phase gradient in XY.
@@ -463,6 +467,7 @@ Outward outward_sums(const Reduced& r, const Settings& s, const Dims& base) {
                 o.gradient[0] += gx;
                 o.gradient[1] += gy;
                 o.dot += gx*px + gy*py;
+                if (w >= 0.2) o.radial.add(px, py, r.normal[i][0], r.normal[i][1], double(r.feather[i])*w*w);
             }
     return o;
 }
@@ -554,7 +559,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
         const auto couple = [&] {
             try {
                 for (Index k; (k = next.fetch_add(1)) < pairs.size();)
-                    weights[k] = coupling(*loaded.at(pairs[k].first), *loaded.at(pairs[k].second));
+                    weights[k] = coupling(*loaded.at(pairs[k].first), *loaded.at(pairs[k].second), s.robust_sync);
             } catch (...) {
                 std::lock_guard lock(guard);
                 if (!error) error = std::current_exception();
@@ -577,7 +582,14 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
         return std::tie(a.i, a.j) < std::tie(b.i, b.j);
     });
     const auto pair_count = edges.size();
-    signs = prep::sync_tiles(n, edges);
+    std::vector<double> coherence;
+    if (s.robust_sync) {
+        std::vector<prep::Radial> radial;
+        radial.reserve(n);
+        for (const auto& o : sums) radial.push_back(o.radial);
+        coherence = prep::outward_coherence(radial);
+    }
+    signs = prep::sync_tiles(n, edges, coherence);
     Index frustrated = 0;
     double total = 0, satisfied = 0;
     for (const auto& [i, j, w] : edges) {
@@ -620,6 +632,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
     audit["satisfied_affinity_weight"] = real(satisfied);
     audit["global_gauge_authority"] = Json(std::string("outward_radial_xy"));
     audit["outward"] = Json(std::move(outward));
+    if (s.robust_sync) audit["robust_sync"] = Json(true);
     return Json(std::move(audit));
 }
 

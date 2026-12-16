@@ -170,11 +170,126 @@ void winding_overlap() {
     invalid([&] { winding_tiles(outside, {2,3,12}, geo, 1.); });
 }
 
+void winding_confidence() {
+    const Geometry geo{{0,0,0}, {1,1,1}};
+    auto p = volume({2,3,5}, 0.5);
+    auto phase = p;
+    Array n{{2,3,5,3}, std::vector<double>(p.data.size() * 3, 0.)};
+    for (std::size_t i = 0; i < p.data.size(); ++i) {
+        const auto x = i % 5;
+        phase.data[i] = double(x);
+        n.data[3 * i] = 1.0;
+    }
+    p.data[1] = 0.19; // unsupported
+    p.data[2] = 0.20; // qp = 0 -> min supported weight 0.05
+    p.data[3] = 1.00; // qp = 1, aligned -> weight 1.0
+    const auto binary = winding(p, n, phase, geo, 1., 1, false);
+    const auto conf = winding(p, n, phase, geo, 1., 1, true);
+    check(conf.mask.data == binary.mask.data && conf.target.data == binary.target.data,
+          "confidence_weights changed mask or target");
+    check(binary.weights.data[2] == 1.0 && binary.weights.data[3] == 1.0,
+          "default winding weight changed");
+    check(conf.weights.data[1] == 1.e-3f, "unsupported confidence weight changed");
+    const auto decoupled = winding(p, n, phase, geo, 1., 1, false, 0.01);
+    check(decoupled.weights.data[1] == 0.01f && decoupled.weights.data[3] == 1.0 &&
+          decoupled.target.data == binary.target.data, "unobserved_weight changed supported nodes");
+    invalid([&] { winding(p, n, phase, geo, 1., 1, false, 0.); });
+    invalid([&] { winding(p, n, phase, geo, 1., 1, false, 1.5); });
+    close(conf.weights.data[2], 0.05, 1.e-6);
+    close(conf.weights.data[3], 1.0, 1.e-6);
+    check(conf.weights.data[0] > 0.05 && conf.weights.data[0] < conf.weights.data[3],
+          "intermediate probability confidence ordering");
+
+    // Overlapping tiles with opposing phase gradients lower coherence qcoh.
+    auto prob_a = volume({5,3,4}, 1.0), ph_a = prob_a, ph_b = prob_a;
+    Array na{{5,3,4,3}, std::vector<double>(prob_a.data.size() * 3, 0.)};
+    Array nb = na;
+    for (std::size_t i = 0; i < prob_a.data.size(); ++i) {
+        const auto x = i % 4;
+        const auto z = i / 12;
+        ph_a.data[i] = double(x);
+        na.data[3 * i] = 1.0;
+        // Tile B flips on z>=3 while agreeing on majority z<3 (so signs={+1,+1}),
+        // keeping d(ph_b)/dz == 0 at both z=0 (agreed) and z=4 (cancelled).
+        ph_b.data[i] = z >= 3 ? (10.0 - double(x)) : double(x);
+        nb.data[3 * i] = z >= 3 ? -1.0 : 1.0;
+    }
+    const WindingTile tiles[]{{prob_a, na, ph_a, {}}, {prob_a, nb, ph_b, {0,0,1}}};
+    const auto merged = winding_tiles(tiles, {5,3,5}, geo, 1., nullptr, true);
+    const std::size_t agreed = (0 * 3 + 1) * 5 + 2;
+    const std::size_t partial_cancel = (4 * 3 + 1) * 5 + 1;
+    const std::size_t full_cancel = (4 * 3 + 1) * 5 + 2;
+    close(merged.weights.data[agreed], 1.0, 1.e-5);
+    check(merged.mask.data[partial_cancel] == 1.0 &&
+          merged.weights.data[partial_cancel] > 0.30 &&
+          merged.weights.data[partial_cancel] < 0.45,
+          "overlap coherence failed to downweight partially cancelled region");
+    check(merged.mask.data[full_cancel] == 0.0 && merged.weights.data[full_cancel] == 1.e-3f,
+          "full overlap cancellation should be unsupported");
+}
+
+// Robust synchronisation: weak overlap nodes with a contaminating sign must not
+// outvote confident nodes, and components without a shared overlap are
+// oriented by their outward XY coherence.
+void winding_robust_sync() {
+    const Geometry geo{{0,0,0}, {1,1,1}};
+    // Tiles are stacked along Z, the scroll axis, with Z normals, so no tile
+    // has an outward XY direction and only overlap agreement decides.
+    const Shape tile_shape{6,16,2};
+    auto make = [&](double initial) { return volume(tile_shape, initial); };
+    const std::size_t count = 6 * 16 * 2;
+    Array na{{6,16,2,3}, std::vector<double>(count * 3, 0.)}, nb = na, nc = na;
+    auto pa = make(1.), pb = make(1.), pc = make(1.);
+    auto fa = make(0.), fb = make(0.), fc = make(0.);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto z = i / 32, y = (i / 2) % 16;
+        fa.data[i] = 0.1 * (double(z) - 6.);
+        fb.data[i] = 0.1 * (double(z + 3) - 6.);
+        fc.data[i] = -0.1 * (double(z + 6) - 6.);
+        na.data[3*i+2] = 1.;
+        nb.data[3*i+2] = 1.;
+        nc.data[3*i+2] = -1.;
+        // Tile B's layers z>=3 overlap tile C. Only row y=8 is confident;
+        // the rest is weak and copies C's stored (flipped) orientation.
+        if (z >= 3 && y != 8) {
+            pb.data[i] = 0.19;
+            fb.data[i] = -0.1 * (double(z + 3) - 6.);
+            nb.data[3*i+2] = -1.;
+        }
+    }
+    const WindingTile tiles[]{{pa,na,fa,{}}, {pb,nb,fb,{3,0,0}}, {pc,nc,fc,{6,0,0}}};
+    std::vector<int> legacy, robust;
+    winding_tiles(tiles, {12,16,2}, geo, 1., &legacy);
+    winding_tiles(tiles, {12,16,2}, geo, 1., &robust, false, true);
+    check(legacy == std::vector<int>{1,1,1}, "weak overlap fixture no longer contaminates legacy sync");
+    check(robust == std::vector<int>{1,1,-1}, "robust sync did not recover the confident sign");
+
+    // Two tiles share a single node plane, so no overlap edge exists. The first
+    // stores outward normals and the second inward normals.
+    const std::size_t flat = 2 * 8 * 6;
+    auto pd = volume({2,8,6}, 1.), fd = volume({2,8,6}), fe = volume({2,8,6});
+    Array nd{{2,8,6,3}, std::vector<double>(flat * 3, 0.)}, ne = nd;
+    for (std::size_t i = 0; i < flat; ++i) {
+        const auto x = i % 6;
+        fd.data[i] = 5. - double(x);
+        fe.data[i] = 5. - double(x + 5);
+        nd.data[3*i] = -1.;
+        ne.data[3*i] = -1.;
+    }
+    const WindingTile split[]{{pd,nd,fd,{}}, {pd,ne,fe,{0,0,5}}};
+    winding_tiles(split, {2,8,11}, geo, 1., &legacy);
+    winding_tiles(split, {2,8,11}, geo, 1., &robust, false, true);
+    check(legacy == std::vector<int>{1,1}, "disconnected legacy components changed");
+    check(robust == std::vector<int>{1,-1}, "robust sync did not orient disconnected components outward");
+}
+
 } // namespace
 
 int main() {
     winding_phase();
     winding_overlap();
+    winding_confidence();
+    winding_robust_sync();
     planar_ct();
     radial_ct();
 }

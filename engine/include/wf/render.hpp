@@ -28,6 +28,13 @@ void verify_tifxyz(const Path& directory);
 std::size_t clear_render_offsets(Grid& grid, const Array& field, const Array& mask, const Geometry& geometry,
                                  double sheet_step, const std::vector<double>& offsets,
                                  double max_sheet_fraction);
+/// Streamed overload of clear_render_offsets that reads the ZYX field and
+/// optional binary mask in Z slabs of at most slab_cells + 5 planes.
+/// Omit mask with Path{} for full field support.
+std::size_t clear_render_offsets(Grid& grid, const Path& field, const Path& mask,
+                                 const Geometry& geometry, double sheet_step,
+                                 const std::vector<double>& offsets,
+                                 double max_sheet_fraction, std::size_t slab_cells);
 
 /// Read a verified native product for resampling. Recover physical XYZ from
 /// the float32 voxel coordinates, retaining holes and normal directions.

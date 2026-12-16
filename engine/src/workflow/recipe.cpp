@@ -249,7 +249,7 @@ void parse_solve(Recipe& r, const Json& input) {
 }
 void parse_surface(Recipe& r, const Json& j) {
     keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells",
-            "jump_guard_turns","max_sheet_fraction"});
+            "jump_guard_turns","min_target_cosine","target","max_sheet_fraction"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -264,8 +264,22 @@ void parse_surface(Recipe& r, const Json& j) {
     }
     if (j.has("jump_guard_turns")) {
         s.jump_guard_turns=positive(j.at("jump_guard_turns").number());
-        if (!s.level || s.slab_cells || r.mesh || r.tifxyz)
-            throw Error("jump_guard_turns requires a resident field surface without slabs");
+        if (!s.level || r.mesh || r.tifxyz)
+            throw Error("jump_guard_turns requires a field surface");
+    }
+    if (j.has("min_target_cosine")) {
+        const double c=j.at("min_target_cosine").number();
+        if (!std::isfinite(c) || c<-1 || c>1 || !s.level || r.mesh || r.tifxyz)
+            throw Error("min_target_cosine must be in [-1, 1] for a field surface");
+        if (s.slab_cells && r.shape[2]>arrays::resident_values()/3/(s.slab_cells+1)/r.shape[1])
+            throw Error("slab target exceeds input limits");
+        s.min_target_cosine=c;
+    }
+    if (j.has("target")) {
+        if (!s.min_target_cosine) throw Error("surface.target requires min_target_cosine");
+        s.target=source(r,j,"target");
+        if (s.slab_cells && (!s.target.key.empty() || !s.target.lo.empty()))
+            throw Error("slabs require standalone target array");
     }
     if (j.has("max_sheet_fraction")) {
         s.max_sheet_fraction=j.at("max_sheet_fraction").number();
@@ -813,6 +827,16 @@ Recipe read_recipe(const Json& input, const Path& base) {
         parse_solve(r,input);
     }
     parse_surface(r,section(input,"surface"));
+    if (r.surface.min_target_cosine) {
+        if (!r.surface.target && !r.needs_solve())
+            throw Error("min_target_cosine on an imported or merged field requires surface.target");
+        if (r.surface.target) {
+            const std::vector<std::size_t> expected{r.shape[0],r.shape[1],r.shape[2],3};
+            const auto dims = (r.surface.target.key.empty() && r.surface.target.lo.empty())
+                ? array_shape(r.surface.target.path) : r.surface.target.read().shape;
+            if (dims!=expected) throw Error("surface.target shape differs from grid");
+        }
+    }
     if (routes && r.ct && !r.mesh && !r.tifxyz && !r.surface.level)
         throw Error("a secondary CT requires an explicit surface for sampling");
     Hasher identity;

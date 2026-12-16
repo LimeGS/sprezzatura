@@ -150,7 +150,8 @@ double agreement(const Cached& a,const Cached& b,bool robust) {
     return moments.score();
 }
 
-prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,const Region& box) {
+prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,const Region& box,
+                  bool confidence_weights) {
     prep::Records result(box.count);
     for (Index i=0;i<tiles.size();++i) {
         const auto& t=tiles[i];
@@ -174,7 +175,7 @@ prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& sig
                     r[d]+=signs[i]*w*((1-p)*a[d+4]+p*projection*a[d]);
                 r[3]+=w*p;
                 r[4]+=w;
-                r[5]+=w*std::hypot(a[4],a[5],a[6]);
+                if (confidence_weights) r[5]+=w*std::hypot(a[4],a[5],a[6]);
             });
         });
     }
@@ -445,7 +446,7 @@ struct Plan {
     }
 
     prep::Records compute(const Region& box) const {
-        if (!blobs.empty()) return blend(tiles,signs,box);
+        if (!blobs.empty()) return blend(tiles,signs,box,confidence_weights);
         const auto values=load_crop(source,box.lo,box.hi);
         if (!sign) {
             const auto mask=validity.empty()?Array{}:load_crop(validity,box.lo,box.hi);

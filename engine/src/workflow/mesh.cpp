@@ -287,31 +287,85 @@ Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometr
     return builder.finish();
 }
 
-Array guard_jumps(const Array& field, const Array& mask, double max_cell_span, std::size_t* excised) {
-    require(field.shape.size() == 3 && field.data.size() == field.shape[0]*field.shape[1]*field.shape[2],
-            "jump guard requires a ZYX field");
-    require(mask.shape.empty() || (mask.shape == field.shape && mask.data.size() == field.data.size()),
-            "jump guard mask must match the field");
-    require(std::isfinite(max_cell_span) && max_cell_span > 0, "jump guard span must be finite and positive");
+Array guard_surface_cells(const Array& field, const Array& mask, const Geometry& geometry,
+                          double max_cell_span, const Array& target,
+                          std::optional<double> min_target_cosine, std::size_t* excised) {
+    require(field.shape.size() == 3 && field.shape[0] > 0 && field.shape[1] > 0 && field.shape[2] > 0 &&
+            field.data.size() / field.shape[0] / field.shape[1] == field.shape[2] &&
+            field.data.size() == field.shape[0] * field.shape[1] * field.shape[2],
+            "surface cell guard requires a ZYX field");
     const Index nz = field.shape[0], ny = field.shape[1], nx = field.shape[2];
-    Array out{field.shape, mask.shape.empty() ? std::vector<double>(field.data.size(), 1.0) : mask.data};
+    const bool empty_mask = mask.shape.empty() && mask.data.empty();
+    require(empty_mask || (mask.shape == field.shape && mask.data.size() == field.data.size()),
+            "surface cell guard mask must match the field");
+    require(std::isfinite(max_cell_span) && max_cell_span >= 0 &&
+            (max_cell_span > 0 || min_target_cosine.has_value()),
+            "surface cell guard requires a positive span or min_target_cosine");
+    if (min_target_cosine) {
+        require(std::isfinite(*min_target_cosine) && *min_target_cosine >= -1.0 && *min_target_cosine <= 1.0,
+                "min_target_cosine must lie in [-1, 1]");
+        require(target.shape == std::vector<Index>{nz, ny, nx, 3} &&
+                target.data.size() == 3 * field.data.size(),
+                "surface cell guard target must have shape [Z,Y,X,3]");
+        require(finite(geometry.spacing) && geometry.spacing[0] > 0 &&
+                geometry.spacing[1] > 0 && geometry.spacing[2] > 0,
+                "surface cell guard requires positive finite spacing");
+    }
+    Array out{field.shape, empty_mask ? std::vector<double>(field.data.size(), 1.0) : mask.data};
+    for (Index k = 0; k < out.data.size(); ++k) {
+        if (!empty_mask) require(out.data[k] == 0 || out.data[k] == 1, "invalid support bit");
+        if (out.data[k] != 0) require(std::isfinite(field.data[k]), "nonfinite supported field");
+    }
     std::vector<char> cut(field.data.size(), 0);
-    const auto at = [&](Index z, Index y, Index x) { return (z*ny + y)*nx + x; };
+    const auto at = [&](Index z, Index y, Index x) { return (z * ny + y) * nx + x; };
     for (Index z = 0; z + 1 < nz; ++z)
         for (Index y = 0; y + 1 < ny; ++y)
             for (Index x = 0; x + 1 < nx; ++x) {
                 double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                std::array<Index, 8> corners{};
+                std::array<double, 8> v{};
                 bool supported = true;
                 for (Index c = 0; c < 8 && supported; ++c) {
                     const Index k = at(z + (c & 1), y + ((c >> 1) & 1), x + ((c >> 2) & 1));
-                    const double v = field.data[k];
-                    supported = out.data[k] != 0 && std::isfinite(v);
-                    lo = std::min(lo, v);
-                    hi = std::max(hi, v);
+                    corners[c] = k;
+                    v[c] = field.data[k];
+                    supported = out.data[k] != 0;
+                    lo = std::min(lo, v[c]);
+                    hi = std::max(hi, v[c]);
                 }
-                if (!supported || hi - lo <= max_cell_span) continue;
-                for (Index c = 0; c < 8; ++c)
-                    cut[at(z + (c & 1), y + ((c >> 1) & 1), x + ((c >> 2) & 1))] = 1;
+                if (!supported) continue;
+                bool bad = max_cell_span > 0 && (hi - lo > max_cell_span);
+                if (!bad && min_target_cosine) {
+                    double tx = 0, ty = 0, tz = 0;
+                    for (Index c = 0; c < 8; ++c) {
+                        const double a = target.data[3 * corners[c]];
+                        const double b = target.data[3 * corners[c] + 1];
+                        const double d = target.data[3 * corners[c] + 2];
+                        require(std::isfinite(a) && std::isfinite(b) && std::isfinite(d),
+                                "nonfinite target in surface cell guard");
+                        tx += a;
+                        ty += b;
+                        tz += d;
+                    }
+                    tx *= 0.125;
+                    ty *= 0.125;
+                    tz *= 0.125;
+                    const double tn = std::hypot(tx, ty, tz);
+                    if (tn > 0) {
+                        const double gx = ((v[4] - v[0]) + (v[5] - v[1]) + (v[6] - v[2]) + (v[7] - v[3])) /
+                                          (4.0 * geometry.spacing[0]);
+                        const double gy = ((v[2] - v[0]) + (v[3] - v[1]) + (v[6] - v[4]) + (v[7] - v[5])) /
+                                          (4.0 * geometry.spacing[1]);
+                        const double gz = ((v[1] - v[0]) + (v[3] - v[2]) + (v[5] - v[4]) + (v[7] - v[6])) /
+                                          (4.0 * geometry.spacing[2]);
+                        const double gn = std::hypot(gx, gy, gz);
+                        if (!(std::isfinite(gn) && gn > 0) ||
+                            (gx * tx + gy * ty + gz * tz) < (*min_target_cosine) * gn * tn)
+                            bad = true;
+                    }
+                }
+                if (!bad) continue;
+                for (Index k : corners) cut[k] = 1;
             }
     Index count = 0;
     for (Index k = 0; k < cut.size(); ++k)
@@ -321,6 +375,11 @@ Array guard_jumps(const Array& field, const Array& mask, double max_cell_span, s
         }
     if (excised) *excised = count;
     return out;
+}
+
+Array guard_jumps(const Array& field, const Array& mask, double max_cell_span, std::size_t* excised) {
+    require(std::isfinite(max_cell_span) && max_cell_span > 0, "jump guard span must be finite and positive");
+    return guard_surface_cells(field, mask, Geometry{}, max_cell_span, {}, std::nullopt, excised);
 }
 
 namespace {
@@ -667,10 +726,14 @@ void pack_charts(const Mesh& mesh, const Topology& topo, std::vector<UV>& uv) {
     }
 }
 
-double distortion(const Mesh& mesh, const Face& f, const std::vector<UV>& uv, double tolerance) {
+std::optional<double> try_distortion(const Mesh& mesh, const Face& f, const std::vector<UV>& uv,
+                                     double tolerance, const char** reason = nullptr) {
     const UV a = diff(uv[f[1]],uv[f[0]]), b = diff(uv[f[2]],uv[f[0]]);
     const double area = det(a,b);
-    require(std::isfinite(area) && area > tolerance, "collapsed or inverted UV triangle");
+    if (!(std::isfinite(area) && area > tolerance)) {
+        if (reason) *reason = "collapsed or inverted UV triangle";
+        return std::nullopt;
+    }
     const Vec e = diff(mesh.vertices[f[1]],mesh.vertices[f[0]]);
     const Vec d = diff(mesh.vertices[f[2]],mesh.vertices[f[0]]);
     Vec u{}, v{};
@@ -682,9 +745,18 @@ double distortion(const Mesh& mesh, const Face& f, const std::vector<UV>& uv, do
     const double uu = dot(u,u), uv_dot = dot(u,v), vv = dot(v,v);
     const double largest = std::sqrt(0.5*(uu+vv+std::hypot(uu-vv,2*uv_dot)));
     const double smallest = norm(cross(u,v))/largest;
-    require(std::isfinite(largest) && std::isfinite(smallest) && smallest > 0,
-            "ill-conditioned UV Jacobian");
+    if (!(std::isfinite(largest) && std::isfinite(smallest) && smallest > 0)) {
+        if (reason) *reason = "ill-conditioned UV Jacobian";
+        return std::nullopt;
+    }
     return std::max(std::abs(largest-1),std::abs(smallest-1));
+}
+
+double distortion(const Mesh& mesh, const Face& f, const std::vector<UV>& uv, double tolerance) {
+    const char* reason = "invalid UV Jacobian";
+    const auto value = try_distortion(mesh, f, uv, tolerance, &reason);
+    require(value.has_value(), reason);
+    return *value;
 }
 
 int side(const UV& a, const UV& b, const UV& p) {
@@ -894,6 +966,30 @@ void solve_lscm(Mesh& mesh, bool strict) {
 
 void seed_lscm(Mesh& mesh) { solve_lscm(mesh,false); }
 void flatten(Mesh& mesh) { solve_lscm(mesh,true); }
+
+std::vector<double> lscm_face_stretch(const Mesh& disk) {
+    const auto topo = topology(disk);
+    require(std::all_of(topo.component.begin(), topo.component.end(),
+                        [&](Index c) { return c == topo.component[0]; }),
+            "expected one connected component");
+    auto uv = parameterize(disk, topo);
+    pack_charts(disk, topo, uv);
+    Bounds box;
+    for (const UV& p : uv) {
+        require(finite(p), "nonfinite UV");
+        box.include(p);
+    }
+    const UV span = box.span();
+    require(finite(span) && span[0] > 0 && span[1] > 0, "invalid chart extent");
+    const double eps = 1e-10 * std::max({1.0, span[0], span[1]});
+    std::vector<double> stretch;
+    stretch.reserve(disk.faces.size());
+    for (const auto& f : disk.faces) {
+        const auto d = try_distortion(disk, f, uv, eps * eps);
+        stretch.push_back(d ? *d : std::numeric_limits<double>::infinity());
+    }
+    return stretch;
+}
 // Keep a spanning tree of the face adjacency graph. Its complement is
 // a cut graph. Prune interior leaves so ordinary disks need no seams.
 Disk cut_component(const Mesh& source) {

@@ -6,6 +6,8 @@
 
 #include "wf/workflow.hpp"
 
+#include <optional>
+
 namespace wf::flow {
 /// Linear interpolation on six conforming tetrahedra per supported ZYX cell.
 /// The default constructed mask denotes full support. Normals point uphill.
@@ -17,6 +19,21 @@ Mesh extract_mesh(const Array& field, const Array& mask, const Geometry& geometr
 /// number of cleared nodes.
 Array guard_jumps(const Array& field, const Array& mask, double max_cell_span,
                   std::size_t* excised = nullptr);
+/// Clear the support of all eight corners of each fully supported ZYX cell
+/// whose field range exceeds max_cell_span (when max_cell_span > 0) or whose
+/// trilinear cell-centre field gradient has cosine below *min_target_cosine
+/// against the mean eight-corner target [Z,Y,X,3] on cells with nonzero mean
+/// target. A zero field gradient on a nonzero-target cell is also cleared.
+/// The default constructed mask denotes full support. excised receives the
+/// number of cleared nodes.
+Array guard_surface_cells(const Array& field, const Array& mask, const Geometry& geometry,
+                          double max_cell_span, const Array& target = {},
+                          std::optional<double> min_target_cosine = std::nullopt,
+                          std::size_t* excised = nullptr);
+/// Per-face LSCM metric distortion max(|sigma_1 - 1|, |sigma_2 - 1|) on one
+/// topological disk without enforcing UV overlap or distortion gates.
+/// Collapsed or inverted UV triangles report +infinity.
+std::vector<double> lscm_face_stretch(const Mesh& disk);
 
 /// Indexed triangles only. Texture coordinates, if present, must be per vertex.
 /// The writer publishes a new file without replacing an existing artifact.

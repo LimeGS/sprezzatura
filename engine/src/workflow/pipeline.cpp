@@ -386,22 +386,36 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     Mesh mesh;
     std::optional<std::size_t> excised;
+    const auto& s=r.surface;
+    const auto target_path = [&]() -> Path {
+        if (!s.min_target_cosine) return {};
+        return s.target ? s.target.path : (o.output/"prepare/data/target.npy");
+    };
+    const auto read_target = [&]() -> Array {
+        if (!s.min_target_cosine) return {};
+        return s.target ? s.target.read() : load_array(target_path());
+    };
     if (r.mesh) mesh=read_obj(r.mesh.path);
-    else if (r.surface.slab_cells) {
+    else if (s.slab_cells) {
         const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
         const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
-        mesh=extract_slabs(field,mask,r.geometry,*r.surface.level,r.surface.slab_cells,
-                           r.sheet_step,r.surface.turn);
+        const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
+                                     target_path(),s.min_target_cosine};
+        std::size_t cut=0;
+        mesh=extract_slabs(field,mask,r.geometry,*s.level,s.slab_cells,
+                           r.sheet_step,s.turn,guard,guard.active()?&cut:nullptr);
+        if (guard.active()) excised=cut;
     } else {
         const auto field=load_array(o.output/"field/data/field.npy");
         auto mask=load_array(o.output/"field/data/observed.npy");
-        if (r.surface.jump_guard_turns>0) {
+        if (s.jump_guard_turns>0 || s.min_target_cosine) {
             std::size_t cut=0;
-            mask=guard_jumps(field,mask,r.surface.jump_guard_turns*std::abs(r.sheet_step),&cut);
+            mask=guard_surface_cells(field,mask,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
+                                     read_target(),s.min_target_cosine,&cut);
             excised=cut;
         }
-        mesh=r.surface.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*r.surface.level,*r.surface.turn)
-                            : extract_mesh(field,mask,r.geometry,*r.surface.level);
+        mesh=s.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*s.level,*s.turn)
+                    : extract_mesh(field,mask,r.geometry,*s.level);
     }
     write_obj(dir/"mesh.obj",mesh);
     return R"({"vertices":)" + std::to_string(mesh.vertices.size())
@@ -420,11 +434,27 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             mesh={};
             const auto field=r.field && s.slab_cells ? r.field.path : o.output/"field/data/field.npy";
             const auto mask=r.field && s.slab_cells ? r.mask.path : o.output/"field/data/observed.npy";
-            const auto added=s.slab_cells
-                ? recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
-                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail,s.slab_cells)
-                : recover_turn_neighbors(grid,load_array(field),load_array(mask),r.geometry,r.sheet_step,*s.level,
+            const auto target_path = [&]() -> Path {
+                if (!s.min_target_cosine) return {};
+                return s.target ? s.target.path : (o.output/"prepare/data/target.npy");
+            };
+            std::size_t added=0;
+            if (s.slab_cells) {
+                const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
+                                             target_path(),s.min_target_cosine};
+                added=recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
+                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail,s.slab_cells,guard);
+            } else {
+                const auto f=load_array(field);
+                auto m=load_array(mask);
+                if (s.jump_guard_turns>0 || s.min_target_cosine) {
+                    const Array tgt=s.min_target_cosine ? (s.target ? s.target.read() : load_array(target_path())) : Array{};
+                    m=guard_surface_cells(f,m,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
+                                          tgt,s.min_target_cosine);
+                }
+                added=recover_turn_neighbors(grid,f,m,r.geometry,r.sheet_step,*s.level,
                     *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail);
+            }
             report << R"(,"recovered_nodes":)" << added;
         }
     } else {
@@ -466,10 +496,14 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     std::optional<std::size_t> cleared;
     if (r.surface.max_sheet_fraction>0) {
         const bool imported=r.field && r.surface.slab_cells;
-        const auto field=load_array(imported ? r.field.path : o.output/"field/data/field.npy");
-        const auto mask=load_array(imported ? r.mask.path : o.output/"field/data/observed.npy");
-        cleared=clear_render_offsets(grid,field,mask,r.geometry,r.sheet_step,r.surface.offsets_um,
-                                     r.surface.max_sheet_fraction);
+        const auto field=imported ? r.field.path : o.output/"field/data/field.npy";
+        const auto mask=imported ? r.mask.path : o.output/"field/data/observed.npy";
+        if (r.surface.slab_cells)
+            cleared=clear_render_offsets(grid,field,mask,r.geometry,r.sheet_step,r.surface.offsets_um,
+                                         r.surface.max_sheet_fraction,r.surface.slab_cells);
+        else
+            cleared=clear_render_offsets(grid,load_array(field),mask.empty()?Array{}:load_array(mask),
+                                         r.geometry,r.sheet_step,r.surface.offsets_um,r.surface.max_sheet_fraction);
     }
     auto target=dir/"tifxyz";
     if (r.ct.key.empty() && r.ct.lo.empty())

@@ -518,12 +518,12 @@ std::size_t recover_turn_cut(Grid& tail,Grid& head,const Array& field,const Arra
 
 std::size_t recover_turn_cut(Grid& tail,Grid& head,const Path& field,const Path& mask,
                              const Geometry& g,double step,double head_k,const TurnOptions& o,
-                             const SpiralOptions& p,double tolerance_um) {
-    const slabs::Volume volume(field,mask);
+                             const SpiralOptions& p,double tolerance_um,const SlabGuardOptions& guard) {
+    const slabs::Volume volume(field,mask,guard);
     validate_lattice(volume.size,g);
     return recover(tail,head,volume.size,g,step,head_k,o,p,tolerance_um,
         [&](std::size_t iz,double level,double angle) {
-            auto row=volume.read(iz,iz+1);
+            auto row=volume.read_guarded(iz,iz+1,g,guard);
             validate_samples(row.field,row.mask);
             // The local slice has index zero. Use the original global plane
             // index for the physical coordinates and interpolated umbilicus.

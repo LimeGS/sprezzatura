@@ -75,6 +75,8 @@ struct SurfaceRecipe {
     bool recover_tail=false;  ///< Recover the tail of a turn.
     std::size_t slab_cells=0;  ///< Cells per Z slab for bounded extraction. Zero disables slabs.
     double jump_guard_turns=0;  ///< Excise cells whose field range exceeds this many sheets. Zero disables the guard.
+    std::optional<double> min_target_cosine;  ///< Minimum cosine between grad field and target. Empty disables the guard.
+    Source target;  ///< Optional target gradient [Z,Y,X,3] for standalone field surface guards.
     double max_sheet_fraction=0;  ///< Clear pixels whose offsets exceed this fraction of the local sheet spacing. Zero disables clearance.
 };
 /// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <map>
 #include <numeric>
 
 namespace {
@@ -60,6 +61,28 @@ struct Host {
                m.area.data(), terms.data(), uv.data(), rhs.data());
     }
     void analyze() {
+        // Independent scalar construction in the resident kernel's original
+        // (local row, local column, face) order, including the proximal term.
+        std::map<std::pair<int,int>, std::vector<int>> expected;
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j)
+                for (int f = 0; f < m.nf; ++f) {
+                    const int row = 2 * faces[3*f + i/2] + i%2;
+                    const int col = 2 * faces[3*f + j/2] + j%2;
+                    if (row <= col) expected[{row,col}].push_back(9*f + 3*(i/2) + j/2);
+                }
+        for (int i = 0; i < nodes; ++i) expected[{i,i}].push_back(-1);
+        if (expected.size() != m.cols.size() || m.offsets.size() != expected.size()+1 ||
+            m.offsets.front() != 0 || m.offsets.back() != static_cast<int>(m.refs.size()))
+            throw std::runtime_error("wrong SLIM contribution count");
+        std::size_t k = 0;
+        for (const auto& [index, refs] : expected) {
+            if (m.rows.at(k) != index.first || m.cols.at(k) != index.second ||
+                m.offsets[k+1] - m.offsets[k] != static_cast<int>(refs.size()) ||
+                !std::equal(refs.begin(), refs.end(), m.refs.begin()+m.offsets[k]))
+                throw std::runtime_error("SLIM contribution order changed");
+            ++k;
+        }
         for (int row = 0; row < nodes; ++row) {
             int begin = m.csr[row], end = m.csr[row + 1];
             if (end <= begin || m.cols[begin] != row || m.rows[begin] != row ||

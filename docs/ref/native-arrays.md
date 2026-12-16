@@ -1,7 +1,7 @@
 # Native numeric arrays
 
 The [C++20 array API](../../engine/include/wf/arrays.hpp) accepts local NPY
-files and Zarr v2 array directories. Supply the selected Zarr array
+files and local Zarr v2 or regular unsharded v3 arrays. Supply the selected Zarr array
 directory, for example `scan.zarr/0`. For NPZ, pass the member key without the
 final `.npy` to `load_npz`. The reader returns the source dtype descriptor,
 the result shape and caller-owned binary64 values in C order.
@@ -46,12 +46,43 @@ unchanged while the workflow runs.
   constraint members to temporary files and read rows in pages.
 * Zarr v2 permits C or Fortran order, dot or slash chunk keys and a
   1 MiB metadata file. A chunk must decode to its full padded extent
-  within 256 MiB. A missing chunk is an error even if metadata declares
-  a fill value. Raw, zlib and gzip chunks work with the linked zlib.
-  Blosc and Zstandard chunks need the corresponding installed native
+  within 256 MiB. Numeric reads reject missing chunks. Only
+  `ArrayReader::bytes` supplies zeros for missing chunks of a C-order,
+  rank-three uint8 array when `fill_value` is zero, null or omitted.
+  `absent_chunk_reads()` counts each such read. Other fill values
+  require the chunk to exist. Raw, zlib and gzip chunks work with the linked zlib.
+  Blosc, Zstandard and LZ4 chunks need the corresponding installed native
   library with ABI major 1. The reader loads each library by fixed name
   on demand. Blosc requires `blosc_cbuffer_validate` and
-  `blosc_decompress_ctx`. Unsupported codecs or filters fail explicitly.
+  `blosc_decompress_ctx`. For standalone `lz4`, install liblz4. The
+  numcodecs representation has a four-byte little-endian decoded length
+  followed by one LZ4 block. The length must match the padded chunk.
+* The reader supports the Zarr v2 filters `delta` and `shuffle` alone or
+  in that order. For Delta, use an integer `dtype` that matches the array.
+  Omit `astype` or set it to the same dtype. Each chunk starts with an
+  absolute value. Shuffle accepts an `elementsize` of 1 to 8 bytes
+  (default 4) that divides the padded chunk size. Allow one additional
+  chunk buffer for unshuffling. The reader restores stored bytes before
+  cropping or converting to C order. Other codecs and filters fail explicitly.
+* For Zarr v3, use one `zarr.json` array with a regular chunk grid.
+  The `default` chunk keys start with `c`. The `v2` keys omit this prefix.
+  Both accept slash or dot separators. Supply a `bytes` serializer.
+  A single `transpose` codec can precede it. Use a permutation of all
+  axes. The reader maps logical indices to stored offsets without copying
+  a second chunk. Specify `little` or `big` endianness for multi-byte values.
+  The reader reports the stored byte order. It accepts boolean,
+  signed and unsigned integers of 8 to 64 bits and real values of
+  16, 32 or 64 bits. Use an explicit fill value.
+* The optional v3 compressor is `gzip`, `blosc` or `zstd`. A final
+  `crc32c` codec checks the stored bytes before decompression.
+  The v2 size limits apply to v3. Numeric reads reject missing chunks.
+  Only `ArrayReader::bytes` on rank-three uint8 v3 arrays with an explicit
+  `fill_value` of zero treats missing keys as zeros and counts the reads.
+  For both versions, a file in place of a chunk directory or a symlink
+  anywhere in the chunk key is an error, even for sparse byte reads.
+  Storage transformers, sharding, groups and directories
+  with both metadata versions are rejected. The separate remote
+  fetcher and pinned v2 manifest readers still require v2 metadata.
 * The reader limits each array or crop to eight axes and to the
   resident limit of the machine. One array may use a quarter of the
   usable memory: the limit is that memory in bytes divided by 32. It
@@ -73,3 +104,21 @@ unchanged while the workflow runs.
 The [native tests](../../engine/tests/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and
 Zarr edge chunks. They require no Python interpreter or network.
+
+To compare against the installed scientific CLI environment, build the
+`workflow_arrays_test` target and run the [differential check](../../tests/integration/native_zarr.py).
+It uses numcodecs to encode synthetic chunks and verifies the decoded bytes
+with vc_reader. The C++ executable compares the reconstructed array with
+the original NPY values. Cases cover each filter separately and together,
+including three-byte shuffle groups spanning element boundaries and signed
+and unsigned 64-bit Delta streams in both byte orders. The check also rejects
+integer maxima that would lose precision in binary64 and malformed LZ4 blocks.
+The v3 check uses Zarr 3.4.2 to write and reopen regular chunks. It
+compares the array, stored byte order and the uint8 CT byte path across
+both key encodings and all four compression choices, including raw bytes.
+It corrupts a checksummed frame to test rejection before decompression.
+This separate check needs all three codec libraries.
+
+```sh
+"$SCIENCE_PYTHON" -I tests/integration/native_zarr.py build/cpp/engine/tests/workflow_arrays_test
+```

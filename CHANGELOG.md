@@ -8,6 +8,26 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Native runtime profiles
+
+- Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA
+  binaries in a loaded plugin and measure performance by phase.
+- Assemble the cuDSS matrix by vertex, record the SLIM backend and verify
+  both rendered sheets in the extended GPU check.
+- Reject incomplete operation evidence and requested backend mismatches.
+- Restore coarse CSR operators and solve with standard Python buffers.
+- Read regular local Zarr v3 arrays and reject damaged chunk paths.
+- Reject mismatched winding model weights and nonfinite embeddings.
+- Recover paged scratch space on abrupt stops and preserve local UV spacing.
+- Check SLIM transfer counts and distinguish operation observations from deliveries.
+- Install the prepared solver, reconstruction CLI, model worker and optional GPU plugins separately.
+  See the [package guide](docs/guides/operations/native-package.md).
+- Read Zarr v2 chunks with integer Delta, Shuffle and standalone LZ4.
+  Preserve CT histogram precision when computing Otsu thresholds.
+- Apply validated sweep retention before reserving restart space.
+- Select a pinned cuDSS library for SLIM in a disk volume recipe.
+  Direct GPU execution still needs qualification.
+
 ### Changed
 - Tune native CUDA inference within the configured batch limit on automatic device selection. Process independent sheet levels concurrently and retain receipt order.
 - Optimised the native BF16 kernels for Qual and Winding. The [paired benchmark](docs/guides/field/native-networks.md#paired-bf16-benchmark) checks each output bit. The [precision study](docs/guides/field/native-precision.md) adds optional layer profiles and geometry checks. Recalibrate Qual ridge thresholds with the updated tracer.

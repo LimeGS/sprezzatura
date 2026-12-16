@@ -1,8 +1,11 @@
 #include "arrays_detail.hpp"
 #include "wf/json.hpp"
 
+#include <array>
 #include <atomic>
 #include <dlfcn.h>
+#include <limits>
+#include <map>
 #include <zlib.h>
 
 namespace wf::flow::arrays {
@@ -17,6 +20,12 @@ struct Layout {
     bool fortran;
     std::size_t bytes;
     bool zero_fill = false; // an absent chunk holds zeros
+    bool delta = false;
+    std::size_t shuffle = 0;
+    bool prefix = false; // Zarr v3 default chunk keys start with "c".
+    bool crc32c = false;
+    bool zstd_checksum = false;
+    Dims stride = strides(chunks, fortran);
 };
 
 Dims dimensions(const Json& input) {
@@ -31,12 +40,8 @@ Dims dimensions(const Json& input) {
     return result;
 }
 
-Layout metadata(const Path& root) {
-    const File file(root / ".zarray");
-    require(file.size() && file.size() <= (1 << 20), "invalid Zarr metadata size");
-    const auto bytes = file.read(0, file.size());
-    const Json meta = parse_json({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-    require(meta.at("zarr_format").integer() == 2, "only Zarr v2 arrays are supported");
+Layout metadata_v2(const Json& meta) {
+    require(meta.at("zarr_format").integer() == 2, "expected Zarr v2 metadata");
     Type type(meta.at("dtype").str());
     auto shape = dimensions(meta.at("shape"));
     auto chunks = dimensions(meta.at("chunks"));
@@ -46,23 +51,197 @@ Layout metadata(const Path& root) {
     const auto separator = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
     require((order == "C" || order == "F") && (separator == "." || separator == "/"),
             "unsupported Zarr layout");
-    const auto& filters = meta.at("filters");
-    require(filters.is_null() || (filters.is_array() && filters.array().empty()),
-            "Zarr filters are unsupported");
     const auto& compressor = meta.at("compressor");
     std::string codec;
     if (!compressor.is_null()) {
         codec = compressor.at("id").str();
-        require(codec == "zlib" || codec == "gzip" || codec == "blosc" || codec == "zstd",
+        require(codec == "zlib" || codec == "gzip" || codec == "blosc" || codec == "zstd" || codec == "lz4",
                 "unsupported Zarr compressor");
     }
     const bool zero_fill = !meta.has("fill_value") || meta.at("fill_value").is_null() ||
         (meta.at("fill_value").is_number() && meta.at("fill_value").number() == 0);
-    return {type, std::move(shape), std::move(chunks), codec, separator, order == "F", n * type.width,
-            zero_fill};
+    Layout layout{type, std::move(shape), std::move(chunks), codec, separator, order == "F",
+                  n * type.width, zero_fill};
+    // Admit only length-preserving transforms. The compressed size bound and
+    // the exact padded extent apply before and after each filter.
+    const auto& filters = meta.at("filters");
+    if (!filters.is_null()) for (const auto& filter : filters.array()) {
+        const auto& id = filter.at("id").str();
+        if (id == "delta") {
+            require(!layout.delta && !layout.shuffle && (type.kind == 'u' || type.kind == 'i') &&
+                    Type(filter.at("dtype").str()).name == type.name &&
+                    (!filter.has("astype") || Type(filter.at("astype").str()).name == type.name) &&
+                    filter.object().size() == (filter.has("astype") ? 3u : 2u),
+                    "unsupported Zarr delta filter");
+            layout.delta = true;
+        } else if (id == "shuffle") {
+            const auto width = filter.has("elementsize") ? filter.at("elementsize").size_value() : 4u;
+            require(!layout.shuffle && width && width <= 8 && layout.bytes % width == 0 &&
+                    filter.object().size() == (filter.has("elementsize") ? 2u : 1u),
+                    "unsupported Zarr shuffle filter");
+            layout.shuffle = width;
+        } else throw std::runtime_error("unsupported Zarr filter");
+    }
+    return layout;
 }
 
-// These two codecs are optional on hosts that only process NumPy files.
+void keys(const Json& value, std::initializer_list<std::string_view> allowed) {
+    for (const auto& entry : value.object())
+        require(std::find(allowed.begin(), allowed.end(), entry.first) != allowed.end(),
+                "unsupported Zarr v3 metadata key: " + entry.first);
+}
+
+const Json& configuration(const Json& item, std::initializer_list<std::string_view> allowed) {
+    static const Json empty(Json::Object{});
+    keys(item, {"name", "configuration"});
+    const auto& config = item.has("configuration") ? item.at("configuration") : empty;
+    keys(config, allowed);
+    return config;
+}
+
+Type bytes_type(const Json& codec, const std::string& dtype) {
+    static const std::map<std::string, std::string> types{
+        {"bool", "b1"}, {"int8", "i1"}, {"int16", "i2"}, {"int32", "i4"}, {"int64", "i8"},
+        {"uint8", "u1"}, {"uint16", "u2"}, {"uint32", "u4"}, {"uint64", "u8"},
+        {"float16", "f2"}, {"float32", "f4"}, {"float64", "f8"}};
+    const auto it = types.find(dtype);
+    require(it != types.end(), "unsupported Zarr v3 data type");
+    require(codec.at("name").str() == "bytes", "expected Zarr v3 bytes codec");
+    const auto& config = configuration(codec, {"endian"});
+    require(it->second.back() == '1' || config.has("endian"), "missing Zarr v3 byte order");
+    const auto endian = config.has("endian") ? config.at("endian").str() : "little";
+    require(endian == "little" || endian == "big", "invalid Zarr v3 byte order");
+    return Type((endian == "big" ? ">" : "<") + it->second);
+}
+
+void check_blosc(const Json& codec) {
+    const auto& config = configuration(codec, {"typesize", "cname", "clevel", "shuffle", "blocksize"});
+    if (config.has("typesize"))
+        require(config.at("typesize").size_value() > 0, "invalid Blosc element size");
+    if (config.has("clevel"))
+        require(config.at("clevel").size_value() <= 9, "invalid Blosc compression level");
+    if (config.has("blocksize")) (void)config.at("blocksize").size_value();
+    if (config.has("cname")) {
+        const auto& name = config.at("cname").str();
+        require(name == "lz4" || name == "lz4hc" || name == "blosclz" || name == "snappy" ||
+                name == "zlib" || name == "zstd", "unknown Blosc compressor");
+    }
+    if (config.has("shuffle")) {
+        const auto& shuffle = config.at("shuffle").str();
+        require(shuffle == "noshuffle" || shuffle == "shuffle" || shuffle == "bitshuffle",
+                "invalid Blosc shuffle");
+    }
+}
+
+bool zero_fill_v3(const Type& type, const Json& fill) {
+    if (type.kind == 'b') return !fill.boolean();
+    if (type.kind == 'f') {
+        if (fill.is_number()) return fill.number() == 0;
+        require(fill.str() == "NaN" || fill.str() == "Infinity" || fill.str() == "-Infinity",
+                "invalid Zarr floating fill");
+        return false;
+    }
+    if (type.kind == 'u') {
+        const auto value = fill.size_value();
+        require(value <= (std::numeric_limits<std::uint64_t>::max() >> (64 - type.width * 8)),
+                "invalid Zarr unsigned fill");
+        return value == 0;
+    }
+    const auto value = fill.integer();
+    const auto limit = std::numeric_limits<std::int64_t>::max() >> (64 - type.width * 8);
+    require(value >= -limit - 1 && value <= limit, "invalid Zarr signed fill");
+    return value == 0;
+}
+
+Layout metadata_v3(const Json& meta) {
+    keys(meta, {"zarr_format", "node_type", "shape", "chunk_grid", "chunk_key_encoding",
+                "data_type", "fill_value", "codecs", "attributes", "dimension_names",
+                "storage_transformers"});
+    require(meta.at("zarr_format").integer() == 3 && meta.at("node_type").str() == "array",
+            "expected a Zarr v3 array");
+    require(!meta.has("storage_transformers") || meta.at("storage_transformers").array().empty(),
+            "unsupported Zarr storage transformer");
+    auto shape = dimensions(meta.at("shape"));
+    if (meta.has("attributes")) (void)meta.at("attributes").object();
+    if (meta.has("dimension_names") && !meta.at("dimension_names").is_null()) {
+        const auto& axes = meta.at("dimension_names").array();
+        require(axes.size() == shape.size(), "wrong Zarr dimension name count");
+        for (const auto& axis : axes) require(axis.is_null() || axis.is_string(), "invalid axis name");
+    }
+    const auto& grid = meta.at("chunk_grid");
+    require(grid.at("name").str() == "regular", "expected a regular Zarr chunk grid");
+    auto chunks = dimensions(configuration(grid, {"chunk_shape"}).at("chunk_shape"));
+    require(shape.size() == chunks.size(), "Zarr chunk rank mismatch");
+    const auto& key = meta.at("chunk_key_encoding");
+    const bool prefix = key.at("name").str() == "default";
+    require(prefix || key.at("name").str() == "v2", "unsupported Zarr chunk keys");
+    const auto& config = configuration(key, {"separator"});
+    const auto separator = config.has("separator") ? config.at("separator").str() : (prefix ? "/" : ".");
+    require(separator == "." || separator == "/", "invalid Zarr chunk separator");
+
+    // An optional transpose, a fixed-width serializer, at most one compressor
+    // and a final checksum.
+    // Reject other pipelines before reading any chunks, including sparse ones.
+    const auto& codecs = meta.at("codecs").array();
+    require(!codecs.empty() && codecs.size() <= 4, "unsupported Zarr v3 codec count");
+    const std::size_t serializer = codecs.front().at("name").str() == "transpose" ? 1 : 0;
+    require(serializer < codecs.size(), "missing Zarr v3 bytes codec");
+    auto type = bytes_type(codecs[serializer], meta.at("data_type").str());
+    const auto bytes = product(chunks, chunk_limit / type.width) * type.width;
+    Layout layout{type, std::move(shape), std::move(chunks), {}, separator, false, bytes,
+                  zero_fill_v3(type, meta.at("fill_value"))};
+    layout.prefix = prefix;
+    if (serializer) {
+        // Axis i in the serialized chunk stores logical axis order[i].
+        // Map logical coordinates directly to offsets without a second chunk.
+        const auto& order = configuration(codecs.front(), {"order"}).at("order").array();
+        require(order.size() == layout.chunks.size(), "invalid Zarr transpose rank");
+        layout.stride.assign(order.size(), 0);
+        std::size_t step = 1;
+        for (auto i = order.size(); i-- > 0;) {
+            const auto axis = order[i].size_value();
+            require(axis < order.size() && !layout.stride[axis], "invalid Zarr transpose order");
+            layout.stride[axis] = step;
+            step *= layout.chunks[axis]; // Full padded size checked above.
+        }
+    }
+    for (std::size_t i = serializer + 1; i < codecs.size(); ++i) {
+        const auto& codec = codecs[i];
+        const auto& name = codec.at("name").str();
+        if (name == "crc32c") {
+            configuration(codec, {});
+            require(i + 1 == codecs.size(), "Zarr CRC32C must be last");
+            layout.crc32c = true;
+            continue;
+        }
+        require(layout.codec.empty(), "multiple Zarr v3 compressors");
+        if (name == "gzip") {
+            const auto& gzip = configuration(codec, {"level"});
+            require(!gzip.has("level") || gzip.at("level").size_value() <= 9, "invalid gzip level");
+        } else if (name == "zstd") {
+            const auto& zstd = configuration(codec, {"level", "checksum"});
+            if (zstd.has("level")) (void)zstd.at("level").integer();
+            layout.zstd_checksum = zstd.has("checksum") && zstd.at("checksum").boolean();
+        } else if (name == "blosc") {
+            check_blosc(codec);
+        } else throw std::runtime_error("unsupported Zarr v3 compressor");
+        layout.codec = name;
+    }
+    return layout;
+}
+
+Layout metadata(const Path& root) {
+    const bool v3 = std::filesystem::exists(std::filesystem::symlink_status(root / "zarr.json"));
+    require(!v3 || !std::filesystem::exists(std::filesystem::symlink_status(root / ".zarray")),
+            "ambiguous Zarr metadata");
+    const File file(root / (v3 ? "zarr.json" : ".zarray"));
+    require(file.size() && file.size() <= (1 << 20), "invalid Zarr metadata size");
+    const auto bytes = file.read(0, file.size());
+    const Json meta = parse_json({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    return v3 ? metadata_v3(meta) : metadata_v2(meta);
+}
+
+// These codecs are optional on hosts that only process NumPy files.
 // Resolve a fixed system library name, never a path supplied by array metadata.
 class Library {
     void* handle_;
@@ -115,28 +294,118 @@ Bytes zstd(View input, std::size_t n) {
     return output;
 }
 
-Bytes read_chunk(const Path& root, const Layout& layout, const Dims& index) {
+Bytes lz4(View input, std::size_t n) {
+    // numcodecs stores a little-endian decoded byte count, then one LZ4 block.
+    require(input.size() > 4, "missing LZ4 block");
+    std::uint32_t declared = 0;
+    for (unsigned i = 0; i < 4; ++i) declared |= std::uint32_t(input[i]) << (8 * i);
+    require(declared == n, "bad LZ4 chunk size");
+#ifdef __APPLE__
+    static const Library lib("liblz4.1.dylib");
+#else
+    static const Library lib("liblz4.so.1");
+#endif
+    static const auto decode = lib.symbol<int(*)(const char*, char*, int, int)>("LZ4_decompress_safe");
+    Bytes output(n);
+    const auto actual = decode(reinterpret_cast<const char*>(input.data() + 4),
+                               reinterpret_cast<char*>(output.data()),
+                               static_cast<int>(input.size() - 4), static_cast<int>(n));
+    require(actual == static_cast<int>(n), "invalid LZ4 block");
+    return output;
+}
+
+std::filesystem::file_type chunk_entry(const Path& path) {
+    // Some libraries return not_found for ENOTDIR as well as ENOENT.
+    // A broken key hierarchy is never a sparse, omitted chunk.
+    std::error_code ec;
+    const auto type = std::filesystem::symlink_status(path, ec).type();
+    if (ec && !(ec == std::errc::no_such_file_or_directory && type == std::filesystem::file_type::not_found))
+        throw std::filesystem::filesystem_error("cannot inspect Zarr chunk", path, ec);
+    return type;
+}
+
+Path chunk_path(const Path& root, const Layout& layout, const Dims& index) {
     Path file_name = root;
-    std::string name;
+    std::string name = layout.prefix ? "c" : "";
     for (auto number : index) {
         if (!name.empty()) {
             if (layout.separator == ".") name += '.';
             else {
                 file_name /= name;
-                require(!std::filesystem::is_symlink(file_name), "Zarr chunk directory is a symlink");
+                const auto type = chunk_entry(file_name);
+                require(type == std::filesystem::file_type::directory || type == std::filesystem::file_type::not_found,
+                        "invalid Zarr chunk directory");
                 name.clear();
             }
         }
         name += std::to_string(number);
     }
-    const File file(file_name / name);
+    return file_name / name;
+}
+
+void verify_crc32c(Bytes& bytes) {
+    // Reflected Castagnoli polynomial. Zarr appends the checksum in little-endian order.
+    static constexpr auto table = [] {
+        std::array<std::uint32_t, 256> entries{};
+        for (std::uint32_t i = 0; i < entries.size(); ++i) {
+            auto crc = i;
+            for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((crc & 1) ? 0x82f63b78u : 0u);
+            entries[i] = crc;
+        }
+        return entries;
+    }();
+    require(bytes.size() > 4, "missing Zarr CRC32C payload");
+    const auto count = bytes.size() - 4;
+    std::uint32_t expected = 0;
+    for (unsigned i = 0; i < 4; ++i) expected |= std::uint32_t(bytes[count+i]) << (8*i);
+    bytes.resize(count);
+    std::uint32_t crc = 0xffffffffu;
+    for (auto value : bytes) crc = table[(crc ^ value) & 255] ^ (crc >> 8);
+    require(~crc == expected, "Zarr CRC32C mismatch");
+}
+
+Bytes decompress_chunk(const Path& root, const Layout& layout, const Dims& index) {
+    const File file(chunk_path(root, layout, index));
     require(file.size() && file.size() <= chunk_limit + (1 << 20), "bad Zarr chunk length");
-    if (layout.codec.empty()) require(file.size() == layout.bytes, "raw Zarr chunk size mismatch");
+    if (layout.codec.empty())
+        require(file.size() == layout.bytes + (layout.crc32c ? 4 : 0), "raw Zarr chunk size mismatch");
     auto bytes = file.read(0, file.size());
+    if (layout.crc32c) verify_crc32c(bytes);
     if (layout.codec.empty()) return bytes;
     if (layout.codec == "blosc") return blosc(bytes, layout.bytes);
+    if (layout.zstd_checksum)
+        require(bytes.size() >= 5 && (bytes[4] & 4), "missing Zstandard content checksum");
     if (layout.codec == "zstd") return zstd(bytes, layout.bytes);
+    if (layout.codec == "lz4") return lz4(bytes, layout.bytes);
     return inflate_exact(bytes, layout.bytes, layout.codec == "gzip" ? MAX_WBITS + 16 : MAX_WBITS);
+}
+
+Bytes read_chunk(const Path& root, const Layout& layout, const Dims& index) {
+    auto bytes = decompress_chunk(root, layout, index);
+    // Undo filters on the complete physical chunk before indexing or cropping.
+    if (layout.shuffle > 1) {
+        Bytes restored(bytes.size());
+        const auto count = bytes.size() / layout.shuffle;
+        for (std::size_t lane = 0; lane < layout.shuffle; ++lane)
+            for (std::size_t i = 0; i < count; ++i)
+                restored[i * layout.shuffle + lane] = bytes[lane * count + i];
+        bytes = std::move(restored);
+    }
+    if (layout.delta) {
+        // Add modulo the stored width, including for signed integers. A new
+        // chunk begins with an absolute value and has no inter-chunk carry.
+        const auto width = layout.type.width;
+        for (std::size_t offset = width; offset < bytes.size(); offset += width) {
+            unsigned carry = 0;
+            for (std::size_t i = 0; i < width; ++i) {
+                const auto p = offset + (layout.type.big ? width - 1 - i : i);
+                const unsigned sum = bytes[p - width] + bytes[p] + carry;
+                bytes[p] = static_cast<unsigned char>(sum);
+                carry = sum >> 8;
+            }
+        }
+    }
+    return bytes;
 }
 
 bool advance(Dims& cursor, const Dims& lo, const Dims& hi) {
@@ -164,7 +433,7 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
     if (!box.count) return array;
 
     const auto rank = box.shape.size();
-    const auto source_stride = strides(layout.chunks, layout.fortran);
+    const auto& source_stride = layout.stride;
     const auto output_stride = strides(box.shape, false);
     Dims first(rank), last(rank), start(rank), low(rank), high(rank);
     for (std::size_t d = 0; d < rank; ++d) {
@@ -205,24 +474,7 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
 // Writers omit chunks that hold only the fill value. Accept that for zero
 // fill only, and only on this byte path.
 static bool chunk_present(const Path& root, const Layout& layout, const Dims& index) {
-    Path file = root;
-    std::string name;
-    for (auto number : index) {
-        if (!name.empty()) {
-            if (layout.separator == ".") name += '.';
-            else {
-                file /= name;
-                name.clear();
-            }
-        }
-        name += std::to_string(number);
-    }
-    // Only a missing entry means an omitted chunk. Any other failure is an error.
-    std::error_code ec;
-    const auto status = std::filesystem::symlink_status(file / name, ec);
-    if (status.type() == std::filesystem::file_type::not_found) return false;
-    require(!ec, "cannot inspect Zarr chunk: " + (file / name).string());
-    return true;
+    return chunk_entry(chunk_path(root, layout, index)) != std::filesystem::file_type::not_found;
 }
 
 static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
@@ -255,9 +507,11 @@ static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
                     std::fill_n(dst, width, static_cast<unsigned char>(0));
                     continue;
                 }
-                const auto src = ((z-start[0])*layout.chunks[1] + (y-start[1]))*layout.chunks[2]
-                               + (low[2]-start[2]);
-                std::copy_n(bytes.data() + src, width, dst);
+                const auto src = (z-start[0])*layout.stride[0] + (y-start[1])*layout.stride[1]
+                               + (low[2]-start[2])*layout.stride[2];
+                if (layout.stride[2] == 1) std::copy_n(bytes.data() + src, width, dst);
+                else for (std::size_t i = 0; i < width; ++i)
+                    dst[i] = bytes[src + i * layout.stride[2]];
             }
     } while (advance(chunk, first, last));
 }

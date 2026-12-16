@@ -55,6 +55,13 @@ prefix=$("$py" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/n
 libraries=("$prefix"/*/lib)
 export LD_LIBRARY_PATH="$(IFS=:; echo "${libraries[*]}")"
 run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
+profile_slim() {
+    local plugin="$build/libwf_cudss.so" digest
+    digest=$(sha256sum <"$plugin") || return 1
+    "$py" -I tools/ci/bench_slim_direct.py \
+        --candidate "$plugin" --candidate-sha256 "${digest%% *}"
+}
+run_check slim-profile profile_slim
 
 # Fail before running the imported tests if Triton would use its CPU interpreter.
 "$py" -I - "$count" <<'PY'

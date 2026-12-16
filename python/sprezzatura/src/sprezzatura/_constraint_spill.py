@@ -70,6 +70,15 @@ def _disk(n: int, dtype):
 
 
 @dataclass
+class _Interior:
+    """Nonzero slots of a single page in CSR traversal order."""
+
+    rows: np.ndarray
+    indices: np.ndarray
+    data: np.ndarray
+
+
+@dataclass
 class _Members:
     """Source row numbers, sorted by label and then by original position."""
 
@@ -345,7 +354,6 @@ class SpillConstraints:
                     )
                     residual[grouped] -= self._means(labels, lo, hi, current)[inverse]
                 score = self.weights[ids] * residual
-                row = np.repeat(np.arange(len(ids)), np.diff(matrix.indptr))
                 coords = np.column_stack(np.unravel_index(matrix.indices, self.shape))
                 owned = ((coords >= core) & (coords < end)).all(axis=1)
                 # Accumulate one row at a time in original CSR order, also
@@ -353,7 +361,7 @@ class SpillConstraints:
                 np.add.at(
                     result,
                     tuple((coords[owned] - core).T),
-                    matrix.data[owned] * score[row[owned]],
+                    matrix.data[owned] * score[matrix.rows[owned]],
                 )
             return result
 
@@ -361,22 +369,40 @@ class SpillConstraints:
 
     def _project(self, ids, lo, hi, field):
         """Evaluate a restriction with Core's slot-order exterior sum and sorted interior."""
-        from scipy.sparse import csr_matrix
-
         nodes, coeff = self.nodes[ids], self.coefficients[ids]
         coords = np.unravel_index(nodes, self.shape)
         inside = np.ones(nodes.shape, bool)
         for axis, low, high in zip(coords, lo, hi, strict=True):
             inside &= (axis >= low) & (axis < high)
-        outer = ~inside & (coeff != 0)
+        active = coeff != 0
+        outer = ~inside & active
         terms = np.zeros_like(coeff, order="C")
         terms[outer] = field[nodes[outer]] * coeff[outer]
         shifted = self.targets[ids] - terms.sum(axis=1)
-        row, slot = np.nonzero(inside & (coeff != 0))
-        matrix = csr_matrix(
-            (coeff[row, slot], (row, nodes[row, slot])), shape=(len(ids), field.size)
-        )
-        return matrix, matrix @ field - shifted
+        del coords, axis, outer, terms
+
+        # A consensus group can bring in pages entirely outside this crop.
+        # Keep their exterior contributions without sorting unused slots.
+        inside &= active
+        projected = np.zeros(len(ids), dtype=np.result_type(coeff, field))
+        if not inside.any():
+            empty = np.empty(0, dtype=np.intp)
+            return _Interior(
+                empty, empty, np.empty(0, dtype=coeff.dtype)
+            ), projected - shifted
+
+        # canonical_rows already folded each repeated node into its first
+        # nonzero slot. Sorting columns within each row preserves the order
+        # of the requested rows and bounds the workspace to this page.
+        order = np.argsort(nodes, axis=1)
+        row, rank = np.nonzero(np.take_along_axis(inside, order, axis=1))
+        slot = order[row, rank]
+        columns = nodes[row, slot].astype(np.intp, copy=False)
+        matrix = _Interior(row, columns, coeff[row, slot])
+        # CSR matvec accumulates left to right, including across cancellation.
+        # A grouped reduction can reassociate those additions. Empty rows stay zero.
+        np.add.at(projected, row, matrix.data * field[matrix.indices])
+        return matrix, projected - shifted
 
     def _means(self, labels, lo, hi, field):
         """Gather each touched group's complete support, including exterior-only rows."""

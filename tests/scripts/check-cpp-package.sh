@@ -10,14 +10,50 @@ trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 bash "$root/tools/packaging/package-cpp.sh" --build "$build" --output dist
 (cd dist && sha256sum -c SHA256SUMS)
-for archive in cpp-source cli sdk cpp; do
+for archive in cpp-source cli sdk cpp solver reconstruction; do
     tar -xzf "dist/sprezzatura-$archive.tar.gz"
+done
+for feature in NN CUDA CUDSS; do
+    archive="dist/sprezzatura-${feature,,}.tar.gz"
+    if grep -Fxq "$feature=1" "$build/cpp-components.txt"; then
+        tar -xzf "$archive"
+    else
+        grep -Fxq "$feature=0" "$build/cpp-components.txt"
+        [[ ! -e $archive ]]
+    fi
 done
 [[ -z $(find sprezzatura-* \( -name '*.py' -o -name '*.pyc' -o -name '*.ipynb' -o -name 'libpython*' \) -print -quit) ]]
 [[ ! -e sprezzatura-cli/lib && ! -e sprezzatura-cli/include && ! -e sprezzatura-sdk/bin ]]
 cmp sprezzatura-cli/bin/sprezzatura sprezzatura-cpp/bin/sprezzatura
-if grep -Fxq 'WF_NN:BOOL=ON' "$build/CMakeCache.txt"; then
+cmp sprezzatura-reconstruction/bin/sprezzatura sprezzatura-cli/bin/sprezzatura
+[[ ! -e sprezzatura-reconstruction/bin/sprezzatura-nn && ! -e sprezzatura-reconstruction/lib ]]
+[[ ! -e sprezzatura-solver/bin/sprezzatura && ! -e sprezzatura-solver/lib ]]
+for plugin in cuda cudss; do
+    if [[ -d sprezzatura-$plugin ]]; then
+        [[ ! -e sprezzatura-$plugin/bin ]]
+        symbols=(wf_slim_solve_v1)
+        if [[ $plugin == cuda ]]; then
+            symbols=(wf_cuda_get_identity_v1 wf_field_solve{,_fp32,_cells,_cells_fp32,_replay}_v1)
+        fi
+        nm -D --defined-only "sprezzatura-$plugin/lib/libwf_$plugin.so" > "$plugin.symbols"
+        for symbol in "${symbols[@]}"; do
+            grep -E " T $symbol$" "$plugin.symbols"
+        done
+    fi
+done
+bash "$root/tests/scripts/native-isolation.sh" "$work/sprezzatura-reconstruction/bin/sprezzatura" "$work"
+solver=$work/sprezzatura-solver/bin/sprezzatura-native
+rows=$root/tests/fixtures/oracle/coupled.rows
+env -i PATH=/nonexistent "$solver" solve "$rows" started 1 | grep -F '"converged":false'
+env -i PATH=/nonexistent "$solver" resume "$rows" started 80 > resumed.json
+env -i PATH=/nonexistent "$solver" solve "$rows" continuous 81 > continuous.json
+grep -F '"converged":true' resumed.json
+cmp resumed.json continuous.json
+env -i PATH=/nonexistent "$solver" verify "$rows" started
+if [[ -d sprezzatura-nn ]]; then
     cmp sprezzatura-cli/bin/sprezzatura-nn sprezzatura-cpp/bin/sprezzatura-nn
+    cmp sprezzatura-nn/bin/sprezzatura-nn sprezzatura-cli/bin/sprezzatura-nn
+    [[ ! -e sprezzatura-nn/bin/sprezzatura && ! -e sprezzatura-nn/lib ]]
     env -i PATH=/nonexistent "$work/sprezzatura-cli/bin/sprezzatura-nn" selftest cpu fp32 first
 fi
 for dir in lib include share; do
@@ -38,3 +74,21 @@ env -i PATH=/nonexistent "$work/consumer/consumer" "${digest%% *}" "$sdk/share/s
 # Keep the binding test in the checkout. Neither native package supplies Python.
 env -i PATH=/nonexistent SPREZZATURA_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
     "$python" -B -P -S "$root/tests/integration/workflow_sdk.py" "$work/binding"
+env -i PATH=/nonexistent WF_SOLVER_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
+    "$python" -B -P -S "$root/tests/integration/solver_binding.py" -k coarse
+
+if [[ -d sprezzatura-nn ]]; then
+    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+        "$work/sprezzatura-cli/bin/sprezzatura" > combined.json
+    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+        "$work/sprezzatura-reconstruction/bin/sprezzatura" \
+        --provider "$work/sprezzatura-nn/bin/sprezzatura-nn" > separate.json
+    cmp combined.json separate.json
+    cat combined.json
+fi
+
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    "$python" -IS "$root/tools/qualification/native_profiles.py" "$work"
+else
+    echo "Loader trace unavailable outside glibc" >&2
+fi

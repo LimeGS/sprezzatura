@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
@@ -183,32 +184,85 @@ void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -
         gaussian_axis(values, shape, axis, sigma, derivative == static_cast<int>(axis), scratch);
 }
 
-// Otsu uses one bin per distinct integer intensity or 256 equal-width bins
-// for floating-point CT. Skipping empty integer gaps preserves first maximum.
+// Round each binary16 operation without a compiler-specific half type.
+// The significand includes the leading bit. Subnormals use a fixed spacing
+// of 2^-24. The tie at 65520 rounds to infinity in round-to-nearest-even.
+float round_binary16(float value) {
+    require(std::abs(value) < 65520.f, "CT histogram overflow");
+    int exponent;
+    std::frexp(value, &exponent);
+    const int step = std::max(exponent-11, -24);
+    return std::ldexp(std::nearbyint(std::ldexp(value, -step)), step);
+}
+
+// Keep edges and centres in source precision. Promoting a float32 edge
+// can move samples across it. The reference multiplies centres by float32
+// counts, so weighted sums use at least float32 even for binary16 input.
+template<class T, class Round = std::identity>
+double floating_otsu(const Doubles& samples, Round round_input = {}) {
+    constexpr std::size_t n = 256;
+    const T lo = static_cast<T>(samples.front()), hi = static_cast<T>(samples.back());
+    const T span = round_input(hi-lo);
+    const T width = round_input(span / n);
+    require(width > 0 && std::isfinite(width), "unrepresentable CT histogram");
+    std::array<T,n+1> edges;
+    std::array<T,n> bins, right_sum;
+    std::array<float,n> counts{};
+    for (std::size_t i = 0; i < n; ++i)
+        edges[i] = round_input(lo + round_input(static_cast<T>(i) * width));
+    edges[n] = hi;
+    for (std::size_t i = 0; i < n; ++i) {
+        require(edges[i] < edges[i+1], "repeated CT histogram edge");
+        bins[i] = round_input(round_input(edges[i]+edges[i+1])/2);
+        require(std::isfinite(bins[i]), "CT histogram overflow");
+    }
+    // NumPy estimates the index from the range and then corrects by one
+    // bin at an edge. With subnormal spacing this can differ from a direct
+    // search of the rounded edges. The last interval includes its upper edge.
+    for (double v : samples) {
+        const T fraction = round_input(round_input(static_cast<T>(v)-lo) / span);
+        std::size_t bin = std::min(n-1, static_cast<std::size_t>(fraction*n));
+        if (bin && v < edges[bin]) --bin;
+        if (bin+1 < n && v >= edges[bin+1]) ++bin;
+        ++counts[bin];
+    }
+    // Accumulate the upper class from right to left, as in threshold_otsu.
+    right_sum.back() = counts.back()*bins.back();
+    for (std::size_t i = n-1; i > 0; --i)
+        right_sum[i-1] = right_sum[i] + counts[i-1]*bins[i-1];
+    T left_sum = 0, best = -1, threshold = lo;
+    float left = 0;
+    for (std::size_t i = 0; i+1 < n; ++i) {
+        left_sum += counts[i]*bins[i];
+        left += counts[i];
+        const float right = static_cast<float>(samples.size()) - left;
+        if (!left || !right) continue;
+        const T delta = left_sum/left - right_sum[i+1]/right;
+        const T score = (left*right)*(delta*delta);
+        require(std::isfinite(score), "CT histogram overflow");
+        if (score > best) {
+            best = score;
+            threshold = bins[i];
+        }
+    }
+    return threshold;
+}
+
+// Skipping empty integer gaps preserves the first maximum.
 double otsu(Doubles samples, const std::string& dtype) {
     std::sort(samples.begin(), samples.end());
     const auto lo = samples.front(), hi = samples.back();
     if (lo == hi) return lo;
+    if (dtype.ends_with("f2")) return floating_otsu<float>(samples, round_binary16);
+    if (dtype.ends_with("f4")) return floating_otsu<float>(samples);
+    if (dtype.find_first_of("uib") == std::string::npos) return floating_otsu<double>(samples);
     Doubles bins, counts;
-    if (dtype.find_first_of("uib") != std::string::npos) {
-        for (double v : samples) {
-            if (bins.empty() || bins.back() != v) {
-                bins.push_back(v);
-                counts.push_back(0);
-            }
-            ++counts.back();
+    for (double v : samples) {
+        if (bins.empty() || bins.back() != v) {
+            bins.push_back(v);
+            counts.push_back(0);
         }
-    } else {
-        const double width = (hi - lo) / 256;
-        require(width > 0 && std::isfinite(width), "unrepresentable CT histogram");
-        counts.resize(256);
-        for (int i = 0; i < 256; ++i) bins.push_back(lo + (i + 0.5) * width);
-        for (double v : samples) {
-            const double scaled = (v - lo) / width;
-            const auto bin = scaled >= 255.0 ? std::size_t{255}
-                                             : static_cast<std::size_t>(std::max(0.0, scaled));
-            ++counts[bin];
-        }
+        ++counts.back();
     }
     double sum = 0;
     for (std::size_t i = 0; i < bins.size(); ++i) sum += counts[i] * bins[i];

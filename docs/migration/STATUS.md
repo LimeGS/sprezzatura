@@ -18,6 +18,67 @@ The two-level synthetic CPU SLIM comparison matched flattened and rendered
 files byte for byte. The full repository checks, GPU builds, numerical parity,
 device recovery and throughput measurements remain open.
 
+## Direct SLIM follow-up · 15 December 2026
+
+Against `b1e55e82b0ea`, [host topology](slim-direct.md#cpu-topology-experiment)
+was 1.41–1.62 times faster on three synthetic grids. All seven arrays
+matched. The 14 host tests passed. The extended GPU check now collects a
+warm profile. The [conditional bounds](slim-direct.md#conditional-limits-from-the-recorded-l4-solves)
+use older CuPy measurements. Direct GPU speedup remains unmeasured.
+
+On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
+checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
+sheet and two-sheet CLI replay passed locally. All 40 flatten and render
+files matched across resumed and fresh CPU runs. The extended GPU check
+now compares seven cases to native CPU results, repeats each device
+solve, runs the CLI with the same plugin as the direct solver test and
+records backend, plugin digest, energy and product verification.
+The host checks cannot establish device execution. The GPU run and
+affected product comparisons remain open.
+
+## Native dependency profiles · PR #72 · 15 December 2026
+
+At `3fecf5e9bce3`, the installed SDK passed 37 integration tests,
+seven solver binding tests and 25 prepared input tests. The 250 unit
+tests and rational pilot passed. The paged verifier now skips sorting
+exterior-only pages. Core still uses SciPy for constraint admission.
+Before that optimization, `99ecc4d365ec` passed 95 native CPU tests
+and 18 field SDK scripts. The local reader matched 288 Zarr v2 and
+408 regular v3 arrays. The recovery test preserved the last checkpoint
+after a forced kill and an injected disk error.
+
+The [restart replay](../../records/evidence/host-products-restart.json)
+matched 40 images and the field chunks across two paths. Of 59 host
+checks, 45 passed including ten intermediate states. Six failed, five
+did not run and three were blocked. The Atlas extension was blocked.
+Repeat with adequate disk, visible memory limits, pinned models and
+the pinned launcher. Deployed delivery and direct GPU execution remain open.
+
+### Earlier measurements
+
+The [CPU receipt](../../records/evidence/native-profiles-72.json) covers
+the tested tree at `63e5611e1d96`. The Release build passed
+95 native tests. The [separate packages](../guides/operations/native-package.md)
+and the combined CLI produced identical pairs, solved field, mesh and 13
+TIFF files from the same synthetic inputs. The harness checked 2,700
+intensities. Each CPU probe initialized eight shared objects on this host,
+including the loader. Additional codecs and GPU backends have separate requirements.
+
+The CT reader matched 288 filtered Zarr v2 arrays. It rejected eight
+inexact integer conversions and four corrupt LZ4 blocks. The CPU checks
+covered 121 fold cases, twelve correction cases and the precision of Otsu
+thresholds. A retained solve recovered after injected disk exhaustion.
+The CUDA field library compiled for SM 75. Device execution and direct
+cuDSS qualification remain open. The legacy packages retain their dependencies.
+
+The [installed campaign](operation-replay.md) passed 46 of 59 checks.
+Ten verified intermediate states. Five checks failed, five did not run
+and three were blocked. The separate Atlas extension was also blocked.
+The [operation receipt](../../records/evidence/host-products-checkpoints.json)
+keeps these results separate from route checks and earlier partial runs.
+Repeat the full campaign with visible cgroup limits, sufficient scratch
+space, the pinned Flatboi launcher and both published checkpoints.
+
 ## Qual ridge integration
 
 The [margin measurement](../guides/field/native-ridge.md#measure-ambiguous-peaks-in-native-qual-profiles)

@@ -217,6 +217,50 @@ void archive(const Path& dir,bool absolute) {
     });
 }
 
+// Inspect during a sweep, before RAII cleanup. A hard stop here must not
+// strand the expanded NPZ or generated fibre pages beside the workspace.
+bool check_scratch(const Path& dir) {
+    for (const auto& entry:fs::directory_iterator(dir)) {
+        const auto name=entry.path().filename().string();
+        check(!name.starts_with(".constraints-") && !name.starts_with("sweep-"),
+              "named stencil scratch would survive a hard stop");
+    }
+    return false;
+}
+
+void paged_archive(const Path& dir,double last,double last_node) {
+    archive_file(dir,true,[&](auto add) {
+        constexpr std::size_t n=8193;
+        Array table{{n,2},std::vector<double>(2*n)};
+        table.data[0]=0;
+        table.data[2*n-2]=last_node;
+        add("nodes",table,true);
+        table.data[0]=1;
+        table.data[2*n-2]=last;
+        add("coefficients",table,false);
+        add("shape_zyx",{{3},{2,3,5}},true);
+        Array vector{{n},std::vector<double>(n)};
+        vector.data.back()=3;
+        add("targets",vector,false);
+        add("weights",{{},{2}},false);
+        // The only multirow group spans the first and last pages.
+        // Singleton labels exercise the bounded gauge range fallback.
+        for (std::size_t i=0;i<n;++i) vector.data[i]=i;
+        vector.data.back()=0;
+        add("groups",vector,true);
+    });
+}
+
+void recovery_fixture(const Path& dir) {
+    auto data=read_json(fixture(dir)).object();
+    paged_archive(dir,1,29);
+    data["constraints"]=Json(std::string("rows.npz"));
+    auto solver=data.at("solver").object();
+    solver["spill_rows"]=parse_json("true");
+    data["solver"]=Json(solver);
+    write(dir/"paged.json",Json(data).dump());
+}
+
 void paged(const Path& dir) {
     const auto config=fixture(dir,2);
     auto data=read_json(config).object();
@@ -224,33 +268,12 @@ void paged(const Path& dir) {
     write(config,Json(data).dump());
     data.erase("solver");
     const auto path=dir/"rows.npz";
-    const auto generate=[&](double last,double last_node) {
-        fs::remove(path);
-        archive_file(dir,true,[&](auto add) {
-            constexpr std::size_t n=8193;
-            Array table{{n,2},std::vector<double>(2*n)};
-            table.data[0]=0;
-            table.data[2*n-2]=last_node;
-            add("nodes",table,true);
-            table.data[0]=1;
-            table.data[2*n-2]=last;
-            add("coefficients",table,false);
-            add("shape_zyx",{{3},{2,3,5}},true);
-            Array vector{{n},std::vector<double>(n)};
-            vector.data.back()=3;
-            add("targets",vector,false);
-            add("weights",{{},{2}},false);
-            // The only multirow group spans the first and last pages.
-            // Singleton labels exercise the bounded gauge range fallback.
-            for (std::size_t i=0;i<n;++i) vector.data[i]=i;
-            vector.data.back()=0;
-            add("groups",vector,true);
-        });
-    };
+    const auto generate=[&](double last,double last_node) { paged_archive(dir,last,last_node); };
     RunOptions options;
     options.binary_sha256=std::string(64,'a');
     options.output=dir/"sweep";
     options.iterations=1;
+    options.stop=[&]{return check_scratch(dir);};
     auto run=[&](){return parse_json(scroll_solve(config,options));};
     generate(1,30);
     reject(run);
@@ -471,6 +494,7 @@ void fibres(const Path& dir) {
     const auto file=dir/"grid.json";
     RunOptions o;
     o.binary_sha256=std::string(64,'a');
+    o.stop=[&]{return check_scratch(dir);};
     auto run=[&]{return parse_json(scroll_solve(file,o));};
     auto configure=[&](const Json& spec) {
         data["fibres"]=spec;
@@ -1081,6 +1105,70 @@ void parallel_replay(const Path& dir,int devices,int chunk) {
         compare(run("multi",R"("device":["cuda:0","cuda:1"])"));
         compare(run("multi-repeat",R"("device":["cuda:0","cuda:1"])"));
     }
+}
+
+void retention(const Path& base) {
+    const auto config=fixture(base);
+    RunOptions o;
+    o.binary_sha256=std::string(64,'a');
+    o.output=base/"run";
+    o.iterations=3;
+    auto run=[&]{return parse_json(scroll_solve(config,o));};
+    auto audit=[&]{return parse_json(verify_sweeps(config,o.output,o.binary_sha256));};
+    const auto paused=run();
+    check(paused.at("status").str()=="PAUSED","unexpected early convergence");
+    const auto oldest=o.output/"sweep-0", next=o.output/"sweep-1";
+    const auto marker=oldest/"PRUNED";
+    const auto latest=o.output/paused.at("field").str();
+    const auto original=file_hash(latest);
+    o.keep_sweeps=2;
+    o.iterations=1;
+    reject(run);
+    check(fs::exists(oldest/"field.npy") && !fs::exists(marker),"invalid restart pruned history");
+
+    // The absolute target is unchanged. A new generation might not fit
+    // until the caller can reclaim an old field on this restart.
+    o.iterations=3;
+    check(run().dump()==paused.dump() && !fs::exists(oldest/"field.npy") &&
+          !fs::exists(next/"field.npy") && fs::exists(o.output/"sweep-2/field.npy") &&
+          file_hash(latest)==original && audit().dump()==paused.dump(),"restart ignored retention");
+
+    // A stop between publication of a marker and removal of the payload
+    // leaves both files. A verifier must not finish the removal.
+    const auto pending=o.output/"sweep-2";
+    fs::create_symlink(marker,pending/"PRUNED");
+    reject(audit);
+    reject(run);
+    check(fs::exists(pending/"field.npy"),"linked marker removed a field");
+    fs::remove(pending/"PRUNED");
+    fs::copy_file(marker,pending/"PRUNED");
+    check(audit().dump()==paused.dump() && fs::exists(pending/"field.npy"),"audit pruned history");
+    o.keep_sweeps=1;
+    check(run().dump()==paused.dump() && !fs::exists(pending/"field.npy") &&
+          file_hash(latest)==original && audit().dump()==paused.dump(),"incomplete retention on replay");
+    write(marker,"truncated");
+    reject(audit);
+    reject(run);
+    fs::copy_file(next/"PRUNED",marker,fs::copy_options::overwrite_existing);
+    const auto latest_marker=latest.parent_path()/"PRUNED";
+    fs::copy_file(marker,latest_marker);
+    reject(audit);
+    reject(run);
+    fs::remove(latest_marker);
+    o.keep_sweeps=0;
+    reject(run);
+    check(file_hash(latest)==original && audit().dump()==paused.dump(),"invalid retention removed latest");
+
+    o.output=base/"bad";
+    reject(run);
+    check(!fs::exists(o.output),"zero retention created a workspace");
+    o.output=base/"run";
+    o.keep_sweeps=1;
+    o.iterations=4;
+    const auto resumed=run();
+    o.output=base/"control";
+    o.keep_sweeps.reset();
+    check(run().dump()==resumed.dump(),"retention changed the solution");
 }
 
 void audit_sweeps(const Path& base) {
@@ -1789,7 +1877,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     if (argc==3 && std::string(argv[1])=="--multi-capacity") { multi_capacity(argv[2]); return 0; }
-    if (argc==3 && std::string(argv[1])=="--recovery-fixture") { fixture(argv[2]); return 0; }
+    if (argc==3 && std::string(argv[1])=="--recovery-fixture") { recovery_fixture(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--check-capacity") { check_capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--devices") {
@@ -1804,6 +1892,7 @@ int main(int argc,char** argv) try {
     parallel_replay(tmp.dir/"parallel",0,1);
     parallel_replay(tmp.dir/"ragged",0,2);
     exercise(tmp.dir);
+    retention(tmp.dir/"retention");
     audit_sweeps(tmp.dir/"audit");
     paged(tmp.dir/"paged");
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);

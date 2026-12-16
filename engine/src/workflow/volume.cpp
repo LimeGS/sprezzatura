@@ -86,8 +86,6 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     require(batch!=surface.has("level") && surface.has("slab_cells") &&
             surface.at("slab_cells").size_value()>0,"volume needs slab_cells and a level or levels");
     require(batch || !doc.has("stitch"),"stitch requires levels");
-    require(!surface.has("cudss") && (!surface.has("flattening") ||
-            surface.at("flattening").str()!="cuda-slim"),"disk volume requires CPU projection");
     Object sources;
     check_input_paths(request,source.parent_path(),root,sources);
     require(doc.has("ct") || request.has("ct"),"supply CT for volume sampling");
@@ -111,10 +109,13 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
         const auto& spec=request.at("winding_manifest");
         const auto manifest=separate(root,source.parent_path(),spec.is_string()?spec.str():spec.at("path").str());
         index_winding(preview,manifest);
-        for (const auto& [member,digest]:preview.inputs) {
-            require(!contains(root,member),"winding archive overlaps output");
-            sources.emplace(member.string(),Json(digest));
-        }
+    }
+    // Pin all projection inputs, including the caller-selected cuDSS library,
+    // before the first sweep. A paused solve may resume in another process.
+    for (const auto& [member,digest]:preview.inputs) {
+        require(!contains(root,member),"volume input overlaps output");
+        const auto [it,inserted]=sources.emplace(member.string(),Json(digest));
+        require(inserted || it->second.str()==digest,"volume input changed");
     }
     const Json identity(Object{
         {"schema",Json(std::string("sprezzatura-volume-run-v1"))},

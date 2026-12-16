@@ -288,6 +288,24 @@ void boundary_samples() {
     check(rasterize(m,3,3).mask.data[0] == 0, "filled outer margin");
 }
 
+void translated_uv() {
+    auto m = square();
+    const auto centered = rasterize(m,5,5);
+    // The endpoints are exactly representable at this offset. The half-unit
+    // pitch is smaller than the spacing between consecutive absolute UVs.
+    for (auto& uv : m.uv) {
+        uv[0] += 0x1p53;
+        uv[1] -= 0x1p53;
+    }
+    Array rows;
+    const auto shifted = rasterize_faces(m,0.5,rows);
+    check(shifted.mask.data == centered.mask.data, "translation changed support");
+    check(shifted.xyz.data == centered.xyz.data, "translation changed the XYZ grid");
+    check(shifted.normals.data == centered.normals.data, "translation changed normals");
+    for (std::size_t i=0; i<rows.data.size(); ++i)
+        check(rows.data[i] == double(i/5 > i%5), "translation changed the first covering face");
+}
+
 void bad_topology() {
     auto m = square();
     std::swap(m.faces[0][0],m.faces[0][1]);
@@ -350,6 +368,7 @@ int main() {
         cylinder();
         rasters();
         boundary_samples();
+        translated_uv();
         bad_topology();
         objects(temporary);
     } catch (const std::exception& e) {

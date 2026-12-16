@@ -376,6 +376,7 @@ struct Reply {
 
 struct Reduced {
     Dims nodes{}, lo{}; // lattice nodes and lattice offset
+    Index embedding_channels = 0;
     std::vector<float> probability, feather, phase;
     std::vector<std::array<float,3>> normal;
     std::vector<std::array<double,3>> gradient;
@@ -383,13 +384,20 @@ struct Reduced {
 
 Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Dims& base) {
     Reduced r;
-    const auto prob = load_npz(archive, "surface_prob");
-    require(prob.shape.size() == 3, "winding tile probability must be ZYX");
     for (int d = 0; d < 3; ++d) {
-        r.nodes[d] = prob.shape[d];
-        require(r.nodes[d] == (w.shape[d]+ratio-1)/ratio, "winding tile has the wrong node count");
+        r.nodes[d] = (w.shape[d]+ratio-1)/ratio;
         r.lo[d] = (w.lo[d]-base[d])/ratio;
     }
+    // AFV consumes the optional embedding after publication. Check the entire
+    // member now, at its stored width, and release it before loading the maps.
+    const auto keys = npz_keys(archive);
+    if (std::find(keys.begin(), keys.end(), "embedding") != keys.end()) {
+        r.embedding_channels = arrays::npz_vectors(archive, "embedding", r.nodes)(0).size();
+        require(r.embedding_channels >= 2, "expected at least two winding embedding channels");
+    }
+    const auto prob = load_npz(archive, "surface_prob");
+    require(prob.shape.size() == 3, "winding tile probability must be ZYX");
+    require(std::equal(r.nodes.begin(), r.nodes.end(), prob.shape.begin()), "winding tile has the wrong node count");
     const auto count = prob.data.size();
     const auto take = [&](const char* key, Index channels) {
         auto a = load_npz(archive, key);
@@ -485,7 +493,7 @@ Outward outward_sums(const Reduced& r, const Settings& s, const Dims& base) {
     return o;
 }
 
-Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, Index threads) {
+Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, Index threads, bool sealed) {
     const auto n = s.windows.size();
     Dims base{};
     for (int d = 0; d < 3; ++d) {
@@ -502,6 +510,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
     std::vector<prep::Edge> edges;
     std::vector<Outward> sums(n);
     std::map<Index, std::unique_ptr<Reduced>> loaded;
+    std::optional<Index> embedding_channels;
     std::mutex guard;
     Index previous = Index(-1);
     for (const auto& [z, members] : layers) {
@@ -516,7 +525,14 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
             try {
                 for (Index k; (k = next.fetch_add(1)) < members.size();) {
                     const auto& w = s.windows[members[k]];
-                    fresh[k] = std::make_unique<Reduced>(load_reduced(tiles/(w.id+".npz"), w, s.ratio, base));
+                    try {
+                        fresh[k] = std::make_unique<Reduced>(load_reduced(tiles/(w.id+".npz"), w, s.ratio, base));
+                    } catch (const std::runtime_error& e) {
+                        // A malformed provider reply still has a matching SHA.
+                        // Do not reuse that reply forever on an interrupted run.
+                        if (!sealed) fs::remove(tiles/(w.id+".json"));
+                        throw std::runtime_error("invalid winding tile " + w.id + ": " + e.what());
+                    }
                     sums[members[k]] = outward_sums(*fresh[k], s, base);
                 }
             } catch (...) {
@@ -532,7 +548,17 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
             for (auto& t : pool) t.join();
         }
         if (error) std::rethrow_exception(error);
-        for (Index k = 0; k < members.size(); ++k) loaded[members[k]] = std::move(fresh[k]);
+        for (Index k = 0; k < members.size(); ++k) {
+            const auto channels = fresh[k]->embedding_channels;
+            if (embedding_channels && *embedding_channels != channels) {
+                // No tile can establish which layout was correct. Keep the
+                // archives for inspection, but retry the whole unsealed grid.
+                if (!sealed) for (const auto& w : s.windows) fs::remove(tiles/(w.id+".json"));
+                throw std::runtime_error("inconsistent winding embedding channels at " + s.windows[members[k]].id);
+            }
+            embedding_channels = channels;
+            loaded[members[k]] = std::move(fresh[k]);
+        }
         // Pairs with a partner in this layer or the layer below, each pair once.
         std::vector<std::pair<Index,Index>> pairs;
         for (const auto i : members) {
@@ -619,6 +645,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
     Json::Object audit;
     audit["mode"] = Json(std::string("native_window_grid"));
     audit["tile_count"] = whole(n);
+    audit["embedding_channels"] = whole(*embedding_channels);
     audit["overlap_edges"] = whole(pair_count);
     audit["frustrated_edges"] = whole(frustrated);
     audit["frustrated_edge_fraction"] = real(pair_count ? double(frustrated)/double(pair_count) : 0.);
@@ -881,7 +908,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     const auto t_sync = Clock::now();
     std::vector<int> signs;
     const Index threads = host::inspect().threads;
-    auto audit = synchronise(s, tiles, signs, threads);
+    auto audit = synchronise(s, tiles, signs, threads, sealed);
     const double h = s.voxel*double(s.ratio);
     Json::List items, sign_list, pages;
     std::string record_hashes;

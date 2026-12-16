@@ -208,9 +208,9 @@ that overlap its three-cell neighbourhood. The tracer sorts up to
 per run in memory. The order is descending priority, descending
 centrality and ascending global ZYX index. Allow additional memory for
 temporary tensors, trace buffers, LAPACK and decoded source chunks.
-The solver writes
-up to 4,096 rows per page to private scratch files. Allow 256 bytes per
-row plus file headers and filesystem overhead. Each window loads the
+The solver writes up to 4,096 rows per page to one private scratch file.
+Allow 256 bytes per Qual row or 264 bytes per AFV or SPZPAIR1 row,
+plus filesystem overhead. Each window loads the
 pages that can touch it. A restart regenerates the pages from the
 verified inputs.
 
@@ -266,8 +266,10 @@ By default, allow RAM for one page, the page index, and the local compressed spa
 row (CSR) matrix. The matrix includes all rows in each affected group.
 A dense window or a group that spans the full domain can still require
 substantial RAM. Keep the [NPZ limits](../../ref/native-arrays.md) in mind.
-The solver removes its temporary directory on normal exit or errors.
-An interrupted process can leave a private `.constraints-*` directory.
+The solver unlinks its scratch files before writing any stencil data.
+The OS reclaims the space when the last descriptor closes, including
+after a hard stop. A restart rebuilds the pages from the verified inputs.
+It leaves any `.constraints-*` directories from earlier versions untouched.
 
 ### Page the local rows
 
@@ -324,12 +326,22 @@ for one more generation and fails at once otherwise, naming the bytes
 needed and free. On Linux it reserves every block of the new field with
 `posix_fallocate`. Allow separate space for scratch files and receipts.
 
-`--keep-sweeps K` keeps the field of only the latest K sweeps. For each
-older sweep the solver writes a `PRUNED` marker, then removes its
-`field.npy`. The receipt chain still binds every field digest, and the
-latest field always stays. A missing field without a marker is damage.
-Each repeat hashes all retained fields, so long histories can involve
-significant I/O.
+`--keep-sweeps K` keeps the latest K field files. Use K of at least one.
+On restart the solver checks the history and the sweep target first.
+It applies the retention limit before it reserves the next field, even
+if the target is unchanged or the solve has converged. To reclaim space
+after a disk error, repeat the solve with a smaller retention limit.
+Reserve some space for markers, receipts and scratch files. Increasing
+the limit cannot restore a field that a previous run removed.
+
+For each older sweep the solver publishes and synchronizes a `PRUNED`
+marker before it removes `field.npy`. The receipt chain still binds
+every field digest. A missing field requires a valid marker. The latest
+field must always be present and unmarked. If both files remain after
+an interruption, verification still checks the field. A subsequent
+solve with the same retention limit finishes the removal. Verification
+alone never removes fields. Each repeat hashes all retained fields, so
+long histories can involve significant I/O.
 
 ## Optional capacity probes
 

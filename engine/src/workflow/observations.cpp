@@ -189,7 +189,7 @@ void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -
 // of 2^-24. The tie at 65520 rounds to infinity in round-to-nearest-even.
 float round_binary16(float value) {
     require(std::abs(value) < 65520.f, "CT histogram overflow");
-    int exponent;
+    int exponent = 0;
     std::frexp(value, &exponent);
     const int step = std::max(exponent-11, -24);
     return std::ldexp(std::nearbyint(std::ldexp(value, -step)), step);

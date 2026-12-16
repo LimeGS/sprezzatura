@@ -109,7 +109,15 @@ def _fit_clips(layer: dict) -> dict[str, float]:
 
 
 def _valid(info: dict, config: dict) -> bool:
-    if "nvfp4" in (config["weights"], config["activations"]) and info["shape"][1] % 16:
+    channels = info["shape"][1]
+    retained = config.get("protected_channels", [])
+    if retained and (
+        len(retained) >= channels
+        or any(type(i) is not int or not 0 <= i < channels for i in retained)
+        or len(set(retained)) != len(retained)
+    ):
+        return False
+    if "nvfp4" in (config["weights"], config["activations"]) and channels % 16:
         return False
     return not (config["activations"] == "bf16" and "activation_clip" in config)
 
@@ -125,6 +133,46 @@ def expand(calibration: dict, layers: LayerMap) -> LayerMap:
     return full
 
 
+def smoothing_control(layers: LayerMap) -> LayerMap:
+    """Isolate diagonal rescaling on the reference operands for a matched replay."""
+    return {
+        name: {
+            "weights": "bf16",
+            "activations": "bf16",
+            **{
+                k: cfg[k]
+                for k in ("smoothquant_alpha", "smoothquant_pow2", "input_max")
+                if k in cfg
+            },
+        }
+        for name, cfg in layers.items()
+        if "smoothquant_alpha" in cfg
+    }
+
+
+def _protect(inventory: dict, layers: LayerMap, divisor: int) -> LayerMap:
+    """Rank channels by a conservative bound on each input times a filter tap.
+
+    Only calibration data informs the ranking. Search measurements decide
+    whether retaining these channels in reference precision helps geometry.
+    """
+    result = {}
+    for name, cfg in layers.items():
+        info = inventory[name]
+        result[name] = cfg
+        if "weight_max" not in info:
+            continue
+        scores = [
+            x * w for x, w in zip(info["input_max"], info["weight_max"], strict=True)
+        ]
+        active = [i for i, score in enumerate(scores) if score > 0]
+        count = min(len(active) - 1, math.ceil(len(scores) / divisor))
+        if count > 0:
+            indices = sorted(active, key=scores.__getitem__, reverse=True)[:count]
+            result[name] = dict(cfg, protected_channels=sorted(indices))
+    return result if result != layers else {}
+
+
 def _check(calibration, budget, objective):
     if objective not in OBJECTIVES:
         raise ValueError("unknown objective")
@@ -132,25 +180,50 @@ def _check(calibration, budget, objective):
         raise ValueError("budget must be a nonnegative integer")
     if calibration["model"] not in ("qual", "winding") or not calibration["layers"]:
         raise ValueError("invalid calibration")
-    for name, layer in calibration["layers"].items():
+    inventory = calibration["layers"]
+    if calibration["model"] == "winding":
+        # Keep the phase and orientation heads outside every proposal, even
+        # if a future calibration includes additional output projections.
+        inventory = {
+            n: data
+            for n, data in inventory.items()
+            if n.startswith("backbone.blocks.")
+            and n.endswith((".attn.qkv", ".mlp.fc1", ".mlp.fc2"))
+        }
+        if not inventory:
+            raise ValueError("no eligible winding backbone layers")
+    for name, layer in inventory.items():
         if not all(0 < layer[k] < math.inf for k in ("params", "macs")):
             raise ValueError(f"invalid cost for {name}")
-        if len(layer["input_max"]) != layer["shape"][1] or not all(
-            0 <= x < math.inf for x in layer["input_max"]
+        if (
+            not layer["input_max"]
+            or len(layer["input_max"]) != layer["shape"][1]
+            or not all(0 <= x < math.inf for x in layer["input_max"])
         ):
             raise ValueError(f"invalid input maxima for {name}")
+        if "weight_max" in layer and (
+            len(layer["weight_max"]) != layer["shape"][1]
+            or not all(0 <= x < math.inf for x in layer["weight_max"])
+        ):
+            raise ValueError(f"invalid weight maxima for {name}")
+    return inventory
 
 
 def _cost(inventory: dict, layers: LayerMap) -> dict:
-    bits, work, selected = 0.0, 0.0, 0
+    bits, work, selected, protected = 0.0, 0.0, 0, 0
     for name, config in layers.items():
         w, a = BITS[config["weights"]], BITS[config["activations"]]
-        bits += inventory[name]["params"] * (16 - w)
+        channels = inventory[name]["shape"][1]
+        retained = len(config.get("protected_channels", ()))
+        fraction = 1 - retained / channels
+        protected += inventory[name]["params"] // channels * retained
+        bits += inventory[name]["params"] * fraction * (16 - w)
         selected += inventory[name]["params"]
         # A narrower weight alone cannot accelerate a BF16 multiply.
-        work += inventory[name]["macs"] * (1 - max(w, a) / 16)
+        work += inventory[name]["macs"] * fraction * (1 - max(w, a) / 16)
     return {
         "selected_params": selected,
+        "protected_params": protected,
         "weight_saving_fraction": bits
         / (16 * sum(x["params"] for x in inventory.values())),
         "mac_proxy_saving_fraction": work / sum(x["macs"] for x in inventory.values()),
@@ -189,6 +262,16 @@ def _trial(calibration, evaluate, phase, candidate):
 
 def _probes(inventory, pairs, grid):
     names = sorted(inventory, key=lambda n: (-inventory[n]["macs"], n))
+    fc2 = sorted(
+        (
+            n
+            for n in names
+            if n.startswith("backbone.blocks.") and n.endswith(".mlp.fc2")
+        ),
+        key=lambda n: int(n.split(".")[2]),
+        reverse=True,
+    )[:2]
+    names = fc2 + [n for n in names if n not in fc2]
     for factors in grid:
         for w, a in pairs:
             cfg = dict(weights=w, activations=a, **factors)
@@ -207,13 +290,11 @@ def sensitivity(
     clips=(1.0,),
     native_only: bool = False,
 ) -> list[dict]:
-    """Measure one layer at a time, visiting high-MAC layers first in each pass."""
-    _check(calibration, budget, "balanced")
+    """Probe the last two Winding FC2 layers first, then high-MAC layers."""
+    inventory = _check(calibration, budget, "balanced")
     grid = list(_factor_grid(alphas, clips))
     rows = []
-    for candidate in _probes(
-        calibration["layers"], _formats(formats, native_only), grid
-    ):
+    for candidate in _probes(inventory, _formats(formats, native_only), grid):
         if budget is not None and len(rows) >= budget:
             break
         rows.append(_trial(calibration, evaluate, "sensitivity", candidate))
@@ -248,7 +329,10 @@ def _priorities(rows, inventory, pairs, objective, native_only):
         name, cfg = next(iter(row["layers"].items()))
         if name not in inventory or (cfg["weights"], cfg["activations"]) not in pairs:
             continue
-        if native_only and cfg.get("activation_scale", "tensor") != "tensor":
+        if native_only and (
+            cfg.get("activation_scale", "tensor") != "tensor"
+            or cfg.get("protected_channels")
+        ):
             continue
         if not _valid(inventory[name], cfg):
             continue
@@ -285,14 +369,13 @@ def optimize(
     result. Emulation defaults to nominal bit costs. Sensitivity rows from a
     previous sweep are hints only. History omits repeated input_max vectors.
     """
-    _check(calibration, budget, objective)
+    inventory = _check(calibration, budget, objective)
     if budget is None:
         raise ValueError("optimization needs a finite budget")
     if baseline_ms is not None and not 0 < baseline_ms < math.inf:
         raise ValueError("invalid reference latency")
     if objective == "reference" or not budget:
         return {}, []
-    inventory = calibration["layers"]
     pairs = _formats(formats, native_only)
     grid = list(_factor_grid(alphas, clips))
     history, seen = [], set()
@@ -326,10 +409,32 @@ def optimize(
         test("seed", plan(groups[1], pairs[0], {}))
     if len(grid) > 1:
         test("calibrated", plan(preferred, pairs[0], grid[1]))
+    # Probe small, late subsets before expanding to the full backbone.
+    # Test scale rounding independently of channel protection.
+    smooth = next((g for g in grid if "smoothquant_alpha" in g), {})
+    if calibration["model"] == "winding":
+        target = preferred[-1:]
+        for name in reversed(preferred[-2:]):
+            test("isolated", plan([name], pairs[0], smooth))
+    else:
+        target = groups[min(1, len(groups) - 1)]
+    calibrated = plan(target, pairs[0], smooth)
+    if not native_only:
+        test("protected", _protect(inventory, calibrated, 64))
+    if calibration["model"] == "qual":
+        test("isolated", plan(target[-1:], pairs[0], {}))
     if len(groups) > 3:
         test("seed", plan(groups[2], pairs[0], {}))
     elif len(pairs) > 1:
         test("seed", plan(groups[min(1, len(groups) - 1)], pairs[1], {}))
+
+    if smooth:
+        test("calibrated", calibrated)
+        test("pow2", plan(target, pairs[0], dict(smooth, smoothquant_pow2=True)))
+    if not native_only:
+        test("protected", _protect(inventory, calibrated, 16))
+    if calibration["model"] == "winding":
+        test("isolated", plan(target, pairs[0], {}))
 
     probes = sensitivity_history or []
     if not probes:

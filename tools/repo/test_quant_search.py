@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from quant_search import expand, optimize, sensitivity
+from quant_search import expand, optimize, sensitivity, smoothing_control
 
 
 def calibration(model="winding"):
@@ -139,6 +139,59 @@ class SearchTests(unittest.TestCase):
         _, rows = optimize(c, success, budget=12)
         self.assertTrue(rows)
         self.assertFalse(any(row["phase"].startswith("p99") for row in rows))
+
+    def test_winding_fc2_and_phase_protection(self):
+        c = calibration()
+        names = ["backbone.blocks.9.mlp.fc2", "backbone.blocks.8.mlp.fc2"]
+        c["layers"]["head.phase"] = dict(c["layers"][names[0]], macs=10**12)
+        probes = sensitivity(c, success)
+        self.assertEqual([next(iter(r["layers"])) for r in probes[:2]], names)
+        _, rows = optimize(c, success, budget=80, sensitivity_history=probes)
+        self.assertEqual([list(r["layers"]) for r in rows[3:5]], [[n] for n in names])
+        for row in probes + rows:
+            self.assertNotIn("head.phase", row["layers"])
+
+    def test_protected_channels_and_accounting(self):
+        for model in ("qual", "winding"):
+            c = calibration(model)
+            for layer in c["layers"].values():
+                layer["input_max"][0] = 20
+                layer["weight_max"] = [0.01, 3] + [1] * 14
+            _, rows = optimize(c, success, formats="fp8", budget=12)
+            row = next(r for r in rows if r["phase"] == "protected")
+            for cfg in row["layers"].values():
+                self.assertEqual(cfg["protected_channels"], [1])
+                self.assertEqual(cfg["smoothquant_alpha"], 0.5)
+            cost = row["cost"]
+            self.assertEqual(cost["protected_params"], cost["selected_params"] // 16)
+            self.assertAlmostEqual(
+                cost["weight_saving_fraction"],
+                0.5 * 15 / 16 * len(row["layers"]) / len(c["layers"]),
+            )
+            _, packed = optimize(
+                c, success, native_only=True, budget=20, sensitivity_history=[row]
+            )
+            self.assertNotIn("protected_channels", json.dumps(packed))
+            layer["weight_max"] = [0.1]
+            with self.assertRaisesRegex(ValueError, "weight maxima"):
+                optimize(c, success)
+
+    def test_smoothing_control_and_pow2(self):
+        c = calibration()
+        _, rows = optimize(c, success, budget=12)
+        row = next(r for r in rows if r["phase"] == "pow2")
+        expanded = expand(c, row["layers"])
+        control = smoothing_control(expanded)
+        self.assertEqual(set(control), set(expanded))
+        for name, item in control.items():
+            self.assertTrue(item["smoothquant_pow2"])
+            self.assertEqual(item["input_max"], c["layers"][name]["input_max"])
+            self.assertEqual(item["weights"], "bf16")
+            self.assertEqual(item["activations"], "bf16")
+            self.assertEqual(expanded[name]["weights"], "fp8")
+        self.assertEqual(smoothing_control(rows[0]["layers"]), {})
+        _, rows = optimize(c, success, alphas=(), budget=12)
+        self.assertNotIn("smoothquant", json.dumps(rows))
 
     def test_latency(self):
         c = calibration()

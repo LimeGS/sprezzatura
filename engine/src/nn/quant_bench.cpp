@@ -86,6 +86,24 @@ void profile_tests() {
     check(metadata.at("layers").at("test").at("input_histogram").array().size() == 4080, "histogram width");
     check(metadata.at("layers").at("test").at("cost_ms").number() == 6 &&
           metadata.at("layers").at("test").at("cost_samples").size_value() == 4, "median layer cost");
+    check(!metadata.has("surface_input"), "Qual calibration includes Winding settings");
+    const auto raw_ct = surface_input("raw"), scaled_ct = surface_input("scaled");
+    check(input_floor(raw_ct) == 1.f && input_floor(scaled_ct) == 255.f, "wrong surface standardisation floor");
+    const auto raw_stats = parse_json(calibration_json({}, "winding", "cpu", "test", 32, "hash", 2, raw_ct));
+    const auto scaled_stats = parse_json(calibration_json({}, "winding", "cpu", "test", 32, "hash", 2));
+    check(raw_stats.at("surface_input").str() == "raw" && scaled_stats.at("surface_input").str() == "scaled",
+          "missing Winding input scale");
+    check_surface_input(raw_stats, raw_ct);
+    check_surface_input(scaled_stats, scaled_ct);
+    const auto legacy = parse_json(R"({"model":"winding"})");
+    check_surface_input(legacy, scaled_ct);
+    check(rejects([&] { check_surface_input(legacy, raw_ct); }) &&
+          rejects([&] { check_surface_input(raw_stats, scaled_ct); }) &&
+          rejects([&] { check_surface_input(scaled_stats, raw_ct); }), "accepted incompatible input scale");
+    check(rejects([&] { check_surface_input(parse_json(R"({"surface_input":"bad"})"), scaled_ct); }),
+          "accepted invalid input scale");
+    const auto inconsistent = parse_json(R"({"surface_input":"raw","settings":{"SPREZZATURA_NN_SURFACE_INPUT":"scaled"}})");
+    check(rejects([&] { check_surface_input(inconsistent, raw_ct); }), "accepted inconsistent Winding settings");
     obs.window_ms.pop_back();
     check(rejects([&] { calibration_json({{"test", obs}}, "qual", "cpu", "test", 64, "hash", 2); }),
           "accepted missing layer time");
@@ -165,6 +183,10 @@ void adapter_tests() {
         }
         return false;
     };
+    auto raw_input = raw.substr(0, 1) + R"("surface_input":"raw",)" + raw.substr(1);
+    check(rejected(raw_input), "legacy adapter reused with raw CT");
+    raw_input.insert(raw_input.find(R"("schema")"), R"("surface_input":"raw",)");
+    check(!rejected(raw_input), "matching raw adapter rejected");
     auto changed = raw;
     changed.replace(changed.find("fp8"), 3, "bf16");
     check(rejected(changed), "adapter reused across different profiles");
@@ -205,6 +227,7 @@ int main(int argc, char** argv) try {
     const std::string model = argv[2], mode = argv[5];
     const bool qual = model == "qual";
     check(qual || model == "winding", "bad model");
+    const auto input = qual ? SurfaceInput::scaled : configured_surface_input();
     const bool collecting = mode == "calibrate";
     const bool custom = mode == "profile" || mode == "--profile";
     check((argc == 6 && (mode == "bf16" || mode == "weights" || mode == "both")) ||
@@ -227,6 +250,7 @@ int main(int argc, char** argv) try {
     quant::OutputAdapter adapter;
     if (custom) {
         const auto profile = wf::flow::read_json(argv[6]);
+        if (!qual) check_surface_input(profile, input);
         check((!profile.has("reference_border") || !profile.at("reference_border").size_value()) &&
               (!profile.has("protect_phase") || !profile.at("protect_phase").boolean()),
               "use the paired study driver for protected maps");
@@ -247,6 +271,7 @@ int main(int argc, char** argv) try {
         policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256);
     }
     std::cerr << model << ' ' << mode << ' ' << b->describe() << '\n';
+    if (!qual) std::cerr << "surface_input " << input_name(input) << '\n';
     std::unique_ptr<Backend> fine;
     std::unique_ptr<QualNet> q;
     std::unique_ptr<SurfaceNet> w;
@@ -268,7 +293,7 @@ int main(int argc, char** argv) try {
             b->standardise(x, 10);
             outputs.push_back(b->fibre_probabilities(q->forward(x)));
         } else {
-            const auto maps = w->forward(x, 255.f);
+            const auto maps = w->forward(x, input_floor(input));
             outputs = {maps.band, maps.phase, b->orientation_normal(maps.orientation)};
             adapter.apply(*b, outputs[0], outputs[1]);
         }
@@ -289,7 +314,7 @@ int main(int argc, char** argv) try {
     }
     check(windows && std::cin.eof() && !std::cin.gcount(), "empty or partial input");
     if (stats) {
-        const auto data = quant::calibration_json(*stats, model, argv[1], b->describe(), side, ck.sha256, windows);
+        const auto data = quant::calibration_json(*stats, model, argv[1], b->describe(), side, ck.sha256, windows, input);
         std::ofstream out(argv[6]);
         out << data;
         out.close();

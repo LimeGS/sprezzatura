@@ -1,5 +1,6 @@
 #pragma once
 #include "../tensor.hpp"
+#include "surface_input.hpp"
 #include "wf/json.hpp"
 
 #include <algorithm>
@@ -151,11 +152,13 @@ inline std::shared_ptr<Observations> calibrate(Backend& b, const Weights& weight
 
 inline std::string calibration_json(const Observations& stats, const std::string& model,
                                     const std::string& device, const std::string& backend,
-                                    std::size_t side, const std::string& digest, std::size_t windows) {
+                                    std::size_t side, const std::string& digest, std::size_t windows,
+                                    SurfaceInput input = SurfaceInput::scaled) {
     using wf::flow::quote_json;
     std::ostringstream out;
-    out << std::setprecision(10) << "{\"schema\":\"sprezzatura-calibration-v1\",\"model\":" << quote_json(model)
-        << ",\"device\":" << quote_json(device) << ",\"backend\":" << quote_json(backend)
+    out << std::setprecision(10) << "{\"schema\":\"sprezzatura-calibration-v1\",\"model\":" << quote_json(model);
+    if (model == "winding") out << ",\"surface_input\":" << quote_json(input_name(input));
+    out << ",\"device\":" << quote_json(device) << ",\"backend\":" << quote_json(backend)
         << ",\"side\":" << side << ",\"checkpoint_sha256\":" << quote_json(digest)
         << ",\"windows\":" << windows << ",\"layers\":{";
     bool first = true;

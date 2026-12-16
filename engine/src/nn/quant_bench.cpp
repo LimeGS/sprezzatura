@@ -51,6 +51,19 @@ void profile_tests() {
     std::vector<float> values = {1,4096,1,4096};
     emulate_input(values, {1,2,1,1,2}, token);
     check(values[0] == 1 && values[1] == 4096, "FP8 token scales");
+    auto protected_rule = quant::parse(parse_json(R"({"weights":"fp8","activations":"fp8",
+        "protected_channels":[1],"smoothquant_alpha":1,"input_max":[3.5,7],"smoothquant_pow2":true})"), original);
+    check(protected_rule.smooth == std::vector<float>({4,1}), "dyadic scales and protected channels");
+    std::vector<float> channels = {4,4,1e8f,-1e8f,4,4,1e8f,-1e8f};
+    emulate_input(channels, {2,2,1,1,2}, protected_rule);
+    check(channels == std::vector<float>({1,1,1e8f,-1e8f,1,1,1e8f,-1e8f}), "protected activations");
+    Array taps{{2,2,1,1,2}, channels};
+    emulate_weight(taps, protected_rule);
+    check(taps.data == channels, "protected weights and taps");
+    check(rejects([&] { quant::parse(parse_json(R"({"weights":"fp8","activations":"fp8",
+        "protected_channels":[1,1]})"), original); }), "accepted duplicate channels");
+    check(rejects([&] { quant::parse(parse_json(R"({"weights":"fp8","activations":"fp8",
+        "protected_channels":[2]})"), original); }), "accepted invalid channel");
     Observation obs;
     obs.input_max.resize(2);
     obs.observe({1,2,1,1,2}, {1,-16,3,0});
@@ -81,6 +94,23 @@ void profile_tests() {
     layer.precision_name = "unlisted";
     (void)b->benchmark_apply(layer, input);
     check(states->begin()->second.calls == 1, "unlisted dispatch");
+    ws.begin()->second = original;
+    const auto fused = parse_json(R"({"model":"qual","device":"cpu","side":64,"checkpoint_sha256":"hash",
+        "fp32_qdq":true,"layers":{"encoder.stages.0.blocks.0.conv1.conv":{"weights":"bf16","activations":"fp8"}}})");
+    quant::install(*b, ws, fused, "qual", "cpu", 64, "hash");
+    layer = b->convolution(original, nullptr, {1,1,1}, {0,0,0}, false);
+    layer.precision_name = "encoder.stages.0.blocks.0.conv1.conv";
+    const float operands[] = {.71484375f,.5f};
+    const auto trial = b->upload({1,2,1,1,1}, operands);
+    // Repacking the dequantized input to BF16 first gives 2.765625 instead.
+    check(b->download(b->benchmark_apply(layer, trial))[0] == 2.75f, "extra operand rounding");
+    const auto control = parse_json(R"({"model":"qual","device":"cpu","side":64,"checkpoint_sha256":"hash",
+        "fp32_qdq":true,"layers":{"encoder.stages.0.blocks.0.conv1.conv":{"weights":"bf16","activations":"bf16",
+        "smoothquant_alpha":0.5,"input_max":[3.5,7]}}})");
+    quant::install(*b, ws, control, "qual", "cpu", 64, "hash");
+    check(ws.begin()->second.data == original.data &&
+          b->download(b->benchmark_apply(layer, trial)) == b->download(b->apply(layer, trial)),
+          "non-quantized SmoothQuant must fold to identity");
     ws.clear();
     check(rejects([&] { quant::install(*b, ws, doc, "qual", "cpu", 64, "hash"); }), "accepted unknown layer");
 }

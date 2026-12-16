@@ -65,6 +65,7 @@ struct Policy {
     float weight_clip = 1, activation_clip = 1;
     bool per_token = false;
     std::vector<float> smooth;
+    std::vector<std::size_t> protected_channels;
     std::shared_ptr<void> packed;
     std::size_t calls = 0, accelerated = 0;
 };
@@ -101,7 +102,10 @@ inline Policy parse(const Json& spec, const Array& w) {
         require(scale == "tensor" || (scale == "token" && p.activations == "fp8"), "bad activation scale");
         p.per_token = scale == "token";
     }
-    if (spec.has("smoothquant_alpha") && !spec.at("smoothquant_alpha").is_null()) {
+    const bool pow2 = spec.has("smoothquant_pow2") && spec.at("smoothquant_pow2").boolean();
+    const bool smooth = spec.has("smoothquant_alpha") && !spec.at("smoothquant_alpha").is_null();
+    require(!pow2 || smooth, "power-of-two scales need smoothing");
+    if (smooth) {
         const double alpha = spec.at("smoothquant_alpha").number();
         require(alpha >= 0 && alpha <= 1, "bad smoothing alpha");
         const auto& maxima = spec.at("input_max").array();
@@ -112,8 +116,21 @@ inline Policy parse(const Json& spec, const Array& w) {
             require(m >= 0 && m <= std::numeric_limits<float>::max(), "bad input maximum");
             // Keep dormant channels at identity. Bound the diagonal to avoid extreme rescaling.
             const auto s = m && wm[c] ? std::pow(m, alpha)/std::pow(double(wm[c]), 1-alpha) : 1.;
-            p.smooth.push_back(float(std::clamp(s, 1./4096, 4096.)));
+            const double bounded = std::clamp(s, 1./4096, 4096.);
+            p.smooth.push_back(float(pow2 ? std::exp2(std::round(std::log2(bounded))) : bounded));
         }
+    }
+    if (spec.has("protected_channels")) {
+        auto& channels = p.protected_channels;
+        for (const auto& j : spec.at("protected_channels").array()) {
+            const auto c = j.size_value();
+            require(c < w.shape.at(1), "protected channel out of bounds");
+            channels.push_back(c);
+            if (smooth) p.smooth[c] = 1;
+        }
+        std::sort(channels.begin(), channels.end());
+        require(std::adjacent_find(channels.begin(), channels.end()) == channels.end(), "duplicate channel");
+        require(channels.size() < w.shape.at(1), "cannot protect every channel");
     }
     return p;
 }
@@ -132,15 +149,46 @@ inline void rescale(std::span<float> values, const std::vector<float>& scale, st
     }
 }
 
+// Keep protected channels out of every clipping and scale reduction. Leave
+// their places in each NVFP4 block intact so the remaining groups stay aligned.
+template<class Quantize>
+inline void with_protection(std::span<float> a, std::size_t channels, std::size_t stride,
+                            const Policy& p, Quantize quantize) {
+    if (p.protected_channels.empty()) {
+        quantize();
+        return;
+    }
+    require(stride && channels && a.size()%(channels*stride) == 0 &&
+            p.protected_channels.back() < channels, "wrong protected operand shape");
+    std::vector<float> saved;
+    saved.reserve(a.size()/channels*p.protected_channels.size());
+    const auto visit = [&](auto op) {
+        for (std::size_t i = 0; i < a.size(); i += channels*stride)
+            for (auto c : p.protected_channels)
+                for (float& v : a.subspan(i+c*stride, stride)) op(v);
+    };
+    visit([&](float& v) {
+        require(std::isfinite(v), "nonfinite protected channel");
+        saved.push_back(v);
+        v = 0;
+    });
+    quantize();
+    std::size_t next = 0;
+    visit([&](float& v) { v = saved[next++]; });
+}
+
 inline void emulate_weight(Array& w, const Policy& p) {
     if (p.weights == "bf16") return;
     const std::size_t rows = w.shape.at(0), width = w.data.size()/rows;
-    for (std::size_t i = 0; i < rows; ++i) {
-        std::span<float> row(w.data.data()+i*width, width);
-        clip(row, p.weight_clip);
-        if (p.weights == "fp8") fp8(row);
-    }
-    if (p.weights == "nvfp4") nvfp4(w.data, rows, w.shape.at(1), width/w.shape.at(1));
+    const auto channels = w.shape.at(1);
+    with_protection(w.data, channels, width/channels, p, [&] {
+        for (std::size_t i = 0; i < rows; ++i) {
+            std::span<float> row(w.data.data()+i*width, width);
+            clip(row, p.weight_clip);
+            if (p.weights == "fp8") fp8(row);
+        }
+        if (p.weights == "nvfp4") nvfp4(w.data, rows, channels, width/channels);
+    });
 }
 
 inline void emulate_input(std::span<float> a, const Shape& s, const Policy& p) {
@@ -148,20 +196,22 @@ inline void emulate_input(std::span<float> a, const Shape& s, const Policy& p) {
     require(a.size() == s.count() && (p.smooth.empty() || p.smooth.size() == s.c), "wrong activation shape");
     rescale(a, p.smooth, v, true);
     if (p.activations == "bf16") return;
-    if (p.per_token) {
-        std::vector<float> row(s.c);
-        for (std::size_t n = 0; n < s.n; ++n) for (std::size_t j = 0; j < v; ++j) {
-            auto* base = a.data()+n*s.c*v+j;
-            for (std::size_t c = 0; c < s.c; ++c) row[c] = base[c*v];
-            clip(row, p.activation_clip);
-            fp8(row);
-            for (std::size_t c = 0; c < s.c; ++c) base[c*v] = row[c];
+    with_protection(a, s.c, v, p, [&] {
+        if (p.per_token) {
+            std::vector<float> row(s.c);
+            for (std::size_t n = 0; n < s.n; ++n) for (std::size_t j = 0; j < v; ++j) {
+                auto* base = a.data()+n*s.c*v+j;
+                for (std::size_t c = 0; c < s.c; ++c) row[c] = base[c*v];
+                clip(row, p.activation_clip);
+                fp8(row);
+                for (std::size_t c = 0; c < s.c; ++c) base[c*v] = row[c];
+            }
+        } else {
+            clip(a, p.activation_clip);
+            if (p.activations == "fp8") fp8(a);
+            else nvfp4(a, s.n, s.c, v);
         }
-    } else {
-        clip(a, p.activation_clip);
-        if (p.activations == "fp8") fp8(a);
-        else nvfp4(a, s.n, s.c, v);
-    }
+    });
 }
 
 using Policies = std::map<std::string, Policy>;
@@ -175,11 +225,19 @@ inline std::shared_ptr<Policies> install(Backend& b, Weights& weights, const Jso
     require(!accelerate, "GPU acceleration unavailable in this build");
 #endif
     require(!accelerate || device.starts_with("cuda:"), "GPU acceleration requires cuda:N");
+    // Older profiles explicitly retain their original BF16 upload semantics.
+    const bool fp32_qdq = profile.has("fp32_qdq") && profile.at("fp32_qdq").boolean();
+    require(!fp32_qdq || (device == "cpu" && b.describe().starts_with("cpu reference")),
+            "FP32 Q/DQ operands require the CPU reference backend");
     auto policies = std::make_shared<Policies>();
     for (const auto& [name, spec] : profile.at("layers").object()) {
         const auto key = name + ".weight";
         require(target(key, model == "qual") && weights.contains(key), "unknown layer " + name);
-        policies->emplace(name, parse(spec, weights.at(key)));
+        auto p = parse(spec, weights.at(key));
+        require(!accelerate || p.protected_channels.empty(), "packed kernels cannot protect channels");
+        // Fold the inverse transforms analytically when neither side rounds.
+        if (fp32_qdq && p.weights == "bf16" && p.activations == "bf16") p.smooth.clear();
+        policies->emplace(name, std::move(p));
     }
     for (auto& [name, p] : *policies) {
         auto& w = weights.at(name + ".weight");
@@ -190,7 +248,7 @@ inline std::shared_ptr<Policies> install(Backend& b, Weights& weights, const Jso
 #endif
         emulate_weight(w, p);
     }
-    b.benchmark_dispatch = [policies, &b](const Layer& layer, const Tensor& x) {
+    b.benchmark_dispatch = [policies, fp32_qdq, &b](const Layer& layer, const Tensor& x) {
         auto it = policies->find(layer.precision_name);
         if (it == policies->end()) return b.apply(layer, x);
         auto& p = it->second;
@@ -207,6 +265,9 @@ inline std::shared_ptr<Policies> install(Backend& b, Weights& weights, const Jso
         if (p.activations == "bf16" && p.smooth.empty()) return b.apply(layer, x);
         auto values = b.download(x);
         emulate_input(values, x.shape, p);
+        // The CPU convolution accepts FP32 channel-first inputs. Quantize
+        // directly from X/S and round only the final convolution output to BF16.
+        if (fp32_qdq) return b.apply(layer, b.exact(x.shape, values.data()));
         return b.apply(layer, b.upload(x.shape, values.data()));
     };
     return policies;

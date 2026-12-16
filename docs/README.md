@@ -142,6 +142,7 @@ Interfaces, file formats and contracts. The [engine API reference](api.md) is ge
 - [Native prepared-row pilot](ref/native.md)
 - [Native scientific worker](ref/native-worker.md)
 - [Local workflow tools over MCP](ref/native-mcp.md)
+- [C++20 engineering, SEI CERT, and MISRA C++ coding standards](ref/coding-standards.md)
 - [Shared terminology](glossary.md)
 - [Native interfaces and recovery](specs/interfaces.md)
 - [Numerical operators, field solvers and scientific evidence](specs/science.md)

@@ -66,7 +66,7 @@ void check_crop(const Field& p, const Box& box, bool guard) {
         require(std::isfinite(h) && h > 0, "invalid energy spacing");
     for (Index i = 0; i < p.nodes; ++i) {
         require(std::isfinite(p.weights[i]) && p.weights[i] > 0, "invalid energy weights");
-        for (int k = 0; k < 3; ++k)
+        for (Index k = 0; k < 3; ++k)
             require(std::isfinite(p.target_xyz[3 * i + k]), "invalid energy target");
     }
 }
@@ -120,7 +120,7 @@ template<class Lift>
 auto flux_at(const Field& p, const double* values, Index node, Lift lift) {
     decltype(lift(0.0)) result{};
     Index stride = 1;
-    for (int k = 0; k < 3; ++k) {
+    for (Index k = 0; k < 3; ++k) {
         const auto dim = p.shape_zyx[2 - k], coord = (node / stride) % dim;
         const auto flux = [&](Index a, Index b) {
             const auto mean = lift(p.target_xyz[3 * a + k]) * 0.5 + lift(p.target_xyz[3 * b + k]) * 0.5;
@@ -438,13 +438,15 @@ void verify_crop(const Field& p, const Field& reference, const Box& box,
                 const auto x = i % p.shape_zyx[2];
                 const auto zy = i / p.shape_zyx[2];
                 const auto z = zy / p.shape_zyx[1], y = zy % p.shape_zyx[1];
-                const Key node = (((z + box.origin[0]) * box.grid[1] + y + box.origin[1]) *
-                                  box.grid[2]) + x + box.origin[2];
+                const auto node = static_cast<Key>(
+                    (((z + box.origin[0]) * box.grid[1] + y + box.origin[1]) * box.grid[2]) +
+                    x + box.origin[2]);
                 // Both inventories are monotone. Search only when a gap
                 // between X runs skips one or more reaction nodes.
                 if (reactions.keys[cursor] < node)
-                    cursor = std::lower_bound(reactions.keys + cursor, reactions.keys + reactions.count,
-                                              node) - reactions.keys;
+                    cursor = static_cast<Index>(
+                        std::lower_bound(reactions.keys + cursor, reactions.keys + reactions.count,
+                                         node) - reactions.keys);
                 if (cursor < reactions.count && reactions.keys[cursor] == node) {
                     const auto add = [cursor](Interval a, const double* data) {
                         const Interval b{data[cursor * 2], data[cursor * 2 + 1]};
@@ -501,7 +503,7 @@ extern "C" int wf_energy_keys_v1(const Rows* rows, Key* keys, Index capacity, In
             if (rows->weights[j / rows->width] && rows->coefficients[j]) keys[n++] = rows->nodes[j];
         if (n) {
             std::sort(keys, keys + n);
-            n = std::unique(keys, keys + n) - keys;
+            n = static_cast<Index>(std::unique(keys, keys + n) - keys);
         }
         *count = n;
     });
@@ -521,7 +523,7 @@ extern "C" int wf_energy_reaction_v1(const Rows* rows, const Key* keys, Index co
             require(count, "missing energy nodes");
             const auto key = std::lower_bound(keys, keys + count, rows->nodes[j]);
             require(key != keys + count && *key == rows->nodes[j], "missing energy node");
-            terms.mapped[j] = key - keys;
+            terms.mapped[j] = static_cast<Index>(key - keys);
         }
         if (!count) return;
         require(terms.rows, "unexpected reaction keys");

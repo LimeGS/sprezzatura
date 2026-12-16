@@ -14,9 +14,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -84,15 +86,24 @@ public:
     }
     void write(const std::filesystem::path& directory) const {
         const auto path = directory/("timing-"+std::to_string(::getpid())+".json");
-        if (std::filesystem::exists(path)) return;
-        std::ofstream out(path);
-        out << "{\"batches\":" << batches << ",\"windows\":" << windows << ",\"seconds\":{";
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd < 0) return;
+        std::string json = "{\"batches\":" + std::to_string(batches) + ",\"windows\":" + std::to_string(windows) +
+                           ",\"seconds\":{";
         char text[64];
         for (std::size_t i = 0; i < seconds.size(); ++i) {
-            std::snprintf(text, sizeof text, "%.6f", seconds[i].second);
-            out << (i ? "," : "") << '"' << seconds[i].first << "\":" << text;
+            (void)std::snprintf(text, sizeof text, "%.6f", seconds[i].second);
+            json += (i ? "," : "") + std::string("\"") + seconds[i].first + "\":" + text;
         }
-        out << "}}";
+        json += "}}";
+        std::size_t off = 0;
+        while (off < json.size()) {
+            const ssize_t n = ::write(fd, json.data() + off, json.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            off += std::size_t(n);
+        }
+        (void)::close(fd);
     }
 };
 
@@ -144,7 +155,8 @@ int fibres(const std::vector<std::string>& a) {
     while (host.receive(head, 1, true)) {
         stages.start();  // the wait for the host is not a stage
         host.receive(head+1, 4);
-        const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
+        const std::size_t count = std::size_t(head[1]) | (std::size_t(head[2]) << 8) |
+                                  (std::size_t(head[3]) << 16) | (std::size_t(head[4]) << 24);
         require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
         host.receive(raw.data(), count*size);
         stages.mark("receive");
@@ -165,6 +177,7 @@ int fibres(const std::vector<std::string>& a) {
                         const float* values = node.position;
                         for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
                     }
+                    require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
                     const auto n = std::uint32_t(nodes.size());
                     const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
                                                   (unsigned char)(n >> 24)};
@@ -306,7 +319,7 @@ int winding_identity(const std::vector<std::string>& a) {
     const auto data = Json(std::move(identity)).dump();
     require(data.size() <= 65536, "winding identity too long");
     unsigned char length[4];
-    for (int i = 0; i < 4; ++i) length[i] = static_cast<unsigned char>(data.size() >> (8*i));
+    for (std::size_t i = 0; i < 4; ++i) length[i] = static_cast<unsigned char>(data.size() >> (8*i));
     Host host;
     host.send(length, sizeof length);
     host.send(data.data(), data.size());
@@ -387,7 +400,7 @@ struct Winding {
         // Weights: the model state, then the averaged parameters of the same name and shape.
         std::map<std::string, Array> weights;
         const auto clean = [](std::string name) {
-            for (std::size_t at; (at = name.find("_orig_mod.")) != std::string::npos;) name.erase(at, 10);
+            for (std::size_t at = 0; (at = name.find("_orig_mod.")) != std::string::npos;) name.erase(at, 10);
             return name;
         };
         bool prefixed = false;
@@ -479,7 +492,8 @@ int winding(const std::vector<std::string>& a) {
     while (host.receive(head, 1, true)) {
         stages.start();
         host.receive(head+1, 4);
-        const std::size_t count = head[1] | head[2] << 8 | head[3] << 16 | std::size_t(head[4]) << 24;
+        const std::size_t count = std::size_t(head[1]) | (std::size_t(head[2]) << 8) |
+                                  (std::size_t(head[3]) << 16) | (std::size_t(head[4]) << 24);
         require(head[0] == 'B' && count >= 1 && count <= batch, "invalid stream request");
         std::vector<Request> windows(count);
         for (auto& w : windows) {
@@ -487,10 +501,11 @@ int winding(const std::vector<std::string>& a) {
             host.receive(raw, 16);
             std::uint32_t values[4];
             for (int i = 0; i < 4; ++i)
-                values[i] = raw[4*i] | raw[4*i+1] << 8 | raw[4*i+2] << 16 | std::uint32_t(raw[4*i+3]) << 24;
-            for (int i = 0; i < 3; ++i) {
+                values[i] = std::uint32_t(raw[4*i]) | (std::uint32_t(raw[4*i+1]) << 8) |
+                            (std::uint32_t(raw[4*i+2]) << 16) | (std::uint32_t(raw[4*i+3]) << 24);
+            for (std::size_t i = 0; i < 3; ++i) {
                 require(values[i] >= 2 && values[i] <= 1024, "invalid winding window");
-                w.shape[std::size_t(i)] = values[i];
+                w.shape[i] = values[i];
             }
             require(values[3] <= 1, "invalid winding window");
             w.air = values[3];
@@ -503,7 +518,7 @@ int winding(const std::vector<std::string>& a) {
             if (windows[i].air) {
                 WindingNodes empty;
                 std::size_t nodes = 1;
-                for (int k = 0; k < 3; ++k) nodes *= empty.nodes[std::size_t(k)] = (windows[i].shape[std::size_t(k)]+ratio-1)/ratio;
+                for (std::size_t k = 0; k < 3; ++k) nodes *= empty.nodes[k] = (windows[i].shape[k]+ratio-1)/ratio;
                 empty.channels = model.channels;
                 empty.surface_prob.assign(nodes, 0);
                 empty.phase.assign(nodes, 0);
@@ -585,6 +600,7 @@ int ridge(const std::vector<std::string>& a) {
     auto backend = make_backend(a[1], "fp32", "first");
     const auto p = backend->upload({1, 2, width, width, width}, values.data());
     for (const auto& nodes : backend->ridge_nodes(p, 0, border, {})) {
+        require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
         const auto n = std::uint32_t(nodes.size());
         std::cout.write(reinterpret_cast<const char*>(&n), 4);
         std::cout.write(reinterpret_cast<const char*>(nodes.data()), std::streamsize(nodes.size()*sizeof(flow::RidgeNode)));

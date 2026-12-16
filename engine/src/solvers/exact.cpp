@@ -44,8 +44,16 @@ public:
     Integer(const Integer& other) : value(BN_dup(other.get()), BN_free) {
         if (!value) throw std::bad_alloc();
     }
+    Integer& operator=(const Integer& other) {
+        if (this != &other) {
+            Integer copy(other);
+            *this = std::move(copy);
+        }
+        return *this;
+    }
     Integer(Integer&&) noexcept = default;
     Integer& operator=(Integer&&) noexcept = default;
+    ~Integer() = default;
     const BIGNUM* get() const { return value.get(); }
     BIGNUM* get() { return value.get(); }
     int bits() const { return BN_num_bits(get()); }
@@ -96,7 +104,7 @@ struct Scale {
     static std::pair<BN_ULONG, int> parts(double x) {
         require(std::isfinite(x), "nonfinite exact operand");
         if (x == 0) return {0, 0};
-        int exponent;
+        int exponent = 0;
         const auto mantissa = static_cast<BN_ULONG>(std::ldexp(std::frexp(std::abs(x), &exponent), 53));
         const auto zeros = std::countr_zero(mantissa);
         return {mantissa >> zeros, exponent - 53 + zeros};

@@ -47,14 +47,14 @@ class InputBuffer final : public std::streambuf {
     int_type underflow() override {
         auto count = std::min(buffer_.size(), size_ - position_);
         // At the original EOF, one additional byte would indicate growth.
-        ssize_t n;
+        ssize_t n = 0;
         do {
-            n = pread(file_.fd, buffer_.data(), count ? count : 1, position_);
+            n = pread(file_.fd, buffer_.data(), count ? count : 1, static_cast<off_t>(position_));
         } while (n < 0 && errno == EINTR);
         if (n < 0) throw std::system_error(errno, std::generic_category(), "read");
         if (!count && !n) return traits_type::eof();
         if (!count || !n) throw std::runtime_error("file size changed");
-        position_ += n;
+        position_ += static_cast<std::size_t>(n);
         setg(buffer_.data(), buffer_.data(), buffer_.data() + n);
         return traits_type::to_int_type(*gptr());
     }
@@ -71,7 +71,7 @@ public:
 
     std::string read_all() {
         std::string result(size_, '\0');
-        if (sgetn(result.data(), size_) != static_cast<std::streamsize>(size_)
+        if (sgetn(result.data(), static_cast<std::streamsize>(size_)) != static_cast<std::streamsize>(size_)
             || sgetc() != traits_type::eof()) throw std::runtime_error("short read");
         return result;
     }
@@ -85,7 +85,7 @@ template<class V> V read_seed(const Problem& p, const char* path) {
     const auto expected = "WFSEED1 " + p.digest() + "\n";
     InputBuffer input(AT_FDCWD, path, expected.size() + p.nodes() * sizeof(double));
     std::string header(expected.size(), '\0');
-    if (input.sgetn(header.data(), header.size()) != static_cast<std::streamsize>(header.size())
+    if (input.sgetn(header.data(), static_cast<std::streamsize>(header.size())) != static_cast<std::streamsize>(header.size())
         || header != expected) throw std::invalid_argument("seed problem mismatch");
     V x(p.nodes());
     for (std::size_t i = 0; i < p.nodes(); ++i) {
@@ -106,7 +106,7 @@ void write_all(int fd, std::string_view bytes) {
         const auto n = write(fd, bytes.data(), bytes.size());
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) throw std::runtime_error("checkpoint write failed");
-        bytes.remove_prefix(n);
+        bytes.remove_prefix(static_cast<std::size_t>(n));
     }
 }
 
@@ -181,9 +181,10 @@ class HashBuffer final : public std::streambuf {
     std::array<char, 16384> bytes_;
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx_{EVP_MD_CTX_new(), &EVP_MD_CTX_free};
     int_type overflow(int_type ch) override {
-        if (EVP_DigestUpdate(ctx_.get(), pbase(), pptr() - pbase()) != 1)
+        const auto buffered = static_cast<std::size_t>(pptr() - pbase());
+        if (EVP_DigestUpdate(ctx_.get(), pbase(), buffered) != 1)
             return traits_type::eof();
-        if (fd_ >= 0) write_all(fd_, std::string_view(pbase(), pptr() - pbase()));
+        if (fd_ >= 0) write_all(fd_, std::string_view(pbase(), buffered));
         setp(bytes_.data(), bytes_.data() + bytes_.size());
         if (!traits_type::eq_int_type(ch, traits_type::eof())) sputc(traits_type::to_char_type(ch));
         return traits_type::not_eof(ch);
@@ -261,6 +262,8 @@ struct Session::Lease {
     std::string current, problem;
     std::size_t cursor = 0, width = 0, factor = 0, levels = 0;
 
+    Lease(const Lease&) = delete;
+    Lease& operator=(const Lease&) = delete;
     Lease(const char* path, bool create, bool reader)
         : read_only(reader), fresh(create), target(std::filesystem::absolute(path)) {
         if (!target.has_filename()) target = target.parent_path();
@@ -389,7 +392,7 @@ template<class S> S Session::restart_state(const Problem& p, const std::string& 
     std::lock_guard lock(lease_->access);
     lease_->check_owner();
     if (!lease_->read_only) throw std::logic_error("restart requires a read-only source");
-    std::size_t cursor;
+    std::size_t cursor = 0;
     auto field = [&] {
         auto old = decode<S>(p, hash);
         cursor = old.iterations;
@@ -423,7 +426,7 @@ template<class S> S Session::decode(const Problem& p, const std::string& hash) c
     };
     auto count = [&](char separator) {
         const auto word = token(separator);
-        std::size_t value;
+        std::size_t value = 0;
         const auto end = word.data() + word.size();
         const auto [ptr, ec] = std::from_chars(word.data(), end, value);
         if (ec != std::errc{} || ptr != end) throw std::runtime_error("invalid checkpoint count");
@@ -447,7 +450,7 @@ template<class S> S Session::decode(const Problem& p, const std::string& hash) c
     S s{iterations, V(p.nodes()), V(p.nodes()), V(p.nodes())};
     for (auto* v : {&s.field, &s.residual, &s.direction}) {
         for (std::size_t i = 0; i < v->size(); ++i) {
-            double x;
+            double x = 0.0;
             const auto word = token(' ');
             if (word.size() > 24 || !parse_decimal(word, x))
                 throw std::runtime_error("invalid checkpoint value");

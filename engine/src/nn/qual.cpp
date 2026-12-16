@@ -22,7 +22,7 @@ QualNet::QualNet(Backend& backend, const std::map<std::string, Array>& weights) 
         const auto& weight = get(name + ".conv.weight");
         check(weight.shape.size() == 5, name + " is not a 3D convolution");
         std::array<int, 3> pad;
-        for (int a = 0; a < 3; ++a) {
+        for (std::size_t a = 0; a < 3; ++a) {
             check(weight.shape[2+a]%2 == 1, name + " has an even kernel");
             pad[a] = int(weight.shape[2+a]/2);
         }
@@ -46,7 +46,7 @@ QualNet::QualNet(Backend& backend, const std::map<std::string, Array>& weights) 
     for (std::size_t s = 1; s < count; ++s) {
         const auto& up = get("decoder.transpconvs." + std::to_string(count-1-s) + ".weight");
         check(up.shape.size() == 5, "invalid transposed convolution");
-        for (int a = 0; a < 3; ++a) {
+        for (std::size_t a = 0; a < 3; ++a) {
             strides[s][a] = int(up.shape[2+a]);
             check(strides[s][a] >= 1 && strides[s][a] <= 4, "unsupported stride");
             total[a] *= std::size_t(strides[s][a]);

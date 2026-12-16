@@ -29,13 +29,15 @@ class Profiled final : public Backend {
 
 public:
     explicit Profiled(std::unique_ptr<Backend> inner) : inner_(std::move(inner)) {}
+    Profiled(const Profiled&) = delete;
+    Profiled& operator=(const Profiled&) = delete;
     ~Profiled() override {
         double total = 0;
         for (const auto& [name, entry] : times_) total += entry.first;
-        std::fprintf(stderr, "sprezzatura-nn profile of %s: %.3f s in device operations\n", inner_->describe().c_str(), total);
+        (void)std::fprintf(stderr, "sprezzatura-nn profile of %s: %.3f s in device operations\n", inner_->describe().c_str(), total);
         for (const auto& [name, entry] : times_)
-            std::fprintf(stderr, "  %-20s %9.3f s %5.1f %% %8zu calls\n", name.c_str(), entry.first,
-                         total > 0 ? 100*entry.first/total : 0.0, entry.second);
+            (void)std::fprintf(stderr, "  %-20s %9.3f s %5.1f %% %8zu calls\n", name.c_str(), entry.first,
+                               total > 0 ? 100*entry.first/total : 0.0, entry.second);
     }
     std::string describe() const override { return inner_->describe() + ", profiled"; }
 

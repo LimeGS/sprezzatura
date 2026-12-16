@@ -53,6 +53,7 @@
 #include <fstream>
 #include <map>
 #include <iostream>
+#include <ostream>
 #include <set>
 #include <stdexcept>
 #ifdef __APPLE__
@@ -94,9 +95,9 @@ void signal_stop(int sig) {
     if (stopped.exchange(sig,std::memory_order_relaxed)) {
         struct sigaction dfl{};
         dfl.sa_handler=SIG_DFL;
-        sigemptyset(&dfl.sa_mask);
-        ::sigaction(sig,&dfl,nullptr);
-        ::raise(sig);
+        (void)sigemptyset(&dfl.sa_mask);
+        (void)::sigaction(sig,&dfl,nullptr);
+        (void)::raise(sig);
         errno=saved_errno;
         return;
     }
@@ -238,7 +239,9 @@ struct Args {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once") value="true";
             else {
-                if (!key.starts_with("--") || ++i>=argc || std::string_view(argv[i]).starts_with("--"))
+                if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
+                ++i;
+                if (i>=argc || std::string_view(argv[i]).starts_with("--"))
                     throw Error("expected --key value, got "+key);
                 value=argv[i];
             }
@@ -271,7 +274,7 @@ std::string model_worker(Args& args) {
     self="/proc/self/exe";
 #elif defined(__APPLE__)
     std::uint32_t n=0;
-    _NSGetExecutablePath(nullptr,&n);
+    (void)_NSGetExecutablePath(nullptr,&n);
     std::string path(n,'\0');
     if (_NSGetExecutablePath(path.data(),&n)==0) self=path.c_str();
 #endif
@@ -364,8 +367,7 @@ std::string demo(const Path& path) {
     return verify(o);
 }
 
-std::string reported;
-int emit_to(std::ostream& out,const std::string& json,int code) {
+int emit_to(std::ostream& out,std::string& reported,const std::string& json,int code) {
     out << json << '\n' << std::flush;
     if (!out) throw std::runtime_error("cannot write result");
     if (events::active()) {
@@ -374,7 +376,9 @@ int emit_to(std::ostream& out,const std::string& json,int code) {
             const auto value=parse_json(json);
             if (value.is_object() && value.has("status") && value.at("status").is_string())
                 reported=value.at("status").str();
-        } catch (const std::exception&) {}
+        } catch (const std::exception&) {
+            reported.clear();
+        }
     }
     return stopped.load()?128+stopped.load():code;
 }
@@ -391,13 +395,14 @@ void start_log(const std::string& command,const Path& output) {
         std::cerr << "sprezzatura: " << e.what() << '\n';
     }
 }
-int dispatch(int argc,char** argv,std::ostream& out);
+int dispatch(int argc,char** argv,std::ostream& out,std::string& reported);
 } // namespace
 
 #ifndef SPREZZATURA_SDK
 int main(int argc,char** argv) {
+    std::string reported;
     try {
-        const int code=dispatch(argc,argv,std::cout);
+        const int code=dispatch(argc,argv,std::cout,reported);
         events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
         return code;
     } catch (const std::exception& e) {
@@ -416,7 +421,7 @@ int main(int argc,char** argv) {
 #endif
 
 namespace {
-int dispatch(int argc,char** argv,std::ostream& out) {
+int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
         out << help;
         return 0;
@@ -429,7 +434,7 @@ int dispatch(int argc,char** argv,std::ostream& out) {
         return prepared_main(argc-1,argv+1);
 #endif
     }
-    const auto emit=[&out](const std::string& json,int code=0) { return emit_to(out,json,code); };
+    const auto emit=[&out,&reported](const std::string& json,int code=0) { return emit_to(out,reported,json,code); };
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");
@@ -508,7 +513,7 @@ int dispatch(int argc,char** argv,std::ostream& out) {
     if (command=="doctor") {
         args.check();
         return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
-                    +quote_json(binary_hash())+"}");
+                        +quote_json(binary_hash())+"}");
     }
     if (command=="hash" || command=="inspect" || command=="verify-tifxyz") {
         auto path=fs::canonical(args.take("--source"));
@@ -548,7 +553,10 @@ int dispatch(int argc,char** argv,std::ostream& out) {
             out << events::describe(view) << '\n' << std::flush;
             if (!out) throw std::runtime_error("cannot write result");
             if (!open) return code;
-            for (double waited=0; waited<interval && !stopped.load(); waited+=0.05)
+            const auto deadline=std::chrono::steady_clock::now()+
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(interval));
+            while (std::chrono::steady_clock::now()<deadline && !stopped.load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             if (stopped.load()) return 128+stopped.load();
         }
@@ -752,9 +760,8 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
     }
     stopped.store(0);
     int code=1;
-    std::string out, failure;
+    std::string out, failure, reported;
     try {
-        reported.clear();
         std::vector<std::string> owned{"sprezzatura"};
         owned.reserve(count+1);
         for (size_t i=0;i<count;++i) owned.emplace_back(args[i]);
@@ -765,7 +772,7 @@ SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** e
         std::ostringstream output;
         output.imbue(std::locale::classic());
         try {
-            code=dispatch(static_cast<int>(owned.size()),argv.data(),output);
+            code=dispatch(static_cast<int>(owned.size()),argv.data(),output,reported);
             events::close(code==0?"ok":code>128?"signal":"incomplete",code,reported);
         } catch (const std::exception& e) {
             const auto kind=error_class(e), text=error_text(e);

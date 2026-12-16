@@ -184,7 +184,7 @@ double Type::decode(const unsigned char* ptr) const {
 }
 
 void Type::encode(double v, unsigned char* ptr) const {
-    std::uint64_t bits;
+    std::uint64_t bits = 0;
     if (kind == 'f') {
         if (width == 8) bits = std::bit_cast<std::uint64_t>(v);
         else {
@@ -297,9 +297,9 @@ Header npy(View raw, std::size_t size) {
     constexpr unsigned char magic[] = {147, 'N', 'U', 'M', 'P', 'Y'};
     require(raw.size() >= 10 && std::equal(std::begin(magic), std::end(magic), raw.begin())
             && raw[6] >= 1 && raw[6] <= 3 && raw[7] == 0, "unsupported NPY header");
-    const std::size_t width = raw[6] == 1 ? 2 : 4;
+    const unsigned width = raw[6] == 1 ? 2u : 4u;
     const auto length = number(raw, 8, width);
-    const auto offset = 8 + width + length;
+    const auto offset = 8 + std::size_t{width} + length;
     require(length > 0 && length <= max_header && offset <= raw.size() && offset % 16 == 0
             && raw[offset - 1] == '\n', "invalid NPY header length");
     auto header = Literal({reinterpret_cast<const char*>(raw.data() + 8 + width), length - 1}).parse(offset);
@@ -429,7 +429,13 @@ Bytes inflate_exact(View input, std::size_t expected, int window) {
             "compressed array exceeds budget");
     z_stream stream{};
     require(inflateInit2(&stream, window) == Z_OK, "cannot initialize inflater");
-    struct End { z_stream* stream; ~End() { inflateEnd(stream); } } end{&stream};
+    struct End {
+        z_stream* stream;
+        explicit End(z_stream* s) : stream(s) {}
+        End(const End&) = delete;
+        End& operator=(const End&) = delete;
+        ~End() { inflateEnd(stream); }
+    } end{&stream};
     stream.next_in = const_cast<unsigned char*>(input.data());
     stream.avail_in = static_cast<uInt>(input.size());
     Bytes result;
@@ -501,7 +507,9 @@ std::map<std::string, Member> directory(const File& file) {
                 && number(head, 8, 2) == method && number(head, 14, 4) == crc
                 && number(head, 26, 2) == length && extra <= 1024, "inconsistent NPZ headers");
         const auto metadata = file.read(local + 30, length + extra);
-        require(std::equal(metadata.begin(), metadata.begin() + length, entry.begin() + 46),
+        require(length <= metadata.size() &&
+                std::equal(metadata.begin(), metadata.begin() + static_cast<std::ptrdiff_t>(length),
+                           entry.begin() + 46),
                 "inconsistent NPZ filename");
         auto local_size = number(head, 22, 4);
         auto local_compressed = number(head, 18, 4);
@@ -553,8 +561,13 @@ void read_member(const File& file, const Member& member, Sink&& sink) {
     };
     z_stream stream{};
     if (member.method) require(inflateInit2(&stream, -MAX_WBITS) == Z_OK, "cannot initialize inflater");
-    struct End { z_stream* stream; ~End() { if (stream) inflateEnd(stream); } } end{
-        member.method ? &stream : nullptr};
+    struct End {
+        z_stream* stream;
+        explicit End(z_stream* s) : stream(s) {}
+        End(const End&) = delete;
+        End& operator=(const End&) = delete;
+        ~End() { if (stream) inflateEnd(stream); }
+    } end{member.method ? &stream : nullptr};
     while (consumed < member.compressed) {
         auto data = file.read(member.start + consumed, std::min(block, member.compressed - consumed));
         consumed += data.size();
@@ -596,13 +609,13 @@ PagedArchive unpack_npz(const Path& path, const Path& parent, std::initializer_l
         require(it != entries.end(), "missing NPZ key: " + name);
         const auto start = end;
         read_member(file, it->second, [&](Bytef* data, std::size_t size) {
-            scratch->transfer(true, end, data, size);
+            scratch->transfer(true, static_cast<off_t>(end), data, size);
             end += size;
         });
         const auto read = [scratch, start, size = end - start](std::size_t offset, std::size_t count) {
             require(offset <= size && count <= size - offset, "truncated array file");
             Bytes bytes(count);
-            scratch->transfer(false, start + offset, bytes.data(), count);
+            scratch->transfer(false, static_cast<off_t>(start + offset), bytes.data(), count);
             return bytes;
         };
         const auto size = end - start;
@@ -705,7 +718,7 @@ std::function<std::vector<double>(std::size_t)> arrays::npz_vectors(
     return [=](std::size_t index) {
         require(index < count, "NPZ vector index outside tile");
         std::size_t start = 0;
-        for (int d=2; d>=0; --d) {
+        for (std::size_t d = 3; d-- > 0;) {
             start += index % shape[d] * stride[last ? d : d+1];
             index /= shape[d];
         }

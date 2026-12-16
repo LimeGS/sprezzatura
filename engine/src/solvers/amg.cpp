@@ -154,7 +154,7 @@ Aggregates pairwise(const Matrix& a, std::size_t seed) {
             if (score < threshold[i]) continue;
             if (!join) {
                 const auto hash = std::min(i, j) * 2654435761ULL + std::max(i, j) * 97531ULL + seed * 7919;
-                score = multiply(score, 1 + (hash % 1000003) * (0.1 / 1000003.0));
+                score = multiply(score, 1 + static_cast<double>(hash % 1000003) * (0.1 / 1000003.0));
             }
             if (score >= top) {
                 choice = j;
@@ -218,7 +218,7 @@ struct Cholesky {
         lower.assign(a.size(), Vector(a.size()));
         double largest = 0;
         for (auto v : diagonal(a)) largest = std::max(largest, v);
-        const auto floor = multiply(largest, a.size() * std::numeric_limits<double>::epsilon());
+        const auto floor = multiply(largest, static_cast<double>(a.size()) * std::numeric_limits<double>::epsilon());
         for (std::size_t i = 0; i < a.size(); ++i) {
             for (std::size_t j = 0; j <= i; ++j) {
                 const auto it = a[i].find(j);
@@ -259,13 +259,13 @@ struct Bounds {
 };
 
 Bounds spectral(const Matrix& a, const Vector& scale, bool assembled) {
-    std::mt19937 rng(0);
+    std::mt19937 rng(0);  // NOLINT(cert-msc32-c,cert-msc51-cpp) deterministic CPU parity seed
     Vector x(a.size());
     double row_bound = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
         const std::uint64_t high = rng();
         const auto bits = (high << 32) | rng();
-        x[i] = 0.5 + (bits & ((1ULL << 53) - 1)) * 0x1p-53;
+        x[i] = 0.5 + static_cast<double>(bits & ((1ULL << 53) - 1)) * 0x1p-53;
         double sum = 0;
         for (auto [j, v] : a[i]) sum = checked(sum + std::abs(v));
         row_bound = std::max(row_bound, multiply(scale[i], sum));

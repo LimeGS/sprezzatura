@@ -31,6 +31,34 @@
       "complete_delivery_verified": false
     }
   },
+  "engine_hardening_wave2": {
+    "date": "2026-12-15",
+    "base": "cf6ab21286763801c7878c4535b7c94205e17926",
+    "platform": "Linux x86-64 CPU",
+    "contracts": ["C-SDK-022"],
+    "checks": {
+      "release_werror_fuzz_ctest": 103,
+      "workflow_sdk_package": "PASS",
+      "clang_tidy_hardened_tus": 50,
+      "asan_ubsan_fuzz_targeted_ctest": 19,
+      "tsan_concurrent_ctest": 10,
+      "coverage_subset_ctest": 6,
+      "gcov_line_coverage_pct": 17.04,
+      "gcov_lines_covered": 6635,
+      "gcov_lines_total": 38943,
+      "ci_workflows": "PASS",
+      "paths_test": "PASS"
+    },
+    "open_checks": [
+      "make docs-check (Doxygen 1.9+ unavailable on this VM)",
+      "CUDA build and tests (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Clang libFuzzer runtime (-DWF_LIBFUZZER=ON)",
+      "GitHub repository branch protection on main and second CPU runner"
+    ],
+    "qualified": false,
+    "scope": "Wave-2 mission-critical hardening: WF_TSAN, removal of global cout Capture, engine/fuzz harnesses, -Wconversion/-Wsign-conversion cleanup, .clang-tidy gate, safe_io openat/O_NOFOLLOW/O_NONBLOCK layer, modular 5-way wf_workflow partitioning, gcov coverage tooling, MISRA C++ deviation profile, and engine/src/nn hardening."
+  },
   "architecture_65": {
     "date": "2026-12-15",
     "pr": 65,

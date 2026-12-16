@@ -145,17 +145,12 @@ Features Backbone::forward(const Tensor& input) const {
     const std::array<std::size_t, 3> cells{s.d/8, s.h/8, s.w/8};
     x = b.tokens(b.benchmark_apply(final_proj, x), prefix_values, prefix_tokens);
     for (const auto& t : blocks) {
-        Tensor y = b.benchmark_apply(t.qkv, [&] {
-            auto normed = b.concatenate({x});
-            b.channel_norm(normed, t.norm1_weight, t.norm1_bias, TOKEN_EPS, Act::none);
-            return normed;
-        }());
+        Tensor y = b.benchmark_apply(t.qkv, b.normalised_copy(x, t.norm1_weight, t.norm1_bias, TOKEN_EPS));
         auto rotary = t.rotary;
         rotary.grid = cells;
         y = b.benchmark_apply(t.proj, b.attention(y, t.q_weight, t.k_weight, QK_EPS, rotary));
         b.add(x, y, t.gamma1, Act::none);
-        y = b.concatenate({x});
-        b.channel_norm(y, t.norm2_weight, t.norm2_bias, TOKEN_EPS, Act::none);
+        y = b.normalised_copy(x, t.norm2_weight, t.norm2_bias, TOKEN_EPS);
         y = b.benchmark_apply(t.fc2, b.gated(b.benchmark_apply(t.fc1, y)));
         b.add(x, y, t.gamma2, Act::none);
     }

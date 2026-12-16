@@ -80,6 +80,13 @@ public:
                       const Tensor* residual) override {
         timed("channel norm", [&] { inner_->channel_norm(x, weight, bias, eps, act, residual); return 0; });
     }
+    void instance_norm_add(Tensor& x, const Buffer& weight, const Buffer& bias, float eps,
+                           const Tensor& skip, float slope) override {
+        timed("instance norm + add", [&] { inner_->instance_norm_add(x, weight, bias, eps, skip, slope); return 0; });
+    }
+    Tensor normalised_copy(const Tensor& x, const Buffer& weight, const Buffer& bias, float eps) override {
+        return timed("channel norm copy", [&] { return inner_->normalised_copy(x, weight, bias, eps); });
+    }
     void activate(Tensor& x, Act act, float slope) override {
         timed("activate", [&] { inner_->activate(x, act, slope); return 0; });
     }

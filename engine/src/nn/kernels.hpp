@@ -148,6 +148,19 @@ struct FromBytes {
     WF_NN_FN void operator()(Size i) const { out.set(i, float(source[i])); }
 };
 
+// Contiguous storage needs no channel indexing or per-element type dispatch.
+struct UnpackBF16 {
+    const std::uint16_t* x;
+    float* out;
+    WF_NN_FN void operator()(Size i) const { out[i] = from_bf16(x[i]); }
+};
+
+struct PackBF16 {
+    const float* source;
+    std::uint16_t* x;
+    WF_NN_FN void operator()(Size i) const { x[i] = to_bf16(source[i]); }
+};
+
 struct Unpack {
     Span x;
     Map map;
@@ -216,10 +229,16 @@ struct Normalise {
     Act act;
     float slope;
     Span residual{nullptr, false};  // same shape and storage as x, or none
+    bool round_before_add = false;
     WF_NN_FN void operator()(Size i) const {
         const Size ci = map.channel(i), group = over(i, map.c*map.v)*groups + over(ci, map.c/groups);
+        apply(i, ci, group);
+    }
+    WF_NN_FN void apply(Size i, Size ci, Size group) const {
         float value = (x.get(i)-mean[group])*scale[group];
         if (weight) value = value*weight[ci] + bias[ci];
+        // Qual adds the skip after a BF16 store. The Winding decoder adds before rounding.
+        if (round_before_add && x.half) value = from_bf16(to_bf16(value));
         if (residual.data) value += residual.get(i);
         x.set(i, activation(value, act, slope));
     }
@@ -227,7 +246,7 @@ struct Normalise {
 
 // Normalisation over the channels of one position: item = sample*voxels + voxel.
 struct ChannelNorm {
-    Span x;
+    Span x, out;
     Map map;
     const float *weight, *bias;
     float eps;
@@ -248,7 +267,7 @@ struct ChannelNorm {
             const Size at = map.at(n, ci, vi);
             float value = weight[ci]*((x.get(at)-mean)*scale)+bias[ci];
             if (residual.data) value += residual.get(at);
-            x.set(at, activation(value, act, 0));
+            out.set(at, activation(value, act, 0));
         }
     }
 };

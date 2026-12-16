@@ -47,6 +47,8 @@ public:
     const std::vector<std::size_t>& chunks() const; ///< empty for NPY
     /// Read the crop [lo, hi).
     Array crop(Shape lo, Shape hi) const;
+    /// Read the crop [lo, hi) with one bound per stored axis.
+    Array crop(std::span<const std::size_t> lo, std::span<const std::size_t> hi) const;
     /// Rank-three C-order uint8 sources only. Writes (hi-lo) bytes in ZYX order.
     /// This call keeps no state, so threads can read disjoint crops at once.
     /// An absent Zarr chunk yields zeros if the fill value is zero or null.

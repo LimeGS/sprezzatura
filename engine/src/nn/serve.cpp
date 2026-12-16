@@ -217,21 +217,27 @@ int fibres(const std::vector<std::string>& a) {
         stages.mark("softmax");
         reply.clear();
         if (output == "nodes") {
-            for (std::size_t i = 0; i < count; ++i)
-                for (const auto& nodes : measure_margin && !retry ? std::move(measured)
-                                                                  : backend->ridge_nodes(probabilities, i, border, {})) {
+            for (std::size_t i = 0; i < count; ++i) {
+                // An adaptive profile has batch one and can reuse its measured nodes.
+                if (!measure_margin || retry) measured = backend->ridge_nodes(probabilities, i, border, {});
+                for (const auto& nodes : measured) {
                     for (const auto& node : nodes) {
-                        const float* values = node.position;
-                        for (int k = 0; k < 10; ++k) require(std::isfinite(values[k]), "Qual V2 returned nonfinite predictions");
+                        for (float v : node.position) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                        for (float v : node.direction) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                        for (float v : node.normal) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
+                        require(std::isfinite(node.strength), "Qual V2 returned nonfinite predictions");
                     }
                     require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
                     const auto n = std::uint32_t(nodes.size());
                     const unsigned char length[4]{(unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16),
                                                   (unsigned char)(n >> 24)};
                     reply.insert(reply.end(), length, length+4);
-                    const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
-                    reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+                    if (!nodes.empty()) {
+                        const auto* bytes = reinterpret_cast<const std::uint8_t*>(nodes.data());
+                        reply.insert(reply.end(), bytes, bytes+nodes.size()*sizeof(flow::RidgeNode));
+                    }
                 }
+            }
         } else {
             require(backend->fibre_bytes(probabilities, border, output == "both", reply),
                     "Qual V2 returned nonfinite predictions");

@@ -99,6 +99,7 @@ Tasks that run or sample a trained model.
 - [Calibrated prediction sampling](guides/models/native-resample.md)
 - [Freeze a candidate evaluation split](guides/models/native-evaluation.md)
 - [Estimate unsigned arrival time](guides/models/native-arrival.md)
+- [Measure fibre tracer quality](guides/models/fibre-quality.md)
 
 ## How-to guides: operations
 

@@ -23,9 +23,13 @@ inline bool supported(const Layer& l) {
            (l.kernel == std::array{3,3,3} || l.kernel == std::array{1,1,1});
 }
 
+inline Size tap_count(const Layer& l) {
+    return Size(l.kernel[0])*Size(l.kernel[1])*Size(l.kernel[2]);
+}
+
 // Store each group of eight filters together instead of retaining a second copy.
 inline void pack(const Layer& l, const float* src, float* dst) {
-    const Size k = l.in*Size(l.kernel[0]*l.kernel[1]*l.kernel[2]);
+    const Size k = l.in*tap_count(l);
     for (Size oc = 0; oc < l.out; oc += filters)
         for (Size t = 0; t < k; ++t)
             for (Size j = 0; j < filters; ++j)
@@ -55,7 +59,7 @@ inline void product(float* out, Size stride, const float* weights, const float* 
 // channels, without materializing the full lowered volume.
 inline void lower(const Layer& l, Shape xs, Shape ys, const float* x, Size channels,
                   Size pos, Size count, float* patch) {
-    const Size taps = Size(l.kernel[0]*l.kernel[1]*l.kernel[2]);
+    const Size taps = tap_count(l);
     if (taps == 1 && l.stride == std::array{1,1,1} && l.pad == std::array{0,0,0}) {
         for (Size ic = 0; ic < channels; ++ic) {
             std::copy_n(x+ic*xs.voxels()+pos, count, patch+ic*columns);
@@ -82,7 +86,7 @@ inline void lower(const Layer& l, Shape xs, Shape ys, const float* x, Size chann
                     const Size first = start+skip*sx-pad;
                     if (skip >= run || first >= xs.w) continue;
                     const Size width = std::min(run-skip, (xs.w-first+sx-1)/sx);
-                    const Size tap = Size((a*l.kernel[1]+b)*l.kernel[2]+c);
+                    const Size tap = (Size(a)*Size(l.kernel[1])+Size(b))*Size(l.kernel[2])+Size(c);
                     const float* src = x+(z*xs.h+y)*xs.w+first;
                     float* dst = patch+tap*columns+done+skip;
                     for (Size ic = 0; ic < channels; ++ic) {
@@ -101,7 +105,7 @@ inline void lower(const Layer& l, Shape xs, Shape ys, const float* x, Size chann
 template<class Parallel>
 void convolve(const Layer& l, const float* weights, const float* bias, const float* x, Shape xs,
               float* out, Shape ys, Size workers, Parallel parallel) {
-    const Size taps = Size(l.kernel[0]*l.kernel[1]*l.kernel[2]);
+    const Size taps = tap_count(l);
     const Size pixels = ys.voxels(), tiles = (pixels+columns-1)/columns;
     if (!ys.n || !tiles) return;
     const Size groups = ys.c/filters;

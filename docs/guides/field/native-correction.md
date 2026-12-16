@@ -109,11 +109,19 @@ top level. Duplicate and unknown parameters cause an error.
 | `patch_step_um`, `patch_erosion_cells`, `patch_weight` | 200, 2, 4 | Set patch sample spacing, erosion passes and weight per sample |
 | `hv_offset_um` | null | Set a signed V offset or use `"auto"` for an estimate on even H and V chains |
 | `hv_pair_radius_um`, `min_hv_pairs` | 200, 12 | Set the radius and minimum pair count for the automatic estimate |
+| `dislocation_span_sheets` | unset | List held-out pieces whose corrected statistic spans at least this many sheets in `SATISFACTION.json` under `dislocations` |
 
 The lattice needs a cell with eight supported corners. The model extends
 unsupported nodes from the nearest supported node. The slope bound covers
 fully supported cells. The affine model clips coordinates to the training
 box. Extrapolated values need separate physical validation.
+
+The `dislocations` object records `threshold_sheets`, `count`,
+`max_span_sheets` and at most 64 `pieces` in decreasing span order. Each
+piece gives `chain_id`, `piece`, `span_sheets` and its XYZ bounding box.
+A held-out fibre stays on one sheet, so a large span marks a probable sheet
+dislocation of the field near that box. Without the parameter, the report
+does not change.
 
 ## Scope and regression checks
 

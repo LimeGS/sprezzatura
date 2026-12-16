@@ -119,7 +119,7 @@ void pixels(Shape lo,Shape hi,Visit visit) {
             for (Index x=lo[2];x<hi[2];++x,++i) visit(Shape{z,y,x},i);
 }
 
-double agreement(const Cached& a,const Cached& b) {
+double agreement(const Cached& a,const Cached& b,bool robust) {
     Shape lo{},hi{};
     for (Index d=0;d<3;++d) {
         lo[d]=std::max(a.lo[d],b.lo[d]);
@@ -133,7 +133,8 @@ double agreement(const Cached& a,const Cached& b) {
             pixels(start,end,[&](Shape at,Index i) {
                 const auto* u=left.data.data()+i*a.width();
                 const auto* v=right.data.data()+i*b.width();
-                const double w=a.weight(at,u)*b.weight(at,v)*u[3]*v[3];
+                double w=a.weight(at,u)*b.weight(at,v)*u[3]*v[3];
+                if (robust) w*=prep::robust_weight(u[3],v[3]);
                 if (!(w>0)) return;
                 if (pass) moments.covariance(u[7],v[7],w);
                 else {
@@ -187,7 +188,7 @@ struct Plan {
     Index count=1,blocks=1;
     double step=1,cut=0;
     int sign=0;
-    bool presence=false,confidence_weights=false;
+    bool presence=false,confidence_weights=false,robust_sync=false;
     Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
     Recipe fibre_settings;
     std::map<Path,std::string> terms;
@@ -204,7 +205,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","winding_confidence_weights","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -321,6 +322,10 @@ struct Plan {
                   "duplicate confidence_weights setting");
             confidence_weights=j.at("winding_confidence_weights").boolean();
         }
+        if (j.has("winding_robust_sync")) {
+            check(j.has("winding_manifest"),"winding_robust_sync requires a winding manifest");
+            robust_sync=j.at("winding_robust_sync").boolean();
+        }
         if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
             check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
             const auto& f=j.at("fibres");
@@ -395,6 +400,7 @@ struct Plan {
                     {"inputs",Json(std::move(paths))},{"blocks",number(blocks)},{"edge",number(edge)},
                     {"threshold",sign ? Json{} : number(cut)}};
         if (confidence_weights) meta["confidence_weights"]=Json(true);
+        if (robust_sync) meta["robust_sync"]=Json(true);
         manifest=Json(std::move(meta));
     }
 
@@ -402,7 +408,7 @@ struct Plan {
         if (!fibre_settings.winding_cuts) return;
         auto fibres=solve.at("fibres").object();
         fibres["fibre_pairs"]=pin("pairs.bin",file_hash(dir/"pairs.bin"));
-        for (auto k:{"winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns"})
+        for (auto k:{"winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts"})
             fibres.erase(k);
         solve["fibres"]=Json(std::move(fibres));
     }
@@ -705,14 +711,31 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
                     if (first.lo[1]>=last.hi[1] || last.lo[1]>=first.hi[1] ||
                         first.lo[2]>=last.hi[2] || last.lo[2]>=first.hi[2]) continue;
                     if (stop()) return false;
-                    const auto w=agreement(first,last);
+                    const auto w=agreement(first,last,plan.robust_sync);
                     if (w) edges.push_back({i,j,w});
                     check(edges.size()<=262144,"too many winding overlap edges");
                 }
             std::sort(edges.begin(),edges.end(),[](const auto& a,const auto& b){
                 return a.i==b.i ? a.j<b.j : a.i<b.i;
             });
-            plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges));
+            std::vector<double> outward;
+            if (plan.robust_sync) {
+                std::vector<prep::Radial> radial(plan.tiles.size());
+                for (Index t=0;t<plan.tiles.size();++t) {
+                    const auto& tile=plan.tiles[t];
+                    if (stop()) return false;
+                    region_rows(tile.lo,tile.hi,[&](Shape start,Shape end) {
+                        const auto rows=tile.read(start,end);
+                        pixels(start,end,[&](Shape at,Index i) {
+                            const auto* u=rows.data.data()+i*tile.width();
+                            if (!(u[3]>=0.2)) return;
+                            radial[t].add(double(at[2]),double(at[1]),u[0],u[1],tile.weight(at,u)*u[3]*u[3]);
+                        });
+                    });
+                }
+                outward=prep::outward_coherence(radial);
+            }
+            plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges),outward);
         }
         Json::List signs;
         for (auto sign:plan.signs) signs.push_back(number(sign));
@@ -759,6 +782,7 @@ bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
     const double cut_phase=plan.fibre_settings.cut_phase_turns;
     const double cut_cos=plan.fibre_settings.cut_min_cosine;
     const double soft_phase=plan.fibre_settings.soft_phase_turns;
+    const bool path_cuts=plan.fibre_settings.path_cuts;
     const double floor_w=plan.fibre_settings.fibre_pair_floor;
 
     auto map_pair=[&](const float* values,Vec& wa,Vec& wb) {
@@ -808,7 +832,7 @@ bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
                 Vec wa{},wb{};
                 map_pair(values,wa,wb);
                 const auto hit=winding_cut_detail::evaluate_tile(
-                    view,wa,wb,prev_strength,cut_phase,cut_cos,soft_phase);
+                    view,wa,wb,prev_strength,cut_phase,cut_cos,soft_phase,path_cuts);
                 double factor=best_factor ? (*best_factor)[idx] : 1.0;
                 if (hit.covered) {
                     if (best_strength) (*best_strength)[idx]=hit.strength;

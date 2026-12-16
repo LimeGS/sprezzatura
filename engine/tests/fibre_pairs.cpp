@@ -406,6 +406,62 @@ void lag_scales_and_winding_cuts(const Path& root) {
     catch (const std::runtime_error&) { rejected_tamper = true; }
     check(rejected_tamper, "preparation accepted tampered staged pairs.bin");
 }
+
+// Path-integral cuts: a chord whose endpoints share a phase but whose interior
+// wraps a full turn, and a chord with a dead endpoint, are cut only when
+// `path_cuts` is enabled. A clean chord over a weak gap survives both modes.
+void path_integral_winding_cuts(const Path& root) {
+    const auto folder = root / "winding-cuts";
+    const Index n = 8 * 8 * 24;
+    Array prob{{8, 8, 24}, std::vector<double>(n, 0.9)};
+    Array phase{{8, 8, 24}, std::vector<double>(n, 0.0)};
+    const auto idx = [&](Index z, Index y, Index x) { return (z * 8 + y) * 24 + x; };
+    for (Index x = 1; x <= 9; ++x) {
+        // Row y=2: U-turn aliasing, 0 -> 1 -> 0 turns between x=1 and x=9.
+        phase.data[idx(3, 2, x)] = 1.0 - std::abs(double(x) - 5.0) / 4.0;
+        // Row y=5: dead endpoint at x=1 and a 0.7-turn drift over live samples.
+        phase.data[idx(3, 5, x)] = 0.1 * double(x - 1);
+        // Row y=6: constant phase with a weak gap at x=4..6.
+        if (x >= 4 && x <= 6) prob.data[idx(3, 6, x)] = 0.2;
+    }
+    prob.data[idx(3, 5, 1)] = 0.1;
+    const std::vector<Pair> pairs{
+        {{2, 4, 6}, {18, 4, 6}, 1.0F, 0},   // U-turn chord
+        {{2, 10, 6}, {18, 10, 6}, 1.0F, 0}, // dead-endpoint chord
+        {{2, 12, 6}, {18, 12, 6}, 1.0F, 0}, // clean bridge over a weak gap
+    };
+    write(folder / "path_pairs.bin", pairs);
+    AfvTile tile{prob, phase, {}, nullptr, nullptr};
+    FibrePairOptions opts;
+    opts.source_spacing = {4.5, 4.5, 4.5};
+    opts.source_origin = {100, 200, 300};
+    opts.lags = {0};
+    opts.winding = std::span<const AfvTile>(&tile, 1);
+    FibrePairCounts endpoint, path;
+    const auto plain = fibre_pair_constraints(folder / "path_pairs.bin", shape, grid, 10.0, opts, &endpoint);
+    check(endpoint.winding_cut == 0 && plain.weights.data.size() == 3,
+          "endpoint winding cuts unexpectedly removed aliased chords");
+    opts.path_cuts = true;
+    const auto cut = fibre_pair_constraints(folder / "path_pairs.bin", shape, grid, 10.0, opts, &path);
+    check(path.winding_cut == 2 && cut.weights.data.size() == 1 &&
+          std::abs(cut.weights.data[0] - 10.0) < 1e-9,
+          "path winding cuts did not remove exactly the aliased and dead-endpoint chords");
+
+    // Recipe wiring: `path_cuts` requires `winding_cuts`.
+    auto doc = parse_json(R"({"schema":"sprezzatura-native-v1","frame":"test","calibration":"linear",
+      "sheet_step":1,"grid":{"origin_xyz":[100,200,300],"spacing_xyz":[9,9,9],"shape_zyx":[8,8,24]},
+      "winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy"},
+      "reference":"zero.npy","reference_weight":"refw.npy",
+      "fibres":{"fibre_pairs":"path_pairs.bin","spacing_um":[4.5,4.5,4.5],"origin_um":[100,200,300],
+                "weight":10,"lags":[0],"winding_cuts":true,"path_cuts":true}})").object();
+    check(read_recipe(Json(doc), folder).path_cuts, "recipe did not enable path cuts");
+    auto fibres = doc.at("fibres").object();
+    fibres.erase("winding_cuts");
+    doc["fibres"] = Json(std::move(fibres));
+    bool rejected = false;
+    try { read_recipe(Json(doc), folder); } catch (const std::exception&) { rejected = true; }
+    check(rejected, "path_cuts without winding_cuts was accepted");
+}
 } // namespace
 
 int main() {
@@ -417,6 +473,7 @@ int main() {
     recipe(folder);
     paged(folder);
     lag_scales_and_winding_cuts(folder);
+    path_integral_winding_cuts(folder);
     std::filesystem::remove_all(folder);
     std::cout << "fibre pair rows, counts, recipe and rejection fixtures passed\n";
 }

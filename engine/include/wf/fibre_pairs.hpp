@@ -30,6 +30,7 @@ struct FibrePairOptions {
     double cut_phase_turns = 0.45; ///< Phase difference in turns that cuts a pair.
     double cut_min_cosine = 0.25; ///< Smallest embedding cosine that keeps a pair.
     double soft_phase_turns = 0.0; ///< Optional phase threshold starting smooth cosine attenuation.
+    bool path_cuts = false; ///< Integrate the winding phase along each pair chord instead of only at its endpoints.
     Shape winding_shape{}; ///< Winding lattice shape when distinct from the destination grid.
     const Geometry* winding_grid = nullptr; ///< Winding lattice placement when distinct from the destination grid.
 };

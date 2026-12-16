@@ -166,7 +166,8 @@ Constraints read_pairs(const Path& file, Shape shape, const Geometry& geometry, 
                 wb[d] = checked((b[d] - w_geo.origin[d]) / w_geo.spacing[d]);
             }
             wf = winding_cut_detail::pair_factor(wa, wb, tiles, options.cut_phase_turns,
-                                                 options.cut_min_cosine, options.soft_phase_turns);
+                                                 options.cut_min_cosine, options.soft_phase_turns,
+                                                 options.path_cuts);
         }
         const double eff_w = checked(w * wf);
         if (wf <= 0.0 || eff_w < options.min_weight || !eff_w) {

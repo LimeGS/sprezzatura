@@ -48,9 +48,13 @@ struct WindingTile {
 /// All tiles must lie on this same lattice and jointly cover every output node.
 /// Borrowed arrays stay valid throughout the call. The optional signs vector
 /// receives one sign per input tile, in input order, only after assembly succeeds.
+/// When `robust_sync` is true, sign agreement ignores overlap nodes with a
+/// probability below 0.2, squares the probability weights and ties tiles with
+/// a strong outward XY coherence to a shared gauge.
 Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shape,
                            const Geometry& geometry, double sheet_step,
                            std::vector<int>* signs = nullptr,
-                           bool confidence_weights = false);
+                           bool confidence_weights = false,
+                           bool robust_sync = false);
 
 } // namespace wf::flow

@@ -194,12 +194,68 @@ void winding_confidence() {
           "full overlap cancellation should be unsupported");
 }
 
+// Robust synchronisation: weak overlap nodes with a contaminating sign must not
+// outvote confident nodes, and components without a shared overlap are
+// oriented by their outward XY coherence.
+void winding_robust_sync() {
+    const Geometry geo{{0,0,0}, {1,1,1}};
+    // Tiles are stacked along Z, the scroll axis, with Z normals, so no tile
+    // has an outward XY direction and only overlap agreement decides.
+    const Shape tile_shape{6,16,2};
+    auto make = [&](double initial) { return volume(tile_shape, initial); };
+    const std::size_t count = 6 * 16 * 2;
+    Array na{{6,16,2,3}, std::vector<double>(count * 3, 0.)}, nb = na, nc = na;
+    auto pa = make(1.), pb = make(1.), pc = make(1.);
+    auto fa = make(0.), fb = make(0.), fc = make(0.);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto z = i / 32, y = (i / 2) % 16;
+        fa.data[i] = 0.1 * (double(z) - 6.);
+        fb.data[i] = 0.1 * (double(z + 3) - 6.);
+        fc.data[i] = -0.1 * (double(z + 6) - 6.);
+        na.data[3*i+2] = 1.;
+        nb.data[3*i+2] = 1.;
+        nc.data[3*i+2] = -1.;
+        // Tile B's layers z>=3 overlap tile C. Only row y=8 is confident;
+        // the rest is weak and copies C's stored (flipped) orientation.
+        if (z >= 3 && y != 8) {
+            pb.data[i] = 0.19;
+            fb.data[i] = -0.1 * (double(z + 3) - 6.);
+            nb.data[3*i+2] = -1.;
+        }
+    }
+    const WindingTile tiles[]{{pa,na,fa,{}}, {pb,nb,fb,{3,0,0}}, {pc,nc,fc,{6,0,0}}};
+    std::vector<int> legacy, robust;
+    winding_tiles(tiles, {12,16,2}, geo, 1., &legacy);
+    winding_tiles(tiles, {12,16,2}, geo, 1., &robust, false, true);
+    check(legacy == std::vector<int>{1,1,1}, "weak overlap fixture no longer contaminates legacy sync");
+    check(robust == std::vector<int>{1,1,-1}, "robust sync did not recover the confident sign");
+
+    // Two tiles share a single node plane, so no overlap edge exists. The first
+    // stores outward normals and the second inward normals.
+    const std::size_t flat = 2 * 8 * 6;
+    auto pd = volume({2,8,6}, 1.), fd = volume({2,8,6}), fe = volume({2,8,6});
+    Array nd{{2,8,6,3}, std::vector<double>(flat * 3, 0.)}, ne = nd;
+    for (std::size_t i = 0; i < flat; ++i) {
+        const auto x = i % 6;
+        fd.data[i] = 5. - double(x);
+        fe.data[i] = 5. - double(x + 5);
+        nd.data[3*i] = -1.;
+        ne.data[3*i] = -1.;
+    }
+    const WindingTile split[]{{pd,nd,fd,{}}, {pd,ne,fe,{0,0,5}}};
+    winding_tiles(split, {2,8,11}, geo, 1., &legacy);
+    winding_tiles(split, {2,8,11}, geo, 1., &robust, false, true);
+    check(legacy == std::vector<int>{1,1}, "disconnected legacy components changed");
+    check(robust == std::vector<int>{1,-1}, "robust sync did not orient disconnected components outward");
+}
+
 } // namespace
 
 int main() {
     winding_phase();
     winding_overlap();
     winding_confidence();
+    winding_robust_sync();
     planar_ct();
     radial_ct();
 }

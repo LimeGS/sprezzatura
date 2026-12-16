@@ -113,6 +113,7 @@ struct Recipe {
     std::vector<double> fibre_pair_lag_scales;  ///< Optional weight multipliers per lag (`lag_scales`).
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
     bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
+    bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).
@@ -130,6 +131,7 @@ struct Recipe {
     double cut_phase_turns = 0.45;  ///< Phase difference in turns that cuts a pair (`fibres.cut_phase_turns`).
     double cut_min_cosine = 0.25;  ///< Smallest embedding cosine that keeps a pair (`fibres.cut_min_cosine`).
     double soft_phase_turns = 0;  ///< Optional phase ramp start for soft fibre-pair winding cuts (`fibres.soft_phase_turns`).
+    bool path_cuts = false;  ///< Integrate the winding phase along fibre-pair chords (`fibres.path_cuts`).
     std::optional<Geometry> prior_geometry;  ///< Geometry of the prior field.
     std::string join = "overlap";  ///< Merge join: `overlap`, `coarse` or `none` (`merge.join`).
     std::size_t overlap = 0;  ///< Tile overlap in nodes (`merge.overlap`).

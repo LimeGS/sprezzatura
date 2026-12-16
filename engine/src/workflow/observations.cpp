@@ -547,7 +547,7 @@ void visit(Shape lo, Shape end, Visit take) {
 
 // Agreement in direction and in centred phase. A constant phase offset in
 // either input does not influence the score. A one-node overlap has no volume.
-double coupling(const Tile& a, const Tile& b) {
+double coupling(const Tile& a, const Tile& b, bool robust) {
     Shape lo{}, end{};
     for (std::size_t d = 0; d < 3; ++d) {
         lo[d] = std::max(a.lo[d], b.lo[d]);
@@ -557,8 +557,9 @@ double coupling(const Tile& a, const Tile& b) {
     auto overlap = [&](const auto& accumulate) {
         visit(lo, end, [&](Shape at) {
             const auto i = a.index(at), j = b.index(at);
-            const double w = double(a.feather(at)) * b.feather(at)
-                           * a.probability[i] * b.probability[j];
+            double w = double(a.feather(at)) * b.feather(at)
+                     * a.probability[i] * b.probability[j];
+            if (robust) w *= prep::robust_weight(a.probability[i], b.probability[j]);
             if (w > 0) accumulate(i, j, w);
         });
     };
@@ -576,14 +577,31 @@ double coupling(const Tile& a, const Tile& b) {
     return moments.score();
 }
 
-std::vector<int> synchronize(const std::vector<Tile>& tiles) {
+// Robust synchronisation also ties confident tiles to the outward direction
+// of the scroll in XY, which orients components without shared overlaps.
+std::vector<int> synchronize(const std::vector<Tile>& tiles, bool robust) {
     const auto n = tiles.size();
     std::vector<prep::Edge> edges;
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = i+1; j < n; ++j)
-            if (const double w = coupling(tiles[i], tiles[j]); w != 0)
+            if (const double w = coupling(tiles[i], tiles[j], robust); w != 0)
                 edges.push_back({i,j,w});
-    return prep::sync_tiles(n,std::move(edges));
+    if (!robust) return prep::sync_tiles(n,std::move(edges));
+    std::vector<prep::Radial> radial(n);
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto& tile = tiles[t];
+        Shape end{};
+        for (std::size_t d = 0; d < 3; ++d) end[d] = tile.lo[d] + tile.shape[d];
+        visit(tile.lo, end, [&](Shape at) {
+            const auto i = tile.index(at);
+            const double p = tile.probability[i];
+            if (p < 0.2) return;
+            const auto& u = tile.normals[i];
+            radial[t].add(double(at[2]), double(at[1]), u[0], u[1], double(tile.feather(at)) * p * p);
+        });
+    }
+    const auto outward = prep::outward_coherence(radial);
+    return prep::sync_tiles(n,std::move(edges),outward);
 }
 
 } // namespace
@@ -633,9 +651,64 @@ void cache_tile(const WindingTile& input,const Geometry& geo,const WriteRecord& 
     }
 }
 
+double robust_weight(double pa,double pb) {
+    if (!(pa>=0.2 && pb>=0.2)) return 0;
+    return pa*pb;
+}
+
+void Radial::add(double px,double py,double vx,double vy,double w) {
+    if (!(w>0)) return;
+    weight+=w;
+    x+=w*px;
+    y+=w*py;
+    nx+=w*vx;
+    ny+=w*vy;
+    magnitude+=w*std::hypot(vx,vy);
+}
+
+std::vector<double> outward_coherence(std::span<const Radial> tiles) {
+    double mass=0,cx=0,cy=0;
+    for (const auto& t:tiles) {
+        mass+=t.weight;
+        cx+=t.x;
+        cy+=t.y;
+    }
+    std::vector<double> result(tiles.size());
+    if (!(mass>0)) return result;
+    cx/=mass;
+    cy/=mass;
+    for (std::size_t i=0;i<tiles.size();++i) {
+        const auto& t=tiles[i];
+        if (!(t.weight>0) || !(t.magnitude>0)) continue;
+        const double rx=t.x/t.weight-cx,ry=t.y/t.weight-cy,r=std::hypot(rx,ry);
+        // A tile on the centroid axis has no outward direction.
+        if (!(r>1.e-6*(1+std::hypot(cx,cy)))) continue;
+        result[i]=std::clamp((t.nx*rx+t.ny*ry)/(r*t.magnitude),-1.,1.);
+        require(std::isfinite(result[i]),"winding outward coherence overflow");
+    }
+    return result;
+}
+
 // Maximal spanning forest and spectral rounding use the original manifest
 // order, regardless of the order in which tile archives were decoded.
-std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges) {
+std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges,std::span<const double> outward) {
+    if (!outward.empty()) {
+        require(outward.size()==n,"winding outward coherence count mismatch");
+        std::vector<double> magnitudes;
+        magnitudes.reserve(edges.size());
+        for (const auto& e:edges) magnitudes.push_back(std::abs(e.weight));
+        double scale=1;
+        if (!magnitudes.empty()) {
+            const auto middle=magnitudes.begin()+std::ptrdiff_t(magnitudes.size()/2);
+            std::nth_element(magnitudes.begin(),middle,magnitudes.end());
+            if (*middle>0) scale=*middle;
+        }
+        for (std::size_t i=0;i<n;++i)
+            if (std::abs(outward[i])>=0.6) edges.push_back({i,n,0.05*scale*outward[i]});
+        auto signs=sync_tiles(n+1,std::move(edges));
+        signs.pop_back();
+        return signs;
+    }
     std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) {
         return std::abs(a.weight) > std::abs(b.weight);
     });
@@ -1013,7 +1086,8 @@ Observations winding(const Array& probability, const Array& normal, const Array&
 }
 
 Observations winding_tiles(std::span<const WindingTile> input, Shape shape, const Geometry& geo,
-                           double step, std::vector<int>* signs, bool confidence_weights) {
+                           double step, std::vector<int>* signs, bool confidence_weights,
+                           bool robust_sync) {
     validate(geo, step);
     size(shape);
     require(!input.empty(), "winding tiles required");
@@ -1027,7 +1101,7 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
         global = global && tile.sign != 0;
         given.push_back(tile.sign);
     }
-    auto synced = global ? std::move(given) : synchronize(tiles);
+    auto synced = global ? std::move(given) : synchronize(tiles, robust_sync);
     auto out = assemble(tiles, synced, shape, step, confidence_weights);
     if (signs) *signs = std::move(synced);
     return out;

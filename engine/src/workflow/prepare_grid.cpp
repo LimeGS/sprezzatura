@@ -6,6 +6,7 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
+#include "winding_cut.hpp"
 #include "cuda_field.hpp"
 
 #include <algorithm>
@@ -118,7 +119,7 @@ void pixels(Shape lo,Shape hi,Visit visit) {
             for (Index x=lo[2];x<hi[2];++x,++i) visit(Shape{z,y,x},i);
 }
 
-double agreement(const Cached& a,const Cached& b) {
+double agreement(const Cached& a,const Cached& b,bool robust) {
     Shape lo{},hi{};
     for (Index d=0;d<3;++d) {
         lo[d]=std::max(a.lo[d],b.lo[d]);
@@ -132,7 +133,8 @@ double agreement(const Cached& a,const Cached& b) {
             pixels(start,end,[&](Shape at,Index i) {
                 const auto* u=left.data.data()+i*a.width();
                 const auto* v=right.data.data()+i*b.width();
-                const double w=a.weight(at,u)*b.weight(at,v)*u[3]*v[3];
+                double w=a.weight(at,u)*b.weight(at,v)*u[3]*v[3];
+                if (robust) w*=prep::robust_weight(u[3],v[3]);
                 if (!(w>0)) return;
                 if (pass) moments.covariance(u[7],v[7],w);
                 else {
@@ -148,7 +150,8 @@ double agreement(const Cached& a,const Cached& b) {
     return moments.score();
 }
 
-prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,const Region& box) {
+prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,const Region& box,
+                  bool confidence_weights) {
     prep::Records result(box.count);
     for (Index i=0;i<tiles.size();++i) {
         const auto& t=tiles[i];
@@ -172,6 +175,7 @@ prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& sig
                     r[d]+=signs[i]*w*((1-p)*a[d+4]+p*projection*a[d]);
                 r[3]+=w*p;
                 r[4]+=w;
+                if (confidence_weights) r[5]+=w*std::hypot(a[4],a[5],a[6]);
             });
         });
     }
@@ -185,8 +189,10 @@ struct Plan {
     Index count=1,blocks=1;
     double step=1,cut=0;
     int sign=0;
-    bool presence=false;
-    Path source,validity,normal,phase;
+    bool presence=false,confidence_weights=false,robust_sync=false;
+    double unobserved_weight=1.e-3f;
+    Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
+    Recipe fibre_settings;
     std::map<Path,std::string> terms;
     Object solve;
     Json manifest;
@@ -201,7 +207,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -243,19 +249,7 @@ struct Plan {
             paths[key]=pin(path,digest);
             return path;
         };
-        check(j.has("ct")+j.has("presence")+j.has("winding")+j.has("winding_manifest")==1 &&
-              (!j.has("threshold") || j.has("ct")),"select one preparation route");
-        if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
-            check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
-            const auto& f=j.at("fibres");
-            Recipe settings;
-            parse_fibre_pairs(f,settings);
-            const auto pairs=input(f,"fibre_pairs",false);
-            check(fs::is_regular_file(pairs),"expected a fibre pair file");
-            auto fibres=f.object();
-            fibres["fibre_pairs"]=paths.at("fibre_pairs");
-            solve["fibres"]=Json(std::move(fibres));
-        } else if (j.has("fibres")) {
+        if (j.has("fibres") && !j.at("fibres").has("fibre_pairs")) {
             check(!j.has("constraints"),"choose explicit stencils or Qual fibres");
             const auto& f=j.at("fibres");
             keys(f,{"qual","layout","weight","downsample","support"});
@@ -278,6 +272,8 @@ struct Plan {
             }
             solve["fibres"]=Json(std::move(fibres));
         }
+        check(j.has("ct")+j.has("presence")+j.has("winding")+j.has("winding_manifest")==1 &&
+              (!j.has("threshold") || j.has("ct")),"select one preparation route");
         if (j.has("ct")) {
             source=input(j,"ct");
             cut=j.has("threshold") ? j.at("threshold").number() : otsu();
@@ -305,19 +301,65 @@ struct Plan {
             sign=prep::mosaic;
         } else {
             const auto& w=j.at("winding");
-            keys(w,{"probability","normal","phase","sign"});
+            keys(w,{"probability","normal","phase","sign","embedding","feather","confidence_weights"});
             source=input(w,"probability");
             normal=input(w,"normal",true,true);
             phase=input(w,"phase");
+            if (w.has("embedding")) {
+                winding_embedding=input(w,"embedding",false);
+                const auto dims=array_shape(winding_embedding);
+                check(dims.size()==4 && dims[0]==shape[0] && dims[1]==shape[1] && dims[2]==shape[2] && dims[3]>0,
+                      "invalid winding embedding shape");
+            }
+            if (w.has("feather")) winding_feather=input(w,"feather");
+            if (w.has("confidence_weights")) confidence_weights=w.at("confidence_weights").boolean();
             const auto direction=w.has("sign")?w.at("sign").integer():1;
             check(direction==1 || direction==-1,"expected winding sign +1 or -1");
             sign=static_cast<int>(direction);
         }
+        if (j.has("winding_confidence_weights")) {
+            check(j.has("winding") || j.has("winding_manifest"),
+                  "winding_confidence_weights requires winding inputs");
+            check(!j.has("winding") || !j.at("winding").has("confidence_weights"),
+                  "duplicate confidence_weights setting");
+            confidence_weights=j.at("winding_confidence_weights").boolean();
+        }
+        if (j.has("winding_robust_sync")) {
+            check(j.has("winding_manifest"),"winding_robust_sync requires a winding manifest");
+            robust_sync=j.at("winding_robust_sync").boolean();
+        }
+        if (j.has("unobserved_weight")) {
+            check(j.has("winding") || j.has("winding_manifest"),"unobserved_weight requires winding inputs");
+            unobserved_weight=j.at("unobserved_weight").number();
+            check(unobserved_weight>0 && unobserved_weight<=1,"invalid unobserved_weight");
+        }
+        if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
+            check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
+            const auto& f=j.at("fibres");
+            const bool has_emb=!winding_embedding.empty() ||
+                std::any_of(blobs.begin(),blobs.end(),[](const auto& p){return bool(p.embedding);});
+            parse_fibre_pairs(f,fibre_settings,sign!=0,has_emb);
+            fibre_pairs_path=input(f,"fibre_pairs",false);
+            check(fs::is_regular_file(fibre_pairs_path),"expected a fibre pair file");
+            auto fibres=f.object();
+            fibres["fibre_pairs"]=paths.at("fibre_pairs");
+            solve["fibres"]=Json(std::move(fibres));
+        }
+        check(fibre_settings.winding_cuts || (winding_embedding.empty() && winding_feather.empty()),
+              "winding cuts required for embedding and feather");
         if (j.has("solver")) {
             const auto& solver=j.at("solver");
             keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
-                         "maxiter","local_rtol","local_maxiter","spill_rows"});
+                         "maxiter","local_rtol","local_maxiter","spill_rows","robust_delta","min_normal_rate"});
             if (solver.has("spill_rows")) (void)solver.at("spill_rows").boolean();
+            if (solver.has("robust_delta")) {
+                const double delta=solver.at("robust_delta").number();
+                check(std::isfinite(delta) && delta>0,"invalid robust_delta");
+            }
+            if (solver.has("min_normal_rate")) {
+                const double rate=solver.at("min_normal_rate").number();
+                check(std::isfinite(rate) && rate>0 && rate<=0.9,"invalid min_normal_rate");
+            }
             check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
             (void)device::sweep_devices(solver);
             solve["solver"]=solver;
@@ -364,10 +406,23 @@ struct Plan {
             check(j.has("pairs") && j.at("pair_weight").number()>=0,"invalid pair_weight");
             solve["pair_weight"]=j.at("pair_weight");
         }
-        manifest=Json(Object{{"schema",Json(std::string("sprezzatura-prepare-grid-v1"))},
-                  {"executable_sha256",Json(binary)},{"config",pin(file,terms.at(file))},
-                  {"inputs",Json(std::move(paths))},{"blocks",number(blocks)},{"edge",number(edge)},
-                  {"threshold",sign ? Json{} : number(cut)}});
+        Object meta{{"schema",Json(std::string("sprezzatura-prepare-grid-v1"))},
+                    {"executable_sha256",Json(binary)},{"config",pin(file,terms.at(file))},
+                    {"inputs",Json(std::move(paths))},{"blocks",number(blocks)},{"edge",number(edge)},
+                    {"threshold",sign ? Json{} : number(cut)}};
+        if (confidence_weights) meta["confidence_weights"]=Json(true);
+        if (robust_sync) meta["robust_sync"]=Json(true);
+        if (j.has("unobserved_weight")) meta["unobserved_weight"]=number(unobserved_weight);
+        manifest=Json(std::move(meta));
+    }
+
+    void finalize_fibres(const Path& dir) {
+        if (!fibre_settings.winding_cuts) return;
+        auto fibres=solve.at("fibres").object();
+        fibres["fibre_pairs"]=pin("pairs.bin",file_hash(dir/"pairs.bin"));
+        for (auto k:{"winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts"})
+            fibres.erase(k);
+        solve["fibres"]=Json(std::move(fibres));
     }
 
     double otsu() const {
@@ -391,7 +446,7 @@ struct Plan {
     }
 
     prep::Records compute(const Region& box) const {
-        if (!blobs.empty()) return blend(tiles,signs,box);
+        if (!blobs.empty()) return blend(tiles,signs,box,confidence_weights);
         const auto values=load_crop(source,box.lo,box.hi);
         if (!sign) {
             const auto mask=validity.empty()?Array{}:load_crop(validity,box.lo,box.hi);
@@ -668,14 +723,31 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
                     if (first.lo[1]>=last.hi[1] || last.lo[1]>=first.hi[1] ||
                         first.lo[2]>=last.hi[2] || last.lo[2]>=first.hi[2]) continue;
                     if (stop()) return false;
-                    const auto w=agreement(first,last);
+                    const auto w=agreement(first,last,plan.robust_sync);
                     if (w) edges.push_back({i,j,w});
                     check(edges.size()<=262144,"too many winding overlap edges");
                 }
             std::sort(edges.begin(),edges.end(),[](const auto& a,const auto& b){
                 return a.i==b.i ? a.j<b.j : a.i<b.i;
             });
-            plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges));
+            std::vector<double> outward;
+            if (plan.robust_sync) {
+                std::vector<prep::Radial> radial(plan.tiles.size());
+                for (Index t=0;t<plan.tiles.size();++t) {
+                    const auto& tile=plan.tiles[t];
+                    if (stop()) return false;
+                    region_rows(tile.lo,tile.hi,[&](Shape start,Shape end) {
+                        const auto rows=tile.read(start,end);
+                        pixels(start,end,[&](Shape at,Index i) {
+                            const auto* u=rows.data.data()+i*tile.width();
+                            if (!(u[3]>=0.2)) return;
+                            radial[t].add(double(at[2]),double(at[1]),u[0],u[1],tile.weight(at,u)*u[3]*u[3]);
+                        });
+                    });
+                }
+                outward=prep::outward_coherence(radial);
+            }
+            plan.signs=prep::sync_tiles(plan.tiles.size(),std::move(edges),outward);
         }
         Json::List signs;
         for (auto sign:plan.signs) signs.push_back(number(sign));
@@ -705,6 +777,159 @@ Json completed(const Plan& plan,const Path& dir,const std::string& chain,Index o
                 {"observed_nodes",number(observed)},{"chain_sha256",Json(chain)},
                 {"solve_sha256",Json(file_hash(dir/"solve.json"))},
                 {"recipe",Json(std::string("complete/solve.json"))}});
+}
+template<class Stop>
+bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
+    constexpr Index rec_bytes=32, batch_recs=16384;
+    const auto& src=plan.fibre_pairs_path;
+    const auto size=fs::file_size(src);
+    check(size>=8 && (size-8)%rec_bytes==0,"invalid fibre pair file size");
+    const Index total=(size-8)/rec_bytes;
+    std::ifstream in(src,std::ios::binary);
+    char magic[8]{};
+    check(bool(in.read(magic,8)) && std::string_view(magic,8)=="SPZPAIR1","invalid fibre pair magic");
+
+    const Vec& so=plan.fibre_settings.fibre_pair_origin;
+    const Vec& ss=plan.fibre_settings.fibre_pair_spacing;
+    const double cut_phase=plan.fibre_settings.cut_phase_turns;
+    const double cut_cos=plan.fibre_settings.cut_min_cosine;
+    const double soft_phase=plan.fibre_settings.soft_phase_turns;
+    const bool path_cuts=plan.fibre_settings.path_cuts;
+    const double floor_w=plan.fibre_settings.fibre_pair_floor;
+
+    auto map_pair=[&](const float* values,Vec& wa,Vec& wb) {
+        for (int k=0;k<3;++k) {
+            const double a=afv_detail::checked(so[k]+ss[k]*double(values[k]));
+            const double b=afv_detail::checked(so[k]+ss[k]*double(values[3+k]));
+            wa[k]=afv_detail::checked((a-plan.geo.origin[k])/plan.geo.spacing[k]);
+            wb[k]=afv_detail::checked((b-plan.geo.origin[k])/plan.geo.spacing[k]);
+        }
+    };
+    auto decode_f4=[&](const char* p) {
+        float v=0;
+        std::copy_n(p,4,reinterpret_cast<char*>(&v));
+        return v;
+    };
+    auto decode_u32=[&](const char* p) {
+        std::uint32_t v=0;
+        std::copy_n(p,4,reinterpret_cast<char*>(&v));
+        return v;
+    };
+
+    std::vector<char> bytes(batch_recs*rec_bytes);
+    auto open_out=[&] {
+        std::ofstream out(dst,std::ios::binary|std::ios::trunc);
+        out.exceptions(std::ios::badbit|std::ios::failbit);
+        out.write("SPZPAIR1",8);
+        return out;
+    };
+    auto eval_stream=[&](const winding_cut_detail::TileView& view,std::vector<double>* best_strength,
+                         std::vector<double>* best_factor,std::ofstream* out) -> bool {
+        in.clear();
+        in.seekg(8,std::ios::beg);
+        for (Index done=0;done<total;) {
+            if (stop()) return false;
+            const Index count=std::min(batch_recs,total-done);
+            check(bool(in.read(bytes.data(),std::streamsize(count*rec_bytes))),"cannot read fibre pairs");
+            for (Index i=0;i<count;++i) {
+                char* rec=bytes.data()+i*rec_bytes;
+                float values[7]{};
+                for (int k=0;k<7;++k) values[k]=decode_f4(rec+4*k);
+                const std::uint32_t tag=decode_u32(rec+28);
+                for (float v:values) afv_detail::checked(v);
+                const double w=values[6];
+                check(w>=0 && w<=1 && (tag&0xff)<=1 && !(tag>>16),"invalid fibre pair record");
+                const Index idx=done+i;
+                const double prev_strength=best_strength ? (*best_strength)[idx] : -1.0;
+                Vec wa{},wb{};
+                map_pair(values,wa,wb);
+                const auto hit=winding_cut_detail::evaluate_tile(
+                    view,wa,wb,prev_strength,cut_phase,cut_cos,soft_phase,path_cuts);
+                double factor=best_factor ? (*best_factor)[idx] : 1.0;
+                if (hit.covered) {
+                    if (best_strength) (*best_strength)[idx]=hit.strength;
+                    if (best_factor) (*best_factor)[idx]=hit.factor;
+                    factor=hit.factor;
+                }
+                if (out) {
+                    if (factor<=0.0) continue;
+                    if (factor<1.0) {
+                        const float nw=static_cast<float>(w*factor);
+                        if (!(double(nw)>=floor_w) || nw==0.0f) continue;
+                        std::copy_n(reinterpret_cast<const char*>(&nw),4,rec+24);
+                    }
+                    out->write(rec,std::streamsize(rec_bytes));
+                }
+            }
+            done+=count;
+        }
+        return true;
+    };
+
+    if (plan.blobs.empty()) {
+        const Array prob=load_array(plan.source);
+        const Array ph=load_array(plan.phase);
+        const Array emb=plan.winding_embedding.empty() ? Array{} : load_array(plan.winding_embedding);
+        const Array feather=plan.winding_feather.empty() ? Array{} : load_array(plan.winding_feather);
+        const AfvTile tile{prob,ph,{},emb.data.empty()?nullptr:&emb,feather.data.empty()?nullptr:&feather};
+        const winding_cut_detail::TileView view(tile,plan.shape);
+        auto out=open_out();
+        if (!eval_stream(view,nullptr,nullptr,&out)) return false;
+        out.close();
+        sync_path(dst);
+        return true;
+    }
+
+    if (plan.blobs.size()==1) {
+        const auto& blob=plan.blobs.front();
+        const Array prob=read_winding_member(blob.probability);
+        const Array ph=read_winding_member(blob.phase);
+        const Array feather=blob.feather ? read_winding_member(blob.feather) : Array{};
+        AfvTile tile{prob,ph,blob.offset,nullptr,blob.feather ? &feather : nullptr};
+        if (blob.embedding) tile.embedding_at=winding_embedding(blob.embedding);
+        const winding_cut_detail::TileView view(tile,plan.shape);
+        auto out=open_out();
+        if (!eval_stream(view,nullptr,nullptr,&out)) return false;
+        out.close();
+        sync_path(dst);
+        return true;
+    }
+
+    std::vector<double> best_strength(total,-1.0),best_factor(total,1.0);
+    for (const auto& blob:plan.blobs) {
+        if (stop()) return false;
+        const Array prob=read_winding_member(blob.probability);
+        const Array ph=read_winding_member(blob.phase);
+        const Array feather=blob.feather ? read_winding_member(blob.feather) : Array{};
+        AfvTile tile{prob,ph,blob.offset,nullptr,blob.feather ? &feather : nullptr};
+        if (blob.embedding) tile.embedding_at=winding_embedding(blob.embedding);
+        const winding_cut_detail::TileView view(tile,plan.shape);
+        if (!eval_stream(view,&best_strength,&best_factor,nullptr)) return false;
+    }
+    in.clear();
+    in.seekg(8,std::ios::beg);
+    auto out=open_out();
+    for (Index done=0;done<total;) {
+        if (stop()) return false;
+        const Index count=std::min(batch_recs,total-done);
+        check(bool(in.read(bytes.data(),std::streamsize(count*rec_bytes))),"cannot read fibre pairs");
+        for (Index i=0;i<count;++i) {
+            char* rec=bytes.data()+i*rec_bytes;
+            const double factor=best_factor[done+i];
+            if (factor<=0.0) continue;
+            if (factor<1.0) {
+                const float w=decode_f4(rec+24);
+                const float nw=static_cast<float>(double(w)*factor);
+                if (!(double(nw)>=floor_w) || nw==0.0f) continue;
+                std::copy_n(reinterpret_cast<const char*>(&nw),4,rec+24);
+            }
+            out.write(rec,std::streamsize(rec_bytes));
+        }
+        done+=count;
+    }
+    out.close();
+    sync_path(dst);
+    return true;
 }
 } // namespace
 
@@ -767,6 +992,7 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
         check(stored(output/"COMMITTED").str()==file_hash(output/"receipt.json"),
               "changed preparation receipt");
         plan.solve["observations"]=products(output);
+        plan.finalize_fibres(output);
         check(stored(output/"solve.json").dump()==Json(plan.solve).dump() &&
               receipt.dump()==completed(plan,output,chain,receipt.at("observed_nodes").size_value()).dump(),
               "changed output");
@@ -785,7 +1011,8 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     Product mask(stage.dir,"observed.npy","|b1",plan.shape);
     Index observed=0;
     if (!raw.scan(plan.count,stop,[&](Index i,prep::Record& r) {
-        const bool valid=summary.project(r,plan.shape,i,plan.geo,plan.step,plan.sign);
+        const bool valid=summary.project(r,plan.shape,i,plan.geo,plan.step,plan.sign,plan.confidence_weights,
+                                       plan.unobserved_weight);
         for (Index d=0;d<3;++d) target.append(r[d]);
         weights.append(r[3]);
         mask.append(valid);
@@ -793,6 +1020,10 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     })) return pause();
     plan.solve["observations"]=Json(Object{{"target",target.finish()},{"weights",weights.finish()},
                                           {"observed",mask.finish()}});
+    if (plan.fibre_settings.winding_cuts) {
+        if (!filter_fibre_pairs(plan,stage.dir/"pairs.bin",stop)) return pause();
+        plan.finalize_fibres(stage.dir);
+    }
     save(stage.dir/"solve.json",Json(plan.solve));
     const auto receipt=completed(plan,stage.dir,chain,observed);
     save(stage.dir/"receipt.json",receipt);

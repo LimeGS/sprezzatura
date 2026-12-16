@@ -14,7 +14,12 @@ reader turns each pair into one field constraint row. Both the resident field st
   "origin_um": [0, 0, 0],
   "weight": 250,
   "min_weight": 0.2,
-  "lags": [2, 3],
+  "lags": [0, 1],
+  "lag_scales": [1.0, 0.5],
+  "winding_cuts": true,
+  "cut_phase_turns": 0.45,
+  "cut_min_cosine": 0.25,
+  "soft_phase_turns": 0.25,
   "max_pairs": 67108864
 }
 ```
@@ -27,9 +32,25 @@ reader turns each pair into one field constraint row. Both the resident field st
 | `weight` | Row weight of a pair of weight 1. | 250 |
 | `min_weight` | A pair below this weight gives no row. | 0.2 |
 | `lags` | Indices into `pairs.lags_um` of the fibre receipt. | Each lag |
+| `lag_scales` | Positive scale per lag index `0..max_lag`, multiplying row weights. | 1 |
+| `winding_cuts` | Cut or attenuate pairs crossing a `winding` surface jump. Requires `winding` or `winding_manifest`. | false |
+| `cut_phase_turns` | Minimum sampled winding-phase difference in turns for a hard cut. Requires `winding_cuts`. | 0.45 |
+| `cut_min_cosine` | Minimum winding-embedding cosine when a cut candidate spans >= 0.25 turns. Requires `winding_cuts` and an embedding. | 0.25 |
+| `soft_phase_turns` | Optional cosine taper start in turns below `cut_phase_turns`. Zero disables soft attenuation. | 0 |
+| `path_cuts` | Also sample the winding phase along the straight path between the pair ends. Requires `winding_cuts`. | false |
 | `max_pairs` | Limit on the rows. | 67,108,864 |
 
 A recipe uses one fibre source: `afv`, `qual` or `fibre_pairs`.
+
+When `path_cuts` is `true`, the cut test also samples the winding tile
+along the segment between the two pair ends. The step count is
+`clamp(ceil(2 * distance), 2, 16)` in grid nodes. Samples with probability
+below 0.3 do not contribute. The effective phase change is the larger of the
+end-to-end span and 0.75 times the total variation along the path. A path
+with fewer than two valid samples keeps the factor 1. The end-point test
+alone cannot detect a pair that leaves a sheet and comes back to it; the
+path test detects this case. The default `false` keeps the end-point test
+and gives the same rows as before.
 
 ## File
 
@@ -44,14 +65,19 @@ index is the centre of a source sample.
 The reader converts each point to physical micrometres and takes the
 trilinear stencil of the field grid at that point. A row states that the
 field at the first point equals the field at the second point. The row
-weight is `weight` times the pair weight. Rows keep the record order. The
-resident reader converts records on up to eight threads. The disk reader
-checks the support mask in record order using bounded crops.
+weight is `weight` times the pair weight, `lag_scales` entry (when supplied),
+and any smooth `soft_phase_turns` winding attenuation. Serial bridges inside
+the fibre tracer reduce pair weights multiplicatively across two or more
+Hermite bridges while keeping `min_trust` across zero or one bridge. Rows keep
+the record order. The resident reader converts records on up to eight threads.
+The disk reader checks the support mask in record order using bounded crops.
 
 A pair gives no row in these cases:
 
 * The lag index is not in `lags`.
-* The weight is below `min_weight`, or is zero.
+* The pair touches a winding-surface cut when `winding_cuts` is `true`
+  (`FibrePairCounts::winding_cut`).
+* The effective weight is below `min_weight`, or is zero.
 * A point lies outside the field grid.
 * A stencil touches an unobserved node.
 * Both points have the same stencil.
@@ -66,6 +92,10 @@ SHA-256 before and after reading. The workflow confirms the digest itself.
 ## Disk preparation and verification
 
 Supply the same `fibres` object to [disk preparation](native-prepare-grid.md).
+When `winding_cuts` is `true`, disk preparation
+streams `fibre_pairs` against the prepared `winding` tiles, writes filtered
+`pairs.bin` records under `complete/`, pins it in `solve.json`, and strips the
+cut keys before solving.
 The generated `complete/solve.json` pins the file path and digest.
 The disk solver rebuilds up to 4,096 rows per page from whole records.
 Each nonzero corner requires support in the saved observation mask.

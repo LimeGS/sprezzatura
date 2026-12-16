@@ -1,4 +1,12 @@
 {
+  "qual_ridge_integration": {
+    "main": "2051fe9b36a0d96ac0a2f0412858cd01d19f9c56",
+    "precision_branch": "f38dda90cf4a3d8f2f3eda5c7ccec4aa09b23246",
+    "test": "engine/tests/nn.cpp",
+    "metric": "ridge-margin-v1",
+    "denominator": "Final retained count per family, including accepted weak normals",
+    "profiles": "Recalibrate Qual retry thresholds after tracer changes"
+  },
   "bf16_kernel_pilot": {
     "base": "9ebe1524601e17dda9890f6d2bc8258f1935ebf8",
     "candidate": "c13bc9c563492e959a6595f98fa17195768f9be5",
@@ -3335,5 +3343,55 @@
     "unit_test": "tests/unit/notebooks_test.py",
     "limits": "Unit tests verify JSON schema, pure-Python AST, Colab metadata, relative doc links, ASD-STE100 prose/comment rules, README links, and CLI subcommands; synthetic CPU smoke runs exercise CLI recipes locally, while Colab GPU inference and Drive mounts are interactive runtime workflows.",
     "physical_review": "unassessed"
+  },
+  "ridge_fibre_quality_audit": {
+    "date": "2026-12-16",
+    "scope": "Audit and upgrade of ridge-graph weak-normal sheet regularisation, Darboux curved-sheet bridge admission and trust propagation, canonical Cubic Hermite bridge interpolation, anisotropic dedup, flat spatial hashing, single-pass cross-sectional consensus cut and benchmarks/fibre_quality evaluation/ranking/speed on local branch claude/project-thread-gsy80o.",
+    "requirements": [
+      "SDK-076",
+      "SDK-077",
+      "SDK-078",
+      "SDK-079",
+      "SDK-080",
+      "SDK-081",
+      "SDK-082",
+      "SDK-083",
+      "SDK-084",
+      "SDK-085",
+      "SDK-086"
+    ],
+    "cpu": "PASS",
+    "limits": "Verified on synthetic curved scrolls, weak-normal single-family patches, ASan+UBSan, TSan, clang-tidy and Doxygen on CPU only. PyTorch provider CUDA execution and full Paris 4 CT scan evaluation are unmeasured on this VM (no GPU or Paris 4 volume present)."
+  },
+  "zero_sheet_contamination": {
+    "date": "2026-12-16",
+    "base": "73f473278066d720f3a41ec3e1af52d6604cd684",
+    "branch": "feat/zero-sheet-contamination",
+    "qualified": false,
+    "physical_review": "unassessed",
+    "scope": "Opt-in confidence-weighted fibre/winding fusion, Huber sweeps (robust_delta), path-integral winding cuts (path_cuts), robust tile sign sync (winding_robust_sync), quadratic-hinge monotonicity (min_normal_rate), unobserved_weight decoupling, dislocation_span_sheets audit, resident and slab_cells surface cell jump/target-normal cosine guards (guard_surface_cells, SlabGuardOptions, jump_guard_turns, min_target_cosine, surface.target) across extraction/recovery/stitching, resident and slab_cells render clearance (clear_render_offsets, max_sheet_fraction, stitched sheets), and opt-in bridge-neck excision/pruning (max_stretch, min_chart_faces, lscm_face_stretch).",
+    "benchmarks": {
+      "fusion_benchmark": {
+        "before": {"rmse_turns": 0.677611, "damaged_rmse": 0.327012, "max_err": 1.41017, "rows": 1949},
+        "after": {"rmse_turns": 0.183783, "damaged_rmse": 0.144614, "max_err": 0.292732, "rows": 1862}
+      },
+      "zero_contamination_e2e": {
+        "before": {"foldback": 64, "contaminated": 147, "cleared": 0},
+        "after": {"foldback": 0, "contaminated": 0, "vertices": 147, "excised": 0, "cleared": 0, "parity_diff": 1.6321e-08}
+      }
+    },
+    "checks": {
+      "release_werror_ctest": 103,
+      "clang_tidy_hardened_tus": 50,
+      "asan_ubsan_workflow_ctest": 12,
+      "docs_check": "PASS",
+      "check_fast": "PASS",
+      "verify_pilot": "PASS"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Real-scroll CT evaluation and make verify release qualification"
+    ]
   }
 }

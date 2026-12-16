@@ -204,7 +204,7 @@ int wf_checkpoint_pack_v1(const uint8_t* support, size_t count, uint8_t* packed,
         require(support && packed && capacity == mask_size(count), "invalid checkpoint mask buffers");
         std::fill_n(packed, capacity, 0);
         for (size_t i = 0; i < count; ++i) {
-            if (support[i]) packed[i / 8] |= 128u >> (i % 8);
+            if (support[i]) packed[i / 8] = static_cast<uint8_t>(packed[i / 8] | (128u >> (i % 8)));
         }
     });
 }

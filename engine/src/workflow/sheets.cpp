@@ -267,8 +267,12 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     const auto field = child.output / "field/data";
     const auto field_file=direct ? checked.field.path : field/"field.npy";
     const auto mask_file=direct ? checked.mask.path : field/"observed.npy";
+    const Path target_file=checked.surface.target ? checked.surface.target.path :
+        (checked.surface.min_target_cosine && !direct ? (child.output/"prepare/data/target.npy") : Path{});
     sheet["field"] = pinned(field_file);
     if (!mask_file.empty()) sheet["mask"] = pinned(mask_file);
+    if (checked.surface.min_target_cosine && !checked.surface.target && !direct)
+        projection["target"] = pinned(target_file);
     if (input.has("map_grid") && !input.has("ct_grid")) {
         auto ct_grid=input.at("map_grid").object();
         ct_grid.erase("shape_zyx");
@@ -327,11 +331,33 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
                 turns.push_back(levels[i].number());
             }
             const auto& s=checked.surface;
-            const auto joined=s.slab_cells
-                ? stitch_turns(std::move(grids),turns,field_file,mask_file,checked.geometry,
-                               checked.sheet_step,*s.turn,*s.spiral,tolerance)
-                : stitch_turns(std::move(grids),turns,load_array(field_file),load_array(mask_file),
-                               checked.geometry,checked.sheet_step,*s.turn,*s.spiral,tolerance);
+            const SlabGuardOptions guard{s.jump_guard_turns*std::abs(checked.sheet_step),
+                                         target_file,s.min_target_cosine};
+            Array res_field, res_mask;
+            auto joined=[&] {
+                if (s.slab_cells)
+                    return stitch_turns(std::move(grids),turns,field_file,mask_file,checked.geometry,
+                                        checked.sheet_step,*s.turn,*s.spiral,tolerance,guard);
+                res_field=load_array(field_file);
+                res_mask=mask_file.empty()?Array{}:load_array(mask_file);
+                Array guarded=res_mask;
+                if (guard.active()) {
+                    const Array tgt=s.min_target_cosine
+                        ? (checked.surface.target ? checked.surface.target.read() : load_array(target_file))
+                        : Array{};
+                    guarded=guard_surface_cells(res_field,res_mask,checked.geometry,guard.max_cell_span,
+                                                tgt,guard.min_target_cosine);
+                }
+                return stitch_turns(std::move(grids),turns,res_field,guarded,checked.geometry,
+                                    checked.sheet_step,*s.turn,*s.spiral,tolerance);
+            }();
+            std::optional<std::size_t> cleared;
+            if (s.max_sheet_fraction>0)
+                cleared=s.slab_cells
+                    ? clear_render_offsets(joined.grid,field_file,mask_file,checked.geometry,
+                                           checked.sheet_step,s.offsets_um,s.max_sheet_fraction,s.slab_cells)
+                    : clear_render_offsets(joined.grid,res_field,res_mask,checked.geometry,
+                                           checked.sheet_step,s.offsets_um,s.max_sheet_fraction);
             const auto product=stage/"stitched";
             require(fs::create_directory(product),"could not stage joined sheet");
             write_obj(product/"mesh.obj",joined.mesh);
@@ -341,10 +367,12 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
             else export_tifxyz(target,joined.grid,checked.ct_geometry,checked.ct.read(),s.offsets_um);
             verify_tifxyz(target);
             auto integer=[](std::size_t i){ return Json(Json::Number{std::to_string(i)}); };
-            Json stats(Object{{"recovered_nodes",integer(joined.recovered_nodes)},
-                              {"seam_faces",integer(joined.seam_faces)},
-                              {"vertices",integer(joined.mesh.vertices.size())},
-                              {"faces",integer(joined.mesh.faces.size())}});
+            Object stats_obj{{"recovered_nodes",integer(joined.recovered_nodes)},
+                             {"seam_faces",integer(joined.seam_faces)},
+                             {"vertices",integer(joined.mesh.vertices.size())},
+                             {"faces",integer(joined.mesh.faces.size())}};
+            if (cleared) stats_obj.emplace("cleared_pixels",integer(*cleared));
+            Json stats(std::move(stats_obj));
             std::ofstream out(product/"stitch.json");
             out.exceptions(std::ios::badbit | std::ios::failbit);
             out << stats.dump() << '\n';

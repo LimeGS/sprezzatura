@@ -1,4 +1,4 @@
-#include "wf/ridge.hpp"
+#include "ridge_cost.hpp"
 
 #include <algorithm>
 #include <array>
@@ -512,11 +512,9 @@ std::vector<std::vector<Index>> dedup(std::span<const RidgeNode> nodes, std::vec
     return out;
 }
 
-} // namespace
-
-std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> nodes,
-                                                     const RidgeOptions& o,
-                                                     std::vector<std::vector<float>>* trust) {
+std::vector<std::vector<Index>> ridge_chains_impl(std::span<const RidgeNode> nodes, const RidgeOptions& o,
+                                                  std::vector<std::vector<float>>* trust,
+                                                  const RidgePenalty* penalty) {
     if (nodes.size() >= none) throw std::invalid_argument("too many ridge nodes");
     if (!(o.thin >= 0 && o.reach > 0 && o.thin < o.reach && o.lateral >= 0 && o.off_plane >= 0 &&
           o.slack >= 0 && o.turn_degrees > 0 && o.turn_degrees < 90 && o.normal_degrees > 0 &&
@@ -624,7 +622,13 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
                     square += d * d;
                 }
                 const float share = std::min(a, b);
-                edges.push_back({std::sqrt(square) * (2.0 - double(share)), i, j, si, sj, share});
+                double cost = std::sqrt(square) * (2.0 - double(share));
+                if (penalty) {
+                    const double extra = (*penalty)(i, j);
+                    if (!std::isfinite(extra) || extra < 0) throw std::invalid_argument("invalid ridge penalty");
+                    cost += extra;
+                }
+                edges.push_back({cost, i, j, si, sj, share});
             });
         }
         std::sort(edges.begin(), edges.end(), [&](const Edge& x, const Edge& y) {
@@ -764,6 +768,21 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
         }
     }
     return out;
+}
+
+} // namespace
+
+std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> nodes,
+                                                     const RidgeOptions& o,
+                                                     std::vector<std::vector<float>>* trust) {
+    return ridge_chains_impl(nodes, o, trust, nullptr);
+}
+
+std::vector<std::vector<std::uint32_t>> ridge_chains_cost(std::span<const RidgeNode> nodes,
+                                                         const RidgeOptions& o,
+                                                         const RidgePenalty& penalty) {
+    if (!o.greedy || !penalty) throw std::invalid_argument("expected greedy linking with a ridge penalty");
+    return ridge_chains_impl(nodes, o, nullptr, &penalty);
 }
 
 std::size_t ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double degrees, double min_length) {

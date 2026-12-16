@@ -1,8 +1,10 @@
 #include "wf/ridge.hpp"
+#include "../src/workflow/ridge_cost.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -165,6 +167,32 @@ void run() {
         const auto chains = ridge_chains(nodes, o);
         check(chains.size() == 1 && chains[0].size() == 40, "greedy single fibre");
     }
+    // Two admissible links compete for the same side. The fourth node is off the sheet.
+    {
+        RidgeOptions o;
+        o.greedy = true;
+        const std::vector<RidgeNode> nodes{node(0, 0, 0), node(1.2, -.3, 0), node(1.2, .4, 0), node(1.2, 0, 1)};
+        const auto base = ridge_chains(nodes, o);
+        check(base == std::vector<std::vector<std::uint32_t>>{{0, 1}}, "greedy fork");
+        const auto penalize_first = [&](double extra) {
+            int calls = 0;
+            auto chains = ridge_chains_cost(nodes, o, [&](std::uint32_t i, std::uint32_t j) {
+                check(i == 0 && (j == 1 || j == 2), "penalty on an inadmissible link");
+                ++calls;
+                return j == 1 ? extra : 0.;
+            });
+            check(calls == 2, "expected one penalty per admissible link");
+            return chains;
+        };
+        check(penalize_first(0) == base, "zero penalty changed greedy links");
+        check(penalize_first(.01) == base, "penalty replaced geometric cost");
+        check(penalize_first(1) == std::vector<std::vector<std::uint32_t>>{{0, 2}}, "fork penalty ignored");
+        for (double x : {-1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+            reject([&] { penalize_first(x); });
+        reject([&] { ridge_chains_cost(nodes, o, {}); });
+        o.greedy = false;
+        reject([&] { penalize_first(0); });
+    }
     // A parallel track 0.6 samples beside a fibre is thinned away laterally: one chain.
     {
         auto nodes = line(0, 0, 0, 40);
@@ -183,6 +211,7 @@ void run() {
         nodes.insert(nodes.end(), rest.begin(), rest.end());
         auto chains = ridge_chains(nodes, tuned);
         check(chains.size() == 1 && chains[0].size() == 42, "bridge across a gap");
+        check(ridge_chains_cost(nodes, tuned, [](auto, auto) { return 0.; }) == chains, "zero penalty bridge");
         for (std::size_t k = 1; k < chains[0].size(); ++k)
             check(std::abs(nodes[chains[0][k]].position[0]-nodes[chains[0][k-1]].position[0]) <= 9.01f, "bridge order");
         auto sheets = line(0, 0, 0, 20);

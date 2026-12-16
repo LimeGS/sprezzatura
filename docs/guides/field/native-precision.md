@@ -71,8 +71,17 @@ of the reconstructed surfaces.
 
 | Model | Default gates |
 | --- | --- |
-| Qual | Per-family Dice ≥ 0.995, probability MAE ≤ 0.001, node-count change ≤ 0.5%, median nearest displacement ≤ 0.1 sample and median axis angle ≤ 0.5° |
+| Qual | Per-family Dice ≥ 0.995, probability MAE ≤ 0.001, node-count change and fraction unmatched ≤ 0.5% each, median nearest displacement ≤ 0.1 sample and median axis angle ≤ 0.5° |
 | Winding | Band Dice ≥ 0.995, phase MAE ≤ 0.005 turns, level changes ≤ 0.1%, median axis angle ≤ 0.5°, P95 ≤ 2° and new adjacent half-turn discontinuities ≤ 0.1% |
+
+Qual pairs mutual nearest neighbours within half a sample. Missing and
+extra nodes can cancel in the total count. Winding retains the original
+core checks at probability 0.5. It also checks the full cube and its rim at
+probability 0.2, including a gradient MAE limit of 0.005 turns per sample.
+The report separates rounded level changes, differences exceeding half
+a turn and changes of side at the extracted isolevel. The full support
+is a pre-solver approximation. Real support depends on the blended probability,
+invalid samples and a nonzero gradient.
 
 Set limits before search, for example `--limit max_level_change=0.001`.
 The file `tools/repo/quant_geometry.py` lists every key. The raw penalty
@@ -131,8 +140,9 @@ calibration split. The search can multiply each weight channel by
 same factor before rounding. Zero channels retain unit scale. The diagonal
 is bounded between 1/4096 and 4096.
 
-The optional sensitivity sweep changes one layer at a time. Within each
-format, it visits layers in descending order of multiply-accumulate count.
+The optional sensitivity sweep changes one layer at a time. Each format starts
+with the last two Winding FC2 projections when present. Other probes
+follow descending multiply-accumulate count.
 FP8 and NVFP4 can round weights and inputs together. In emulation the
 search can also keep reference inputs, try NVFP4 weights with FP8 inputs,
 or use per-token FP8 in Winding. Accelerated search restricts trials to
@@ -159,6 +169,77 @@ and compute equal weight. Quality ranks passing quantized profiles by the
 lowest penalty. A joint geometry failure disqualifies the combination
 even when each isolated layer passed.
 
+## Precision and geometry controls
+
+CPU studies use `fp32_qdq` by default. The reference convolution accepts
+the FP32 result of rescaling and simulated operand rounding directly. The
+layer still rounds its output as usual. Use `--legacy-qdq` to reproduce the
+earlier BF16 upload. Existing profiles without the flag keep the old path.
+When both operands are unquantized, the new path cancels the two diagonal
+transforms analytically. For a selected smoothed CPU plan the driver compares
+the control against BF16 on the search split and records exact agreement in
+`search-control.json`. This checks the identity path only. Measure each
+quantized configuration separately.
+
+The search tries continuous scales, nearest powers of two and protected
+reduction channels. The protection order uses the product of the input and
+weight maxima from the calibration split. The first two budgets protect
+up to 1/64 and 1/16 of channels. The emulator excludes those channels from
+scale estimation, keeps their positions in 16-value blocks and restores
+their reference operands. Packed dispatch cannot use protected channels.
+
+For Winding, choose the following options before running the study.
+
+| Option | Effect and cost |
+| --- | --- |
+| `--overlap-power 2` | Square the native feather to prefer the centre of overlapping tiles. The default is 1. Replay requires measured overlap between non-air windows. Incompatible with adaptive retry. |
+| `--reference-border 8` | Replace the outer eight samples on each face of all five maps from BF16 before computing gradients. The worker needs a full-sized window and a second network pass. |
+| `--protect-phase` | Use BF16 phase throughout the window. Shares the same extra pass with border protection. |
+| `--distill` | Fit a bounded rank-one residual on paired calibration maps. Requires additional storage for the calibration teacher and a student pass for each candidate. |
+| `--coordinator build/cpp/sprezzatura --reconstruction-plan plan.json` | Score the specified windows through the native solver, meshing, flattening, rasterization and verification. |
+
+Use `--objective quality` or `--objective experimental` for dual-pass studies.
+The driver reuses paired reference maps and flags the extra pass in the timing
+record. The nominal memory and compute scores exclude the BF16 model and
+its second pass. Neither a dual pass nor an adaptive retry is free. The native
+stream reports both counts separately. Use the paired driver for dual-pass
+profiles. The raw benchmark executable accepts single-pass maps only.
+
+The optional adapter updates only two small quantized factors with 16
+straight-through steps. The original backbone and heads stay frozen. Features
+include phase, band logit and distance to the border. Corrections are bounded
+to 0.02 logit units and 0.005 turns. The worker checks the layer digest,
+checkpoint, device and operand precision. CUDA uses a host round trip for
+the adapter. Keep this option off unless held-out metrics improve.
+
+### Include a reconstruction in search
+
+Key the JSON object by the raw cube SHA-256 from the dataset. Supply a
+`recipe` matching the single-window Winding example below and `tile_sign`
+of 1 or −1 from the BF16 reference. Omit CT and tile paths. For example,
+generate a plan from a preselected search row and its reference recipe.
+
+```python
+import json
+from pathlib import Path
+
+recipe = json.loads(Path("reference/recipe.json").read_text())
+for field in ("ct", "winding_manifest"):
+    recipe.pop(field, None)
+manifest = json.loads(Path("study-ct/manifest.json").read_text())
+row = next(r for r in manifest["windows"] if r["split"] == "search")
+plan = {row["sha256"]: {"recipe": recipe, "tile_sign": -1}}
+Path("plan.json").write_text(json.dumps(plan))
+```
+
+Use isotropic spacing, unit reduction and fixed geometry. The driver refuses
+calibration rows. Only listed search or validation rows receive this extra
+check. A failed BF16 reference stops the study. A candidate failure rejects
+that trial. The driver approximates single-tile export with NumPy and uses a
+fixed gauge. Review actual stream synchronization, tile reduction, adaptive
+counts and coupled overlaps with native replay before deployment. An
+unchanged isolevel classification can coexist with a changed UV raster.
+
 ## Native streams
 
 Opt in for one invocation with the path to a validated JSON profile. The
@@ -184,14 +265,18 @@ change invalidates the identity. Only use trusted profiles. The validated status
 is a local assertion, not a digital signature.
 
 When the profile contains an adaptive policy, the worker evaluates one risk
-score per window. Qual uses mean 4p(1−p) over the two core probability maps.
-Winding uses mean twice the absolute distance from the nearest integer phase
-inside the core band. Empty bands score one. The worker rounds to six decimal
+score per window. New Qual policies use the [local ridge margins](native-ridge.md)
+of winning and losing candidates. The underlying inequalities and quadratic
+fit remain unchanged. New Winding policies count logits within 0.0625 of
+the 0.2 probability cutoff and supported phases within 0.02 turns of a
+rounding boundary. Divide their sum by the supported voxel count and
+cap at one. An empty band scores one. Profiles without a named metric
+retain their legacy risk formula. The worker rounds to six decimal
 places and retries in native BF16 at or above the calibrated threshold. A null
 threshold retries every window. It reports retries on standard error and loads
 a separate reference model on the first retry. Reserve memory for both models.
 A rejected configuration stops the stream. Without a policy, the profile is
-fixed for the run. The surface-maps diagnostic accepts only fixed profiles.
+fixed for the run. The surface-maps diagnostic accepts fixed single-pass profiles only.
 
 ## Packed CUDA execution
 
@@ -316,7 +401,13 @@ Override numeric thresholds in the plan's `limits` object using keys
 from `quant_replay.LIMITS`. These checks cannot certify individual sheet
 correspondence. Review suspected sheet jumps against the CT.
 
-## CPU pilot on PHercParis4
+Replay checks actual worker retry counts. All-retry runs, retry budget
+overruns, unverified overlap and missing protection passes prevent export.
+Trace checks include broken and merged links. Reconstruction also reports
+the change in local UV area distortion and rejects differences above half
+a turn on shared support.
+
+## Original CPU pilot on PHercParis4
 
 The two 256-window cohorts were downloaded and verified. The following
 inference studies used only three windows each, one per split. They used the
@@ -352,3 +443,71 @@ Level 4 was chosen using BF16 only. Both arms verified there. The mesh had
 Both metrics failed. A separate Qual forced-retry fixture yielded no
 reference traces and could not establish agreement. No pilot profile is
 recommended for deployment. CUDA execution remains unverified.
+
+## Corrective CPU trials on PHercParis4
+
+Use the pinned checkpoints and the same BF16 reference within each
+comparison. The following measurements use GCC with `-O3 -march=native`.
+The new Winding study uses central 32³ crops of the 192³ cohort. Calibration
+uses zero-based entries 25 and 26, search 153 and 154, and validation 217
+and 218. Use `--sensitivity-budget 0 --budget 4 --objective quality --formats fp8`
+with border 8. The fourth proposal, smoothed FC2 in block 9, passed search.
+Its folded control matched BF16 byte for byte. Validation rejected the
+proposal on core Dice in one window and level changes in the other.
+
+The table uses the 42,335 BF16 samples at probability 0.2 or higher on
+the two validation windows. All results are before adaptive retry.
+A crossing is a change of rounded phase. The first, third and fourth
+rows are diagnostic comparisons using the original calibration at entry 27.
+Those comparisons share validation data with the search study. Future
+selection requires a fresh holdout.
+
+| Winding configuration | Crossings | Phase MAE in turns |
+| --- | ---: | ---: |
+| Original FP8 blocks 8 and 9 with SmoothQuant | 94 | 0.002494 |
+| New search selection, block 9 | 40 | 0.001129 |
+| Block 9 with 216 of 3,456 input channels protected | 24 | 0.000982 |
+| Same protection plus an eight-sample BF16 rim | 1 | 0.000069 |
+
+The protected single-pass candidate failed the original core Dice limit
+on entry 217 (0.993655). Its support mask differed at 136 samples,
+down from 216. The dual pass preserved the same core error. Distilling
+a rank-one residual on the original two-block predictions reduced
+crossings from 94 to 92 while increasing MAE to 0.002503 turns.
+Neither variant qualified. A separate diagnostic compared two windows
+with 16 samples of overlap from entry 28. Squaring only the candidate's
+feather increased support disagreements with the original BF16 blend from
+26 to 376. Keep the original weighting.
+
+The table below reuses the original 32³ replay at isolevel 4. The offline
+map scorer runs the native reconstruction using a fixed sign of −1.
+The original native comparison and offline scorer agreed on the original
+crossing count and raster Dice. Field counts use the shared observed mask,
+which varies with the profile.
+
+| Configuration | Field crossings | Field MAE in turns | Raster Dice |
+| --- | ---: | ---: | ---: |
+| Original FP8 blocks 8 and 9 | 38 | 0.002286 | 0.970909 |
+| FP32 operand staging on the same two FP8 projections | 50 | 0.003417 | 0.833948 |
+| Same two projections with NVFP4 | 123 | 0.008183 | 0.651685 |
+| FP8 block 9 with SmoothQuant | 30 | 0.001816 | 0.987433 |
+| Same block with an eight-sample BF16 rim | 3 | 0.000293 | 0.991023 |
+| Block 9 with protected channels, BF16 rim and BF16 phase | 2 | 0.000339 | 0.987433 |
+
+The two-pass cases still failed mesh area, UV area and raster coverage.
+The fewer crossings do not establish better physical sheet recovery.
+
+Qual used a 64³ pilot window and central 64³ crops of entries 217 and 218
+from the 128³ cohort. With the stage 6 FP8 profile, the original pilot
+search window gave a margin threshold of 0.0502135. The three evaluation
+scores were 0.122383, 0.059331 and 0.216773. The policy flagged both raw
+failures and the passing window. Three retries out of three exceed the
+25% budget. The protected variant retained five input channels per
+convolution. On the pilot it produced 293 and 202 nodes against 294 and 201.
+Only 200 nodes of the second family matched. The unmatched fraction
+exceeded 0.5%. Neither the isolated final convolution nor the full
+stage with FP32 operand staging passed all three windows.
+
+Keep BF16 as the default. The study provides agreement evidence on small
+unlabelled crops. It does not qualify CUDA performance, memory savings,
+whole-scroll geometry or a deployment profile.

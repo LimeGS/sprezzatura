@@ -1,4 +1,28 @@
 {
+  "precision_corrections": {
+    "base": "8fc7b700821c0d72aa70fd11e1548b3b349838fe",
+    "guide": "docs/guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4",
+    "python_quant_tests_passed": 50,
+    "cpu_ctest_passed": 97,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "winding": {
+      "side": 32,
+      "validation_windows": 2,
+      "reference_samples": 42335,
+      "original_crossings": 94,
+      "search_selection_crossings": 40,
+      "protected_channel_crossings": 24,
+      "protected_channel_verdict": "rejected_core_dice"
+    },
+    "qual": {
+      "side": 64,
+      "margin_audit_windows": 3,
+      "retries_requested": 3,
+      "verdict": "rejected_retry_budget"
+    },
+    "profiles_promoted": 0
+  },
   "nn_precision_study": {
     "base": "f755681912dd2793f8698b9fc5c9d1fabf69357c",
     "guide": "docs/guides/field/native-precision.md",

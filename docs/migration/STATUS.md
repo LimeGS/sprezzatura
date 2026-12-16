@@ -3,6 +3,18 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Precision corrections and matched replay
+
+The [corrective trials](../guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4)
+use full-window and edge checks, native ridge margins, frozen-output
+distillation, selective channel protection and native reconstruction
+scores. The original two-block FP8 profile changed 94 rounded levels on
+two further Winding crops. An isolated projection with protected channels
+changed 24. One crop still failed core Dice. Qual flagged every evaluated
+window for a retry. No new profile qualified. The CPU build passed
+97 CTest cases and 50 quantization tests. The SM 120 smoke binary built
+and skipped execution without an accessible GPU.
+
 ## Mixed precision and native replay
 
 The [profile workflow](../guides/field/native-precision.md) adds calibration,

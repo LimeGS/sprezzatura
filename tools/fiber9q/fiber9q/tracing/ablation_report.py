@@ -6,6 +6,7 @@ from pathlib import Path
 from fiber9.prepare import atomic, save_json
 
 from .context_report import _row, _write, performance
+from .trace_report import summarize
 
 _LABELS = {
     "A": "Base",
@@ -60,6 +61,17 @@ def _rows(name, result, validation):
             row[key] = count
         cubes.append(row)
     total.update({key: sum(row[key] for row in cubes) for key in _COUNTERS})
+    # Keep the primary ranking over all eight cubes. Larger inputs have
+    # actual neighbours where a 225³ crop would contain reflected context.
+    large = [r for r in records if r["zyx"] == [450] * 3]
+    if len(large) == 2:
+        q = summarize([r["metrics"] for r in large])
+        perf = performance(large, [r["zyx"] for r in large], side)
+        total.update(
+            large_balanced_continuity=q["balanced_continuity"],
+            large_recall=q["all"]["skeleton_recall"],
+            large_effective_mvox_s=perf["effective_mvox_s"],
+        )
     return [total, *cubes]
 
 

@@ -216,7 +216,7 @@ public:
     Shape input;
     Size quantized = 0, packed_bytes = 0;
 
-    Graph(Backend& b, const Json& manifest, std::string_view data, bool cuda) : backend(b) {
+    Graph(Backend& b, const Json& manifest, std::string_view data, bool cuda, bool trace = false) : backend(b) {
         const Size side = manifest.at("side").size_value();
         const auto& config = manifest.at("config");
         const auto& widths = config.at("widths").array();
@@ -224,14 +224,22 @@ public:
         require(!widths.empty() && widths.size() <= 4 && widths.size() == depths.size(), "invalid hierarchy");
         const Size expansion = config.at("expansion").size_value();
         require(expansion && expansion <= 4, "invalid expansion");
-        require(side >= 8 && side <= 192 && side%(Size(1) << (widths.size()-1)) == 0, "invalid side");
+        require(side >= 8 && side <= (trace ? 384u : 192u) && side%(Size(1) << (widths.size()-1)) == 0, "invalid side");
         for (Size i = 0; i < widths.size(); ++i) {
             const Size width = widths[i].size_value();
             require(width && width%8 == 0 && width <= 512/expansion && depths[i].size_value() <= 8, "invalid level");
             // cuDNN takes signed 32-bit element strides even on 64-bit hosts.
             const Size d = side >> i;
             const Size channels = width * (depths[i].size_value() ? expansion : 1);
-            require(channels*d*d*d <= Size(std::numeric_limits<int>::max()), "tensor stride exceeds cuDNN limit");
+            // Only the trace worker can opt into the wide BF16 pointwise
+            // expansion. cuBLAS takes dimensions (64,V,32) or (32,V,64)
+            // and the normalization kernels index with size_t. Every spatial
+            // convolution and every cuDNN fallback retains the int32 guard.
+            const bool wide = trace && side==384 && i==0 && width==32 && expansion==2 &&
+                              manifest.at("profile").object().empty();
+            const Size bound = Size(std::numeric_limits<int>::max());
+            require(width*d*d*d <= bound && (channels*d*d*d <= bound || wide),
+                    "tensor stride exceeds cuDNN limit");
         }
         input = {1,1,side,side,side};
         const auto& ops = manifest.at("ops").array();
@@ -263,6 +271,7 @@ public:
             if (spec.has("activation_clip")) node.product.clip = float(spec.at("activation_clip").number());
             const bool smooth = node.check_profile(profile);
             const bool half = node.precision == "bf16";
+            if (trace && side>192 && node.kind=="conv") require(half, "wide trace requires BF16 convolutions");
             const Size channels = node.out.c;
             require((node.kind == "head") == (nodes.size()+1 == ops.size()), "expected one final head");
             if (node.kind == "conv") {

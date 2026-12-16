@@ -717,3 +717,91 @@ geometry scores with and without profiling for both the published
 Qual V2 weights and one-update Fiber9Q weights. CUDA 13.1 compiled for
 SM120. Trained checkpoint rankings, throughput and device memory
 measurements remain pending on the target GPU.
+
+## Auxiliary predictions and wide windows
+
+The tracing ablation keeps V2 step 6000 fixed. In the supplied Blackwell
+128³ comparison it had the highest balanced continuity of 20 V2 steps.
+The user measured 18.201% at 192³ on S1A for this checkpoint and 22.728%
+for Qual V2. Those are historical observations. The new run measures
+both baselines again and records the actual source digests.
+
+Run from a clean checkout with the dependencies of the context comparison.
+`V2_RUN` refers to the completed training directory. Use a new private
+output root for each independent timing trial.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/tools/fiber9q:$PWD/tools/repo"
+python -m fiber9q.tracing.ablation --device cuda --base "$LOCAL" \
+    --v2 "$V2_RUN" --out "$ABLATION" --plot
+```
+
+The benchmark MUST use only the three S5 calibration cubes for the
+ridge threshold search. It compares 0.15, 0.20, 0.25, 0.30 and 0.35 at
+192³ and ranks by balanced continuity, then recall. Ties favour proximity
+to 0.25 and then the smaller threshold. Selection is complete before the
+first validation trial. If 0.25 wins, B repeats A as a control. The
+threshold applies to the smoothed ridge candidate strength. Calibration
+uses no unreviewed region as a negative example.
+
+| Variant | Change relative to the original V/H ridge tracer |
+| --- | --- |
+| A | Baseline with threshold 0.25. |
+| B | Only the threshold changes, based on S5. |
+| C | Move halfway toward the predicted centre in the plane transverse to the ridge direction. |
+| D | Project the predicted tangent onto the measured sheet, align its sign, and average unit directions within 60°. Keep the ridge direction for a degenerate or incompatible estimate. |
+| E | Add a learned penalty to the ranking cost of a geometrically admissible greedy link. |
+| F | Apply H, D, C and E together with threshold 0.25. |
+| G | Published Qual V2, official normalization and four-class softmax. |
+| H | Multiply the node strength for thinning by 0.5 plus the centre probability. |
+
+The worker assigns ownership using the unmodified ridge position. It
+reads channels 3–15 at the nearest original voxel in each tile. CUDA
+gathers sparse values before the host decodes the centre sigmoid, axial
+XYZ vector, XYZ half-tanh displacement and six link sigmoids. Offset
+targets refer to the voxel centre. Direct positive-axis links use Z, Y
+and X at step one, then Z, Y and X at step four. E reads the lower
+endpoint's probability p for a matching voxel pair and adds 1.5(1−p)
+to the cost. Unrepresented pairs receive the neutral penalty 0.75.
+The geometric gates and bridge rules stay in force. The coefficients
+are experimental choices. A change in rank cannot establish the value
+of an auxiliary training loss in isolation.
+
+All workers use BF16, batch one and cuDNN heuristic algorithm selection
+to avoid independent timing searches. Measure A and G again under this
+setting. At 192³ run A–H. At 264³ run every
+variant except G. At 224³, 256³, 288³, 320³ and 384³ compare A and F.
+Also run G at 256³ and 320³. Qual requires compatible strides and
+concatenates 64 channels before a spatial convolution. Its 384³ input
+would exceed the signed cuDNN stride limit. At 384³ Fiber9Q uses cuBLAS
+for the two wide pointwise expansions and reductions. The spatial
+convolutions retain the cuDNN bound. Backend refusal of a large shape
+or an allocation failure excludes that validation trial and is recorded
+in `state.json`. Other failures stop the run. Run the same command to
+recover valid cube receipts.
+
+The complete validation plan contains 27 configurations, 216 whole-cube
+evaluations and 1,634 measured windows. The calibration grid adds 15
+cube evaluations and 120 windows. At 256³ the 224-sample core requires
+eight tiles per 225³ cube. At 264³ a 232-sample core covers the same
+cube once. Across all eight S1A cubes this reduces the window count
+from 102 to 22. Larger windows include reflected data outside the
+acquisition. Normalization and seam positions can change. At 384³,
+79.9% of the samples in a tile for a 225³ cube are reflected. To assess
+the effect of context on larger inputs, the leaderboard also pools
+continuity, recall and throughput over just the two 450³ cubes. The
+primary ranking still uses all eight cubes.
+
+`protocol.json` records the fixed design. `plan.json` records the S5
+ranking. The validation-only `leaderboard.csv`, `cubes.csv` and
+`results.json` report changes from A at the same side and from the same
+variant at 192³. Inspect counts of shifted nodes, accepted direction
+estimates, centre reweightings and affinity-supported candidate links
+alongside trace metrics. The last count precedes greedy edge selection.
+Use the optional `comparacion.png` for the overview. S1A has already
+informed model selection. Keep S3 reserved for independent evaluation.
+
+Verify with `test_ablation.py`, `test_ablation_export.py`,
+`test_ablation_report.py`, the native ridge suite and the worker self-test.
+The CPU control uses an early Fiber9Q export. Compiling for SM120 and
+loading the graphs do not establish device feasibility or quality.

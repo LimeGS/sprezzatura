@@ -2,6 +2,8 @@
 // Whole-cube tracing. The host sees only sparse ridge nodes and builds one
 // graph per family over the full acquisition, including all tile boundaries.
 #include "trace_metrics.hpp"
+#include "trace_ablation.hpp"
+#include "ridge_cost.hpp"
 #include "trace_models.hpp"
 
 #include <algorithm>
@@ -37,7 +39,9 @@ int tile_side(std::string_view kind, std::string_view arg) {
     if (arg=="192") return 192;
     if (kind=="fiber9q" && arg=="96") return 96;
     if (kind=="fiber9q" && arg=="160") return 160;
-    throw std::invalid_argument("expected tile side 128 or 192 for Qual, or 96, 128, 160 or 192 for Fiber9Q");
+    for (int n : {224,256,264,288,320,384})
+        if (arg==std::to_string(n) && (kind=="fiber9q" || n==256 || n==320)) return n;
+    throw std::invalid_argument("unsupported tile side for network");
 }
 
 struct Tile {
@@ -155,10 +159,13 @@ RidgeOptions profile() {
     return o;
 }
 
-std::vector<Curve> trace(const Nodes& nodes, std::size_t& kinks) {
+std::vector<Curve> trace(const Nodes& nodes, std::size_t& kinks, Evidence* links = nullptr) {
     std::vector<QualCurve> curves;
     for (int f : {0,1}) {
-        for (const auto& chain : ridge_chains(nodes[f],profile())) {
+        auto chains = links ? ridge_chains_cost(nodes[f],profile(),
+            [&](std::uint32_t i, std::uint32_t j) { return links->penalty(f,i,j); })
+            : ridge_chains(nodes[f],profile());
+        for (const auto& chain : chains) {
             auto& curve = curves.emplace_back(QualCurve{f,{}});
             curve.points.reserve(chain.size());
             for (auto id : chain) {
@@ -193,7 +200,7 @@ struct Timing {
 };
 
 Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side,
-              bool timed, bool warm, Timing& timing) {
+              bool timed, bool warm, Timing& timing, const Experiment& mode, Evidence& evidence) {
     const auto ct = read_ct(path,n);
     const int core = side-2*border;
     const auto tx = partition(n[0],core,seams[0]);
@@ -212,27 +219,39 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side
                 for (int u : ix) data[k++] = ct[base+u];
             }
         }
+        AuxRows auxiliary;
+        auto* heads = mode.auxiliary() ? &auxiliary : nullptr;
         if (warm && timing.windows==0) {
             // Prime this worker once on real CT with the same synchronization
             // as timed calls. Never add its nodes to the acquisition graph.
             double ignored = 0;
             const auto start = Clock::now();
-            model.predict(data,border,&ignored);
+            model.predict(data,border,&ignored,mode.threshold(),heads);
+            auxiliary = {};
             timing.warmup = Clock::now()-start;
         }
         const auto start = timed ? Clock::now() : Clock::time_point{};
-        auto nodes = model.predict(data,border,timed ? &timing.network_s : nullptr);
+        auto nodes = model.predict(data,border,timed ? &timing.network_s : nullptr,mode.threshold(),heads);
         if (timed) {
             const auto elapsed = std::chrono::duration<double,std::milli>(Clock::now()-start);
             timing.window_ms.push_back(num(elapsed.count()));
         }
         for (int f : {0,1}) {
-            for (auto node : nodes[f]) {
+            if (heads) check(auxiliary[f].size()==nodes[f].size(),"missing auxiliary output");
+            for (std::size_t i=0; i<nodes[f].size(); ++i) {
+                auto node = nodes[f][i];
                 auto& p = node.position;
                 p[0] += float(x.origin);
                 p[1] += float(y.origin);
                 p[2] += float(z.origin);
-                if (x.owns(p[0]) && y.owns(p[1]) && z.owns(p[2])) output[f].push_back(node);
+                if (!x.owns(p[0]) || !y.owns(p[1]) || !z.owns(p[2])) continue;
+                if (heads) {
+                    const auto& raw = nodes[f][i].position;
+                    Dims voxel{int(std::round(raw[0]))+x.origin, int(std::round(raw[1]))+y.origin,
+                               int(std::round(raw[2]))+z.origin};
+                    evidence.apply(node,auxiliary[f][i],mode,f,voxel,n);
+                }
+                output[f].push_back(node);
             }
         }
         if (++timing.windows%25==0)
@@ -245,7 +264,7 @@ Json seconds(Clock::time_point start, Clock::time_point end) {
     return num(std::chrono::duration<double>(end-start).count());
 }
 
-Json run(Predictor& model, const Json& job, int side, bool timed, bool warm) {
+Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, const Experiment& mode) {
     const File folder = job.at("folder").str();
     const auto& shape = job.at("zyx").array();
     check(shape.size()==3, "expected three dimensions");
@@ -258,10 +277,11 @@ Json run(Predictor& model, const Json& job, int side, bool timed, bool warm) {
     const auto t0 = Clock::now();
     Seams seams;
     Timing timing;
-    auto nodes = measure(model,folder/"ct.u8",n,seams,side,timed,warm,timing);
+    Evidence evidence;
+    auto nodes = measure(model,folder/"ct.u8",n,seams,side,timed,warm,timing,mode,evidence);
     const auto t1 = Clock::now();
     std::size_t kinks = 0;
-    auto paths = trace(nodes,kinks);
+    auto paths = trace(nodes,kinks,mode.link() ? &evidence : nullptr);
     const auto t2 = Clock::now();
     save(folder/"fibres.bin",paths);
     // The first read of any human geometry is after the trace is written.
@@ -273,6 +293,14 @@ Json run(Predictor& model, const Json& job, int side, bool timed, bool warm) {
         {"predict_ridge_s",seconds(t0,t1-timing.warmup)}, {"link_s",seconds(t1,t2)},
         {"save_score_s",seconds(t2,t3)}, {"metrics",std::move(result)}
     };
+    if (mode.variant) {
+        record.emplace("variant",Json(std::string(1,mode.variant)));
+        record.emplace("threshold_milli",num(mode.milli));
+        record.emplace("shifted",num(evidence.shifted));
+        record.emplace("rotated",num(evidence.rotated));
+        record.emplace("centre_nodes",num(evidence.centre_nodes));
+        record.emplace("affinity_edges",num(evidence.affinity_edges));
+    }
     if (timed) {
         const auto peak = model.pool_peak_bytes();
         record.emplace("pool_peak_bytes",peak ? num(peak) : Json());
@@ -310,6 +338,8 @@ void selftest() {
     check_partition(128,3,5);
     check_partition(160,2,4);
     check_partition(192,2,3);
+    for (int side : {224,256}) check_partition(side,2,3);
+    for (int side : {264,288,320,384}) check_partition(side,1,2);
     Nodes nodes;
     for (int i=1; i<65; ++i)
         nodes[0].push_back({{float(i),5,2},{1,0,0},{0,0,1},1});
@@ -336,16 +366,18 @@ int main(int argc, char** argv) {
             selftest();
             return 0;
         }
-        check(argc==8 || (argc==9 && std::string_view(argv[8])=="profile"),
-              "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE [profile]");
+        check(argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
+              "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE [profile [VARIANT THRESHOLD_MILLI]]");
         const int side = tile_side(argv[2],argv[7]);
-        const bool timed = argc==9;
+        const bool timed = argc>=9;
+        const Experiment mode = argc==11 ? experiment(argv[2],argv[9],argv[10]) : Experiment{};
+        check(side<=192 || mode.variant,"wide contexts require explicit ablation mode");
         const auto jobs = wf::flow::read_json(argv[6]);
         Predictor model(argv[1],argv[2],argv[3],argv[4],argv[5],side);
         bool warm = timed;
         for (const auto& job : jobs.array()) {
             std::cerr << "  " << job.at("id").str() << std::endl;
-            std::cout << run(model,job,side,timed,warm).dump() << std::endl;
+            std::cout << run(model,job,side,timed,warm,mode).dump() << std::endl;
             warm = false;
         }
         return 0;

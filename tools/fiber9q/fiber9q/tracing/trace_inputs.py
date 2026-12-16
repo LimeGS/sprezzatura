@@ -77,13 +77,26 @@ def prepare_cube(cohort: Cohort, row: dict, folder: Path) -> tuple[int, int, int
     is the original annotation tree. Coordinates are local 9 µm sample
     indices. Only the native scorer converts lengths to physical units.
     """
+    return _prepare(cohort, row, folder, "validation", "s1a")
+
+
+def prepare_calibration(
+    cohort: Cohort, row: dict, folder: Path
+) -> tuple[int, int, int]:
+    """Restrict ridge threshold selection to the three held-out S5 calibration cubes."""
+    return _prepare(cohort, row, folder, "calibration", "s5")
+
+
+def _prepare(cohort, row, folder, role, scroll):
     if (
-        row["split"] != "validation"
-        or row["scroll"] != "s1a"
+        row["split"] != role
+        or row["scroll"] != scroll
         or row["voxel_size_um"] != 9
-        or row not in cohort.splits["validation"]
+        or row not in cohort.splits[role]
     ):
-        raise ValueError("Expected a verified Dataset004 S1A validation cube at 9 µm")
+        raise ValueError(
+            f"Expected a verified Dataset004 {scroll.upper()} {role} cube at 9 µm"
+        )
     root = cohort.manifest.parent
     for key in ("ct", "annotations"):
         if sha256(root / row[key]) != row[key + "_sha256"]:

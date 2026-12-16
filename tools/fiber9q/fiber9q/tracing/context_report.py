@@ -23,7 +23,7 @@ def performance(records: list[dict], shapes: list[list[int]], side: int) -> dict
     Native and process peaks and sample counts accumulate per worker. The
     worker can be different after resuming a partially completed model.
     """
-    if not records or side not in (96, 128, 160, 192):
+    if not records or side not in (96, 128, 160, 192, 224, 256, 264, 288, 320, 384):
         raise ValueError("Expected records from a supported context")
     sessions = {}
     process_peaks = {}

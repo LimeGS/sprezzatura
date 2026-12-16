@@ -1,4 +1,18 @@
 {
+  "fiber9q_trace_ablation": {
+    "base": "65f42e538845dad61ddc4fa8f997e4700e1fa6cc",
+    "entry": "tools/fiber9q/fiber9q/tracing/ablation.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "step": 6000,
+    "calibration_cubes": 3,
+    "validation_cubes": 8,
+    "test_cubes": 0,
+    "validation_configurations": 27,
+    "validation_windows": 1634,
+    "cpu": "Single-crop auxiliary decoding with one-update weights. Baseline byte comparison at 96 cubed.",
+    "gpu": "SM120 compilation. Ablation quality and feasibility of the largest shapes pending.",
+    "production": "unchanged"
+  },
   "fiber9q_trace_contexts": {
     "base": "439db54528128f8f62b670cd5e014b1d6348f6d0",
     "entry": "tools/fiber9q/fiber9q/tracing/contexts.py",

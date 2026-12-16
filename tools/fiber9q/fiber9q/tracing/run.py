@@ -16,7 +16,14 @@ from fiber9.prepare import atomic, save_json, sha256
 from ..v2_colab import data
 from .trace_build import ROOT, build, colab_toolkit
 from .trace_ckpts import Candidate, export_candidate, select
-from .trace_inputs import QUAL_REV, QUAL_SHA, QUAL_URL, prepare_cube, qual_checkpoint
+from .trace_inputs import (
+    QUAL_REV,
+    QUAL_SHA,
+    QUAL_URL,
+    prepare_calibration,
+    prepare_cube,
+    qual_checkpoint,
+)
 from .trace_reader import verify_traces
 from .trace_report import print_table, summarize
 
@@ -78,6 +85,26 @@ def _check(row, record, identity=None):
 
         check_profile(row, record, identity)
         core = identity["side"] - 32
+        if "variant" in identity:
+            if (
+                row["split"] != identity["role"]
+                or record["variant"] != identity["variant"]
+                or record["threshold_milli"] != identity["threshold_milli"]
+            ):
+                raise ValueError("Ablation receipt does not match this trial")
+            for key, variants in (
+                ("shifted", "CF"),
+                ("rotated", "DF"),
+                ("centre_nodes", "HF"),
+                ("affinity_edges", "EF"),
+            ):
+                count = record[key]
+                if (
+                    type(count) is not int
+                    or count < 0
+                    or (count and identity["variant"] not in variants)
+                ):
+                    raise ValueError("Invalid auxiliary usage counter")
     m = record["metrics"]
     if (
         record["id"] != row["id"]
@@ -146,8 +173,14 @@ def stream(cmd, rows, consume):
                 worker.wait()
 
 
-def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
-    rows = cohort.splits["validation"]
+def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, trial=None):
+    role = trial.role if trial else "validation"
+    if role not in ("validation", "calibration") or (
+        trial and profile_side != trial.side
+    ):
+        raise ValueError("Incorrect ablation geometry or split")
+    rows = cohort.splits[role]
+    prepare = prepare_cube if role == "validation" else prepare_calibration
     identity = {
         "protocol": digest(spec),
         "label": candidate.label,
@@ -163,6 +196,9 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
         identity.update(side=side, device=spec["hardware"]["device"])
         label += f"@{side}"
         launch = profile_stream
+    if trial:
+        identity.update(role=role, variant=trial.variant, threshold_milli=trial.milli)
+        label += f"-{role}-{trial.variant}-{trial.milli}"
     folder = root / f"{label}-{candidate.sha256[:16]}"
     records, missing = {}, []
     for row in rows:
@@ -181,13 +217,20 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
             path, pin, kind = candidate.path, QUAL_SHA, "qual"
         else:
             kind = "fiber9q"
-            path, pin = export_candidate(candidate, cohort, tmp / label, side)
+            if trial:
+                from .ablation_export import export_ablation
+
+                path, pin = export_ablation(
+                    candidate, cohort, tmp / candidate.label, side
+                )
+            else:
+                path, pin = export_candidate(candidate, cohort, tmp / label, side)
         jobs = []
         for row in missing:
             cube = row["id"]
             stage = tmp / "cubes" / cube
             if not stage.exists():
-                prepare_cube(cohort, row, stage)
+                prepare(cohort, row, stage)
             jobs.append({"id": cube, "folder": str(stage), "zyx": row["shape"]})
         task = tmp / "jobs.json"
         save_json(task, jobs)
@@ -218,6 +261,7 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
                 task,
                 str(side),
                 *(["profile"] if profile_side is not None else []),
+                *([trial.variant, str(trial.milli)] if trial else []),
             ],
             missing,
             consume,
@@ -228,8 +272,8 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
         summary["v"]["truth_runs"],
         summary["h"]["truth_runs"],
         summary["excluded_ambiguous_runs"],
-    ) != (1079, 1186, 47):
-        raise ValueError("Unexpected S1A coverage")
+    ) != ((1079, 1186, 47) if role == "validation" else (160, 261, 21)):
+        raise ValueError(f"Unexpected {role} coverage")
     result = {
         "identity": identity,
         "step": candidate.step or None,
@@ -249,6 +293,8 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None):
             side=side,
             performance=performance(ordered, [row["shape"] for row in rows], side),
         )
+    if trial:
+        result.update(variant=trial.variant, min_strength=trial.milli / 1000, role=role)
     save_json(folder / "summary.json", result)
     return result
 

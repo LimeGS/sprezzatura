@@ -3,13 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Auxiliary tracing
+
+The [tracing ablation](../guides/field/fiber9-precision.md#auxiliary-predictions-and-wide-windows)
+repeats the 192³ controls with V2 step 6000 and Qual V2. S5 calibrates
+the ridge threshold before S1A comparison. The CPU control reproduced
+the original 96³ trace with one-update weights. CUDA built for SM120.
+The expanded matrix on Blackwell and independent evaluation remain open.
+
 ## Trace context sizes
 
 The [size comparison](../guides/field/fiber9-precision.md#comparing-inference-context-sizes)
 profiles Fiber9Q V2 at 96³, 128³, 160³ and 192³ and Qual V2 at 128³
 and 192³. Both CPU models reproduced the previous 128³ crop traces
 with profiling enabled. The SM120 build and simulated recovery tests
-passed. GPU measurements and trained checkpoint scores remain open.
+passed. The supplied S1A run on Blackwell measured 18.201% balanced
+continuity for V2 step 6000 at 192³ and 22.728% for Qual V2 at 192³.
 
 ## Paired trace comparison
 

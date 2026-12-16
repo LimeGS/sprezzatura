@@ -1,4 +1,5 @@
 #include "trace_models.hpp"
+#include "trace_gather.hpp"
 
 #include "fiber9_graph.hpp"
 #include "qual.hpp"
@@ -66,6 +67,7 @@ std::vector<float> normalize(std::span<const std::uint8_t> ct) {
 
 struct Predictor::Impl {
     std::size_t side;
+    bool gpu;
     std::unique_ptr<nn::Backend> backend;
     std::unique_ptr<nn::QualNet> qual;
     std::unique_ptr<nn::fiber9::Graph> fiber9;
@@ -73,8 +75,9 @@ struct Predictor::Impl {
     Impl(const std::string& device, const std::string& kind, const std::filesystem::path& path,
          const std::string& digest, const std::string& checkpoint_pin, int width) {
         require(std::fegetround() == FE_TONEAREST, "round-to-nearest required");
-        require(width > 16 && width <= 192 && width%2 == 0, "invalid trace tile side");
+        require(width > 16 && width <= (kind == "qual" ? 320 : 384) && width%2 == 0, "invalid trace tile side");
         side = std::size_t(width);
+        gpu = device != "cpu";
         require(checkpoint_pin.size() == 64 &&
                 checkpoint_pin.find_first_not_of("0123456789abcdef") == std::string::npos,
                 "expected lowercase checkpoint SHA256");
@@ -101,11 +104,11 @@ struct Predictor::Impl {
                     "expected a batch-one BF16 Fiber9Q 9um export matching the tile side");
             require(m.at("checkpoint_sha256").str() == checkpoint_pin, "Fiber9Q checkpoint SHA256 mismatch");
             const auto data = verified(path.parent_path()/"weights.bin", 1u << 30, m.at("weights_sha256").str());
-            fiber9 = std::make_unique<nn::fiber9::Graph>(*backend, m, data, device != "cpu");
+            fiber9 = std::make_unique<nn::fiber9::Graph>(*backend, m, data, device != "cpu", true);
         }
     }
 
-    nn::Tensor infer(std::span<const std::uint8_t> ct) {
+    nn::Tensor infer(std::span<const std::uint8_t> ct, nn::Tensor* full) {
         require(ct.size() == side*side*side, "incorrect CT tile size");
         if (qual) {
             // Preserve the official Qual V2 worker's standardisation and
@@ -122,6 +125,7 @@ struct Predictor::Impl {
         // allows taking this prefix as a view without a CUDA copy.
         require(logits.shape == nn::Shape{1, 16, side, side, side} && !logits.half && !logits.last,
                 "unexpected Fiber9Q projection layout");
+        if (full) *full = logits;
         logits.shape.c = 3;
         return backend->fibre_probabilities(logits);
     }
@@ -142,12 +146,15 @@ std::size_t Predictor::pool_peak_bytes() const {
 }
 
 std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<const std::uint8_t> ct, int border,
-                                                                  double* network_s) {
+                                                                  double* network_s, float min_strength, AuxRows* aux) {
     using Clock = std::chrono::steady_clock;
     require(border >= 8 && std::size_t(border) < impl_->side/2, "invalid ridge border");
+    require(!aux || !impl_->qual, "Qual has no auxiliary outputs");
+    require(min_strength >= 0 && min_strength <= 1, "invalid minimum ridge strength");
     if (network_s) impl_->backend->wait();
     const auto start = network_s ? Clock::now() : Clock::time_point{};
-    auto p = impl_->infer(ct);
+    nn::Tensor full;
+    auto p = impl_->infer(ct,aux ? &full : nullptr);
     if (network_s) {
         impl_->backend->wait();
         *network_s += std::chrono::duration<double>(Clock::now()-start).count();
@@ -156,7 +163,9 @@ std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<con
     // become an empty trace. The pooled bytes are discarded, never traced.
     std::vector<std::uint8_t> pooled;
     require(impl_->backend->fibre_bytes(p, std::size_t(border), false, pooled), "nonfinite probabilities");
-    auto nodes = impl_->backend->ridge_nodes(p, 0, std::size_t(border), {});
+    nn::RidgeMeasure options;
+    options.min_strength = min_strength;
+    auto nodes = impl_->backend->ridge_nodes(p, 0, std::size_t(border), options);
     for (const auto& family : nodes) {
         for (const auto& node : family) {
             const auto finite = [](float v) { return std::isfinite(v); };
@@ -164,6 +173,7 @@ std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<con
                     std::ranges::all_of(node.normal, finite) && finite(node.strength), "nonfinite ridge node");
         }
     }
+    if (aux) *aux = gather_aux(impl_->gpu ? impl_->backend.get() : nullptr,full,std::move(p),nodes);
     if (network_s) impl_->backend->wait();
     return nodes;
 }

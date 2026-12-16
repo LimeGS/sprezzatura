@@ -142,20 +142,24 @@ def build(folder: Path, cuda: bool, arch: int = 120) -> Path:
         if cuda:
             inc, libs = _cuda(nvcc, arch)
             flags += ["-DWF_NN_CUDA", *(f"-I{p}" for p in inc)]
-            jobs.append(
-                [
-                    nvcc,
-                    *flags,
-                    "-ccbin",
-                    compiler,
-                    f"-arch=sm_{arch}",
-                    "-Xcompiler=" + ",".join(host),
-                    "-c",
-                    "engine/src/nn/cuda.cu",
-                    "-o",
-                    work / "cuda.o",
-                ]
-            )
+            for src in (
+                "engine/src/nn/cuda.cu",
+                "tools/fiber9q/native/trace_gather.cu",
+            ):
+                jobs.append(
+                    [
+                        nvcc,
+                        *flags,
+                        "-ccbin",
+                        compiler,
+                        f"-arch=sm_{arch}",
+                        "-Xcompiler=" + ",".join(host),
+                        "-c",
+                        src,
+                        "-o",
+                        work / (Path(src).stem + ".o"),
+                    ]
+                )
         for i, src in enumerate(SOURCES):
             jobs.append([compiler, *flags, *host, "-c", src, "-o", work / f"{i}.o"])
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wf/ridge.hpp"
+#include "trace_aux.hpp"
 
 #include <array>
 #include <cstddef>
@@ -29,7 +30,8 @@ public:
     /// 1 and 2. Coordinates are XYZ in the full input tile, including halo.
     /// If supplied, accumulate synchronized network seconds through softmax.
     std::array<std::vector<wf::flow::RidgeNode>, 2> predict(std::span<const std::uint8_t> ct, int border,
-                                                            double* network_s = nullptr);
+                                                            double* network_s = nullptr,
+                                                            float min_strength = .25f, AuxRows* aux = nullptr);
 
 private:
     struct Impl;

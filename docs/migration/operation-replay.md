@@ -78,9 +78,28 @@ inconsistent record fails the profile. Independent groups still run. The
 runner never imports groups from another attempt. Keep partial reports
 separate, even when they cover complementary operations.
 
-The [isolated host replay](../../records/evidence/host-products-isolated.json)
-verified 46 of the 59 historical operations, including `scroll merge` and
-`sheet-atlas verify`. The host lacked a visible cgroup memory controller.
+For each passing check, the isolated runner records the digest of the
+parsed response and the number and digest of new or modified files at the
+assertion boundary. It hashes the sorted map of relative paths to file
+digests before the next command runs. `FILE_CHANGE` includes incidental
+writes such as cache updates. `RESPONSE` means that the assertions passed
+without a file change. Neither label establishes delivery.
+
+The [replay with per-operation hashes](../../records/evidence/host-products-checkpoints.json)
+passed 46 of the 59 historical checks, including `scroll merge` and
+`sheet-atlas verify`. Of those 46 checks, 29 recorded file changes, seven
+checked responses without file changes and ten observed intermediate states.
+The report counts them separately under `observation_counts.CHECKPOINT`
+and records their individual file digests under `product.checkpoint_sha256`.
+
+| State | Checks | Evidence at the time of observation |
+| --- | ---: | --- |
+| `PAUSED` | 7 | Run and stage receipts for preparation, fibres and field, then mesh objects, UV charts and mapped chart databases. |
+| `RUNNING` | 1 | Unchanged status, latest durable checkpoint and progress log for the interrupted batch. |
+| `SWEEP_BUDGET_REACHED` | 2 | Field checkpoints after build and resume. The separate verify command tests convergence. |
+
+Keep the [earlier group inventory](../../records/evidence/host-products-isolated.json)
+separate. The host lacked a visible cgroup memory controller.
 Four dispatches failed memory admission and the geometry check lacked a
 surface. Five operations did not run. Two historical launcher operations,
 the Qual V2 model and the separate Atlas extension lacked their inputs.

@@ -145,6 +145,7 @@ class Replay:
         self.errors = []
         self.identity = {}
         self.groups = {}
+        self.workspace = None
 
     @contextmanager
     def run(self, name, *args, evidence=None, diagnostic=None):
@@ -156,6 +157,7 @@ class Replay:
         row.update(status="FAIL", reason="dispatch or product assertion failed")
         if evidence:
             row["evidence"] = evidence.copy()
+        before = fingerprints(self.workspace) if self.workspace else None
         out, err = io.StringIO(), io.StringIO()
         argv = list(map(str, args))
         if name in {"surface-probe", "surface-atlas"}:
@@ -230,6 +232,8 @@ class Replay:
                 ):
                     raise ValueError("unexpected scroll inference progress")
             yield result
+            if self.workspace:
+                row["product"] = observe_product(name, self.workspace, before, result)
         except (SystemExit, Exception) as exc:
             row["reason"] = f"product check raised {type(exc).__name__}"
             if cause := failure_cause(exc):
@@ -322,7 +326,19 @@ class Replay:
             "errors": self.errors,
             "operations": rows,
             "identity": self.identity,
-            **({"isolated_groups": self.groups} if self.groups else {}),
+            **(
+                {
+                    "isolated_groups": self.groups,
+                    "observation_counts": {
+                        kind: sum(
+                            r.get("product", {}).get("kind") == kind for r in rows
+                        )
+                        for kind in ("CHECKPOINT", "FILE_CHANGE", "RESPONSE")
+                    },
+                }
+                if self.groups
+                else {}
+            ),
         }
 
 
@@ -1752,17 +1768,74 @@ BASE = (
 )
 
 
-def inventory(folder):
-    """Hash the whole synthetic group workspace, including its input fixtures."""
+def fingerprints(folder):
     files = {}
     for path in sorted(folder.rglob("*")):
         if path.is_symlink():
             raise ValueError("unexpected symbolic link in group workspace")
         if path.is_file():
             files[str(path.relative_to(folder))] = sha(path)
+    return files
+
+
+def digest_object(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def observe_product(name, folder, before, result):
+    """Bind changes at the assertion boundary, before any continuation."""
+    after = fingerprints(folder)
+    changes = {k: v for k, v in after.items() if before.get(k) != v}
+    product = {
+        "kind": "FILE_CHANGE" if changes else "RESPONSE",
+        "response_sha256": digest_object(result),
+        "changed_files": len(changes),
+        "changes_sha256": digest_object(changes),
+    }
+    state = result.get("status") if isinstance(result, dict) else None
+    if state not in ("PAUSED", "RUNNING", "SWEEP_BUDGET_REACHED"):
+        return product
+    product["kind"] = "CHECKPOINT"
+    if name == "constant-sheet status":
+        # Read-only progress measurement. No new completed batch is expected.
+        keys = ["STATUS.json", "LATEST.json", "batch-000010-test/stdout.log"]
+        if any(before[key] != after[key] for key in keys):
+            raise ValueError("status changed the interrupted batch")
+    elif name in ("prepared build", "prepared resume"):
+        keys = [
+            "field/CHECKPOINT.json"
+            if name == "prepared build"
+            else "split/CHECKPOINT.json"
+        ]
+    elif name in ("run", "prepare", "fibres", "field"):
+        prefix = "run/" if name == "run" else "continuation/"
+        stage = result["stages"]["prepare" if name == "run" else name]
+        keys = [prefix + "RUN.json", prefix + stage["receipt"]]
+        if after[keys[-1]] != stage["sha256"]:
+            raise ValueError("changed stage receipt")
+    elif name in ("mesh", "flatten", "assemble"):
+        suffix = {"mesh": ".obj", "flatten": ".npz", "assemble": "work.sqlite"}[name]
+        keys = [
+            k
+            for k in changes
+            if k.startswith("continuation/surfaces/") and k.endswith(suffix)
+        ]
+    else:
+        raise ValueError("unexpected checkpoint")
+    if not keys or (
+        name != "constant-sheet status" and not any(key in changes for key in keys)
+    ):
+        raise ValueError("missing checkpoint product")
+    product["checkpoint_sha256"] = {key: after[key] for key in keys}
+    return product
+
+
+def inventory(folder):
+    """Hash the whole synthetic group workspace, including its input fixtures."""
+    files = fingerprints(folder)
     return {
         "files": len(files),
-        "workspace_sha256": hashlib.sha256(json.dumps(files).encode()).hexdigest(),
+        "workspace_sha256": digest_object(files),
     }
 
 
@@ -1792,6 +1865,7 @@ def run_group(group, root):
     """Spawn target. Never start the outer campaign from a pool worker."""
     suite = Replay()
     suite.identity = installed()
+    suite.workspace = root / group.__name__
     suite.exercise(group, root)
     name = group.__name__
     with (root / f"{name}.json").open("x") as out:
@@ -1822,10 +1896,27 @@ def accept_group(suite, name, root):
             or row["status"] not in {"PASS", "FAIL"}
         ):
             raise ValueError("unexpected group operation")
-        if row["status"] == "PASS" and (
-            row["exit_code"] != 0 or len(row["stdout_sha256"]) != 64
-        ):
-            raise ValueError("missing successful dispatch")
+        if row["status"] == "PASS":
+            product = row.get("product")
+            if row["exit_code"] != 0 or not product:
+                raise ValueError("missing successful dispatch or product")
+            checkpoint = row.get("observed", {}).get("status") in (
+                "PAUSED",
+                "RUNNING",
+                "SWEEP_BUDGET_REACHED",
+            )
+            if checkpoint != bool(product.get("checkpoint_sha256")) or checkpoint != (
+                product["kind"] == "CHECKPOINT"
+            ):
+                raise ValueError("invalid checkpoint evidence")
+            for digest in (
+                row["stdout_sha256"],
+                product["response_sha256"],
+                product["changes_sha256"],
+                *product.get("checkpoint_sha256", {}).values(),
+            ):
+                if len(digest) != 64 or len(bytes.fromhex(digest)) != 32:
+                    raise ValueError("missing product digest")
         staged[route] = {**row, "group": name, "check": checks[row["operation_id"]]}
     receipt = {"record_sha256": sha(path), **record["inventory"]}
     suite.errors.extend(errors)

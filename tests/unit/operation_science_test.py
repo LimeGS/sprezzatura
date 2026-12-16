@@ -17,21 +17,108 @@ from tools.qualification.operation_science import (
     Replay,
     accept_group,
     checkpoint_recipe,
+    fingerprints,
     group_record,
     isolated_group,
     main,
     matrix,
+    observe_product,
+    sha,
 )
 
 
+def interrupted_run(root):
+    child = Replay()
+    folder = root / "workflow"
+    (folder / "run").mkdir()
+    (folder / "run/RUN.json").write_bytes(b"{}")
+    stage = folder / "run/PREPARED.json"
+    stage.write_bytes(b"prepared")
+    result = {
+        "status": "PAUSED",
+        "stages": {"prepare": {"receipt": stage.name, "sha256": sha(stage)}},
+    }
+    child.rows["run"].update(
+        status="PASS",
+        exit_code=0,
+        stdout_sha256="a" * 64,
+        observed={"status": "PAUSED"},
+        product=observe_product("run", folder, {}, result),
+    )
+    return child
+
+
 class OperationScienceTests(unittest.TestCase):
+    def test_mesh_checkpoint_requires_a_new_object_and_survives_later_changes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "continuation/surfaces/level-0/meshes"
+            folder.mkdir(parents=True)
+            mesh = folder / "first.obj"
+            mesh.write_bytes(b"old")
+            before = fingerprints(root)
+            (folder / "journal.json").write_bytes(b"only metadata")
+            result = {"status": "PAUSED"}
+            with self.assertRaisesRegex(ValueError, "missing checkpoint"):
+                observe_product("mesh", root, before, result)
+            mesh.write_bytes(b"new")
+            product = observe_product("mesh", root, before, result)
+            expected = {str(mesh.relative_to(root)): sha(mesh)}
+            mesh.write_bytes(b"later")
+            self.assertEqual(product["checkpoint_sha256"], expected)
+
+    def test_interrupted_check_cannot_use_changed_or_stale_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "workflow"
+            folder.mkdir()
+            row = interrupted_run(root).rows["run"]
+            saved = row["product"]["checkpoint_sha256"]
+            self.assertEqual(set(saved), {"run/PREPARED.json", "run/RUN.json"})
+            stage = folder / "run/PREPARED.json"
+            result = {
+                "status": "PAUSED",
+                "stages": {"prepare": {"receipt": stage.name, "sha256": sha(stage)}},
+            }
+            before = fingerprints(folder)
+            with self.assertRaisesRegex(ValueError, "missing checkpoint"):
+                observe_product("run", folder, before, result)
+            stage.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed stage"):
+                observe_product("run", folder, before, result)
+            self.assertNotEqual(saved["run/PREPARED.json"], sha(stage))
+
+    def test_progress_and_sweep_checks_bind_real_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "batch-000010-test").mkdir()
+            for name in ("STATUS.json", "LATEST.json", "batch-000010-test/stdout.log"):
+                (root / name).write_bytes(b"example")
+            before = fingerprints(root)
+            result = {"status": "RUNNING"}
+            product = observe_product("constant-sheet status", root, before, result)
+            self.assertEqual(product["checkpoint_sha256"], before)
+            (root / "LATEST.json").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "status changed"):
+                observe_product("constant-sheet status", root, before, result)
+            (root / "split").mkdir()
+            checkpoint = root / "split/CHECKPOINT.json"
+            checkpoint.write_bytes(b"before")
+            before = fingerprints(root)
+            result = {"status": "SWEEP_BUDGET_REACHED"}
+            with self.assertRaisesRegex(ValueError, "missing checkpoint"):
+                observe_product("prepared resume", root, before, result)
+            checkpoint.write_bytes(b"after")
+            product = observe_product("prepared resume", root, before, result)
+            self.assertEqual(
+                product["checkpoint_sha256"], {"split/CHECKPOINT.json": sha(checkpoint)}
+            )
+
     def test_isolated_record_cannot_replace_campaign_or_be_counted_twice(self):
         with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             (root / "workflow").mkdir()
-            (root / "workflow/result").write_bytes(b"example")
-            child = Replay()
-            child.rows["run"].update(status="PASS", exit_code=0, stdout_sha256="a" * 64)
+            child = interrupted_run(root)
             child.errors.append({"group": "workflow", "error": "AssertionError"})
             record = group_record(child, "workflow", root)
             self.assertNotIn("profile_checks_passed", record)
@@ -44,7 +131,12 @@ class OperationScienceTests(unittest.TestCase):
                 self.assertEqual(report["counts"]["NOT_RUN"], 58)
                 self.assertFalse(report["profile_checks_passed"])
                 self.assertEqual(report["errors"], child.errors)
-                self.assertEqual(report["isolated_groups"]["workflow"]["files"], 1)
+                self.assertEqual(report["isolated_groups"]["workflow"]["files"], 2)
+                self.assertEqual(
+                    report["observation_counts"],
+                    {"FILE_CHANGE": 0, "CHECKPOINT": 1, "RESPONSE": 0},
+                )
+                self.assertFalse(report["qualified"])
                 self.assertEqual(suite.rows["run"]["group"], "workflow")
                 self.assertIn("pause_after_preparation", suite.rows["run"]["check"])
             with self.assertRaises(ValueError):
@@ -58,9 +150,9 @@ class OperationScienceTests(unittest.TestCase):
             (root / "workflow").mkdir()
             product = root / "workflow/result"
             product.write_bytes(b"example")
-            child = Replay()
-            child.rows["run"].update(status="PASS", exit_code=0, stdout_sha256="a" * 64)
+            child = interrupted_run(root)
             record = group_record(child, "workflow", root)
+            row = record["rows"][0]
             suite = Replay()
             for changed in (
                 {"identity": {"python": "different"}},
@@ -70,6 +162,18 @@ class OperationScienceTests(unittest.TestCase):
                 {"rows": record["rows"] * 2},
                 {"rows": [dict(record["rows"][0], operation_id="wf.doctor")]},
                 {"rows": [dict(record["rows"][0], exit_code=1)]},
+                {"rows": [dict(row, product={})]},
+                {"rows": [dict(row, product=dict(row["product"], kind="FILE_CHANGE"))]},
+                {
+                    "rows": [
+                        dict(row, product=dict(row["product"], checkpoint_sha256={}))
+                    ]
+                },
+                {
+                    "rows": [
+                        dict(row, product=dict(row["product"], changes_sha256="z" * 64))
+                    ]
+                },
                 {"rows": []},
                 {"profile_checks_passed": True},
                 {},

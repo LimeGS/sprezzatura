@@ -61,21 +61,21 @@ def _nearest_two_trees(ref: _Samples, ref_tree_ids, pts, reach):
     d2 = np.full(len(pts), np.inf)
     if ref.tree is None or not len(pts):
         return d1, t1, d2
-    hits = ref.tree.query_ball_point(pts, reach)
-    for i, idx in enumerate(hits):
+    dist, nn_idx = ref.tree.query(pts, distance_upper_bound=reach + 1e-9)
+    valid = np.flatnonzero(np.isfinite(dist))
+    if not len(valid):
+        return d1, t1, d2
+    d1[valid] = dist[valid]
+    t1[valid] = ref_tree_ids[ref.owner[nn_idx[valid]]]
+    hits = ref.tree.query_ball_point(pts[valid], reach)
+    for i, idx in zip(valid, hits):
         if not idx:
             continue
-        idx = np.asarray(idx)
-        d = np.linalg.norm(ref.xyz[idx] - pts[i], axis=1)
-        trees = ref_tree_ids[ref.owner[idx]]
-        best = {}
-        for t, dist in zip(trees, d):
-            if dist < best.get(t, np.inf):
-                best[t] = dist
-        order = sorted(best.items(), key=lambda kv: kv[1])
-        t1[i], d1[i] = order[0]
-        if len(order) > 1:
-            d2[i] = order[1][1]
+        idx_arr = np.asarray(idx, dtype=np.intp)
+        other = idx_arr[ref_tree_ids[ref.owner[idx_arr]] != t1[i]]
+        if len(other):
+            diff = ref.xyz[other] - pts[i]
+            d2[i] = float(np.sqrt(np.min(np.einsum("ij,ij->i", diff, diff))))
     return d1, t1, d2
 
 
@@ -84,26 +84,60 @@ def _merge_duplicate_trees(ref: _Samples, tree_ids, radius, share=0.5):
     either tree lie within ``radius`` of the other. Paris 4 holds such duplicate annotations."""
     sample_tree = tree_ids[ref.owner]
     trees = np.unique(tree_ids)
+    if len(trees) < 2:
+        return tree_ids.copy()
     parent = {t: t for t in trees}
 
     def find(t):
         while parent[t] != t:
+            parent[t] = parent[parent[t]]
             t = parent[t]
         return t
 
-    kd = {t: cKDTree(ref.xyz[sample_tree == t]) for t in trees}
-    for a, b in itertools.combinations(trees, 2):
-        pa, pb = ref.xyz[sample_tree == a], ref.xyz[sample_tree == b]
-        if not len(pa) or not len(pb):
+    pts_by_t = {}
+    los = []
+    his = []
+    valid_trees = []
+    for t in trees:
+        pts_t = ref.xyz[sample_tree == t]
+        if len(pts_t):
+            pts_by_t[t] = pts_t
+            valid_trees.append(t)
+            los.append(pts_t.min(axis=0))
+            his.append(pts_t.max(axis=0))
+    if len(valid_trees) < 2:
+        return tree_ids.copy()
+    lo_arr = np.asarray(los)
+    hi_arr = np.asarray(his)
+    overlap = np.all(
+        (lo_arr[:, None, :] <= hi_arr[None, :, :] + radius)
+        & (lo_arr[None, :, :] <= hi_arr[:, None, :] + radius),
+        axis=2,
+    )
+    ii, jj = np.nonzero(np.triu(overlap, k=1))
+    kd = {}
+
+    def get_tree(t):
+        tree = kd.get(t)
+        if tree is None:
+            tree = cKDTree(pts_by_t[t])
+            kd[t] = tree
+        return tree
+
+    for u, v in zip(ii, jj):
+        a, b = valid_trees[int(u)], valid_trees[int(v)]
+        ra, rb = find(a), find(b)
+        if ra == rb:
             continue
+        pa, pb = pts_by_t[a], pts_by_t[b]
         near_a = np.mean(
-            kd[b].query(pa, distance_upper_bound=radius + 1e-9)[0] <= radius
+            get_tree(b).query(pa, distance_upper_bound=radius + 1e-9)[0] <= radius
         )
         near_b = np.mean(
-            kd[a].query(pb, distance_upper_bound=radius + 1e-9)[0] <= radius
+            get_tree(a).query(pb, distance_upper_bound=radius + 1e-9)[0] <= radius
         )
         if max(near_a, near_b) >= share:
-            parent[find(a)] = find(b)
+            parent[ra] = rb
     return np.array([find(t) for t in tree_ids])
 
 
@@ -124,7 +158,18 @@ def score(ref_curves: list[Curve], pred_curves: list[Curve], p: RefParams) -> di
     total_ref = float(ref.weight.sum())
     out: dict = {"reference_length_vox": total_ref, "reference_fibres": len(ref_curves)}
     if pred.tree is None or total_ref == 0:
-        return out | {"coverage": 0.0}
+        return out | {
+            "coverage": 0.0,
+            "on_reference_length_vox": 0.0,
+            "ambiguous_length_vox": 0.0,
+            "reference_switches": 0,
+            "sustained_support_vox": 0.0,
+            "reference_switches_per_1000_vox": None,
+            "same_chain_continuity": 0.0,
+            "mean_chains_per_reference_fibre": 0.0,
+            "restarts": 0,
+            "restarts_per_1000_vox_reference": None,
+        }
 
     # Coverage and precision.
     d_ref, _ = pred.tree.query(ref.xyz, distance_upper_bound=p.radius + 1e-9)
@@ -177,19 +222,16 @@ def score(ref_curves: list[Curve], pred_curves: list[Curve], p: RefParams) -> di
     near = pred.tree.query_ball_point(ref.xyz, p.radius)
     best_sum, ceiling, fragments = 0.0, 0.0, []
     restarts = 0
-    trees: dict = {}
-
-    def chain_tree(c):
-        if c not in trees:
-            trees[c] = cKDTree(pred.xyz[pred.of(c)])
-        return trees[c]
+    pred_pts = [pred.xyz[pred.of(c)] for c in range(len(pred_curves))]
+    restart_sq = p.restart * p.restart
 
     for r in range(len(ref_curves)):
         sl = ref.of(r)
         w = ref.weight[sl]
         ceiling += w.sum()
         chains = [
-            set(pred.owner[np.asarray(near[i], int)]) for i in range(sl.start, sl.stop)
+            set(pred.owner[np.asarray(near[i], dtype=np.intp)])
+            for i in range(sl.start, sl.stop)
         ]
         best, runs = 0.0, {}
         for wi, cs in zip(w, chains):
@@ -203,13 +245,21 @@ def score(ref_curves: list[Curve], pred_curves: list[Curve], p: RefParams) -> di
         pts = ref.xyz[sl]
         active = None
         for i in range(len(pts)):
+            pt = pts[i]
             if active is not None:
-                if chain_tree(active).query(pts[i])[0] <= p.restart:
+                if active in chains[i] and p.radius <= p.restart:
+                    continue
+                diff = pred_pts[active] - pt
+                if float(np.min(np.einsum("ij,ij->i", diff, diff))) <= restart_sq:
                     continue
                 restarts += 1
                 active = None
             if chains[i]:
-                active = min(chains[i], key=lambda c: chain_tree(c).query(pts[i])[0])
+                hits = np.asarray(near[sl.start + i], dtype=np.intp)
+                diff = pred.xyz[hits] - pt
+                d2_hits = np.einsum("ij,ij->i", diff, diff)
+                best_d2 = d2_hits.min()
+                active = int(pred.owner[hits[d2_hits == best_d2]].min())
     out["same_chain_continuity"] = best_sum / total_ref
     out["mean_chains_per_reference_fibre"] = (
         float(np.mean(fragments)) if fragments else 0.0
@@ -223,13 +273,26 @@ def matched_prefix(ref_curves, pred_curves, target, p: RefParams) -> list[Curve]
     """Longest-first whole curves of a prediction, the fewest that reach ``target`` coverage
     (fiber-continuity matched-coverage comparison). Returns all curves if it never reaches it."""
     order = sorted(pred_curves, key=lambda c: c.length(), reverse=True)
-    lo, hi = 1, len(order)
-    if not order or coverage(ref_curves, order, p) < target:
+    if not order:
         return order
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if coverage(ref_curves, order[:mid], p) >= target:
-            hi = mid
-        else:
-            lo = mid + 1
-    return order[:lo]
+    ref = _Samples(ref_curves, p.step)
+    total_ref = float(ref.weight.sum())
+    if not total_ref:
+        return order
+    pred = _Samples(order, p.step)
+    if pred.tree is None:
+        return order
+    n_pred = len(order)
+    hits = pred.tree.query_ball_point(ref.xyz, p.radius + 1e-9)
+    first_rank = np.full(len(ref.xyz), n_pred, dtype=np.intp)
+    for i, idx in enumerate(hits):
+        if idx:
+            first_rank[i] = int(pred.owner[np.asarray(idx, dtype=np.intp)].min())
+    covered_weight = np.bincount(first_rank, weights=ref.weight, minlength=n_pred + 1)[
+        :n_pred
+    ]
+    cum_cov = np.cumsum(covered_weight) / total_ref
+    reached = int(np.searchsorted(cum_cov, target, side="left"))
+    if reached >= n_pred:
+        return order
+    return order[: reached + 1]

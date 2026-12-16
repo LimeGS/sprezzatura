@@ -98,8 +98,9 @@ def evaluate(
             r["reference_switches_per_m"] = _per_m(
                 r["reference_switches_per_1000_vox"], voxel_um
             )
+            restarts_1000 = r.get("restarts_per_1000_vox_reference")
             r["restarts_per_mm_reference"] = (
-                r["restarts_per_1000_vox_reference"] / voxel_um
+                None if restarts_1000 is None else restarts_1000 / voxel_um
             )
             row["reference"] = r
         rows[name] = row
@@ -121,13 +122,31 @@ def evaluate(
 
     def key(name):
         r = rows[name]
+        empty = r["geometry"]["curves"] == 0
+        no_cov = (
+            refs is not None and (r.get("reference") or {}).get("coverage", 0.0) <= 0.0
+        )
         jumps = (r.get("sheet") or {}).get("sheet_jumps_per_m")
         if jumps is None:
             jumps = (r.get("consensus") or {}).get("consensus_jumps_per_m")
+        need_jumps = label is not None or bool(sheet_spacing)
+        unscored = empty or no_cov or (need_jumps and jumps is None)
         ref = r.get("reference", {})
         cont = (r.get("matched") or ref).get("same_chain_continuity")
         drift = (r.get("sheet") or {}).get("drift_wraps_per_cm")
+        if unscored:
+            return (
+                1,
+                math.inf,
+                math.inf,
+                math.inf,
+                math.inf,
+                0.0,
+                -(ref.get("coverage") or 0.0),
+                -r["geometry"]["total_length_mm"],
+            )
         return (
+            0,
             _sig(jumps if jumps is not None else 0.0),
             math.floor((drift or 0.0) / DRIFT_STEP),
             _sig(ref.get("reference_switches_per_m") or 0.0),
@@ -144,9 +163,19 @@ def evaluate(
         floor = sheet.score_labelled(refs, label, sp)
         floor["sheet_jumps_per_m"] = _per_m(floor["sheet_jumps_per_1000_vox"], voxel_um)
 
+    consensus_floor = None
+    if refs and sheet_spacing:
+        consensus_floor = sheet.consensus_shift(
+            refs, sheet.ConsensusParams(sheet_spacing=sheet_spacing)
+        )
+        consensus_floor["consensus_jumps_per_m"] = _per_m(
+            consensus_floor["consensus_jumps_per_1000_vox"], voxel_um
+        )
+
     ranking = sorted(rows, key=key)
     return {
         "labelling_floor_on_reference": floor,
+        "consensus_floor_on_reference": consensus_floor,
         "voxel_um": voxel_um,
         "parameters": {
             "reference": asdict(rp),

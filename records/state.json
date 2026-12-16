@@ -3122,5 +3122,24 @@
     "unit_test": "tests/unit/notebooks_test.py",
     "limits": "Unit tests verify JSON schema, pure-Python AST, Colab metadata, relative doc links, ASD-STE100 prose/comment rules, README links, and CLI subcommands; synthetic CPU smoke runs exercise CLI recipes locally, while Colab GPU inference and Drive mounts are interactive runtime workflows.",
     "physical_review": "unassessed"
+  },
+  "ridge_fibre_quality_audit": {
+    "date": "2026-12-16",
+    "scope": "Audit and upgrade of ridge-graph weak-normal sheet regularisation, Darboux curved-sheet bridge admission and trust propagation, canonical Cubic Hermite bridge interpolation, anisotropic dedup, flat spatial hashing, single-pass cross-sectional consensus cut and benchmarks/fibre_quality evaluation/ranking/speed on local branch claude/project-thread-gsy80o.",
+    "requirements": [
+      "SDK-076",
+      "SDK-077",
+      "SDK-078",
+      "SDK-079",
+      "SDK-080",
+      "SDK-081",
+      "SDK-082",
+      "SDK-083",
+      "SDK-084",
+      "SDK-085",
+      "SDK-086"
+    ],
+    "cpu": "PASS",
+    "limits": "Verified on synthetic curved scrolls, weak-normal single-family patches, ASan+UBSan, TSan, clang-tidy and Doxygen on CPU only. PyTorch provider CUDA execution and full Paris 4 CT scan evaluation are unmeasured on this VM (no GPU or Paris 4 volume present)."
   }
 }

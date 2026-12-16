@@ -79,7 +79,11 @@ def _drift(w, arc, events, p: SheetParams):
     slopes, weights = [], []
     for a, b in itertools.pairwise(cuts):
         s, v = arc[a:b], w[a:b]
-        ok = np.isfinite(v)
+        if not len(s):
+            continue
+        s_lo = arc[a] + p.window if a > 0 else arc[0]
+        s_hi = arc[b] - p.window if b < len(w) else arc[-1]
+        ok = np.isfinite(v) & (s >= s_lo) & (s <= s_hi)
         if ok.sum() < 3 or s[ok][-1] - s[ok][0] < p.drift_min_length:
             continue
         slope = np.polyfit(s[ok], v[ok], 1)[0]
@@ -188,12 +192,24 @@ def _canonical(xyz):
 def consensus_shift(curves: list[Curve], cp: ConsensusParams):
     """Per-curve shift (in sheets) of each trace relative to its neighbours across ``window``,
     and the jump count where that shift exceeds half a sheet."""
+    empty_out = {
+        "consensus_jumps": 0,
+        "consensus_scored_length_vox": 0.0,
+        "consensus_unscored_length_vox": 0.0,
+        "consensus_jumps_per_1000_vox": None,
+        "curves_with_most_consensus_jumps": [],
+    }
+    nonempty = [(orig_k, c) for orig_k, c in enumerate(curves) if len(c.xyz)]
+    if not nonempty:
+        return empty_out
     radius = cp.radius or 2.5 * cp.sheet_spacing
     window = cp.window or 3.0 * cp.sheet_spacing
-    # The windows look back along a curve, so each curve runs in one canonical direction:
-    # the stored direction of a curve does not change its count.
-    samples = [resample(_canonical(c.xyz), cp.step) for c in curves]
-    pts = np.concatenate([s[0] for s in samples]) if samples else np.zeros((0, 3))
+    slab_half = max(1.5 * cp.step, 0.25 * cp.sheet_spacing)
+    # Canonical direction ensures identical resampling and results regardless of stored curve direction.
+    samples = [resample(_canonical(c.xyz), cp.step) for _, c in nonempty]
+    pts = np.concatenate([s[0] for s in samples])
+    if not len(pts):
+        return empty_out
     tan = np.concatenate(
         [_tangents(s[0]) if len(s[0]) > 2 else np.zeros_like(s[0]) for s in samples]
     )
@@ -202,6 +218,11 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
     cos_cross = np.cos(np.radians(cp.cross_angle))
     sp = SheetParams(step=cp.step, window=cp.sheet_spacing, threshold=0.5)
 
+    def ortho_unit(v: np.ndarray, t: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+        u = v - float(v @ t) * t
+        nu = float(np.sqrt(u @ u))
+        return u / nu if nu > 1e-9 else fallback
+
     jumps, scored_len, no_normal_len, worst = 0, 0.0, 0.0, []
     start = 0
     for k, (xyz, arc) in enumerate(samples):
@@ -209,65 +230,202 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
         idx = slice(start, start + n)
         start += n
         if n < 3:
+            if len(arc) > 1:
+                no_normal_len += float(arc[-1])
             continue
         own_t = tan[idx]
-        offsets: list[dict] = []
-        normals = np.full((n, 3), np.nan)
-        for i, hits in enumerate(tree.query_ball_point(xyz, radius)):
-            hits = np.asarray([h for h in hits if owner[h] != k], int)
-            if not len(hits):
-                offsets.append({})
-                continue
-            cross = hits[np.abs(tan[hits] @ own_t[i]) < cos_cross]
-            if not len(cross):
-                offsets.append({})
-                continue
-            # The main axis of the crossing directions does not depend on their order or signs.
-            ct = tan[cross]
-            axis = np.linalg.eigh(ct.T @ ct)[1][:, -1]
-            nrm = np.cross(own_t[i], axis)
-            nn = np.linalg.norm(nrm)
-            if nn < 1e-6:
-                offsets.append({})
-                continue
-            nrm /= nn
-            if i and np.all(np.isfinite(normals[i - 1])) and nrm @ normals[i - 1] < 0:
-                nrm = -nrm
-            normals[i] = nrm
-            d = (pts[hits] - xyz[i]) @ nrm
-            dist = np.linalg.norm(pts[hits] - xyz[i], axis=1)
-            best: dict = {}
-            for o, dd, di in zip(owner[hits], d, dist):
-                if di < best.get(o, (np.inf, 0))[0]:
-                    best[o] = (di, dd)
-            offsets.append({o: v[1] for o, v in best.items()})
-
-        # Shift of this trace relative to the neighbours seen at both ends of the window.
-        back = np.searchsorted(arc, arc - window, side="left")
-        shift = np.full(n, np.nan)
+        hits_all = tree.query_ball_point(xyz, radius)
+        m_mats = []
+        valid_cross_idx = []
+        slab_hits: list[np.ndarray] = []
+        slab_at_list: list[np.ndarray] = []
+        slab_dvec_list: list[np.ndarray] = []
+        empty_arr = np.zeros(0, dtype=np.intp)
+        empty_f1 = np.zeros(0, dtype=np.float64)
+        empty_f3 = np.zeros((0, 3), dtype=np.float64)
         for i in range(n):
-            a, b = offsets[back[i]], offsets[i]
-            common = a.keys() & b.keys()
-            if back[i] == i or len(common) < cp.min_common:
+            h_arr = np.asarray(hits_all[i], dtype=np.intp)
+            h_arr = h_arr[owner[h_arr] != k]
+            if not len(h_arr):
+                slab_hits.append(empty_arr)
+                slab_at_list.append(empty_f1)
+                slab_dvec_list.append(empty_f3)
                 continue
-            sign = 1.0
-            if (
-                np.all(np.isfinite(normals[[back[i], i]]))
-                and normals[back[i]] @ normals[i] < 0
-            ):
-                sign = -1.0
-            delta = np.median([sign * b[o] - a[o] for o in common])
-            shift[i] = -delta / cp.sheet_spacing
+            ti = own_t[i]
+            d_vec = pts[h_arr] - xyz[i]
+            along_t = d_vec @ ti
+            keep = np.abs(along_t) <= slab_half
+            slab_hits.append(h_arr[keep])
+            slab_at_list.append(along_t[keep])
+            slab_dvec_list.append(d_vec[keep])
+            cross = h_arr[np.abs(tan[h_arr] @ ti) < cos_cross]
+            if len(cross):
+                ct = tan[cross]
+                m_mats.append(ct.T @ ct)
+                valid_cross_idx.append(i)
+
+        if not valid_cross_idx:
+            no_normal_len += float(arc[-1])
+            continue
+
+        _, eigvecs = np.linalg.eigh(np.asarray(m_mats))
+        axes = eigvecs[:, :, -1]
+        raw_vecs = np.cross(own_t[valid_cross_idx], axes)
+        raw_norms = np.linalg.norm(raw_vecs, axis=1)
+        has = np.zeros(n, dtype=bool)
+        raw_nrm = np.zeros((n, 3), dtype=np.float64)
+        for j, i in enumerate(valid_cross_idx):
+            nn = float(raw_norms[j])
+            if nn >= 1e-6:
+                raw_nrm[i] = raw_vecs[j] / nn
+                has[i] = True
+        if not np.any(has):
+            no_normal_len += float(arc[-1])
+            continue
+
+        # Continuous parallel-transported frame, gap interpolation, and 5-tap Gaussian smoothing.
+        valid_pos = np.flatnonzero(has)
+        first = int(valid_pos[0])
+        last = int(valid_pos[-1])
+        fwd = np.zeros((n, 3), dtype=np.float64)
+        fwd[first] = raw_nrm[first]
+        for i in range(first - 1, -1, -1):
+            fwd[i] = ortho_unit(fwd[i + 1], own_t[i], fwd[i + 1])
+        for i in range(first + 1, n):
+            tr = ortho_unit(fwd[i - 1], own_t[i], fwd[i - 1])
+            if has[i]:
+                cur = raw_nrm[i]
+                fwd[i] = -cur if float(cur @ tr) < 0.0 else cur
+            else:
+                fwd[i] = tr
+        bwd = fwd.copy()
+        for i in range(last - 1, -1, -1):
+            if not has[i]:
+                bwd[i] = ortho_unit(bwd[i + 1], own_t[i], bwd[i + 1])
+        base = fwd.copy()
+        i = first
+        while i <= last:
+            if has[i]:
+                i += 1
+                continue
+            gs = i - 1
+            while i <= last and not has[i]:
+                i += 1
+            ge = i
+            span = arc[ge] - arc[gs]
+            for m in range(gs + 1, ge):
+                u = (arc[m] - arc[gs]) / span if span > 0.0 else 0.5
+                base[m] = ortho_unit((1.0 - u) * fwd[m] + u * bwd[m], own_t[m], fwd[m])
+        pad = np.pad(base, ((2, 2), (0, 0)), mode="edge")
+        sm = (
+            0.15 * pad[:-4]
+            + 0.25 * pad[1:-3]
+            + 0.20 * pad[2:-2]
+            + 0.25 * pad[3:-1]
+            + 0.15 * pad[4:]
+        )
+        sm = sm - np.einsum("ij,ij->i", sm, own_t)[:, None] * own_t
+        norms = np.linalg.norm(sm, axis=1, keepdims=True)
+        normals = np.where(norms > 1e-9, sm / np.maximum(norms, 1e-9), base)
+
+        # Cross-sectional slab neighbour offsets in the smoothed frame.
+        offsets: list[dict[int, float]] = []
+        for i in range(n):
+            sh = slab_hits[i]
+            if not len(sh):
+                offsets.append({})
+                continue
+            at = slab_at_list[i]
+            dv = slab_dvec_list[i]
+            d2 = np.einsum("ij,ij->i", dv, dv)
+            scores = at * at + 0.25 * d2
+            projs = dv @ normals[i]
+            owners_h = owner[sh]
+            best: dict[int, tuple[float, float]] = {}
+            for o_id, sc, pr in zip(owners_h.tolist(), scores.tolist(), projs.tolist()):
+                prev = best.get(o_id)
+                if prev is None or sc < prev[0]:
+                    best[o_id] = (sc, pr)
+            offsets.append({o_id: pr for o_id, (_, pr) in best.items()})
+
+        def compute_shift(
+            a: int,
+            b: int,
+            pair_offsets: list[dict[int, float]] = offsets,
+        ) -> float:
+            if a == b:
+                return np.nan
+            oa, ob = pair_offsets[a], pair_offsets[b]
+            common = oa.keys() & ob.keys()
+            if len(common) < cp.min_common:
+                return np.nan
+            return -float(np.median([ob[o] - oa[o] for o in common])) / cp.sheet_spacing
+
+        # Bidirectional windows across `window` along the curve so jumps near either end are caught identically.
+        back = np.searchsorted(arc, arc - window, side="left")
+        ahead = np.maximum(np.searchsorted(arc, arc + window, side="right") - 1, 0)
+        shift_b = np.array(
+            [compute_shift(int(back[i]), i) for i in range(n)], dtype=np.float64
+        )
+        shift_a = np.array(
+            [compute_shift(i, int(ahead[i])) for i in range(n)], dtype=np.float64
+        )
         seg = np.diff(arc)
-        ok = np.isfinite(shift)
-        scored_len += float(seg[ok[1:]].sum())
-        no_normal_len += float(seg[~ok[1:]].sum())
-        # The shift already compares across the window, so integrate it as a level.
-        level = np.where(ok, shift, np.nan)
-        ev = _shift_events(level, arc, sp)
+        ok_sample = np.isfinite(shift_b) | np.isfinite(shift_a)
+        scored_seg = ok_sample[:-1] & ok_sample[1:]
+        scored_len += float(seg[scored_seg].sum())
+        no_normal_len += float(seg[~scored_seg].sum())
+
+        locs: list[int] = []
+        i = 0
+        while i < n:
+            if not (abs(shift_b[i]) > sp.threshold):
+                i += 1
+                continue
+            j = i
+            while j + 1 < n and abs(shift_b[j + 1]) > sp.threshold:
+                j += 1
+            if arc[j] - arc[i] >= sp.window:
+                where = (int(back[i]) + i) // 2
+                most = -1.0
+                for p_idx in range(int(back[i]), i + 1):
+                    if p_idx >= 2 and p_idx + 2 < n:
+                        v = compute_shift(p_idx - 2, p_idx + 2)
+                        if np.isfinite(v) and abs(v) > most:
+                            most = abs(v)
+                            where = p_idx
+                locs.append(where)
+            i = j + 1
+
+        i = 0
+        while i < n:
+            if not (abs(shift_a[i]) > sp.threshold):
+                i += 1
+                continue
+            j = i
+            while j + 1 < n and abs(shift_a[j + 1]) > sp.threshold:
+                j += 1
+            if arc[j] - arc[i] >= sp.window:
+                where = (j + int(ahead[j])) // 2
+                most = -1.0
+                for p_idx in range(int(ahead[j]), j - 1, -1):
+                    if p_idx >= 2 and p_idx + 2 < n:
+                        v = compute_shift(p_idx - 2, p_idx + 2)
+                        if np.isfinite(v) and abs(v) > most:
+                            most = abs(v)
+                            where = p_idx
+                locs.append(where)
+            i = j + 1
+
+        locs.sort()
+        merge_arc = max(2.0 * cp.step, sp.window)
+        ev: list[int] = []
+        for p_idx in locs:
+            if not ev or arc[p_idx] - arc[ev[-1]] > merge_arc:
+                ev.append(p_idx)
         jumps += len(ev)
         if ev:
-            worst.append((len(ev), curves[k].id))
+            worst.append((len(ev), curves[nonempty[k][0]].id))
     return {
         "consensus_jumps": jumps,
         "consensus_scored_length_vox": scored_len,

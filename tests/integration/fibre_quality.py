@@ -83,6 +83,91 @@ class SheetJumpTest(unittest.TestCase):
         self.assertAlmostEqual(float(label(np.array([[3.0, 3.0, 25.0]]))[0]), 2.5)
         self.assertTrue(np.isnan(label(np.array([[3.0, 3.0, 80.0]]))[0]))
 
+    def test_consensus_handles_curved_and_inner_core_sheets(self):
+        curved = []
+        for si, r in enumerate((13.0, 24.0, 35.0, 46.0)):
+            rh = r + 2.0
+            n_pts = int(np.ceil(3.1 * rh))
+            for zi, zv in enumerate(np.linspace(10.0, 110.0, 9)):
+                splits = (
+                    [(0, n_pts // 2 - 4), (n_pts // 2 + 4, n_pts)]
+                    if zi % 2 == 1
+                    else [(0, n_pts)]
+                )
+                for pi, (a, b) in enumerate(splits):
+                    th = np.linspace(0.0, 3.1, n_pts)[a:b]
+                    xyz = np.stack(
+                        [rh * np.cos(th), rh * np.sin(th), np.full_like(th, zv)],
+                        axis=1,
+                    )
+                    curved.append(curves.Curve(f"H-{si}-{zi}-{pi}", xyz, "H"))
+            for ti, tv in enumerate(np.linspace(0.1, 3.0, 16)):
+                zg = np.linspace(4.0, 116.0, 113)
+                xyz = np.stack(
+                    [
+                        np.full_like(zg, r * np.cos(tv)),
+                        np.full_like(zg, r * np.sin(tv)),
+                        zg,
+                    ],
+                    axis=1,
+                )
+                curved.append(curves.Curve(f"V-{si}-{ti}", xyz, "V"))
+        cp = sheet.ConsensusParams(sheet_spacing=11.0)
+        clean = sheet.consensus_shift(curved, cp)
+        self.assertEqual(clean["consensus_jumps"], 0)
+        self.assertGreater(clean["consensus_scored_length_vox"], 0.0)
+
+        th_j = np.linspace(0.0, 3.1, 80)
+        r_jump = 26.0 + 11.0 * np.clip((th_j - 1.35) / 0.35, 0.0, 1.0)
+        jumper = curves.Curve(
+            "JUMPER",
+            np.stack(
+                [
+                    r_jump * np.cos(th_j),
+                    r_jump * np.sin(th_j),
+                    np.full_like(th_j, 60.0),
+                ],
+                axis=1,
+            ),
+            "H",
+        )
+        with_jump = sheet.consensus_shift([*curved, jumper], cp)
+        self.assertEqual(with_jump["consensus_jumps"], 1)
+        self.assertIn("JUMPER", with_jump["curves_with_most_consensus_jumps"])
+
+    def test_consensus_detects_endpoint_jumps_symmetrically(self):
+        cp = sheet.ConsensusParams(sheet_spacing=SCENE.spacing)
+        target_idx = next(i for i, c in enumerate(REFS) if c.id == "H1-4")
+        base_xyz = REFS[target_idx].xyz
+        for near_end in (False, True):
+            case = [curves.Curve(c.id, c.xyz.copy(), c.family) for c in REFS]
+            xyz = case[target_idx].xyz.copy()
+            s = np.arange(len(xyz), dtype=np.float64) * 0.5
+            center = s[-1] - 12.0 if near_end else 12.0
+            ramp = np.clip((s - (center - 6.0)) / 12.0, 0.0, 1.0)
+            xyz[:, 2] += ramp * SCENE.spacing
+            case[target_idx] = curves.Curve("H1-4", xyz, "H")
+            fwd = sheet.consensus_shift(case, cp)["consensus_jumps"]
+            case_rev = [
+                curves.Curve(c.id, c.xyz[::-1].copy(), c.family)
+                if c.id == "H1-4"
+                else c
+                for c in case
+            ]
+            rev = sheet.consensus_shift(case_rev, cp)["consensus_jumps"]
+            self.assertEqual(fwd, 1)
+            self.assertEqual(rev, 1)
+            self.assertEqual(len(xyz), len(base_xyz))
+
+    def test_sheet_jumper_drift_is_not_inflated_by_jump_ramps(self):
+        p = sheet.SheetParams()
+        still = sheet.score_labelled(TRACERS["perfect"], SCENE.winding, p)
+        jumper = sheet.score_labelled(TRACERS["sheet_jumper"], SCENE.winding, p)
+        self.assertLessEqual(
+            jumper["drift_wraps_per_1000_vox"],
+            1.5 * still["drift_wraps_per_1000_vox"],
+        )
+
 
 class ReferenceTest(unittest.TestCase):
     def test_perfect_trace_covers_and_continues(self):
@@ -149,6 +234,25 @@ class ReportTest(unittest.TestCase):
         got = report.clip([c, c], (-1, -1, -1), (10, 1, 1))
         self.assertEqual(len(got), 2)
         self.assertEqual(len(got[0].xyz), 2)
+
+    def test_empty_and_zero_coverage_tracers_rank_last(self):
+        miss = [curves.Curve("miss", np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]), "H")]
+        picked = {
+            "empty": [],
+            "miss": miss,
+            "sheet_jumper": TRACERS["sheet_jumper"],
+            "fragmented": TRACERS["fragmented"],
+            "perfect": TRACERS["perfect"],
+        }
+        result = report.evaluate(
+            picked, 8.64, REFS, SCENE.winding, "truth", sheet_spacing=SCENE.spacing
+        )
+        self.assertEqual(
+            result["ranking"],
+            ["perfect", "fragmented", "sheet_jumper", "miss", "empty"],
+        )
+        self.assertIsNotNone(result["consensus_floor_on_reference"])
+        self.assertEqual(result["consensus_floor_on_reference"]["consensus_jumps"], 0)
 
 
 class ReaderTest(unittest.TestCase):

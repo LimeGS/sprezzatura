@@ -46,12 +46,13 @@ This rule comes from `spiralfiteval`. Use `--voxel-um 9.6` for the 2.4 µm Paris
 | Reference | Coverage, switches between reference fibres, same-chain continuity | Reference fibres | fiber-continuity evaluator contract v1 |
 | Reference | Same measurements after matching coverage between tracers | Reference, two or more tracers | fiber-continuity matched-coverage comparison |
 | Reference | Re-seeds per mm of reference | Reference fibres | Hendrik Schilling's trace-to-annotation check |
+| Sheet | Consensus floor on the reference fibres | Reference and `--sheet-spacing` | Same consensus measure run on reference paths |
 | Geometry | Length, N50, curves of 1 mm or more, turns over 60° per metre | Nothing | hyper-fibre suspect-turn audit |
 
 A sheet jump is a change of more than half a wrap between the median winding over 30 voxels before a point and over 30 voxels after it.
-An excursion shorter than 15 voxels moves neither median. Slow change along a jump-free piece counts as drift.
+An excursion shorter than 15 voxels moves neither median. Slow change along a jump-free piece counts as drift, with transition half-windows around jump events excluded from the linear fit.
 
-Consensus works without a field. A neighbour trace that crosses the scored trace gives the sheet direction.
+Consensus works without a field. A neighbour trace that crosses the scored trace gives the sheet direction, smoothed along the curve via parallel transport and a 5-tap Gaussian kernel, with neighbour offsets taken inside the cross-sectional slab around the normal plane and checked symmetrically in backward and forward windows.
 When the scored trace jumps one sheet, its neighbours move by one sheet spacing along the normal.
 On the synthetic scene, consensus finds 90 to 100 % of the planted jumps when one trace in four jumps.
 It reports no jump for lane switches or slow drift.
@@ -62,7 +63,7 @@ Distances use points resampled every 0.5 voxel. A distance can be up to 0.25 vox
 
 ## Ranking
 
-The benchmark sorts the tracers by these keys, in this order:
+The benchmark sorts the tracers by these keys, in this order (unscored, empty or zero-coverage tracers rank last):
 
 1. Sheet jumps per metre. The benchmark uses the labelling when one is given, else consensus.
 2. Drift, in steps of 0.25 wraps per cm. This key needs a labelling.

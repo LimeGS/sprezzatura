@@ -3,7 +3,7 @@
 #include "wf/pipeline.hpp"
 #include "wf/json.hpp"
 
-#include "../src/workflow/host_budget.hpp"
+#include "../src/workflow/stream_devices.hpp"
 #include "../src/workflow/read_pool.hpp"
 #include <chrono>
 #include <zlib.h>
@@ -299,6 +299,17 @@ void import_cases(const Path& root) {
 }
 
 void resource_cases(const Path& root) {
+    host::Inventory inventory{"ok",{}};
+    reject([&]{host::automatic(inventory);},"missing GPU");
+    inventory.devices.resize(8,{10,3,1024});
+    check(host::automatic(inventory)=="cuda:0,cuda:1,cuda:2,cuda:3,cuda:4,cuda:5,cuda:6,cuda:7",
+          "CUDA ordinal list");
+    check(parse_json(host::describe({4,1024},inventory)).at("devices").array().size()==8,
+          "resource inventory");
+    inventory.devices[0].major=7;
+    reject([&]{host::automatic(inventory);},"mixed profiles");
+    inventory.devices.resize(1);
+    check(host::automatic(inventory)=="cuda:0","single device");
     const auto dir = root/"limits";
     fs::create_directory(dir);
     std::ofstream(dir/"cpu.max") << "150000 100000";

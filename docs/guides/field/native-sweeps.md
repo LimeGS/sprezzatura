@@ -354,3 +354,17 @@ mesh vertex at levels 123.25 and 8,000.75, the mesh boundaries and face
 counts, and both TIFXYZ products. It then compares the reports on replay.
 These synthetic checks cover the memory limit and durable I/O.
 Production convergence and runtime require separate measurements.
+
+## Explicit CUDA discovery
+
+Set `solver.device` to `"auto"` to select every visible Linux CUDA ordinal
+with matching compute capability and total VRAM. Use an explicit list for
+mixed hardware. Missing devices or probe errors stop automatic selection.
+The existing backend and model requirements still apply. This mode does
+not measure throughput, test free VRAM, or change the numerical method.
+Keep the original device list when resuming.
+
+Run `sprezzatura resources inspect --json` to read the host CPU estimate,
+available host bytes (null if unknown), probe status and visible GPU capacities.
+The command does not allocate model weights or start a solve.
+The limit is eight devices. Nonlocal rows still use serial updates.

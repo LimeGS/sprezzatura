@@ -1,3 +1,4 @@
+#include "host_budget.hpp"
 // SPDX-License-Identifier: Apache-2.0
 #include "fibre_pair_pages.hpp"
 
@@ -76,7 +77,7 @@ Constraints read_pairs(const Path& file, Shape shape, const Geometry& geometry, 
     std::vector<Row> rows;
     // A single bounded crop backs the paged support callback. Keep its
     // accesses ordered, without worker stacks or concurrent cache misses.
-    const auto threads = emit ? 1 : std::min<std::size_t>(8, std::max(1U, std::thread::hardware_concurrency()));
+    const auto threads = emit ? 1 : std::min<std::size_t>(8, host::inspect().threads);
     const std::size_t batch = emit ? page_rows : std::size_t(1) << 16;
     auto finish = [&] {
         const auto n = result.weights.data.size();

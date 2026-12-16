@@ -1,5 +1,6 @@
 #include "wf/pipeline.hpp"
 #include "event_limits.hpp"
+#include "stream_devices.hpp"
 #include "wf/calibration.hpp"
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
@@ -138,6 +139,7 @@ std::string error_text(const std::exception& e) {
 
 constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura doctor
+  sprezzatura resources inspect --json
   sprezzatura mcp --root DIRECTORY
   sprezzatura worker --root DIRECTORY --assignment JOB.json
   sprezzatura worker --root DIRECTORY --queue SUBDIR [--once]
@@ -157,9 +159,9 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
   sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE
-                     [--device cuda:0[,cuda:1...]] --output NEW_DIR
+                     [--device auto|cuda:0[,cuda:1...]] --output NEW_DIR
   sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE
-                      [--device cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
+                      [--device auto|cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
@@ -435,6 +437,9 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
 #endif
     }
     const auto emit=[&out,&reported](const std::string& json,int code=0) { return emit_to(out,reported,json,code); };
+    if (command=="resources" && argc==4 && std::string_view(argv[2])=="inspect" &&
+        std::string_view(argv[3])=="--json")
+        return emit(host::describe(host::inspect(),host::discover()));
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");
@@ -647,14 +652,16 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(fibre_stream(config,provider,weights,device,o));
+        return emit(fibre_stream(config,provider,weights,
+            device=="auto" ? host::automatic(host::discover()) : device,o));
     }
     if (command=="winding") {
         const auto provider=model_worker(args), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
-        return emit(winding_stream(config,provider,weights,device,o));
+        return emit(winding_stream(config,provider,weights,
+            device=="auto" ? host::automatic(host::discover()) : device,o));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");

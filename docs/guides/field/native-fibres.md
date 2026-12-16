@@ -185,3 +185,16 @@ lists the requirements.
 
 On Linux the default reader and tracer counts account for process affinity
 and visible cgroup v2 CPU quotas. Set both counts to override the defaults.
+
+## Explicit CUDA discovery
+
+Pass `--device auto` to select every visible Linux CUDA ordinal
+with matching compute capability and total VRAM. Use an explicit list for
+mixed hardware. Missing devices or probe errors stop automatic selection.
+The existing backend and model requirements still apply. This mode does
+not measure throughput, test free VRAM, or change the numerical batch.
+Keep the original device list when resuming.
+
+Run `sprezzatura resources inspect --json` to read the host CPU estimate,
+available host bytes (null if unknown), probe status and visible GPU capacities.
+The command does not allocate model weights or start a solve.

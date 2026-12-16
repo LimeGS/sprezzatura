@@ -201,6 +201,9 @@ int main(int argc, char** argv) try {
     quant::OutputAdapter adapter;
     if (custom) {
         const auto profile = wf::flow::read_json(argv[6]);
+        check((!profile.has("reference_border") || !profile.at("reference_border").size_value()) &&
+              (!profile.has("protect_phase") || !profile.at("protect_phase").boolean()),
+              "use the paired study driver for protected maps");
         adapter = quant::OutputAdapter(profile);
         policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256,
                                   profile.has("accelerate") && profile.at("accelerate").boolean());

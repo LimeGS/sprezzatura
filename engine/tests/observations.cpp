@@ -161,6 +161,11 @@ void winding_confidence() {
     check(binary.weights.data[2] == 1.0 && binary.weights.data[3] == 1.0,
           "default winding weight changed");
     check(conf.weights.data[1] == 1.e-3f, "unsupported confidence weight changed");
+    const auto decoupled = winding(p, n, phase, geo, 1., 1, false, 0.01);
+    check(decoupled.weights.data[1] == 0.01f && decoupled.weights.data[3] == 1.0 &&
+          decoupled.target.data == binary.target.data, "unobserved_weight changed supported nodes");
+    invalid([&] { winding(p, n, phase, geo, 1., 1, false, 0.); });
+    invalid([&] { winding(p, n, phase, geo, 1., 1, false, 1.5); });
     close(conf.weights.data[2], 0.05, 1.e-6);
     close(conf.weights.data[3], 1.0, 1.e-6);
     check(conf.weights.data[0] > 0.05 && conf.weights.data[0] < conf.weights.data[3],

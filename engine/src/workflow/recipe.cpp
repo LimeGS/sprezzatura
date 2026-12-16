@@ -585,7 +585,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -698,6 +698,12 @@ Recipe read_recipe(const Json& input, const Path& base) {
         if (!input.has("winding_tiles") && !input.has("winding_manifest"))
             throw Error("winding_robust_sync requires winding tiles");
         r.winding_robust_sync = input.at("winding_robust_sync").boolean();
+    }
+    if (input.has("unobserved_weight")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("unobserved_weight requires winding inputs");
+        r.unobserved_weight = input.at("unobserved_weight").number();
+        if (!(r.unobserved_weight > 0 && r.unobserved_weight <= 1)) throw Error("invalid unobserved_weight");
     }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
@@ -849,9 +855,10 @@ Observations observe(const Recipe& r, Array* map_support) {
         }
         if (views.size()==1 && views.front().offset_zyx==Shape{} && !views.front().gradient) {
             const auto& v = views.front();
-            obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign,r.winding_confidence_weights);
+            obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign,r.winding_confidence_weights,
+                        r.unobserved_weight);
         } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights,
-                                 r.winding_robust_sync);
+                                 r.winding_robust_sync,r.unobserved_weight);
     } else {
         auto ct=r.ct.read();
         require_shape(ct,shape);

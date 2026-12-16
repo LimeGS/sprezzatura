@@ -21,7 +21,7 @@ struct Summary {
     void accumulate(const Record&, Shape, std::size_t node, bool winding);
     void finish(bool winding);
     bool project(Record&, Shape, std::size_t node, const Geometry&, double step, int sign,
-                 bool confidence_weights = false) const;
+                 bool confidence_weights = false, double unobserved_weight = 1.e-3f) const;
 };
 
 double threshold(std::vector<double> samples, const std::string& dtype);

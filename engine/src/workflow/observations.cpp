@@ -801,7 +801,8 @@ std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges,std::span<cons
 
 namespace {
 Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& signs,
-                      Shape shape, double step, bool confidence_weights) {
+                      Shape shape, double step, bool confidence_weights,
+                      double unobserved_weight = 1.e-3f) {
     const auto count = size(shape);
     auto out = allocate(shape);
     Doubles summed(count), raw_mags(count);
@@ -833,7 +834,7 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
         const double mag = length(g);
         const bool valid = probability >= 0.2f && mag > 1.e-7;
         out.mask.data[i] = valid;
-        double node_weight = valid ? 1. : 1.e-3f;
+        double node_weight = valid ? 1. : unobserved_weight;
         if (valid && confidence_weights) {
             const double qp = std::pow(std::clamp((double(probability) - 0.2) / 0.8, 0., 1.), 1.5);
             const double qcoh = raw_mag > 1.e-12 ? std::clamp(mag / raw_mag, 0., 1.) : 0.;
@@ -941,7 +942,7 @@ void Summary::finish(bool winding) {
 }
 
 bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double step,int sign,
-                      bool confidence_weights) const {
+                      bool confidence_weights,double unobserved_weight) const {
     bool valid=false;
     if (sign) {
         Vec g{};
@@ -968,7 +969,7 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
             const float value=valid ? as_float(g[d]/mag)*as_float(mag) : 0;
             r[d]=as_float(step*value);
         }
-        double node_weight = valid ? 1. : 1.e-3f;
+        double node_weight = valid ? 1. : unobserved_weight;
         if (valid && confidence_weights) {
             const double qp = std::pow(std::clamp((probability - 0.2) / 0.8, 0., 1.), 1.5);
             const double qcoh = raw_mag > 1.e-12 ? std::clamp(mag / raw_mag, 0., 1.) : 0.;
@@ -991,7 +992,7 @@ bool Summary::project(Record& r,Shape s,std::size_t i,const Geometry& geo,double
         const double scale=valid ? std::copysign(step*r[3],score) : 0;
         for (std::size_t d=0;d<3;++d) r[d]=as_float(scale*r[d]);
     }
-    r[3]=valid ? 1 : 1.e-3f;
+    r[3]=valid ? 1 : as_float(unobserved_weight);
     return valid;
 }
 
@@ -1076,19 +1077,22 @@ Observations lasagna(const Array& grad_mag, const Array& nx, const Array& ny, co
 }
 
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
-                     const Geometry& geo, double step, int sign, bool confidence_weights) {
+                     const Geometry& geo, double step, int sign, bool confidence_weights,
+                     double unobserved_weight) {
     validate(geo, step);
+    require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     require(sign == 1 || sign == -1, "winding sign must be +1 or -1");
     const auto shape = scalar_shape(phase);
     std::vector<Tile> tiles;
     tiles.push_back(align({probability, normal, phase, {}}, shape, geo));
-    return assemble(tiles, {sign}, shape, step, confidence_weights);
+    return assemble(tiles, {sign}, shape, step, confidence_weights, unobserved_weight);
 }
 
 Observations winding_tiles(std::span<const WindingTile> input, Shape shape, const Geometry& geo,
                            double step, std::vector<int>* signs, bool confidence_weights,
-                           bool robust_sync) {
+                           bool robust_sync, double unobserved_weight) {
     validate(geo, step);
+    require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     size(shape);
     require(!input.empty(), "winding tiles required");
     std::vector<Tile> tiles;
@@ -1102,7 +1106,7 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
         given.push_back(tile.sign);
     }
     auto synced = global ? std::move(given) : synchronize(tiles, robust_sync);
-    auto out = assemble(tiles, synced, shape, step, confidence_weights);
+    auto out = assemble(tiles, synced, shape, step, confidence_weights, unobserved_weight);
     if (signs) *signs = std::move(synced);
     return out;
 }

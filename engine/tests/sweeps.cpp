@@ -1362,6 +1362,102 @@ void robust_sweeps(const Path& dir) {
     reject([&] { scroll_solve(config, op); });
 }
 
+// Smooth-hinge monotonicity: contaminating rows u(x=5) - u(x=7) = 1.5 fold
+// the field back against a +X target. With solver.min_normal_rate the sweep
+// converges without foldback, verifies, and keeps spill parity. A fully
+// unobserved grid receives no hinge rows, so its field is unchanged.
+void monotonicity_sweeps(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 4, ny = 4, nx = 12, count = nz * ny * nx;
+    Array grad{{nz, ny, nx, 3}, std::vector<double>(3 * count, 0.)};
+    Array w{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array m{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array air{{nz, ny, nx}, std::vector<double>(count, 0.)};
+    Array fixed{{nz, ny, nx}, std::vector<double>(count, NAN)};
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+    for (std::size_t k = 0; k < count; ++k) grad.data[3 * k] = 1.;
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y) {
+            fixed.data[idx(z, y, 0)] = 0.;
+            fixed.data[idx(z, y, nx - 1)] = double(nx - 1);
+        }
+    save_array(dir / "g.npy", grad);
+    save_array(dir / "w.npy", w);
+    save_array(dir / "m.npy", m, "|b1");
+    save_array(dir / "air.npy", air, "|b1");
+    save_array(dir / "fixed.npy", fixed);
+    const std::size_t nr = nz * ny;
+    Array nodes{{nr, 2}, std::vector<double>(2 * nr)}, coeffs{{nr, 2}, std::vector<double>(2 * nr)};
+    for (std::size_t z = 0, r = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y, ++r) {
+            nodes.data[2 * r] = double(idx(z, y, 5));
+            nodes.data[2 * r + 1] = double(idx(z, y, 7));
+            coeffs.data[2 * r] = 1.;
+            coeffs.data[2 * r + 1] = -1.;
+        }
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", nodes, true);
+        add("coefficients", coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>(nr, -1)}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, std::vector<double>(nr, 1.)}, false);
+        add("targets", Array{{nr}, std::vector<double>(nr, 1.5)}, false);
+    });
+    const auto config = dir / "monotone.json";
+    auto write_cfg = [&](const std::string& observed, const std::string& extra) {
+        write(config,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/monotone","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[4,4,12]},)"
+              R"("observations":{"target":"g.npy","weights":"w.npy","observed":")" + observed + R"("},)"
+              R"("fixed":"fixed.npy","constraints":"rows.npz","solver":{"method":"schwarz","chunk":4,)"
+              R"("local_rtol":1e-12,"rtol":1e-9,"maxiter":120)" + extra + "}}");
+    };
+    auto run = [&](const std::string& name) {
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'd');
+        op.output = dir / name;
+        auto result = parse_json(scroll_solve(config, op));
+        check(result.at("global_converged").boolean(), "monotonicity fixture did not converge");
+        check(parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == result.dump(),
+              "monotonicity fixture failed verification");
+        return std::pair{result, load_array(op.output / result.at("field").str())};
+    };
+    auto foldback = [&](const Array& field) {
+        std::size_t folded = 0;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x + 1 < nx; ++x)
+                    if (field.data[idx(z, y, x + 1)] - field.data[idx(z, y, x)] <= 0) ++folded;
+        return folded;
+    };
+    write_cfg("m.npy", "");
+    const auto [plain, plain_field] = run("plain");
+    check(foldback(plain_field) > 0 && !plain.has("min_normal_rate"), "contaminated fixture did not fold back");
+    write_cfg("m.npy", R"(,"min_normal_rate":0.5)");
+    const auto [mono, mono_field] = run("monotone");
+    check(foldback(mono_field) == 0 && mono.at("min_normal_rate").number() == 0.5,
+          "min_normal_rate left foldback");
+    write_cfg("m.npy", R"(,"min_normal_rate":0.5,"spill_rows":true)");
+    const auto [spill, spill_field] = run("monotone-spill");
+    (void)spill_field;
+    check(spill.at("field_sha256").str() == mono.at("field_sha256").str(),
+          "spill_rows changed the monotone sweep field");
+    write_cfg("air.npy", "");
+    const auto [air_plain, air_plain_field] = run("air-plain");
+    write_cfg("air.npy", R"(,"min_normal_rate":0.5)");
+    const auto [air_mono, air_mono_field] = run("air-monotone");
+    check(air_mono_field.data == air_plain_field.data, "unobserved nodes received monotonicity rows");
+    (void)air_plain;
+    (void)air_mono;
+    for (const char* bad : {R"(,"min_normal_rate":0)", R"(,"min_normal_rate":0.95)"}) {
+        write_cfg("m.npy", bad);
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'd');
+        op.output = dir / "reject";
+        reject([&] { scroll_solve(config, op); });
+    }
+}
+
 void fusion_benchmark(const Path& dir) {
     fs::create_directories(dir);
     constexpr std::size_t nz = 8, ny = 12, nx = 24, n = nz * ny * nx;
@@ -1599,6 +1695,7 @@ int main(int argc,char** argv) try {
     row_replay(tmp.dir/"replay",16385);
     malformed(tmp.dir/"invalid");
     robust_sweeps(tmp.dir/"robust");
+    monotonicity_sweeps(tmp.dir/"monotone");
     fusion_benchmark(tmp.dir/"fusion");
     return 0;
 } catch (const std::exception& e) {

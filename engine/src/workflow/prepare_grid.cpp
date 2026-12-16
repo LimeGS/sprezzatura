@@ -189,6 +189,7 @@ struct Plan {
     double step=1,cut=0;
     int sign=0;
     bool presence=false,confidence_weights=false,robust_sync=false;
+    double unobserved_weight=1.e-3f;
     Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
     Recipe fibre_settings;
     std::map<Path,std::string> terms;
@@ -205,7 +206,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -326,6 +327,11 @@ struct Plan {
             check(j.has("winding_manifest"),"winding_robust_sync requires a winding manifest");
             robust_sync=j.at("winding_robust_sync").boolean();
         }
+        if (j.has("unobserved_weight")) {
+            check(j.has("winding") || j.has("winding_manifest"),"unobserved_weight requires winding inputs");
+            unobserved_weight=j.at("unobserved_weight").number();
+            check(unobserved_weight>0 && unobserved_weight<=1,"invalid unobserved_weight");
+        }
         if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
             check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
             const auto& f=j.at("fibres");
@@ -343,11 +349,15 @@ struct Plan {
         if (j.has("solver")) {
             const auto& solver=j.at("solver");
             keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
-                         "maxiter","local_rtol","local_maxiter","spill_rows","robust_delta"});
+                         "maxiter","local_rtol","local_maxiter","spill_rows","robust_delta","min_normal_rate"});
             if (solver.has("spill_rows")) (void)solver.at("spill_rows").boolean();
             if (solver.has("robust_delta")) {
                 const double delta=solver.at("robust_delta").number();
                 check(std::isfinite(delta) && delta>0,"invalid robust_delta");
+            }
+            if (solver.has("min_normal_rate")) {
+                const double rate=solver.at("min_normal_rate").number();
+                check(std::isfinite(rate) && rate>0 && rate<=0.9,"invalid min_normal_rate");
             }
             check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
             (void)device::sweep_devices(solver);
@@ -401,6 +411,7 @@ struct Plan {
                     {"threshold",sign ? Json{} : number(cut)}};
         if (confidence_weights) meta["confidence_weights"]=Json(true);
         if (robust_sync) meta["robust_sync"]=Json(true);
+        if (j.has("unobserved_weight")) meta["unobserved_weight"]=number(unobserved_weight);
         manifest=Json(std::move(meta));
     }
 
@@ -999,7 +1010,8 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     Product mask(stage.dir,"observed.npy","|b1",plan.shape);
     Index observed=0;
     if (!raw.scan(plan.count,stop,[&](Index i,prep::Record& r) {
-        const bool valid=summary.project(r,plan.shape,i,plan.geo,plan.step,plan.sign,plan.confidence_weights);
+        const bool valid=summary.project(r,plan.shape,i,plan.geo,plan.step,plan.sign,plan.confidence_weights,
+                                       plan.unobserved_weight);
         for (Index d=0;d<3;++d) target.append(r[d]);
         weights.append(r[3]);
         mask.append(valid);

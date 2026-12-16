@@ -114,6 +114,7 @@ struct Recipe {
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
     bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
     bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
+    double unobserved_weight = 1.e-3f;  ///< Winding weight of unsupported nodes in (0, 1] (`unobserved_weight`).
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).

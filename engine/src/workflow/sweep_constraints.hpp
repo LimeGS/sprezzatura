@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <span>
 #include <tuple>
 #include <stdexcept>
 
@@ -320,6 +321,64 @@ struct Rows : RowPage {
                 finish(view.weights[r],targets[r],anchors[r],view.groups[r]);
             }
         }
+    }
+
+    // Smooth-hinge monotonicity along each lattice axis. For an observed node
+    // pair (i, j=i+e_d) whose lower node lies in the core and whose mean
+    // target t has |t_d| >= 0.5|t|, the signed difference s(u_j-u_i) with
+    // s=sign(t_d) should reach tau=min_rate*|t_d|*h_d. Rows with target tau
+    // carry weight 4*mean(w)*f, where f is 1 at or below tau and falls to 0
+    // with a C1 smoothstep over max(0.25*tau,1e-12) above tau. Unobserved
+    // nodes and pairs with two fixed nodes add no row.
+    void monotonicity(Shape extent,Shape core_lo,Shape core_hi,Shape origin,const Vec& spacing,
+                      double min_rate,std::span<const double> target,std::span<const double> weights,
+                      std::span<const uint8_t> support,std::span<const double> x,
+                      std::span<const double> fixed) {
+        if (!(min_rate>0) || x.empty()) return;
+        double mean=0;
+        for (double w:weights) mean+=w;
+        mean/=double(weights.size());
+        const double w_max=4*mean;
+        const Index stride[3]{extent[1]*extent[2],extent[2],1};
+        Index i=0;
+        for (Index z=0;z<extent[0];++z)
+            for (Index y=0;y<extent[1];++y)
+                for (Index a=0;a<extent[2];++a,++i) {
+                    const Index at[3]{z,y,a};
+                    bool core=true;
+                    for (Index d=0;d<3;++d)
+                        core=core && origin[d]+at[d]>=core_lo[d] && origin[d]+at[d]<core_hi[d];
+                    if (!core || !support[i]) continue;
+                    for (Index d=0;d<3;++d) {
+                        if (at[d]+1>=extent[d]) continue;
+                        const Index j=i+stride[d];
+                        if (!support[j] || (!std::isnan(fixed[i]) && !std::isnan(fixed[j]))) continue;
+                        double t[3],norm=0;
+                        for (Index k=0;k<3;++k) {
+                            t[k]=0.5*(target[3*i+k]+target[3*j+k]);
+                            norm+=t[k]*t[k];
+                        }
+                        norm=std::sqrt(norm);
+                        const double component=t[2-d];
+                        if (!(norm>0) || std::abs(component)<0.5*norm) continue;
+                        const double sign=component>0 ? 1. : -1.;
+                        const double tau=min_rate*std::abs(component)*spacing[2-d];
+                        const double band=std::max(0.25*tau,1e-12);
+                        const double diff=sign*(x[j]-x[i]);
+                        double factor=1;
+                        if (diff>tau) {
+                            const double s=std::min((diff-tau)/band,1.);
+                            factor=1-s*s*(3-2*s);
+                        }
+                        const double w=w_max*factor;
+                        if (!(w>0)) continue;
+                        columns.push_back(i);
+                        coefficients.push_back(-sign);
+                        columns.push_back(j);
+                        coefficients.push_back(sign);
+                        finish_dual(w,w,tau,tau);
+                    }
+                }
     }
 
     void bind(wf_field_input_v1& in,bool fixed_only) const {

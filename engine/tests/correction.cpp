@@ -170,10 +170,44 @@ void exercise(const Path& root) {
 }
 } // namespace
 
+namespace {
+// Held-out chain 9 runs along z at x=2, y=2. The slipped field jumps by 0.9
+// sheet there for z>4, which the dislocation audit must report. The clean
+// affine field has no dislocation, and the audit stays absent unless requested.
+void dislocation_audit(const Path& root) {
+    Array clean{{9,9,9},{}},slip{{9,9,9},{}},chains{{128,4},{}};
+    for(int z=0;z<=8;++z) for(int y=0;y<=8;++y) for(int x=0;x<=8;++x) {
+        clean.data.push_back(x+.05*z);
+        slip.data.push_back(x+.05*z+(x==2 && y==2 && z>4 ? .9 : 0.));
+    }
+    for(int i=0;i<64;++i) for(double z:{0.,8.})
+        chains.data.insert(chains.data.end(),{double(i),double(1+i/8),double(1+i%8),z});
+    save_array(root/"clean.npy",clean);
+    save_array(root/"slip.npy",slip);
+    save_array(root/"dchains.npy",chains);
+    auto run=[&](const std::string& field,const std::string& extra,const std::string& out) {
+        std::ofstream(root/"disloc.json")<<R"({"field":")"<<field<<R"(","chains":"dchains.npy",
+            "origin_xyz_um":[0,0,0],"spacing_xyz_um":[1,1,1],"sheet_step":1,"h":1,"umbilicus":[[0,0,0],[0,0,8]],
+            "model":"affine","fibre_step_um":1,"fibre_r_min_um":0.1,"bootstrap":32,
+            "decision_lag_um":2,"lags_um":[1,2,4],"allow_no_gain":true)"<<extra<<"}";
+        correct_field(root/"disloc.json",root/out);
+        return read_json(root/out/"SATISFACTION.json");
+    };
+    check(!run("clean.npy","","plain").has("dislocations"),"dislocation audit is not opt-in");
+    const auto none=run("clean.npy",R"(,"dislocation_span_sheets":0.45)","clean").at("dislocations");
+    check(none.at("count").size_value()==0 && none.at("pieces").array().empty(),"clean field reported dislocations");
+    const auto hit=run("slip.npy",R"(,"dislocation_span_sheets":0.45)","slipped").at("dislocations");
+    check(hit.at("count").size_value()>=1 && hit.at("max_span_sheets").number()>=.45,"slip was not reported");
+    const auto& first=hit.at("pieces").array().at(0);
+    check(first.at("chain_id").size_value()==9 && first.at("span_sheets").number()>=.45,
+          "dislocation list does not lead with the slipped fibre");
+}
+} // namespace
+
 int main() {
     const Path root=fs::temp_directory_path()/("wf-correction-"+std::to_string(getpid()));
     if(!fs::create_directory(root)) return 1;
-    try {exercise(root); robust_reference(root); oblique_parallel(root);}
+    try {exercise(root); robust_reference(root); oblique_parallel(root); dislocation_audit(root);}
     catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';
         fs::remove_all(root);

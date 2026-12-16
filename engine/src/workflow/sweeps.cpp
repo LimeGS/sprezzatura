@@ -60,7 +60,7 @@ struct Plan {
     Shape shape{};
     Vec spacing{};
     Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
-    double rtol=1e-8, local_rtol=1e-12, robust_delta=0;
+    double rtol=1e-8, local_rtol=1e-12, robust_delta=0, min_normal_rate=0;
     Path target,weights,mask,pairs;
     Path scratch;
     Index pair_count=0,hard_count=0;
@@ -109,7 +109,8 @@ struct Plan {
         if (j.has("solver")) {
             const auto& s=j.at("solver");
             keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
-                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows","robust_delta"});
+                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows","robust_delta",
+                    "min_normal_rate"});
             auto expect=[&](const char* key,const char* value) {
                 require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
             };
@@ -119,6 +120,11 @@ struct Plan {
             if (s.has("robust_delta")) {
                 robust_delta=s.at("robust_delta").number();
                 require(std::isfinite(robust_delta) && robust_delta>0,"invalid robust_delta");
+            }
+            if (s.has("min_normal_rate")) {
+                min_normal_rate=s.at("min_normal_rate").number();
+                require(std::isfinite(min_normal_rate) && min_normal_rate>0 && min_normal_rate<=0.9,
+                        "invalid min_normal_rate");
             }
             expect("dtype","float64");
             if (s.has("preconditioner")) {
@@ -469,6 +475,7 @@ struct Window {
             rows.pairs(crop,p.pairs,p.pair_count,p.count,p.pair_weight);
             p.archive.restrict_to(crop,rows,x,solve ? std::span<const double>{} : std::span<const double>(fixed));
         }
+        rows.monotonicity(extent,core_lo,core_hi,lo,p.spacing,p.min_normal_rate,target,weights,support,x,fixed);
         rows.flush_replays();
         if (solve && !single) {
             // Freeze the complete exterior, including a final singleton
@@ -737,6 +744,7 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
     if (p.spill_rows) receipt["spill_rows"]=Json(true);
     if (p.robust_delta>0) receipt["robust_delta"]=number(p.robust_delta);
+    if (p.min_normal_rate>0) receipt["min_normal_rate"]=number(p.min_normal_rate);
     if (p.policy!=WF_FIELD_JACOBI)
         receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" : "spectral"));
     if (p.cuda_replay) receipt["row_operator"]=Json(std::string("host-paged-fp64"));

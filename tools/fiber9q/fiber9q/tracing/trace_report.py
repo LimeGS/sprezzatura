@@ -142,6 +142,7 @@ def print_table(models: dict[str, dict]) -> str:
             "Frag. %",
             "Fusión* %",
             "Unión %",
+            "Trazado m",
         )
     ]
     for name in sorted(models, key=rank):
@@ -159,6 +160,7 @@ def print_table(models: dict[str, dict]) -> str:
                 fmt(all_rows["fragmentation_rate"]),
                 fmt(all_rows["merge_evidence_rate"]),
                 fmt(all_rows["seam_continuity"]),
+                fmt(all_rows["predicted_length_um"], 1e-6),
             )
         )
     widths = [max(map(len, col)) for col in zip(*rows)]
@@ -170,7 +172,7 @@ def print_table(models: dict[str, dict]) -> str:
         for row in rows
     ]
     lines.append(
-        "Cont. mide cuánto cubre el tramo continuo más largo de cada fibra, ponderado por longitud."
+        "Cont. mide la fracción cubierta por la traza continua más larga en cada tramo humano, ponderada por longitud."
     )
     lines.append(
         "Bal. es la media armónica de la continuidad vertical y horizontal. Unión mide continuidad entre parches."

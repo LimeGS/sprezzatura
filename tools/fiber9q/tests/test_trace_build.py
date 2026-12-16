@@ -91,3 +91,24 @@ def test_cu13_wheel_layout(monkeypatch, tmp_path):
     inc, libs = trace_build._cuda(nvcc, 120)
     assert len(inc) == 2
     assert len(libs) == 4 and all(f.is_relative_to(tmp_path) for f in libs)
+
+
+def test_colab_cached_fallback_over_stale_nvcc(tmp_path, monkeypatch):
+    cached = tmp_path / "toolkit-13.1/nvidia"
+    nvcc = _file(cached / "cu13/bin/nvcc")
+    stale = _file(tmp_path / "other/nvcc")
+    monkeypatch.setenv("CUDA_HOME", str(tmp_path / "other"))
+    monkeypatch.setenv("CUDNN_ROOT", "")
+    monkeypatch.setattr(trace_build, "_wheels", list)
+    monkeypatch.setattr(trace_build, "_nvcc", lambda: stale)
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda cmd, text: (
+            "release 13.1, V13.1.115" if cmd[0] == nvcc else "release 12.5, V12.5"
+        ),
+    )
+    monkeypatch.setattr(trace_build, "_cuda", lambda path, arch: ([], []))
+    assert trace_build.colab_toolkit(tmp_path, 120, "13.0").endswith("V13.1.115")
+    assert trace_build.os.environ["CUDNN_ROOT"] == str(cached / "cudnn")
+    assert trace_build.os.environ["CUDA_HOME"] == str(cached / "cu13")

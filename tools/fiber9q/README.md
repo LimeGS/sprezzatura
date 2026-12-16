@@ -16,6 +16,7 @@ python -m fiber9q.study ../data9/manifest.json ../f9-smoke
 
 | Module | Purpose |
 | --- | --- |
+| `fiber9q.tracing.run`, `native/trace_main.cpp` | [Trace full S1A cubes with V1, V2 and Qual V2](../../docs/guides/field/fiber9-precision.md#paired-whole-cube-tracing-at-9-µm) |
 | `fiber9q.v2_colab`, `fiber9q.v2`, `fiber9q.v2_data`, `fiber9q.v2_loss`, `fiber9q.v2_eval` | [Train V2 on 96³ pairs and compare on the fixed 64³ validation views](../../docs/guides/field/fiber9-precision.md#v2-bf16-training-on-a-blackwell-gpu) |
 | `fiber9.prepare`, `fiber9q.data` | Check the original human annotations, resample CT, partition source boxes, prepare offsets and edges |
 | `fiber9q.model`, `fiber9q.quant`, `fiber9q.losses` | Build the graph, simulate packed products and supervise the heads |

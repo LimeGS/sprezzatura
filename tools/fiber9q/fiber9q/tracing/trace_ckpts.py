@@ -1,4 +1,4 @@
-"""Read an independent V1 pin and the completed V2 validation lineage on CPU."""
+"""Read an independent V1 pin and a pinned V2 validation lineage on CPU."""
 
 import json
 import math
@@ -32,7 +32,12 @@ def _reference(candidate, cohort):
     model, state = load(candidate.path, candidate.sha256, "cpu")
     cfg = _v1_config()
     if (
-        state["training"] != cfg
+        # The independent SHA pins the V1 bytes. Worker counts and logging
+        # intervals may differ between the notebook and the study defaults.
+        any(
+            state["training"][k] != cfg[k]
+            for k in ("model", "steps", "side", "accumulate")
+        )
         or state["cohort"] != cohort.fingerprint
         or state["config"] != cfg["model"]
         or state["step"] != candidate.step
@@ -98,7 +103,7 @@ def _walk(root, policy, latest, scheduled):
             index[words[0]] = words[1]
     result = {}
     cfg = policy["training"]
-    upper = cfg["steps"]
+    upper = latest["step"]
     pin = latest["parent"]
     while pin is not None:
         if pin not in index:
@@ -118,7 +123,7 @@ def _walk(root, policy, latest, scheduled):
         ]:
             raise ValueError("inconsistent V2 validation history")
         upper, pin = step, state["parent"]
-    if not set(range(cfg["save_every"], cfg["steps"], cfg["save_every"])).issubset(
+    if not set(range(cfg["save_every"], latest["step"], cfg["save_every"])).issubset(
         result
     ):
         raise ValueError("incomplete V2 checkpoint chain")
@@ -126,15 +131,28 @@ def _walk(root, policy, latest, scheduled):
 
 
 def select(
-    cohort: Cohort, v1: Path, v1_sha: str, v2_root: Path, selection: str = "top3"
+    cohort: Cohort,
+    v1: Path,
+    v1_sha: str,
+    v2_root: Path,
+    selection: str = "top3",
+    *,
+    allow_partial=False,
+    snapshot=None,
 ) -> list[Candidate]:
-    """Take top three S1A candidates and final, best, validated, all, or named steps."""
+    """Freeze one saved state including earlier validations. Never change training files."""
     root = Path(v2_root)
     cfg = v2.config()
-    final = cfg["steps"]
-    last = json.loads((root / "last.json").read_text())
-    if not last or last["step"] != final:
+    last = (
+        json.loads((root / "last.json").read_text()) if snapshot is None else snapshot
+    )
+    if (
+        not last
+        or not 0 < last["step"] <= cfg["steps"]
+        or (not allow_partial and last["step"] != cfg["steps"])
+    ):
         raise ValueError("V2 training is incomplete")
+    final = last["step"]
     if selection not in ("top3", "best", "validated", "all"):
         selection = ",".join(s.strip() for s in selection.split(","))
     v1_step = _v1_config()["steps"]
@@ -142,8 +160,13 @@ def select(
     _reference(ref, cohort)
     policy = _policy(cohort, root, verify_windows=True)
     last_candidate, _, state = _restore(root, policy, last)
-    records = [*state["earlier_validations"], last]
-    steps = list(range(cfg["valid_every"], final, cfg["valid_every"])) + [final]
+    records = list(state["earlier_validations"])
+    steps = list(range(cfg["valid_every"], final, cfg["valid_every"]))
+    if final % cfg["valid_every"] == 0 or final == cfg["steps"]:
+        steps.append(final)
+        records.append(last)
+    elif last["score"] is not None:
+        raise ValueError("unexpected V2 score on an unscheduled step")
     if [e["step"] for e in records] != steps or any(
         e["score"] is None for e in records
     ):
@@ -151,7 +174,13 @@ def select(
     for e in records:
         _candidate(root, e)
     ranked = sorted(records, key=lambda r: -r["score"])
-    if json.loads((root / "best.json").read_text()) != ranked[0]:
+    if not ranked and selection in ("best", "validated"):
+        raise ValueError("V2 has not reached its first scheduled validation")
+    # During training best.json may already describe a later snapshot.
+    if (
+        final == cfg["steps"]
+        and json.loads((root / "best.json").read_text()) != ranked[0]
+    ):
         raise ValueError("best pointer conflicts with V2 validation history")
     scheduled = dict(zip(steps, records, strict=True))
     verified = {final: last_candidate}
@@ -174,7 +203,7 @@ def select(
             raise ValueError(
                 "expected top3, best, validated, all or comma-separated V2 steps"
             )
-        if not chosen or not set(chosen).issubset(scheduled):
+        if not chosen or not set(chosen).issubset(set(scheduled) | {final}):
             verified.update(_walk(root, policy, state, scheduled))
             if not chosen:
                 chosen = sorted(verified)

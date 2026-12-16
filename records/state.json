@@ -1,4 +1,17 @@
 {
+  "fiber9q_trace": {
+    "training_base": "496abdefaafedc0906ca8e757e7720ca62de1540",
+    "ridge_base": "8949a0829bc937ae57708b67eadf2e3053668073",
+    "entry": "tools/fiber9q/fiber9q/tracing/run.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "validation_cubes": 8,
+    "test_cubes": 0,
+    "classified_runs": 2265,
+    "ambiguous_runs": 47,
+    "cpu": "Reversed-reference control on S1A. One CT crop with Qual V2 and one-update Fiber9Q.",
+    "gpu": "CUDA 13.1 SM120 build only. Trained checkpoint comparison pending.",
+    "production": "unchanged"
+  },
   "fiber9q_v2": {
     "base": "69750585c931bc45743d03b508490d35f34af968",
     "training": "tools/fiber9q/fiber9q/v2_colab.py",

@@ -186,3 +186,66 @@ def build(folder: Path, cuda: bool, arch: int = 120) -> Path:
             check=True,
         )
         return exe.replace(folder / exe.name)
+
+
+def colab_toolkit(cache: Path, arch: int, torch_cuda: str) -> str:
+    """Prefer the matching toolkit. Keep the optional CUDA 13 build entirely local."""
+    import sys
+
+    major = int(torch_cuda.split(".")[0])
+    home = cache / "toolkit-13.1" / "nvidia"
+    candidates = [
+        _nvcc(),
+        Path(f"/usr/local/cuda-{torch_cuda}/bin/nvcc"),
+        *(root / "cu13/bin/nvcc" for root in _wheels()),
+        home / "cu13/bin/nvcc",
+    ]
+    for path in dict.fromkeys(candidates):
+        if path is None or not path.is_file():
+            continue
+        version = subprocess.check_output([path, "--version"], text=True)
+        if f"release {major}." not in version:
+            continue
+        os.environ["CUDA_HOME"] = str(path.parent.parent)
+        if path == candidates[-1]:
+            os.environ["CUDNN_ROOT"] = str(home / "cudnn")
+        try:
+            _cuda(path, arch)
+        except RuntimeError:
+            continue
+        return version.strip().splitlines()[-1]
+    if major != 13:
+        raise RuntimeError(
+            "No compatible CUDA toolkit. Blackwell requires nvcc >=12.8 and cuDNN 9."
+        )
+    print("Descargando herramientas CUDA 13.1 en la caché local de Colab…", flush=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--no-cache-dir",
+            "--disable-pip-version-check",
+            "--target",
+            str(home.parent),
+            "--upgrade",
+            "nvidia-cuda-nvcc==13.1.115",
+            "nvidia-cuda-crt==13.1.115",
+            "nvidia-cuda-runtime==13.1.80",
+            "nvidia-cuda-cccl==13.1.115",
+            "nvidia-nvvm==13.1.115",
+            "nvidia-cublas==13.1.2.11",
+            "nvidia-cudnn-cu13==9.17.1.4",
+        ],
+        check=True,
+    )
+    os.environ["CUDA_HOME"] = str(home / "cu13")
+    os.environ["CUDNN_ROOT"] = str(home / "cudnn")
+    path = home / "cu13/bin/nvcc"
+    _cuda(path, arch)
+    return (
+        subprocess.check_output([path, "--version"], text=True).strip().splitlines()[-1]
+    )

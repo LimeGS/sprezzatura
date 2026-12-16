@@ -536,3 +536,106 @@ inside the cube at its boundaries. That pass cannot change selection.
 The 64³ and 96³ exports each check one CPU window against PyTorch.
 These checks establish limited numerical evidence only. They do not
 qualify GPU deployment or downstream reconstruction.
+
+## Paired whole-cube tracing at 9 µm
+
+Use `fiber9q.tracing.run` to compare a completed V1 BF16 reference, the
+[published Qual V2 weights](https://huggingface.co/Qualzz20/afv_fiber_9um_v2/blob/2a8a26a70754a5d90aeca91f9ef8e7130e6e4f81/README.md)
+and one or more V2 checkpoints. Run from a clean checkout with the
+training dependencies, OpenSSL development files, g++ with C++20 support,
+CUDA and cuDNN 9. Blackwell needs nvcc 12.8 or later. This experiment
+leaves the native production commands and training pointers unchanged.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/tools/fiber9q:$PWD/tools/repo"
+python -m fiber9q.tracing.run --device cuda --base "$LOCAL" \
+    --v1 "$V1" --pin "$V1_SHA256" --v2 "$V2_RUN" \
+    --selection top3 --out "$OUTPUT"
+```
+
+Use an absolute local work directory for `LOCAL`. Dataset004 preparation
+follows the V2 notebook. The worker receives only the eight S1A validation
+cubes. The runner fetches Qual V2 into the local cache and checks both
+the byte count and SHA-256. Use `--qual FILE` for a local copy with the
+same pin. The optional `--colab` switch can install an isolated, versioned
+CUDA 13.1 toolkit under the local cache if a CUDA 13 runtime lacks matching
+build tools. The CPU worker is available with `--device cpu`.
+
+| Selection | V2 candidates within the pinned checkpoint history |
+| --- | --- |
+| `top3` | Three highest S1A window scores plus the last saved update, without duplicates |
+| `best` | Highest S1A window score, earliest step on a tie |
+| `validated` | Every scheduled validation through the selected snapshot |
+| `all` | Every saved update on the active SHA-256 parent chain |
+| `1500,2500` | Only the listed saved steps |
+
+By default the comparison requires 10,000 V2 steps. With `--partial` the
+runner reads `last.json` once, verifies the referenced bytes and selects
+from the checkpoint's saved history. A step without a window score is
+eligible as the latest update but cannot win window selection. Avoid
+concurrent training and inference on the same GPU. Repeat the command
+after training. Each completed cube has an independent receipt bound to
+the protocol, model and checkpoint. A changed or truncated trace is
+recomputed. Reuse requires the same revision, cohort and device profile.
+The output directory contains private traces. Keep these under the
+[dataset terms](https://dl.ash2txt.org/LICENSE.txt).
+
+### Geometry and evidence
+
+The worker runs 412 overlapping 128³ windows per model with a reflected
+16-sample halo. It assigns each centre to one tile in XYZ sample
+coordinates. Both networks use their own input normalization and softmax
+denominators. Only V and H probabilities go to the common
+[native ridge detector](native-ridge.md). The Fiber9Q auxiliary predictions
+are excluded. CUDA runs inference and the ridge kernels. C++ on the host
+links the measured nodes over the full cube per family using the stream
+tracer's ridge link and bridge limits. This benchmark uses straight gap
+segments, no sheet consensus, a 50° kink cut over 69.12 µm on each side
+and a minimum predicted length of 150 µm. These settings also affect
+continuity. The production streaming pipeline can use interpolated gaps
+and sheet priors. The benchmark does not validate field reconstruction.
+
+The scorer reads human reference curves only after writing the predicted
+`SPZFIBR1` file. The existing [fibre quality reader](../models/fibre-quality.md)
+independently checks counts and physical lengths. The original human
+centre lines yield 2,312 separate runs. The preparation heuristic infers
+1,079 V and 1,186 H runs from geometry, excluding 47 ambiguous runs from
+both families. S1A was used for checkpoint selection. Qual V2 lists
+PHercParis4 among its training scrolls. Exact overlap with these cubes
+is unknown. This is a descriptive comparison. S3 stays reserved.
+
+| Measure | Definition and interpretation |
+| --- | --- |
+| Skeleton recall | Fraction of human arc length within 18 µm of a predicted segment of the same family. Midpoint integration intervals are at most 4.5 µm. |
+| Longest fraction | Sum of the longest contiguous matched lengths per human run divided by total human length. One predicted path must keep a consistent sign, acute angle at most 45° and projected advance between −0.5 and 1.5 samples per interval. |
+| Balanced continuity | Harmonic mean of V and H longest fractions. Rank by this value, then pooled recall. A tie on both uses the model label. |
+| Fragmentation | Share of recovered runs requiring multiple compatible pieces. Missing runs still reduce recall and continuity. |
+| Seam continuity | Share of human tile-face crossings with a same-family path crossing the same face within tolerance and angle. |
+| Merge evidence | A predicted path follows different parents in opposite families within 9 µm and 30° for at least 36 µm each. Denominator is paths with at least one such stretch. This proxy misses within-family switches. |
+| Axial error and distances | Mean acute angular error on covered samples and length-weighted closest segment distances. The capped forward distance assigns 36 µm to missing support. |
+
+A path can support multiple nearby references. Inspect predicted length,
+fragmentation, crossing and merge evidence together with the primary
+metric. Observed Chamfer and centre-line F1 describe sparse agreement.
+Unknown areas cannot establish precision or false-positive rate. Dense
+clDice and background FPR remain null. No claim about corrected sheet
+jumps is possible without sheet evidence.
+
+`leaderboard.csv` and `cubes.csv` report joint and per-family rows.
+`results.json` also records the selected updates, checkpoint hashes,
+per-cube worker timings and the best V2 among the evaluated candidates.
+Timings include initial execution costs and exclude model loading, Drive
+transfers and compilation. The report is published after all models finish.
+
+| Check | Evidence |
+| --- | --- |
+| Input identity, lineage and reuse | `test_trace_inputs.py`, `test_trace_ckpts.py`, `test_trace_run.py` |
+| Coordinate frame and geometric support | `trace_metrics_test.cpp`, `test_trace_reader.py`, native `selftest` |
+| CUDA discovery and weighted reduction | `test_trace_build.py`, `test_trace_report.py` |
+
+A CPU control with reversed human curves as predictions recovered all
+2,265 classified runs and 6,566 seam crossings. This checks the scorer.
+The published Qual V2 and a one-update full Fiber9Q export passed one
+real CT crop through native CPU inference, linking and scoring. The
+CUDA worker compiled for SM120. GPU execution and a comparison of the
+trained checkpoints require a separate run.

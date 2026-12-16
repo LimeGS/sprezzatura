@@ -3,6 +3,15 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Paired trace comparison
+
+The [whole-cube benchmark](../guides/field/fiber9-precision.md#paired-whole-cube-tracing-at-9-µm)
+compares S1A traces with human geometry. The CPU scorer passed the
+reversed-reference control across eight cubes. Both networks ran on a
+single real crop with the published Qual V2 and one-update Fiber9Q
+weights. CUDA compiled for SM120. GPU timings, trained model rankings,
+independent generalization and background precision remain open.
+
 ## Fiber9Q V2
 
 The [V2 BF16 experiment](../guides/field/fiber9-precision.md#v2-bf16-training-on-a-blackwell-gpu)

@@ -151,3 +151,35 @@ def test_unrelated_volume_rejected_before_export(campaign, tmp_path):
         with pytest.raises(ValueError, match="cohort"):
             ck.export_candidate(candidate, changed, tmp_path / "bad")
         assert not (tmp_path / "bad").exists()
+
+
+def test_partial_snapshot_is_pinned_even_if_run_advances(campaign):
+    *_, root = campaign
+    pointer = (root / "last.json").read_bytes()
+
+    def at(n):
+        path = next((root / "checkpoints").glob(f"{n:06d}-*.pt"))
+        pin = sha(path)
+        _, state = ck.load(path, pin, "cpu")
+        return v2._entry(path.name, pin, state)
+
+    # The actual mutable best and last now point to later steps.
+    for n in (1, 4, 5, 9):
+        options = {"allow_partial": True, "snapshot": at(n)}
+        assert [c.step for c in ck.select(*campaign, "all", **options)[1:]] == list(
+            range(1, n + 1)
+        )
+        assert ck.select(*campaign, **options)[-1].step == n
+        with pytest.raises(ValueError):
+            ck.select(*campaign, str(n + 1), **options)
+    assert [
+        c.step
+        for c in ck.select(*campaign, "validated", allow_partial=True, snapshot=at(5))[
+            1:
+        ]
+    ] == [2, 4]
+    assert [
+        c.step
+        for c in ck.select(*campaign, "best", allow_partial=True, snapshot=at(5))[1:]
+    ] == [2]
+    assert (root / "last.json").read_bytes() == pointer

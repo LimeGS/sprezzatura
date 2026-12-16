@@ -4,6 +4,7 @@
 #include "wf/json.hpp"
 
 #include "../src/workflow/stream_devices.hpp"
+#include "wf/prepare_grid.hpp"
 #include "../src/workflow/read_pool.hpp"
 #include <chrono>
 #include <zlib.h>
@@ -508,6 +509,66 @@ void cases(const Path& root, const Path& self) {
     fs::remove(published);
     check(!scripted().at("reusable").boolean(), "unidentified script declared reusable");
     reject(scripted, "unidentified script reuse");
+
+    // Repackage the same grid without changing global sign synchronisation.
+    fs::remove(published);
+    write_plan(root);
+    auto plan=read_json(folder/"PLAN.json").object();
+    const auto windows=plan.extract("windows").mapped().dump();
+    const auto page=folder/"windows-0.json";
+    std::ofstream(page)<<windows;
+    plan["schema"]=Json(std::string("winding-surface-scroll-paged-v1"));
+    plan["pages"]=Json(Json::List{Json(file_hash(page))});
+    plan["count"]=Json(Json::Number{std::to_string(total)});
+    std::ofstream(folder/"PLAN.json")<<Json(std::move(plan)).dump();
+    const auto paged=[&]{return run(root,self,"flip",config);};
+    check(paged().at("windows_inferred").size_value()==total,"paged inference");
+    check(paged().at("windows_kept").size_value()==total,"paged resume");
+    const auto signed_page=folder/"signed-tiles-0.json";
+    const auto entries=read_json(signed_page);
+    check(entries.array().size()==total,"signed page length");
+    const auto original=observe_box(root,{0,0,0},{48,40,40},"paged");
+    check(!original.target.data.empty(),"paged import");
+    RunOptions prepare;
+    prepare.binary_sha256=std::string(64,'1');
+    prepare.output=root/"paged-prepare";
+    const auto prepare_grid=[&]{return scroll_prepare(folder/"paged.json",prepare);};
+    const auto grid_receipt=prepare_grid();
+    check(parse_json(grid_receipt).at("status").str()=="COMPLETE" && grid_receipt==prepare_grid(),
+          "paged field preparation seal");
+    const auto solve=read_json(prepare.output/"complete/solve.json");
+    const auto match=[&](const char* key,const Array& expected) {
+        const auto& product=solve.at("observations").at(key);
+        const auto path=prepare.output/"complete"/product.at("path").str();
+        const auto values=load_array(path);
+        check(file_hash(path)==product.at("sha256").str() && values.shape==expected.shape &&
+              values.data==expected.data,"paged field product mismatch");
+    };
+    match("target",original.target);
+    match("weights",original.weights);
+    match("observed",original.mask);
+    std::ofstream(signed_page,std::ios::app)<<" ";
+    reject(paged,"changed published page");
+    reject([&]{observe_box(root,{0,0,0},{48,40,40},"damaged");},"page checksum");
+    std::ofstream(page,std::ios::app)<<" ";
+    reject(paged,"changed input page");
+
+    // Legacy input with whitespace inside the array exceeds the ordinary
+    // decoder limit. It must publish and reopen using signed pages.
+    fs::remove(published);
+    write_plan(root);
+    const auto large_path=folder/"PLAN.json";
+    auto large=read_json(large_path).dump();
+    const auto start=large.find("\"windows\":[");
+    check(start!=std::string::npos,"legacy window list");
+    large.insert(start+11,16U<<20,' ');
+    std::ofstream(large_path)<<large;
+    reject([&]{read_json(large_path);},"global JSON bound");
+    check(paged().at("windows_inferred").size_value()==total &&
+          paged().at("windows_kept").size_value()==total,"large plan recovery");
+    const auto reread=observe_box(root,{0,0,0},{48,40,40},"large");
+    check(original.target.data==reread.target.data && original.mask.data==reread.mask.data &&
+          original.weights.data==reread.weights.data,"large plan product mismatch");
 
     // A window outside the CT is refused.
     fs::remove(folder/"winding_tiles.json");

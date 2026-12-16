@@ -1,3 +1,4 @@
+#include "winding_pages.hpp"
 #include "wf/winding_stream.hpp"
 #include "wf/arrays.hpp"
 #include "wf/json.hpp"
@@ -125,6 +126,7 @@ struct Settings {
     std::optional<int> invalid;
     std::optional<double> air_max;
     std::string frame;
+    bool paged = false;
     std::vector<Window> windows;
 };
 
@@ -141,8 +143,29 @@ Settings parse(const Path& file, const Path& root) {
     s.ct = j.at("ct").str();
     if (s.ct.is_relative()) s.ct = fs::absolute(file).parent_path()/s.ct;
 
-    const auto plan = read_json(root/"winding-surface"/"PLAN.json");
-    require(plan.at("schema").str() == plan_schema, "not a scroll winding-surface plan");
+    std::set<Dims> unique;
+    const auto append = [&](const Json& w) {
+        Window window{w.at("id").str(), dims(w.at("lo_zyx")), dims(w.at("shape_zyx")), {}};
+        // Window ids name their grid key: wZZZZ_YYYY_XXXX.
+        const auto& id = window.id;
+        require(id.size() >= 2 && id[0] == 'w', "invalid window id");
+        Index at = 1;
+        for (int d = 0; d < 3; ++d) {
+            const auto end = d < 2 ? id.find('_', at) : id.size();
+            require(end != std::string::npos, "invalid window id");
+            const auto r = std::from_chars(id.data()+at, id.data()+end, window.key[d]);
+            require(r.ec == std::errc{} && r.ptr == id.data()+end, "invalid window id");
+            at = end+1;
+        }
+        require(unique.insert(window.key).second, "duplicate winding window key");
+        s.windows.push_back(std::move(window));
+    };
+    const auto path=root/"winding-surface"/"PLAN.json";
+    const bool large=fs::file_size(path)>(16U<<20);
+    const auto plan=large ? winding_pages::legacy(path,append) : read_json(path);
+    s.paged = plan.at("schema").str()=="winding-surface-scroll-paged-v1";
+    require(!large || !s.paged,"oversized winding index");
+    require(s.paged || plan.at("schema").str() == plan_schema, "not a scroll winding-surface plan");
     require(plan.at("recipe").str() == recipe_name, "unsupported winding-surface recipe");
     s.ratio = plan.at("ratio").size_value();
     require(s.ratio >= 1 && s.ratio <= 64, "winding ratio out of range");
@@ -160,28 +183,23 @@ Settings parse(const Path& file, const Path& root) {
     if (plan.has("air_max") && !plan.at("air_max").is_null()) s.air_max = plan.at("air_max").number();
     s.batch = plan.at("batch").size_value();
     if (plan.has("compile") && plan.at("compile").boolean()) s.engine = "compile";
-    std::set<Dims> unique;
-    for (const auto& w : plan.at("windows").array()) {
-        Window window{w.at("id").str(), dims(w.at("lo_zyx")), dims(w.at("shape_zyx")), {}};
-        // Window ids name their grid key: wZZZZ_YYYY_XXXX.
-        const auto& id = window.id;
-        require(id.size() >= 2 && id[0] == 'w', "invalid window id");
-        Index at = 1;
+    if (s.paged) {
+        require(!plan.has("windows"),"ambiguous paged winding plan");
+        winding_pages::visit(plan,root/"winding-surface",true,
+            [&](const Path&,const std::string&,const Json::List& page) {
+                for (const auto& w:page) append(w);
+            });
+    } else if (!large) {
+        for (const auto& w:plan.at("windows").array()) append(w);
+    }
+    for (const auto& window:s.windows) {
         for (int d = 0; d < 3; ++d) {
-            const auto end = d < 2 ? id.find('_', at) : id.size();
-            require(end != std::string::npos, "invalid window id");
-            const auto r = std::from_chars(id.data()+at, id.data()+end, window.key[d]);
-            require(r.ec == std::errc{} && r.ptr == id.data()+end, "invalid window id");
-            at = end+1;
-        }
-        for (int d = 0; d < 3; ++d) {
-            const auto phase = s.windows.empty() ? window.lo[d]%s.ratio : s.windows[0].lo[d]%s.ratio;
+            const auto phase = s.windows[0].lo[d]%s.ratio;
             require(window.shape[d] >= 2*s.ratio && window.shape[d] <= 1024 &&
                     window.lo[d]%s.ratio == phase, "windows must share the field lattice");
         }
-        require(unique.insert(window.key).second, "duplicate winding window key");
-        s.windows.push_back(std::move(window));
     }
+    s.paged = s.paged || large || s.windows.size()>16384;
     require(!s.windows.empty(), "the plan has no winding window");
 
     const auto count = [&](const char* key, Index fallback, Index low, Index high) {
@@ -660,6 +678,11 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         {"ct_shape_zyx", triple({extent[0], extent[1], extent[2]})}});
     const auto run_hash = digest(identity.dump());
     auto confirm = [&] {
+        if (s.paged && fs::file_size(folder/"PLAN.json")<=(16U<<20)) {
+            const auto plan=read_json(folder/"PLAN.json");
+            if (plan.at("schema").str()=="winding-surface-scroll-paged-v1")
+                winding_pages::visit(plan,folder,true,[](const auto&,const auto&,const auto&){});
+        }
         require(file_hash(folder/"PLAN.json") == plan_hash && file_hash(config) == config_hash &&
                 file_hash(provider) == launcher && file_hash(checkpoint) == weights,
                 "winding inputs changed during inference");
@@ -822,7 +845,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     const Index threads = host::inspect().threads;
     auto audit = synchronise(s, tiles, signs, threads);
     const double h = s.voxel*double(s.ratio);
-    Json::List items, sign_list;
+    Json::List items, sign_list, pages;
     std::string record_hashes;
     for (Index i = 0; i < s.windows.size(); ++i) {
         const auto& w = s.windows[i];
@@ -841,8 +864,26 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                                              real(s.origin[2]+double(w.lo[0])*s.voxel)});
         item["shape_zyx"] = triple({(w.shape[0]+s.ratio-1)/s.ratio, (w.shape[1]+s.ratio-1)/s.ratio,
                                     (w.shape[2]+s.ratio-1)/s.ratio});
-        items.emplace_back(std::move(item));
-        sign_list.emplace_back(Json::Number{std::to_string(signs[i])});
+        Json sign(Json::Number{std::to_string(signs[i])});
+        if (!s.paged) {
+            items.emplace_back(std::move(item));
+            sign_list.emplace_back(std::move(sign));
+        } else {
+            items.emplace_back(Json::List{Json(std::move(item)),std::move(sign)});
+            if (items.size()==winding_pages::width || i+1==s.windows.size()) {
+                if (stop()) return pause(s.windows.size());
+                const auto path=winding_pages::name(folder,false,pages.size());
+                const auto data=Json(std::move(items)).dump()+"\n";
+                items.clear();
+                require(data.size()<=(16U<<20),"oversized signed tile page");
+                const auto hash=digest(data);
+                if (sealed) {
+                    require(fs::is_regular_file(fs::symlink_status(path)) && file_hash(path)==hash,
+                            "damaged signed tile page");
+                } else write_text(path,data);
+                pages.emplace_back(hash);
+            }
+        }
     }
     Json::Object document;
     document["schema"] = Json(std::string("winding-tiles-v1"));
@@ -851,8 +892,14 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     document["spacing_xyz"] = Json(Json::List{real(h), real(h), real(h)});
     document["model"] = Json(std::string(recipe_name));
     document["checkpoint_sha256"] = Json(weights);
-    document["tiles"] = Json(std::move(items));
-    document["tile_signs"] = Json(std::move(sign_list));
+    if (s.paged) {
+        document["schema"]=Json(std::string("winding-tiles-paged-v1"));
+        document["count"]=whole(s.windows.size());
+        document["pages"]=Json(std::move(pages));
+    } else {
+        document["tiles"] = Json(std::move(items));
+        document["tile_signs"] = Json(std::move(sign_list));
+    }
     document["sync"] = audit;
     const auto text = Json(std::move(document)).dump() + "\n";
     const Json proof(Json::Object{{"schema", Json(std::string("sprezzatura-winding-receipt-v1"))},

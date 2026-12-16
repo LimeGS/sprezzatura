@@ -148,9 +148,10 @@ double agreement(const Cached& a,const Cached& b) {
     return moments.score();
 }
 
-prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,const Region& box) {
+prep::Records blend(const std::vector<Cached>& tiles,const std::vector<int>& signs,
+                    const std::vector<Index>& candidates,const Region& box) {
     prep::Records result(box.count);
-    for (Index i=0;i<tiles.size();++i) {
+    for (Index i:candidates) {
         const auto& t=tiles[i];
         Shape lo{},hi{};
         bool overlap=true;
@@ -192,6 +193,28 @@ struct Plan {
     Json manifest;
     std::vector<Predictions> blobs;
     std::vector<Cached> tiles;
+    std::map<Shape,std::vector<Index>> by_block;
+
+    void index_tiles() {
+        // Preserve manifest order in each bucket for identical sums. Avoid
+        // scanning every signed tile for every block of a whole scroll.
+        const auto available=host::inspect().available;
+        Index remaining=std::min<std::uint64_t>(8U<<20,available/16/128);
+        if (available==std::numeric_limits<std::uint64_t>::max()) remaining=0;
+        for (Index i=0;i<tiles.size();++i) {
+            const auto& t=tiles[i];
+            for (Index z=t.lo[0]/edge; z<=(t.hi[0]-1)/edge; ++z)
+                for (Index y=t.lo[1]/edge; y<=(t.hi[1]-1)/edge; ++y)
+                    for (Index x=t.lo[2]/edge; x<=(t.hi[2]-1)/edge; ++x) {
+                        if (!remaining) {
+                            by_block.clear();
+                            return;
+                        }
+                        --remaining;
+                        by_block[{z,y,x}].push_back(i);
+                    }
+        }
+    }
     std::vector<int> signs;
 
     Plan(const Path& file,const Path& root,const std::string& binary) {
@@ -295,7 +318,13 @@ struct Plan {
             metadata.shape=shape;
             metadata.geometry=geo;
             index_winding(metadata,source);
-            check(metadata.predictions.size()<=65536,"too many winding tiles");
+            // The alignment receipt stores one JSON sign per tile. Keep it
+            // below the parser object budget. Only global signed pages can
+            // skip the bounded pairwise alignment graph.
+            if (metadata.predictions.size()>65536)
+                check(metadata.predictions.size()<=450000 && metadata.predictions.front().sign &&
+                      read_json(source).at("schema").str()=="winding-tiles-paged-v1",
+                      "too many winding tiles for this manifest");
             blobs=std::move(metadata.predictions);
             for (const auto& [path,digest]:metadata.inputs) {
                 check(!inside(path,root),"tile inside output workspace");
@@ -391,7 +420,17 @@ struct Plan {
     }
 
     prep::Records compute(const Region& box) const {
-        if (!blobs.empty()) return blend(tiles,signs,box);
+        if (!blobs.empty()) {
+            if (!by_block.empty()) {
+                const auto& at=box.start;
+                const auto it=by_block.find({at[0]/edge,at[1]/edge,at[2]/edge});
+                check(it!=by_block.end(),"winding tiles leave an empty block");
+                return blend(tiles,signs,it->second,box);
+            }
+            std::vector<Index> all(tiles.size());
+            std::iota(all.begin(),all.end(),0);
+            return blend(tiles,signs,all,box);
+        }
         const auto values=load_crop(source,box.lo,box.hi);
         if (!sign) {
             const auto mask=validity.empty()?Array{}:load_crop(validity,box.lo,box.hi);
@@ -686,6 +725,7 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
         txn.publish(dir);
     }
     chain=file_hash(path);
+    plan.index_tiles();
     return true;
 }
 

@@ -142,3 +142,28 @@ Keep the original device list when resuming.
 Run `sprezzatura resources inspect --json` to read the host CPU estimate,
 available host bytes (null if unknown), probe status and visible GPU capacities.
 The command does not allocate model weights or start a solve.
+
+## Large native plans
+
+The native command reads a legacy PLAN.json over 16 MiB (up to 256 MiB)
+one window object at a time. Use the literal top-level key `"windows"`.
+Each record and the remaining metadata must meet the normal JSON bounds.
+The general JSON reader still rejects files over 16 MiB.
+
+For explicit paging use schema `winding-surface-scroll-paged-v1`.
+Replace `windows` with `count` and `pages`. Each element of `pages` is
+the lowercase SHA-256 of the exact bytes of `windows-N.json` next to
+PLAN.json. N starts at zero. Each file holds an array of 2048 windows
+except for the last file which holds the remainder. The limit is 1048576
+windows. The engine still holds window coordinates and the sign graph in RAM.
+
+Paged input, oversized legacy plans and grids over 16384 windows publish
+`winding-tiles-paged-v1`. The global signs are solved across page boundaries.
+The root has `count` and `pages` instead of `tiles` and `tile_signs`.
+Each `signed-tiles-N.json` holds an array of [tile, sign] pairs in plan
+order. Keep these files with the manifest. Native field import checks each
+page digest. Grid preparation accepts up to 450000 globally signed paged
+tiles after cropping. The original limit of 65536 remains for other inputs.
+The restricted service worker and external readers need separate support for
+paged manifests. Use the native local workflow. Use a new directory for a
+new binary or format. Do not replace an active or sealed plan.

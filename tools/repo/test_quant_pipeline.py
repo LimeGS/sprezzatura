@@ -237,9 +237,16 @@ for i in range(len(payload)//n):
         self.assertNotIn("measured_speedup", report["speed"])
         self.invoke("validate", *args)
         self.assertEqual(report, qp.read(self.output / "validation.json"))
+        baseline = self.output / "search-baseline.json"
+        before = qp.read(baseline)
+        baseline.unlink()
+        with self.assertRaisesRegex(ValueError, "missing BF16 reference"):
+            self.invoke("optimize", *args)
+        qp.save(baseline, dict(before, forward_ms=[17.0]))
+        with self.assertRaisesRegex(ValueError, "corrupt score cache"):
+            self.invoke("optimize", *args)
+        qp.save(baseline, before)
         (self.output / "search-bf16.bin").write_bytes(b"changed")
-        for path in (self.output / "search-scores").glob("*.json"):
-            path.unlink()
         with self.assertRaisesRegex(ValueError, "changed BF16 reference"):
             self.invoke("optimize", *args)
 

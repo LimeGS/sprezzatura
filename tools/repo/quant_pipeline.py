@@ -394,6 +394,10 @@ class Study:
                 )
                 self.refs[split] = np.memmap(path, mode="r", dtype="=f4", shape=shape)
                 return self.refs[split]
+            check(
+                not any((self.root / (split + "-scores")).glob("*.json")),
+                "missing BF16 reference for cached scores",
+            )
             ref, timing = self.forward(split, "bf16", path)
             timing["sha256"] = digest(path)
             self.refs[split] = ref
@@ -417,10 +421,13 @@ class Study:
         directory = self.root / (split + "-scores")
         directory.mkdir(exist_ok=True)
         dest = directory / (key + ".json")
+        ref = self.reference(split)
+        baseline_sha256 = digest(self.root / (split + "-baseline.json"))
         if dest.exists():
             cached = read(dest)
             check(
                 cached["profile_sha256"] == key
+                and cached.get("baseline_sha256") == baseline_sha256
                 and [r["sha256"] for r in cached["windows"]]
                 == [r["sha256"] for r in self.windows(split)],
                 "corrupt score cache",
@@ -428,7 +435,6 @@ class Study:
             if cached.get("unsupported"):
                 return cached
             return dict(cached, **aggregate(cached["windows"]))
-        ref = self.reference(split)
         with tempfile.TemporaryDirectory(dir=self.root) as d:
             path = Path(d) / "candidate.json"
             save(path, self.raw_profile(profile))
@@ -468,7 +474,12 @@ class Study:
                 rows.append(dict(row, sha256=item["sha256"]))
             del pred
         timing["reference_pass_required"] = self.dual
-        result = dict(aggregate(rows), timing=timing, profile_sha256=key)
+        result = dict(
+            aggregate(rows),
+            timing=timing,
+            profile_sha256=key,
+            baseline_sha256=baseline_sha256,
+        )
         if self.args.accelerate and timing["accelerated_calls"] != len(layers) * len(
             rows
         ):

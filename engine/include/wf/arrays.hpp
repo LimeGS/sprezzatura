@@ -9,7 +9,7 @@
 
 namespace wf::flow {
 
-/// Numeric arrays only. File input is NPY, directory input is a Zarr v2 array.
+/// Numeric NPY files or local Zarr v2 and regular unsharded v3 arrays.
 /// The caller owns the C-order result. Integer conversion must be exact.
 Array load_array(const Path& path);
 /// Load member key of an NPZ archive.
@@ -37,7 +37,7 @@ class ArrayReader {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 public:
-    /// Open an NPY file or a Zarr v2 directory.
+    /// Open an NPY file or a local Zarr v2 or regular unsharded v3 array.
     explicit ArrayReader(const Path& path);
     ~ArrayReader();
     ArrayReader(const ArrayReader&) = delete;

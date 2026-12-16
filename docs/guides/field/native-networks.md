@@ -123,7 +123,9 @@ It has the same patch embedding and attention blocks. Its decoder
 resizes with trilinear weights. Its heads give the band, an orientation
 tensor and a phase whose integer levels are the sheets. It has no normal
 head and no embedding head. The worker loads the averaged weights
-(`ema_model`), as the published inference code does.
+(`ema_model`), as the published inference code does. If the averaged
+model is present but incomplete, the worker rejects the checkpoint.
+It cannot replace missing tensors with training weights.
 
 The phase has three parts. Coarse heads give it at half resolution in
 float32. The worker shifts each cube so that the band-weighted circular

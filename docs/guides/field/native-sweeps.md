@@ -196,9 +196,9 @@ that overlap its three-cell neighbourhood. The tracer sorts up to
 per run in memory. The order is descending priority, descending
 centrality and ascending global ZYX index. Allow additional memory for
 temporary tensors, trace buffers, LAPACK and decoded source chunks.
-The solver writes
-up to 4,096 rows per page to private scratch files. Allow 256 bytes per
-row plus file headers and filesystem overhead. Each window loads the
+The solver writes up to 4,096 rows per page to one private scratch file.
+Allow 256 bytes per Qual row or 264 bytes per AFV or SPZPAIR1 row,
+plus filesystem overhead. Each window loads the
 pages that can touch it. A restart regenerates the pages from the
 verified inputs.
 
@@ -250,8 +250,10 @@ By default, allow RAM for one page, the page index, and the local compressed spa
 row (CSR) matrix. The matrix includes all rows in each affected group.
 A dense window or a group that spans the full domain can still require
 substantial RAM. Keep the [NPZ limits](../../ref/native-arrays.md) in mind.
-The solver removes its temporary directory on normal exit or errors.
-An interrupted process can leave a private `.constraints-*` directory.
+The solver unlinks its scratch files before writing any stencil data.
+The OS reclaims the space when the last descriptor closes, including
+after a hard stop. A restart rebuilds the pages from the verified inputs.
+It leaves any `.constraints-*` directories from earlier versions untouched.
 
 ### Page the local rows
 

@@ -1,5 +1,7 @@
 #include "wf/slim_cpu.hpp"
 #include "wf/mesh.hpp"
+#include "../src/workflow/chart_detail.hpp"
+#include "../src/workflow/slim_report.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -139,6 +141,80 @@ void rolled(const Path& library) {
           result.metric_pass && !result.clipped && !result.backtracks,"rolled sheet convergence");
 }
 
+void resident_report() {
+    // Host contract only. Four vertices, two faces and five distinct edges.
+    // Hand-counted buffers in tests/integration/cudss_direct.py, without trace.
+    double uv[]{0,0.25,1,0,1,1,0.25,1};
+    wf_slim_output_v1 out{};
+    out.uv = uv;
+    out.uv_capacity = 8;
+    out.iterations = out.analyses = out.factorizations = out.accepted = 1;
+    out.nnz = 32;
+    out.upload_bytes = 868;
+    out.array_bytes = 1476;
+    out.download_bytes = 88;
+    out.compile_s = 0.1;
+    out.setup_s = out.iteration_s = 0.25;
+    out.seconds = 0.5;
+    const auto seed = example();
+    const auto chart = detail::check_chart_details(seed,false);
+    const auto validate = [&](const auto& report) {
+        slim::check_report(report,seed.vertices.size(),seed.faces.size(),chart.edges,2);
+    };
+    validate(out);
+    auto reject = [&](auto change) {
+        auto bad = out;
+        change(bad);
+        rejects([&] { validate(bad); });
+    };
+    reject([](auto& bad) { ++bad.upload_bytes; });
+    reject([](auto& bad) { --bad.download_bytes; });
+    reject([](auto& bad) { --bad.array_bytes; });
+    reject([](auto& bad) { --bad.uv_capacity; });
+    reject([](auto& bad) { ++bad.factorizations; });
+    reject([](auto& bad) { ++bad.analyses; });
+    reject([](auto& bad) { bad.trace = bad.uv; });
+    reject([](auto& bad) { bad.trace_capacity = 1; });
+    reject([](auto& bad) { bad.assembly_s = std::numeric_limits<double>::infinity(); });
+    reject([](auto& bad) { bad.compile_s = 0; });
+    reject([](auto& bad) { bad.setup_s = bad.seconds + 1; });
+    reject([](auto& bad) { bad.iteration_s = -1; });
+    reject([](auto& bad) { bad.host_setup_s = bad.setup_s + 1; });
+    reject([](auto& bad) { bad.assembly_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { bad.factor_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { bad.search_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { // Self-consistent byte counts for the wrong sparsity.
+        bad.nnz = 33;
+        bad.upload_bytes = 880;
+        bad.array_bytes = 1496;
+    });
+    reject([](auto& bad) { // An accepted step can reject at most 11 trials.
+        bad.backtracks = 12;
+        bad.download_bytes = 184;
+    });
+    out.backtracks = 11;
+    out.download_bytes = 176;
+    validate(out);
+    // Energy alone cannot detect a translated output.
+    for (int axis : {0,1}) {
+        for (int i=axis; i<8; i+=2) uv[i] += 1;
+        rejects([&] { validate(out); });
+        for (int i=axis; i<8; i+=2) uv[i] -= 1;
+    }
+    uv[7] = std::numeric_limits<double>::quiet_NaN();
+    rejects([&] { validate(out); });
+    uv[7] = 1;
+    out.iterations = out.factorizations = 2;
+    out.accepted = 0;
+    out.backtracks = 24;
+    out.download_bytes = 280;
+    validate(out);
+    reject([](auto& bad) { // A stationary step must exhaust all 12 trials.
+        --bad.backtracks;
+        bad.download_bytes -= 8;
+    });
+}
+
 void invalid() {
     auto m = example();
     const auto previous = m.uv;
@@ -174,6 +250,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         check(argc == 1,"unexpected arguments");
+        resident_report();
         oracle();
         search();
         cylinder();

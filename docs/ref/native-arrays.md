@@ -1,7 +1,7 @@
 # Native numeric arrays
 
 The [C++20 array API](../../engine/include/wf/arrays.hpp) accepts local NPY
-files and Zarr v2 array directories. Supply the selected Zarr array
+files and local Zarr v2 or regular unsharded v3 arrays. Supply the selected Zarr array
 directory, for example `scan.zarr/0`. For NPZ, pass the member key without the
 final `.npy` to `load_npz`. The reader returns the source dtype descriptor,
 the result shape and caller-owned binary64 values in C order.
@@ -63,6 +63,25 @@ unchanged while the workflow runs.
   (default 4) that divides the padded chunk size. Allow one additional
   chunk buffer for unshuffling. The reader restores stored bytes before
   cropping or converting to C order. Other codecs and filters fail explicitly.
+* For Zarr v3, use one `zarr.json` array with a regular chunk grid.
+  The `default` chunk keys start with `c`. The `v2` keys omit this prefix.
+  Both accept slash or dot separators. Supply a `bytes` serializer.
+  A single `transpose` codec can precede it. Use a permutation of all
+  axes. The reader maps logical indices to stored offsets without copying
+  a second chunk. Specify `little` or `big` endianness for multi-byte values.
+  The reader reports the stored byte order. It accepts boolean,
+  signed and unsigned integers of 8 to 64 bits and real values of
+  16, 32 or 64 bits. Use an explicit fill value.
+* The optional v3 compressor is `gzip`, `blosc` or `zstd`. A final
+  `crc32c` codec checks the stored bytes before decompression.
+  The v2 size limits apply to v3. Numeric reads reject missing chunks.
+  Only `ArrayReader::bytes` on rank-three uint8 v3 arrays with an explicit
+  `fill_value` of zero treats missing keys as zeros and counts the reads.
+  For both versions, a file in place of a chunk directory or a symlink
+  anywhere in the chunk key is an error, even for sparse byte reads.
+  Storage transformers, sharding, groups and directories
+  with both metadata versions are rejected. The separate remote
+  fetcher and pinned v2 manifest readers still require v2 metadata.
 * The reader limits each array or crop to eight axes and to the
   resident limit of the machine. One array may use a quarter of the
   usable memory: the limit is that memory in bytes divided by 32. It
@@ -93,6 +112,10 @@ the original NPY values. Cases cover each filter separately and together,
 including three-byte shuffle groups spanning element boundaries and signed
 and unsigned 64-bit Delta streams in both byte orders. The check also rejects
 integer maxima that would lose precision in binary64 and malformed LZ4 blocks.
+The v3 check uses Zarr 3.4.2 to write and reopen regular chunks. It
+compares the array, stored byte order and the uint8 CT byte path across
+both key encodings and all four compression choices, including raw bytes.
+It corrupts a checksummed frame to test rejection before decompression.
 This separate check needs all three codec libraries.
 
 ```sh

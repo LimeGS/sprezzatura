@@ -60,10 +60,19 @@ It supplies `lib/libwf_cudss.so`. The plugin needs no CuPy, Python,
 external kernel source files or CUDA field plugin. For recipe selection,
 see [GPU flattening](../../tutorials/native-volume.md#optional-gpu-flattening).
 
-The host opens the library locally, calls `wf_slim_solve_v1`, checks sparse
-solve counts and transfers, validates stopping history and recomputes both
-endpoint energies. The current [host check](../../../engine/src/workflow/slim_cpu.cpp)
-requires `abs(recomputed - recorded) <= 1e-10 * recorded` at both endpoints.
+The host opens the library locally and calls `wf_slim_solve_v1`.
+It uses the seed topology to check the upper sparse matrix. Each vertex
+contributes three entries and each distinct edge contributes four.
+The [host check](../../../engine/src/workflow/slim_cpu.cpp) verifies the
+resident array sizes, exact transfer counts, timings and trial counts.
+The host requests no diagnostic trace. It expects one scalar for the initial
+energy, one bound per step, one energy per trial and the final UV array.
+Each rejected step exhausts all 12 trials.
+
+The host checks the stopping history and recomputes both endpoint energies.
+It requires `abs(recomputed - recorded) <= 1e-10 * recorded` at both endpoints.
+Both returned UV axes must have a minimum of zero. Translation leaves energy
+unchanged, so the host checks these minima separately.
 Missing libraries, device errors and inconsistent reports stop refinement.
 This route never switches to CPU. Building the CPU path requires
 neither CUDA nor Python. The host links the platform dynamic loader.
@@ -73,7 +82,9 @@ neither CUDA nor Python. The host links the platform dynamic loader.
 The [C++ tests](../../../engine/tests/slim_cpu.cpp) compare nine iterations and
 sample UVs to a separate dense SVD calculation. They also exercise the flip
 bound, backtracking, a stationary chart, a cylinder, a perforated curved
-sheet, gate failures and invalid arguments. Invoke the test executable with
+sheet, gate failures and invalid arguments. Host tests check resident report
+values against hand-counted buffers and reject inconsistent counts, invalid
+timings and translated UVs. Invoke the test executable with
 `--rolled` for a 9,409-vertex sheet. Twelve CPU iterations give energy
 8.000512779846906 against the historical value 8.00051277984696. Invoke it
 with `--cudss /absolute/path/to/libwf_cudss.so` to require the real device

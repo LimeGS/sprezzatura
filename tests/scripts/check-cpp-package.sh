@@ -74,6 +74,8 @@ env -i PATH=/nonexistent "$work/consumer/consumer" "${digest%% *}" "$sdk/share/s
 # Keep the binding test in the checkout. Neither native package supplies Python.
 env -i PATH=/nonexistent SPREZZATURA_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
     "$python" -B -P -S "$root/tests/integration/workflow_sdk.py" "$work/binding"
+env -i PATH=/nonexistent WF_SOLVER_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
+    "$python" -B -P -S "$root/tests/integration/solver_binding.py" -k coarse
 
 if [[ -d sprezzatura-nn ]]; then
     env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \

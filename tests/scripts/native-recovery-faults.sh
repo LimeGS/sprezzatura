@@ -29,6 +29,16 @@ extern "C" ssize_t pwrite(int fd,const void* data,size_t n,off_t offset) {
     std::snprintf(link,sizeof(link),"/proc/self/fd/%d",fd);
     const auto count=readlink(link,path,sizeof(path));
     const char* fault=std::getenv("SWEEP_FAULT");
+    const char* parent=std::getenv("SWEEP_SCRATCH_DIR");
+    if (fault && std::string_view(fault)=="scratch-full" && count>0 && offset>0 && parent) {
+        const std::string_view file(path,count);
+        const auto slash=file.rfind('/');
+        if (slash!=file.npos && file.substr(0,slash)==parent &&
+            file.substr(slash+1).starts_with("sweep-") && file.ends_with(" (deleted)")) {
+            errno=ENOSPC;
+            return -1;
+        }
+    }
     if (fault && count>0 && offset>128 && std::string_view(path,count).ends_with("/field.npy")) {
         if (std::string_view(fault)=="kill") std::raise(SIGKILL);
         errno=ENOSPC;
@@ -85,3 +95,34 @@ for n in 0 1; do
 done
 diff -r "$t/reference/sweep-2" "$root/sweep-2"
 echo "retention recovery passed"
+
+# Running out of scratch space or dying with an expanded three-page NPZ
+# must preserve the checkpoint without stranding a second copy of the input.
+cli=("$build/sprezzatura" scroll solve --config "$t/input/paged.json")
+root=$t/paged
+"${cli[@]}" --output "$t/paged-reference" --sweeps 2 >"$t/expected"
+grep -q '"stencil_rows":8193' "$t/expected"
+"${cli[@]}" --output "$root" --sweeps 0 >"$t/start"
+sha256sum "$root"/sweep-0/* >"$t/hashes"
+for fault in kill scratch-full; do
+    status=0
+    env -i PATH=/nonexistent LC_ALL=C LD_PRELOAD="$t/fault.so" SWEEP_FAULT="$fault" SWEEP_SCRATCH_DIR="$t" \
+        "${cli[@]}" --output "$root" --sweeps 2 >"$t/log" 2>&1 || status=$?
+    if [[ $fault == kill ]]; then
+        test "$status" -eq 137
+        test -s "$root"/.sweep-*/field.npy
+    else
+        test "$status" -ne 0
+        grep -F 'write sweep scratch: No space left on device' "$t/log"
+    fi
+    test ! -e "$root/sweep-1"
+    if compgen -G "$t/.constraints-*" >/dev/null || compgen -G "$t/sweep-*" >/dev/null; then
+        echo "retained stencil scratch after $fault" >&2
+        exit 1
+    fi
+    sha256sum -c "$t/hashes"
+done
+"${cli[@]}" --output "$root" --sweeps 2 >"$t/resumed"
+cmp "$t/expected" "$t/resumed"
+diff -r "$t/paged-reference" "$root"
+echo "paged recovery passed"

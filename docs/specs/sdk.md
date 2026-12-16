@@ -542,11 +542,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-088 | `docs/guides/field/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-089 | `docs/guides/field/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-090 | `docs/guides/field/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, corrupt one record or change one window of CT. Expect one inferred window per case. Change the weights or script package. Expect all windows to run again. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-128 | `docs/guides/field/native-winding.md` | WHEN a partial archive contains a nonfinite embedding, the stream MUST recompute the affected window. | Inject a NaN with a valid CRC in the last slot. Expect one inference and 35 reused windows. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-091 | `docs/guides/field/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-092 | `docs/guides/field/native-winding.md` | WHEN the published grid matches all inputs and the receipt, the winding stream MUST return READY without starting inference. | Disable the model worker and reopen the intact grid. Expect READY. A script can report its identity without loading a model. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-093 | `docs/guides/field/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-094 | `docs/guides/field/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-120 | `docs/guides/field/native-winding.md` | IF a published winding grid fails identity or integrity checks, THEN the stream MUST refuse reuse. | Change the CT, plan, weights, host, provider, device, engine, archive, sign, receipt or script package independently. Expect refusal in each case. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-129 | `docs/guides/field/native-winding.md` | The stream MUST reject inconsistent embedding widths in a completed grid. | Mix window layouts. Require rejection before reuse. | TEST | `engine/tests/winding_stream.cpp` |
 
 ## C-SDK-022 In-process workflow library
 
@@ -652,5 +654,30 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-124 | `docs/guides/field/native-networks.md` | The separate CPU worker MUST reproduce the scientific outputs of the combined CLI package. | Run the synthetic CT fixture in both installations. Compare SHA-256 values of the pairs, field, OBJ and TIFF files. Require exact equality. | TEST | `tests/scripts/check-cpp-package.sh` |
 | SDK-115 | `docs/guides/field/native-networks.md` | The backend MUST compute the surface model operations as their definitions state. | Supply inputs with known results in both precisions: an orientation tensor, a projection, means, bins, phase sums and pooled phasors. Expect each result. | TEST | `engine/tests/nn.cpp` |
 | SDK-116 | `docs/guides/field/native-networks.md` | WHEN the checkpoint holds the winding-surface v2 model, the model worker MUST reply without an `embedding` array. | Inspect `Winding::maps` and `archive` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
+| SDK-130 | `docs/guides/field/native-networks.md` | The v2 worker MUST use the supplied complete averaged model. | Set different training and averaged biases. Check the output keys and the averaged prediction at 4,096 nodes. | TEST | `tests/integration/native_inference_chain.py` |
+| SDK-125 | `docs/guides/field/native-networks.md` | IF an averaged v2 checkpoint is incomplete, THEN the worker MUST reject that checkpoint. | Supply a partial EMA alongside a complete training model. Expect failure. | TEST | `tests/integration/native_inference_chain.py` |
 | SDK-117 | `docs/guides/field/native-networks.md` | WHEN the checkpoint holds the winding-surface v2 model, the model worker MUST fill each window with zeros to a cube. | Inspect `Winding::padded` and `Winding::pad` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
 | SDK-118 | `docs/guides/field/native-networks.md` | WHEN `--provider` is absent, the fibre stream MUST start the native model worker. | Inspect `model_worker` in the workflow program. | INSPECTION | `apps/native/workflow.cpp` |
+
+## C-SDK-026 Native coarse buffers
+
+**Scope** The [coarse adapter](../ref/sdk.md) exchanges the ordered Schwarz operator with the host solver.
+
+**Inputs** Supply the grid shape, factor, canonical CSR buffers, factorization controls and a binary64 right-hand side.
+
+**Preconditions** Use native byte order, contiguous one-dimensional buffers and the matching host library. Match the grid and factor at restore.
+
+**Postconditions** The caller owns the exported arrays and the computed correction. The solver owns a copy of the imported operator.
+
+**Invariants** Index buffers use unsigned integers of the host `size_t` width. Values use binary64. The native solver controls factorization and the step.
+
+**Failures** The adapter rejects invalid sizes, layouts and effective index widths. Native checks reject invalid CSR entries.
+
+**Effects** The export seals the matrix. The adapter writes no files.
+
+**Implementation** `python/sprezzatura/src/sprezzatura/coarse.py`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| SDK-126 | `docs/ref/sdk.md` | The buffer adapter MUST solve a restored coarse system without Python scientific packages. | With site packages disabled, restore a two-row operator. Expect the solution (1, 2) at unit step. | TEST | `tests/integration/solver_binding.py` |
+| SDK-127 | `docs/ref/sdk.md` | The buffer adapter MUST reproduce the existing array correction. | Compare correction bytes and step for direct and AMG solves. | TEST | `tests/integration/native_coarse.py` |

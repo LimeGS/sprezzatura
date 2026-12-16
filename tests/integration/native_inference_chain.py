@@ -46,7 +46,14 @@ class Weights:
         self.add(name + ".weight", channels)[:] = [1.0] * channels
         self.add(name + ".bias", channels)
 
-    def save(self, path: Path, group: str) -> None:
+    def save(
+        self,
+        path: Path,
+        group: str,
+        *,
+        cfg: dict[str, str] | None = None,
+        ema: "Weights | None" = None,
+    ) -> None:
         # Write the same stored zip and protocol-2 tensor records as the
         # checkpoint reader test in engine/tests/nn.cpp. Never unpickle data.
         def text(value: str) -> bytes:
@@ -59,8 +66,19 @@ class Weights:
             return b"(" + b"".join(map(integer, shape)) + b"t"
 
         with zipfile.ZipFile(path, "x") as archive:
-            data = bytearray(b"\x80\x02}(" + text(group) + b"}(")
-            for index, (name, (shape, values)) in enumerate(self.tensors.items()):
+            data = bytearray(b"\x80\x02}(")
+            if cfg:
+                data += text("cfg") + b"}("
+                for key, value in cfg.items():
+                    data += text(key) + text(value)
+                data += b"u"
+            data += text(group) + b"}("
+            items = list(self.tensors.items())
+            if ema:
+                items.extend(ema.tensors.items())
+            for index, (name, (shape, values)) in enumerate(items):
+                if index == len(self.tensors):
+                    data += b"u" + text("ema_model") + b"}("
                 strides = [math.prod(shape[i + 1 :]) for i in range(len(shape))]
                 data += text(name) + b"ctorch._utils\n_rebuild_tensor_v2\n(("
                 data += text("storage") + b"ctorch\nFloatStorage\n" + text(str(index))
@@ -97,8 +115,10 @@ def qual_checkpoint(path: Path) -> None:
     w.save(path, "network_weights")
 
 
-def winding_checkpoint(path: Path) -> None:
-    # The full-resolution skip carries the CT ramp to the phase head.
+def winding_checkpoint(
+    path: Path, *, surface: bool = False, partial: bool = False
+) -> None:
+    # The first model's full-resolution skip carries the CT ramp to the phase head.
     # One attention block and the remaining residual branches have zero weights.
     w = Weights()
 
@@ -115,7 +135,7 @@ def winding_checkpoint(path: Path) -> None:
             return w.conv(name + ".skip", inputs)
         return []
 
-    base = "atlas.backbone."
+    base = "backbone." if surface else "atlas.backbone."
     enc = base + "down_projection."
     unit(enc + "stem.convs.0", 1)
     for i in range(4):
@@ -140,6 +160,47 @@ def winding_checkpoint(path: Path) -> None:
         w.add(attn + name + ".weight", width, 8)
     w.add(attn + "rope_embed.radii", 1, 4)
     w.add(attn + "rope_embed.angles", 1, 4, 2)
+    if surface:
+        # v2 has an orientation tensor and a pooled phasor head. Set Q to
+        # diag(-1,-1,2) in ZYX, with a constant quarter-turn refinement.
+        for name in (
+            "tokens_proj",
+            "proj_24",
+            "proj_48",
+            "proj_96",
+            "skip1_proj",
+            "skip2_proj",
+            "skip0_proj",
+        ):
+            w.conv("decoder." + name + ".0", 9 if name == "skip0_proj" else 8)
+            w.norm("decoder." + name + ".1")
+        for name in ("bottom1", "bottom2", "block_48", "block_96", "block_192"):
+            block("decoder." + name, 16 if name.startswith("block") else 8)
+        for name in ("band", "phi_24", "delta_phi_48", "delta_phi_96"):
+            w.conv("heads." + name, outputs=1)
+        w.conv("heads.Q.0")
+        w.norm("heads.Q.1")
+        w.conv("heads.Q.3", outputs=5)
+        w.add("heads.Q.3.bias", 5)[:2] = [-1, -1]
+        block("heads.phasor.e0", 23)
+        block("heads.phasor.e1")
+        block("heads.phasor.u0", 16)
+        for name in ("ev_proj", "out_proj"):
+            w.conv("heads.phasor." + name, outputs=1)
+        w.add("heads.phasor.ev_proj.bias", 1)
+        w.add("heads.phasor.out_proj.bias", 1)[0] = 10  # tanhf(10) rounds to 1
+        cfg = {"pooled_phasor_grid": "4", "pooled_phasor_max_turns": "0.25"}
+        # Leave a complete raw model with a different band prediction. The
+        # averaged parameters must win, or fail if the EMA group is damaged.
+        ema = Weights()
+        if partial:
+            ema.conv("heads.band", outputs=1)
+        else:
+            ema.tensors = w.tensors.copy()
+            ema.add("heads.band.bias", 1)
+        w.add("heads.band.bias", 1)[0] = 2
+        w.save(path, "model", cfg=cfg, ema=ema)
+        return
     dec = "atlas.decoder."
     for name in ("tokens", "skip0", "skip1", "skip2", "normal"):
         w.conv(dec + name + ".0")
@@ -168,6 +229,23 @@ def winding_checkpoint(path: Path) -> None:
     block("phase_head.1")
     w.conv("phase_head.2", outputs=1)[0] = 1
     w.save(path, "model")
+
+
+def check_surface(path: Path) -> None:
+    # Check all reduced nodes, including the XYZ conversion of the Q eigenvector.
+    with zipfile.ZipFile(path) as archive:
+        require("embedding.npy" not in archive.namelist(), path)
+        for name, fmt, values in (
+            ("surface_prob", "f", (0.5,)),
+            ("normal_xyz", "f", (1.0, 0.0, 0.0)),
+            ("phase", "f", (0.25,)),
+            ("grad_phi_xyz", "d", (0.0, 0.0, 0.0)),
+        ):
+            data = archive.read(name + ".npy")
+            require(data[:8] == b"\x93NUMPY\x01\x00", name)
+            start = 10 + struct.unpack_from("<H", data, 8)[0]
+            nodes = struct.unpack(f"<{16**3 * len(values)}{fmt}", data[start:])
+            require(nodes == values * 16**3, (name, nodes[:3]))
 
 
 def field_values(path: Path, checksum: str) -> tuple[float, ...]:
@@ -355,6 +433,35 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     )
     replay = run(*infer, model="atlas.pt")
     require(replay["windows_kept"] == 1 and replay["windows_inferred"] == 0, replay)
+    (root / "v2/winding-surface").mkdir(parents=True)
+    write("v2/winding-surface/PLAN.json", read("plan/winding-surface/PLAN.json"))
+    surface_args = (*infer[:-1], "v2")
+    winding_checkpoint(root / "surface.pt", surface=True)
+    surface = run(*surface_args, model="surface.pt")
+    require(
+        surface["status"] == "READY" and surface["sync"]["embedding_channels"] == 0,
+        surface,
+    )
+    (tile,) = read("v2/winding-surface/winding_tiles.json")["tiles"]
+    archive = root / "v2/winding-surface" / tile["path"]
+    require(digest(archive) == tile["sha256"], tile)
+    check_surface(archive)
+    reused = run(*surface_args, model="surface.pt")
+    require(reused["windows_kept"] == 1 and reused["windows_inferred"] == 0, reused)
+
+    (root / "bad/winding-surface").mkdir(parents=True)
+    write("bad/winding-surface/PLAN.json", read("plan/winding-surface/PLAN.json"))
+    winding_checkpoint(root / "partial.pt", surface=True, partial=True)
+    try:
+        run(*infer[:-1], "bad", model="partial.pt")
+    except RuntimeError as exc:
+        require("incomplete winding-surface v2 EMA" in str(exc), exc)
+    else:
+        raise AssertionError("Partial EMA silently selected the raw surface model")
+    require(
+        not (root / "bad/winding-surface/winding_tiles.json").exists(), "partial EMA"
+    )
+
     write(
         "source.json",
         {
@@ -442,6 +549,7 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
                 "qual_pairs": count,
                 "pairs_sha256": hashlib.sha256(pairs).hexdigest(),
                 "winding_windows": winding["windows_inferred"],
+                "surface_v2_sha256": tile["sha256"],
                 "mesh": mesh,
                 "mesh_sha256": digest(root / "out/products/mesh/data/mesh.obj"),
                 "ct_pixels": meta["ct_pixels"],

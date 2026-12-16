@@ -141,6 +141,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-020 | `docs/guides/field/native-sweeps.md` | WHEN a stop interrupts a sweep, the solver MUST retain the previous committed generation. | Interrupt the third sweep. Require the unchanged second report and no `sweep-3` directory. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-071 | `docs/guides/field/native-sweeps.md` | WHEN checking global sweeps, the verifier MUST recompute the latest committed residual. | Replace the final field with its unconverged predecessor. Update both final field hashes. Require rejection. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-072 | `docs/guides/field/native-sweeps.md` | The sweep verifier MUST NOT modify the workspace. | Check a paused sweep and a missing completion seal. Require unchanged staging files and no new generation or seal. | TEST | `engine/tests/sweeps.cpp` |
+| VOL-079 | `docs/guides/field/native-recovery.md` | WHEN the solver dies during a paged constraint write, the operating system MUST reclaim the temporary payload. | Kill the solver during the write. Check for leaked data. Resume and compare the workspace with an uninterrupted solve. | TEST | `tests/scripts/native-recovery-faults.sh` |
 
 ## C-VOL-006 Scroll planning and tiled execution
 
@@ -241,6 +242,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-034 | `docs/guides/surfaces/native-slabs.md` | The slab extractor MUST preserve the resident order of vertices and faces. | Run the plane and tilted spiral fixtures at the tested depths. Require exact vertex coordinates and ordered face indices against resident extraction. | TEST | `engine/tests/slabs.cpp` |
 | VOL-035 | `engine/include/wf/mesh.hpp` | IF chart construction fails, THEN the conformal mapper MUST preserve the original UVs. | Call `flatten` with the invalid fixture. Require an exception and exact equality with the saved UV vector. | TEST | `engine/tests/mesh.cpp` |
 | VOL-036 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST reject charts that fail the distortion gate. | Rasterize after the first SLIM step on the distorted fixture. Require `metric_pass=false` and a rasterization exception. | TEST | `engine/tests/slim_cpu.cpp` |
+| VOL-080 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST preserve local sample spacing under a representable translation of the input chart. | Translate the fixture by powers of two. Compare the grid, mask and three CT layers to the reference interpolation. | TEST | `tests/integration/geometry_reference.py` |
 
 ## C-VOL-010 SLIM refinement on CPU and CUDA
 
@@ -268,6 +270,8 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-040 | `docs/guides/surfaces/native-slim-cpu.md` | WHERE direct CUDA refinement is selected, the host MUST validate the reported stopping history. | Inspect `refine` after `wf_slim_solve_v1`. Require the accepted count to equal strict decreases and the convergence flag to match the relative rule. | INSPECTION | `engine/src/workflow/slim_cpu.cpp` |
 | VOL-041 | `engine/include/wf/slim_cpu.hpp` | WHEN `rtol` equals zero, the CUDA refiner MUST disable relative early stopping. | Run `workflow_slim_cpu_test --cudss` with the absolute library path on compatible CUDA hardware. Require 12 rolled-sheet iterations, `converged=false` and final energy within `1e-8` of 8.00051277984696. | TEST | `engine/tests/slim_cpu.cpp` |
 | VOL-074 | `docs/tutorials/native-volume.md` | WHERE the volume selects CUDA SLIM, the command MUST reject a library with a different digest. | Supply a file with a mismatched SHA-256. Expect refusal before workspace creation. | TEST | `tests/scripts/native-volume.sh` |
+| VOL-075 | `docs/guides/surfaces/native-slim-cpu.md` | WHERE direct CUDA refinement is selected, the host MUST reject inconsistent resident solve reports. | Check the four-vertex buffer counts. Reject one-byte discrepancies, incorrect matrix size, impossible trial counts and invalid timings. | TEST | `engine/tests/slim_cpu.cpp` |
+| VOL-076 | `docs/guides/surfaces/native-slim-cpu.md` | WHERE direct CUDA refinement is selected, the host MUST require zero minima on both UV axes. | Translate each axis separately by one unit. Require rejection even though the chart energy stays constant. | TEST | `engine/tests/slim_cpu.cpp` |
 
 ## C-VOL-011 Open spiral turns and signed recovery
 
@@ -440,3 +444,27 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-064 | `docs/guides/field/native-sweeps.md` | WHEN a CPU window pages rows, the solver MUST use the selected local preconditioner. | For AMG and spectral fixtures compare the field digest, sweep count and residual exactly with the corresponding resident run. Reject a partial spectral mask. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-065 | `docs/ref/field-cuda.md` | WHEN a CUDA window pages rows, the solver MUST include the host row product in each local operator evaluation. | Run --devices on one or two matching GPUs. Require identical continuous and resumed fields. Compare with CPU and resident CUDA within 1e-9 per node. | TEST | `engine/tests/sweeps.cpp` |
 | VOL-066 | `docs/guides/field/native-recovery.md` | WHEN a managed restart specifies solver resources, the importer MUST preserve those settings in the new recipe. | Recover the interrupted seed with row paging, AMG and two CPU lanes. Verify all three settings after convergence. Reject chunk overrides. | TEST | `engine/tests/recovery.cpp` |
+
+## C-VOL-018 Local Zarr v3 arrays
+
+**Scope** Extend the numeric crop interface in C-VOL-001 to [regular local v3 arrays](../ref/native-arrays.md).
+
+**Inputs** Supply a directory with array metadata, a fixed-width numeric type, a supported codec sequence and chunk keys.
+
+**Preconditions** Keep the directory immutable for the reader lifetime. Use one consumer per reader.
+
+**Postconditions** Numeric crops follow logical axis order. The byte reader counts each absent zero-filled CT chunk.
+
+**Invariants** The stored axis permutation changes strides only. Endianness applies to each serialized value.
+
+**Failures** Numeric reads reject missing chunks. A broken key path, a damaged checksum or an unsupported codec fails the read.
+
+**Effects** The reader caches at most one decoded numeric chunk. It does not fetch remote data or change a pinned acquisition manifest.
+
+**Implementation** `engine/src/workflow/arrays_zarr.cpp`, `engine/include/wf/arrays.hpp`
+
+| ID | Source | Statement | Acceptance | Method | Check |
+| --- | --- | --- | --- | --- | --- |
+| VOL-077 | `docs/ref/native-arrays.md` | The reader MUST return local regular Zarr v3 crops in logical axis order. | Compare crops with the reference reader for each supported codec, both endiannesses and all six permutations of three axes. | TEST | `tests/integration/native_zarr.py` |
+| VOL-078 | `docs/ref/native-arrays.md` | IF the stored CRC32C differs from the calculated checksum, THEN the reader MUST reject the chunk. | Corrupt the checksum of a v3 chunk. Require rejection. | TEST | `tests/integration/native_zarr.py` |
+| VOL-081 | `docs/ref/native-arrays.md` | The byte reader MUST reject malformed chunk key directories. | Replace a directory with a file or symbolic link. Require an error on a sparse CT crop. | TEST | `engine/tests/arrays.cpp` |

@@ -212,6 +212,50 @@ void archive(const Path& dir,bool absolute) {
     });
 }
 
+// Inspect during a sweep, before RAII cleanup. A hard stop here must not
+// strand the expanded NPZ or generated fibre pages beside the workspace.
+bool check_scratch(const Path& dir) {
+    for (const auto& entry:fs::directory_iterator(dir)) {
+        const auto name=entry.path().filename().string();
+        check(!name.starts_with(".constraints-") && !name.starts_with("sweep-"),
+              "named stencil scratch would survive a hard stop");
+    }
+    return false;
+}
+
+void paged_archive(const Path& dir,double last,double last_node) {
+    archive_file(dir,true,[&](auto add) {
+        constexpr std::size_t n=8193;
+        Array table{{n,2},std::vector<double>(2*n)};
+        table.data[0]=0;
+        table.data[2*n-2]=last_node;
+        add("nodes",table,true);
+        table.data[0]=1;
+        table.data[2*n-2]=last;
+        add("coefficients",table,false);
+        add("shape_zyx",{{3},{2,3,5}},true);
+        Array vector{{n},std::vector<double>(n)};
+        vector.data.back()=3;
+        add("targets",vector,false);
+        add("weights",{{},{2}},false);
+        // The only multirow group spans the first and last pages.
+        // Singleton labels exercise the bounded gauge range fallback.
+        for (std::size_t i=0;i<n;++i) vector.data[i]=i;
+        vector.data.back()=0;
+        add("groups",vector,true);
+    });
+}
+
+void recovery_fixture(const Path& dir) {
+    auto data=read_json(fixture(dir)).object();
+    paged_archive(dir,1,29);
+    data["constraints"]=Json(std::string("rows.npz"));
+    auto solver=data.at("solver").object();
+    solver["spill_rows"]=parse_json("true");
+    data["solver"]=Json(solver);
+    write(dir/"paged.json",Json(data).dump());
+}
+
 void paged(const Path& dir) {
     const auto config=fixture(dir,2);
     auto data=read_json(config).object();
@@ -219,33 +263,12 @@ void paged(const Path& dir) {
     write(config,Json(data).dump());
     data.erase("solver");
     const auto path=dir/"rows.npz";
-    const auto generate=[&](double last,double last_node) {
-        fs::remove(path);
-        archive_file(dir,true,[&](auto add) {
-            constexpr std::size_t n=8193;
-            Array table{{n,2},std::vector<double>(2*n)};
-            table.data[0]=0;
-            table.data[2*n-2]=last_node;
-            add("nodes",table,true);
-            table.data[0]=1;
-            table.data[2*n-2]=last;
-            add("coefficients",table,false);
-            add("shape_zyx",{{3},{2,3,5}},true);
-            Array vector{{n},std::vector<double>(n)};
-            vector.data.back()=3;
-            add("targets",vector,false);
-            add("weights",{{},{2}},false);
-            // The only multirow group spans the first and last pages.
-            // Singleton labels exercise the bounded gauge range fallback.
-            for (std::size_t i=0;i<n;++i) vector.data[i]=i;
-            vector.data.back()=0;
-            add("groups",vector,true);
-        });
-    };
+    const auto generate=[&](double last,double last_node) { paged_archive(dir,last,last_node); };
     RunOptions options;
     options.binary_sha256=std::string(64,'a');
     options.output=dir/"sweep";
     options.iterations=1;
+    options.stop=[&]{return check_scratch(dir);};
     auto run=[&](){return parse_json(scroll_solve(config,options));};
     generate(1,30);
     reject(run);
@@ -466,6 +489,7 @@ void fibres(const Path& dir) {
     const auto file=dir/"grid.json";
     RunOptions o;
     o.binary_sha256=std::string(64,'a');
+    o.stop=[&]{return check_scratch(dir);};
     auto run=[&]{return parse_json(scroll_solve(file,o));};
     auto configure=[&](const Json& spec) {
         data["fibres"]=spec;
@@ -1314,7 +1338,7 @@ int main(int argc,char** argv) try {
         return 0;
     }
     if (argc==3 && std::string(argv[1])=="--multi-capacity") { multi_capacity(argv[2]); return 0; }
-    if (argc==3 && std::string(argv[1])=="--recovery-fixture") { fixture(argv[2]); return 0; }
+    if (argc==3 && std::string(argv[1])=="--recovery-fixture") { recovery_fixture(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--capacity") { capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--check-capacity") { check_capacity(argv[2]); return 0; }
     if (argc==3 && std::string(argv[1])=="--devices") {

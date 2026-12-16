@@ -43,8 +43,15 @@ is missing, the command fails.
    without the model. The reply is one uncompressed NPZ per window, the same archive the
    Python scroll path writes. The [native model worker](native-networks.md) also serves
    this protocol. With a winding-surface v2 checkpoint its archives have no embedding.
+   The native worker prefers the averaged `ema_model` weights of v2. It uses raw
+   `model` weights only when the checkpoint contains no averaged tensors. An incomplete
+   averaged model with a missing orientation head fails before the first window.
 4. Write threads publish each archive and its record atomically.
-5. Synchronisation loads two grid layers at a time, computes the signed agreement of every
+5. Synchronisation loads two grid layers at a time. Before publication, it checks each
+   embedding's ZIP checksum, lattice, channel count and every value for finite FP32 range.
+   All windows, including air, must agree on `sync.embedding_channels`. Zero means that
+   every tile omits the embedding. Otherwise AFV needs at least two channels.
+   Synchronisation computes the signed agreement of every
    pair of neighbouring windows (the core's `compute_overlap_coupling`), solves the Z2
    signs with the native spanning forest, spectral rounding and local flips, and turns the
    whole grid so that the phase gradient points away from the scroll centre in XY (the
@@ -64,6 +71,10 @@ digest to that run. Unidentified legacy records do not qualify.
 
 - An interrupted run has no manifest. The host replaces each unmatched window and
   recomputes signs across the entire grid. A changed CT sample affects every containing window.
+- A malformed reply can match its recorded digest. When synchronisation rejects one,
+  it removes that window's reuse record from the unpublished grid. Conflicting embedding
+  layouts invalidate all reuse records because the host cannot tell which layout is correct.
+  The archives remain available for inspection until the retry replaces them.
 - The host saves `winding_receipt.json` before the final atomic rename of `winding_tiles.json`.
   The receipt contains the run identity, SHA-256 of the ordered concatenated record digests
   and SHA-256 of the exact manifest bytes.

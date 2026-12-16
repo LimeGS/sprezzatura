@@ -424,6 +424,63 @@ class Geometry(unittest.TestCase):
             parts.append((bounds, len(loops), tuple(areas.sum(0))))
         return sorted(parts)
 
+    def test_translated_uv_export(self) -> None:
+        # At this chart origin the world pitch is smaller than one UV ulp.
+        # The OBJ vertices, their texture coordinates and the grid are exact.
+        vertices = np.array([[0, 0, 2], [4, 0, 2], [4, 4, 2], [0, 4, 2]], float)
+        faces = np.array([[0, 1, 2], [0, 2, 3]], np.int64)
+        uv = vertices[:, :2] + [2**53, -(2**53)]
+        with (self.root / "shifted.obj").open("x") as stream:
+            np.savetxt(stream, vertices, fmt="v %.17g %.17g %.17g")
+            np.savetxt(stream, uv, fmt="vt %.17g %.17g")
+            for face in faces:
+                print("f", *(f"{i}/{i}" for i in face + 1), file=stream)
+        z, y, x = np.indices((5, 5, 5))
+        ct = (x + 10 * y + 100 * z).astype(np.uint16)
+        np.save(self.root / "ct.npy", ct)
+        job = {
+            "schema": "sprezzatura-native-v1",
+            "frame": "shifted",
+            "calibration": "synthetic",
+            "sheet_step": 1,
+            "grid": {
+                "shape_zyx": ct.shape,
+                "origin_xyz": [0, 0, 0],
+                "spacing_xyz": [1, 1, 1],
+            },
+            "mesh": "shifted.obj",
+            "ct": "ct.npy",
+            "surface": {
+                "flattening": "existing",
+                "pitch_um": 1,
+                "offsets_um": [-1, 0, 1],
+            },
+        }
+        out = self.invoke("run", job, "shifted")
+        xyz, tri, exported = mesh(out / "flatten/data/uv.obj")
+        np.testing.assert_array_equal(xyz, vertices)
+        np.testing.assert_array_equal(tri, faces)
+        np.testing.assert_array_equal(exported, uv)
+        # Independently interpolate in chart-local coordinates with libigl.
+        row, col = np.indices((5, 5))
+        points = np.column_stack((col.ravel(), row.ravel())).astype(float)
+        owner = (row > col).ravel().astype(np.int64)
+        corners = (uv - uv.min(axis=0))[faces[owner]]
+        bc = igl.barycentric_coordinates(points, *corners.transpose(1, 0, 2))
+        expected = igl.barycentric_interpolation(vertices, faces, bc, owner[:, None])
+        segment = out / "render/data/tifxyz"
+        np.testing.assert_array_equal(tifffile.imread(segment / "mask.tif"), 255)
+        for i, axis in enumerate("xyz"):
+            np.testing.assert_array_equal(
+                tifffile.imread(segment / f"{axis}.tif"), expected[:, i].reshape(5, 5)
+            )
+        for i in range(3):
+            layer = segment / "layers" / f"{i:04d}.tif"
+            np.testing.assert_array_equal(tifffile.imread(layer), ct[i + 1])
+            np.testing.assert_array_equal(
+                tifffile.imread(layer.with_name(f"{i:04d}-mask.tif")), 255
+            )
+
     def test_extraction_lscm_and_export(self) -> None:
         shape = (4, 5, 3)
         z, y, x = np.indices(shape)

@@ -105,6 +105,10 @@ class NativeCoarse(unittest.TestCase):
             (0, 0, 0), (0, 0, 0), shape, rng.uniform(0.1, 1.0, shape), mask, None
         )
         matrix = original.matrix
+        buffers = original.export_csr()
+        np.testing.assert_array_equal(matrix.indptr, buffers.indptr)
+        np.testing.assert_array_equal(matrix.indices, buffers.indices)
+        np.testing.assert_array_equal(matrix.data, buffers.data)
         self.assertGreater(original.size, 64)
         rhs = rng.normal(size=original.size)
         expected = np.linalg.solve(matrix.toarray(), rhs)
@@ -114,6 +118,13 @@ class NativeCoarse(unittest.TestCase):
                 saved.matrix = matrix
                 saved.setup(limit, 0.0)
                 correction, alpha = saved.solve(rhs, True)
+                restored = CoarseSpace(shape, 2)
+                restored.import_csr(*buffers)
+                restored.setup(limit, 0.0)
+                raw, raw_step = restored.solve_buffer(rhs, True)
+                self.assertEqual(correction.tobytes(), raw.tobytes())
+                self.assertEqual(alpha, raw_step)
+                self.assertEqual(saved.last, restored.last)
                 self.assertTrue(0 < alpha <= 1)
                 if limit:
                     self.assertEqual(saved.info["method"], "direct")

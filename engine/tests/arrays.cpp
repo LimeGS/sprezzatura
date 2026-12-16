@@ -184,6 +184,100 @@ void test_zarr(const Path& root) {
     }
 }
 
+void test_zarr_v3(const Path& root) {
+    const auto folder = root / "v3.zarr";
+    std::filesystem::create_directories(folder / "c/0/0");
+    const auto meta = folder / "zarr.json", chunk = folder / "c/0/0/0";
+    const std::string begin = R"({"zarr_format":3,"node_type":"array","shape":[1,1,11],)"
+        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[1,1,9]}},)"
+        R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+        R"("data_type":"uint8","fill_value":0,"codecs":[)";
+    const auto valid = begin + R"({"name":"bytes"},{"name":"crc32c"}]})";
+    write_bytes(meta, valid);
+    // The standard CRC32C check vector with a little-endian trailer.
+    const std::string encoded = "123456789\x83\x92\x06\xe3";
+    write_bytes(chunk, encoded);
+    write_bytes(folder / "c/0/0/1", encoded);
+    check(array_shape(folder) == Dims{1,1,11}, "Zarr v3 extent");
+    check(load_crop(folder,{0,0,7},{1,1,11}).data == std::vector<double>{56,57,49,50},
+          "Zarr v3 CRC32C edge crop");
+    std::filesystem::remove(folder / "c/0/0/1");
+    std::vector<unsigned char> bytes(4, 255);
+    ArrayReader reader(folder);
+    reader.bytes({0,0,7},{1,1,11},bytes.data());
+    check(bytes == std::vector<unsigned char>{56,57,0,0} && reader.absent_chunk_reads() == 1,
+          "sparse Zarr v3 byte crop");
+    reject([&]{ load_array(folder); }, "missing Zarr v3 numeric chunk");
+    for (const auto& bad : {encoded.substr(0,4), encoded + "!", "x" + encoded.substr(1)}) {
+        write_bytes(chunk, bad);
+        reject([&]{ load_crop(folder,{0,0,1},{1,1,3}); }, "bad Zarr v3 checksum");
+    }
+    for (const auto* bad : {R"({"name":"sharding_indexed"})", R"({"name":"zstd"})",
+                            R"({"name":"bytes","configuration":{"endian":"other"}})",
+                            R"({"name":"bytes"},{"name":"crc32c"},{"name":"gzip"})",
+                            R"({"name":"bytes"},{"name":"shuffle"})",
+                            R"({"name":"bytes"},{"name":"blosc","configuration":{"typesize":0}})",
+                            R"({"name":"bytes"},{"name":"gzip"},{"name":"zstd"})"}) {
+        write_bytes(meta, begin + bad + "]}");
+        reject([&]{ array_shape(folder); }, "unsupported Zarr v3 codec");
+    }
+    for (const auto* extra : {R"("storage_transformers":[{}])", R"("dimension_names":["x"])",
+                              R"("required_extension":true)"}) {
+        write_bytes(meta, valid.substr(0,valid.size()-1) + "," + extra + "}");
+        reject([&]{ array_shape(folder); }, "unsupported Zarr v3 metadata");
+    }
+    write_bytes(meta, valid);
+    write_bytes(folder / ".zarray", "{}");
+    reject([&]{ array_shape(folder); }, "ambiguous Zarr metadata");
+    std::filesystem::remove(folder / ".zarray");
+    write_bytes(chunk, encoded);
+    std::filesystem::rename(folder / "c", folder / "old");
+    std::filesystem::create_directory_symlink("absent", folder / "c");
+    reject([&]{ reader.bytes({0,0,7},{1,1,11},bytes.data()); }, "linked chunk prefix");
+    std::filesystem::remove(folder / "c");
+    write_bytes(folder / "c", "not a directory");
+    reject([&]{ reader.bytes({0,0,7},{1,1,11},bytes.data()); }, "file in chunk prefix");
+    std::filesystem::remove(folder / "c");
+    std::filesystem::create_directory(folder / "c");
+    write_bytes(folder / "c/0", "not a directory");
+    reject([&]{ reader.bytes({0,0,7},{1,1,11},bytes.data()); }, "file in chunk key");
+    std::filesystem::remove(folder / "c/0");
+    std::filesystem::create_directory_symlink("../old/0", folder / "c/0");
+    reject([&]{ reader.bytes({0,0,7},{1,1,11},bytes.data()); }, "linked intermediate chunk directory");
+    std::filesystem::remove(folder / "c/0");
+    reader.bytes({0,0,7},{1,1,11},bytes.data());
+    check(bytes == std::vector<unsigned char>(4,0) && reader.absent_chunk_reads() == 3,
+          "only absent chunk keys qualify for sparse byte fill");
+    auto nonzero = valid;
+    nonzero.at(nonzero.find('0', nonzero.find("fill_value"))) = '1';
+    write_bytes(meta, nonzero);
+    ArrayReader strict(folder);
+    reject([&]{ strict.bytes({0,0,7},{1,1,11},bytes.data()); }, "nonzero missing v3 chunk");
+}
+
+void test_zarr_transpose(const Path& root) {
+    const auto folder = root / "transpose.zarr";
+    std::filesystem::create_directory(folder);
+    const auto meta = folder / "zarr.json";
+    const std::string begin = R"({"zarr_format":3,"node_type":"array","shape":[2,2,3],)"
+        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,3]}},)"
+        R"("chunk_key_encoding":{"name":"v2"},"data_type":"uint8","fill_value":0,)"
+        R"("codecs":[{"name":"transpose","configuration":{"order":)";
+    const std::string end = R"(}},{"name":"bytes"}]})";
+    write_bytes(meta, begin + "[1,2,0]" + end);
+    write_bytes(folder / "0.0.0", std::string{"\0\6\1\7\2\10\3\11\4\12\5\13",12});
+    ArrayReader reader(folder);
+    check(reader.crop({1,0,1},{2,2,3}).data == std::vector<double>{7,8,10,11},
+          "transposed numeric crop");
+    std::vector<unsigned char> bytes(4);
+    reader.bytes({1,0,1},{2,2,3},bytes.data());
+    check(bytes == std::vector<unsigned char>{7,8,10,11}, "transposed CT crop");
+    for (const auto* bad : {"[0,1]", "[0,0,2]", "[1,0,3]", "[1,-1,2]"}) {
+        write_bytes(meta, begin + bad + end);
+        reject([&]{ array_shape(folder); }, "invalid Zarr v3 transpose order");
+    }
+}
+
 void test_zarr_filters(const Path& root) {
     const auto folder = root / "filtered.zarr";
     std::filesystem::create_directory(folder);
@@ -256,11 +350,18 @@ void test_resident_limit() {
 int main(int argc, char** argv) {
     try {
         if (argc == 4 && std::string_view(argv[1]) == "--compare") {
-            // Optional science environment supplies a vc_reader reference.
+            // The external environment reopens the array with vc_reader or Zarr.
             const auto expected = load_array(argv[3]);
             const auto observed = load_array(argv[2]);
             check(observed.shape == expected.shape && observed.dtype == expected.dtype &&
                   observed.data == expected.data, "Zarr reference mismatch");
+            if (expected.dtype == "|u1" && expected.shape.size() == 3 &&
+                std::filesystem::exists(Path(argv[2]) / "zarr.json")) {
+                const auto& dims = expected.shape;
+                std::vector<unsigned char> bytes(expected.data.size());
+                ArrayReader(argv[2]).bytes({0,0,0}, {dims[0],dims[1],dims[2]}, bytes.data());
+                check(std::equal(bytes.begin(), bytes.end(), expected.data.begin()), "Zarr byte mismatch");
+            }
             return 0;
         }
         check(argc == 1, "expected --compare ZARR NPY or no arguments");
@@ -269,6 +370,8 @@ int main(int argc, char** argv) {
         test_npy(test.root);
         test_npz(test.root);
         test_zarr(test.root);
+        test_zarr_v3(test.root);
+        test_zarr_transpose(test.root);
         test_zarr_filters(test.root);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

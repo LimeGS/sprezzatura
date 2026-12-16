@@ -1,5 +1,6 @@
 #include "arrays_detail.hpp"
 #include "session_grid.hpp"
+#include "sweep_scratch.hpp"
 #include "system_error.hpp"
 #include "../solvers/arithmetic.hpp"
 
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <map>
+#include <memory>
 #include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -543,7 +545,7 @@ void read_member(const File& file, const Member& member, Sink&& sink) {
     Bytes buffer(member.method ? block : 0);
     std::size_t consumed = 0, written = 0;
     uLong checksum = 0;
-    const auto append = [&](const Bytef* data, std::size_t count) {
+    const auto append = [&](Bytef* data, std::size_t count) {
         require(count <= member.size - written, "oversized NPZ member");
         sink(data, count);
         checksum = crc32(checksum, data, static_cast<uInt>(count));
@@ -580,18 +582,36 @@ void read_member(const File& file, const Member& member, Sink&& sink) {
 
 } // namespace
 
-void unpack_npz(const Path& path, const Path& root, std::initializer_list<std::string> names) {
+PagedArchive unpack_npz(const Path& path, const Path& parent, std::initializer_list<std::string> names) {
     const File file(path);
     const auto entries = directory(file);
     require(entries.size() == names.size(), "unexpected NPZ members");
+    const auto scratch = std::make_shared<disk::Scratch>(parent);
+    PagedArchive archive;
+    // ZIP32 sizes and the directory's entry limit bound the sum below 2^44.
+    static_assert(sizeof(off_t) >= 8);
+    std::size_t end = 0;
     for (const auto& name : names) {
         const auto it = entries.find(name);
         require(it != entries.end(), "missing NPZ key: " + name);
-        const auto dest = root / (name + ".npy");
-        Output output(dest);
-        read_member(file, it->second, [&](const Bytef* data, std::size_t size) { output.append(data, size); });
-        output.publish(dest);
+        const auto start = end;
+        read_member(file, it->second, [&](Bytef* data, std::size_t size) {
+            scratch->transfer(true, end, data, size);
+            end += size;
+        });
+        const auto read = [scratch, start, size = end - start](std::size_t offset, std::size_t count) {
+            require(offset <= size && count <= size - offset, "truncated array file");
+            Bytes bytes(count);
+            scratch->transfer(false, start + offset, bytes.data(), count);
+            return bytes;
+        };
+        const auto size = end - start;
+        const auto header = npy(read(0, std::min(size, max_header + 12)), size);
+        archive.emplace(name, PagedMember{header.shape, [read, header](Span lo, Span hi) {
+            return decode_npy(header, lo, hi, read);
+        }});
     }
+    return archive;
 }
 } // namespace wf::flow::arrays
 

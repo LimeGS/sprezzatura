@@ -334,11 +334,15 @@ struct Winding {
             return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
                    name.find(".all_modules.") == std::string::npos;
         });
-        const bool averaged = checkpoint.tensors.count("ema_model/heads.Q.0.weight") > 0;
-        const bool surface = averaged || checkpoint.tensors.count("model/heads.Q.0.weight") > 0;
+        const bool ema_orientation = checkpoint.tensors.contains("ema_model/heads.Q.0.weight");
+        const bool surface = ema_orientation || checkpoint.tensors.contains("model/heads.Q.0.weight");
         trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
         if (surface) {
-            // The published inference code loads the averaged weights.
+            // Detect the EMA group independently of any one tensor. Missing Q
+            // in a damaged EMA must not silently select the raw training model.
+            const auto ema = checkpoint.tensors.lower_bound("ema_model/");
+            const bool averaged = ema != checkpoint.tensors.end() && ema->first.starts_with("ema_model/");
+            require(!averaged || ema_orientation, "incomplete winding-surface v2 EMA");
             const auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
             const auto record = [&](const char* name, const char* otherwise) {
                 const auto it = checkpoint.scalars.find(std::string("cfg/") + name);

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <stdexcept>
 
 namespace wf::flow::arrays {
@@ -65,8 +66,13 @@ struct Box {
 std::size_t product(Span shape, std::size_t maximum);
 Dims strides(Span shape, bool fortran);
 Array bounded_npz(const Path& path, const std::string& key, std::size_t limit);
-// Decode the named members into an empty private directory, with bounded buffers.
-void unpack_npz(const Path& path, const Path& root, std::initializer_list<std::string> names);
+// Bounded reads of validated solver members on an unlinked scratch file.
+struct PagedMember {
+    Dims shape;
+    std::function<Array(Span, Span)> crop;
+};
+using PagedArchive = std::map<std::string, PagedMember>;
+PagedArchive unpack_npz(const Path& path, const Path& parent, std::initializer_list<std::string> names);
 Bytes inflate_exact(View input, std::size_t expected, int window);
 // Channel-first or channel-last NPZ field with finite FP32-range components.
 std::function<std::vector<double>(std::size_t)> npz_vectors(

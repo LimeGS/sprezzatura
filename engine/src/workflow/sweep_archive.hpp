@@ -2,12 +2,13 @@
 
 #include "arrays_detail.hpp"
 #include "sweep_constraints.hpp"
+#include "sweep_scratch.hpp"
 #include "qual_pages.hpp"
 #include "fibre_pair_pages.hpp"
 #include "wf/afv.hpp"
 #include "../solvers/gauge.hpp"
 
-#include <cstdlib>
+#include <memory>
 
 namespace wf::flow::disk {
 
@@ -30,7 +31,8 @@ class StencilStore {
         }
     };
 
-    Path root;
+    arrays::PagedArchive members;
+    std::unique_ptr<Scratch> fibres;
     Archive resident;
     std::vector<Page> pages;
     Index nodes=0,rows=0,width=0;
@@ -38,17 +40,39 @@ class StencilStore {
 
     bool weighted_fibres=false;
     double qual_weight=0;
-    Path shard(Index first,const char* suffix) const {
-        return root/(std::to_string(first)+suffix);
+    // Each generated page holds the original binary64 slots in source order.
+    // A single unlinked file bounds the descriptor count even for many pages.
+    void transfer_fibres(bool write,Index first,Array& indices,Array& coefficients,Array& weights) const {
+        // At most 2^53 rows of 16 indices, 16 coefficients and one weight.
+        static_assert(sizeof(off_t)>=8);
+        off_t offset=first*(2*width+weighted_fibres)*sizeof(double);
+        auto transfer=[&](Values& values) {
+            const auto bytes=values.size()*sizeof(double);
+            fibres->transfer(write,offset,values.data(),bytes);
+            offset+=bytes;
+        };
+        transfer(indices.data);
+        transfer(coefficients.data);
+        if (weighted_fibres) transfer(weights.data);
+    }
+    void save_fibres(Array& indices,Array& coefficients,Array& weights,Shape shape) {
+        const auto n=weights.data.size();
+        check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid fibre row count");
+        check(indices.shape==Dims{n,width} && coefficients.shape==indices.shape &&
+              indices.data.size()==n*width && coefficients.data.size()==n*width &&
+              weights.shape==Dims{n},"invalid fibre page");
+        transfer_fibres(true,rows,indices,coefficients,weights);
+        record(Page{rows,rows+n},shape); // Decode and validate all slots, including integral node IDs.
+        rows+=n;
     }
     Archive load(const Page& page) const {
-        if (qual_weight || weighted_fibres) {
+        if (fibres) {
+            const auto n=page.end-page.first;
             Constraints c;
-            c.nodes=load_array(shard(page.first,"-nodes.npy"));
-            c.coefficients=load_array(shard(page.first,"-coefficients.npy"));
-            check(c.nodes.shape==Dims{page.end-page.first,width} && c.nodes.dtype=="<i8" &&
-                  c.coefficients.dtype=="<f8","invalid fibre page");
-            c.weights=weighted_fibres ? load_array(shard(page.first,"-weights.npy")) : Array{{},{qual_weight}};
+            c.nodes={{n,width},Values(n*width)};
+            c.coefficients={{n,width},Values(n*width)};
+            c.weights=weighted_fibres ? Array{{n},Values(n)} : Array{{},{qual_weight}};
+            transfer_fibres(false,page.first,c.nodes,c.coefficients,c.weights);
             Archive a;
             a.decode(std::move(c),true,nodes);
             return a;
@@ -56,11 +80,13 @@ class StencilStore {
         const Dims start{page.first},end{page.end};
         const Dims lower{page.first,0},upper{page.end,width};
         Constraints c;
-        c.nodes=load_crop(root/"nodes.npy",lower,upper);
-        c.coefficients=load_crop(root/"coefficients.npy",lower,upper);
-        c.groups=load_crop(root/"groups.npy",start,end);
-        c.weights=weight_scalar ? load_array(root/"weights.npy") : load_crop(root/"weights.npy",start,end);
-        c.targets=target_scalar ? load_array(root/"targets.npy") : load_crop(root/"targets.npy",start,end);
+        c.nodes=members.at("nodes").crop(lower,upper);
+        c.coefficients=members.at("coefficients").crop(lower,upper);
+        c.groups=members.at("groups").crop(start,end);
+        const auto& weights=members.at("weights");
+        const auto& targets=members.at("targets");
+        c.weights=weight_scalar ? weights.crop({},{}) : weights.crop(start,end);
+        c.targets=target_scalar ? targets.crop({},{}) : targets.crop(start,end);
         for (auto a:{&c.nodes,&c.groups})
             check(a->dtype.find_first_of("iu")!=std::string::npos,"constraint indices must use integer dtypes");
         for (auto a:{&c.weights,&c.coefficients,&c.targets})
@@ -140,10 +166,6 @@ public:
     StencilStore()=default;
     StencilStore(const StencilStore&)=delete;
     StencilStore& operator=(const StencilStore&)=delete;
-    ~StencilStore() {
-        std::error_code ec;
-        if (!root.empty()) std::filesystem::remove_all(root,ec);
-    }
     Index size() const { return rows; }
     bool grouped() const {
         if (pages.empty()) return std::any_of(resident.groups.begin(),resident.groups.end(),
@@ -167,12 +189,12 @@ public:
     }
 
     void read(const Recipe& r,const Path& observed,Index count,const Path& parent) {
-        auto name=(parent/".constraints-XXXXXX").string();
-        check(::mkdtemp(name.data()),"cannot create scratch directory");
-        root=name;
-        if (r.afv || r.fibre_pairs) {
+        if (r.afv || r.fibre_pairs || r.qual) {
+            fibres=std::make_unique<Scratch>(parent);
             width=16;
             nodes=count;
+        }
+        if (r.afv || r.fibre_pairs) {
             weighted_fibres=true;
             ArrayReader mask(observed);
             check(mask.shape()==Dims(r.shape.begin(),r.shape.end()),"observation shape mismatch");
@@ -195,13 +217,7 @@ public:
                 return x!=0;
             };
             auto emit=[&](Constraints&& c) {
-                auto n=c.weights.data.size();
-                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid fibre row count");
-                save_array(shard(rows,"-nodes.npy"),c.nodes,"<i8");
-                save_array(shard(rows,"-coefficients.npy"),c.coefficients);
-                save_array(shard(rows,"-weights.npy"),c.weights);
-                record(Page{rows,rows+n},r.shape);
-                rows+=n;
+                save_fibres(c.nodes,c.coefficients,c.weights,r.shape);
             };
             if (r.fibre_pairs) {
                 fibre_pair_pages(r,support_at,emit);
@@ -218,44 +234,37 @@ public:
             return;
         }
         if (r.qual) {
-            width=16;
-            nodes=count;
             qual_weight=r.fibre_weight;
             trace_qual(r.qual.path,r.qual_layout=="ZYX2",observed,r.qual_support.path,r.shape,
                        r.geometry,qual_weight,r.downsample,[&](QualResult&& q) {
-                const auto n=q.weights.data.size();
-                check(n && n<=4096 && n<=(Index{1}<<53)-rows,"invalid Qual row count");
-                save_array(shard(rows,"-nodes.npy"),q.nodes,"<i8");
-                save_array(shard(rows,"-coefficients.npy"),q.coefficients);
-                record(Page{rows,rows+n},r.shape);
-                rows+=n;
-            },root);
+                save_fibres(q.nodes,q.coefficients,q.weights,r.shape);
+            },parent);
             return;
         }
-        arrays::unpack_npz(r.constraints.path,root,
+        members=arrays::unpack_npz(r.constraints.path,parent,
                            {"nodes","coefficients","groups","weights","targets","shape_zyx"});
-        check(array_shape(root/"shape_zyx.npy")==Dims{3},"invalid constraint grid");
-        const auto dims=load_array(root/"shape_zyx.npy");
+        check(members.at("shape_zyx").shape==Dims{3},"invalid constraint grid");
+        const auto dims=members.at("shape_zyx").crop({},{});
         check(dims.dtype.find_first_of("iu")!=std::string::npos &&
               std::equal(dims.data.begin(),dims.data.end(),r.shape.begin()),"constraint grid differs");
-        const auto extent=array_shape(root/"nodes.npy");
-        check(extent.size()==2 && extent[1] && array_shape(root/"coefficients.npy")==extent,
+        const auto extent=members.at("nodes").shape;
+        check(extent.size()==2 && extent[1] && members.at("coefficients").shape==extent,
               "expected [rows,slots] node and coefficient arrays");
         rows=extent[0];
         width=extent[1];
         nodes=count;
-        check(array_shape(root/"groups.npy")==Dims{rows},"invalid group shape");
-        auto scalar=[&](const Path& path) {
-            const auto shape=array_shape(path);
+        check(members.at("groups").shape==Dims{rows},"invalid group shape");
+        auto scalar=[&](const Dims& shape) {
             if (shape.empty() || shape==Dims{1}) return true;
             check(shape==Dims{rows},"expected scalar or one value per row");
             return false;
         };
-        weight_scalar=scalar(root/"weights.npy");
-        target_scalar=scalar(root/"targets.npy");
+        weight_scalar=scalar(members.at("weights").shape);
+        target_scalar=scalar(members.at("targets").shape);
         const Index batch=std::max<Index>(1,std::min<Index>(4096,65536/width));
         if (rows<=batch) {
             resident=load(Page{0,rows});
+            members.clear();
             return;
         }
         for (Index start=0;start<rows;start+=batch) {

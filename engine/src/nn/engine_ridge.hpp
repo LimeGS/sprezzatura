@@ -1,6 +1,9 @@
 #pragma once
 #include "kernels_ridge.hpp"
 
+#include <array>
+#include <cmath>
+
 namespace wf::nn {
 
 template<class Exec>
@@ -38,7 +41,13 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         exec.run(v, op::Difference{family[0], family[1], raw<float>(signed_volume.data)});
         slab = products(raw<float>(signed_volume.data), o.slab_sigma, slab_radius);
     }
-    std::array<std::vector<flow::RidgeNode>, 2> out;
+    struct CandidateNode {
+        flow::RidgeNode node{};
+        bool weak = false;
+        float ratio = 0.f;
+    };
+    std::array<std::vector<CandidateNode>, 2> candidates_out;
+    bool any_weak = false;
     for (int f = 0; f < 2; ++f) {
         auto mask = buffer<std::uint8_t>(v);
         exec.run(v, op::Candidate{family[f], width, border, o.min_strength, raw<std::uint8_t>(mask.data)});
@@ -49,7 +58,7 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         if (at.empty()) continue;
         const auto tangent = products(family[f], o.tangent_sigma, 4);
         const auto candidates = store(at);
-        auto records = buffer<float>(12*at.size());
+        auto records = buffer<float>(13*at.size());
         auto keep = buffer<std::uint8_t>(at.size());
         exec.run(at.size(), op::MeasureRidge{family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
                                              raw<std::uint32_t>(candidates.data), width, o.slab_ratio, o.contact,
@@ -60,14 +69,14 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
             if (kept_flags[i]) kept.push_back(std::uint32_t(i));
         if (kept.empty()) continue;
         const auto index = store(kept);
-        auto gathered = buffer<float>(12*kept.size());
-        exec.run(kept.size(), op::GatherRecords{raw<float>(records.data), raw<std::uint32_t>(index.data), 12,
+        auto gathered = buffer<float>(13*kept.size());
+        exec.run(kept.size(), op::GatherRecords{raw<float>(records.data), raw<std::uint32_t>(index.data), 13,
                                                 raw<float>(gathered.data)});
-        const auto nodes = fetch<float>(gathered, 12*kept.size());
-        // The usual width is the lower median over the nodes without a contact.
+        const auto nodes = fetch<float>(gathered, 13*kept.size());
+        // The usual width is the lower median over the nodes without a contact or weak normal.
         std::vector<float> clear;
         for (Size i = 0; i < kept.size(); ++i)
-            if (!(int(nodes[12*i+11]) & 9)) clear.push_back(nodes[12*i+10]);
+            if (!(int(nodes[13*i+11]) & 9)) clear.push_back(nodes[13*i+10]);
         float reference = 0;
         if (!clear.empty()) {
             const auto middle = clear.begin() + std::ptrdiff_t((clear.size()-1)/2);
@@ -75,19 +84,130 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
             reference = *middle;
         }
         for (Size i = 0; i < kept.size(); ++i) {
-            const float* r = &nodes[12*i];
+            const float* r = &nodes[13*i];
             const int code = int(r[11]) + (r[10] > o.fused*reference ? 4 : 0);
-            // A weak normal (flag 8) is kept as measured when weak_normal is set.
+            // A weak normal (flag 8) is kept when weak_normal is set and regularised below.
             if (code && !(code == 8 && o.weak_normal)) continue;
-            flow::RidgeNode node;
+            CandidateNode item;
             for (int k = 0; k < 3; ++k) {
-                node.position[k] = r[k];
-                node.direction[k] = r[3+k];
-                node.normal[k] = r[6+k];
+                item.node.position[k] = r[k];
+                item.node.direction[k] = r[3+k];
+                item.node.normal[k] = r[6+k];
             }
-            node.strength = r[9];
-            out[std::size_t(f)].push_back(node);
+            item.node.strength = r[9];
+            item.weak = (code == 8);
+            item.ratio = r[12];
+            any_weak = any_weak || item.weak;
+            candidates_out[std::size_t(f)].push_back(item);
         }
+    }
+    if (o.weak_normal && any_weak) {
+        // Propagate reliable sheet normals across both families into weak-normal patches
+        // via a smoothed coarse 3D orientation tensor grid (pitch 8 samples).
+        constexpr Size cell = 8;
+        const Size gw = (width + cell - 1) / cell;
+        const Size gv = gw * gw * gw;
+        std::vector<double> grid(7 * gv, 0.0);
+        for (int f = 0; f < 2; ++f) {
+            for (const auto& cn : candidates_out[std::size_t(f)]) {
+                const float* pos = cn.node.position;
+                const Size gx = std::min(Size(std::max(0.f, pos[0])) / cell, gw - 1);
+                const Size gy = std::min(Size(std::max(0.f, pos[1])) / cell, gw - 1);
+                const Size gz = std::min(Size(std::max(0.f, pos[2])) / cell, gw - 1);
+                const Size cell_idx = (gz * gw + gy) * gw + gx;
+                const double w = double(cn.node.strength) *
+                    (!cn.weak ? std::clamp(double(cn.ratio) - 1.0, 0.5, 4.0) : 0.02);
+                const float* n = cn.node.normal;
+                Size k = 0;
+                for (int a = 0; a < 3; ++a)
+                    for (int b = a; b < 3; ++b)
+                        grid[k++ * gv + cell_idx] += w * double(n[a]) * double(n[b]);
+                grid[6 * gv + cell_idx] += w;
+            }
+        }
+        constexpr long blur_r = 3;
+        constexpr double blur_sigma = 1.5;
+        std::array<double, 2 * blur_r + 1> kernel{};
+        double ksum = 0.0;
+        for (long k = -blur_r; k <= blur_r; ++k) {
+            const double d = double(k) / blur_sigma;
+            kernel[std::size_t(k + blur_r)] = std::exp(-0.5 * d * d);
+            ksum += kernel[std::size_t(k + blur_r)];
+        }
+        for (double& kv : kernel) kv /= ksum;
+        std::vector<double> tmp(7 * gv, 0.0);
+        for (int axis = 0; axis < 3; ++axis) {
+            const long stride = axis == 0 ? long(gw * gw) : axis == 1 ? long(gw) : 1L;
+            const long lim = long(gw);
+            for (Size ch = 0; ch < 7; ++ch) {
+                const double* src = grid.data() + ch * gv;
+                double* dst = tmp.data() + ch * gv;
+                for (long z = 0; z < lim; ++z) {
+                    for (long y = 0; y < lim; ++y) {
+                        for (long x = 0; x < lim; ++x) {
+                            const long coord = axis == 0 ? z : axis == 1 ? y : x;
+                            const long base_idx = (z * lim + y) * lim + x - coord * stride;
+                            double acc = 0.0;
+                            for (long k = -blur_r; k <= blur_r; ++k) {
+                                const long p_coord = coord + k;
+                                if (p_coord >= 0 && p_coord < lim)
+                                    acc += kernel[std::size_t(k + blur_r)] * src[Size(base_idx + p_coord * stride)];
+                            }
+                            dst[(Size(z) * gw + Size(y)) * gw + Size(x)] = acc;
+                        }
+                    }
+                }
+            }
+            grid.swap(tmp);
+        }
+        const auto sample_grid = [&](Size ch, double fx, double fy, double fz) {
+            if (gw == 1) return grid[ch * gv];
+            const double top = double(gw - 1);
+            const double px = std::clamp(fx, 0.0, top);
+            const double py = std::clamp(fy, 0.0, top);
+            const double pz = std::clamp(fz, 0.0, top);
+            const long bx = std::min(long(std::floor(px)), long(gw) - 2);
+            const long by = std::min(long(std::floor(py)), long(gw) - 2);
+            const long bz = std::min(long(std::floor(pz)), long(gw) - 2);
+            const double ux = px - double(bx), uy = py - double(by), uz = pz - double(bz);
+            const double* vol = grid.data() + ch * gv;
+            double acc = 0.0;
+            for (int dz = 0; dz < 2; ++dz)
+                for (int dy = 0; dy < 2; ++dy)
+                    for (int dx = 0; dx < 2; ++dx) {
+                        const double wt = (dx ? ux : 1.0 - ux) * (dy ? uy : 1.0 - uy) * (dz ? uz : 1.0 - uz);
+                        acc += wt * vol[(Size(bz + dz) * gw + Size(by + dy)) * gw + Size(bx + dx)];
+                    }
+            return acc;
+        };
+        for (int f = 0; f < 2; ++f) {
+            for (auto& cn : candidates_out[std::size_t(f)]) {
+                if (!cn.weak) continue;
+                const double fx = double(cn.node.position[0]) / double(cell) - 0.5;
+                const double fy = double(cn.node.position[1]) / double(cell) - 0.5;
+                const double fz = double(cn.node.position[2]) / double(cell) - 0.5;
+                const double w_interp = sample_grid(6, fx, fy, fz);
+                if (!(w_interp > 0.05)) continue;
+                double t_mat[6]{};
+                for (Size k = 0; k < 6; ++k) t_mat[k] = sample_grid(k, fx, fy, fz);
+                double evals[3]{}, evec[3]{};
+                op::eigenvalues3(t_mat, evals);
+                op::eigenvector3(t_mat, evals[2], evec);
+                const float* t = cn.node.direction;
+                const double along = evec[0]*double(t[0]) + evec[1]*double(t[1]) + evec[2]*double(t[2]);
+                double n_proj[3]{evec[0] - along*double(t[0]), evec[1] - along*double(t[1]), evec[2] - along*double(t[2])};
+                const double plen = std::sqrt(n_proj[0]*n_proj[0] + n_proj[1]*n_proj[1] + n_proj[2]*n_proj[2]);
+                if (plen > 0.3) {
+                    for (int k = 0; k < 3; ++k) cn.node.normal[k] = float(n_proj[k] / plen);
+                }
+            }
+        }
+    }
+    std::array<std::vector<flow::RidgeNode>, 2> out;
+    for (int f = 0; f < 2; ++f) {
+        out[std::size_t(f)].reserve(candidates_out[std::size_t(f)].size());
+        for (const auto& cn : candidates_out[std::size_t(f)])
+            out[std::size_t(f)].push_back(cn.node);
     }
     return out;
 }

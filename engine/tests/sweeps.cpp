@@ -2,6 +2,11 @@
 #include "../src/workflow/row_replay.hpp"
 #include "../src/solvers/field_replay_cuda.hpp"
 #include "wf/arrays.hpp"
+#include "wf/mesh.hpp"
+#include "wf/observations.hpp"
+#include "wf/pipeline.hpp"
+#include "wf/prepare_grid.hpp"
+#include "wf/render.hpp"
 #include "wf/stream_verify.hpp"
 
 #include <algorithm>
@@ -1233,6 +1238,540 @@ void exercise(const Path& base) {
     reject(run);
     check(!fs::exists(o.output),"invalid chunk created a checkpoint");
 }
+
+void robust_sweeps(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 6, ny = 6, nx = 9, count = nz * ny * nx;
+    Array grad{{nz, ny, nx, 3}, std::vector<double>(3 * count, 0.)};
+    Array w{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array m{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array fixed{{nz, ny, nx}, std::vector<double>(count, NAN)};
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y)
+            for (std::size_t x = 0; x < nx; ++x) {
+                const auto k = idx(z, y, x);
+                grad.data[3 * k] = 0.5;
+                grad.data[3 * k + 1] = 0.3;
+                grad.data[3 * k + 2] = -0.2;
+                w.data[k] = 0.7 + 0.3 * double((z + y + x) % 2);
+            }
+    for (std::size_t y = 0; y < ny; ++y)
+        for (std::size_t x = 0; x < nx; ++x) {
+            fixed.data[idx(0, y, x)] = 0.5 * double(x) + 0.3 * double(y);
+            fixed.data[idx(nz - 1, y, x)] = 0.5 * double(x) + 0.3 * double(y) - 0.2 * double(nz - 1);
+        }
+    save_array(dir / "g.npy", grad);
+    save_array(dir / "w.npy", w);
+    save_array(dir / "m.npy", m, "|b1");
+    save_array(dir / "fixed.npy", fixed);
+
+    // Build ungrouped rows.npz spanning window boundaries with clean rows and extreme outliers.
+    const std::vector<std::array<std::size_t, 2>> pairs{
+        {idx(2, 2, 1), idx(2, 2, 2)}, // clean intra-window (target 0.5)
+        {idx(2, 2, 3), idx(2, 2, 4)}, // clean cross-window chunk=4 boundary (target 0.5)
+        {idx(1, 1, 1), idx(4, 4, 7)}, // huge cross-domain outlier (actual delta ~2.7, target -6.0)
+        {idx(4, 1, 2), idx(1, 4, 6)}, // huge outlier (target +7.5)
+    };
+    const std::vector<double> r_weights{4.0, 4.0, 15.0, 15.0};
+    const std::vector<double> r_targets{-0.5, -0.5, -6.0, 7.5};
+    const std::size_t nr = pairs.size();
+    Array r_nodes{{nr, 2}, std::vector<double>(2 * nr)};
+    Array r_coeffs{{nr, 2}, std::vector<double>(2 * nr)};
+    for (std::size_t i = 0; i < nr; ++i) {
+        r_nodes.data[2 * i] = double(pairs[i][0]);
+        r_nodes.data[2 * i + 1] = double(pairs[i][1]);
+        r_coeffs.data[2 * i] = 1.0;
+        r_coeffs.data[2 * i + 1] = -1.0;
+    }
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", r_nodes, true);
+        add("coefficients", r_coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>(nr, -1)}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, r_weights}, false);
+        add("targets", Array{{nr}, r_targets}, false);
+    });
+
+    const auto config = dir / "robust.json";
+    auto write_cfg = [&](bool spill, const std::string& extra = "") {
+        write(config,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/robust","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[6,6,9]},)"
+              R"("observations":{"target":"g.npy","weights":"w.npy","observed":"m.npy"},)"
+              R"("fixed":"fixed.npy","constraints":"rows.npz","solver":{"method":"schwarz","chunk":4,)"
+              R"("local_rtol":1e-12,"rtol":1e-10,"maxiter":80,"robust_delta":0.2)" +
+                  std::string(spill ? R"(,"spill_rows":true)" : "") + extra + "}}");
+    };
+
+    // Resident relations reference.
+    write_cfg(false);
+    auto res_doc = read_json(config).object();
+    res_doc.erase("solver");
+    const auto resident = read_recipe(Json(res_doc), dir);
+    const auto obs = observe(resident);
+    const auto cons = constraints_for(resident, obs.mask);
+    SolveOptions rel_opts;
+    rel_opts.method = "relations";
+    rel_opts.robust_delta = 0.2;
+    rel_opts.rtol = 1e-12;
+    rel_opts.outer_iterations = 80;
+    const auto oracle = solve(obs, resident.geometry, rel_opts, cons);
+    check(oracle.converged, "relations robust oracle failed");
+
+    RunOptions op;
+    op.binary_sha256 = std::string(64, 'c');
+    op.output = dir / "res";
+    op.iterations = 3;
+    const auto paused = parse_json(scroll_solve(config, op));
+    check(paused.at("status").str() == "PAUSED" && paused.at("robust_delta").number() == 0.2,
+          "robust sweep did not pause cleanly");
+    op.iterations.reset();
+    const auto res = parse_json(scroll_solve(config, op));
+    check(res.at("global_converged").boolean() && res.at("windows").size_value() == 12 &&
+          res.at("robust_delta").number() == 0.2 &&
+          parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == res.dump(),
+          "robust sweep failed to converge or verify");
+
+    write_cfg(true);
+    op.output = dir / "paged";
+    op.iterations = 3;
+    (void)scroll_solve(config, op);
+    op.iterations.reset();
+    const auto paged = parse_json(scroll_solve(config, op));
+    check(paged.at("global_converged").boolean() &&
+          paged.at("field_sha256").str() == res.at("field_sha256").str() &&
+          paged.at("residual").number() == res.at("residual").number() &&
+          parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == paged.dump(),
+          "spill_rows changed robust sweep field or residual");
+
+    const auto f_sweep = load_array(op.output / paged.at("field").str());
+    double max_diff = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        max_diff = std::max(max_diff, std::abs(f_sweep.data[i] - oracle.field.data[i]));
+    check(max_diff < 1e-6, "robust sweep differs from relations Huber oracle");
+
+    // Grouped rows must be rejected when robust_delta > 0.
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", r_nodes, true);
+        add("coefficients", r_coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>{0, 0, -1, -1}}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, r_weights}, false);
+        add("targets", Array{{nr}, r_targets}, false);
+    });
+    op.output = dir / "grouped-reject";
+    reject([&] { scroll_solve(config, op); });
+}
+
+// Smooth-hinge monotonicity: contaminating rows u(x=5) - u(x=7) = 1.5 fold
+// the field back against a +X target. With solver.min_normal_rate the sweep
+// converges without foldback, verifies, and keeps spill parity. A fully
+// unobserved grid receives no hinge rows, so its field is unchanged.
+void monotonicity_sweeps(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 4, ny = 4, nx = 12, count = nz * ny * nx;
+    Array grad{{nz, ny, nx, 3}, std::vector<double>(3 * count, 0.)};
+    Array w{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array m{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array air{{nz, ny, nx}, std::vector<double>(count, 0.)};
+    Array fixed{{nz, ny, nx}, std::vector<double>(count, NAN)};
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+    for (std::size_t k = 0; k < count; ++k) grad.data[3 * k] = 1.;
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y) {
+            fixed.data[idx(z, y, 0)] = 0.;
+            fixed.data[idx(z, y, nx - 1)] = double(nx - 1);
+        }
+    save_array(dir / "g.npy", grad);
+    save_array(dir / "w.npy", w);
+    save_array(dir / "m.npy", m, "|b1");
+    save_array(dir / "air.npy", air, "|b1");
+    save_array(dir / "fixed.npy", fixed);
+    const std::size_t nr = nz * ny;
+    Array nodes{{nr, 2}, std::vector<double>(2 * nr)}, coeffs{{nr, 2}, std::vector<double>(2 * nr)};
+    for (std::size_t z = 0, r = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y, ++r) {
+            nodes.data[2 * r] = double(idx(z, y, 5));
+            nodes.data[2 * r + 1] = double(idx(z, y, 7));
+            coeffs.data[2 * r] = 1.;
+            coeffs.data[2 * r + 1] = -1.;
+        }
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", nodes, true);
+        add("coefficients", coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>(nr, -1)}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, std::vector<double>(nr, 1.)}, false);
+        add("targets", Array{{nr}, std::vector<double>(nr, 1.5)}, false);
+    });
+    const auto config = dir / "monotone.json";
+    auto write_cfg = [&](const std::string& observed, const std::string& extra) {
+        write(config,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/monotone","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[4,4,12]},)"
+              R"("observations":{"target":"g.npy","weights":"w.npy","observed":")" + observed + R"("},)"
+              R"("fixed":"fixed.npy","constraints":"rows.npz","solver":{"method":"schwarz","chunk":4,)"
+              R"("local_rtol":1e-12,"rtol":1e-9,"maxiter":120)" + extra + "}}");
+    };
+    auto run = [&](const std::string& name) {
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'd');
+        op.output = dir / name;
+        auto result = parse_json(scroll_solve(config, op));
+        check(result.at("global_converged").boolean(), "monotonicity fixture did not converge");
+        check(parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == result.dump(),
+              "monotonicity fixture failed verification");
+        return std::pair{result, load_array(op.output / result.at("field").str())};
+    };
+    auto foldback = [&](const Array& field) {
+        std::size_t folded = 0;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x + 1 < nx; ++x)
+                    if (field.data[idx(z, y, x + 1)] - field.data[idx(z, y, x)] <= 0) ++folded;
+        return folded;
+    };
+    write_cfg("m.npy", "");
+    const auto [plain, plain_field] = run("plain");
+    check(foldback(plain_field) > 0 && !plain.has("min_normal_rate"), "contaminated fixture did not fold back");
+    write_cfg("m.npy", R"(,"min_normal_rate":0.5)");
+    const auto [mono, mono_field] = run("monotone");
+    check(foldback(mono_field) == 0 && mono.at("min_normal_rate").number() == 0.5,
+          "min_normal_rate left foldback");
+    write_cfg("m.npy", R"(,"min_normal_rate":0.5,"spill_rows":true)");
+    const auto [spill, spill_field] = run("monotone-spill");
+    (void)spill_field;
+    check(spill.at("field_sha256").str() == mono.at("field_sha256").str(),
+          "spill_rows changed the monotone sweep field");
+    write_cfg("air.npy", "");
+    const auto [air_plain, air_plain_field] = run("air-plain");
+    write_cfg("air.npy", R"(,"min_normal_rate":0.5)");
+    const auto [air_mono, air_mono_field] = run("air-monotone");
+    check(air_mono_field.data == air_plain_field.data, "unobserved nodes received monotonicity rows");
+    (void)air_plain;
+    (void)air_mono;
+    for (const char* bad : {R"(,"min_normal_rate":0)", R"(,"min_normal_rate":0.95)"}) {
+        write_cfg("m.npy", bad);
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'd');
+        op.output = dir / "reject";
+        reject([&] { scroll_solve(config, op); });
+    }
+}
+
+// Sweep, jump guard, extraction and render clearance on one contaminated
+// stack of sheets. The true sheet L lies at x = 4 L. A crease rotates and
+// weakens the observed gradient, an air gap removes support, and jumper rows
+// claim a reversed winding across one sheet. A vertex of level L is
+// contaminated when its nearest true sheet is not L.
+void zero_contamination_e2e(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 4, ny = 4, nx = 16, count = nz * ny * nx;
+    constexpr double rate = 0.25;  // field change per voxel; one sheet = 4 voxels
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+    Array grad{{nz, ny, nx, 3}, std::vector<double>(3 * count, 0.)};
+    Array w{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array m{{nz, ny, nx}, std::vector<double>(count, 1.)};
+    Array fixed{{nz, ny, nx}, std::vector<double>(count, NAN)};
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y)
+            for (std::size_t x = 0; x < nx; ++x) {
+                const auto k = idx(z, y, x);
+                if (x == 6 || x == 7) {  // crease / damaged papyrus
+                    grad.data[3 * k] = 0.18;
+                    grad.data[3 * k + 1] = 0.06;
+                    w.data[k] = 0.5;
+                } else if (x == 14 && (y == 1 || y == 2)) {  // localized air pocket outside sheet 3
+                    w.data[k] = 0.05;
+                    m.data[k] = 0.;
+                } else {
+                    grad.data[3 * k] = rate;
+                }
+                if (x == 0) fixed.data[k] = 0.;
+                if (x == nx - 1) fixed.data[k] = rate * double(nx - 1);
+            }
+    save_array(dir / "g.npy", grad);
+    save_array(dir / "w.npy", w);
+    save_array(dir / "m.npy", m, "|b1");
+    save_array(dir / "fixed.npy", fixed);
+    const std::size_t nr = nz * ny;
+    Array nodes{{nr, 2}, std::vector<double>(2 * nr)}, coeffs{{nr, 2}, std::vector<double>(2 * nr)};
+    for (std::size_t z = 0, r = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y, ++r) {
+            nodes.data[2 * r] = double(idx(z, y, 5));
+            nodes.data[2 * r + 1] = double(idx(z, y, 9));
+            coeffs.data[2 * r] = 1.;
+            coeffs.data[2 * r + 1] = -1.;
+        }
+    archive_file(dir, false, [&](auto add) {
+        add("nodes", nodes, true);
+        add("coefficients", coeffs, false);
+        add("groups", Array{{nr}, std::vector<double>(nr, -1)}, true);
+        add("shape_zyx", Array{{3}, std::vector<double>{double(nz), double(ny), double(nx)}}, true);
+        add("weights", Array{{nr}, std::vector<double>(nr, 0.8)}, false);
+        add("targets", Array{{nr}, std::vector<double>(nr, 1.5)}, false);  // jumper: reversed sheet
+    });
+    const auto config = dir / "e2e.json";
+    auto solve = [&](const std::string& name, std::size_t chunk, const std::string& extra) {
+        write(config,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/e2e","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1],"shape_zyx":[4,4,16]},)"
+              R"("observations":{"target":"g.npy","weights":"w.npy","observed":"m.npy"},)"
+              R"("fixed":"fixed.npy","constraints":"rows.npz","solver":{"method":"schwarz","chunk":)" +
+              std::to_string(chunk) +
+              R"(,"local_rtol":1e-12,"rtol":1e-9,"maxiter":320)" + extra + "}}");
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'e');
+        op.output = dir / name;
+        auto result = parse_json(scroll_solve(config, op));
+        check(result.at("global_converged").boolean(), "e2e fixture did not converge");
+        check(parse_json(verify_sweeps(config, op.output, op.binary_sha256)).dump() == result.dump(),
+              "e2e fixture failed verification");
+        return load_array(op.output / result.at("field").str());
+    };
+    const Geometry geometry{{0, 0, 0}, {1, 1, 1}};
+    struct Audit { std::size_t foldback = 0, contaminated = 0, vertices = 0, excised = 0, cleared = 0; };
+    auto audit = [&](const Array& field) {
+        Audit a;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x + 1 < nx; ++x)
+                    if (field.data[idx(z, y, x + 1)] - field.data[idx(z, y, x)] <= 0) ++a.foldback;
+        const auto mask = guard_jumps(field, {}, 0.75, &a.excised);
+        for (double level : {1.0, 2.0, 3.0}) {
+            Mesh mesh;
+            try { mesh = extract_mesh(field, mask, geometry, level); }
+            catch (const std::exception&) { ++a.contaminated; continue; }  // a lost sheet also fails
+            Grid grid{{{1, mesh.vertices.size(), 3}, {}}, {{1, mesh.vertices.size(), 3}, {}},
+                      {{1, mesh.vertices.size()}, std::vector<double>(mesh.vertices.size(), 1.)}};
+            for (const auto& p : mesh.vertices) {
+                ++a.vertices;
+                if (std::lround(p[0] / 4.) != std::lround(level)) ++a.contaminated;
+                grid.xyz.data.insert(grid.xyz.data.end(), {p[0], p[1], p[2]});
+                grid.normals.data.insert(grid.normals.data.end(), {1., 0., 0.});
+            }
+            a.cleared += clear_render_offsets(grid, field, {}, geometry, 1., {-1., 0., 1.}, 0.5);
+        }
+        return a;
+    };
+    const auto plain_field = solve("plain", 4, "");
+    const auto guarded_field = solve("guarded", 4, R"(,"robust_delta":0.1,"min_normal_rate":0.5)");
+    const auto single_field = solve("guarded-single", 16, R"(,"robust_delta":0.1,"min_normal_rate":0.5)");
+    double max_parity_diff = 0.;
+    for (std::size_t k = 0; k < count; ++k)
+        max_parity_diff = std::max(max_parity_diff, std::abs(guarded_field.data[k] - single_field.data[k]));
+    check(max_parity_diff <= 1e-7, "e2e multi-block and single-block parity mismatch");
+    const auto before = audit(plain_field);
+    const auto after = audit(guarded_field);
+    std::cout << "zero_contamination_e2e BEFORE foldback=" << before.foldback
+              << " contaminated=" << before.contaminated << " cleared=" << before.cleared
+              << " | AFTER foldback=" << after.foldback << " contaminated=" << after.contaminated
+              << " vertices=" << after.vertices << " excised=" << after.excised
+              << " cleared=" << after.cleared << " parity_diff=" << max_parity_diff << '\n';
+    check(before.foldback > 0 && before.contaminated > 0, "e2e fixture did not contaminate without guards");
+    check(after.foldback == 0 && after.contaminated == 0 && after.vertices > 0 && after.cleared == 0,
+          "e2e guards left sheet contamination");
+    Grid over{{{1, 1, 3}, {4., 1.5, 1.5}}, {{1, 1, 3}, {1., 0., 0.}}, {{1, 1}, {1.}}};
+    check(clear_render_offsets(over, guarded_field, {}, geometry, 1., {-3., 3.}, 0.5) == 1,
+          "render clearance failed to clear over-reaching offset");
+}
+
+void fusion_benchmark(const Path& dir) {
+    fs::create_directories(dir);
+    constexpr std::size_t nz = 8, ny = 12, nx = 24, n = nz * ny * nx;
+    const auto idx = [&](std::size_t z, std::size_t y, std::size_t x) { return (z * ny + y) * nx + x; };
+
+    // Ground-truth cylindrical multi-wrap scroll scalar field (~6.7 turns around core).
+    std::vector<double> u_true(n);
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y)
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double r = std::hypot(double(x) - 2.0, double(y) - 6.0);
+                u_true[idx(z, y, x)] = r / 3.0;
+            }
+
+    // Two 12-voxel-overlapping tiles simulating a damaged winding band & localized overlap flip.
+    auto make_tile_npz = [&](const Path& out_npz, std::size_t x0, std::size_t wx, bool corrupt_overlap) {
+        const std::size_t m = nz * ny * wx;
+        Array tp{{nz, ny, wx}, std::vector<double>(m, 0.92)}, tph = tp;
+        Array tn{{nz, ny, wx, 3}, std::vector<double>(m * 3, 0.0)};
+        Array temb{{nz, ny, wx, 2}, std::vector<double>(m * 2, 0.0)};
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t xl = 0; xl < wx; ++xl) {
+                    const std::size_t x = x0 + xl;
+                    const std::size_t k = (z * ny + y) * wx + xl;
+                    const double dx = double(x) - 2.0, dy = double(y) - 6.0;
+                    const double r = std::hypot(dx, dy);
+                    double gx = r > 1e-6 ? dx / (3.0 * r * 12.0) : 0.0;
+                    double gy = r > 1e-6 ? dy / (3.0 * r * 12.0) : 0.0;
+                    const double gz = 0.0;
+                    double p = 0.92;
+                    double phi = u_true[idx(z, y, x)];
+                    // Damaged winding band at x in [9..10]: low probability + strong wrong-sign bias.
+                    if (x >= 9 && x <= 10) {
+                        p = 0.22;
+                        gx = -gx - 0.15;
+                        gy = -gy;
+                        phi = (x == 9) ? (u_true[idx(z, y, x)] + 1.4) : (u_true[idx(z, y, x)] - 1.4);
+                    }
+                    // Localized overlap flip in tile 1 (small enough that sync_tiles keeps signs={+1,+1}).
+                    if (corrupt_overlap && x >= 12 && x <= 13 && y >= 5 && y <= 6) {
+                        gx = 0.0;
+                        gy = 0.35 / 12.0;
+                        phi = 0.35 * double(y);
+                    }
+                    const double gnorm = std::hypot(gx, gy, gz);
+                    tn.data[3 * k] = gnorm > 0 ? gx / gnorm : 1.0;
+                    tn.data[3 * k + 1] = gnorm > 0 ? gy / gnorm : 0.0;
+                    tn.data[3 * k + 2] = gnorm > 0 ? gz / gnorm : 0.0;
+                    tp.data[k] = p;
+                    tph.data[k] = phi;
+                    const double th = 3.14159265358979323846 * u_true[idx(z, y, x)];
+                    temb.data[2 * k] = std::cos(th);
+                    temb.data[2 * k + 1] = std::sin(th);
+                }
+        std::string local, central;
+        auto add = [&](std::string key, const Array& arr) {
+            const auto member = key + ".npy";
+            const auto tmp = dir / ("tiletmp-" + member);
+            save_array(tmp, arr);
+            std::ifstream stream(tmp, std::ios::binary);
+            std::string data(std::istreambuf_iterator<char>(stream), {});
+            stream.close();
+            fs::remove(tmp);
+            const auto crc = crc32(0, reinterpret_cast<const Bytef*>(data.data()), static_cast<uInt>(data.size()));
+            const auto hdr = little(20, 2) + little(0, 8) + little(crc, 4) +
+                             little(data.size(), 4) + little(data.size(), 4) +
+                             little(member.size(), 2) + little(0, 2);
+            central += little(0x02014b50, 4) + little(20, 2) + hdr + little(0, 10) +
+                       little(local.size(), 4) + member;
+            local += little(0x04034b50, 4) + hdr + member + data;
+        };
+        add("surface_prob", tp);
+        add("normal_xyz", tn);
+        add("phase", tph);
+        add("embedding", temb);
+        std::ofstream(out_npz, std::ios::binary)
+            << local << central << little(0x06054b50, 4) << little(0, 4) << little(4, 2)
+            << little(4, 2) << little(central.size(), 4) << little(local.size(), 4) << little(0, 2);
+    };
+
+    make_tile_npz(dir / "t0.npz", 0, 18, false);
+    make_tile_npz(dir / "t1.npz", 6, 18, true);
+    write(dir / "manifest.json",
+          R"({"schema":"winding-tiles-v1","frame":"test/fusion","voxel_um":12,"spacing_xyz":[12,12,12],"tiles":[)"
+          R"({"id":"t0","path":"t0.npz","sha256":)" +
+              quote_json(file_hash(dir / "t0.npz")) +
+              R"(,"origin_xyz":[0,0,0],"shape_zyx":[8,12,18]},)"
+              R"({"id":"t1","path":"t1.npz","sha256":)" +
+              quote_json(file_hash(dir / "t1.npz")) +
+              R"(,"origin_xyz":[72,0,0],"shape_zyx":[8,12,18]}]})");
+
+    // Generate clean intra-wrap H & V fibre pairs (u_true(a) == u_true(b)) + realistic flaws.
+    struct PRec { float a[3], b[3], w; std::uint32_t tag; };
+    auto write_pairs = [&](const Path& path, bool attenuated_bridge) {
+        std::vector<PRec> recs;
+        auto push = [&](float ax, float ay, float az, float bx, float by, float bz, float pw, std::uint32_t lag) {
+            recs.push_back({{ax, ay, az}, {bx, by, bz}, pw, lag << 8});
+        };
+        // Clean intra-wrap circumferential H arcs & bridge chords around the damaged band.
+        for (std::size_t z = 1; z + 1 < nz; ++z) {
+            for (std::size_t y = 1; y + 2 < ny; ++y) {
+                for (std::size_t x = 4; x + 1 < nx; ++x) {
+                    const double r = std::hypot(double(x) - 2.0, double(y) - 6.0);
+                    if (r < 2.5) continue;
+                    const double th0 = std::atan2(double(y) - 6.0, double(x) - 2.0);
+                    const double dth = (x >= 7 && x <= 14) ? 0.42 : 0.25;
+                    const double th1 = th0 + dth;
+                    const double nx1 = 2.0 + r * std::cos(th1), ny1 = 6.0 + r * std::sin(th1);
+                    if (nx1 >= 0.5 && nx1 <= nx - 1.5 && ny1 >= 0.5 && ny1 <= ny - 1.5)
+                        push(float(x), float(y), float(z), float(nx1), float(ny1), float(z), 0.95F, 0);
+                }
+            }
+        }
+        // Clean axial V pairs along constant cylinder radius (u_true constant in Z).
+        for (std::size_t z = 0; z + 2 < nz; ++z)
+            for (std::size_t y = 1; y + 1 < ny; ++y)
+                for (std::size_t x = 4; x + 1 < nx; ++x)
+                    push(float(x), float(y), float(z), float(x), float(y), float(z + 2), 0.95F, 0);
+
+        // Flaw A: Cross-sheet jumpers in high-prob zone (dr = 1.8 => delta_phase = 0.6 >= 0.45), cut by winding_cuts.
+        for (std::size_t z = 1; z < 6; ++z)
+            for (std::size_t x : {5, 6, 15, 16, 18})
+                push(float(x), 6.0F, float(z), float(x) + 1.8F, 6.0F, float(z), 0.95F, 0);
+        // Flaw B: Damaged-band cross-sheet jumpers (left p=0.22 < 0.3 bypasses winding_cuts; crushed by robust_delta).
+        for (std::size_t z : {std::size_t{2}, std::size_t{3}, std::size_t{4}, std::size_t{5}})
+            for (std::size_t y : {std::size_t{4}, std::size_t{7}})
+                push(9.1F, float(y), float(z), 10.9F, float(y), float(z), 0.95F, 1);
+        // Flaw C: Long-lag serial-bridge false pairs spanning multiple wraps (0.90 before vs 0.28 after).
+        for (std::size_t z = 2; z < 6; ++z)
+            for (std::size_t y = 2; y < 10; ++y)
+                push(4.5F, float(y), float(z), 8.4F, float(y), float(z), attenuated_bridge ? 0.28F : 0.90F, 1);
+
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write("SPZPAIR1", 8);
+        for (const auto& pr : recs) out.write(reinterpret_cast<const char*>(&pr), 32);
+    };
+    write_pairs(dir / "pairs_before.bin", false);
+    write_pairs(dir / "pairs_after.bin", true);
+
+    auto eval_pipeline = [&](const std::string& tag, bool improved) {
+        const std::string wc_line = improved ? R"("winding_confidence_weights":true,)" : "";
+        const std::string pairs_file = improved ? "pairs_after.bin" : "pairs_before.bin";
+        const std::string fibre_opts = improved
+            ? R"(,"lag_scales":[1.0,0.25],"winding_cuts":true,"soft_phase_turns":0.25)"
+            : "";
+        const std::string robust_opts = improved ? R"(,"robust_delta":0.06)" : "";
+        const auto prep_cfg = dir / ("prep_" + tag + ".json");
+        write(prep_cfg,
+              R"({"schema":"sprezzatura-native-v1","frame":"test/fusion","calibration":"unit",)"
+              R"("sheet_step":1,"grid":{"shape_zyx":[8,12,24],"origin_xyz":[0,0,0],"spacing_xyz":[12,12,12]},)" +
+                  wc_line + R"("winding_manifest":"manifest.json",)"
+                  R"("fibres":{"fibre_pairs":")" +
+                  pairs_file + R"(","spacing_um":[12,12,12],"origin_um":[0,0,0],"weight":10.0,"min_weight":0.2,"lags":[0,1])" +
+                  fibre_opts + R"(},"solver":{"method":"schwarz","chunk":24,"local_rtol":1e-11,"rtol":1e-8,"maxiter":120)" +
+                  robust_opts + "}}");
+        RunOptions op;
+        op.binary_sha256 = std::string(64, 'f');
+        op.output = dir / ("prep-" + tag);
+        check(parse_json(scroll_prepare(prep_cfg, op)).at("status").str() == "COMPLETE", "fusion prep");
+        const auto solve_cfg = op.output / "complete/solve.json";
+        op.output = dir / ("solve-" + tag);
+        const auto rep = parse_json(scroll_solve(solve_cfg, op));
+        check(rep.at("global_converged").boolean(), "fusion solve failed to converge");
+        const auto field = load_array(op.output / rep.at("field").str());
+        double shift = 0;
+        for (std::size_t i = 0; i < n; ++i) shift += u_true[i] - field.data[i];
+        shift /= double(n);
+        double mse_all = 0, mse_dmg = 0, max_err = 0;
+        std::size_t cnt_dmg = 0;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double err = (field.data[idx(z, y, x)] + shift) - u_true[idx(z, y, x)];
+                    mse_all += err * err;
+                    max_err = std::max(max_err, std::abs(err));
+                    if (x >= 9 && x <= 14) {
+                        mse_dmg += err * err;
+                        ++cnt_dmg;
+                    }
+                }
+        return std::tuple{std::sqrt(mse_all / double(n)), std::sqrt(mse_dmg / double(cnt_dmg)), max_err,
+                          rep.at("stencil_rows").size_value()};
+    };
+
+    const auto [rmse_before, dmg_before, max_before, rows_before] = eval_pipeline("before", false);
+    const auto [rmse_after, dmg_after, max_after, rows_after] = eval_pipeline("after", true);
+    std::cout << std::setprecision(6)
+              << "[fusion-benchmark] BEFORE rmse_turns=" << rmse_before << " damaged_rmse=" << dmg_before
+              << " max_err=" << max_before << " rows=" << rows_before
+              << " | AFTER rmse_turns=" << rmse_after << " damaged_rmse=" << dmg_after
+              << " max_err=" << max_after << " rows=" << rows_after << '\n';
+    check(rmse_after < 0.45 * rmse_before && dmg_after < 0.45 * dmg_before,
+          "fusion improvements did not substantially reduce multi-sheet field RMSE");
+}
 } // namespace
 
 int main(int argc,char** argv) try {
@@ -1274,6 +1813,10 @@ int main(int argc,char** argv) try {
     preconditioned(tmp.dir/"policies");
     row_replay(tmp.dir/"replay",16385);
     malformed(tmp.dir/"invalid");
+    robust_sweeps(tmp.dir/"robust");
+    monotonicity_sweeps(tmp.dir/"monotone");
+    zero_contamination_e2e(tmp.dir/"e2e");
+    fusion_benchmark(tmp.dir/"fusion");
     return 0;
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

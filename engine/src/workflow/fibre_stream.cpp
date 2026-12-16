@@ -149,7 +149,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         require(s.border >= 8, "the ridge tracer needs a border of at least 8 samples");
         const auto [low, high] = std::minmax({s.spacing[0], s.spacing[1], s.spacing[2]});
         require(high <= 1.05*low, "the ridge tracer needs an isotropic sample pitch");
-        // Links and bridges measured on Paris 4 (docs/guides/field/native-ridge.md). Lengths are samples.
+        // Links and bridges measured on Paris 4 and fitted within the 32-sample block halo (`bridge_reach + bridge_tail <= 32`). Lengths are samples.
         auto& l = s.links;
         l.greedy = true;
         l.reach = 3.5;
@@ -158,14 +158,15 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         l.turn_degrees = 35;
         l.normal_degrees = 30;
         l.thin_lateral = 1.5;
-        l.dedup = 2;
+        l.dedup = 1.8;
         l.bridge_reach = 24;
         l.bridge_turn_degrees = 45;
-        l.bridge_lateral = .6;
-        l.bridge_off_plane = .3;
-        l.bridge_slack = 2;
-        l.bridge_tail = 12;
-        l.bridge_normal_degrees = 89;
+        l.bridge_lateral = .35;
+        l.bridge_off_plane = .15;
+        l.bridge_slack = 1.2;
+        l.bridge_tail = 8;
+        l.bridge_normal_degrees = 55;
+        l.bridge_kink_degrees = 40;
         if (j.has("sheet_spacing_um")) {
             s.sheet_spacing = j.at("sheet_spacing_um").number();
             require(std::isfinite(s.sheet_spacing) && s.sheet_spacing >= 4*high && s.sheet_spacing <= 2000,
@@ -202,7 +203,7 @@ template<class Body> void parallel(Index threads, Index count, Body&& body) {
     std::mutex guard;
     const auto run = [&] {
         try {
-            for (Index i; (i = next.fetch_add(1)) < count;) body(i);
+            for (Index i = 0; (i = next.fetch_add(1)) < count;) body(i);
         } catch (...) {
             std::lock_guard lock(guard);
             if (!error) error = std::current_exception();
@@ -327,6 +328,9 @@ struct Fragment {
     int family = 0;
     std::vector<Vec> points; // physical XYZ
     std::vector<float> trust;
+    std::vector<double> surv;
+    std::vector<float> bridge_floor;
+    std::vector<U8> bridged;
     bool open[2]{};
     Vec beyond[2]{};
 
@@ -341,6 +345,9 @@ struct Fragment {
     void turn() {
         std::reverse(points.begin(), points.end());
         std::reverse(trust.begin(), trust.end());
+        std::reverse(surv.begin(), surv.end());
+        std::reverse(bridge_floor.begin(), bridge_floor.end());
+        std::reverse(bridged.begin(), bridged.end());
         std::swap(open[0], open[1]);
         std::swap(beyond[0], beyond[1]);
     }
@@ -635,16 +642,20 @@ class Stream {
             return;
         }
         // Physical coordinates of the source, as the Qual curves have them.
-        const auto physical = [&](const RidgeNode& node) {
-            Vec q;
-            for (int d = 0; d < 3; ++d) q[d] = (double(node.position[d])+double(s.lo[2-d]))*s.spacing[d];
+        const auto physical_pos = [&](const double p[3]) {
+            Vec q{};
+            for (int d = 0; d < 3; ++d) q[std::size_t(d)] = (p[d] + double(s.lo[2 - d])) * s.spacing[std::size_t(d)];
             return q;
+        };
+        const auto physical = [&](const RidgeNode& node) {
+            const double p[3]{double(node.position[0]), double(node.position[1]), double(node.position[2])};
+            return physical_pos(p);
         };
         std::vector<QualCurve> curves;
         // The least link confidence of each chain point, by its position.
         struct Hash {
             std::size_t operator()(const Vec& q) const {
-                std::uint64_t h = 1469598103934665603ull, bits;
+                std::uint64_t h = 1469598103934665603ull, bits = 0;
                 for (double v : q) {
                     std::memcpy(&bits, &v, 8);
                     h = (h^bits)*1099511628211ull;
@@ -653,26 +664,181 @@ class Stream {
                 return std::size_t(h);
             }
         };
-        std::unordered_map<Vec, float, Hash> confidence;
+        std::unordered_map<Vec, float, Hash> confidence, bridge_min;
+        std::unordered_map<Vec, double, Hash> survival;
+        std::unordered_map<Vec, U8, Hash> bridge_flag;
         std::vector<std::vector<float>> trust;
+        const double cos_lim = std::cos(35.0 * 3.14159265358979323846 / 180.0);
+        const double sin_lim = std::sqrt(1.0 - cos_lim * cos_lim);
         for (int f = 0; f < 2; ++f) {
             const auto chains = ridge_chains(nodes[f], s.links, &trust);
             for (std::size_t c = 0; c < chains.size(); ++c) {
                 const auto& chain = chains[c];
                 QualCurve curve;
                 curve.family = f;
-                double length = 0;
                 for (std::size_t k = 0; k < chain.size(); ++k) {
                     const auto i = chain[k];
-                    curve.points.push_back(physical(nodes[f][i]));
-                    confidence[curve.points.back()] = trust[c][k];
-                    if (curve.points.size() > 1) {
-                        const auto& p = curve.points[curve.points.size()-2];
-                        const auto& q = curve.points.back();
-                        length += std::hypot(q[0]-p[0], q[1]-p[1], q[2]-p[2]);
+                    if (k > 0) {
+                        const RidgeNode& prev_n = nodes[f][chain[k - 1]];
+                        const RidgeNode& cur_n = nodes[f][i];
+                        double d[3]{};
+                        for (int dim = 0; dim < 3; ++dim)
+                            d[dim] = double(cur_n.position[dim]) - double(prev_n.position[dim]);
+                        const double gap = std::hypot(d[0], d[1], d[2]);
+                        if (gap > s.links.reach) {
+                            const auto dir_fallback = [&](const float* raw_t) {
+                                std::array<double, 3> out{double(raw_t[0]), double(raw_t[1]), double(raw_t[2])};
+                                const double norm = std::hypot(out[0], out[1], out[2]);
+                                if (norm > 1e-9) {
+                                    for (double& v : out) v /= norm;
+                                } else {
+                                    out = {d[0] / gap, d[1] / gap, d[2] / gap};
+                                }
+                                if (out[0] * d[0] + out[1] * d[1] + out[2] * d[2] < 0.0)
+                                    for (double& v : out) v = -v;
+                                return out;
+                            };
+                            std::size_t idx_back = k - 1;
+                            double arc_back = 0.0;
+                            while (idx_back > 0 && arc_back < s.links.bridge_tail) {
+                                const RidgeNode& p0 = nodes[f][chain[idx_back - 1]];
+                                const RidgeNode& p1 = nodes[f][chain[idx_back]];
+                                const double step_d = std::hypot(double(p1.position[0]) - double(p0.position[0]),
+                                                                 double(p1.position[1]) - double(p0.position[1]),
+                                                                 double(p1.position[2]) - double(p0.position[2]));
+                                if (step_d > s.links.reach) break;
+                                arc_back += step_d;
+                                --idx_back;
+                            }
+                            const RidgeNode& tail_back = nodes[f][chain[idx_back]];
+                            double v_prev[3]{double(prev_n.position[0]) - double(tail_back.position[0]),
+                                             double(prev_n.position[1]) - double(tail_back.position[1]),
+                                             double(prev_n.position[2]) - double(tail_back.position[2])};
+                            double l_prev = std::hypot(v_prev[0], v_prev[1], v_prev[2]);
+                            std::array<double, 3> u_prev{};
+                            if (l_prev > 1e-6) {
+                                u_prev = {v_prev[0] / l_prev, v_prev[1] / l_prev, v_prev[2] / l_prev};
+                            } else {
+                                l_prev = 0.0;
+                                u_prev = dir_fallback(prev_n.direction);
+                            }
+
+                            std::size_t idx_fwd = k;
+                            double arc_fwd = 0.0;
+                            while (idx_fwd + 1 < chain.size() && arc_fwd < s.links.bridge_tail) {
+                                const RidgeNode& p0 = nodes[f][chain[idx_fwd]];
+                                const RidgeNode& p1 = nodes[f][chain[idx_fwd + 1]];
+                                const double step_d = std::hypot(double(p1.position[0]) - double(p0.position[0]),
+                                                                 double(p1.position[1]) - double(p0.position[1]),
+                                                                 double(p1.position[2]) - double(p0.position[2]));
+                                if (step_d > s.links.reach) break;
+                                arc_fwd += step_d;
+                                ++idx_fwd;
+                            }
+                            const RidgeNode& tail_fwd = nodes[f][chain[idx_fwd]];
+                            double v_cur[3]{double(tail_fwd.position[0]) - double(cur_n.position[0]),
+                                            double(tail_fwd.position[1]) - double(cur_n.position[1]),
+                                            double(tail_fwd.position[2]) - double(cur_n.position[2])};
+                            double l_cur = std::hypot(v_cur[0], v_cur[1], v_cur[2]);
+                            std::array<double, 3> u_cur{};
+                            if (l_cur > 1e-6) {
+                                u_cur = {v_cur[0] / l_cur, v_cur[1] / l_cur, v_cur[2] / l_cur};
+                            } else {
+                                l_cur = 0.0;
+                                u_cur = dir_fallback(cur_n.direction);
+                            }
+
+                            const bool swap_end = std::lexicographical_compare(
+                                cur_n.position, cur_n.position + 3, prev_n.position, prev_n.position + 3);
+                            const RidgeNode& a = swap_end ? cur_n : prev_n;
+                            const RidgeNode& b = swap_end ? prev_n : cur_n;
+                            double chord[3]{};
+                            for (int dim = 0; dim < 3; ++dim)
+                                chord[dim] = (double(b.position[dim]) - double(a.position[dim])) / gap;
+                            const std::array<double, 3> u_a = swap_end ? std::array<double, 3>{-u_cur[0], -u_cur[1], -u_cur[2]} : u_prev;
+                            const std::array<double, 3> u_b = swap_end ? std::array<double, 3>{-u_prev[0], -u_prev[1], -u_prev[2]} : u_cur;
+                            const double l_a = swap_end ? l_cur : l_prev;
+                            const double l_b = swap_end ? l_prev : l_cur;
+                            const auto align_tan = [&](const std::array<double, 3>& raw_t) {
+                                std::array<double, 3> dir = raw_t;
+                                const double norm = std::hypot(dir[0], dir[1], dir[2]);
+                                if (!(norm > 1e-9)) return std::array<double, 3>{chord[0], chord[1], chord[2]};
+                                for (double& v : dir) v /= norm;
+                                double dot_c = dir[0] * chord[0] + dir[1] * chord[1] + dir[2] * chord[2];
+                                if (dot_c < 0.0) {
+                                    for (double& v : dir) v = -v;
+                                    dot_c = -dot_c;
+                                }
+                                if (dot_c < cos_lim) {
+                                    double perp[3]{};
+                                    double pn = 0.0;
+                                    for (int dim = 0; dim < 3; ++dim) {
+                                        perp[dim] = dir[std::size_t(dim)] - dot_c * chord[dim];
+                                        pn += perp[dim] * perp[dim];
+                                    }
+                                    pn = std::sqrt(pn);
+                                    if (pn > 1e-9) {
+                                        for (int dim = 0; dim < 3; ++dim)
+                                            dir[std::size_t(dim)] = cos_lim * chord[dim] + sin_lim * (perp[dim] / pn);
+                                    } else {
+                                        dir = {chord[0], chord[1], chord[2]};
+                                    }
+                                }
+                                return dir;
+                            };
+                            const std::array<double, 3> raw_ta{
+                                gap * u_a[0] + l_a * chord[0],
+                                gap * u_a[1] + l_a * chord[1],
+                                gap * u_a[2] + l_a * chord[2],
+                            };
+                            const std::array<double, 3> raw_tb{
+                                gap * u_b[0] + l_b * chord[0],
+                                gap * u_b[1] + l_b * chord[1],
+                                gap * u_b[2] + l_b * chord[2],
+                            };
+                            const auto ta = align_tan(raw_ta);
+                            const auto tb = align_tan(raw_tb);
+                            const int steps = std::max(2, int(std::ceil(gap / 2.0)));
+                            const float bridge_w = std::min(trust[c][k - 1], trust[c][k]);
+                            const float clamped_bw = std::clamp(bridge_w, 0.0f, 1.0f);
+                            const double step_surv = std::pow(double(clamped_bw), 1.0 / double(steps - 1));
+                            std::vector<Vec> mid;
+                            mid.reserve(std::size_t(steps - 1));
+                            for (int st = 1; st < steps; ++st) {
+                                const double u = double(st) / double(steps);
+                                const double u2 = u * u, u3 = u2 * u;
+                                const double h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+                                const double h10 = u3 - 2.0 * u2 + u;
+                                const double h01 = -2.0 * u3 + 3.0 * u2;
+                                const double h11 = u3 - u2;
+                                const double p_samp[3]{
+                                    h00 * double(a.position[0]) + h10 * gap * ta[0] + h01 * double(b.position[0]) +
+                                        h11 * gap * tb[0],
+                                    h00 * double(a.position[1]) + h10 * gap * ta[1] + h01 * double(b.position[1]) +
+                                        h11 * gap * tb[1],
+                                    h00 * double(a.position[2]) + h10 * gap * ta[2] + h01 * double(b.position[2]) +
+                                        h11 * gap * tb[2],
+                                };
+                                mid.push_back(physical_pos(p_samp));
+                            }
+                            if (swap_end) std::reverse(mid.begin(), mid.end());
+                            for (const Vec& mp : mid) {
+                                curve.points.push_back(mp);
+                                confidence[mp] = bridge_w;
+                                survival[mp] = step_surv;
+                                bridge_min[mp] = clamped_bw;
+                                bridge_flag[mp] = 1;
+                            }
+                        }
                     }
+                    const Vec pt = physical(nodes[f][i]);
+                    curve.points.push_back(pt);
+                    confidence[pt] = trust[c][k];
+                    survival[pt] = 1.0;
+                    bridge_min[pt] = 1.0f;
+                    bridge_flag[pt] = 0;
                 }
-                if (length >= s.lock.min_length) curves.push_back(std::move(curve));
+                if (curve.points.size() >= 2) curves.push_back(std::move(curve));
             }
         }
         // A kink of more than 50 degrees over 69.12 micrometres on each side splits a fibre.
@@ -701,6 +867,12 @@ class Stream {
                     fragment.points.push_back(curve.points[i]);
                     const auto found = confidence.find(curve.points[i]);
                     fragment.trust.push_back(found == confidence.end() ? 0 : found->second);
+                    const auto found_surv = survival.find(curve.points[i]);
+                    fragment.surv.push_back(found_surv == survival.end() ? 1.0 : found_surv->second);
+                    const auto found_floor = bridge_min.find(curve.points[i]);
+                    fragment.bridge_floor.push_back(found_floor == bridge_min.end() ? 1.0f : found_floor->second);
+                    const auto found_flag = bridge_flag.find(curve.points[i]);
+                    fragment.bridged.push_back(found_flag == bridge_flag.end() ? 0 : found_flag->second);
                 }
                 if (i < count) {
                     fragment.open[1] = true;
@@ -726,6 +898,13 @@ class Stream {
     void publish(Fragment& f, Totals& local, std::string& bytes, std::string& pairs) const {
         const auto count = f.points.size();
         if (count < 2) return;
+        double total_length = 0.0;
+        for (Index i = 1; i < count; ++i) {
+            const auto& p = f.points[i - 1];
+            const auto& q = f.points[i];
+            total_length += std::hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+        }
+        if (!(total_length >= s.lock.min_length)) return;
         if (f.points.back() < f.points.front()) f.turn();
         const std::uint32_t n = std::uint32_t(count);
         bytes.push_back(char(f.family));
@@ -744,15 +923,29 @@ class Stream {
         ++local.fibres[f.family];
         local.points[f.family] += n;
         local.length[f.family] += arc.back();
-        // Pairs of one lag do not overlap. The weight is the least confidence between the two points.
+        // Pairs of one lag do not overlap. The weight is the least point confidence,
+        // scaled by cumulative multiplicative survival across any serial bridges.
         for (Index k = 0; k < s.pair_lags.size(); ++k) {
             const double lag = s.pair_lags[k];
             if (arc.back() < lag) break;
             Index a = 0;
-            float weight = f.trust[0];
+            float min_trust = f.trust[0];
+            double prod_surv = 1.0;
+            double min_bridge = 1.0;
+            Index bridges = f.bridged[0] ? 1 : 0;
             for (Index i = 1; i < count; ++i) {
-                weight = std::min(weight, f.trust[i]);
+                min_trust = std::min(min_trust, f.trust[i]);
+                prod_surv *= f.surv[i];
+                if (f.bridged[i]) {
+                    if (!f.bridged[i - 1]) ++bridges;
+                    min_bridge = std::min(min_bridge, double(f.bridge_floor[i]));
+                }
                 if (arc[i]-arc[a] < lag) continue;
+                float weight = min_trust;
+                if (bridges >= 2 && min_bridge < 1.0) {
+                    const double ratio = min_bridge > 0.0 ? std::min(1.0, prod_surv / min_bridge) : 0.0;
+                    weight = float(std::clamp(double(min_trust) * ratio, 0.0, 1.0));
+                }
                 const std::uint32_t tag = std::uint32_t(f.family) | std::uint32_t(k) << 8;
                 pairs.append(reinterpret_cast<const char*>(&xyz[3*a]), 12);
                 pairs.append(reinterpret_cast<const char*>(&xyz[3*i]), 12);
@@ -760,7 +953,10 @@ class Stream {
                 pairs.append(reinterpret_cast<const char*>(&tag), 4);
                 ++local.pairs[k];
                 a = i;
-                weight = f.trust[i];
+                min_trust = f.trust[i];
+                prod_surv = 1.0;
+                min_bridge = 1.0;
+                bridges = f.bridged[i] ? 1 : 0;
             }
         }
     }
@@ -788,6 +984,9 @@ class Stream {
                     if (side == 1) other->turn();
                     f.points.insert(f.points.end(), other->points.begin(), other->points.end());
                     f.trust.insert(f.trust.end(), other->trust.begin(), other->trust.end());
+                    f.surv.insert(f.surv.end(), other->surv.begin(), other->surv.end());
+                    f.bridge_floor.insert(f.bridge_floor.end(), other->bridge_floor.begin(), other->bridge_floor.end());
+                    f.bridged.insert(f.bridged.end(), other->bridged.begin(), other->bridged.end());
                     f.open[1] = other->open[1];
                     f.beyond[1] = other->beyond[1];
                     ++local.joins;
@@ -811,7 +1010,16 @@ class Stream {
             require(deflateInit2(&stream, 1, Z_DEFLATED, MAX_WBITS, 8, Z_RLE) == Z_OK, "cannot initialize deflater");
             scratch.resize(core_bytes());
         }
-        struct End { z_stream* stream; bool live; ~End() { if (live) deflateEnd(stream); } } end{&stream, pack_cores};
+        struct End {
+            z_stream* stream = nullptr;
+            bool live = false;
+            End(z_stream* s_in, bool is_live) : stream(s_in), live(is_live) {}
+            End(const End&) = delete;
+            End& operator=(const End&) = delete;
+            End(End&&) = delete;
+            End& operator=(End&&) = delete;
+            ~End() { if (live) deflateEnd(stream); }
+        } end{&stream, pack_cores};
         std::vector<Reply> one;
         for (;;) {
             one.clear();
@@ -1141,7 +1349,7 @@ public:
                 }
                 if (seconds(mark) >= 15) {
                     mark = Clock::now();
-                    std::fprintf(stderr, "fibres: layer %zu of %zu, %llu windows predicted, %llu air, %.0f s\n",
+                    (void)std::fprintf(stderr, "fibres: layer %zu of %zu, %llu windows predicted, %llu air, %.0f s\n",
                                  layer+1, layers.size(), static_cast<unsigned long long>(predicted.load()),
                                  static_cast<unsigned long long>(air.load()), seconds(begin));
                 }
@@ -1174,8 +1382,8 @@ public:
         output.close();
         if (with_pairs) pair_output.close();
         const auto real = [](double x) {
-            char text[64];
-            std::snprintf(text, sizeof text, "%.3f", x);
+            char text[64]{};
+            (void)std::snprintf(text, sizeof text, "%.3f", x);
             return Json(Json::Number{text});
         };
         const auto whole = [](std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); };
@@ -1310,8 +1518,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         if (files) {
             Json::Object times;
             for (const auto& [key, seconds] : stages) {
-                char value[64];
-                std::snprintf(value, sizeof value, "%.3f", seconds);
+                char value[64]{};
+                (void)std::snprintf(value, sizeof value, "%.3f", seconds);
                 times[key] = Json(Json::Number{value});
             }
             Json::Object summary;
@@ -1326,8 +1534,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const bool with_pairs = fs::exists(out/"pairs.partial");
     if (with_pairs) fs::rename(out/"pairs.partial", out/"pairs.bin");
 
-    char text[64];
-    std::snprintf(text, sizeof text, "%.3f", load);
+    char text[64]{};
+    (void)std::snprintf(text, sizeof text, "%.3f", load);
     report["schema"] = Json(std::string("sprezzatura-fibres-receipt-v1"));
     report["status"] = Json(std::string("TRACED"));
     report["config_sha256"] = Json(s.digest);

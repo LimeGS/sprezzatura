@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wf/slabs.hpp"
 #include "wf/turn.hpp"
 #include "wf/arrays.hpp"
 
@@ -8,10 +9,12 @@
 namespace wf::flow::slabs {
 struct Volume {
     ArrayReader source;
-    std::optional<ArrayReader> support;
+    std::optional<ArrayReader> support, target;
     Shape size{};
-    Volume(const Path& field, const Path& mask);
+    Volume(const Path& field, const Path& mask, const SlabGuardOptions& guard = {});
     TurnField read(std::size_t start, std::size_t end) const;
+    TurnField read_guarded(std::size_t start, std::size_t end, const Geometry& geometry,
+                           const SlabGuardOptions& guard, std::size_t* excised = nullptr) const;
 };
 
 // Intersections on an exact node use (id,id). All other keys are ordered

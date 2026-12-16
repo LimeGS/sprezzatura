@@ -25,6 +25,23 @@ diagonal intersections and a different topology from Lewiner marching
 cubes. Do not reuse historical mesh or render receipts. Real-scroll
 geometry, coverage and physical alignment require independent evaluation.
 
+### Surface cell guards
+
+`guard_jumps(field, mask, max_cell_span)` clears the support of all eight
+corners of each fully supported cell whose field range exceeds
+`max_cell_span`. `guard_surface_cells` adds an optional geometry, `[Z, Y, X, 3]`
+`target` array and `min_target_cosine` threshold in [-1, 1]. It also clears
+cells where the trilinear gradient at the cell centre has nonzero target mean
+and either zero gradient norm or cosine below `min_target_cosine`. Pass the
+result to `extract_mesh` or `extract_turn`.
+
+The recipe keys `surface.jump_guard_turns` (scaling `sheet_step`) and
+`surface.min_target_cosine` work in both resident extraction and `slab_cells`
+streaming. Solved recipes use the prepared target automatically; imported or
+merged fields require `surface.target`. The mesh report adds `excised_nodes`
+when either guard is set. Without these keys, extraction and receipts do not
+change.
+
 ## Parameterization and sampling
 
 `flatten` selects two boundary pins per connected component by farthest
@@ -33,7 +50,9 @@ with a matrix-free Jacobi PCG solver and checks the recomputed free residual
 against a relative tolerance of 1e-12. The budget is four iterations per
 vertex plus 32, capped at 16,384. Closed components first require a cut.
 A single scale per chart restores the sum of unique XYZ edge lengths.
-A rigid rotation and translation orient and separate the charts.
+A rigid rotation and translation orient and separate the charts. `lscm_face_stretch`
+returns the per-triangle conformal Jacobian distortion of one connected disk
+before overlap rejection, reporting infinity for collapsed or inverted triangles.
 
 An accepted chart has finite counterclockwise UV triangles and no detected
 nonlocal contact or overlap. The nominal distortion limit at the 95th

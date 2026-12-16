@@ -145,7 +145,7 @@ Features Backbone::forward(const Tensor& input) const {
     const std::array<std::size_t, 3> cells{s.d/8, s.h/8, s.w/8};
     x = b.tokens(b.apply(final_proj, x), prefix_values, prefix_tokens);
     for (const auto& t : blocks) {
-        Tensor y = b.apply(t.qkv, [&] {
+        Tensor y = b.benchmark_apply(t.qkv, [&] {
             auto normed = b.concatenate({x});
             b.channel_norm(normed, t.norm1_weight, t.norm1_bias, TOKEN_EPS, Act::none);
             return normed;
@@ -156,7 +156,7 @@ Features Backbone::forward(const Tensor& input) const {
         b.add(x, y, t.gamma1, Act::none);
         y = b.concatenate({x});
         b.channel_norm(y, t.norm2_weight, t.norm2_bias, TOKEN_EPS, Act::none);
-        y = b.apply(t.fc2, b.gated(b.apply(t.fc1, y)));
+        y = b.benchmark_apply(t.fc2, b.gated(b.benchmark_apply(t.fc1, y)));
         b.add(x, y, t.gamma2, Act::none);
     }
     b.channel_norm(x, norm_weight, norm_bias, TOKEN_EPS, Act::none);

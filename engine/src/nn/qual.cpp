@@ -103,7 +103,7 @@ QualNet::QualNet(Backend& backend, const std::map<std::string, Array>& weights) 
 }
 
 Tensor QualNet::run(const Unit& unit, const Tensor& x, Act act) const {
-    auto y = b.apply(unit.conv, x);
+    auto y = (&unit == &stem) ? b.apply(unit.conv, x) : b.benchmark_apply(unit.conv, x);
     if (unit.norm) b.group_norm(y, y.shape.c, unit.weight, unit.bias, EPS, act, SLOPE);
     else if (act != Act::none) b.activate(y, act, SLOPE);
     return y;

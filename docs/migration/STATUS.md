@@ -3,6 +3,12 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native precision benchmark
+
+The [CPU pilot](../guides/field/native-quant-bench.md) compares FP8 Qual V2
+and NVFP4 winding-surface V2 with native BF16 on three PHercParis4 cubes.
+The NN module passed six isolated CTest cases. CUDA and release qualification remain open.
+
 ## C++20 engine Wave-2 hardening · 15 December 2026
 
 Implemented Wave-2 mission-critical hardening items 7–12 and `engine/src/nn/` audit fixes against `main` `cf6ab212` without touching `components/`, `studio/`, `provenance/`, or `docs/specification.lock.json`. Added `WF_TSAN`, `WF_COVERAGE`, `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS`; removed global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leaks with concurrent stream testing in `engine/tests/sdk.cpp`; added descriptor-confined I/O (`engine/src/workflow/safe_io.hpp`) + `engine/tests/safe_io.cpp`; cleaned `-Wconversion -Wsign-conversion -Werror` across hardened targets with zero numerical changes; added `.clang-tidy` + `tools/ci/run_clang_tidy.py`; added 7 parser fuzz harnesses under `engine/fuzz/`; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving static library/SDK ABI compatibility; added `tools/ci/run_coverage.py` (`make coverage-native`), CI workflow checks in `.github/workflows/ci-fast.yml` and `.github/workflows/migration.yml`, and [C++20 coding standards](../ref/coding-standards.md).

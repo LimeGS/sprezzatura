@@ -58,3 +58,13 @@ if(BUILD_TESTING)
   wf_flags(nn_test)
   add_test(NAME nn COMMAND nn_test)
 endif()
+
+# Offline precision study. Keep the benchmark out of the installed worker.
+add_executable(sprezzatura-nn-quant quant_bench.cpp)
+target_link_libraries(sprezzatura-nn-quant PRIVATE wf_nn)
+wf_flags(sprezzatura-nn-quant)
+wf_strict_conversions(sprezzatura-nn-quant)
+set_target_properties(sprezzatura-nn-quant PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+if(BUILD_TESTING)
+  add_test(NAME nn-quant COMMAND sprezzatura-nn-quant selftest)
+endif()

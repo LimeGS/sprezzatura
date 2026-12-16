@@ -74,6 +74,12 @@ struct WindingNodes {
 class Backend {
 public:
     virtual ~Backend() = default;
+    // Optional input transform for the offline precision benchmark.
+    std::function<Tensor(const Tensor&)> benchmark_input;
+    Tensor benchmark_apply(const Layer& layer, const Tensor& x) {
+        if (benchmark_input) return apply(layer, benchmark_input(x));
+        return apply(layer, x);
+    }
     virtual std::string describe() const = 0;
 
     // Parameters.

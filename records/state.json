@@ -1,4 +1,11 @@
 {
+  "nn_quant_benchmark": {
+    "base": "77988d694a326aa98b2c4e32af5dbe604b36973e",
+    "guide": "docs/guides/field/native-quant-bench.md",
+    "scope": "CPU, three PHercParis4 cubes at side 64, native BF16 reference",
+    "isolated_nn_ctest_passed": 6,
+    "cuda_verified": false
+  },
   "engine_hardening_wave2": {
     "date": "2026-12-15",
     "base": "cf6ab21286763801c7878c4535b7c94205e17926",

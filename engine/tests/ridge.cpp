@@ -140,7 +140,140 @@ void run() {
             }
         check(shape(mixed, ridge_chains(mixed)) == expected, "node order changes the chains");
     }
+    // The tuned options of the fibre stream: greedy links, lateral thinning, dedup and bridges.
+    RidgeOptions tuned;
+    tuned.greedy = true;
+    tuned.reach = 3.5;
+    tuned.lateral = .5;
+    tuned.off_plane = .2;
+    tuned.turn_degrees = 35;
+    tuned.normal_degrees = 30;
+    tuned.thin_lateral = 1.5;
+    tuned.dedup = 2;
+    tuned.bridge_reach = 24;
+    tuned.bridge_turn_degrees = 45;
+    tuned.bridge_lateral = .6;
+    tuned.bridge_off_plane = .3;
+    tuned.bridge_slack = 2;
+    tuned.bridge_tail = 12;
+    tuned.bridge_normal_degrees = 89;
+    // Greedy links follow one fibre in order, as the mutual picks do.
+    {
+        RidgeOptions o;
+        o.greedy = true;
+        const auto nodes = line(0, 0, 0, 40);
+        const auto chains = ridge_chains(nodes, o);
+        check(chains.size() == 1 && chains[0].size() == 40, "greedy single fibre");
+    }
+    // A parallel track 0.6 samples beside a fibre is thinned away laterally: one chain.
+    {
+        auto nodes = line(0, 0, 0, 40);
+        for (int x = 0; x < 40; ++x) nodes.push_back(node(x+.3, .6, 0, .9f));
+        RidgeOptions o;
+        o.greedy = true;
+        o.thin_lateral = 1;
+        const auto chains = ridge_chains(nodes, o);
+        check(chains.size() == 1 && chains[0].size() == 40, "lateral thinning");
+        for (const auto i : chains[0]) check(i < 40, "weaker track kept");
+    }
+    // A bridge joins two collinear pieces across a gap of 9 samples, not across one sheet.
+    {
+        auto nodes = line(0, 0, 0, 20);
+        const auto rest = line(0, 0, 28, 50);
+        nodes.insert(nodes.end(), rest.begin(), rest.end());
+        auto chains = ridge_chains(nodes, tuned);
+        check(chains.size() == 1 && chains[0].size() == 42, "bridge across a gap");
+        for (std::size_t k = 1; k < chains[0].size(); ++k)
+            check(std::abs(nodes[chains[0][k]].position[0]-nodes[chains[0][k-1]].position[0]) <= 9.01f, "bridge order");
+        auto sheets = line(0, 0, 0, 20);
+        const auto above = line(0, 11, 28, 50);  // next sheet along the normal Z
+        sheets.insert(sheets.end(), above.begin(), above.end());
+        check(ridge_chains(sheets, tuned).size() == 2, "bridge across a sheet");
+        auto beside = line(0, 0, 0, 20);
+        const auto lane = line(14, 0, 28, 50);  // a lane 14 samples aside, beyond 0.6 of the gap plus 2
+        beside.insert(beside.end(), lane.begin(), lane.end());
+        check(ridge_chains(beside, tuned).size() == 2, "bridge across lanes");
+    }
+    // Dedup splits a duplicate track that overlaps a longer chain, and a bridge joins what is left.
+    {
+        auto nodes = line(0, 0, 0, 60);
+        for (int x = 40; x < 90; ++x) nodes.push_back(node(x, 3, 0));  // overlaps x 40..59 three samples aside
+        RidgeOptions o = tuned;
+        o.bridge_reach = 0;
+        o.dedup = 4;
+        const auto chains = ridge_chains(nodes, o);
+        std::size_t covered = 0;
+        for (const auto& chain : chains) covered += chain.size();
+        check(chains.size() == 2 && covered < 110, "dedup");
+    }
+    // The tuned chains do not depend on the order of the nodes or the signs of the axes.
+    {
+        std::vector<RidgeNode> nodes;
+        std::mt19937 random(11);
+        std::uniform_real_distribution<double> jitter(-.05, .05);
+        for (int lane = 0; lane < 6; ++lane)
+            for (int layer = 0; layer < 4; ++layer)
+                for (int x = 0; x < 60; ++x)
+                    if ((x+7*lane+3*layer)%23 > 2)
+                        nodes.push_back(node(x+jitter(random), 7*lane+jitter(random), 11*layer+jitter(random),
+                                             float(1+jitter(random))));
+        const auto expected = shape(nodes, ridge_chains(nodes, tuned));
+        check(expected.size() == 24, "tuned fixture chains");
+        auto mixed = nodes;
+        std::shuffle(mixed.begin(), mixed.end(), random);
+        for (std::size_t i = 0; i < mixed.size(); i += 2)
+            for (int d = 0; d < 3; ++d) {
+                mixed[i].direction[d] *= -1;
+                if (i%3 == 0) mixed[i].normal[d] *= -1;
+            }
+        check(shape(mixed, ridge_chains(mixed, tuned)) == expected, "node order changes the tuned chains");
+    }
+    // The kink cut splits an L-shaped curve once and leaves a straight one.
+    {
+        std::vector<QualCurve> curves(2);
+        for (int x = 0; x <= 100; ++x) curves[0].points.push_back({double(x), 0, 0});
+        for (int y = 1; y <= 100; ++y) curves[0].points.push_back({100, double(y), 0});
+        for (int x = 0; x <= 200; ++x) curves[1].points.push_back({double(x), 50, 0});
+        check(ridge_kink_cut(curves, 10, 50) == 1 && curves.size() == 3, "kink cut");
+    }
+    // The consensus cut: fibres on sheets 11 apart with crossing fibres. A fibre that moves
+    // to the next sheet halfway is cut there. Without the move nothing is cut.
+    {
+        const auto scene = [](bool jump) {
+            std::vector<QualCurve> curves;
+            for (int sheet = 0; sheet < 4; ++sheet) {
+                for (int lane = 0; lane < 6; ++lane) {
+                    QualCurve along{0, {}};
+                    for (int t = 0; t <= 200; ++t) along.points.push_back({double(t), 8.*lane, 11.*sheet});
+                    curves.push_back(along);
+                }
+                for (int lane = 0; lane < 25; ++lane) {
+                    QualCurve across{1, {}};
+                    for (int t = -10; t <= 50; ++t) across.points.push_back({8.*lane+4, double(t), 11.*sheet+3});
+                    curves.push_back(across);
+                }
+            }
+            if (jump) {
+                QualCurve jumper{0, {}};
+                for (int t = 0; t <= 200; ++t) jumper.points.push_back({double(t), 20, t < 100 ? 11. : 22.});
+                curves.push_back(jumper);
+            }
+            return curves;
+        };
+        RidgeConsensus o;
+        o.spacing = 11;
+        auto clean = scene(false);
+        check(ridge_consensus_cut(clean, o) == 0, "consensus cut on clean sheets");
+        auto jumped = scene(true);
+        check(ridge_consensus_cut(jumped, o) == 1, "consensus cut misses a sheet jump");
+        bool split = true;
+        for (const auto& curve : jumped)
+            if (curve.family == 0 && curve.points.front()[1] == 20 && curve.points.front()[2] != curve.points.back()[2])
+                split = false;
+        check(split, "jumper not split");
+    }
     check(ridge_chains({}).empty(), "empty input");
+    reject([] { RidgeOptions o; o.bridge_reach = 10; o.bridge_turn_degrees = 95; ridge_chains(std::vector<RidgeNode>{}, o); });
     reject([] { RidgeOptions o; o.reach = 0; ridge_chains(std::vector<RidgeNode>{}, o); });
     reject([] { RidgeOptions o; o.thin = 3; ridge_chains(std::vector<RidgeNode>{}, o); });
     reject([] {

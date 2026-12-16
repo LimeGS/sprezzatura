@@ -63,6 +63,8 @@ struct Settings {
     std::string tracer = "ridge";
     bool ridge = true;
     RidgeOptions links;
+    // Distance between neighbouring sheets in micrometres, for the ridge consensus cut.
+    double sheet_spacing = 105.6;
     // Arc lengths in micrometres of the same-fibre pairs that the ridge tracer writes.
     std::vector<double> pair_lags{250, 500, 1000, 2000};
     SheetLock lock;
@@ -82,7 +84,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock","source_check","tracer","pair_lags_um"};
+            "sheet_lock","source_check","tracer","pair_lags_um","sheet_spacing_um"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
@@ -147,6 +149,28 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         require(s.border >= 8, "the ridge tracer needs a border of at least 8 samples");
         const auto [low, high] = std::minmax({s.spacing[0], s.spacing[1], s.spacing[2]});
         require(high <= 1.05*low, "the ridge tracer needs an isotropic sample pitch");
+        // Links and bridges measured on Paris 4 (docs/guides/field/native-ridge.md). Lengths are samples.
+        auto& l = s.links;
+        l.greedy = true;
+        l.reach = 3.5;
+        l.lateral = .5;
+        l.off_plane = .2;
+        l.turn_degrees = 35;
+        l.normal_degrees = 30;
+        l.thin_lateral = 1.5;
+        l.dedup = 2;
+        l.bridge_reach = 24;
+        l.bridge_turn_degrees = 45;
+        l.bridge_lateral = .6;
+        l.bridge_off_plane = .3;
+        l.bridge_slack = 2;
+        l.bridge_tail = 12;
+        l.bridge_normal_degrees = 89;
+        if (j.has("sheet_spacing_um")) {
+            s.sheet_spacing = j.at("sheet_spacing_um").number();
+            require(std::isfinite(s.sheet_spacing) && s.sheet_spacing >= 4*high && s.sheet_spacing <= 2000,
+                    "sheet spacing must lie between four samples and 2 mm");
+        }
         if (j.has("pair_lags_um")) {
             s.pair_lags.clear();
             for (const auto& lag : j.at("pair_lags_um").array()) {
@@ -160,6 +184,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         }
     } else {
         require(!j.has("pair_lags_um"), "pair lags need the ridge tracer");
+        require(!j.has("sheet_spacing_um"), "the sheet spacing needs the ridge tracer");
         s.pair_lags.clear();
     }
     if (j.has("precision")) s.precision = j.at("precision").str();
@@ -290,7 +315,7 @@ Index reflect(std::int64_t i, Index length) {
 struct Totals {
     std::array<std::uint64_t,2> fibres{}, points{};
     std::array<double,2> length{}; // micrometres
-    std::uint64_t seeds = 0, no_normal = 0, off_plane = 0, drift = 0, consensus = 0, skipped = 0;
+    std::uint64_t seeds = 0, no_normal = 0, off_plane = 0, drift = 0, consensus = 0, skipped = 0, kinks = 0;
     std::uint64_t blocks = 0, empty_blocks = 0;
     std::uint64_t joins = 0, open_ends = 0;
     std::array<std::uint64_t,8> pairs{};
@@ -650,47 +675,13 @@ class Stream {
                 if (length >= s.lock.min_length) curves.push_back(std::move(curve));
             }
         }
+        // A kink of more than 50 degrees over 69.12 micrometres on each side splits a fibre.
+        local.kinks = ridge_kink_cut(curves, 69.12, 50.);
         if (s.lock.enabled && s.lock.consensus && !curves.empty()) {
-            // The audit reads the normal of the nearest node within three cells of four samples.
-            constexpr double cell = 4;
-            std::unordered_map<std::uint64_t, std::vector<const RidgeNode*>> grid;
-            const auto key = [&](double x, double y, double z) {
-                const auto part = [&](double v) { return std::uint64_t(std::int64_t(std::floor(v/cell))+(1 << 20)) & 0x1fffff; };
-                return part(x) << 42 | part(y) << 21 | part(z);
-            };
-            for (const auto& family : nodes)
-                for (const auto& node : family) grid[key(node.position[0], node.position[1], node.position[2])].push_back(&node);
-            const auto normal = [&](const Vec& q, Vec& out) {
-                double p[3];
-                for (int d = 0; d < 3; ++d) p[d] = q[d]/s.spacing[d]-double(s.lo[2-d]);
-                const RidgeNode* best = nullptr;
-                double nearest = 36;
-                for (int dx = -1; dx <= 1; ++dx)
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dz = -1; dz <= 1; ++dz) {
-                            const auto found = grid.find(key(p[0]+cell*dx, p[1]+cell*dy, p[2]+cell*dz));
-                            if (found == grid.end()) continue;
-                            for (const auto* node : found->second) {
-                                double square = 0;
-                                for (int d = 0; d < 3; ++d) square += (node->position[d]-p[d])*(node->position[d]-p[d]);
-                                if (square < nearest) {
-                                    nearest = square;
-                                    best = node;
-                                }
-                            }
-                        }
-                if (!best) return false;
-                // One orientation for all normals: the largest component is positive.
-                int major = 0;
-                for (int d = 1; d < 3; ++d)
-                    if (std::abs(best->normal[d]) > std::abs(best->normal[major])) major = d;
-                const double sign = best->normal[major] < 0 ? -1 : 1;
-                for (int d = 0; d < 3; ++d) out[d] = sign*best->normal[d];
-                return true;
-            };
-            std::size_t cuts = 0;
-            curves = sheet_neighbour_cut(std::move(curves), normal, s.lock, &cuts);
-            local.consensus = cuts;
+            RidgeConsensus consensus;
+            consensus.spacing = s.sheet_spacing;
+            consensus.passes = 3;
+            local.consensus = ridge_consensus_cut(curves, consensus);
         }
         // Each run of owned points is a fragment. A link to a point of another block opens its end.
         for (const auto& curve : curves) {
@@ -1021,6 +1012,7 @@ class Stream {
             totals.off_plane += local.off_plane;
             totals.drift += local.drift;
             totals.consensus += local.consensus;
+            totals.kinks += local.kinks;
             totals.skipped += local.skipped;
             totals.blocks += local.blocks;
             totals.empty_blocks += local.empty_blocks;
@@ -1200,6 +1192,7 @@ public:
         cut["off_plane"] = whole(totals.off_plane);
         cut["drift"] = whole(totals.drift);
         cut["consensus"] = whole(totals.consensus);
+        cut["kinks"] = whole(totals.kinks);
         win["total"] = whole(window_count());
         win["air"] = whole(air.load());
         win["predicted"] = whole(predicted.load());

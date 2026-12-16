@@ -168,7 +168,7 @@ WF_NN_FN void eigenvector3(const double* s, double value, double* out) {
 
 // Measures one candidate voxel of one family. Writes twelve values: the centre
 // XYZ, the fibre direction, the sheet normal, the strength, the width along the
-// normal and flags (1 contact, 2 other family stronger). `keep` is 0 for a
+// normal and flags (1 contact, 2 other family stronger, 8 weak normal). `keep` is 0 for a
 // voxel that is no ridge centre.
 struct MeasureRidge {
     const float *own, *other;      // blurred probability of this and of the other family
@@ -188,7 +188,7 @@ struct MeasureRidge {
         const float t[3]{float(vector[0]), float(vector[1]), float(vector[2])};
         for (int k = 0; k < 6; ++k) a[k] = slab[Size(k)*v+voxel];
         eigenvalues3(a, values);
-        if (!(values[2] >= double(slab_ratio)*(values[1] < 1e-12 ? 1e-12 : values[1]))) return;
+        const bool weak = !(values[2] >= double(slab_ratio)*(values[1] < 1e-12 ? 1e-12 : values[1]));
         eigenvector3(a, values[2], vector);
         float n[3]{float(vector[0]), float(vector[1]), float(vector[2])};
         const float along = n[0]*t[0]+n[1]*t[1]+n[2]*t[2];
@@ -245,7 +245,7 @@ struct MeasureRidge {
         }
         record[9] = s0;
         record[10] = extent;
-        record[11] = float((touching ? 1 : 0) + (stronger ? 2 : 0));
+        record[11] = float((touching ? 1 : 0) + (stronger ? 2 : 0) + (weak ? 8 : 0));
         keep[i] = 1;
     }
 };

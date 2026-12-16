@@ -67,7 +67,7 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         // The usual width is the lower median over the nodes without a contact.
         std::vector<float> clear;
         for (Size i = 0; i < kept.size(); ++i)
-            if (!(int(nodes[12*i+11]) & 1)) clear.push_back(nodes[12*i+10]);
+            if (!(int(nodes[12*i+11]) & 9)) clear.push_back(nodes[12*i+10]);
         float reference = 0;
         if (!clear.empty()) {
             const auto middle = clear.begin() + std::ptrdiff_t((clear.size()-1)/2);
@@ -76,7 +76,9 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         }
         for (Size i = 0; i < kept.size(); ++i) {
             const float* r = &nodes[12*i];
-            if (int(r[11]) || r[10] > o.fused*reference) continue;
+            const int code = int(r[11]) + (r[10] > o.fused*reference ? 4 : 0);
+            // A weak normal (flag 8) is kept as measured when weak_normal is set.
+            if (code && !(code == 8 && o.weak_normal)) continue;
             flow::RidgeNode node;
             for (int k = 0; k < 3; ++k) {
                 node.position[k] = r[k];

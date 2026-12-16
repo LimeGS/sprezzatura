@@ -20,17 +20,24 @@ the whole window at the source pitch. All lengths are samples.
 2. The fibre direction is the least axis of the structure tensor of one
    family, with a sigma of 2.
 3. The sheet normal is the main axis of the structure tensor of the
-   vertical minus the horizontal probability, with a sigma of 6. The main
-   axis must dominate the next axis by a factor of 2. The worker makes the
-   normal perpendicular to the direction.
+   vertical minus the horizontal probability, with a sigma of 6. The worker
+   makes the normal perpendicular to the direction. A main axis that does
+   not dominate the next axis by a factor of 2 gives a weak normal.
 4. A node is a sample of the core whose blurred probability is at least
    0.25 and is a maximum along the normal and along the lateral axis. A
    quadratic fit moves the node to the ridge.
 5. The worker reads the profile along the normal up to 5.2 samples. A
    second rise marks a contact with another fibre of the family. A profile
    1.5 times wider than the median of the window marks fused fibres.
-6. The worker drops a node that has no normal, a contact, a fused
-   profile or a stronger probability of the other family.
+6. The worker drops a node that has a contact, a fused profile or a
+   stronger probability of the other family. The native worker keeps a
+   node with a weak normal and sends that normal. The PyTorch worker
+   drops it.
+
+On the Paris 4 crop of the [benchmark](../models/fibre-quality.md), nodes
+with a weak normal were a third of all nodes. Without them the nodes lay
+within 2 samples of 53 % of the human fibre length. With them they lay
+within 2 samples of 84 %.
 
 A node holds its position, direction, normal and strength as ten FP32
 values. The dense probabilities stay on the device.
@@ -53,7 +60,27 @@ Each node has two sides along its direction. On each side it picks the
 nearest node that meets every limit. A link exists only if both nodes
 pick each other. Each node then has at most one link on each side, so
 the links form open chains. A chain is a fibre. No link crosses a gap
-wider than the reach, and no rule joins two chain ends.
+wider than the reach.
+
+Further options change the links. All are off by default. The fibre
+stream sets them to the values in the right column.
+
+| Option | Stream | Meaning |
+| --- | --- | --- |
+| `greedy` | on | Every link that both nodes admit, cheapest first. A side takes its first link. The cost is the length times 2 minus the confidence. |
+| `reach`, `lateral`, `off_plane` | 3.5, 0.5, 0.2 | As above. |
+| `turn_degrees`, `normal_degrees` | 35, 30 | As above. |
+| `thin_lateral` | 1.5 | A weaker node within this lateral distance and half a sample along a stronger parallel node is dropped. |
+| `dedup` | 2 | Chains are taken longest first. A node within this distance of a kept chain is removed. This splits duplicate tracks of one fibre. |
+| `bridge_reach` | 24 | A bridge joins two chain ends across a gap up to this length. 0 disables bridges. |
+| `bridge_turn_degrees` | 45 | Largest angle between the two end directions. |
+| `bridge_lateral`, `bridge_off_plane`, `bridge_slack` | 0.6, 0.3, 2 | Largest offset across the end direction and along the end normal: the share of the gap plus the slack. |
+| `bridge_tail` | 12 | Arc length of the chain that gives the direction of an end. |
+| `bridge_normal_degrees` | 89 | Largest angle between the two end normals. |
+| `bridge_kink_degrees` | 90 | Largest angle between an end direction and the gap. |
+
+Both ends must admit a bridge. The bridges are a greedy matching, cheapest
+first, and a bridge never closes a loop.
 
 The chains depend on the nodes and their order only. They do not depend
 on the sign of a direction or of a normal.
@@ -69,10 +96,21 @@ links.
 The stream keeps the nodes of each window that lie in the samples that
 the window owns. A trace block reads the nodes of its cells and its halo,
 builds the chains of each family and drops chains shorter than
-`min_length` of the sheet lock, 150 micrometres. With `sheet_lock` the
-[neighbour consensus](native-qual-workflow.md#lock-traces-to-a-sheet)
-cuts a chain that shifts along the normal against its neighbours. The
-normal at a point is the normal of the nearest node within 6 samples.
+`min_length` of the sheet lock, 150 micrometres. `ridge_kink_cut` then
+splits a fibre where the chords over 69.12 micrometres before and after
+a point turn by more than 50 degrees.
+
+With `sheet_lock`, `ridge_consensus_cut` cuts each fibre where its
+neighbours of both families shift along the sheet normal. It follows
+the consensus of the benchmark. The normal at a sample is the cross
+product of the fibre direction and the mean direction of the crossing
+neighbours within 2.5 sheet spacings. The shift is the median change of
+the offsets of the common neighbours over 3 sheet spacings of arc. A
+shift above half a sheet spacing, sustained over one spacing, is a sheet
+change. The cut lies where the shift over 4 sheet steps is largest. The
+cut runs three passes. The recipe key `sheet_spacing_um` sets the
+spacing, by default 105.6 micrometres (11 samples of 9.6 micrometres
+on Paris 4).
 
 ## Join the blocks
 
@@ -113,11 +151,20 @@ The next byte is the index of the lag in `pairs.lags_um` of the receipt.
   not set them or the link options.
 * The pair weight has no calibration against real sheet changes.
 * No field solver reads `pairs.bin` yet.
-* The tracer bridges no gap. Weak signal gives shorter fibres.
+* The link and bridge values were tuned on one Paris 4 crop of 512
+  samples at 9.6 micrometres. Other scrolls and pitches have no
+  measurement.
+* Bridges, dedup and the cuts act inside one trace block and its halo.
+  The halo of 16 cells (32 samples) is narrower than the consensus
+  reach of 2.5 sheet spacings plus 3 spacings of arc. Near block faces
+  the cut sees fewer neighbours and the joins can leave more open ends.
+* The consensus cut uses the same measurement as the benchmark's
+  consensus jumps. That benchmark key then no longer checks the tracer
+  independently. On the human fibres the same measurement found 145 to
+  168 jumps per metre, see the [benchmark](../models/fibre-quality.md).
 * The median width of step 5 is a value of one window.
 * On seven synthetic scenes with known layers (outside this repository)
-  the stream gave no sheet change. No real scan, real checkpoint or GPU
-  supports the tracer.
+  the stream gave no sheet change.
 
 ## Checks
 

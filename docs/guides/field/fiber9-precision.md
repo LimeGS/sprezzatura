@@ -4,7 +4,8 @@
 experimental fibre detector. It has a separate worker, model ID, checkpoint
 format and experiment directory. No result changes the published Qual or
 Winding hash lists. The [precision guide](native-precision.md) describes
-the original benchmark.
+the original benchmark. The [training module index](../../../tools/fiber9q/README.md)
+lists the Python entry points and tests.
 
 ## Scope and acceptance
 

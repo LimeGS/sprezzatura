@@ -74,6 +74,10 @@ struct SurfaceRecipe {
     bool recover_head=false;  ///< Recover the head of a turn.
     bool recover_tail=false;  ///< Recover the tail of a turn.
     std::size_t slab_cells=0;  ///< Cells per Z slab for bounded extraction. Zero disables slabs.
+    double jump_guard_turns=0;  ///< Excise cells whose field range exceeds this many sheets. Zero disables the guard.
+    std::optional<double> min_target_cosine;  ///< Minimum cosine between grad field and target. Empty disables the guard.
+    Source target;  ///< Optional target gradient [Z,Y,X,3] for standalone field surface guards.
+    double max_sheet_fraction=0;  ///< Clear pixels whose offsets exceed this fraction of the local sheet spacing. Zero disables clearance.
 };
 /// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.
 struct Recipe {
@@ -110,7 +114,11 @@ struct Recipe {
     Vec fibre_pair_spacing{0,0,0};  ///< XYZ spacing of the fibre pair grid in micrometres (`spacing_um`).
     double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
     std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
+    std::vector<double> fibre_pair_lag_scales;  ///< Optional weight multipliers per lag (`lag_scales`).
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
+    bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
+    bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
+    double unobserved_weight = 1.e-3f;  ///< Winding weight of unsupported nodes in (0, 1] (`unobserved_weight`).
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).
@@ -124,9 +132,11 @@ struct Recipe {
     double fibre_weight = 3;  ///< Weight of fibre constraints (`fibres.weight`).
     int downsample = 2;  ///< Qual downsample factor, 2 or 4 (`fibres.downsample`).
     std::size_t max_pairs = 1U<<20;  ///< Largest number of AFV pairs (`fibres.max_pairs`).
-    bool winding_cuts = false;  ///< Cut AFV pairs at suspected winding changes (`fibres.winding_cuts`).
+    bool winding_cuts = false;  ///< Cut AFV or fibre-stream pairs at suspected winding changes (`fibres.winding_cuts`).
     double cut_phase_turns = 0.45;  ///< Phase difference in turns that cuts a pair (`fibres.cut_phase_turns`).
     double cut_min_cosine = 0.25;  ///< Smallest embedding cosine that keeps a pair (`fibres.cut_min_cosine`).
+    double soft_phase_turns = 0;  ///< Optional phase ramp start for soft fibre-pair winding cuts (`fibres.soft_phase_turns`).
+    bool path_cuts = false;  ///< Integrate the winding phase along fibre-pair chords (`fibres.path_cuts`).
     std::optional<Geometry> prior_geometry;  ///< Geometry of the prior field.
     std::string join = "overlap";  ///< Merge join: `overlap`, `coarse` or `none` (`merge.join`).
     std::size_t overlap = 0;  ///< Tile overlap in nodes (`merge.overlap`).

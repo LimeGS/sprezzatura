@@ -264,8 +264,9 @@ public:
         }
     }
 
-    void restrict_to(const Crop& crop,Rows& output) const {
-        if (pages.empty()) return output.stencils(crop,resident);
+    void restrict_to(const Crop& crop,Rows& output,std::span<const double> local_x={},
+                     std::span<const double> local_fixed={}) const {
+        if (pages.empty()) return output.stencils(crop,resident,nullptr,local_x,local_fixed);
         auto touches=[&](const Archive& a,Index i) {
             for (Index j=i*width;j<(i+1)*width;++j)
                 if (a.original[j] && crop.local(a.nodes[j])!=SIZE_MAX) return true;
@@ -284,7 +285,7 @@ public:
         // Append directly to the local CSR in source order. Never accumulate
         // the original fixed-width rows or exterior buffers across pages.
         for (const auto& page:pages) if (page.intersects(crop) || page.contains(groups))
-            output.stencils(crop,load(page),&groups);
+            output.stencils(crop,load(page),&groups,local_x,local_fixed);
     }
 };
 

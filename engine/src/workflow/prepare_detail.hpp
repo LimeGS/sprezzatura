@@ -2,6 +2,7 @@
 
 #include "wf/observations.hpp"
 #include <functional>
+#include <span>
 
 namespace wf::flow::prep {
 
@@ -19,7 +20,8 @@ struct Summary {
     double concentration=0, fallback=0;
     void accumulate(const Record&, Shape, std::size_t node, bool winding);
     void finish(bool winding);
-    bool project(Record&, Shape, std::size_t node, const Geometry&, double step, int sign) const;
+    bool project(Record&, Shape, std::size_t node, const Geometry&, double step, int sign,
+                 bool confidence_weights = false, double unobserved_weight = 1.e-3f) const;
 };
 
 double threshold(std::vector<double> samples, const std::string& dtype);
@@ -41,6 +43,23 @@ struct Moments {
 };
 void cache_tile(const WindingTile&,const Geometry&,const WriteRecord&);
 double feather(Shape at,Shape shape,Shape lo);
-std::vector<int> sync_tiles(std::size_t count,std::vector<Edge> edges);
+// Robust sign synchronisation discards overlap nodes where either tile has a
+// surface probability below 0.2 and squares the probability product, so
+// confident sheet nodes dominate the agreement score.
+double robust_weight(double pa,double pb);
+// Probability-weighted sums for the cylindrical outward coherence of one tile
+// in the XY plane. Coordinates and normals use the same XY frame.
+struct Radial {
+    double weight=0,x=0,y=0,nx=0,ny=0,magnitude=0;
+    void add(double px,double py,double vx,double vy,double w);
+};
+// Per-tile coherence in [-1,1] between the summed normal and the outward
+// direction from the global weighted centroid. Tiles without mass give zero.
+std::vector<double> outward_coherence(std::span<const Radial> tiles);
+// When `outward` is not empty, every tile with |coherence| >= 0.6 is tied to a
+// virtual gauge node with weight 0.05 times the median absolute edge weight
+// times its coherence. Each component keeps its smallest tile index positive.
+std::vector<int> sync_tiles(std::size_t count,std::vector<Edge> edges,
+                            std::span<const double> outward = {});
 
 } // namespace wf::flow::prep

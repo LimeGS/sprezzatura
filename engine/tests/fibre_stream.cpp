@@ -580,6 +580,57 @@ void cases(const Path& root, const Path& exe) {
                                   "cpu,cpu,cpu");
         same(canonical(again), canonical(blocks), "ridge stream depends on the schedule");
     }
+    // Serial bridges attenuate pair weight multiplicatively across 2+ gaps while
+    // keeping 0- and 1-bridge pair weights unchanged and preserving block invariance.
+    {
+        Volume bv{64, 64, 128, std::vector<U8>(64 * 64 * 128, 0)};
+        const auto put_seg = [&](std::size_t y, std::size_t x0, std::size_t x1) {
+            for (std::size_t x = x0; x <= x1; ++x)
+                bv.data[(16 * 64 + y) * 128 + x] = 250;
+        };
+        put_seg(12, 4, 58); // 0 bridges
+        put_seg(28, 4, 20);
+        put_seg(29, 27, 58); // 1 bridge (dx=7, dy=1)
+        put_seg(44, 4, 18);
+        put_seg(45, 26, 39);
+        put_seg(44, 47, 86); // 2 identical bridges (dx=8, dy=+1 then dy=-1), crossing x=64 boundary
+        write_npy(root / "bridges.npy", bv);
+        auto [b1, r1] = run(R"("ct":"bridges.npy",)" + ridge + R"("trace_block":512,"trace_halo":0,"tracers":1,"pair_lags_um":[380])",
+                            "cpu");
+        auto [b2, r2] = run(R"("ct":"bridges.npy",)" + ridge + R"("trace_block":32,"trace_halo":16,"tracers":4,"pair_lags_um":[380])",
+                            "cpu");
+        (void)b1;
+        (void)b2;
+        auto load_p = [&](int idx) {
+            std::ifstream in(root / ("run" + std::to_string(idx)) / "pairs.bin", std::ios::binary);
+            const std::string all((std::istreambuf_iterator<char>(in)), {});
+            check(all.size() >= 8 && all.substr(0, 8) == "SPZPAIR1" && (all.size() - 8) % 32 == 0,
+                  "bridge pairs file");
+            std::vector<std::string> recs;
+            for (std::size_t pos = 8; pos < all.size(); pos += 32) recs.push_back(all.substr(pos, 32));
+            std::sort(recs.begin(), recs.end());
+            return recs;
+        };
+        const auto p_multi = load_p(serial - 1);
+        const auto p_single = load_p(serial - 2);
+        check(p_multi == p_single && r1.at("block_faces").at("open_ends").size_value() == 0 &&
+              r2.at("block_faces").at("open_ends").size_value() == 0,
+              "bridge pairs changed across trace blocks");
+        double w0 = -1, w1 = -1, w2 = -1;
+        for (const auto& rec : p_single) {
+            float v[7];
+            std::memcpy(v, rec.data(), 28);
+            const double ymid = 0.5 * (double(v[1]) + double(v[4]));
+            if (std::abs(ymid - 12.0) < 2.0) w0 = v[6];
+            else if (std::abs(ymid - 28.5) < 2.0) w1 = v[6];
+            else if (std::abs(ymid - 44.5) < 2.0 && std::min(v[0], v[3]) < 15.0f &&
+                     std::max(v[0], v[3]) > 47.0f)
+                w2 = v[6];
+        }
+        check(std::abs(w0 - 1.0) < 1e-5 && w1 > 0.25 && w1 < 0.99 &&
+              w2 > 0.25 && w2 < w1 - 0.05 && std::abs(w2 - w1 * w1) < 0.08,
+              "multiplicative serial bridge survival weight mismatch");
+    }
     const auto refuse = [&](const std::string& body, const Path& worker, const Path& file) {
         std::ofstream(config) << R"({"schema":"sprezzatura-fibres-v1","spacing_xyz":[8,8,8],"ct":"ct.npy",)"
                               << small << body << "}";

@@ -1,6 +1,7 @@
 #include "afv_detail.hpp"
 #include "edge_samples.hpp"
 #include "stencil_fold.hpp"
+#include "winding_cut.hpp"
 #include "../solvers/gauge.hpp"
 #include "wf/sampling.hpp"
 #include <sys/resource.h>
@@ -12,6 +13,7 @@
 namespace wf::flow {
 namespace {
 using namespace afv_detail;
+using winding_cut_detail::TileView;
 
 bool clip(Vec& a, Vec& b, Vec upper) {
     double enter = 0, leave = 1;
@@ -88,99 +90,6 @@ void fragments(Vec a, Vec b, Vec upper, const Support& mask, Fragment&& emit) {
         }
     }
     if (start) emit(*start, b);
-}
-
-struct TileView {
-    const AfvTile& tile;
-    PhysicalGrid grid{};
-
-    TileView(const AfvTile& input, Shape shape) : tile(input) {
-        const auto& dims = tile.probability.shape;
-        require(dims.size() == 3 && dims == tile.phase.shape, "invalid AFV winding tile shape");
-        Index n = 1;
-        for (Index k = 0; k < 3; ++k) {
-            require(dims[k] >= 2 && dims[k] <= shape[k] &&
-                    tile.offset_zyx[k] <= shape[k] - dims[k], "AFV winding tile outside grid");
-            n *= dims[k];
-            grid.shape[k] = dims[k];
-            grid.origin[2-k] = double(tile.offset_zyx[k]);
-            grid.spacing[2-k] = 1;
-        }
-        require(tile.probability.data.size() == n && tile.phase.data.size() == n,
-                "invalid AFV winding tile data");
-        for (auto p : tile.probability.data) require(p >= 0 && p <= 1, "invalid AFV surface probability");
-        for (auto p : tile.phase.data) checked(p);
-        if (auto f = tile.feather) {
-            require(f->shape == dims && f->data.size() == n, "invalid AFV feather shape");
-            for (auto v : f->data) require(checked(v) >= 0, "negative AFV feather");
-        }
-        if (auto e = tile.embedding) {
-            require(!tile.embedding_at, "duplicate AFV embedding sources");
-            require(e->shape.size() == 4 && std::equal(dims.begin(), dims.end(), e->shape.begin())
-                    && e->shape[3] && e->data.size() / n == e->shape[3] && e->data.size() % n == 0,
-                    "invalid AFV embedding shape");
-            for (double v : e->data) checked(v);
-        }
-    }
-};
-
-double sample(const Array& array, const Stencil& stencil, Index channel = 0, Index width = 1) {
-    double result = 0;
-    for (auto [id,w] : stencil) result += w * array.data[id*width + channel];
-    return checked(result);
-}
-
-std::vector<double> sample_embedding(const AfvTile& tile, const Stencil& stencil) {
-    std::vector<double> values;
-    if (auto e = tile.embedding) {
-        values.resize(e->shape.back());
-        for (Index k=0; k<values.size(); ++k)
-            values[k]=sample(*e,stencil,k,values.size());
-    } else {
-        for (auto [id,w] : stencil) {
-            if (!w) continue;
-            const auto vector=tile.embedding_at(id);
-            if (values.empty()) values.resize(vector.size());
-            require(!values.empty() && vector.size()==values.size(),"invalid sampled embedding");
-            for (Index k=0; k<values.size(); ++k) values[k]+=w*checked(vector[k]);
-        }
-    }
-    return values;
-}
-
-// Choose a single prediction tile for both endpoints. Differences within a
-// tile are insensitive to the component's global sign and level.
-bool jump(Vec a, Vec b, const std::vector<TileView>& tiles, const AfvOptions& options) {
-    const AfvTile* best = nullptr;
-    double score = -1;
-    Stencil left{}, right{};
-    for (const auto& view : tiles) {
-        auto x = view.grid.point_stencil(a), y = view.grid.point_stencil(b);
-        if (!x || !y) continue;
-        auto f = view.tile.feather;
-        double strength = f ? std::min(sample(*f, *x), sample(*f, *y)) : 1;
-        if (strength <= score) continue;
-        best = &view.tile;
-        score = strength;
-        left = *x;
-        right = *y;
-    }
-    if (!best || sample(best->probability,left) < 0.3 || sample(best->probability,right) < 0.3)
-        return false;
-    auto delta = std::abs(checked(sample(best->phase,left) - sample(best->phase,right)));
-    if (delta >= options.cut_phase_turns) return true;
-    if ((!best->embedding && !best->embedding_at) || delta < 0.25) return false;
-    const auto l = sample_embedding(*best,left), r = sample_embedding(*best,right);
-    require(l.size()==r.size(),"inconsistent sampled embeddings");
-    double aa = 0, bb = 0, ab = 0;
-    for (Index k = 0; k < l.size(); ++k) {
-        double x = l[k], y = r[k];
-        aa += x*x;
-        bb += y*y;
-        ab += x*y;
-    }
-    double x = std::sqrt(checked(aa)), y = std::sqrt(checked(bb));
-    return x > 1e-6 && y > 1e-6 && checked(ab) / x / y < options.cut_min_cosine;
 }
 
 class Sampler {
@@ -536,7 +445,8 @@ static Constraints collect(const Path& file, Shape shape, const Geometry& geomet
             if (a==b) return;
             bool reaches_end=false;
             fragments(a, b, upper, support, [&](Vec left, Vec right) {
-                if (!tiles.empty() && jump(map_point(left), map_point(right), tiles, options)) {
+                if (!tiles.empty() && winding_cut_detail::jump(map_point(left), map_point(right), tiles,
+                                                                 options.cut_phase_turns, options.cut_min_cosine)) {
                     if (!pass) ++cuts;
                     flush();
                 } else if (!pass) {

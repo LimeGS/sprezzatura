@@ -334,8 +334,77 @@ void exercise(const Path& root) {
     auto run_w=[&]{return parse_json(scroll_prepare(wf,op));};
     check(run_w().at("status").str()=="COMPLETE","empty winding");
     compare(op.output,winding(prob,normal,phase,geo,2,-1));
+
+    // Continuous confidence weights: disk scroll_prepare must match resident winding() and winding_tiles().
+    op.output=root/"winding-conf";
+    const auto wf_conf=recipe(root,"winding_conf",
+        R"("winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","sign":-1,"confidence_weights":true})");
+    check(parse_json(scroll_prepare(wf_conf,op)).at("status").str()=="COMPLETE","winding confidence prepare");
+    check(read_json(op.output/"PREPARE.json").at("confidence_weights").boolean(),"missing confidence_weights flag");
+    compare(op.output,winding(prob,normal,phase,geo,2,-1,true));
+    {
+        // Overlapping 2-tile mosaic on the same [3,5,65] lattice with partial local cancellation.
+        auto tile_dir=root/"tiles";
+        fs::create_directory(tile_dir);
+        auto make_npz=[&](const std::string& name,std::size_t w,bool flip_row1) {
+            Array tp{{3,5,w},std::vector<double>(3*5*w,0.85)}, tph=tp;
+            Array tn{{3,5,w,3},std::vector<double>(3*5*w*3,0.0)};
+            const std::size_t x0=(name=="t0.npz") ? 0 : 28;
+            for (std::size_t z=0;z<3;++z)
+                for (std::size_t y=0;y<5;++y)
+                    for (std::size_t x=0;x<w;++x) {
+                        const std::size_t k=(z*5+y)*w+x;
+                        const double v=0.125*double(x0+x)-0.3*double(y);
+                        const bool flip=flip_row1 && y==1 && x<12;
+                        tph.data[k]=flip ? (10.0-v) : v;
+                        tn.data[3*k]=flip ? -1.0 : 1.0;
+                        if (x%11==3) tp.data[k]=0.05;
+                    }
+            auto le=[](std::size_t value,int bytes) {
+                std::string out;
+                for (int i=0;i<bytes;++i,value>>=8) out+=static_cast<char>(value&255);
+                return out;
+            };
+            std::string body,dir_bytes;
+            auto add=[&](std::string member,const Array& arr) {
+                member+=".npy";
+                const auto tmp=tile_dir/"tmp.npy";
+                save_array(tmp,arr);
+                std::ifstream in(tmp,std::ios::binary);
+                std::string bytes(std::istreambuf_iterator<char>(in),{});
+                in.close();
+                fs::remove(tmp);
+                const auto crc=crc32(0,reinterpret_cast<const Bytef*>(bytes.data()),static_cast<uInt>(bytes.size()));
+                const auto hdr=le(20,2)+le(0,8)+le(crc,4)+le(bytes.size(),4)+le(bytes.size(),4)+le(member.size(),2)+le(0,2);
+                dir_bytes+=le(0x02014b50,4)+le(20,2)+hdr+le(0,10)+le(body.size(),4)+member;
+                body+=le(0x04034b50,4)+hdr+member+bytes;
+            };
+            add("surface_prob",tp);
+            add("normal_xyz",tn);
+            add("phase",tph);
+            std::ofstream(tile_dir/name,std::ios::binary)
+                <<body<<dir_bytes<<le(0x06054b50,4)<<le(0,4)<<le(3,2)<<le(3,2)<<le(dir_bytes.size(),4)<<le(body.size(),4)<<le(0,2);
+            return std::tuple{tp,tn,tph};
+        };
+        const auto [p0,n0,ph0]=make_npz("t0.npz",40,false);
+        const auto [p1,n1,ph1]=make_npz("t1.npz",37,true);
+        std::ofstream(tile_dir/"manifest.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tiles":[)"
+            <<R"({"id":"t0","path":"t0.npz","sha256":)"<<quote_json(file_hash(tile_dir/"t0.npz"))
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"t1.npz","sha256":)"<<quote_json(file_hash(tile_dir/"t1.npz"))
+            <<R"(,"origin_xyz":[66,20,-5],"shape_zyx":[3,5,37]}]})";
+        op.output=root/"mosaic-conf";
+        const auto mf=recipe(root,"mosaic_conf",
+            R"("winding_manifest":"tiles/manifest.json","winding_confidence_weights":true)");
+        check(parse_json(scroll_prepare(mf,op)).at("status").str()=="COMPLETE","mosaic confidence prepare");
+        const WindingTile expected_tiles[]{{p0,n0,ph0,{0,0,0}},{p1,n1,ph1,{0,0,28}}};
+        compare(op.output,winding_tiles(expected_tiles,{3,5,nx},geo,2,nullptr,true));
+    }
+
     auto solver=op;
     solver.output=root/"solved";
+    op.output=root/"winding";
     const auto solve=scroll_solve(op.output/"complete/solve.json",solver);
     check(parse_json(solve).at("global_converged").boolean(),"generated recipe did not converge");
 
@@ -353,9 +422,22 @@ void exercise(const Path& root) {
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
                            R"(,"solver":{"device":["cuda:1","cuda:1"]})",
                            R"(,"solver":{"workers":0})",R"(,"solver":{"device":"cuda:0","workers":2})",
-                           R"(,"pair_weight":3)",R"(,"reference":"phase.npy")"}) {
+                           R"(,"pair_weight":3)",R"(,"reference":"phase.npy")",
+                           R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})",
+                           R"(,"solver":{"robust_delta":0}})"}) {
         op.output=root/"rejected";
-        auto path=recipe(root,"bad",spec+extra);
+        auto spec_body = std::string_view(extra).find("\"winding\"") != std::string_view::npos
+            ? std::string(extra + 1)
+            : (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})"
+                ? spec + R"(,"solver_bad":1)"
+                : spec + extra);
+        if (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})") {
+            std::ofstream(root/"bad.json")<<R"({"schema":"sprezzatura-native-v1","frame":"synthetic","sheet_step":2,"calibration":"anisotropic","grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},"solver":{"robust_delta":0},)"<<spec<<"}";
+            reject([&]{scroll_prepare(root/"bad.json",op);});
+            check(!fs::exists(op.output),"invalid recipe left output");
+            continue;
+        }
+        auto path=recipe(root,"bad",spec_body);
         reject([&]{scroll_prepare(path,op);});
         check(!fs::exists(op.output),"invalid recipe left output");
     }

@@ -369,6 +369,7 @@ jobs:
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         run: |
           "$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
+          "$SCIENCE_PYTHON" -I tests/integration/fibre_quality.py
           (cd components/cli && "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= \
             tests/test_surface_atlas.py::test_pca_split_keeps_the_two_single_face_domains_on_diagonal_ties \
             tests/test_surface_atlas.py::test_symmetric_grid_split_is_stable_when_the_first_two_pca_axes_are_close)

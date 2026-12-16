@@ -3,6 +3,7 @@
 #include "serve.hpp"
 #include "surface.hpp"
 #include "quant/emulation.hpp"
+#include "quant/adapter.hpp"
 #include <chrono>
 #include <fstream>
 #include <algorithm>
@@ -115,6 +116,36 @@ void profile_tests() {
     check(rejects([&] { quant::install(*b, ws, doc, "qual", "cpu", 64, "hash"); }), "accepted unknown layer");
 }
 
+// The residual is optional, source-profile bound and applied once in FP32.
+void adapter_tests() {
+    auto b = make_cpu_backend("bf16", "first");
+    const Shape shape{1,1,2,2,2};
+    const std::vector<float> zeros(8);
+    auto p = b->exact(shape, zeros.data()), t = b->exact(shape, zeros.data());
+    const auto original = p.data;
+    quant::OutputAdapter().apply(*b, p, t);
+    check(p.data == original, "adapter changed reference output");
+    const std::string raw = R"({
+        "model":"winding","side":2,"device":"cpu","checkpoint_sha256":"test",
+        "layers":{"head":{"weights":"fp8"}},
+        "output_adapter":{"schema":"winding-residual-v1","side":2,"device":"cpu",
+            "checkpoint_sha256":"test","accelerate":false,
+            "layers_sha256":"999424936ae3b1cfe5747203e1963fadee51b0eb86910e5994361f900f475b21",
+            "factors":[{"u":[1,0,0,0,0],"v":[3,-1],"scale":0.5}]}
+    })";
+    quant::OutputAdapter(wf::flow::parse_json(raw)).apply(*b, p, t);
+    check(!p.half && !t.half && b->download(p)[0] == .02f && b->download(t)[0] == -.0025f,
+          "adapter clamp or precision");
+    auto changed = raw;
+    changed.replace(changed.find("fp8"), 3, "bf16");
+    try {
+        (void)quant::OutputAdapter(wf::flow::parse_json(changed));
+    } catch (const std::exception&) {
+        return;
+    }
+    throw std::runtime_error("adapter reused across different profiles");
+}
+
 void emit(Backend& b, const Tensor& x) {
     const auto a = b.download(x);
     for (auto v : a) check(std::isfinite(v), "nonfinite output");
@@ -126,6 +157,7 @@ void emit(Backend& b, const Tensor& x) {
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string(argv[1]) == "selftest") {
         profile_tests();
+        adapter_tests();
         check(e4(500) == 448 && e4(-500) == -448 && e4(1.0625f) == 1 &&
               e4(1.1875f) == 1.25f && e4(1.f/512) == 1.f/512 && e4(1.f/1024) == 0, "E4M3");
         check(e2(.25f) == 0 && e2(.75f) == 1 && e2(-5) == -4 && e2(9) == 6, "E2M1");
@@ -166,8 +198,10 @@ int main(int argc, char** argv) try {
     auto b = make_backend(argv[1], "bf16", "first");
     const auto stats = collecting ? quant::calibrate(*b, weights, qual) : nullptr;
     std::shared_ptr<quant::Policies> policies;
+    quant::OutputAdapter adapter;
     if (custom) {
         const auto profile = wf::flow::read_json(argv[6]);
+        adapter = quant::OutputAdapter(profile);
         policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256,
                                   profile.has("accelerate") && profile.at("accelerate").boolean());
     } else if (mode == "weights" || mode == "both") {
@@ -207,6 +241,7 @@ int main(int argc, char** argv) try {
         } else {
             const auto maps = w->forward(x, 255.f);
             outputs = {maps.band, maps.phase, b->orientation_normal(maps.orientation)};
+            adapter.apply(*b, outputs[0], outputs[1]);
         }
         b->wait();
         const auto elapsed = std::chrono::steady_clock::now()-start;

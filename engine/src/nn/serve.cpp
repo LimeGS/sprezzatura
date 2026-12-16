@@ -4,6 +4,7 @@
 #include "npz.hpp"
 #include "qual.hpp"
 #include "quant/runtime.hpp"
+#include "quant/adapter.hpp"
 #include "quant/emulation.hpp"
 #include "surface.hpp"
 #include "wf/json.hpp"
@@ -155,6 +156,7 @@ int fibres(const std::vector<std::string>& a) {
     const QualNet net = [&] {
         auto weights = below(checkpoint, "network_weights/");
         if (profile) {
+            require(!profile.json.has("output_adapter"), "Qual does not support Winding adapters");
             profile.check(precision, layout(), backend->describe());
             require(batch == 1 && window == profile.side && border == profile.border,
                     "Qual precision profile needs batch one and matching geometry");
@@ -390,6 +392,7 @@ struct Winding {
     std::size_t channels = 0;                // embedding channels
 
     quant::RuntimeProfile quantization;
+    quant::OutputAdapter adapter;
     Winding(const std::string& device, const std::string& path, const std::string& engine = "eager",
             const std::string* expected = nullptr, bool reference = false) {
         WindingBackend selected(device, reference);
@@ -428,6 +431,7 @@ struct Winding {
             floor = scale == "raw" ? 1.f : 255.f;
             if (quantization) {
                 quantization.check(precision, layout(), backend->describe());
+                adapter = quant::OutputAdapter(quantization.json);
                 require(scale == "scaled", "precision profile requires scaled surface input");
                 quant::install(*backend, weights, quantization.json, "winding", device, quantization.side,
                                checkpoint.sha256, quantization.accelerate);
@@ -506,6 +510,7 @@ struct Winding {
         out.normal = backend->orientation_normal(found.orientation);
         out.band = std::move(found.band);
         out.phase = std::move(found.phase);
+        adapter.apply(*backend, out.band, out.phase);
         out.embedding.shape = {ct.shape.n, 0, ct.shape.d, ct.shape.h, ct.shape.w};
         return out;
     }
@@ -664,7 +669,8 @@ int surface_maps(const std::vector<std::string>& a) {
     require(bool(model.second), "surface-maps needs a winding-surface v2 checkpoint");
     std::vector<std::uint8_t> ct(side*side*side);
     while (std::cin.read(reinterpret_cast<char*>(ct.data()), std::streamsize(ct.size()))) {
-        const auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()), model.floor);
+        auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()), model.floor);
+        model.adapter.apply(*model.backend, maps.band, maps.phase);
         for (const Tensor* map : {&maps.band, &maps.orientation, &maps.phase, &maps.coarse}) {
             const auto values = model.backend->download(*map);
             std::cout.write(reinterpret_cast<const char*>(values.data()), std::streamsize(values.size()*4));

@@ -444,6 +444,11 @@ paths inside the recipe must be absolute and immutable.
 }
 ```
 
+For a paged Winding plan, keep the indexed `windows-0.json`, `windows-1.json`
+and subsequent pages beside `PLAN.json`. The driver checks page lengths and
+SHA-256 hashes, copies each page into both runs and checks the input and
+staged hashes again after reconstruction.
+
 Both runs use batch size one. Only the second receives the profile. The
 driver verifies the stream identity and runs native verification on each
 reconstruction. Use indexed LSCM or SLIM output with the same frame and

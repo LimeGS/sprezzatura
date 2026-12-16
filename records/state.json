@@ -15,10 +15,15 @@
       "winding_stream"
     ],
     "synthetic_slim_levels_matched": 2,
-    "controller": "simulated memory pressure and OOM",
+    "controller": "simulated memory pressure and OOM without precision fallback",
+    "integration": {
+      "replay": "2049 windows, two pinned pages in both runs",
+      "cuda_build": "CUDA 13.5 SM 120 neural worker and both GPU tests linked",
+      "cuda_tests": "both skipped with code 77 on CPU host"
+    },
     "open": [
       "Full CI",
-      "CUDA build and execution",
+      "CUDA execution",
       "Mixed device throughput and numerical comparison",
       "Real mesh cuDSS"
     ]

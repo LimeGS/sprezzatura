@@ -96,8 +96,12 @@ def _merge_duplicate_trees(ref: _Samples, tree_ids, radius, share=0.5):
         pa, pb = ref.xyz[sample_tree == a], ref.xyz[sample_tree == b]
         if not len(pa) or not len(pb):
             continue
-        near_a = np.mean(kd[b].query(pa, distance_upper_bound=radius + 1e-9)[0] <= radius)
-        near_b = np.mean(kd[a].query(pb, distance_upper_bound=radius + 1e-9)[0] <= radius)
+        near_a = np.mean(
+            kd[b].query(pa, distance_upper_bound=radius + 1e-9)[0] <= radius
+        )
+        near_b = np.mean(
+            kd[a].query(pb, distance_upper_bound=radius + 1e-9)[0] <= radius
+        )
         if max(near_a, near_b) >= share:
             parent[find(a)] = find(b)
     return np.array([find(t) for t in tree_ids])

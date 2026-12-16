@@ -1,6 +1,13 @@
 // Included once at the end of cuda.cu. Uses its allocator, layer state and default stream.
 #include "gpu.hpp"
 
+namespace wf::nn::gpu {
+std::array<std::size_t,2> pool_usage(const Layer& layer) {
+    const auto& pool = *static_cast<Convolution*>(layer.state.get())->pool;
+    return {pool.high_water,pool.reserved};
+}
+} // namespace wf::nn::gpu
+
 #if CUDART_VERSION >= 12080
 #include <cuda_fp8.h>
 #include <cublasLt.h>
@@ -246,6 +253,37 @@ std::shared_ptr<void> prepare(const Array& weight, const std::string& format, fl
     return p;
 }
 
+std::shared_ptr<void> prepare_codes(Layer& layer, const Layer& stem, bool four, float clip,
+                                    const std::vector<Byte>& codes, const std::vector<float>& factor,
+                                    const std::vector<float>& smooth, const std::vector<Byte>& sf) {
+    if (!stem.state || layer.state || layer.transposed || !layer.in || !layer.out) return {};
+    int device = 0;
+    cuda(cudaGetDevice(&device), "select packed weights device");
+    cudaDeviceProp info{};
+    cuda(cudaGetDeviceProperties(&info, device), "read packed product capabilities");
+    if (info.major*10+info.minor < (four ? 100 : 89)) return {};
+    const Size m = layer.out;
+    Size k = layer.in;
+    for (const auto width : layer.kernel) k *= Size(width);
+    if (m%8 || k%(four ? 32 : 16) || (four && !CudaExec::pointwise(layer)) ||
+        codes.size() != m*k/(four ? 2 : 1) || sf.size() != (four ? sf_bytes(m,k) : 0) ||
+        (!smooth.empty() && smooth.size() != layer.in) || factor.size() != m || !(clip > 0 && clip <= 1)) return {};
+    auto p = std::make_shared<Packed>();
+    p->device = device;
+    p->m = m;
+    p->k = k;
+    p->four = four;
+    p->clip = clip;
+    p->factor = upload(factor);
+    p->smooth = upload(smooth);
+    p->codes = upload(codes);
+    p->sf = upload(sf);
+    auto conv = std::make_shared<Convolution>();
+    conv->pool = static_cast<Convolution*>(stem.state.get())->pool;
+    layer.state = std::move(conv);
+    return p;
+}
+
 Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tensor& x) {
     if (!packed || !x.half || layer.transposed || !layer.state || x.shape.c != layer.in) return {};
     auto& p = *static_cast<Packed*>(packed.get());
@@ -332,6 +370,9 @@ Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tens
 #else
 namespace wf::nn::gpu {
 std::shared_ptr<void> prepare(const Array&, const std::string&, float, float, const std::vector<float>&) { return {}; }
+std::shared_ptr<void> prepare_codes(Layer&, const Layer&, bool, float, const std::vector<std::uint8_t>&,
+                                    const std::vector<float>&, const std::vector<float>&,
+                                    const std::vector<std::uint8_t>&) { return {}; }
 Tensor apply(const std::shared_ptr<void>&, const Layer&, const Tensor&) { return {}; }
 } // namespace wf::nn::gpu
 #endif

@@ -7,8 +7,10 @@ misses on held-out cubes. Product comparisons require the same spatial frame.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
+import re
 import struct
 import subprocess
 from pathlib import Path
@@ -75,6 +77,8 @@ def risk(model, maps, border, worker=None, device="cpu"):
             return float(np.rint(np.mean(4 * p * (1 - p)) * 1e6) / 1e6)
         if border < 8:
             raise ValueError("Qual needs a native ridge worker and border >= 8")
+        if isinstance(worker, RidgeStream):
+            return worker.measure(device, maps, border)[1]
         cmd = [
             Path(worker).resolve(),
             "ridge-risk",
@@ -155,21 +159,117 @@ def fit_policy(rows, max_false_negative=0.0):
     return policy
 
 
-def _ridge(worker, device, maps, border):
-    if worker is None or border < 8:
-        raise ValueError("Qual needs a native ridge worker and border >= 8")
-    cmd = [Path(worker).resolve(), "ridge", device, str(maps.shape[-1]), str(border)]
-    raw = subprocess.check_output(cmd, input=np.asarray(maps, dtype="=f4").tobytes())
-    offset = 0
+def _read_ridge(source, maximum):
     result = []
     for _ in range(2):
-        count = int(np.frombuffer(raw, "=u4", 1, offset)[0])
-        nodes = np.frombuffer(raw, "=f4", 10 * count, offset + 4).reshape(count, 10)
+        header = source.read(4)
+        if len(header) != 4:
+            raise ValueError("missing ridge node count")
+        (count,) = struct.unpack("=I", header)
+        if count > maximum:
+            raise ValueError("invalid ridge node count")
+        raw = source.read(40 * count)
+        if len(raw) != 40 * count:
+            raise ValueError("invalid ridge payload size")
+        nodes = np.frombuffer(raw, "=f4").reshape(count, 10)
         if not np.isfinite(nodes).all():
             raise ValueError("nonfinite native ridge node")
         result.append(nodes.astype(np.float64))
-        offset += 4 + 40 * count
-    if offset != len(raw):
+    return result
+
+
+class RidgeStream:
+    """One synchronous Qual worker per device and geometry. Use as a context manager.
+
+    Each request yields both node sets and the margin risk. Keep the last
+    exact input bytes so evaluate() can fetch its risk without a third pass.
+    Never cache by object identity: a caller may recycle its output tensor.
+    """
+
+    def __init__(self, worker, device, side, border):
+        if not (8 <= border <= 511 and 2 * border < side <= 1024):
+            raise ValueError("invalid ridge stream geometry")
+        self.command = [
+            Path(worker).resolve(),
+            "ridge-stream",
+            str(device),
+            str(side),
+            str(border),
+        ]
+        self.device, self.side, self.border = str(device), side, border
+        self._proc = self._last = None
+        self.requests = 0
+
+    def __enter__(self):
+        if self._proc is not None:
+            raise RuntimeError("ridge worker already running")
+        self._proc = subprocess.Popen(
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        self.requests = 0
+        return self
+
+    def __exit__(self, kind, value, tb):
+        proc = self._proc
+        self._proc = self._last = None
+        if kind is not None:
+            proc.kill()
+        try:
+            extra, _ = proc.communicate(timeout=15)
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        if kind is None and (proc.returncode or extra):
+            raise RuntimeError("ridge worker failed or returned trailing data")
+
+    def measure(self, device, maps, border):
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            raise RuntimeError("ridge worker is not active")
+        if (
+            str(device) != self.device
+            or border != self.border
+            or maps.shape != (2, self.side, self.side, self.side)
+        ):
+            raise ValueError("ridge stream device or geometry mismatch")
+        _core("qual", maps, border)
+        payload = np.asarray(maps, dtype="=f4").tobytes()
+        if self._last is not None and self._last[0] == payload:
+            return self._last[1], self._last[2]
+        try:
+            if proc.stdin.write(payload) != len(payload):
+                raise RuntimeError("short ridge request")
+            proc.stdin.flush()
+            line = proc.stdout.readline(10)
+            if (
+                not re.fullmatch(rb"[01]\.[0-9]{6}\n", line)
+                or not 0 <= float(line) <= 1
+            ):
+                raise ValueError("invalid ridge risk")
+            nodes = _read_ridge(proc.stdout, (self.side - 2 * border) ** 3)
+        except BaseException:
+            # A partial frame cannot be resynchronized.
+            self._last = None
+            proc.kill()
+            raise
+        for group in nodes:
+            group.flags.writeable = False
+        self.requests += 1
+        self._last = payload, tuple(nodes), float(line)
+        return self._last[1], self._last[2]
+
+
+def _ridge(worker, device, maps, border):
+    if worker is None or border < 8:
+        raise ValueError("Qual needs a native ridge worker and border >= 8")
+    if isinstance(worker, RidgeStream):
+        return list(worker.measure(device, maps, border)[0])
+    cmd = [Path(worker).resolve(), "ridge", device, str(maps.shape[-1]), str(border)]
+    raw = subprocess.check_output(cmd, input=np.asarray(maps, dtype="=f4").tobytes())
+    source = io.BytesIO(raw)
+    result = _read_ridge(source, (maps.shape[-1] - 2 * border) ** 3)
+    if source.read(1):
         raise ValueError("invalid ridge payload size")
     return result
 

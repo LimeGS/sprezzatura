@@ -114,6 +114,11 @@ public:
         return out;
     }
     std::vector<float> download(const Tensor& x) override { return fetch<float>(plain(x), x.shape.count()); }
+    Tensor cast_copy(const Tensor& x, bool bf16) override {
+        Tensor y{x.shape, exec.allocate(x.shape.count()*(bf16 ? 2 : 4)), bf16, x.last};
+        exec.run(x.shape.count(), op::CastCopy{span(x), span(y)});
+        return y;
+    }
 
     Tensor apply(const Layer& layer, const Tensor& x) override {
         const auto& s = x.shape;

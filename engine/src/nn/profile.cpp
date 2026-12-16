@@ -58,6 +58,9 @@ public:
     Tensor exact(Shape shape, const float* data) override {
         return timed("exact", [&] { return inner_->exact(shape, data); });
     }
+    Tensor cast_copy(const Tensor& x, bool bf16) override {
+        return timed("cast", [&] { return inner_->cast_copy(x, bf16); });
+    }
     Tensor apply(const Layer& layer, const Tensor& x) override {
         const bool large = x.shape.voxels() >= 96*96*96;
         const char* name = layer.transposed ? "transposed conv" : layer.kernel[0] == 1

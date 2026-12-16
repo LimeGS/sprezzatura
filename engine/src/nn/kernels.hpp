@@ -299,6 +299,12 @@ struct AveragePool {
     }
 };
 
+// Preserve the layout when copying or changing storage precision.
+struct CastCopy {
+    Span x, y;
+    WF_NN_FN void operator()(Size i) const { y.set(i, x.get(i)); }
+};
+
 // Copies the channels of one part into a wider tensor: item is a channel-first index of the part.
 struct CopyChannels {
     Span x, y;

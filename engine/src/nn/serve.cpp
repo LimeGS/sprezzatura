@@ -681,29 +681,40 @@ int surface_maps(const std::vector<std::string>& a) {
     return 0;
 }
 
-// Ridge nodes of float32 probabilities [2, W, W, W] on stdin; for each family a
-// uint32 count and the nodes on stdout. A tool to compare backends.
+// One float32 [2,W,W,W] cube per request. ridge-stream replies with the
+// ridge-risk line followed by the two counted ridge node lists and keeps the
+// device alive. Both outputs come from the same native measurement.
 int ridge(const std::vector<std::string>& a) {
-    require(a.size() == 4, "usage: ridge DEVICE WIDTH BORDER");
+    require(a.size() == 4, "usage: ridge|ridge-risk|ridge-stream DEVICE WIDTH BORDER");
     const std::size_t width = whole(a[2], 16, 1024, "invalid width"), border = whole(a[3], 8, 511, "invalid border");
+    require(2*border < width, "invalid ridge core");
+    const bool stream = a[0] == "ridge-stream", margin = stream || a[0] == "ridge-risk";
     std::vector<float> values(2*width*width*width);
-    std::cin.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size()*4));
-    require(std::size_t(std::cin.gcount()) == values.size()*4, "short input");
     auto backend = make_backend(a[1], "fp32", "first");
-    const auto p = backend->upload({1, 2, width, width, width}, values.data());
-    if (a[0] == "ridge-risk") {
-        for (float v : values) require(v >= 0 && v <= 1, "invalid ridge probability");
+    do {
+        std::cin.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size()*4));
+        if (stream && std::cin.eof() && !std::cin.bad() && !std::cin.gcount()) break;
+        require(std::size_t(std::cin.gcount()) == values.size()*4, "short input");
+        if (margin)
+            for (float v : values) require(v >= 0 && v <= 1, "invalid ridge probability");
+        const auto p = backend->upload({1, 2, width, width, width}, values.data());
         double risk = 0;
-        backend->ridge_nodes(p, 0, border, {.margin_risk = &risk});
-        std::cout << std::fixed << std::setprecision(6) << risk << '\n';
-        return 0;
-    }
-    for (const auto& nodes : backend->ridge_nodes(p, 0, border, {})) {
-        require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
-        const auto n = std::uint32_t(nodes.size());
-        std::cout.write(reinterpret_cast<const char*>(&n), 4);
-        std::cout.write(reinterpret_cast<const char*>(nodes.data()), std::streamsize(nodes.size()*sizeof(flow::RidgeNode)));
-    }
+        const auto families = backend->ridge_nodes(p, 0, border, {.margin_risk = margin ? &risk : nullptr});
+        if (margin) {
+            require(risk >= 0 && risk <= 1, "invalid ridge risk");
+            std::cout << std::fixed << std::setprecision(6) << risk << '\n';
+        }
+        if (stream || !margin) {
+            for (const auto& nodes : families) {
+                require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
+                const auto n = std::uint32_t(nodes.size());
+                std::cout.write(reinterpret_cast<const char*>(&n), 4);
+                std::cout.write(reinterpret_cast<const char*>(nodes.data()), std::streamsize(nodes.size()*sizeof(flow::RidgeNode)));
+            }
+        }
+        std::cout.flush();
+        require(std::cout.good(), "short ridge reply");
+    } while (stream);
     return 0;
 }
 
@@ -730,7 +741,7 @@ int command(const std::vector<std::string>& args) {
     if (args[0] == "--winding-identity") return winding_identity(args);
     if (args[0] == "winding-surface") return winding(args);
     if (args[0] == "inspect") return inspect(args);
-    if (args[0] == "ridge" || args[0] == "ridge-risk") return ridge(args);
+    if (args[0] == "ridge" || args[0] == "ridge-risk" || args[0] == "ridge-stream") return ridge(args);
     if (args[0] == "surface-maps") return surface_maps(args);
     if (args[0] == "selftest") {
         require(args.size() >= 2 && args.size() <= 4, "usage: selftest DEVICE [fp32|bf16] [first|last]");

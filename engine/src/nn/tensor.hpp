@@ -97,6 +97,8 @@ public:
     virtual std::vector<float> download(const Tensor& x) = 0;         ///< NCDHW float32
     /// NCDHW float32 values kept as float32 and channel-first in every storage mode.
     virtual Tensor exact(Shape shape, const float* data) = 0;
+    /// New storage of the requested precision in the same layout. Never aliases the source.
+    virtual Tensor cast_copy(const Tensor& x, bool bf16) = 0;
 
     // Network operations.
     virtual Tensor apply(const Layer& layer, const Tensor& x) = 0;

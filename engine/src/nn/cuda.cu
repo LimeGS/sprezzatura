@@ -70,6 +70,8 @@ __global__ void group_moments(op::Span x, op::Map map, std::size_t groups, doubl
 // Device memory by size class. A released block serves the next request of its class.
 struct Pool {
     std::multimap<std::size_t, void*> spare;
+    // Runtime-owned CUDA allocations, including cached blocks and workspace.
+    std::size_t reserved = 0, high_water = 0;
     // cuBLASLt descriptors retain their scale pointers. The backend queues all
     // products on the same default stream, so equal-size activation scales can
     // share a buffer. Weak references avoid a cycle through the pool deleter.
@@ -81,7 +83,10 @@ struct Pool {
     Pool& operator=(Pool&&) = delete;
     ~Pool() { release(); }
     void release() {
-        for (auto& [size, block] : spare) cudaFree(block);
+        for (auto& [size, block] : spare) {
+            cudaFree(block);
+            reserved -= size;
+        }
         spare.clear();
     }
     static std::size_t size_class(std::size_t bytes) {
@@ -102,6 +107,8 @@ struct Pool {
             release();
             cuda(cudaMalloc(&block, bytes), "allocate device memory");
         }
+        reserved += bytes;
+        high_water = std::max(high_water,reserved);
         return block;
     }
 };
@@ -114,12 +121,7 @@ struct Plan {
     Plan() = default;
     Plan(const Plan&) = delete;
     Plan& operator=(const Plan&) = delete;
-    Plan(Plan&& other) noexcept
-        : x(other.x), y(other.y), algorithm(other.algorithm), workspace(other.workspace),
-          others(std::move(other.others)) {
-        other.x = nullptr;
-        other.y = nullptr;
-    }
+    Plan(Plan&& other) noexcept { *this = std::move(other); }
     Plan& operator=(Plan&& other) noexcept {
         if (this != &other) {
             reset();
@@ -163,6 +165,7 @@ struct Convolution {
         const auto [first,last] = pool->spare.equal_range(Pool::size_class(bytes));
         for (auto it = first; it != last; ++it) {
             if (it->second != block) continue;
+            pool->reserved -= it->first;
             pool->spare.erase(it);
             cuda(cudaFree(block), "release fallback filter");
             return;

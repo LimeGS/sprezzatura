@@ -129,6 +129,9 @@ if [[ -n $build ]]; then
     if [[ -x $install_dir/bin/sprezzatura-nn ]]; then
         cli+=(bin/sprezzatura-nn)
     fi
+    if [[ -x $install_dir/bin/sprezzatura-nn-fiber9 ]]; then
+        cli+=(bin/sprezzatura-nn-fiber9)
+    fi
     package sprezzatura-cpp "${cli[@]}" "${sdk[@]}"
     package sprezzatura-cli "${cli[@]}"
     package sprezzatura-sdk "${sdk[@]}"

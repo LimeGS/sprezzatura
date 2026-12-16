@@ -81,6 +81,7 @@ extern "C" int wf_consensus_eval_v1(const wf_consensus* handle, int op, const do
             case WF_CONSENSUS_DIAGONAL: result = value.diagonal(); break;
             case WF_CONSENSUS_RESIDUAL: result = value.residual(x); break;
             case WF_CONSENSUS_ENERGY: output[0] = value.energy(x); return 0;
+            default: throw std::invalid_argument("unknown consensus operation");
         }
         if (!result.empty()) std::copy(result.begin(), result.end(), output);
         return 0;

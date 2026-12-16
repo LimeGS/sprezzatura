@@ -94,10 +94,12 @@ public:
     /// Subtracts the mean of each sample and divides by its unbiased deviation, at least `floor`.
     virtual void standardise(Tensor& x, float floor) = 0;
     /// Group normalisation with an affine map and an activation. One group per channel is instance normalisation.
+    /// With `residual`, x = act(normalised x + residual) in one pass; `residual` has the shape and storage of x.
     virtual void group_norm(Tensor& x, std::size_t groups, const Buffer& weight, const Buffer& bias, float eps,
-                            Act act, float slope = 0) = 0;
-    /// Normalisation over the channels of each position.
-    virtual void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act) = 0;
+                            Act act, float slope = 0, const Tensor* residual = nullptr) = 0;
+    /// Normalisation over the channels of each position, with an optional residual as in `group_norm`.
+    virtual void channel_norm(Tensor& x, const Buffer& weight, const Buffer& bias, float eps, Act act,
+                              const Tensor* residual = nullptr) = 0;
     virtual void activate(Tensor& x, Act act, float slope = 0) = 0;
     /// a = act(a + scale * b). `scale` holds one factor per channel or is empty.
     virtual void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope = 0) = 0;

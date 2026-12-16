@@ -50,7 +50,7 @@ Product positive_dot(const Vector& a, const Vector& b) {
     if (!std::isfinite(sum) || std::abs(sum) < 1e-290) {
         const double left = peak(a), right = peak(b);
         require(left > 0 && right > 0, "zero field PCG curvature");
-        int ea, eb;
+        int ea = 0, eb = 0;
         const auto ma = std::frexp(left, &ea), mb = std::frexp(right, &eb);
         sum = 0;
         for (std::size_t i = 0; i < a.size(); ++i) sum += (a[i] / left) * (b[i] / right);
@@ -63,7 +63,7 @@ Product positive_dot(const Vector& a, const Vector& b) {
 
 double ratio(Product a, Product b) {
     if (a.exponent == b.exponent) return divide(a.value, b.value);
-    int ea, eb;
+    int ea = 0, eb = 0;
     const auto ma = std::frexp(a.value, &ea), mb = std::frexp(b.value, &eb);
     const auto result = checked(std::ldexp(ma / mb, ea + a.exponent - eb - b.exponent));
     require(result > 0, "underflow in field PCG step");

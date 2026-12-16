@@ -125,7 +125,7 @@ struct PhasorPool {
             for (Size b = y0; b < y0+step; ++b)
                 for (Size c = x0; c < x0+step; ++c) {
                     const Size vi = (a*side+b)*side+c, at = n*side*side*side+vi;
-                    float value;
+                    float value = 0.0f;
                     if (q < 4) value = cue(q, n, vi)*cosine[at];
                     else if (q < 8) value = cue(q-4, n, vi)*sine[at];
                     else if (q < 12) value = cue(q-8, n, vi);

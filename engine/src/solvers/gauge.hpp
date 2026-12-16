@@ -79,7 +79,7 @@ public:
             magnitude = arithmetic::checked(magnitude + std::abs(value));
             ++length;
         }
-        const double error = (length + 2) * epsilon * magnitude;
+        const double error = static_cast<double>(length + 2) * epsilon * magnitude;
         if (label < 0) {
             if (std::sqrt(w) * (std::abs(sum) - error) >= floor) return true;
         } else {

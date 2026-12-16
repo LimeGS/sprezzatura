@@ -24,7 +24,7 @@ T numeric(const std::string& text) {
 // Reject non-scalar values and overlong sequences before using input as a path.
 void validate_utf8(std::string_view s) {
     for (std::size_t i = 0; i < s.size();) {
-        const unsigned char c = s[i++];
+        const auto c = static_cast<unsigned char>(s[i++]);
         if (c < 0x80) continue;
         if (c < 0xc2 || c > 0xf4) throw Error("invalid UTF-8");
         unsigned n = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
@@ -76,9 +76,9 @@ class Parser {
         for (int i = 0; i < 4; ++i) {
             char c = next();
             val *= 16;
-            if (c >= '0' && c <= '9') val += c - '0';
-            else if (c >= 'a' && c <= 'f') val += c - 'a' + 10;
-            else if (c >= 'A' && c <= 'F') val += c - 'A' + 10;
+            if (c >= '0' && c <= '9') val += static_cast<unsigned int>(c - '0');
+            else if (c >= 'a' && c <= 'f') val += static_cast<unsigned int>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') val += static_cast<unsigned int>(c - 'A' + 10);
             else fail();
         }
         return val;
@@ -200,12 +200,13 @@ std::string quote_json(std::string_view text) {
     validate_utf8(text);
     constexpr char hex[] = "0123456789abcdef";
     std::string result = "\"";
-    for (unsigned char c : text) {
+    for (const char ch : text) {
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '"' || c == '\\') result += '\\';
         if (c < 32) {
             result += "\\u00";
-            result += hex[c >> 4];
-            result += hex[c & 15];
+            result += hex[static_cast<std::size_t>(c >> 4)];
+            result += hex[static_cast<std::size_t>(c & 15)];
         } else result += static_cast<char>(c);
     }
     return result + '"';

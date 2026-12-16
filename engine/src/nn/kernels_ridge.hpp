@@ -196,7 +196,8 @@ struct MeasureRidge {
         const float length = sqrtf(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
         if (!(length > .8f)) return;
         for (int k = 0; k < 3; ++k) n[k] /= length;
-        float pos[3]{float(voxel%width), float(voxel/width%width), float(voxel/(width*width))};
+        const Size vx = voxel % width, vy = (voxel / width) % width, vz = voxel / (width * width);
+        float pos[3]{float(vx), float(vy), float(vz)};
         const float b[3]{n[1]*t[2]-n[2]*t[1], n[2]*t[0]-n[0]*t[2], n[0]*t[1]-n[1]*t[0]};
         float s0 = own[voxel], offset[2];
         const float* axes[2]{b, n};

@@ -61,6 +61,12 @@ std::vector<std::pair<std::string, Values>> run(Backend& backend) {
       out.emplace_back("group norm", b.download(y)); }
     { auto y = c.input(s); b.channel_norm(y, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::relu);
       out.emplace_back("channel norm", b.download(y)); }
+    { auto y = c.input(s); const auto r = c.input(s);
+      b.group_norm(y, 4, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::silu, 0, &r);
+      out.emplace_back("group norm residual", b.download(y)); }
+    { auto y = c.input(s); const auto r = c.input(s);
+      b.channel_norm(y, c.floats(8, .5f, 1), c.floats(8, .2f, 0), 1e-5f, Act::relu, &r);
+      out.emplace_back("channel norm residual", b.download(y)); }
     { auto y = c.input(s); b.activate(y, Act::silu); out.emplace_back("activate", b.download(y)); }
     { auto y = c.input(s); b.add(y, c.input(s), c.floats(8, .5f, 0), Act::relu); out.emplace_back("add", b.download(y)); }
     out.emplace_back("average pool", b.download(b.average_pool(c.input(s), {2, 2, 2})));
@@ -148,7 +154,7 @@ std::vector<std::pair<std::string, Values>> run(Backend& backend) {
 int selftest(const std::string& device, const std::string& precision, const std::string& layout) {
     auto reference = make_cpu_backend("fp32", "first");
     // The float32 limit is for exact float32 products: TF32 keeps 10 bits of mantissa.
-    if (precision == "fp32") setenv("SPREZZATURA_NN_TF32", "0", 0);
+    if (precision == "fp32") (void)::setenv("SPREZZATURA_NN_TF32", "0", 0);
     auto candidate = make_backend(device, precision, layout);
     const auto expected = run(*reference), found = run(*candidate);
     // bfloat16 keeps 8 bits of mantissa, so its limit is relative to the largest value.

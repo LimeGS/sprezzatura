@@ -292,7 +292,7 @@ double stationary_norm(const Field& p, bool pin, const double* x, const Rows& ro
                        const Vector& d, double delta) {
     Vector r(p.nodes);
     Index stride = p.nodes;
-    for (int a = 0; a < 3; ++a) {
+    for (std::size_t a = 0; a < 3; ++a) {
         const Index block = stride, k = 2 - a;
         stride /= p.shape_zyx[a];
         for (Index end = p.nodes; end; end -= block) {
@@ -307,7 +307,7 @@ double stationary_norm(const Field& p, bool pin, const double* x, const Rows& ro
             }
         }
     }
-    for (int pass = 0; pass < 2; ++pass)
+    for (std::size_t pass = 0; pass < 2; ++pass)
         for (Index i = 0; i < p.pair_count; ++i) {
             auto a = p.pairs[2 * i + pass], b = p.pairs[2 * i + 1 - pass];
             r[a] = checked(r[a] - multiply(p.pair_weight, checked(x[a] - x[b])));

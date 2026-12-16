@@ -31,8 +31,8 @@ template<class F> int checked(char* error, F operation) noexcept {
     });
 }
 
-int colour(const Index* key) {
-    return static_cast<int>(4 * (key[0] & 1) + 2 * (key[1] & 1) + (key[2] & 1));
+size_t colour(const Index* key) {
+    return static_cast<size_t>(4 * (key[0] & 1) + 2 * (key[1] & 1) + (key[2] & 1));
 }
 }  // namespace
 
@@ -56,14 +56,14 @@ struct wf_plan_v1 {
     Index owner(Index node) const {
         require(node >= 0 && node < nodes, "read outside field");
         Triple key{};
-        for (int d = 2; d >= 0; --d) {
+        for (size_t d = 3; d-- > 0;) {
             key[d] = (node % shape[d]) / chunk;
             node /= shape[d];
         }
         return cell(key.data());
     }
 
-    Index boundary(Index batch) const { return coloured ? offsets[batch] : batch; }
+    Index boundary(Index batch) const { return coloured ? offsets[static_cast<size_t>(batch)] : batch; }
 
     Index batch_of(Index block) const {
         if (!coloured) return block;
@@ -118,23 +118,24 @@ extern "C" int wf_plan_create_v1(const Index shape[3], Index chunk, Index halo,
         }
         // Stable counting sort. Colour IDs can have gaps on thin or partial grids.
         if (colours) {
-            for (int c = 0; c < colours; ++c) {
+            for (size_t c = 0; c < static_cast<size_t>(colours); ++c) {
                 if (!sizes[c]) continue;
-                stamp[c] = next[c] = p.offsets[p.batches];
+                const auto b = static_cast<size_t>(p.batches);
+                stamp[c] = next[c] = p.offsets[b];
                 ++p.batches;
-                p.offsets[p.batches] = stamp[c] + sizes[c];
+                p.offsets[b + 1] = stamp[c] + sizes[c];
             }
         } else {
             p.batches = blocks;
         }
-        p.cells.resize(blocks);
+        p.cells.resize(static_cast<size_t>(blocks));
         for (Index i = 0; i < blocks; ++i) {
             const auto* key = keys + 3 * i;
             const auto c = colour(key);
-            const auto index = colours ? next[c]++ : i;
+            const auto index = static_cast<size_t>(colours ? next[c]++ : i);
             std::copy_n(key, 3, ordered + 3 * index);
             p.cells[index] = p.cell(key);
-            visit[p.cells[index]] = colours ? stamp[c] : i;
+            visit[static_cast<size_t>(p.cells[index])] = colours ? stamp[c] : i;
         }
         *out = plan.release();
     });
@@ -193,9 +194,10 @@ extern "C" int wf_plan_coupling_v1(const wf_plan_v1* p, int opaque, size_t rows,
                 const Index stamp = p->visit[cell];
                 if (stamp < 0) continue;
                 const Index batch = p->batch_of(stamp);
+                const auto b = static_cast<size_t>(batch);
                 if (*mask & (1u << batch)) continue;
-                Index& first = groups[r] < 0 ? first_row_core[batch] :
-                    first_group_core[batch].try_emplace(groups[r], cell).first->second;
+                Index& first = groups[r] < 0 ? first_row_core[b] :
+                    first_group_core[b].try_emplace(groups[r], cell).first->second;
                 if (first < 0) first = cell;
                 if (first != cell) *mask |= 1u << batch;
             }
@@ -250,7 +252,7 @@ extern "C" int wf_plan_run_v1(wf_plan_v1* p, Index budget, Index sweep, Index bl
                 if (p->coloured) {
                     emit(WF_PLAN_STOP);
                     for (Index i = start; i < end; ++i)
-                        p->visit[p->cells[i]] = guarded ? i : start;
+                        p->visit[static_cast<size_t>(p->cells[static_cast<size_t>(i)])] = guarded ? i : start;
                 }
                 // Frozen batches retain owned outputs until every read finishes.
                 // Coupled batches commit as jobs retire, always in input order.

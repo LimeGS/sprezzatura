@@ -1,6 +1,7 @@
 #include "wf/session.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <filesystem>
@@ -8,13 +9,13 @@
 #include <iostream>
 #include <locale>
 #include <new>
+#include <signal.h>
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 #ifdef SPREZZATURA_SDK
-#include <cerrno>
 #include <pthread.h>
 #include <system_error>
 #endif
@@ -23,12 +24,21 @@ namespace {
 #ifndef SPREZZATURA_SDK
 std::atomic<int> stopped{0};
 static_assert(std::atomic<int>::is_always_lock_free);
+bool install_signal(int number, void (*handler)(int)) {
+    struct sigaction action{};
+    action.sa_handler = handler;
+    (void)sigemptyset(&action.sa_mask);
+    return ::sigaction(number, &action, nullptr) == 0;
+}
+
 // A second signal ends the process at once. Committed generations stay valid.
 void request_stop(int number) {
+    const int saved_errno = errno;
     if (stopped.exchange(number, std::memory_order_relaxed)) {
-        std::signal(number, SIG_DFL);
-        std::raise(number);
+        install_signal(number, SIG_DFL);
+        (void)::raise(number);
     }
+    errno = saved_errno;
 }
 
 #else
@@ -40,26 +50,28 @@ class EventPipeGuard {
 
 public:
     EventPipeGuard() {
-        sigemptyset(&pipe_);
-        sigaddset(&pipe_, SIGPIPE);
+        (void)sigemptyset(&pipe_);
+        (void)sigaddset(&pipe_, SIGPIPE);
         if (int rc = pthread_sigmask(SIG_BLOCK, &pipe_, &saved_))
             throw std::system_error(rc, std::generic_category(), "block event SIGPIPE");
         sigset_t pending{};
         pending_ = sigpending(&pending) != 0 || sigismember(&pending, SIGPIPE);
     }
+    EventPipeGuard(const EventPipeGuard&) = delete;
+    EventPipeGuard& operator=(const EventPipeGuard&) = delete;
     void consume_if_broken() const {
         sigset_t pending{};
         if (errno == EPIPE && !pending_ && !sigpending(&pending) && sigismember(&pending, SIGPIPE)) {
-            int number;
-            sigwait(&pipe_, &number);
+            int number = 0;
+            (void)sigwait(&pipe_, &number);
         }
     }
-    ~EventPipeGuard() { pthread_sigmask(SIG_SETMASK, &saved_, nullptr); }
+    ~EventPipeGuard() { (void)pthread_sigmask(SIG_SETMASK, &saved_, nullptr); }
 };
 #endif
 
 std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit) {
-    std::size_t value;
+    std::size_t value = 0;
     const auto end = text.data() + text.size();
     auto [ptr, err] = std::from_chars(text.data(), end, value);
     if (err != std::errc{} || ptr != end || value > limit)
@@ -126,9 +138,9 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
         throw std::invalid_argument("--events requires solve or resume");
 #ifndef SPREZZATURA_SDK
     if (!info && !read_only && !transfer) {
-        if (std::signal(SIGINT, request_stop) == SIG_ERR
-            || std::signal(SIGTERM, request_stop) == SIG_ERR
-            || (events && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR))
+        if (!install_signal(SIGINT, request_stop)
+            || !install_signal(SIGTERM, request_stop)
+            || (events && !install_signal(SIGPIPE, SIG_IGN)))
             throw std::runtime_error("cannot register solver signals");
     }
 #endif

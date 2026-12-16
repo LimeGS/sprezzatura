@@ -60,6 +60,7 @@ one more accepted digest, for a test model.
 | `SPREZZATURA_NN_PROFILE` | `1` | The worker prints the time of each device operation to the standard error stream when it ends. |
 | `SPREZZATURA_NN_ATTENTION_MIB` | 1 to 4096 | Size of the attention scores of one chunk of query rows in MiB. The default is 1024. |
 | `SPREZZATURA_NN_TF32` | `0` | Disables TF32 in the cuBLAS products. |
+| `SPREZZATURA_NN_POINTWISE` | `cudnn` | Runs the 1×1×1 convolutions in cuDNN. By default the CUDA backend runs them as cuBLAS matrix products with float32 sums. |
 
 The worker records the requested `ENGINE` and reports `native` as the effective engine.
 It has no Python compile step. See the [winding identity protocol](native-winding.md#recovery-and-publication).
@@ -130,11 +131,17 @@ surface decided between them.
 
 One set of kernels serves both backends. The CPU backend runs them in
 threads. The CUDA backend runs them as device kernels, convolutions in
-cuDNN and attention products in cuBLAS.
+cuDNN and attention products in cuBLAS. It runs a 1×1×1 convolution with
+unit stride, such as the linear layers of the transformer, as one cuBLAS
+matrix product over the positions. A normalisation that ends a residual
+unit adds the skip and applies the activation in the same pass. The
+CUDA backend reduces the group statistics of a normalisation with one
+block per part of a group, so consecutive threads read consecutive
+values.
 
 ## Check a backend
 
-`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 31
+`sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 33
 operations on fixed data and compares each with the CPU float32
 reference. The limit is 2e-4 of the largest value for `fp32` and 4e-2
 for `bf16`. Run it on each new GPU before a stream.

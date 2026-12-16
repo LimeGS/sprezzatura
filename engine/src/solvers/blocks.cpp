@@ -32,7 +32,7 @@ struct Geometry {
     explicit Geometry(const wf_block_geometry_v1& input) : g(input) {
         require(g.chunk > 0 && g.chunk <= limit, "invalid block size");
         size_t chunks = 1;
-        for (int d = 0; d < 3; ++d) {
+        for (std::size_t d = 0; d < 3; ++d) {
             nodes = product(nodes, g.shape[d]);
             grid[d] = 1 + (g.shape[d] - 1) / g.chunk;
             chunks = product(chunks, grid[d]);
@@ -96,7 +96,7 @@ extern "C" int wf_prepare_crop_v1(const wf_block_geometry_v1* g, const size_t lo
                     }
                     if (geometry.pending(p)) field[i] = updated(field[i], interpolated[i]);
                     bool internal = false;
-                    for (int d = 0; d < 3; ++d)
+                    for (std::size_t d = 0; d < 3; ++d)
                         internal |= (p[d] == lo[d] && lo[d] > 0) ||
                                     (p[d] + 1 == hi[d] && hi[d] < g->shape[d]);
                     fixed[i] = internal ? field[i] : free_node;
@@ -113,7 +113,8 @@ extern "C" int wf_exterior_v1(const wf_block_geometry_v1* g, size_t n, const int
         const Geometry geometry(*g);
         size_t k = 0;
         for (size_t i = 0; i < n; ++i) {
-            const auto point = geometry.coordinates(flat[i]);
+            require(flat[i] >= 0, "negative exterior index");
+            const auto point = geometry.coordinates(static_cast<size_t>(flat[i]));
             const double anchor = geometry.anchor(point, declared, i);
             if (std::isfinite(anchor)) {
                 field[i] = anchor;
@@ -156,7 +157,7 @@ extern "C" int wf_gather_fixed_v1(size_t n, const int64_t* indices, const double
                     "invalid fixed gather index");
             auto j = static_cast<size_t>(local[i]);
             if (indices) {
-                j = std::lower_bound(indices, indices + n, local[i]) - indices;
+                j = static_cast<size_t>(std::lower_bound(indices, indices + n, local[i]) - indices);
                 if (j == n || indices[j] != local[i]) {
                     result[order[i]] = free_node;
                     continue;

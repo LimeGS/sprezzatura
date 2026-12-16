@@ -56,7 +56,7 @@ struct Product {
 // product with exact powers of two before forming the step ratio.
 Product product(const Vector& a, const Vector& b) {
     double sum = std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
-    int ea = 0, eb = 0, exponent;
+    int ea = 0, eb = 0, exponent = 0;
     if (!std::isnormal(sum)) {
         double left = 0, right = 0;
         for (size_t i = 0; i < a.size(); ++i) {

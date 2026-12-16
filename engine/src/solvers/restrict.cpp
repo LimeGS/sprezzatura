@@ -37,7 +37,7 @@ struct Domain {
 
     explicit Domain(const Index* dims) {
         require(dims, "missing grid shape");
-        for (int d = 0; d < 3; ++d) {
+        for (size_t d = 0; d < 3; ++d) {
             require(dims[d] > 0 && dims[d] <= std::numeric_limits<Index>::max() / count,
                     "invalid grid shape");
             shape[d] = dims[d];
@@ -66,20 +66,22 @@ extern "C" int wf_node_plan_v1(const Index* shape, Index chunk, const Index* fla
         std::vector<Point> labels(count);
         for (size_t i = 0; i < count; ++i) {
             const auto p = grid.point(flat[i]);
-            for (int d = 0; d < 3; ++d) labels[i][d] = p[d] / chunk;
+            for (size_t d = 0; d < 3; ++d) labels[i][d] = p[d] / chunk;
         }
         std::iota(order, order + count, Index{0});
-        std::stable_sort(order, order + count, [&](Index a, Index b) { return labels[a] < labels[b]; });
+        std::stable_sort(order, order + count, [&](Index a, Index b) {
+            return labels[static_cast<size_t>(a)] < labels[static_cast<size_t>(b)];
+        });
         for (size_t i = 0; i < count; ++i) {
-            const Point& key = labels[order[i]];
-            if (!i || key != labels[order[i - 1]]) {
+            const Point& key = labels[static_cast<size_t>(order[i])];
+            if (!i || key != labels[static_cast<size_t>(order[i - 1])]) {
                 starts[*chunks] = static_cast<Index>(i);
                 std::copy(key.begin(), key.end(), keys + 3 * *chunks);
                 ++*chunks;
             }
             const auto p = grid.point(flat[order[i]]);
             Index offset = 0;
-            for (int d = 0; d < 3; ++d) {
+            for (size_t d = 0; d < 3; ++d) {
                 const auto extent = std::min(chunk, grid.shape[d] - key[d] * chunk);
                 offset = offset * extent + p[d] % chunk;
             }
@@ -101,7 +103,7 @@ struct Crop {
 
     Crop(const Index* shape, const Index* lower, const Index* upper) : domain(shape) {
         require(lower && upper, "missing restriction bounds");
-        for (int d = 0; d < 3; ++d) {
+        for (size_t d = 0; d < 3; ++d) {
             lo[d] = lower[d];
             hi[d] = upper[d];
             require(lo[d] >= 0 && hi[d] > lo[d] && hi[d] <= domain.shape[d],
@@ -113,7 +115,7 @@ struct Crop {
     Index local(Index node) const {
         const auto p = domain.point(node);
         Index index = 0;
-        for (int d = 0; d < 3; ++d) {
+        for (size_t d = 0; d < 3; ++d) {
             if (p[d] < lo[d] || p[d] >= hi[d]) return -1;
             index = index * extent[d] + p[d] - lo[d];
         }
@@ -191,7 +193,8 @@ struct wf_stencil_plan_v1 {
             targets.push_back(s.targets[r]);
             local.clear();
             for (size_t j = 0; j < s.width; ++j) {
-                const size_t slot = r * s.width + j;
+                require(r >= 0, "negative stencil row index");
+                const size_t slot = static_cast<size_t>(r) * s.width + j;
                 const double value = s.coefficients[slot];
                 if (value == 0) continue;
                 require(std::isfinite(value), "nonfinite stencil coefficient");
@@ -272,7 +275,7 @@ double slot_sum(std::span<const double> row) {
         for (size_t k = 0; k < 8; ++k) lane[k] += row[i + k];
     const auto left = (lane[0] + lane[1]) + (lane[2] + lane[3]);
     const auto right = (lane[4] + lane[5]) + (lane[6] + lane[7]);
-    return std::accumulate(row.begin() + i, row.end(), left + right);
+    return std::accumulate(row.begin() + static_cast<std::ptrdiff_t>(i), row.end(), left + right);
 }
 }  // namespace
 
@@ -393,8 +396,8 @@ extern "C" int wf_stencil_stack_v1(const wf_row_layout_v1* left, const wf_row_la
                             end >= part->indptr[i] && end <= static_cast<Index>(part->nnz),
                         "invalid local group or CSR offset");
                 labels = std::max(labels, label + 1);
-                groups[base + i] = label == -1 ? -1 : label + group_offset;
-                indptr[base + i + 1] = end + offset;
+                groups[static_cast<size_t>(base) + i] = label == -1 ? -1 : label + group_offset;
+                indptr[static_cast<size_t>(base) + i + 1] = end + offset;
             }
             for (size_t i = 0; i < part->exterior; ++i) {
                 const auto row = part->exterior_rows[i];

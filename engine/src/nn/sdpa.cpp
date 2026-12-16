@@ -6,6 +6,7 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -17,7 +18,7 @@ namespace fe = cudnn_frontend;
 
 struct Fused {
     std::shared_ptr<fe::graph::Graph> graph;
-    void* workspace = nullptr;
+    std::shared_ptr<void> workspace;
 };
 
 } // namespace
@@ -27,7 +28,9 @@ struct Fused {
 bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const void* v, void* out,
                      std::size_t batch, std::size_t heads, std::size_t tokens, std::size_t width, float scale,
                      std::string& reason) {
+    static std::mutex plans_mutex;
     static std::map<std::tuple<cudnnHandle_t, std::size_t, std::size_t, std::size_t, std::size_t, float>, Fused> plans;
+    std::lock_guard lock(plans_mutex);
     const auto key = std::make_tuple(handle, batch, heads, tokens, width, scale);
     auto found = plans.find(key);
     if (found == plans.end()) {
@@ -57,15 +60,19 @@ bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const v
             reason = status.get_message();
             return false;
         }
-        if (bytes > 0 && cudaMalloc(&fused.workspace, std::size_t(bytes)) != cudaSuccess) {
-            reason = "no device memory for the attention workspace";
-            return false;
+        if (bytes > 0) {
+            void* raw = nullptr;
+            if (cudaMalloc(&raw, std::size_t(bytes)) != cudaSuccess) {
+                reason = "no device memory for the attention workspace";
+                return false;
+            }
+            fused.workspace = {raw, [](void* p) { if (p) (void)cudaFree(p); }};
         }
-        found = plans.emplace(key, fused).first;
+        found = plans.emplace(key, std::move(fused)).first;
     }
     std::unordered_map<fe::graph::Tensor_attributes::uid_t, void*> pack{
         {1, const_cast<void*>(q)}, {2, const_cast<void*>(k)}, {3, const_cast<void*>(v)}, {4, out}};
-    auto status = found->second.graph->execute(handle, pack, found->second.workspace);
+    auto status = found->second.graph->execute(handle, pack, found->second.workspace.get());
     if (status.is_bad()) {
         reason = status.get_message();
         return false;

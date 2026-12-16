@@ -374,23 +374,33 @@ class SpillConstraints:
         inside = np.ones(nodes.shape, bool)
         for axis, low, high in zip(coords, lo, hi, strict=True):
             inside &= (axis >= low) & (axis < high)
-        outer = ~inside & (coeff != 0)
+        active = coeff != 0
+        outer = ~inside & active
         terms = np.zeros_like(coeff, order="C")
         terms[outer] = field[nodes[outer]] * coeff[outer]
         shifted = self.targets[ids] - terms.sum(axis=1)
         del coords, axis, outer, terms
 
+        # A consensus group can bring in pages entirely outside this crop.
+        # Keep their exterior contributions without sorting unused slots.
+        inside &= active
+        projected = np.zeros(len(ids), dtype=np.result_type(coeff, field))
+        if not inside.any():
+            empty = np.empty(0, dtype=np.intp)
+            return _Interior(
+                empty, empty, np.empty(0, dtype=coeff.dtype)
+            ), projected - shifted
+
         # canonical_rows already folded each repeated node into its first
         # nonzero slot. Sorting columns within each row preserves the order
         # of the requested rows and bounds the workspace to this page.
         order = np.argsort(nodes, axis=1)
-        row, rank = np.nonzero(np.take_along_axis(inside & (coeff != 0), order, axis=1))
+        row, rank = np.nonzero(np.take_along_axis(inside, order, axis=1))
         slot = order[row, rank]
         columns = nodes[row, slot].astype(np.intp, copy=False)
         matrix = _Interior(row, columns, coeff[row, slot])
         # CSR matvec accumulates left to right, including across cancellation.
         # A grouped reduction can reassociate those additions. Empty rows stay zero.
-        projected = np.zeros(len(ids), dtype=np.result_type(coeff, field))
         np.add.at(projected, row, matrix.data * field[matrix.indices])
         return matrix, projected - shifted
 

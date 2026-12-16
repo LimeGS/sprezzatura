@@ -230,7 +230,11 @@ class PreparedStorage(unittest.TestCase):
             if hi == shape and lo != shape:
                 self.assertEqual(expected[0], 1)
             with patch.dict(sys.modules, {"scipy": None, "scipy.sparse": None}):
-                page, residual = paged._project(ids, lo, hi, field)
+                if not csr.nnz:
+                    with patch.object(np, "argsort", side_effect=AssertionError):
+                        page, residual = paged._project(ids, lo, hi, field)
+                else:
+                    page, residual = paged._project(ids, lo, hi, field)
             np.testing.assert_array_equal(
                 page.rows, np.repeat(np.arange(len(ids)), np.diff(csr.indptr))
             )

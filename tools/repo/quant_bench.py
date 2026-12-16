@@ -24,9 +24,14 @@ def metrics(model, ref, test, border):
         return {
             "probability_mae": float(np.abs(a - b).mean()),
             "byte_delta_gt_one_fraction": float(
-                (np.abs(np.rint(255 * a.astype("f")) - np.rint(255 * b.astype("f"))) > 1).mean()
+                (
+                    np.abs(np.rint(255 * a.astype("f")) - np.rint(255 * b.astype("f")))
+                    > 1
+                ).mean()
             ),
-            "dice_by_family": [dice(x >= 0.5, y >= 0.5) for x, y in zip(a, b, strict=True)],
+            "dice_by_family": [
+                dice(x >= 0.5, y >= 0.5) for x, y in zip(a, b, strict=True)
+            ],
         }
     mask = a[0] >= 0
     out = {"band_dice": dice(mask, b[0] >= 0), "reference_voxels": int(mask.sum())}
@@ -73,7 +78,9 @@ def main():
     parser.add_argument("cubes", nargs="+", type=Path)
     parser.add_argument("--border", type=int, default=8)
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--ridge-worker", type=Path, help="native sprezzatura-nn for Qual node counts")
+    parser.add_argument(
+        "--ridge-worker", type=Path, help="native sprezzatura-nn for Qual node counts"
+    )
     args = parser.parse_args()
     side = args.side
     if not 0 <= 2 * args.border < side:
@@ -81,7 +88,13 @@ def main():
     if args.ridge_worker and (args.model != "qual" or args.border < 8):
         parser.error("ridge counts require Qual and a border of at least 8")
     shape = (len(args.cubes), 2 if args.model == "qual" else 5, side, side, side)
-    report = {"model": args.model, "side": side, "border": args.border, "device": args.device, "windows": []}
+    report = {
+        "model": args.model,
+        "side": side,
+        "border": args.border,
+        "device": args.device,
+        "windows": [],
+    }
     for key, file in (("checkpoint", args.checkpoint), ("binary", args.binary)):
         with file.open("rb") as stream:
             report[key + "_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -93,10 +106,19 @@ def main():
                 if len(ct) != side**3:
                     parser.error(f"{path} needs {side**3} bytes")
                 stream.write(ct)
-                report["windows"].append({"name": path.name, "sha256": hashlib.sha256(ct).hexdigest()})
+                report["windows"].append(
+                    {"name": path.name, "sha256": hashlib.sha256(ct).hexdigest()}
+                )
         for mode in ("bf16", "weights", "both"):
             path = directory / f"{mode}.bin"
-            cmd = [args.binary.resolve(), args.device, args.model, args.checkpoint, str(side), mode]
+            cmd = [
+                args.binary.resolve(),
+                args.device,
+                args.model,
+                args.checkpoint,
+                str(side),
+                mode,
+            ]
             with open(Path(tmp) / "ct", "rb") as src, path.open("wb") as dst:
                 subprocess.run(cmd, stdin=src, stdout=dst, check=True)
             if path.stat().st_size != np.prod(shape) * 4:

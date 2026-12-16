@@ -1,4 +1,71 @@
 {
+  "precision_cost_search": {
+    "base": "8385d1038f8407464f2a955784b76bacc82fece0",
+    "guide": "docs/guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4",
+    "objective": "speed-quality",
+    "backend": "CPU BF16 with operand emulation",
+    "speed": "Modeled from BF16 layer costs and padded GEMM shapes",
+    "calibration_windows": 1,
+    "search_windows": 1,
+    "validation_windows": 2,
+    "winding": {
+      "source": "8531f19",
+      "side": 32,
+      "calibrated_layers": 77,
+      "tested": 18,
+      "passed_search": 0,
+      "selected_or_diagnostic_trial": 4,
+      "trial_layers": [
+        "decoder.block_192.first"
+      ],
+      "modeled_search_speedup": 1.026223,
+      "lowest_penalty_at_1_25x": 57.228052,
+      "validation_status": "rejected",
+      "validation_passes": 1,
+      "validation_violations": [
+        [
+          "max_level_change"
+        ],
+        []
+      ]
+    },
+    "qual": {
+      "source": "f0417fb",
+      "side": 64,
+      "calibrated_layers": 74,
+      "tested": 14,
+      "passed_search": 1,
+      "selected_or_diagnostic_trial": 3,
+      "trial_layers": [
+        "decoder.stages.5.convs.0.conv"
+      ],
+      "modeled_search_speedup": 1.038755,
+      "lowest_penalty_at_1_25x": 5.839416,
+      "validation_status": "rejected",
+      "validation_passes": 0,
+      "validation_violations": [
+        [
+          "min_dice[0]",
+          "max_unmatched[0]",
+          "min_dice[1]"
+        ],
+        [
+          "max_node_change[0]",
+          "max_unmatched[0]"
+        ]
+      ]
+    },
+    "winding_replay": {
+      "shared_field_samples": 18470,
+      "changed_levels": 43,
+      "raster_dice": 0.754159
+    },
+    "cpu_ctest_passed": 97,
+    "python_quant_tests_passed": 62,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "profiles_promoted": 0
+  },
   "precision_corrections": {
     "base": "8fc7b700821c0d72aa70fd11e1548b3b349838fe",
     "guide": "docs/guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4",

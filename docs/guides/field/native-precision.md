@@ -40,7 +40,7 @@ Replace `run` with a single stage to work in steps using the same arguments.
 
 | Stage | Evidence |
 | --- | --- |
-| `calibrate` | Per-channel input and weight maxima, activation histograms, RMS, tensor dimensions and MAC counts in `calibration.json` |
+| `calibrate` | Per-channel input and weight maxima, activation histograms, RMS, tensor dimensions, MAC counts and synchronized BF16 layer times in `calibration.json` |
 | `sensitivity` | Individual geometry scores and trial formats in `sensitivity.json` |
 | `optimize` | Joint scores in `search.json` and the selected rule set in `candidate.json` |
 | `validate` | One held-out comparison, retry audit, `validation.json` and a window-validated or rejected `profile.json` |
@@ -53,11 +53,11 @@ for diagnosis and remains rejected. A successful command means the study ran.
 Read `status` before using the result. The native streams accept only
 `validated` profiles. BF16 remains the default without a profile.
 
-Choose `--objective quality|memory|throughput|balanced|experimental` and
+Choose `--objective quality|memory|throughput|balanced|experimental|speed-quality` and
 `--formats fp8,nvfp4`. Experimental uses balanced scoring. Include
 `--device cuda:0` for CUDA. Add `--accelerate` for packed dispatch and measured
 forward times. This mode excludes unequal operand formats and rejects trials
-with no accelerated calls. Inspect the actual counts for partial coverage.
+with missing packed calls.
 Reported times exclude loading and map export, include conversion work, and
 do not establish steady-state throughput. Adaptive ranking estimates the
 additional BF16 work from the search retry fraction.
@@ -131,7 +131,75 @@ Use a stable volume identifier across all regions of one scan.
 A cube holds unsigned bytes in ZYX order with X contiguous. The loader verifies size and digest on every load.
 Hashes detect changes against the saved manifest. They do not authenticate the upstream scan.
 
-## How the search chooses layers
+## Search by BF16 layer time
+
+Choose `--objective speed-quality` to maximize speed subject to **all** the
+existing geometry gates. A lower worst normalized error breaks speed ties.
+Leave BF16 enabled when the study selects no feasible profile. For example,
+run the following commands with disjoint CT manifests and new output paths.
+
+```sh
+python tools/repo/quant_pipeline.py run --model winding \
+  --binary build/cpp/sprezzatura-nn-quant --checkpoint wsm_v2_ckpt_025000.pt \
+  --dataset /tmp/winding-ct/manifest.json --output /tmp/winding-cost \
+  --objective speed-quality --formats fp8,nvfp4 --sensitivity-budget 0 --budget 18
+python tools/repo/quant_pipeline.py run --model qual \
+  --binary build/cpp/sprezzatura-nn-quant --checkpoint checkpoint_final.pth \
+  --dataset /tmp/qual-ct/manifest.json --output /tmp/qual-cost \
+  --objective speed-quality --formats fp8 --sensitivity-budget 0 --budget 14
+```
+
+Calibration times 74 Qual and 77 Winding operations. The Winding inventory
+contains 17 embedding convolutions, 40 transformer projections and 20 decoder
+convolutions. The output heads and FP32 refinement retain their original
+precision. The legacy Winding benchmark and other search objectives still
+target the original 30 projections.
+
+Each BF16 layer runs once to warm up, then three times on the first
+calibration input. The first window contributes their median. Each further
+window contributes one sample. The layer cost `cost_ms` is the median across
+windows. Device synchronization brackets the operation. Activation download
+and histogram updates are outside the timer. The first calibration pass
+therefore takes extra time. The reference for speed is a separate full BF16
+forward on the corresponding split.
+
+The planner considers matching weight and activation formats. It checks
+packed matrix dimensions and gives NVFP4 credit only for pointwise products.
+For each operation with `r` output positions, round up to complete tiles of
+`min(8192, 128 * ceil(r / 128))` positions, yielding `p` padded positions.
+Assume a compute ratio `k` of 2 for FP8 or 4 for NVFP4. Rank operations by
+positive estimated milliseconds saved, `cost_ms * (1 - p / (k * r))`.
+Set `T` to the larger of the BF16 forward time and the sum of layer medians
+to handle synchronization overhead. With total estimated savings `S` and
+retry fraction `f`, the modeled speedup is `1 / (1 - S / T + f)`.
+This scenario omits packing, scale reductions, scatter and bandwidth
+constraints. CPU timings describe the local reference backend. They cannot
+predict the GPU cost distribution. Repeat calibration at the intended size
+and on the intended device.
+
+With no preliminary sensitivity sweep, trials start with the smallest
+prefixes of this ranking that reach 1.25×, 1.5× and 1.8×, when reachable.
+The search also tests maximum coverage. With both formats enabled, it
+tries FP8 first and then a mixed plan. Isolated probes, SmoothQuant, removal
+of failing layers and joint retests follow. With preliminary probes, the
+first trial rechecks a promising passing singleton. No target relaxes a
+geometry gate. Every profile receives a joint evaluation before selection.
+
+Read `frontier.json` alongside `search.json`. It reports zero-based trial
+indices, the non-dominated speed and error points and the lowest penalty
+at or above each target. A null entry means no trial reached that speed.
+Rejected points remain visible for diagnosis. Check `passed` before drawing
+conclusions. Only the selected profile reaches the locked holdout.
+
+For packed measurements use a new study with `--device cuda:0 --accelerate`.
+Compare median forward times on the same split after excluding the first
+timing on both arms. A single-window split runs an extra warmup in each
+process. Every selected layer must dispatch a packed product on every
+scored window. The speed objective rejects a slowdown or tie on either
+split. An adaptive retry adds estimated BF16 work to the measured forward
+time. Measure the full production stream separately.
+
+## Other search objectives
 
 Each trial uses a fixed profile across all search cubes. An omitted layer
 retains its reference settings. Calibrate input-channel maxima on the
@@ -511,3 +579,57 @@ stage with FP32 operand staging passed all three windows.
 Keep BF16 as the default. The study provides agreement evidence on small
 unlabelled crops. It does not qualify CUDA performance, memory savings,
 whole-scroll geometry or a deployment profile.
+
+## Cost-ranked CPU pilot on PHercParis4
+
+The pilot used the pinned Qual V2 and Winding Surface V2 weights, four
+CPU threads and the native GCC build with `-O3 -march=native`. The center
+crops came from zero-based entries 29 for calibration, 158 for search,
+and 221 and 222 for validation in the disjoint cohorts above. Winding
+used 32³ crops from the 192³ cohort and Qual used 64³ from the 128³ cohort.
+Both used an eight-sample border, the default limits and the budgets in
+[the timing procedure](#search-by-bf16-layer-time). A separate run of
+each BF16 search input produced byte-identical maps. Timings varied.
+
+These comparisons measure agreement with the native BF16 reference.
+The speed column uses the optimistic cost model on the **search** window.
+The CPU runs quantize and dequantize operands. They cannot measure native
+FP8 or NVFP4 throughput. The metric for Winding is the fraction of changed
+rounded levels across the full support. The Qual metric is the larger of
+the two unmatched node fractions. The decision also checks all other limits.
+
+| Search profile | Modeled speed | Measured geometric error | Search |
+| --- | ---: | ---: | --- |
+| Winding, 15 FP8 layers | 1.250× | 4.970% | Failed |
+| Winding, 65 FP8 layers | 1.289× | 8.915% | Failed |
+| Winding, 13 FP8 and 2 NVFP4 layers | 1.252× | 16.384% | Failed |
+| Winding, 16 FP8 and 53 NVFP4 layers | 1.474× | 31.511% | Failed |
+| Winding, FP8 on `decoder.block_192.first` | 1.026× | 0.097% | Failed core limits |
+| Qual, 9 FP8 layers | 1.252× | 2.920% | Failed |
+| Qual, 20 FP8 layers | 1.504× | 4.461% | Failed |
+| Qual, 35 FP8 layers | 1.797× | 7.435% | Failed |
+
+All 18 Winding trials failed search. The least-penalized trial quantized
+both operands of the first convolution in the full-resolution decoder
+block. Core Dice was 0.990315 on the search crop. Its two held-out crops
+had 10 changed levels among 28,040 full-support samples in total. In the
+first crop, two of 1,161 core samples changed level (0.172%), above the
+0.1% limit. Pooling the windows would conceal this failure.
+
+On the separate, previously used reconstruction at isolevel 4, the same
+trial produced 43 changed levels in 18,470 shared field samples and
+raster Dice of 0.754159. Mesh and UV Euler characteristics also changed.
+The input maps had full-support Dice of 0.997731. The reconstruction
+remains a diagnostic because the crop was used before this study.
+
+One of 14 Qual trials passed the search gates. The selected profile
+used FP8 weights and activations only for `decoder.stages.5.convs.0.conv`.
+The search model estimated 1.039× speed with a worst unmatched fraction
+of 0.227%. The worst unmatched fractions on the two reserved windows
+were 4.651% and 1.600%. The limit was 0.5% per family per window.
+On the first window the first family retained 43 nodes but only 41 matched.
+The validation verdict was `rejected`.
+
+No trial reaching the modeled 1.25× target met the existing geometry
+limits in this pilot. The small unlabelled crops cannot establish
+accuracy, production speed or VRAM use. Keep BF16 as the default.

@@ -3,6 +3,16 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## BF16 layer timing and geometry
+
+The [cost-ranked pilot](../guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4)
+used 18 Winding and 14 Qual profiles. None at a modeled 1.25× or
+higher passed search. Winding failed validation and the diagnostic
+reconstruction. Qual validation returned `rejected`.
+The CPU build passed 97 CTest cases and 62 Python quantization tests.
+The SM 120 test built and skipped device execution. No profile was
+promoted. GPU speed and memory savings remain unmeasured.
+
 ## Precision corrections and matched replay
 
 The [corrective trials](../guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4)

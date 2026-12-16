@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -189,9 +190,10 @@ def _canonical(xyz):
     return xyz[::-1] if tuple(xyz[-1]) < tuple(xyz[0]) else xyz
 
 
-def consensus_shift(curves: list[Curve], cp: ConsensusParams):
+def consensus_shift(curves: list[Curve], cp: ConsensusParams, workers: int = 1):
     """Per-curve shift (in sheets) of each trace relative to its neighbours across ``window``,
-    and the jump count where that shift exceeds half a sheet."""
+    and the jump count where that shift exceeds half a sheet. ``workers`` processes share the
+    curves; the result does not depend on their number."""
     empty_out = {
         "consensus_jumps": 0,
         "consensus_scored_length_vox": 0.0,
@@ -202,6 +204,37 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
     nonempty = [(orig_k, c) for orig_k, c in enumerate(curves) if len(c.xyz)]
     if not nonempty:
         return empty_out
+    if workers > 1 and len(nonempty) > 1:
+        n_parts = min(workers, len(nonempty))
+        with ProcessPoolExecutor(n_parts) as pool:
+            parts = list(
+                pool.map(
+                    _consensus_part, [(curves, cp, n_parts, w) for w in range(n_parts)]
+                )
+            )
+    else:
+        parts = [_consensus_part((curves, cp, 1, 0))]
+    jumps = sum(p[0] for p in parts)
+    scored_len = sum(p[1] for p in parts)
+    no_normal_len = sum(p[2] for p in parts)
+    worst = [w for p in parts for w in p[3]]
+    return {
+        "consensus_jumps": jumps,
+        "consensus_scored_length_vox": scored_len,
+        "consensus_unscored_length_vox": no_normal_len,
+        "consensus_jumps_per_1000_vox": 1000.0 * jumps / scored_len
+        if scored_len
+        else None,
+        "curves_with_most_consensus_jumps": [
+            cid for _, cid in sorted(worst, reverse=True)[:10]
+        ],
+    }
+
+
+def _consensus_part(job):
+    """Consensus tallies of the curves ``k`` with ``k % parts == part``."""
+    curves, cp, parts, part = job
+    nonempty = [(orig_k, c) for orig_k, c in enumerate(curves) if len(c.xyz)]
     radius = cp.radius or 2.5 * cp.sheet_spacing
     window = cp.window or 3.0 * cp.sheet_spacing
     slab_half = max(1.5 * cp.step, 0.25 * cp.sheet_spacing)
@@ -209,7 +242,7 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
     samples = [resample(_canonical(c.xyz), cp.step) for _, c in nonempty]
     pts = np.concatenate([s[0] for s in samples])
     if not len(pts):
-        return empty_out
+        return 0, 0.0, 0.0, []
     tan = np.concatenate(
         [_tangents(s[0]) if len(s[0]) > 2 else np.zeros_like(s[0]) for s in samples]
     )
@@ -229,6 +262,8 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
         n = len(xyz)
         idx = slice(start, start + n)
         start += n
+        if k % parts != part:
+            continue
         if n < 3:
             if len(arc) > 1:
                 no_normal_len += float(arc[-1])
@@ -426,17 +461,7 @@ def consensus_shift(curves: list[Curve], cp: ConsensusParams):
         jumps += len(ev)
         if ev:
             worst.append((len(ev), curves[nonempty[k][0]].id))
-    return {
-        "consensus_jumps": jumps,
-        "consensus_scored_length_vox": scored_len,
-        "consensus_unscored_length_vox": no_normal_len,
-        "consensus_jumps_per_1000_vox": 1000.0 * jumps / scored_len
-        if scored_len
-        else None,
-        "curves_with_most_consensus_jumps": [
-            cid for _, cid in sorted(worst, reverse=True)[:10]
-        ],
-    }
+    return jumps, scored_len, no_normal_len, worst
 
 
 def _shift_events(shift, arc, p: SheetParams):

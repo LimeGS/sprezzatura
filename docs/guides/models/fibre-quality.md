@@ -24,6 +24,8 @@ python -m benchmarks.fibre_quality score \
 ```
 
 The command writes `fibre_quality.json` and `fibre_quality.md` to `--out`.
+The consensus measurement takes about 10 minutes per tracer on one 512³ Paris 4 crop.
+`--workers N` splits it over N processes with the same counts.
 
 | Input | Format |
 | --- | --- |

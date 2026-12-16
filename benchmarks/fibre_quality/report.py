@@ -68,6 +68,7 @@ def evaluate(
     sheet_spacing: float | None = None,
     ref_params: reference.RefParams | None = None,
     sheet_params: sheet.SheetParams | None = None,
+    workers: int = 1,
 ) -> dict:
     rp = ref_params or reference.RefParams()
     sp = sheet_params or sheet.SheetParams()
@@ -87,7 +88,7 @@ def evaluate(
             row["sheet"] = s | {"labelling": label_name}
         if sheet_spacing:
             c = sheet.consensus_shift(
-                curves, sheet.ConsensusParams(sheet_spacing=sheet_spacing)
+                curves, sheet.ConsensusParams(sheet_spacing=sheet_spacing), workers
             )
             c["consensus_jumps_per_m"] = _per_m(
                 c["consensus_jumps_per_1000_vox"], voxel_um

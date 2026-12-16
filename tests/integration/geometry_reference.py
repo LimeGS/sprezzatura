@@ -312,7 +312,7 @@ class Geometry(unittest.TestCase):
         )
 
     def test_otsu_calibration(self) -> None:
-        for dtype in (np.float32, np.float64, np.uint16):
+        for dtype in (np.float16, np.float32, np.float64, np.uint16):
             with self.subTest(dtype=dtype):
                 row = np.arange(5, dtype=dtype)
                 if dtype != np.uint16:

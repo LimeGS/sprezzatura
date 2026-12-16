@@ -37,6 +37,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-005 | `docs/ref/native-arrays.md` | IF an integer conversion would round a value, THEN the writer MUST reject the conversion. | Save `1.2` as unsigned byte. Require rejection and no new file. | TEST | `engine/tests/arrays.cpp` |
 | VOL-067 | `docs/ref/native-arrays.md` | The array reader MUST limit each array to the resident value limit of the machine. | Evaluate the memory rule at 0, 16 GiB, 128 GiB minus one byte and 1024 GiB. Require 67,108,864, 536,870,912, 4,294,967,295 and 4,294,967,296 values. Require rejection of a shape one value above the process limit. | TEST | `engine/tests/arrays.cpp` |
 | VOL-068 | `docs/ref/native-arrays.md` | IF `WF_MAX_ARRAY_VALUES` is not a decimal count from 67,108,864 to 4,294,967,296, THEN the reader MUST reject the limit. | Supply eight invalid texts, including both neighbours of the bounds, a leading zero and surrounding spaces. Require rejection of each. Require acceptance of both bounds. | TEST | `engine/tests/arrays.cpp` |
+| VOL-073 | `docs/ref/native-arrays.md` | The reader MUST undo supported Zarr v2 filters in reverse encoding order. | Compare 288 padded arrays with the source and vc_reader. Include Delta, Shuffle and their composition across six codecs and both storage orders. | TEST | `tests/integration/native_zarr.py` |
 
 ## C-VOL-002 Pinned Zarr acquisition
 
@@ -266,6 +267,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-039 | `docs/guides/surfaces/native-slim-cpu.md` | IF the CUDA library cannot load, THEN the CUDA refiner MUST NOT switch to CPU. | Use the missing absolute library path. Require an exception. This loader test does not execute CUDA kernels. | TEST | `engine/tests/slim_cpu.cpp` |
 | VOL-040 | `docs/guides/surfaces/native-slim-cpu.md` | WHERE direct CUDA refinement is selected, the host MUST validate the reported stopping history. | Inspect `refine` after `wf_slim_solve_v1`. Require the accepted count to equal strict decreases and the convergence flag to match the relative rule. | INSPECTION | `engine/src/workflow/slim_cpu.cpp` |
 | VOL-041 | `engine/include/wf/slim_cpu.hpp` | WHEN `rtol` equals zero, the CUDA refiner MUST disable relative early stopping. | Run `workflow_slim_cpu_test --cudss` with the absolute library path on compatible CUDA hardware. Require 12 rolled-sheet iterations, `converged=false` and final energy within `1e-8` of 8.00051277984696. | TEST | `engine/tests/slim_cpu.cpp` |
+| VOL-074 | `docs/tutorials/native-volume.md` | WHERE the volume selects CUDA SLIM, the command MUST reject a library with a different digest. | Supply a file with a mismatched SHA-256. Expect refusal before workspace creation. | TEST | `tests/scripts/native-volume.sh` |
 
 ## C-VOL-011 Open spiral turns and signed recovery
 

@@ -209,14 +209,27 @@ void test_zarr_filters(const Path& root) {
         reject([&]{ array_shape(folder); }, "unsupported Zarr filter metadata");
     }
     // Each padded chunk starts a new delta stream. The 0xff delta wraps modulo 256.
-    write_bytes(meta, R"({"zarr_format":2,"shape":[1,1,5],"chunks":[1,1,3],"dtype":"|u1","order":"C",)"
-        R"("filters":[{"id":"delta","dtype":"|u1"}],"fill_value":0,"compressor":null})");
+    const std::string byte_meta = R"({"zarr_format":2,"shape":[1,1,5],"chunks":[1,1,3],"dtype":"|u1","order":"C",)"
+        R"("filters":[{"id":"delta","dtype":"|u1"}],"compressor":null)";
+    write_bytes(meta, byte_meta + R"(,"fill_value":0})");
     write_bytes(chunk, std::string{"\x01\xff\x09", 3});
     write_bytes(folder / "0.0.1", std::string{"\xff\x02\xff", 3});
-    ArrayReader reader(folder);
     std::vector<unsigned char> bytes(4);
-    reader.bytes({0,0,1}, {1,1,5}, bytes.data());
+    ArrayReader(folder).bytes({0,0,1}, {1,1,5}, bytes.data());
     check(bytes == std::vector<unsigned char>{0,9,255,1}, "byte crop across delta chunks");
+
+    std::filesystem::remove(folder / "0.0.1");
+    for (const auto* fill : {"", R"(,"fill_value":0)", R"(,"fill_value":null)"}) {
+        write_bytes(meta, byte_meta + fill + "}");
+        ArrayReader reader(folder);
+        reject([&]{ reader.crop({0,0,1}, {1,1,5}); }, "missing numeric chunk");
+        bytes.assign(4, 255);
+        reader.bytes({0,0,1}, {1,1,5}, bytes.data());
+        check(bytes == std::vector<unsigned char>{0,9,0,0} && reader.absent_chunk_reads() == 1,
+              "missing byte chunk with zero fill");
+    }
+    write_bytes(meta, byte_meta + R"(,"fill_value":1})");
+    reject([&]{ ArrayReader(folder).bytes({0,0,1}, {1,1,5}, bytes.data()); }, "nonzero missing chunk");
 }
 } // namespace
 

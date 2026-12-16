@@ -51,6 +51,11 @@ and compares the three exported layers with the CT ramp at the TIFXYZ
 coordinates. A second solve omits the pairs to check their effect on the
 field and the exported pixels.
 
+For the separate archives, pass the reconstruction executable and
+`--provider /abs/sprezzatura-nn/bin/sprezzatura-nn`. The package check
+compares the hashes of the pairs, field, OBJ and TIFF files from both
+installations. Each run also verifies its own workspace receipts on replay.
+
 This checks integration on synthetic data. Comparisons with published
 weights and hardware measurements have separate evidence below.
 

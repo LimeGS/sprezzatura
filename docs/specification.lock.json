@@ -928,6 +928,18 @@
       "MUST",
       "992caf04e4fadbbedc2e25bc1aa66f79470b62153bcd0566674ef8c7130f0f58"
     ],
+    "OPS-094": [
+      "MUST",
+      "85646e38d1badbbc4a61c7382139f77bdadddda0e08819c32fb5e02a3b90a638"
+    ],
+    "OPS-095": [
+      "MUST",
+      "b76fa61bca1bdebcb1f939d63bd6676e771c6e787851cbb0d282c68e868dce04"
+    ],
+    "OPS-096": [
+      "MUST",
+      "ed1d3729c27e10a88fac46c161e4ac20690647c1b404c4fa84ba8f997271e1c0"
+    ],
     "SDK-001": [
       "MUST",
       "f85aa2ba12592b8fb03336233da193e153f79864ae319c4ce2b420f60de08af7"
@@ -1412,6 +1424,14 @@
       "MUST",
       "2a29b19b1c474a3fe698f8dafe8b8e61642bc04333c8676253b606d36fe8c088"
     ],
+    "SDK-123": [
+      "MUST",
+      "81f2b53fb04517aac95059f9337ae6eaa1c77e06338ebe2988f1b3f66d1c96db"
+    ],
+    "SDK-124": [
+      "MUST",
+      "f06752d823188f255529a1a115759317c1a37b11caa41f85a7040b0a436ead96"
+    ],
     "SRC-001": [
       "MUST",
       "c0d314402b453dcbfbd3ba778c100ab6b9dfe1503bd902022e773188ccdcebfc"
@@ -1839,6 +1859,14 @@
     "VOL-072": [
       "MUST NOT",
       "6eb6335c60eab5e23350661453fad4a1c8584cc2909e583de7b0bae7f8ef1f9a"
+    ],
+    "VOL-073": [
+      "MUST",
+      "cb852eaa9df065cc8c95fa45f877c7f9f6cc8d7145a9cc2eb8e48d8cc9b262ab"
+    ],
+    "VOL-074": [
+      "MUST",
+      "71b5218d2eee7f2f1f64c9ac498e43a3cf4ad418325db1e44deab6e3f4b2749f"
     ]
   },
   "schema": "sprezzatura-spec-1"

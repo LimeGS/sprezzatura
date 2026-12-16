@@ -4,13 +4,13 @@ Only this test driver uses Python. No training framework, installed SDK,
 external models, network, or scientific Python packages are needed.
 """
 
+import argparse
 import ast
 import hashlib
 import json
 import math
 import struct
 import subprocess
-import sys
 import tempfile
 import zipfile
 import zlib
@@ -242,7 +242,7 @@ def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
     return center
 
 
-def exercise(binary: Path, root: Path) -> None:
+def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     def write(name: str, obj: dict) -> None:
         (root / name).write_text(json.dumps(obj), encoding="utf-8")
 
@@ -254,6 +254,8 @@ def exercise(binary: Path, root: Path) -> None:
         if model:
             env["SPREZZATURA_NN_CHECKPOINT_SHA256"] = digest(root / model)
             args += ("--device", "cpu", "--checkpoint", model)
+            if provider is not None:
+                args += ("--provider", provider)
         proc = subprocess.run(
             [binary, *args],
             cwd=root,
@@ -347,7 +349,8 @@ def exercise(binary: Path, root: Path) -> None:
     require(identity["runtime"]["devices"]["cpu"]["engine"] == "native", identity)
     require(identity["checkpoint_sha256"] == digest(root / "atlas.pt"), identity)
     require(
-        identity["provider_sha256"] == digest(binary.with_name("sprezzatura-nn")),
+        identity["provider_sha256"]
+        == digest(provider or binary.with_name("sprezzatura-nn")),
         identity,
     )
     replay = run(*infer, model="atlas.pt")
@@ -437,10 +440,28 @@ def exercise(binary: Path, root: Path) -> None:
         json.dumps(
             {
                 "qual_pairs": count,
+                "pairs_sha256": hashlib.sha256(pairs).hexdigest(),
                 "winding_windows": winding["windows_inferred"],
                 "mesh": mesh,
+                "mesh_sha256": digest(root / "out/products/mesh/data/mesh.obj"),
                 "ct_pixels": meta["ct_pixels"],
-                "volume": volume,
+                "tiff_sha256": {
+                    str(path.relative_to(product)): digest(path)
+                    for path in sorted(product.rglob("*.tif"))
+                },
+                # Recipe and receipt hashes include the private workspace path.
+                # Replay within each workspace checks the full receipt above.
+                "volume": {
+                    key: volume[key]
+                    for key in (
+                        "field_sha256",
+                        "global_converged",
+                        "physical_review",
+                        "relative",
+                        "status",
+                        "stencil_rows",
+                    )
+                },
             },
             sort_keys=True,
         )
@@ -448,5 +469,13 @@ def exercise(binary: Path, root: Path) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--provider", type=Path)
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="native-inference-") as tmp:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(tmp))
+        exercise(
+            options.binary.resolve(strict=True),
+            Path(tmp),
+            options.provider.resolve(strict=True) if options.provider else None,
+        )

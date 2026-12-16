@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
@@ -177,28 +178,46 @@ void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -
         gaussian_axis(values, shape, axis, sigma, derivative == axis, scratch);
 }
 
-// Keep the histogram edges, bin centres and both running means in the
-// source precision. Promoting a float32 edge can move samples across it.
-template<class T>
-double floating_otsu(const Doubles& samples) {
+// Round each binary16 operation without a compiler-specific half type.
+// The significand includes the leading bit. Subnormals use a fixed spacing
+// of 2^-24. The tie at 65520 rounds to infinity in round-to-nearest-even.
+float round_binary16(float value) {
+    require(std::abs(value) < 65520.f, "CT histogram overflow");
+    int exponent;
+    std::frexp(value, &exponent);
+    const int step = std::max(exponent-11, -24);
+    return std::ldexp(std::nearbyint(std::ldexp(value, -step)), step);
+}
+
+// Keep edges and centres in source precision. Promoting a float32 edge
+// can move samples across it. The reference multiplies centres by float32
+// counts, so weighted sums use at least float32 even for binary16 input.
+template<class T, class Round = std::identity>
+double floating_otsu(const Doubles& samples, Round round_input = {}) {
     constexpr std::size_t n = 256;
     const T lo = samples.front(), hi = samples.back();
-    const T width = (hi-lo) / n;
+    const T span = round_input(hi-lo);
+    const T width = round_input(span / n);
     require(width > 0 && std::isfinite(width), "unrepresentable CT histogram");
     std::array<T,n+1> edges;
     std::array<T,n> bins, right_sum;
     std::array<float,n> counts{};
-    for (std::size_t i = 0; i < n; ++i) edges[i] = lo + i * width;
+    for (std::size_t i = 0; i < n; ++i)
+        edges[i] = round_input(lo + round_input(i * width));
     edges[n] = hi;
     for (std::size_t i = 0; i < n; ++i) {
         require(edges[i] < edges[i+1], "repeated CT histogram edge");
-        bins[i] = (edges[i]+edges[i+1])/2;
+        bins[i] = round_input(round_input(edges[i]+edges[i+1])/2);
         require(std::isfinite(bins[i]), "CT histogram overflow");
     }
-    // Intervals are half-open except for the final upper edge.
-    std::size_t bin = 0;
+    // NumPy estimates the index from the range and then corrects by one
+    // bin at an edge. With subnormal spacing this can differ from a direct
+    // search of the rounded edges. The last interval includes its upper edge.
     for (double v : samples) {
-        while (bin+1 < n && v >= edges[bin+1]) ++bin;
+        const T fraction = round_input(round_input(static_cast<T>(v)-lo) / span);
+        std::size_t bin = std::min(n-1, static_cast<std::size_t>(fraction*n));
+        if (bin && v < edges[bin]) --bin;
+        if (bin+1 < n && v >= edges[bin+1]) ++bin;
         ++counts[bin];
     }
     // Accumulate the upper class from right to left, as in threshold_otsu.
@@ -228,6 +247,7 @@ double otsu(Doubles samples, const std::string& dtype) {
     std::sort(samples.begin(), samples.end());
     const auto lo = samples.front(), hi = samples.back();
     if (lo == hi) return lo;
+    if (dtype.ends_with("f2")) return floating_otsu<float>(samples, round_binary16);
     if (dtype.ends_with("f4")) return floating_otsu<float>(samples);
     if (dtype.find_first_of("uib") == std::string::npos) return floating_otsu<double>(samples);
     Doubles bins, counts;

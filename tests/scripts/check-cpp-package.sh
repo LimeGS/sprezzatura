@@ -77,5 +77,16 @@ env -i PATH=/nonexistent SPREZZATURA_LIBRARY="$library" PYTHONPATH="$root/python
 
 if [[ -d sprezzatura-nn ]]; then
     env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
-        "$work/sprezzatura-cli/bin/sprezzatura"
+        "$work/sprezzatura-cli/bin/sprezzatura" > combined.json
+    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+        "$work/sprezzatura-reconstruction/bin/sprezzatura" \
+        --provider "$work/sprezzatura-nn/bin/sprezzatura-nn" > separate.json
+    cmp combined.json separate.json
+    cat combined.json
+fi
+
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    "$python" -IS "$root/tools/qualification/native_profiles.py" "$work"
+else
+    echo "Loader trace unavailable outside glibc" >&2
 fi

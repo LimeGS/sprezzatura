@@ -125,3 +125,19 @@ def test_full_rank_requires_negative_evidence_and_rejects_false_links():
         dict(m, false_bridge_rate=1.0), {i: [True] for i in range(50)}, full=True
     )
     assert ok - bad == pytest.approx(0.15)
+
+
+@pytest.mark.parametrize("origin", [[0, 1, 3], [9, 11, 13], [20, 16, 0]])
+def test_same_physical_targets_in_larger_context(origin):
+    from fiber9q.v2_eval import _context
+
+    src = np.random.default_rng(11).integers(0, 255, (28, 28, 28), dtype=np.uint8)
+    meta = {"origin_zyx": origin, "patch": 8}
+    x, slices, start = _context(src, meta, 16)
+    raw = src[tuple(slice(i, i + 16) for i in start)].astype(np.float32)
+    expected = src[tuple(slice(i, i + 8) for i in origin)].astype(np.float32)
+    np.testing.assert_allclose(
+        x[(0, 0, *slices)].numpy(), (expected - raw.mean()) / raw.std(), atol=1e-6
+    )
+    with pytest.raises(ValueError, match="source cube"):
+        _context(src, meta, 32)

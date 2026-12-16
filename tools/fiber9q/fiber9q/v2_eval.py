@@ -98,11 +98,43 @@ def _rank(macro, links, full):
     return score, terms, 1 - rejections / len(links) if links else None
 
 
+def _context(volume, window, side):
+    """Keep exactly the original target lattice, including targets at a cube face."""
+    width = window["patch"]
+    pos = np.asarray(window["origin_zyx"])
+    limit = np.asarray(volume.shape) - side
+    if (
+        width > side
+        or np.any(limit < 0)
+        or (pos < 0).any()
+        or (pos + width > np.asarray(volume.shape)).any()
+    ):
+        raise ValueError("context exceeds a source cube")
+    origin = np.clip(pos - (side - width) // 2, 0, limit)
+    block = tuple(map(slice, origin, origin + side))
+    x = np.array(volume[block], dtype=np.float32, order="C")
+    mean, std = x.mean(), x.std()
+    x -= mean
+    x /= max(std, 10.0)
+    crop = tuple(map(slice, pos - origin, pos - origin + width))
+    return torch.from_numpy(x)[None, None], crop, origin.tolist()
+
+
 @torch.inference_mode()
-def evaluate(model: torch.nn.Module, windows: Sequence[dict]) -> dict[str, Any]:
+def evaluate(
+    model: torch.nn.Module, windows: Sequence[dict], *, context=None
+) -> dict[str, Any]:
     """Stream validation predictions and preserve each module's original mode."""
     full = _check(windows)
     device = next(model.parameters()).device
+    volumes = {}
+    context_origins = []
+    if context is not None:
+        cohort, side = context
+        for row in cohort.splits["validation"]:
+            volumes[row["id"]] = np.load(
+                cohort.manifest.parent / row["ct"], mmap_mode="r", allow_pickle=False
+            )
     rows = []
     cubes = defaultdict(list)
     links = defaultdict(list)
@@ -111,7 +143,19 @@ def evaluate(model: torch.nn.Module, windows: Sequence[dict]) -> dict[str, Any]:
     try:
         model.eval()
         for batch in windows:
-            prediction = model(batch["ct"].to(device)).float().cpu().numpy()
+            if context is None:
+                x, crop = batch["ct"], ()
+            else:
+                key = batch["window"]["cube"]
+                x, crop, origin = _context(volumes[key], batch["window"], side)
+                context_origins.append(origin)
+            prediction = (
+                model(x.to(device))[(Ellipsis, *crop)]
+                .float()
+                .cpu()
+                .contiguous()
+                .numpy()
+            )
             row = geometry.truth(prediction, batch)
             rows.append(row)
             cubes[batch["window"]["cube"]].append(row)
@@ -128,6 +172,8 @@ def evaluate(model: torch.nn.Module, windows: Sequence[dict]) -> dict[str, Any]:
     macro = _macro(rows)
     score, terms, rate = _rank(macro, links, full)
     return {
+        "input_side": windows[0]["ct"].shape[-1] if context is None else side,
+        "context_origins_zyx": context_origins,
         "windows": rows,
         "window_ids": [dict(w["window"]) for w in windows],
         "macro": macro,

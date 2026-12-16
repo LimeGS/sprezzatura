@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 #include <sys/wait.h>
@@ -365,6 +367,13 @@ void abrupt(const Path& root, int sig) {
 
 // Idle devices are a cost signal. They never stop the work.
 void gpus(const Path& root, const char* stub) {
+    // Restore the caller's choice afterwards: an empty value keeps the real driver library out.
+    const char* before = std::getenv("SPREZZATURA_NVML");
+    const std::optional<std::string> saved = before ? std::optional<std::string>(before) : std::nullopt;
+    const auto restore = [&] {
+        if (saved) ::setenv("SPREZZATURA_NVML", saved->c_str(), 1);
+        else ::unsetenv("SPREZZATURA_NVML");
+    };
     ::setenv("SPREZZATURA_NVML", stub, 1);
     const auto file = root / "gpu.events.jsonl";
     events::Limits l;
@@ -379,7 +388,7 @@ void gpus(const Path& root, const char* stub) {
     check(!events::stop_requested(), "idle GPU requested a stop");
     const auto view = parse_json(events::snapshot(file));
     events::close("ok", 0);
-    ::unsetenv("SPREZZATURA_NVML");
+    restore();
     const auto list = records(file);
     check(count(list, "warning", "gpu_idle") == 1, "idle GPU not reported once");
     for (const auto& r : list) {
@@ -414,7 +423,7 @@ void gpus(const Path& root, const char* stub) {
         events::close("ok", 0);
         for (const auto& r : records(rejected)) check(!r.has("gpus"), "untrusted NVML library loaded");
     }
-    ::unsetenv("SPREZZATURA_NVML");
+    restore();
 }
 
 void crash_sentinel(int) {}

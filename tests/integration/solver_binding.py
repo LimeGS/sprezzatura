@@ -85,7 +85,9 @@ class Binding(unittest.TestCase):
                 space.solve_buffer(data, flag)
 
     def test_installed_diagnostic(self):
-        check = subprocess.check_output(["sprezzatura", "doctor", "--library", LIBRARY])
+        check = subprocess.check_output(
+            ["sprezzatura-sdk", "doctor", "--library", LIBRARY]
+        )
         self.assertEqual(json.loads(check)["shared_solver"], "PASS")
 
     def test_matches_persistent_solver(self):

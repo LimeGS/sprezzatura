@@ -26,12 +26,17 @@ public:
     /// Zero when running the CPU reference.
     std::size_t pool_peak_bytes() const;
 
+    /// Native softmax maps before tracing or trimming, float32 [V,H] × Z × Y × X.
+    std::vector<float> probabilities(std::span<const std::uint8_t> ct);
+
     /// CT is contiguous uint8 ZYX. Returned families correspond to classes
     /// 1 and 2. Coordinates are XYZ in the full input tile, including halo.
-    /// If supplied, accumulate synchronized network seconds through softmax.
+    /// If supplied, accumulate synchronized seconds through softmax and
+    /// any view transforms. TTA uses four rotations of V2 presence only.
     std::array<std::vector<wf::flow::RidgeNode>, 2> predict(std::span<const std::uint8_t> ct, int border,
                                                             double* network_s = nullptr,
-                                                            float min_strength = .25f, AuxRows* aux = nullptr);
+                                                            float min_strength = .25f, AuxRows* aux = nullptr,
+                                                            bool tta = false);
 
 private:
     struct Impl;

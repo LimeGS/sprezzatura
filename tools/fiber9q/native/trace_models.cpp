@@ -1,5 +1,6 @@
 #include "trace_models.hpp"
 #include "trace_gather.hpp"
+#include "trace_rotations.hpp"
 
 #include "fiber9_graph.hpp"
 #include "qual.hpp"
@@ -145,16 +146,33 @@ std::size_t Predictor::pool_peak_bytes() const {
 #endif
 }
 
+std::vector<float> Predictor::probabilities(std::span<const std::uint8_t> ct) {
+    auto p = impl_->infer(ct,nullptr);
+    const auto side = impl_->side;
+    require(p.shape == nn::Shape{1, 2, side, side, side} && !p.half && !p.last, "invalid presence layout");
+    auto result = impl_->backend->download(p);
+    check_presence(result,ct.size());
+    return result;
+}
+
 std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<const std::uint8_t> ct, int border,
-                                                                  double* network_s, float min_strength, AuxRows* aux) {
+                                                                  double* network_s, float min_strength,
+                                                                  AuxRows* aux, bool tta) {
     using Clock = std::chrono::steady_clock;
     require(border >= 8 && std::size_t(border) < impl_->side/2, "invalid ridge border");
+    require(!tta || (!aux && !impl_->qual), "rotations require Fiber9Q presence alone");
     require(!aux || !impl_->qual, "Qual has no auxiliary outputs");
     require(min_strength >= 0 && min_strength <= 1, "invalid minimum ridge strength");
     if (network_s) impl_->backend->wait();
     const auto start = network_s ? Clock::now() : Clock::time_point{};
-    nn::Tensor full;
-    auto p = impl_->infer(ct,aux ? &full : nullptr);
+    nn::Tensor full, p;
+    if (tta) {
+        const auto side = impl_->side;
+        const auto maps = average_xy(ct,side,[this](auto view) { return probabilities(view); });
+        p = impl_->backend->exact({1,2,side,side,side},maps.data());
+    } else {
+        p = impl_->infer(ct,aux ? &full : nullptr);
+    }
     if (network_s) {
         impl_->backend->wait();
         *network_s += std::chrono::duration<double>(Clock::now()-start).count();
@@ -165,6 +183,8 @@ std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<con
     require(impl_->backend->fibre_bytes(p, std::size_t(border), false, pooled), "nonfinite probabilities");
     nn::RidgeMeasure options;
     options.min_strength = min_strength;
+    // Hold the 16-voxel baseline's radius (12) fixed across the halo sweep.
+    options.full_slab = border < 16;
     auto nodes = impl_->backend->ridge_nodes(p, 0, std::size_t(border), options);
     for (const auto& family : nodes) {
         for (const auto& node : family) {

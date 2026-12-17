@@ -14,7 +14,7 @@ from test_trace_inputs import _fixture
 from test_trace_run import missing
 
 
-@pytest.mark.parametrize("name", ["trace_ablation", "trace_gather"])
+@pytest.mark.parametrize("name", ["trace_ablation", "trace_gather", "trace_rotations"])
 def test_native_decoding(tmp_path, name):
     exe = tmp_path / name
     subprocess.run(

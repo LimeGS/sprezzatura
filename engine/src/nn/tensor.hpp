@@ -64,6 +64,7 @@ struct RidgeMeasure {
     float contact = 5.2f, bump = .12f, fused = 1.5f;
     bool weak_normal = true;  ///< Keep nodes whose slab tensor fails the ratio, with that weak normal.
     double* margin_risk = nullptr;  ///< Optional window risk on the host, measured alongside the ridge nodes.
+    bool full_slab = false;  ///< Keep the two-sigma support at narrow halos in paired tracing trials.
 };
 
 /// Field-node arrays of one winding-surface window. Arrays are in Z, Y, X order.

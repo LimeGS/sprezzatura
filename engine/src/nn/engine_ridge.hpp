@@ -34,7 +34,10 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
     };
     const auto s = blur(probability, 2, o.smooth, 3);
     const float* family[2]{raw<float>(s.data), raw<float>(s.data)+v};
-    const long slab_radius = std::max<long>(2, std::min<long>(long(2*o.slab_sigma), long(border)-4));
+    // The native profile caps support to stay within the halo. A paired
+    // halo sweep can keep the same kernel, with zero extension at the tile edge.
+    const long support = long(2*o.slab_sigma);
+    const long slab_radius = std::max<long>(2, o.full_slab ? support : std::min(support, long(border)-4));
     Buffer slab;
     {
         auto signed_volume = buffer<float>(v);

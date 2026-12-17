@@ -1,4 +1,4 @@
-"""Bind the completed B3 selection, V2 step 6000 and published Qual to 256³."""
+"""Bind B3 steps 6000 and 10000, V2 step 6000 and published Qual to 256³."""
 
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ from .run import digest
 
 
 def _winner(cohort: Cohort, root: Path) -> tuple[dict, dict, list[dict], dict]:
-    """Recover only the final native selection, even if a window score is higher."""
+    """Verify the complete native ranking against the final validation history."""
     if not (root / "selected.json").is_file():
         raise FileNotFoundError(
             "Falta selected.json. Esperá a que termine el trazado y la exportación de B3."
@@ -65,22 +65,22 @@ def _winner(cohort: Cohort, root: Path) -> tuple[dict, dict, list[dict], dict]:
         or ranked[0]["manifest_sha256"] != doc["export_264"]["sha256"]
     ):
         raise ValueError("Incomplete or inconsistent B3 ranking")
-    return policy, chosen, history, doc["export_264"]
+    return policy, chosen, history, doc
 
 
-def _b3(cohort: Cohort, root: Path, folder: Path) -> dict:
-    policy, chosen, history, export = _winner(cohort, root)
-    candidate, model, state = trace_ckpts._restore(root, policy, chosen)
-    if state["earlier_validations"] != history[: history.index(chosen)]:
-        raise ValueError("B3 selection is outside the final training lineage")
+def _b3_binding(root, folder, policy, history, entry, expected_pin, winner_export):
+    candidate, model, state = trace_ckpts._restore(root, policy, entry)
+    if state["earlier_validations"] != history[: history.index(entry)]:
+        raise ValueError("B3 checkpoint is outside the final training lineage")
     del state
     source, pin = select.export_264(folder, model, candidate.sha256)
     manifest = json.loads(source.read_bytes())
-    if (
-        pin != export["sha256"]
-        or sha(source) != pin
-        or candidate.sha256 != export["checkpoint_sha256"]
-        or manifest["weights_sha256"] != export["weights_sha256"]
+    if pin != expected_pin or sha(source) != pin:
+        raise ValueError(f"B3 step {candidate.step} differs from its native ranking")
+    if winner_export is not None and (
+        pin != winner_export["sha256"]
+        or candidate.sha256 != winner_export["checkpoint_sha256"]
+        or manifest["weights_sha256"] != winner_export["weights_sha256"]
     ):
         raise ValueError("B3 checkpoint differs from the selected native export")
     # The existing BF16 worker already accepts this smaller native context.
@@ -96,6 +96,30 @@ def _b3(cohort: Cohort, root: Path, folder: Path) -> dict:
     }
 
 
+def _b3(cohort: Cohort, root: Path, folder: Path) -> dict:
+    """Check the winner even if neither requested step won the original selection."""
+    policy, chosen, history, doc = _winner(cohort, root)
+    pins = {r["step"]: r["manifest_sha256"] for r in doc["selection"]["ranking"]}
+    entries = {e["step"]: e for e in history}
+    steps = (6000, 10000)
+    bindings = {}
+    for step in dict.fromkeys((*steps, chosen["step"])):
+        if step not in pins:
+            raise ValueError(f"B3 step {step} is missing from the native ranking")
+        item = _b3_binding(
+            root,
+            folder / str(step),
+            policy,
+            history,
+            entries[step],
+            pins[step],
+            doc["export_264"] if step == chosen["step"] else None,
+        )
+        if step in steps:
+            bindings[f"b3_{step}"] = item
+    return bindings
+
+
 def inputs(cohort: Cohort, b3: Path, v2: Path, cache: Path, tmp: Path) -> dict:
     """Create matched native inputs in fresh scratch without writing to training runs."""
     if any(
@@ -106,12 +130,12 @@ def inputs(cohort: Cohort, b3: Path, v2: Path, cache: Path, tmp: Path) -> dict:
         raise ValueError("Use scratch and cache paths outside B3 and V2")
     folder = tmp / "bindings"
     folder.mkdir(parents=True, exist_ok=False)
-    winner = _b3(cohort, b3, folder / "b3")
+    snapshots = _b3(cohort, b3, folder / "b3")
     (candidate,), _ = select_context(cohort, v2, v2, "6000", 1)
     path, pin = export_ablation(candidate, cohort, folder / "v2", 256)
     qual = trace_inputs.qual_checkpoint(cache)
     return {
-        "b3": winner,
+        **snapshots,
         "v2": {
             "step": candidate.step,
             "kind": "fiber9q",

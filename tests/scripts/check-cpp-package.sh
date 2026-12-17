@@ -78,7 +78,9 @@ env -i PATH=/nonexistent WF_SOLVER_LIBRARY="$library" PYTHONPATH="$root/python/s
     "$python" -B -P -S "$root/tests/integration/solver_binding.py" -k coarse
 
 if [[ -d sprezzatura-nn ]]; then
-    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+    driver="$root/tests/integration/native_inference_chain.py"
+    if [[ $(uname -s) == Linux ]]; then driver="$root/tests/scripts/offline-inference.py"; fi
+    env -i PATH=/nonexistent "$python" -IS "$driver" \
         "$work/sprezzatura-cli/bin/sprezzatura" > combined.json
     env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
         "$work/sprezzatura-reconstruction/bin/sprezzatura" \

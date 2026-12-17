@@ -161,6 +161,12 @@ Use the worker account to own the root, queue and managed directories.
 Set their mode to 0700. The worker creates the queue and managed
 directories if absent. Put workspaces below the root, outside the queue.
 
+The worker writes `runtime.json` under the queue lease. The
+`sprezzatura-queue-runtime-v1` record contains `binary_sha256` and
+`catalogue_sha256`. The SDK checks both before submission. A stopped
+consumer leaves its last identity on disk. Readiness also checks the lease.
+The SDK rejects duplicate JSON members and nonfinite numbers in receipts.
+
 Use these commands instead of the direct assignment in the first example.
 Start with an unused `product` path. The initial empty poll creates the
 directories. The second poll claims the staged assignment.

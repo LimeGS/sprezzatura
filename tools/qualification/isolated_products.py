@@ -252,10 +252,12 @@ def main(folder: Path) -> None:
             folder,
             name,
             packages["SOURCES"][name],
-            packages["ACTIVE"][name],
+            git("rev-parse", "HEAD:" + packages["SDK"])
+            if name == "sdk"
+            else packages["ACTIVE"][name],
             index[name],
         )
-        for name in ("core", "studio")
+        for name in ("core", "sdk", "studio")
     ]
     print(
         json.dumps(

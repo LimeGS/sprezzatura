@@ -223,10 +223,10 @@ int main(int argc, char** argv) try {
         check(peak(zeros) == 0, "zero tensor");
         return 0;
     }
-    check(argc == 6 || argc == 7, "usage: sprezzatura-nn-quant DEVICE qual|winding CHECKPOINT SIDE bf16|weights|both|calibrate OUTPUT.json|profile PROFILE.json");
+    check(argc == 6 || argc == 7, "usage: sprezzatura-nn-quant DEVICE winding CHECKPOINT SIDE bf16|weights|both|calibrate OUTPUT.json|profile PROFILE.json");
     const std::string model = argv[2], mode = argv[5];
     const bool qual = model == "qual";
-    check(qual || model == "winding", "bad model");
+    check(model == "winding", "bad model");
     const auto input = qual ? SurfaceInput::scaled : configured_surface_input();
     const bool collecting = mode == "calibrate";
     const bool custom = mode == "profile" || mode == "--profile";
@@ -240,8 +240,9 @@ int main(int argc, char** argv) try {
     const std::string prefix = qual ? "network_weights/" : "ema_model/";
     auto ck = read_checkpoint(argv[3], [&](const std::string& n) {
         return n.starts_with(prefix) && n.find(".all_modules.") == std::string::npos;
+    }, [&](const Checkpoint& header) {
+        authenticate_checkpoint(header.sha256);
     });
-    check(!qual && ck.sha256 == SURFACE_SHA256, "requires the current winding checkpoint");
     std::map<std::string, Array> weights;
     for (auto& [key, w] : ck.tensors) weights.emplace(key.substr(prefix.size()), std::move(w));
     auto b = make_backend(argv[1], "bf16", "first");

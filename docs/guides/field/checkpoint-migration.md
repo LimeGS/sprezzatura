@@ -1,5 +1,23 @@
 # Migrating a scientific block checkpoint
 
+**Current candidate: conversion unavailable.** `sprezzatura-sdk migrate`
+refuses `winding-block-solve-v1` before writing. Keep the original generation,
+recipe, inputs and historical environment. The archive does not establish
+the observation operator needed for independent numerical verification.
+
+For an existing `sprezzatura-block-migration-v1` archive, install the matching
+Core codec and SDK. Stop all writers. Obtain the original checkpoint digest
+from a trusted record outside the archive. Use a fresh destination:
+
+```sh
+sprezzatura-sdk rollback "$ARCHIVE" "$NEW_DIRECTORY" --checkpoint-sha256 "$PIN"
+```
+
+This restores committed bytes. It does not certify a residual or resume a
+native session. Keep the source until independent verification is complete.
+
+## Historical procedure
+
 Use `sprezzatura migrate` to import a complete, stopped CPU sweep into a new
 native run. The operation preserves the decoded field, observation support and
 hard anchors. The solver starts a fresh trajectory at cursor zero. Historical

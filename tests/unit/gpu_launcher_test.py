@@ -96,6 +96,8 @@ case "$1 $2" in
     "--id=1 --query-gpu=uuid,utilization.gpu") echo "$SECOND, 0" ;;
     "--id=$FIRST --query-compute-apps=pid") echo "$BUSY_ZERO"; exit "${QUERY_EXIT:-0}" ;;
     "--id=$SECOND --query-compute-apps=pid") echo "$BUSY_ONE" ;;
+    "--id=$FIRST --query-gpu=compute_cap") echo "${CAP_ZERO:-8.9}" ;;
+    "--id=$SECOND --query-gpu=compute_cap") echo "${CAP_ONE:-9.0}" ;;
     *) exit 93 ;;
 esac
 """,
@@ -121,6 +123,43 @@ esac
             text=True,
         )
         return result, env
+
+    def mock_toolkit(self):
+        self.script("cmake", "exit 0\n")
+        self.script(
+            "nvcc",
+            """
+case "$1" in
+    --version) exit 0 ;;
+    --list-gpu-code) printf 'sm_89\\nsm_90\\n' ;;
+    *) printf '%s\\n' "$@" > "$OUT/flags"; exit 18 ;;
+esac
+""",
+        )
+
+    def test_compiles_for_each_selected_architecture(self):
+        self.mock_toolkit()
+        result, env = self.dispatch("true", GPU_PROFILE="native", BUSY_ONE="")
+        self.assertEqual(result.returncode, 18, result.stderr)
+        flags = (self.out / "flags").read_text().splitlines()
+        self.assertEqual(
+            [f for f in flags if f.startswith("-gencode")],
+            [
+                "-gencode=arch=compute_89,code=sm_89",
+                "-gencode=arch=compute_90,code=sm_90",
+            ],
+        )
+        self.assertEqual(
+            (self.out / "receipts/architectures.csv").read_text().splitlines(),
+            [env["FIRST"] + ",8.9", env["SECOND"] + ",9.0"],
+        )
+
+    def test_unsupported_architecture_stops_before_compilation(self):
+        self.mock_toolkit()
+        result, _ = self.dispatch("false", GPU_PROFILE="native", CAP_ZERO="12.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not support sm_120", result.stderr)
+        self.assertFalse((self.out / "flags").exists())
 
     def test_native_resolves_nvcc_before_invoking_it(self):
         self.script("compiler", 'echo "$0" > "$OUT/compiler-path"\nexit 17\n')

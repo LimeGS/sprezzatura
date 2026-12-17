@@ -10,7 +10,7 @@ Run reconstruction after inference returns `PREDICTED` and lists `recipe`.
 
 ```sh
 sprezzatura infer-tiles --config model.json --model winding-surface --device cpu \
-    --provider /absolute/path/to/sprezzatura-ai --checkpoint /absolute/path/to/weights.pt \
+    --provider /absolute/path/to/batch-provider --checkpoint /absolute/path/to/weights.pt \
     --output frozen
 sprezzatura run --config frozen/complete/recipe.json --output scan
 sprezzatura verify --output scan --chunk 16
@@ -57,18 +57,23 @@ and aligns normal and phase signs across overlapping windows. Inference
 completion records the raw maps. The subsequent solve checks support and
 performs numerical reconstruction.
 
-## SD2 and Qual V2
+## SD2
 
-Use `--model sd2` or `--model qual-v2` with uint8 CT and `inference_tiles`
+Use `--model sd2` with uint8 CT and `inference_tiles`
 set to `{}` or an object containing only `invalid_value`. Canonical
-cores use 32 or 48 voxels per axis, respectively, and a 40-node halo on
+cores use 32 voxels per axis and a 40-node halo on
 both sides. They are anchored at index zero of the underlying CT, including
 for a subregion. Sampling outside the CT replicates its edge. Only the
 owned interior portion of each window is assembled into the final map.
 The optional invalid sample value zeroes probability channels and
 produces a boolean validity map.
 
-`complete/presence.npy` holds ZYX probabilities. Qual additionally writes
+`complete/presence.npy` holds ZYX probabilities.
+
+### Historical fibre products
+
+The former model is retired. The following describes archived products only.
+Qual additionally writes
 `complete/qual.npy` with two trailing fibre channels in vertical and
 horizontal order. Native reconstruction uses the assembled presence map
 for surface observations and the Qual maps for fibre constraints. The

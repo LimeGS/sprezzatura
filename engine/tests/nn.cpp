@@ -168,6 +168,14 @@ void verify_identity() {
 } // namespace
 
 int main() try {
+    for (const auto* pin : {RETIRED_FIBRE, RETIRED_WINDING, RETIRED_SURFACE}) {
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", pin, 1) == 0, "cannot set digest");
+        bool denied = false;
+        try { authenticate_checkpoint(pin); }
+        catch (const std::runtime_error& e) { denied = std::string(e.what()) == "retired checkpoint"; }
+        check(denied, "an explicit digest must not authorize retired weights");
+    }
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     const auto dir = std::filesystem::temp_directory_path() / ("wf-nn-test-" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     const float values[6] = {1, 2, 3, 4, 5, 6};
@@ -189,6 +197,19 @@ int main() try {
 
     const auto some = read_checkpoint(file, [](const std::string& name) { return name == "model/b"; });
     check(some.tensors.size() == 1 && some.tensors.count("model/b"), "the filter selects tensors");
+    bool changed = false;
+    try {
+        read_checkpoint(file, [](const std::string&) { return true; }, [&](const Checkpoint& header) {
+            check(header.sha256 == all.sha256, "unexpected checkpoint before mutation");
+            auto modified = storage;
+            modified[0] ^= 1;
+            write(file, zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", modified}, {"tiny/version", "3\n"}}));
+        });
+    } catch (const std::runtime_error& error) {
+        changed = std::string(error.what()).find("changed after authentication") != std::string::npos;
+    }
+    check(changed, "a concurrent tensor mutation must fail before decoding");
+    write(file, zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", storage}, {"tiny/version", "3\n"}}));
 
     write(dir / "deflated.pth", zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", storage}}, 8));
     check(refused(dir / "deflated.pth"), "a compressed archive is refused");

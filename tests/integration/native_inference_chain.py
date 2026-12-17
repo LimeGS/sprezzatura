@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import json
 import math
+import socket
 import struct
 import subprocess
 import tempfile
@@ -116,8 +117,10 @@ def fibre_checkpoint(path: Path) -> None:
     w.save(path, "fibre_unet")
 
 
-def winding_checkpoint(path: Path, *, surface: bool = False, fault: str = "") -> None:
-    # The first model's full-resolution skip carries the CT ramp to the phase head.
+def winding_checkpoint(
+    path: Path, *, surface: bool = False, fault: str = "", ramp: bool = False
+) -> None:
+    # Keep the retired architecture only as a negative fixture.
     # One attention block and the remaining residual branches have zero weights.
     w = Weights()
 
@@ -194,6 +197,22 @@ def winding_checkpoint(path: Path, *, surface: bool = False, fault: str = "") ->
         ema = Weights()
         ema.tensors = w.tensors.copy()
         ema.add("heads.band.bias", 1)
+        if ramp:
+            # Route CT contrast through the half-resolution skip to the phase
+            # residual. Bias keeps the ramp positive through both ReLUs.
+            # Small projections keep channel normalisation in its linear range.
+            def values(key: str) -> list[float]:
+                return ema.tensors[key][1]
+
+            for unit_name in ("stem.convs.0", "stages.1.blocks.0.skip.0"):
+                values(enc + unit_name + ".conv.weight")[0] = 0.0003
+                values(enc + unit_name + ".norm.bias")[0] = 1
+            values("decoder.skip1_proj.0.weight")[0] = 1
+            values("decoder.skip1_proj.1.bias")[0] = 4
+            values("decoder.block_96.skip.weight")[8] = 1
+            # Place the -1.65 level on the affine ramp, clear of the ridge.
+            values("heads.delta_phi_96.weight")[0] = 6
+            values("heads.band.bias")[0] = 4
         w.add("heads.band.bias", 1)[0] = 2
         if fault == "shape":
             # Same number of values, incompatible dimensions in the raw model.
@@ -323,6 +342,156 @@ def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
     return center
 
 
+def check_stream(worker: Path, root: Path, weights: Path) -> None:
+    stage = root / "stream-check"
+    stage.mkdir()
+    env = {"PATH": "/nonexistent", "SPREZZATURA_NN_CHECKPOINT_SHA256": digest(weights)}
+    args = ["--stream", "64", "16", "2", "fp32", "eager", "both"]
+    invalid = root / "invalid.pt"
+    for fault in ("cannot open the file", "SHA-256 mismatch"):
+        for command in (
+            ["fibre-unet", "cpu", invalid, stage, *args],
+            ["surface-maps", "cpu", invalid, "32"],
+        ):
+            proc = subprocess.run(
+                [worker, *command],
+                check=False,
+                env=env
+                if command[0] == "fibre-unet"
+                else {
+                    "PATH": "/nonexistent",
+                    "SPREZZATURA_NN_CHECKPOINT_SHA256": digest(root / "surface.pt"),
+                },
+                cwd=stage,
+                input=b"",
+                capture_output=True,
+                timeout=15,
+            )
+            require(proc.returncode and fault.encode() in proc.stderr, proc.stderr)
+            require(not proc.stdout and not any(stage.iterdir()), "output on failure")
+        require(invalid.exists() == (fault == "SHA-256 mismatch"), fault)
+        invalid.write_bytes(b"invalid zip")
+
+    # Independent scalar reference for the two-level skip fixture. The bright
+    # voxel repeats every eight columns. The residual branch contributes zero.
+    def reference(pattern: bytes) -> bytes:
+        row = list(map(float, pattern))
+        for i in range(3):
+            mean = sum(row) / 8
+            var = sum((v - mean) ** 2 for v in row) / 8
+            scale = max(10, math.sqrt(var)) if i == 0 else math.sqrt(var + 1e-5)
+            row = [(v - mean) / scale for v in row]
+            if i:
+                row = [v if v >= 0 else v * (0.01 ** (3 - i)) for v in row]
+        result = bytearray()
+        for step in (1, 2):
+            for family in (1, 2):
+                p = []
+                for v in row:
+                    logits = [5, 2 * v, 0, 0]
+                    p.append(math.exp(logits[family]) / sum(map(math.exp, logits)))
+                line = bytes(
+                    round(255 * sum(p[j : j + step]) / step) for j in range(0, 8, step)
+                )
+                result.extend(line * 4 * (32 // step) ** 2)
+        return bytes(result)
+
+    host, child = socket.socketpair()
+    with (
+        host,
+        child,
+        subprocess.Popen(
+            [worker, "fibre-unet", "cpu", weights, stage, *args],
+            env=env,
+            stdin=child,
+            stdout=subprocess.DEVNULL,
+        ) as worker_process,
+    ):
+        child.close()
+        host.settimeout(30)
+        try:
+            with host.makefile("rb") as stream:
+                require(stream.read(1) == b"R", "stream startup")
+                patterns = [
+                    bytes([0] * i + [v] + [0] * (7 - i))
+                    for i, v in ((0, 2), (3, 40), (6, 210))
+                ]
+                expected_maps = {pattern: reference(pattern) for pattern in patterns}
+                for a, b in itertools.combinations(expected_maps.values(), 2):
+                    for region in (slice(None, 65536), slice(65536, None)):
+                        require(
+                            max(
+                                abs(x - y)
+                                for x, y in zip(a[region], b[region], strict=True)
+                            )
+                            > 2,
+                            "indistinguishable windows",
+                        )
+                for batch in (patterns[:2], patterns[2:]):
+                    host.sendall(b"B" + struct.pack("<I", len(batch)))
+                    for pattern in batch:
+                        host.sendall(pattern * (64**3 // 8))
+                    require(stream.read(1) == b"Y", "batch reply")
+                    for pattern in batch:
+                        expected = expected_maps[pattern]
+                        actual = stream.read(len(expected))
+                        delta = max(
+                            abs(a - b) for a, b in zip(actual, expected, strict=True)
+                        )
+                        require(delta <= 1, (pattern, delta))
+            host.shutdown(socket.SHUT_WR)
+            require(worker_process.wait(timeout=15) == 0, "stream failed")
+        finally:
+            if worker_process.poll() is None:
+                worker_process.kill()
+
+
+def check_crossed_layers(worker: Path, *, contact: bool) -> None:
+    # Independent analytic ground truth from the historical SDK-082 fixture.
+    raw = bytearray()
+    for family in (0, 1):
+        for z in range(96):
+            depth = abs((z - 8 * family + 8) % 16 - 8)
+            for y in range(96):
+                for x in range(96):
+                    lane = abs(((y if family else x) - 2) % 12 - 6)
+                    dz = depth
+                    if contact and x > 60 and abs(z - 49.5) < 6:
+                        dz = math.inf if family else min(abs(z - 48), abs(z - 51))
+                    raw.extend(
+                        struct.pack("<f", 0.9 * math.exp(-(lane**2) / 8 - dz**2 / 5.12))
+                    )
+    data = subprocess.run(
+        [worker, "ridge", "cpu", "96", "16"],
+        input=raw,
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    offset = 0
+    for family in (0, 1):
+        (count,) = struct.unpack_from("<I", data, offset)
+        offset += 4
+        require(count > 1000, (family, count))
+        for _ in range(count):
+            node = struct.unpack_from("<10f", data, offset)
+            offset += 40
+            x, _, z = node[:3]
+            require(all(map(math.isfinite, node)), node)
+            require(all(15 < p < 80 for p in node[:3]), node)
+            if contact:
+                require(x <= 60 or abs(z - 49.5) >= 6, node)
+                # At the artificial cut the horizontal tube terminates abruptly.
+                # Its measured tangent and centre are no longer those of an
+                # infinite tube. The uncut fixture checks every node here too.
+                if x >= 52 and abs(z - 49.5) <= 12:
+                    continue
+            require(abs((node[family] - 2) % 12 - 6) < 0.2, node)
+            require(abs((z - 8 * family + 8) % 16 - 8) < 0.2, node)
+            require(abs(node[4 - family]) > 0.98 and abs(node[8]) > 0.95, node)
+    require(offset == len(data), "trailing ridge data")
+
+
 def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     def write(name: str, obj: dict) -> None:
         (root / name).write_text(json.dumps(obj), encoding="utf-8")
@@ -364,6 +533,11 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
         b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + ct
     )
     fibre_checkpoint(root / "qual.pt")
+    winding_checkpoint(root / "surface.pt", surface=True)
+    worker = provider or binary.with_name("sprezzatura-nn")
+    check_stream(worker, root, root / "qual.pt")
+    check_crossed_layers(worker, contact=False)
+    check_crossed_layers(worker, contact=True)
     winding_checkpoint(root / "atlas.pt")
     pitch = [8] * 3
     origin = [0] * 3
@@ -451,22 +625,32 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
         },
     )
     infer = ("winding", "--config", "winding.json", "--output", "plan")
-    winding = run(*infer, model="atlas.pt")
+    try:
+        run(*infer, model="atlas.pt")
+    except RuntimeError as exc:
+        require("expected winding-surface v2 orientation head" in str(exc), exc)
+    else:
+        raise AssertionError("retired network accepted under a new digest")
+    require(
+        not (root / "plan/winding-surface/winding_tiles.json").exists(),
+        "published retired output",
+    )
+    winding_checkpoint(root / "ramp.pt", surface=True, ramp=True)
+    winding = run(*infer, model="ramp.pt")
     require(winding["status"] == "READY" and winding["windows_inferred"] == 1, winding)
     identity = read("plan/winding-surface/winding_receipt.json")["identity"]
     require(identity["runtime"]["devices"]["cpu"]["engine"] == "native", identity)
-    require(identity["checkpoint_sha256"] == digest(root / "atlas.pt"), identity)
+    require(identity["checkpoint_sha256"] == digest(root / "ramp.pt"), identity)
     require(
         identity["provider_sha256"]
         == digest(provider or binary.with_name("sprezzatura-nn")),
         identity,
     )
-    replay = run(*infer, model="atlas.pt")
+    replay = run(*infer, model="ramp.pt")
     require(replay["windows_kept"] == 1 and replay["windows_inferred"] == 0, replay)
     (root / "v2/winding-surface").mkdir(parents=True)
     write("v2/winding-surface/PLAN.json", read("plan/winding-surface/PLAN.json"))
     surface_args = (*infer[:-1], "v2")
-    winding_checkpoint(root / "surface.pt", surface=True)
     surface = run(*surface_args, model="surface.pt")
     require(
         surface["status"] == "READY" and surface["sync"]["embedding_channels"] == 0,
@@ -533,7 +717,8 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
             "surface": {
                 "slab_cells": 4,
                 "level": -1.65,
-                "pitch_um": 8,
+                # Keep sample centres inside the CT for both normal offsets.
+                "pitch_um": 9,
                 "offsets_um": [-8, 0, 8],
             },
         },

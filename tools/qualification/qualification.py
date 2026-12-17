@@ -224,6 +224,13 @@ def plan(action: str, out: Path) -> list[Check]:
                 requires=("ct-native", "installed-identity"),
             )
     if cpu:
+        add(
+            "sdk-rollback",
+            science,
+            "-I",
+            "tests/integration/sdk_rollback.py",
+            requires=("installed-identity",),
+        )
         for job, script in FIELD_SUITES.items():
             add(
                 job, science, "-I", script, requires=("ct-native", "installed-identity")

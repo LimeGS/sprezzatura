@@ -1,4 +1,4 @@
-"""Build local Core and Studio distributions from clean tracked trees."""
+"""Build local Core, SDK and Studio distributions from clean tracked trees."""
 
 from __future__ import annotations
 
@@ -19,14 +19,15 @@ SOURCES = json.loads((ROOT / "provenance/active.lock.json").read_text())["source
 ACTIVE = json.loads((ROOT / "provenance/import.json").read_text())["active_trees"]
 ACTIVE["studio"] = json.loads((ROOT / "provenance/studio.json").read_text())["tree"]
 SDK = "python/sprezzatura"
+SOURCES["sdk"] = {
+    "prefix": SDK,
+    "version": "0.0.1.dev0",
+    "repository": "LimeGS/sprezzatura",
+}
 
 
 def build(name, dest):
-    src = (
-        {"prefix": SDK, "version": "0.0.1.dev0", "repository": "LimeGS/sprezzatura"}
-        if name == "sdk"
-        else SOURCES[name]
-    )
+    src = SOURCES[name]
     prefix = src["prefix"]
 
     def git(*args):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -127,6 +128,32 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _record(raw: bytes) -> dict:
+    """Reject ambiguous or non-finite data before interpreting a receipt."""
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON member")
+        return result
+
+    def finite(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("non-finite JSON number")
+        return value
+
+    record = json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=unique,
+        parse_float=finite,
+        parse_constant=finite,
+    )
+    if not isinstance(record, dict):
+        raise TypeError("expected a JSON object")
+    return record
+
+
 def encode(value) -> bytes:
     try:
         data = json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
@@ -193,16 +220,18 @@ class WorkerQueue:
         """Compare the last consumer identity with the pinned executable and SDK."""
         try:
             queue = private(self.root / "pending")
-            identity = json.loads(read_bytes(queue / "runtime.json"))
+            identity = _record(read_bytes(queue / "runtime.json"))
             if identity == {
                 "schema": "sprezzatura-queue-runtime-v1",
                 "binary_sha256": self.binary_sha256,
                 "catalogue_sha256": CATALOGUE_SHA256,
             }:
                 return
-        except (OSError, ValueError, RecursionError, QueueError):
+        except (OSError, ValueError, TypeError, RecursionError, QueueError):
             pass
-        raise QueueError("ENGINE_INCOMPATIBLE", "Missing or incompatible worker identity")
+        raise QueueError(
+            "ENGINE_INCOMPATIBLE", "Missing or incompatible worker identity"
+        )
 
     def _check(self, folder: Path) -> None:
         if (
@@ -356,7 +385,7 @@ class WorkerQueue:
         if not folder.exists() or not (private(folder) / "current.json").is_file():
             raise QueueError("ENGINE_NOT_FOUND", "Unknown native run")
         self._check(folder)
-        meta = json.loads(read_bytes(folder / "current.json"))
+        meta = _record(read_bytes(folder / "current.json"))
         attempt = meta["attempt_id"]
         if not re.fullmatch("[0-9a-f]{32}", attempt):
             raise ValueError("attempt")
@@ -366,11 +395,12 @@ class WorkerQueue:
         if not results.exists():
             rejection = queue / "rejected" / attempt / "event.json"
             if rejection.exists():
-                event = json.loads(read_bytes(rejection))
+                event = _record(read_bytes(rejection))
                 if (
                     event.get("status") != "REJECTED"
                     or event.get("schema") != "sprezzatura-queue-event-v1"
-                    or event.get("exit_code") != 6
+                    or type(event.get("exit_code")) is not int
+                    or event["exit_code"] != 6
                     or not isinstance(event.get("error"), str)
                     or event.get("entry") != attempt + ".json"
                 ):
@@ -378,7 +408,7 @@ class WorkerQueue:
                 return {**response, "status": "REJECTED"}
             running = (queue / "claimed" / (attempt + ".json")).exists()
             return {**response, "status": "RUNNING" if running else "QUEUED"}
-        event = json.loads(read_bytes(results / "event.json"))
+        event = _record(read_bytes(results / "event.json"))
         raw = read_bytes(results / "result.json")
         mismatch = QueueError(
             "ENGINE_RECEIPT", "Native receipt failed integrity checks"
@@ -387,7 +417,7 @@ class WorkerQueue:
             raw
         ) != event.get("result_sha256"):
             raise mismatch
-        result = json.loads(raw)
+        result = _record(raw)
         for record in (event, result):
             if (
                 record.get("attempt_id") != attempt

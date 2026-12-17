@@ -11,7 +11,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from fiber9.data import _skeleton, _validate
+from fiber9.data import _cells, _skeleton, _validate
 from fiber9.prepare import atomic, save_json
 
 from .context_report import _write
@@ -22,6 +22,11 @@ _SETTINGS = [("threshold", t) for t in _THRESHOLDS] + [
     ("density", t / 100) for t in _BUDGETS
 ]
 _METRICS = ("recall", "recall_1vx", "family_recall", "family_recall_1vx")
+_LATTICE = tuple(
+    "lattice_" + field + suffix
+    for suffix in ("", "_1vx")
+    for field in ("trace_recall", "both", "map_only", "trace_only")
+)
 _MODELS = ("v2", "qual")
 _FAMILIES = ("all", "v", "h")
 
@@ -137,10 +142,89 @@ def _sum_abs_error(left, right):
     )
 
 
-def compare_cube(row: dict, v2: Path, qual: Path, truth: Path) -> dict:
+def _trace_hits(path, shape, neighbours, family):
+    """Rasterize fixed SPZFIBR1 chains, including links between vertices."""
+    raw = path.read_bytes()
+    if raw[:8] != b"SPZFIBR1":
+        raise ValueError("Invalid trace header")
+    pos = 8
+    runs = [[], []]
+    while pos < len(raw):
+        if len(raw) - pos < 5:
+            raise ValueError("Incomplete trace header")
+        f, size = struct.unpack_from("<BI", raw, pos)
+        pos += 5
+        if f not in (0, 1) or size < 2 or pos + 12 * size > len(raw):
+            raise ValueError("Invalid trace record")
+        xyz = np.frombuffer(raw, "<f4", 3 * size, pos).reshape(size, 3)
+        runs[f].append(xyz[:, ::-1])
+        pos += 12 * size
+    hit = np.zeros((len(family), 2), dtype=bool)
+    for f, paths in enumerate(runs, 1):
+        if not paths:
+            continue
+        # Keep each original segment independent. A single long link must
+        # contribute cells between its endpoints, never across two curves.
+        a = np.concatenate([p[:-1] for p in paths]).astype(float)
+        b = np.concatenate([p[1:] for p in paths]).astype(float)
+        for points in (a, b):
+            if not ((points >= -0.5) & (points < np.array(shape) - 0.5)).all():
+                raise ValueError("Trace outside the CT")
+        delta = b - a
+        steps = np.maximum(
+            1, np.ceil(2 * np.linalg.norm(delta, axis=1)).astype(np.int64)
+        )
+        limits = np.r_[0, (steps + 1).cumsum()]
+        mask = np.zeros(shape, bool)
+        start = 0
+        # Bounded sampling at a maximum spacing of 0.5 voxel. The same
+        # traversal as the human rasterizer handles oblique plane crossings.
+        while start < len(steps):
+            end = np.searchsorted(limits, limits[start] + 200000, side="right") - 1
+            idx = np.repeat(np.arange(start, end), steps[start:end] + 1)
+            t = (np.arange(limits[start], limits[end]) - limits[idx]) / steps[idx]
+            samples = a[idx] + t[:, None] * delta[idx]
+            cells, _ = _cells(samples, idx)
+            mask[tuple(cells.T)] = True
+            start = end
+        known = family == f
+        found = mask.ravel()[neighbours[known]]
+        hit[known, 0] = found[:, 0]
+        hit[known, 1] = found.any(1)
+    return hit
+
+
+def _paired_fields(hits, correct, traced):
+    same = hits & correct
+    columns = [hits[:, 0], hits.any(1), same[:, 0], same.any(1)]
+    if traced is not None:
+        for j in (0, 1):
+            pre, post = columns[2 + j], traced[:, j]
+            columns.extend((post, pre & post, pre & ~post, ~pre & post))
+    return np.column_stack(columns)
+
+
+def compare_cube(
+    row: dict,
+    v2: Path,
+    qual: Path,
+    truth: Path,
+    *,
+    traces: tuple[Path, Path] | None = None,
+) -> dict:
     """Compare two stitched [V,H] maps, one prediction per original CT voxel."""
     zyx, family = annotated_cells(row, truth)
     near = _neighbours(zyx, row["shape"])
+    traced = dict(
+        zip(
+            _MODELS,
+            (_trace_hits(path, row["shape"], near, family) for path in traces)
+            if traces is not None
+            else (None, None),
+            strict=True,
+        )
+    )
+    metrics = _METRICS + (_LATTICE if traces is not None else ())
     models = [_read(path, row["shape"], near, family) for path in (v2, qual)]
     n = math.prod(row["shape"])
     channels = [
@@ -148,6 +232,7 @@ def compare_cube(row: dict, v2: Path, qual: Path, truth: Path) -> dict:
     ]
     result = {
         "id": row["id"],
+        "lattice": traces is not None,
         "shape": row["shape"],
         "voxels": n,
         "counts": [],
@@ -167,8 +252,7 @@ def compare_cube(row: dict, v2: Path, qual: Path, truth: Path) -> dict:
             else:
                 counts["intersection"] = int(np.count_nonzero(first & mask))
             hits = mask[near]
-            same = hits & correct
-            fields = np.column_stack((hits[:, 0], hits.any(1), same[:, 0], same.any(1)))
+            fields = _paired_fields(hits, correct, traced[model])
             counts[model] = {
                 "positive": int(np.count_nonzero(mask)),
                 "cutoff": cutoff,
@@ -178,7 +262,7 @@ def compare_cube(row: dict, v2: Path, qual: Path, truth: Path) -> dict:
                 selected = fields if not j else fields[family == j]
                 counts[model][name] = {
                     "support": len(selected),
-                    **dict(zip(_METRICS, selected.sum(0).tolist(), strict=True)),
+                    **dict(zip(metrics, selected.sum(0).tolist(), strict=True)),
                 }
             del mask
         result["counts"].append(counts)
@@ -186,6 +270,9 @@ def compare_cube(row: dict, v2: Path, qual: Path, truth: Path) -> dict:
 
 
 def _pooled(records):
+    if len({r["lattice"] for r in records}) != 1:
+        raise ValueError("Mixed lattice comparisons")
+    metrics = _METRICS + (_LATTICE if records[0]["lattice"] else ())
     n = sum(r["voxels"] for r in records)
     mae = {
         "map_mae" + suffix: math.fsum(r["sum_abs_error" + suffix] for r in records) / n
@@ -221,10 +308,10 @@ def _pooled(records):
             for model in _MODELS:
                 row[f"{model}_density"] = sum(r[model]["positive"] for r in group) / n
                 row[f"{model}_tie_share"] = sum(r[model]["tied"] for r in group) / n
-                for metric in _METRICS:
+                for metric in metrics:
                     total = sum(r[model][family][metric] for r in group)
                     row[f"{model}_{metric}"] = total / support if support else None
-            for metric in _METRICS:
+            for metric in metrics:
                 row[f"delta_{metric}_pp"] = (
                     100 * (row[f"v2_{metric}"] - row[f"qual_{metric}"])
                     if support
@@ -280,6 +367,13 @@ def publish_maps(folder: Path, records: list[dict], *, plot: bool = False) -> di
             "map_mae": "Mean absolute difference over all voxels for foreground and each probability channel",
         },
     }
+    if records[0]["lattice"]:
+        doc["protocol"]["lattice"] = (
+            "Same-family hits on unique human cells for the map mask and the fixed baseline "
+            "SPZFIBR1 raster. Fractions use all human support in each row. Both, map-only "
+            "and trace-only partition the covered cells. This voxel diagnostic is separate "
+            "from the continuous length-based 18 µm trace score."
+        )
     save_json(folder / "presence.json", doc)
     _write(
         folder / "presence.csv",
@@ -309,5 +403,19 @@ def publish_maps(folder: Path, records: list[dict], *, plot: bool = False) -> di
             + "  ".join(pairs)
             + f"   {r['delta_family_recall_pp']:+.2f}"
         )
+    if records[0]["lattice"]:
+        print("Mismos vóxeles humanos · familia correcta a ≤9 µm · trazas base fijas")
+        print("Densidad  Modelo   Mapa   Traza   Ambas   Solo mapa   Solo traza (%)")
+        for r in rows:
+            if r["mode"] != "density" or r["family"] != "all" or not r["support"]:
+                continue
+            for m in _MODELS:
+                numbers = [r[m + "_family_recall_1vx"]] + [
+                    r[m + "_" + k] for k in _LATTICE[4:]
+                ]
+                print(
+                    f"{r['value']:7.0%}   {m:5} "
+                    + " ".join(f"{100 * x:7.2f}" for x in numbers)
+                )
     print("Las regiones sin anotar se consideran desconocidas.")
     return doc

@@ -136,3 +136,69 @@ def test_family_swap_invisible_in_total_and_corrupt_pairs(tmp_path):
     one["counts"][0]["qual"]["v"]["support"] += 1
     with pytest.raises(ValueError, match="support"):
         maps._pooled([one])
+
+
+def _trace(path, *lines):
+    path.write_bytes(
+        b"SPZFIBR1"
+        + b"".join(struct.pack("<BI6f", family, 2, *a, *b) for family, a, b in lines)
+    )
+    return path
+
+
+def test_lattice_coverage_without_cross_curve_links(tmp_path):
+    row, t, p = _fixture(
+        tmp_path, [(1, 1, 1, 1), (1, 1, 1, 3), (1, 1, 1, 5), (2, 3, 3, 2)]
+    )
+    p[0, 1, 1, [1, 3]] = 0.9
+    p[1, 3, 3, 2] = 0.9
+    raw = tmp_path / "p.f32"
+    p.tofile(raw)
+    left = _trace(
+        tmp_path / "v2.traces",
+        (0, (0, 1, 1), (1, 1, 1)),
+        (0, (5, 1, 1), (6, 1, 1)),
+        (1, (0, 3, 2), (6, 3, 2)),
+    )
+    right = _trace(
+        tmp_path / "qual.traces", (0, (0, 1, 1), (6, 1, 1)), (0, (0, 3, 3), (6, 3, 3))
+    )
+    rec = maps.compare_cube(row, raw, raw, t, traces=(left, right))
+    doc = maps.publish_maps(tmp_path, [rec])
+    r, v, h = doc["summary"][3:6]
+    assert r["v2_lattice_trace_recall"] == 0.5
+    assert r["v2_lattice_both"] == 0.25 and r["v2_lattice_map_only"] == 0.5
+    assert r["v2_lattice_trace_only"] == 0.25
+    assert r["v2_lattice_trace_recall_1vx"] == 0.75
+    assert r["v2_lattice_both_1vx"] == 0.5 and r["v2_lattice_map_only_1vx"] == 0.25
+    assert r["v2_lattice_trace_only_1vx"] == 0.25
+    assert (
+        v["qual_lattice_trace_recall"] == 1
+        and v["v2_lattice_trace_recall_1vx"] == 2 / 3
+    )
+    assert h["qual_lattice_trace_recall_1vx"] == 0
+    assert r["delta_lattice_trace_recall_pp"] == -25
+    assert all(
+        x["v2_lattice_trace_recall_1vx"] == 0.75
+        for x in doc["summary"]
+        if x["family"] == "all"
+    )
+
+
+def test_lattice_rejects_bad_inputs(tmp_path):
+    row, t, p = _fixture(tmp_path, [(1, 1, 1, 3)])
+    raw = tmp_path / "p.f32"
+    p.tofile(raw)
+    path = _trace(tmp_path / "empty")
+    stats = maps.compare_cube(row, raw, raw, t, traces=(path, path))
+    assert maps._pooled([stats])[0]["v2_lattice_trace_recall_1vx"] == 0
+    with pytest.raises(ValueError, match="Mixed"):
+        maps._pooled([stats, maps.compare_cube(row, raw, raw, t)])
+    for bad in [
+        b"",
+        b"SPZFIBR1z",
+        b"SPZFIBR1" + struct.pack("<BI6f", 0, 2, 0, 0, 0, 0, 0, 5),
+    ]:
+        path.write_bytes(bad)
+        with pytest.raises(ValueError):
+            maps.compare_cube(row, raw, raw, t, traces=(path, path))

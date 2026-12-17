@@ -185,11 +185,16 @@ def sync_dir(folder: Path):
 
 
 def write(path: Path, data: bytes):
-    with path.open("xb") as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    stream = path.open("xb")
+    try:
+        with stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _publish(source: Path, target: Path) -> None:
@@ -295,6 +300,7 @@ class WorkerQueue:
         *,
         action: Literal["resume", "verify"] | None = None,
         before_publish=None,
+        commit_intent=None,
     ) -> dict:
         import fcntl
 
@@ -308,12 +314,95 @@ class WorkerQueue:
             elif metadata != self._read_status(folder):
                 raise QueueError("ENGINE_BUSY", "Run changed before submission")
             return self._submit(
-                folder, metadata.copy(), controls, action, before_publish
+                folder, metadata.copy(), controls, action, before_publish, commit_intent
             )
         finally:
             os.close(fd)
 
-    def _submit(self, folder, metadata, controls, action, before_publish) -> dict:
+    def recover(self, folder: Path, intent: dict) -> None:
+        """Finish a trusted committed intent. Never reconstruct a consumed assignment."""
+        import fcntl
+
+        self._check(folder)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self._deliver(folder, intent)
+        finally:
+            os.close(fd)
+
+    def _deliver(self, folder, intent):
+        meta = intent["metadata"]
+        attempt = meta["attempt_id"]
+        conflict = QueueError("ENGINE_CONFLICT", "Inspect interrupted publication")
+        if not re.fullmatch("[0-9a-f]{32}", attempt) or intent["workspace"] != str(
+            folder.relative_to(self.root)
+        ):
+            raise conflict
+        queue = private(self.root / "pending")
+        inbox = private(queue / "inbox")
+        staged = inbox / ("." + attempt)
+        current = folder / "current.json"
+        prior = read_bytes(current) if os.path.lexists(current) else None
+        same = prior is not None and _record(prior) == meta
+        if not os.path.lexists(staged):
+            if not same:
+                raise conflict
+            for visible in (
+                inbox / (attempt + ".json"),
+                queue / "claimed" / (attempt + ".json"),
+                queue / "rejected" / attempt / "entry",
+            ):
+                if not os.path.lexists(visible):
+                    continue
+                try:
+                    raw = read_bytes(visible)
+                except (FileNotFoundError, QueueError):
+                    if os.path.lexists(visible):
+                        raise
+                    continue
+                if digest(raw) != meta["assignment_sha256"]:
+                    raise conflict
+                sync_dir(visible.parent)
+                sync_dir(inbox)
+                return
+            raise conflict
+        if (
+            not same
+            and (digest(prior) if prior is not None else None) != intent["previous"]
+        ):
+            raise conflict
+        self.check_runtime()
+        raw = read_bytes(staged)
+        if (
+            digest(raw) != meta["assignment_sha256"]
+            or meta["binary_sha256"] != self.binary_sha256
+            or ("cuda_sha256" in meta and meta["cuda_sha256"] != self.cuda_sha256)
+            or _record(raw)["workspace"]
+            != str((folder / "work").relative_to(self.root))
+            or any(
+                os.path.lexists(queue / name / leaf)
+                for name, leaf in (
+                    ("claimed", attempt + ".json"),
+                    ("results", attempt),
+                    ("events", attempt),
+                    ("rejected", attempt),
+                    ("inbox", attempt + ".json"),
+                )
+            )
+        ):
+            raise conflict
+        if not same:
+            record = folder / ("." + uuid.uuid4().hex)
+            write(record, encode(meta))
+            os.replace(record, current)
+        sync_dir(folder)
+        _publish(staged, inbox / (attempt + ".json"))
+        sync_dir(inbox)
+
+    def _submit(
+        self, folder, metadata, controls, action, before_publish, commit_intent
+    ) -> dict:
         original = metadata["operation"]
         if original not in get_args(Operation):
             raise invalid("Unknown operation")
@@ -392,6 +481,27 @@ class WorkerQueue:
         current = folder / "current.json"
         previous = read_bytes(current) if action else None
         final = inbox / (attempt + ".json")
+        if commit_intent is not None:
+            if before_publish is not None:
+                raise invalid("Choose one publication callback")
+            intent = {
+                "metadata": metadata,
+                "workspace": str(folder.relative_to(root)),
+                "previous": digest(previous) if previous is not None else None,
+            }
+            # A lost COMMIT acknowledgement is ambiguous. Leave the hidden file
+            # for recovery; only an independent database read permits delivery.
+            write(tmp, raw)
+            try:
+                sync_dir(inbox)
+                sync_dir(folder.parent)
+                sync_dir(root)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            commit_intent(intent, response.copy())
+            self._deliver(folder, intent)
+            return response
         write(tmp, raw)
         try:
             if before_publish:

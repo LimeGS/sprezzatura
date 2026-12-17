@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
+import logging
 import os
 import re
 import shutil
 import uuid
 from pathlib import Path
 
-from sprezzatura.worker import Controls, WorkerQueue, digest, encode, private, validate
+from sprezzatura.worker import Controls, QueueError, WorkerQueue, digest, encode, private, validate
+from sqlalchemy import delete, select
 
 from ..audit import audit
 from ..errors import ApiError
-from ..models import ResourceRevision
+from ..models import IdempotencyRecord, ResourceRevision
 from ..services import idempotency
 from ..services.resources import resolve_revision_path
 from ..settings import settings
@@ -71,8 +74,48 @@ def queue():
     return WorkerQueue(root_dir(), settings().engine_sha256, settings().engine_cuda_sha256)
 
 
-def publication(session, context, folder, request_record):
-    def record(metadata, response):
+OUTBOX = "native-publication-v1"
+
+
+def intent_digest(intent):
+    # PostgreSQL JSONB may reorder keys during a round trip.
+    return digest(json.dumps(intent, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+
+
+def reconcile(session, project_id=None, run_id=None):
+    """Drain only committed publications. The SDK serializes concurrent drainers."""
+    query = select(IdempotencyRecord).where(IdempotencyRecord.scope == OUTBOX)
+    if project_id is not None:
+        query = query.where(IdempotencyRecord.resource_id == project_id, IdempotencyRecord.key == run_id)
+    for row in session.scalars(query).all():
+        try:
+            if not re.fullmatch("[0-9a-f]{32}", row.key) or intent_digest(row.response) != row.request_digest:
+                raise ApiError(409, "ENGINE_CONFLICT", "Invalid pending run")
+            queue().recover(project_dir(row.resource_id) / row.key, row.response)
+        except (ApiError, QueueError, OSError, ValueError, KeyError, TypeError, AttributeError):
+            if project_id is not None:
+                raise ApiError(409, "ENGINE_CONFLICT", "Inspect interrupted publication") from None
+            logging.getLogger("studio").error("Publication requires inspection: %s", row.id)
+            continue
+        session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id == row.id))
+        session.commit()
+
+
+def dispatch(session, context, folder, request_record, client, metadata, controls, action=None):
+    pending = None
+
+    def record(intent, response):
+        nonlocal pending
+        pending = IdempotencyRecord(
+            scope=OUTBOX,
+            key=folder.name,
+            request_digest=intent_digest(intent),
+            resource_type="engine_run",
+            resource_id=context.project.id,
+            response_code=202,
+            response=intent,
+        )
+        session.add(pending)
         audit(
             session,
             project_id=context.project.id,
@@ -80,7 +123,7 @@ def publication(session, context, folder, request_record):
             action="engine.submit",
             object_type="engine_run",
             object_id=folder.name,
-            detail=metadata.copy(),
+            detail=intent["metadata"].copy(),
         )
         idempotency.store(
             session,
@@ -90,9 +133,20 @@ def publication(session, context, folder, request_record):
             resource_type="engine_run",
             resource_id=folder.name,
         )
-        session.flush()
+        session.commit()
 
-    return record
+    try:
+        response = client.submit(folder, metadata, controls, action=action, commit_intent=record)
+    except Exception:
+        if pending is not None:
+            message = "Retry with the original idempotency key" if request_record else "Inspect run " + folder.name
+            raise ApiError(503, "ENGINE_PUBLICATION", message)
+        if action is None:
+            shutil.rmtree(folder)
+        raise
+    session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id == pending.id))
+    session.commit()
+    return response
 
 
 def start(payload, context, session, idempotency_key):
@@ -100,6 +154,7 @@ def start(payload, context, session, idempotency_key):
     validate(payload.operation, payload.recipe, payload.source, controls)
     record = begin_request(session, context, payload, idempotency_key)
     if record and record.response:
+        reconcile(session, context.project.id, record.resource_id)
         return record.response
     folder = project_dir(context.project.id) / uuid.uuid4().hex
     folder.mkdir(mode=0o700)
@@ -110,14 +165,14 @@ def start(payload, context, session, idempotency_key):
         client = queue()
         meta = client.prepare(folder, payload.operation, payload.recipe, payload.source, controls)
         meta["inputs"] = payload.inputs
-        return client.submit(folder, meta, controls, before_publish=publication(session, context, folder, record))
     except Exception:
-        if not (folder / "current.json").exists():
-            shutil.rmtree(folder)
+        shutil.rmtree(folder)
         raise
+    return dispatch(session, context, folder, record, client, meta, controls)
 
 
 def reopen(run_id, payload, context, session, idempotency_key):
+    reconcile(session, context.project.id, run_id)
     record = begin_request(session, context, payload, idempotency_key, run_id)
     if record and record.response:
         return record.response
@@ -127,10 +182,13 @@ def reopen(run_id, payload, context, session, idempotency_key):
     with (private(folder) / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         client = queue()
-        return client.submit(
+        return dispatch(
+            session,
+            context,
             folder,
+            record,
+            client,
             client.status(folder),
             Controls(payload.iterations, payload.until, payload.chunk),
             action=payload.action,
-            before_publish=publication(session, context, folder, record),
         )

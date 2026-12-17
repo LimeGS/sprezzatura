@@ -13,7 +13,9 @@ REFERENCE_PYTHON ?= $(PYTHON)
 ACTIVE_REFERENCE_PYTHON ?= $(PYTHON)
 export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALIFICATION_EVIDENCE CORE CLI PACKAGES WINDING_FIELD_CLI_IMAGE
 CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
-.PHONY: $(CAMPAIGNS) test-profiles
+.PHONY: $(CAMPAIGNS) test-profiles qualify-private-pilot
+qualify-private-pilot:
+	@$(PYTHON) -I tools/qualification/private_pilot.py "$(OUT)" "$(or $(BUILD),build/release)"
 $(CAMPAIGNS):
 	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:

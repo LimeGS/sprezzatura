@@ -183,16 +183,20 @@ sdk.migration,verification,sdk.migration:migrate,_compare
 sdk.plan,binding,sdk.plan:Plan.run,_bind _bind.bind _call _int64 _buffer Plan.__init__
 sdk.plan,constraints,sdk.plan:Plan.run,Plan._hazard
 sdk.plan,dispatch,sdk.plan:Plan.run,Plan.run.dispatch
-sdk.prepared,identity,sdk.prepared:PreparedRun.execute,_digest _implementation
-sdk.prepared,storage,sdk.prepared:PreparedRun.execute,_sync _storage _load _load.unpinned _write _write.exterior _publish_array PreparedRun._execute.read
-sdk.prepared,validation,sdk.prepared:PreparedRun.execute,_confirm_inputs
-sdk.prepared,constraints,sdk.prepared:PreparedRun.execute,_stencils _stencils.terms _stencils.contrast _stencils.encode _batches _anchors
-sdk.prepared,sampling,sdk.prepared:PreparedRun.execute,_observations
-sdk.prepared,resources,sdk.prepared:PreparedRun.execute,_byte_cap _admit_constraints
-sdk.prepared,encoding,sdk.prepared:PreparedRun.execute,_decode_report
-sdk.prepared,verification,sdk.prepared:PreparedRun.execute,_spilled_receipt _spilled_receipt.read
-sdk.prepared,control,sdk.prepared:PreparedRun.execute,_initialize
-sdk.prepared,dispatch,sdk.prepared:PreparedRun.execute,PreparedRun._execute
+sdk._volume,identity,sdk._volume:Volume.confirm,_hash
+sdk._volume,storage,sdk._volume:Volume.read,Volume._get Volume._metadata
+sdk._volume,validation,sdk._volume:Volume.read,_shape Volume.__init__
+sdk.prepared,constraints,sdk.migration:migrate,_stencils _stencils.terms _stencils.contrast _stencils.encode _batches _anchors
+sdk.prepared,control,sdk.migration:migrate,_initialize
+sdk.prepared,dispatch,sdk.migration:migrate,_HistoricalPreparedRun._execute
+sdk.prepared,dispatch,sdk.migration:migrate,_HistoricalPreparedRun.execute
+sdk.prepared,encoding,sdk.migration:migrate,_decode_report
+sdk.prepared,identity,sdk.migration:migrate,_digest _implementation
+sdk.prepared,resources,sdk.migration:migrate,_byte_cap _admit_constraints
+sdk.prepared,sampling,sdk.migration:migrate,_observations
+sdk.prepared,storage,sdk.migration:migrate,_sync _storage _load _load.unpinned _write _write.exterior _publish_array _HistoricalPreparedRun._execute.read
+sdk.prepared,validation,sdk.migration:migrate,_confirm_inputs
+sdk.prepared,verification,sdk.migration:migrate,_spilled_receipt _spilled_receipt.read
 sdk.problem,validation,sdk.problem:FieldProblem.prepared,_scalar _index FieldProblem.__post_init__
 sdk.problem,numerics,sdk.problem:FieldProblem.prepared,_mean
 sdk.problem,resources,sdk.problem:FieldProblem.prepared,_grid_budget
@@ -220,12 +224,10 @@ sdk.sampling,control,sdk.sampling:sample_zarr,_sample_native_blocks.record_failu
 sdk.schwarz,dispatch,sdk.schwarz:solve_schwarz,_run
 sdk.schwarz,control,sdk.schwarz:solve_schwarz,_run.receive _run.report
 sdk.schwarz,validation,sdk.schwarz:solve_schwarz,_finite
-sdk.science,encoding,sdk.science:Reconstruction.from_options,_encode _encode.convert
-sdk.science,control,sdk.science:Reconstruction.from_options,Reconstruction.__init__ Reconstruction._resolve
-sdk.science,validation,sdk.science:GlobalField.solve,GlobalField.__post_init__
-sdk.surfaces,storage,sdk.surfaces:extract,_target
-sdk.surfaces,validation,sdk.surfaces:extract,_verified
-sdk.surfaces,control,sdk.surfaces:Spiral.extract,Spiral._request
+sdk.science,control,sdk.science:Reconstruction.from_options,Reconstruction.__init__
+sdk.science,identity,sdk.science:GlobalField.verify,GlobalField._original
+sdk.science,validation,sdk.science:Reconstruction.run,_confirm _directory
+sdk.science,verification,sdk.science:Reconstruction.verify,_receipt
 sdk.sweeps,resources,sdk.sweeps:run,_lock
 sdk.sweeps,checkpoint,sdk.sweeps:run,_Journal.__init__ _Journal.append _publish _bootstrap _open
 sdk.sweeps,validation,sdk.sweeps:run,_boolean

@@ -212,7 +212,9 @@ sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,tests/integration/native
 sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,tests/integration/native_plan.py,Plan coupling.
 sdk.plan,Plan.run,candidate,plan.h,wf_plan_run_v1,tests/integration/native_plan.py,Plan run.
 sdk.plan,Plan.validate_cursor,candidate,plan.h,wf_plan_cursor_v1,tests/integration/native_plan.py,Plan cursor.
-sdk.prepared,PreparedRun.execute,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Verify conversion separately from solver selection.
+sdk._volume,Volume.confirm,control,,,,Check the pinned source bytes and library after sampling.
+sdk._volume,Volume.read,candidate,arrays.hpp,load_crop,tests/integration/native_ct.py,Read only requested ZYX boxes through the C++ array reader.
+sdk.prepared,PreparedRun.execute,candidate,pipeline.hpp,run,tests/integration/workflow_sdk.py,Build and resume from native observation recipes. Compare the field and verify the receipt.
 sdk.problem,FieldProblem.from_observations FieldProblem.prepared edge_rows,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare observation validation and forward edge rows including positive halos and duplicate pairs.
 sdk.problem,FieldProblem.write,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare prepared row files and fresh publication semantics.
 sdk.relations,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,tests/integration/native_relations.py,Relational objective.
@@ -227,18 +229,13 @@ sdk.sampling,read_grid,control,,,,Validate the SDK surface NPZ and extract the p
 sdk.sampling,sample_npy sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,CT sampling without Zarr staging.
 sdk.sampling,sample_zarr,candidate,ct.h,wf_ct_crop_stack_v1,tests/integration/native_ct.py,Sample staged Zarr crops.
 sdk.schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_history_v1,tests/integration/native_schwarz.py,Ordered solve with history.
-sdk.science,GlobalField.extend_budget,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Native absolute target resumes a prepared run. Compare against the historical fresh child workspace and parent receipt.
-sdk.science,GlobalField.solve GlobalField.resume,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Check checkpoint semantics and input pins.
-sdk.science,GlobalField.verify,alternative,stream_verify.hpp,verify_scroll,engine/tests/stream_verify.cpp,Compare fresh residual and node coverage.
-sdk.science,Reconstruction.from_options Reconstruction.from_config Reconstruction.load Reconstruction.config Reconstruction.workspace Reconstruction.open_volume,control,,,,Resolve historical options and existing requests and expose a scoped volume reader.
-sdk.science,Reconstruction.plan,alternative,pipeline.hpp,plan,engine/tests/workflow.cpp,Check accepted recipe subset.
-sdk.science,Reconstruction.prepare,alternative,prepare_grid.hpp,scroll_prepare,engine/tests/prepare_grid.cpp,Check input hashes and calibration.
-sdk.science,Reconstruction.run,alternative,volume.hpp,scroll_run,tests/scripts/native-volume.sh,Native run format differs from the SDK orchestration.
+sdk.science,GlobalField.solve GlobalField.resume,candidate,sweeps.hpp,scroll_solve,tests/integration/workflow_sdk.py,Solve global native sweeps with an absolute budget.
+sdk.science,GlobalField.verify,candidate,sweeps.hpp,verify_sweeps,tests/integration/workflow_sdk.py,Reopen a pinned native configuration and verify global convergence.
+sdk.science,Reconstruction.from_options Reconstruction.load Reconstruction.config Reconstruction.workspace,control,,,,Bind a native recipe and directory. Check saved inputs on resume.
+sdk.science,Reconstruction.plan,candidate,pipeline.hpp,plan,tests/integration/workflow_sdk.py,Plan the native recipe.
+sdk.science,Reconstruction.prepare Reconstruction.run,candidate,pipeline.hpp,run,tests/integration/workflow_sdk.py,Use the native workflow for CT preparation and execution.
+sdk.science,Reconstruction.verify,candidate,pipeline.hpp,verify,tests/integration/workflow_sdk.py,Check streamed convergence and field integrity.
 sdk.solver,solve_rows,candidate,solver.h,wf_solve_rows_v1,tests/integration/solver_binding.py,Check fixed boundaries and residuals.
-sdk.surfaces,Spiral.correct,alternative,correction.hpp,correct_field,engine/tests/correction.cpp,Native recipe conversion required.
-sdk.surfaces,Spiral.extract,alternative,spiral.hpp,spiral_grid,engine/tests/spiral.cpp,Verify grid placement and geometry.
-sdk.surfaces,export_sheets,alternative,sheets.hpp,run_sheets,tests/scripts/native-sheets.sh,Compare supported output recipes.
-sdk.surfaces,extract,alternative,mesh.hpp,extract_mesh,engine/tests/mesh.cpp,Check topology and frame.
 sdk.sweeps,run,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Native session format and crash recovery differ.
 core.winding_surface_observations,reduced_tile_fields,alternative,winding_import.hpp,read_winding_member,engine/tests/winding_import.cpp,Reduced whole-scroll tiles store oriented normals and the phase gradient. Native import of those members is pending.
 sdk.commands,*,control,,,,Generated typed wrappers that run catalogue commands through libsprezzatura.

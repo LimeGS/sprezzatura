@@ -30,7 +30,8 @@ STUDIO = ROOT / "studio"
 CLI_TOTAL = 4147
 CLI_CASES = json.loads((ROOT / "tests/data/cli-profiles.json").read_bytes())
 CUDA_CLI_CASES = (
-    "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes",
+    "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes[sigint]",
+    "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes[stop-file]",
     "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
     "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
     "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",

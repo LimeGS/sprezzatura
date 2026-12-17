@@ -45,7 +45,7 @@ counts and requires the selected profile identities. A skip cannot pass.
 | `cli-cpu` | 4,065 | Unprivileged Linux x86-64, installed science wheels, CUDA hidden |
 | `cli-sdist` | 1 | Root build tools with pytest 8.4.2 and packaging 24.2 or later. The CPU runtime pins packaging 24.1. |
 | `cli-frozen-core` | 1 | Standalone A1 metadata and source bytes |
-| `cuda-cli` | 6 | CUDA-only notebook, four resident solver checks and bounded resume. The job repeats five dual-backend cases on CUDA. |
+| `cuda-cli` | 6 | CUDA-only notebook, four resident solver checks and bounded resume. The job repeats six dual-backend cases on CUDA. |
 | `cli-historical` | 47 | 41 historical launcher fixtures, four matrix combinations and two checkpoint cases. Set `MATRIX_NATIVE_APP` to the verified historical launcher. Enforce Linux memory and swap limits. |
 | `cli-image` | 11 | Candidate CUDA test image with runtime provenance, both environments and an NVIDIA device |
 | `cli-ownership` | 1 | Disposable root ownership fixture |

@@ -411,7 +411,14 @@ class Qualification(unittest.TestCase):
 
         cuda = next(j for j in q.plan("test-cuda", self.out) if j.name == "cuda-cli")
         selections = [arg for arg in cuda.argv if arg.startswith("tests/")]
-        self.assertEqual(len(selections), 11)
+        self.assertEqual(len(selections), 12)
+        for method in ("sigint", "stop-file"):
+            self.assertIn(
+                "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes["
+                + method
+                + "]",
+                selections,
+            )
         self.assertEqual(submit("cuda-cli", selections), "PASS")
         self.assertEqual(submit("cuda-cli", q.CLI_CASES["cuda-cli"]), "FAIL")
         with patch.object(q, "CLI_TOTAL", sum(map(len, q.CLI_CASES.values())) + 2):

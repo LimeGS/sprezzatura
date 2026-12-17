@@ -19,6 +19,18 @@ class Settings(BaseSettings):
     mcp_allowed_origins: str = ""
     database_url: str = "sqlite:///./studio-data/studio.db"
     data_root: Path = Path("./studio-data")
+    native_only: bool = False
+    engine_sha256: str | None = None
+
+    @field_validator("engine_sha256")
+    @classmethod
+    def _engine_digest(cls, value):
+        import re
+
+        if value is not None and not re.fullmatch("[a-f0-9]{64}", value):
+            raise ValueError("STUDIO_ENGINE_SHA256 must identify the native executable")
+        return value
+
     managed_roots: str = ""
     import_roots: str = ""
     import_authorization_root: Path | None = None

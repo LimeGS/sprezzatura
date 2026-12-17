@@ -143,17 +143,14 @@ jobs:
       contains(fromJSON(needs.fast.outputs.suites), 'lean')
     uses: ./.github/workflows/lean-pilot.yml
 
-  cli:
+  studio:
     needs: fast
     if: >-
-      contains(fromJSON(needs.fast.outputs.suites), 'cli') &&
+      contains(fromJSON(needs.fast.outputs.suites), 'studio') &&
       github.repository == 'LimeGS/sprezzatura' &&
       github.event.repository.private
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: components/cli
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -162,7 +159,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install pytest PyYAML ruff==0.16.9
-          ruff format --check .
-          ruff check .
-          python -m pytest -q --durations=30 -o pythonpath= .github/tests/test_ci_workflows.py tests/test_container_layout.py tests/test_install_script.py
+          python -m pip install uv==0.13.13
+          cmake -S . -B "$RUNNER_TEMP/studio" -DWF_WORKFLOW=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/studio" --target sprezzatura sprezzatura-mesh --parallel 3
+          (cd studio && uv sync --frozen --extra test --extra dev)
+          bash tools/ci/native_studio.sh "$RUNNER_TEMP/studio/sprezzatura" --api-only
+          cd studio
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
+          STUDIO_TEST_ENGINE="$RUNNER_TEMP/studio/sprezzatura" PYTHONPATH="$GITHUB_WORKSPACE/components/core/src" .venv/bin/python -m pytest -q --tb=short

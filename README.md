@@ -54,7 +54,7 @@ Flat corner coordinates differed by at most 0.000025 µm.
 Both solvers hit the 200-step limit on the native PHerc 0306B starting mesh.
 
 The SLIM solver alone ran **23–42× faster** across four combinations of crop and starting mesh.
-The [measurements](components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4)
+The [measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4)
 use median wall times from three warm runs per backend with one CPU solver thread. The timings exclude startup,
 CT sampling and TIFXYZ export. [Whole-scroll performance remains unmeasured](docs/migration/slim.md#recorded-l4-runs).
 
@@ -92,5 +92,5 @@ require separate evidence from real scans.
 [Contributing](CONTRIBUTING.md) · [Specifications](docs/specification.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 Keep the repository and its artifacts private. The [MIT license](LICENSE) covers the code.
-Preserve the [Core](components/core/LICENSE) and [CLI](components/cli/LICENSE) licenses and
-[third-party notices](components/cli/THIRD_PARTY.md). [Scan data and illustrations](components/core/DATA.md) have separate terms.
+Preserve the [Core](components/core/LICENSE) and [CLI](engine/licenses/cli/LICENSE) licenses and
+[third-party notices](engine/licenses/cli/THIRD_PARTY.md). [Scan data and illustrations](components/core/DATA.md) have separate terms.

@@ -14,7 +14,6 @@ def sha(path):
 
 
 def chart(root, *, texture=True):
-    from winding_field.flattening.legacy_charts import chart_exports
 
     directory = root / "flat"
     directory.mkdir(parents=True)
@@ -30,7 +29,15 @@ def chart(root, *, texture=True):
         source_vertex_ids=np.arange(3),
         source_face_ids=np.array([1]),
     )
-    exports = chart_exports(directory, name, vertices, faces, uv, None)
+    exports = {}
+    for suffix, points in ((".obj", vertices), ("-flat.obj", np.column_stack((uv, np.zeros(len(uv)))))):
+        path = directory / (name + suffix)
+        path.write_text(
+            "".join("v %s %s %s\n" % tuple(row) for row in points)
+            + "".join("vt %s %s\n" % tuple(row) for row in uv)
+            + "f 1/1 2/2 3/3\n"
+        )
+        exports[path.name] = sha(path)
     if texture:
         Image.fromarray(np.full((130, 256, 4), [64, 64, 64, 255], dtype=np.uint8)).save(directory / (name + ".png"))
         exports[name + ".png"] = sha(directory / (name + ".png"))
@@ -134,44 +141,38 @@ def test_npz_object_arrays_and_zip_budget_fail_before_loading(tmp_path):
         arrays(path, limit=10)
 
 
-def test_real_cli_surface_export_reuses_saved_uv_and_ct_without_resampling(tmp_path):
+def test_native_surface_reuses_saved_uv_and_ct_without_resampling(tmp_path):
+    import os
+    import subprocess
     from studio_science.mesh import load_surface, pack
-    from winding_field.surface_export import main
 
-    field = np.indices((4, 4, 4))[2].astype(float) - 1.5
-    np.save(tmp_path / "field.npy", field)
-    np.save(tmp_path / "ct.npy", np.indices((4, 4, 4))[0].astype(float) * 20)
-    meta = dict(
-        frame="fixture",
-        voxel_um=1.0,
-        origin_xyz=[0.0, 0.0, 0.0],
-        spacing_xyz=[1.0, 1.0, 1.0],
-        shape_zyx=[4, 4, 4],
-        sheet_step=1.0,
-    )
-    (tmp_path / "meta.json").write_text(json.dumps(meta))
+    demo = tmp_path / "demo"
+    executable = os.environ["STUDIO_TEST_ENGINE"]
+    subprocess.run([executable, "demo", "--output", demo], check=True, timeout=30)
+    subprocess.run([executable, "verify", "--output", demo / "run"], check=True, timeout=30)
     target = tmp_path / "export"
-    assert (
-        main(
-            [
-                "--field",
-                str(tmp_path / "field.npy"),
-                "--metadata",
-                str(tmp_path / "meta.json"),
-                "--ct",
-                str(tmp_path / "ct.npy"),
-                "--ct-metadata",
-                str(tmp_path / "meta.json"),
-                "--level",
-                "0",
-                "--pitch",
-                "1",
-                "--output",
-                str(target),
-            ]
-        )
-        == 0
+    target.mkdir()
+    raw = (demo / "run/flatten/data/uv.obj").read_bytes()
+    lines = raw.decode().splitlines()
+    points = np.array([line.split()[1:] for line in lines if line.startswith("v ")], float)
+    uv = np.array([line.split()[1:] for line in lines if line.startswith("vt ")], float)
+    faces = np.array([[int(t.split("/")[0]) - 1 for t in line.split()[1:]] for line in lines if line.startswith("f ")])
+    # Exercise the stored publication format with the actual engine's UVs and centre CT layer.
+    (target / "surface.obj").write_text("\n".join(line for line in lines if not line.startswith("vt ")) + "\n")
+    np.savez(target / "surface.npz", vertices_xyz=points, faces=faces)
+    np.savez(target / "uv.npz", uv=uv, faces=faces)
+    mask = np.load(demo / "run/flatten/data/mask.npy")
+    np.savez(target / "grid.npz", valid=mask, pitch=1.0, uv_origin=uv.min(axis=0))
+    with Image.open(demo / "run/render/data/tifxyz/layers/0001.tif") as image:
+        image.convert("RGBA").save(target / "ct_preview.png")
+    receipt = dict(
+        schema="winding.surface-export.v1",
+        status="EXPORTED_UNCERTIFIED",
+        projection={"status": "PASS"},
+        preview=True,
+        artifacts={p.name: {"sha256": sha(p)} for p in target.iterdir()},
     )
+    (target / "receipt.json").write_text(json.dumps(receipt))
     before = {p: sha(p) for p in target.iterdir() if p.is_file()}
     model = load_surface(tmp_path, target / "surface.obj")
     assert model["texture"].mode == "RGBA"

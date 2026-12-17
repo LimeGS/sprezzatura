@@ -75,6 +75,10 @@ def create_plan(
     principal: CurrentPrincipal,
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
+    if settings().native_only:
+        raise ApiError(
+            409, "NATIVE_WORKFLOW_REQUIRED", "Submit a native recipe through the project engine runs endpoint."
+        )
     runs_service.check_recipe_role(payload.recipe_id, context.role)
     plan = plans_service.build_plan(
         session,
@@ -127,6 +131,10 @@ def create_run(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
+    if settings().native_only:
+        raise ApiError(
+            409, "NATIVE_WORKFLOW_REQUIRED", "Submit a native recipe through the project engine runs endpoint."
+        )
     runs_service.check_recipe_role(payload.recipe_id, context.role)
     request_digest = digest(payload.model_dump())
     record = idempotency.begin(session, f"run.create:{context.project.id}", idempotency_key, request_digest)

@@ -10,14 +10,14 @@ class PilotChecks(unittest.TestCase):
     def test_affected_deduplicates(self):
         jobs = plan(["engine/one", "engine/two", "studio/client"])
         self.assertEqual(len(jobs), len(set(jobs)))
-        self.assertTrue({"native", "oracle", "host", "catalog"} <= set(jobs))
+        self.assertTrue({"native", "oracle", "history", "catalog"} <= set(jobs))
         self.assertIn("oracle", plan(["unexpected"]))
 
     def test_component_suites_follow_changed_paths(self):
         self.assertEqual(suites(["engine/src/a.cpp", "docs/x.md"]), [])
         self.assertEqual(
-            suites(["components/cli/src/a.py", "components/core/src/b.py"]),
-            ["cli", "core", "lean"],
+            suites(["studio/services/api/a.py", "components/core/src/b.py"]),
+            ["core", "lean", "studio"],
         )
         self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
         self.assertNotIn("native", plan(["docs/guides/operations/native-events.md"]))

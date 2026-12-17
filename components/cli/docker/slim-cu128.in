@@ -1,6 +1,0 @@
-# The cu128 CLI already pins the matching PyTorch CUDA runtime, NVRTC and cuBLAS.
-cupy-cuda12x==13.6.0
-nvidia-cudss-cu12==1.0.0.35
-nvidia-cuda-nvcc-cu12==12.8.93
-cuda-toolkit==12.8.1
-fastrlock==0.8.3

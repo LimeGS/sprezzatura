@@ -124,7 +124,7 @@ and the GPU do not use the workers.
 
 ## Processing and dependencies
 
-The facade uses [the pinned Qual kernels](../../../components/cli/src/winding_field/native/qual_spline.cpp)
+The facade uses [the pinned Qual kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/native/qual_spline.cpp)
 for pooling, structure tensors, ridge scores, tracing, coverage, sampling
 and fitting. The implementation includes that source in a single translation
 unit to retain its private dense-source ABI. Link the facade with `wf_cpu`

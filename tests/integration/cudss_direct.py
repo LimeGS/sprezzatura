@@ -45,7 +45,7 @@ class TimingBounds(unittest.TestCase):
     def test_paired_residuals(self):
         rows = [
             dict.fromkeys(native.TIMINGS, 0.0)
-            | dict(seconds=total, setup_s=setup, iteration_s=1)
+            | {"seconds": total, "setup_s": setup, "iteration_s": 1}
             for total, setup in ((10, 9), (11, 1), (14, 6))
         ]
         bounds = bench.bounds(rows)["ceiling_if_only_this_phase_changes"]

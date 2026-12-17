@@ -15,11 +15,11 @@ def sha(p):
 
 def assemble(out):
     index = json.loads((out / "packages.json").read_text())
-    for name in ("core", "cli", "studio"):
+    for name in ("core", "studio"):
         (wheel,) = (out / name).glob("*.whl")
         if index[name]["artifacts"][wheel.name]["sha256"] != sha(wheel):
             raise ValueError(f"{name} wheel hash mismatch")
-    for group, keys in (("science", ["core", "cli"]), ("control", ["studio"])):
+    for group, keys in (("science", ["core"]), ("control", ["studio"])):
         with (out / (group + ".txt")).open("x") as f:
             for k in keys:
                 (w,) = (out / k).glob("*.whl")

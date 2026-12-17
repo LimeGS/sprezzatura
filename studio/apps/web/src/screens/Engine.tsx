@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { api } from "../api/client";
+import { listResources } from "../api/resources";
+import { navigate, useSearchParam, Link } from "../router";
+import { Button, ErrorNotice, Input, PageHeader, useProject } from "../ui";
+
+const operations = [
+  "run",
+  "prepared build",
+  "sheets",
+  "scroll prepare",
+  "scroll solve",
+  "scroll run",
+  "scroll tiles",
+  "scroll merge",
+];
+const sample = {
+  schema: "sprezzatura-native-v1",
+  frame: "synthetic/planar",
+  calibration: "Two bright and two dark samples per period",
+  sheet_step: 1,
+  grid: { shape_zyx: [6, 8, 32], spacing_xyz: [1.5, 2.75, 3.75] },
+  ct: "ct.npy",
+  solver: { mode: "session", maxiter: 1000 },
+  surface: { level: 2.15, pitch_um: 1, offsets_um: [-1.5, 0, 1.5] },
+};
+
+interface EngineRun {
+  run_id: string;
+  operation: string;
+  command: string;
+  status: string;
+  result?: Record<string, unknown>;
+  manifest_sha256?: string;
+  binary_sha256: string;
+}
+
+export function EngineScreen() {
+  const { project } = useProject();
+  const path = { project_id: project.id };
+  const runId = useSearchParam("run");
+  const [operation, setOperation] = useState("run");
+  const [recipe, setRecipe] = useState("");
+  const [source, setSource] = useState("");
+  const [budget, setBudget] = useState("");
+  const [inputs, setInputs] = useState([{ name: "ct.npy", id: "" }]);
+  const resources = useQuery({
+    queryKey: ["engine-inputs", project.id],
+    queryFn: () => listResources(project.id),
+    enabled: !runId,
+  });
+  const run = useQuery({
+    queryKey: ["engine", project.id, runId],
+    enabled: !!runId,
+    retry: false,
+    queryFn: () =>
+      api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
+        path: { ...path, run_id: runId! },
+      }),
+    refetchInterval: (q) => (["QUEUED", "RUNNING"].includes(q.state.data?.status ?? "") ? 1200 : false),
+  });
+  const submit = useMutation({
+    mutationFn: async (action: "start" | "verify" | "resume") => {
+      const options = budget !== "" && action !== "verify" ? { iterations: Number(budget) } : {};
+      if (action !== "start")
+        return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
+          path: { ...path, run_id: runId! },
+          body: { action, ...options },
+        });
+      const bindings = Object.fromEntries(inputs.map(({ name, id }) => [name, id]));
+      if (Object.keys(bindings).length !== inputs.length) throw new Error("Use a distinct filename for every input.");
+      return api<EngineRun>("start_engine_run_v1_projects__project_id__engine_runs_post", {
+        path,
+        body: {
+          operation,
+          recipe: JSON.parse(recipe),
+          inputs: bindings,
+          ...options,
+          ...(operation === "scroll run" ? { source: JSON.parse(source) } : {}),
+        },
+      });
+    },
+    onSuccess: async (result) => {
+      setBudget("");
+      if (!runId) navigate("/engine?run=" + result.run_id);
+      else await run.refetch();
+    },
+  });
+  const data = run.data;
+  const iterations = (
+    <label className="block max-w-xs text-sm">
+      Absolute iteration or sweep budget (optional)
+      <Input type="number" min={0} max={1000000} value={budget} onChange={(e) => setBudget(e.target.value)} />
+    </label>
+  );
+  const style = "w-full rounded border bg-background p-3 font-mono text-sm";
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Sprezzatura · CPU"
+        title={runId ? "Native run" : "Run a C++ workflow"}
+        description="The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
+      />
+      {resources.error && <ErrorNotice error={resources.error} />}
+      {submit.error && <ErrorNotice error={submit.error} />}
+      {run.error && <ErrorNotice error={run.error} />}
+      {runId ? (
+        <section className="space-y-4">
+          <Link className="underline" to="/engine">
+            New native run
+          </Link>
+          {data && (
+            <>
+              <h2 className="text-xl">
+                {data.command} · <span role="status">{data.status}</span>
+              </h2>
+              <p className="break-all font-mono text-xs">Engine SHA-256 · {data.binary_sha256}</p>
+              {data.result && (
+                <pre className="overflow-auto rounded border p-4">{JSON.stringify(data.result, null, 2)}</pre>
+              )}
+              {data.status === "FAILED" && (
+                <p>Check the input revisions and recipe. The worker log contains the diagnostic.</p>
+              )}
+              {data.manifest_sha256 && (
+                <>
+                  {!["scroll merge", "scroll prepare"].includes(data.operation) && iterations}
+                  <div className="flex gap-3">
+                    <Button disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
+                      Resume
+                    </Button>
+                    {!["sheets", "scroll prepare", "scroll run"].includes(data.operation) && (
+                      <Button disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
+                        Verify
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </section>
+      ) : (
+        <form
+          className="space-y-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit.mutate("start");
+          }}
+        >
+          <label className="block text-sm">
+            Operation
+            <select
+              className={style}
+              value={operation}
+              onChange={(e) => {
+                setOperation(e.target.value);
+                setBudget("");
+              }}
+            >
+              {operations.map((op) => (
+                <option key={op}>{op}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center justify-between">
+            <h2>Project inputs</h2>
+            <Link className="underline" to="/resources">
+              Import a resource
+            </Link>
+          </div>
+          {inputs.map((input, index) => (
+            <div key={index} className="flex items-center gap-2">
+              <Input
+                required
+                aria-label={"Filename " + (index + 1)}
+                value={input.name}
+                onChange={(e) =>
+                  setInputs(inputs.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
+                }
+              />
+              <select
+                className={style}
+                required
+                aria-label={"Revision " + (index + 1)}
+                value={input.id}
+                onChange={(e) =>
+                  setInputs(inputs.map((item, i) => (i === index ? { ...item, id: e.target.value } : item)))
+                }
+              >
+                <option value="">Select a revision</option>
+                {resources.data?.resources
+                  .filter((r) => r.status === "AVAILABLE" && r.latest_revision_id)
+                  .map((r) => (
+                    <option key={r.id} value={r.latest_revision_id!}>
+                      {r.name} · v{r.latest_revision_no}
+                    </option>
+                  ))}
+              </select>
+              {inputs.length > 1 && (
+                <Button type="button" variant="subtle" onClick={() => setInputs(inputs.filter((_, i) => i !== index))}>
+                  Remove
+                </Button>
+              )}
+            </div>
+          ))}
+          <Button type="button" variant="subtle" onClick={() => setInputs([...inputs, { name: "", id: "" }])}>
+            Add input
+          </Button>
+          <label className="block text-sm">
+            Recipe JSON
+            <textarea required className={style} rows={12} value={recipe} onChange={(e) => setRecipe(e.target.value)} />
+          </label>
+          {operation === "run" && (
+            <Button type="button" variant="subtle" onClick={() => setRecipe(JSON.stringify(sample, null, 2))}>
+              Load synthetic CT example
+            </Button>
+          )}
+          {operation === "scroll run" && (
+            <label className="block">
+              source.json
+              <textarea
+                required
+                rows={8}
+                className={style}
+                value={source}
+                onChange={(e) => setSource(e.target.value)}
+              />
+            </label>
+          )}
+          {!["scroll merge", "scroll prepare"].includes(operation) && iterations}
+          <Button type="submit" disabled={submit.isPending}>
+            Queue native run
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}

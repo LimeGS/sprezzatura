@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "winding-field-studio"
 version = "2.0.0"
-description = "Control plane for winding-field-cli: catalog, recipes, durable runs, explorers and audit"
+description = "Control plane for Sprezzatura: catalog, recipes, durable runs, explorers and audit"
 requires-python = ">=3.11,<3.13"
 dependencies = [
   "fastapi>=0.115,<1",

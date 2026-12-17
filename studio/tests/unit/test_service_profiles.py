@@ -90,7 +90,7 @@ def test_resolved_compose_drift(key):
                 }
             )
         service["volumes"] = volumes
-    identity = {"image": services["preview"]["build"]["args"]["CLI_IMAGE"]}
+    identity = {}
     candidate.check_compose(config, identity)
     if key == "image":
         services["api"]["image"] = services["preview"]["image"]
@@ -105,7 +105,7 @@ def test_resolved_compose_drift(key):
     elif key == "readonly":
         services["preview"]["volumes"][0]["read_only"] = False
     elif key == "socket-target":
-        services["worker"]["volumes"][1]["target"] = "/elsewhere"
+        services["worker"]["volumes"].append({"target": "/var/run/docker.sock"})
     elif key == "web-socket":
         services["web"]["volumes"].append({"source": "/var/run/docker.sock"})
     elif key == "mode":

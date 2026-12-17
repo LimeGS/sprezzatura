@@ -22,21 +22,21 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** The default audit reads repository data and constructs temporary indexes. Map creation is a separate operation.
 
-**Implementation** `tools/repo/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `components/cli/LICENSE`, `studio/CONTRIBUTING.md`
+**Implementation** `tools/repo/sources.py`, `provenance/import.json`, `components/core/LICENSE`, `engine/licenses/cli/LICENSE`, `studio/CONTRIBUTING.md`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SRC-001 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the reviewed source identities. | Compare the original commit, tree and file map records against the source lock. Record any missing objects separately. | INSPECTION | `tools/repo/sources.py` |
 | SRC-002 | `docs/adr/0001-private-snapshots.md` | The maintainer MUST preserve the imported file modes and bytes. | Compare each reviewed tree against its corresponding manifest. Distinguish recorded integration edits from unexplained differences. Require zero unexplained differences. | ANALYSIS | `tools/repo/sources.py` |
-| SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `components/cli/THIRD_PARTY.md` |
+| SRC-003 | `docs/adr/0001-private-snapshots.md` | The distributor MUST preserve each component's license scope. | Inspect the distribution manifest against the two MIT notices and CLI third-party terms. Reject a blanket license covering Studio. | INSPECTION | `engine/licenses/cli/THIRD_PARTY.md` |
 | SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
 | SRC-005 | `AGENTS.md` | The contributor MUST NOT commit secrets, CT data, model weights or bulk results. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |
 
 ## C-SRC-002 Exchange numerical results with Core
 
-**Scope** The integrated scientific CLI consumes the [public Core interfaces](../migration/core-boundary.md). Core owns numerical state. The CLI owns workflow state.
+**Scope** The archived scientific CLI consumed the [public Core interfaces](../migration/core-boundary.md). Core owns numerical state. The CLI owns workflow state.
 
-**Inputs** Use paired wheels and preserve their hashes. The [method](../../components/core/docs/METHOD.md) defines evidence and limitations. The [formats](../../components/cli/docs/FORMATS.md) define geometry, masks and product receipts.
+**Inputs** Use paired wheels and preserve their hashes. The [method](../../components/core/docs/METHOD.md) defines evidence and limitations. The [formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) define geometry, masks and product receipts.
 
 **Preconditions** Use the matching implementation, immutable inputs and the original partition for checkpoint comparisons. Use disposable copies of synthetic checkpoints.
 
@@ -48,7 +48,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** A successful resume can write checkpoints and receipts. Verifiers compare synthetic runs and write separate evidence.
 
-**Implementation** `components/core/src/block_solver.py`, `components/core/src/field_store.py`, `components/cli/src/winding_field/workflow.py`, `components/cli/src/winding_field/execution.py`, `components/cli/src/winding_field/field_workflow.py`
+**Implementation** `components/core/src/block_solver.py`, `components/core/src/field_store.py`, `apps/native/worker.cpp`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -56,12 +56,12 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-007 | `components/core/REVIEW.md` | WHEN Core resumes a compatible checkpoint, the solver MUST reproduce the uninterrupted result. | Core R3. Select a successful resume. Compare synthetic chunk hashes and completed sweep history with the uninterrupted control. Require exact equality in the cross-version evidence. | TEST | `components/core/tools/verify.py` |
 | SRC-008 | `components/core/REVIEW.md` | IF Core refuses a checkpoint, THEN the solver MUST leave that checkpoint unchanged. | Core R3. The automated refusal probe compares only CHECKPOINT.json. Independently compare all remaining checkpoint files before and after refusal. | ANALYSIS | `components/core/tools/verify.py` |
 | SRC-009 | `components/core/REVIEW.md` | WHEN cache, reader or prefetch settings change, the solver MUST preserve numerical output. | Core R4. Compare `block.case` with `block.case.perf` in the golden probe. Require identical hashes. | TEST | `components/core/tools/verify.py` |
-| SRC-010 | `components/cli/REVIEW.md` | IF the CLI refuses a prior run, THEN the CLI MUST preserve that run. | CLI R2. Compare regular file contents before and after refusal. Independently inspect the captured diagnostic for an explanation without a traceback. | ANALYSIS | `components/cli/tools/verify.py` |
-| SRC-011 | `components/cli/REVIEW.md` | WHEN execution settings change, the CLI MUST preserve scientific results. | CLI R6. Compare field bytes with the covered performance options enabled and disabled. Require exact equality and check option coverage. | TEST | `components/cli/tests/test_perf_equivalence.py` |
+| SRC-010 | `docs/imports.md` | IF the CLI refuses a prior run, THEN the CLI MUST preserve that run. | CLI R2. Compare regular file contents before and after refusal. Independently inspect the captured diagnostic for an explanation without a traceback. | ANALYSIS | `tests/scripts/native-worker.sh` |
+| SRC-011 | `docs/imports.md` | WHEN execution settings change, the CLI MUST preserve scientific results. | CLI R6. Compare field bytes with the covered performance options enabled and disabled. Require exact equality and check option coverage. | TEST | `tests/scripts/native-worker.sh` |
 
 ## C-SRC-003 Resolve scientific CLI settings
 
-**Scope** The scientific CLI parses command settings for callers and workflow adapters. See [flag mappings](../../components/cli/docs/CLI-FLAGS.md) and the [prepared interface](../../components/cli/docs/PREPARED.md).
+**Scope** The archived scientific CLI parsed command settings for callers and workflow adapters. See [flag mappings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/imports.md) and the [prepared interface](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/adr/0008-prepared-cpu.md).
 
 **Inputs** The selected command determines types, choices and defaults. `--cli-config` accepts JSON or YAML. A command with its own `--config` recipe retains that meaning.
 
@@ -75,15 +75,15 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** Parsing reads settings. Execution can write output-bound requests, checkpoints, masks and receipts. Keep the original inputs and workspace for resume.
 
-**Implementation** `components/cli/src/winding_field/cli.py`, `components/cli/src/winding_field/cli_settings.py`, `components/cli/src/winding_field/field_workflow.py`
+**Implementation** `apps/native/catalogue.json`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-012 | `components/cli/docs/CLI-FLAGS.md` | The CLI MUST resolve settings in descending precedence of explicit flag, configuration and command default. | Supply conflicting values and then omit each higher priority input. Compare the resulting options, including false and zero, against the expected source. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-013 | `components/cli/docs/CLI-FLAGS.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-014 | `components/cli/docs/CLI-FLAGS.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-015 | `components/cli/docs/CLI-FLAGS.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | TEST | `components/cli/tests/test_cli_settings.py` |
-| SRC-016 | `components/cli/docs/PREPARED.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
+| SRC-012 | `docs/imports.md` | The CLI MUST resolve settings in descending precedence of explicit flag, configuration and command default. | Supply conflicting values and then omit each higher priority input. Compare the resulting options, including false and zero, against the expected source. | TEST | `tests/scripts/native-worker.sh` |
+| SRC-013 | `docs/imports.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | TEST | `tests/scripts/native-worker.sh` |
+| SRC-014 | `docs/imports.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | TEST | `tests/scripts/native-worker.sh` |
+| SRC-015 | `docs/imports.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | TEST | `tests/scripts/native-worker.sh` |
+| SRC-016 | `docs/adr/0008-prepared-cpu.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
 
 ## C-SRC-004 Map Studio operations
 

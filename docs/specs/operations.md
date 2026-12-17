@@ -130,7 +130,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Staging writes files. A full build can fetch dependencies and load a local image. Payload verification uses a network-disabled container.
 
-**Implementation** `tools/packaging/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.py`, `components/cli/docker/verify-science.py`
+**Implementation** `tools/packaging/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.py`, `tools/qualification/installed_identity.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

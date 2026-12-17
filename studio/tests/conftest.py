@@ -6,6 +6,7 @@ therefore prepared before any Studio module is imported.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -14,6 +15,8 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
+if executable := os.environ.get("STUDIO_TEST_ENGINE"):
+    os.environ["STUDIO_ENGINE_SHA256"] = hashlib.sha256(Path(executable).read_bytes()).hexdigest()
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
 os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
 os.environ["STUDIO_DATABASE_URL"] = f"sqlite:///{TEST_ROOT / 'studio.db'}"

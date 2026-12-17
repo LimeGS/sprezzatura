@@ -123,7 +123,7 @@ a universal hardware limit.
 
 ### Conditional limits from the recorded L4 solves
 
-Use the [original observations](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+Use the [original observations](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
 under `final.native_solve`. Each input has three warm CUDA runs on 18,432
 faces with CuPy and cuDSS 1.0.0.35. Let T be wall time, S setup time and
 I iteration time in the same run. If only phase P changes and takes

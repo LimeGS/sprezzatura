@@ -1,6 +1,6 @@
 """Client of the science service, the only place Studio's scientific code runs.
 
-The service runs inside the pinned CLI image (``studio_preview`` +
+The service runs in its own preview image (``studio_preview`` +
 ``studio_science``).  The API never imports that code, never decodes scientific
 data and never starts the CLI runtime; it sends paths and metadata here.
 
@@ -58,7 +58,7 @@ def _post(name: str, args: dict) -> httpx.Response:
         raise ApiError(
             503,
             "SCIENCE_SERVICE_UNAVAILABLE",
-            f"The science service (CLI image) is unreachable: {type(error).__name__}",
+            f"The preview service is unreachable: {type(error).__name__}",
         ) from error
     if response.status_code == 200:
         return response

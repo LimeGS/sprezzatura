@@ -1,6 +1,6 @@
 """CT, Lasagna and AFV geometry semantics and declared-coverage arithmetic.
 
-Runs only in the science service inside the CLI image; the API reaches it over
+Runs in the preview service. The API reaches it over
 HTTP (``studio_api.services.science``) and never imports this module.
 """
 
@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import sqlite3
 from functools import lru_cache
 from pathlib import Path
@@ -128,6 +130,13 @@ def _remote_json(url: str, minute: int):
     return json.loads(raw)
 
 
+def runtime_identity():
+    """Bind geometry to the same executable digest enforced by the C++ worker."""
+    value = os.environ.get("STUDIO_ENGINE_SHA256", "")
+    _require(re.fullmatch("[0-9a-f]{64}", value), "A pinned native CT reader is required.")
+    return {"binary_sha256": value}
+
+
 def _ct_frame(source, parameters):
     _require(parameters.get("level", 0) == 0, "Custom coverage currently requires native CT level 0.")
     remote = source.startswith(PUBLIC_ROOT)
@@ -174,20 +183,9 @@ def _ct_frame(source, parameters):
         factor = np.full(3, parameters["voxel_um"])
     spacing, origin = spacing * factor, origin * factor
     _require(np.isfinite([spacing, origin]).all() and (spacing > 0).all(), "Invalid CT physical geometry.")
-    # Compute this in the science image. Never trust a reader ID from a manifest.
-    try:
-        from vc_reader.reader import ArrayMeta, ObjectStore, ZarrReader, decode_chunk
-        from winding_field.ct_reader import runtime_identity
-
-        _require(
-            all(callable(api) for api in (ArrayMeta, ObjectStore, ZarrReader, decode_chunk)),
-            "Incomplete native CT reader API.",
-        )
-        native_runtime = runtime_identity()
-    except (ImportError, OSError) as error:
-        raise ValueError("Current CLI and native CT reader required for CT identity.") from error
+    native_runtime = runtime_identity()
     return {
-        "backend": "vc_reader-zarr-v2-checked-v1",
+        "backend": "sprezzatura-zarr-v2",
         "native_runtime": native_runtime,
         "source": source,
         "shape": shape,

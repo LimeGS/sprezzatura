@@ -297,7 +297,7 @@ for (const [budget, blocks] of [
 
 test("global verification shows saved change and elapsed boundary without inventing percentage", async ({ page }) => {
   const now = 1794932188;
-  await page.clock.install({ time: new Date(now * 1000) });
+  await page.clock.setFixedTime(new Date(now * 1000));
   await installRunDetail(page, { state: "RUNNING", execution_state: "RUNNING" });
   const data = verifyingFieldMonitoring(now);
   await page.route("**/monitoring*", (route) => route.fulfill({ json: data }));
@@ -313,7 +313,7 @@ test("global verification shows saved change and elapsed boundary without invent
   await expect(verification).toContainText("Percentage not measured");
   await expect(verification).toContainText("No live global residual is reported");
   await expect(verification.getByRole("progressbar")).toHaveCount(0);
-  await page.clock.fastForward(2000);
+  await page.clock.setFixedTime(new Date((now + 2) * 1000));
   await expect(metrics).toContainText("18m 38s");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -9,6 +9,7 @@ test("shell: desktop header, workspace navigation and persistent mode", async ({
   await expect(page.getByRole("banner")).toContainText("WF Builder");
   await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link")).toHaveText([
     "WF Builder",
+    "C++ engine",
     "Runs",
     "Mesh extractor",
     "Mesh flattener",

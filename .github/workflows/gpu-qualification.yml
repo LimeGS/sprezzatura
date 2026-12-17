@@ -8,10 +8,10 @@ on:
         type: string
         required: true
       profile:
-        description: Native replay, extended GPU tests with a CT crop, or installed science
+        description: Native replay or extended GPU tests with a CT crop
         type: choice
-        default: science
-        options: [science, native, extended]
+        default: extended
+        options: [native, extended]
       multi_gpu:
         description: Run both campaigns on GPU 0 and GPU 1 only during a reserved maintenance window
         type: boolean

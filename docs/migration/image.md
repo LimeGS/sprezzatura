@@ -54,7 +54,7 @@ docker run --rm --gpus all --entrypoint python "$CLI_IMAGE_ID" /opt/runtime-prov
 
 ## Capture the Studio contract
 
-The historical CLI pin in [core.json](../../components/cli/provenance/core.json)
+The historical CLI pin in [core.json](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/provenance/core.json)
 describes the standalone reference. The integrated runtime records its identity at
 `/opt/runtime-provenance/science.json`. For local Studio development, use
 the tag returned by the CUDA build, verify it resolves to the reported ID,

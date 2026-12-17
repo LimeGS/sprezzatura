@@ -255,7 +255,7 @@ def main(folder: Path) -> None:
             packages["ACTIVE"][name],
             index[name],
         )
-        for name in ("core", "cli", "studio")
+        for name in ("core", "studio")
     ]
     print(
         json.dumps(

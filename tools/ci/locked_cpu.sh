@@ -2,8 +2,8 @@
 # External dependencies only. The workflow builds the candidate after cache save.
 set -euo pipefail
 
-requirements=components/cli/docker/cli-cpu.txt
-constraints=components/cli/docker/build-constraints.txt
+requirements=tools/ci/locks/cli-cpu.txt
+constraints=tools/ci/locks/build-constraints.txt
 export CC=gcc CXX=g++ CMAKE_ARGS=-DVC_READER_ENABLE_CUDA=OFF CMAKE_BUILD_PARALLEL_LEVEL=2
 
 case "$1" in

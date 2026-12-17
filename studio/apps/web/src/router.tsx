@@ -55,6 +55,7 @@ export type ScreenName =
   | "mesh-extractor"
   | "mesh-flattener"
   | "plan"
+  | "engine"
   | "runs"
   | "run"
   | "viewer"
@@ -69,6 +70,7 @@ const ROUTES: Array<{ pattern: string[]; screen: ScreenName }> = [
   { pattern: ["mesh-extractor"], screen: "mesh-extractor" },
   { pattern: ["mesh-flattener"], screen: "mesh-flattener" },
   { pattern: ["plan"], screen: "plan" },
+  { pattern: ["engine"], screen: "engine" },
   { pattern: ["runs"], screen: "runs" },
   { pattern: ["runs", ":runId"], screen: "run" },
   { pattern: ["viewer"], screen: "viewer" },

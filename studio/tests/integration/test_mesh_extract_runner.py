@@ -1,4 +1,4 @@
-"""Exercise the real installed CLI algorithm, never a synthetic mesh substitute."""
+"""Exercise the installed C++ slab extractor, never a synthetic mesh substitute."""
 
 import fcntl
 import hashlib
@@ -107,7 +107,7 @@ def test_zarr_and_npy_produce_identical_real_obj_geometry(tmp_path):
 
 def test_stop_resume_freezes_source_and_config(tmp_path, monkeypatch):
     main, _ = runner()
-    from winding_field.surface_sources import FieldSource
+    from studio_adapters.native_mesh import FieldSource
 
     config, output = npy_config(tmp_path), tmp_path / "mesh"
     original = FieldSource.read
@@ -200,7 +200,7 @@ except BlockingIOError: sys.exit(9)
 
 def test_native_read_lease_blocks_external_writer_and_releases_on_exit(tmp_path, monkeypatch):
     main, _ = runner()
-    from winding_field.surface_sources import FieldSource
+    from studio_adapters.native_mesh import FieldSource
 
     config, root = checkpoint_config(tmp_path)
     (root / "STOP").write_bytes(b"source stop must survive")

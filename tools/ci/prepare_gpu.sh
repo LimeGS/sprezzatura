@@ -31,31 +31,28 @@ prepare_candidate() {
     uv venv --python 3.12.12 "$work/builder"
     builder="$work/builder/bin/python"
     "$builder" -I -B - <<'PY'
-import sys
 from pathlib import Path
-sys.path.insert(0, str(Path("components/cli/src").resolve()))
-from winding_field.tifxyz_runtime import memory_report
-memory = memory_report()
-if not memory["known"] or not memory["effective_headroom_bytes"]:
-    raise SystemExit(f"Require a readable memory cgroup with headroom: {memory['errors']}")
+root = Path("/sys/fs/cgroup")
+limit = (root / "memory.max").read_text().strip()
+used = int((root / "memory.current").read_text())
+if limit != "max" and int(limit) <= used:
+    raise SystemExit("No cgroup memory headroom")
 PY
     uv pip install --python "$builder" setuptools==84.2.1 wheel==0.48.0 build==1.6.1
     "$builder" -I tools/packaging/packages.py --component core "$work/core"
-    "$builder" -I tools/packaging/packages.py --component cli "$work/cli"
     mkdir "$work/sdk-src"
     git archive HEAD:python/sprezzatura | tar -xf - -C "$work/sdk-src"
     "$builder" -I -m build --wheel --no-isolation -o "$work/sdk" "$work/sdk-src"
 
-    # Use the full cu128 science locks. The standalone CLI application phase would
-    # pull the historical Core. The separate Lasagna inference venv is unused here.
+    # The reference kernels and SDK use the pinned CUDA profile.
     uv venv --python 3.12.12 "$work/science"
     py="$work/science/bin/python"
-    locks=components/cli/docker
+    locks=tools/ci/locks
     export CMAKE_ARGS=-DVC_READER_ENABLE_CUDA=OFF CMAKE_BUILD_PARALLEL_LEVEL=2
     uv pip sync --python "$py" --require-hashes --torch-backend cu128 \
         --build-constraints "$locks/build-constraints.txt" "$locks/slim-cu128.txt" "$locks/cli-cu128.txt"
     uv pip install --python "$py" --offline --no-index --no-deps \
-        "$work/core/core/"*.whl "$work/cli/cli/"*.whl "$work/sdk/"*.whl
+        "$work/core/core/"*.whl "$work/sdk/"*.whl
     uv pip install --python "$py" pytest==8.4.2 build==1.6.1
     uv pip check --python "$py"
     "$py" -I tools/qualification/installed_identity.py --root "$PWD" > "$work/installed.json"

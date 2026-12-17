@@ -426,6 +426,7 @@ const EXPERT_NAV = [
   ["/", "Catalog", BookOpen],
   ["/resources", "Resources", Box],
   ["/plan", "Plan a run", SlidersHorizontal],
+  ["/engine", "C++ engine", Play],
   ["/runs", "Runs", Layers],
   ["/mesh-extractor", "Mesh extractor", Box],
   ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
@@ -437,6 +438,7 @@ const EXPERT_NAV = [
 
 const SIMPLE_NAV = [
   ["/simple", "WF Builder", Play],
+  ["/engine", "C++ engine", Play],
   ["/runs", "Runs", Layers],
   ["/mesh-extractor", "Mesh extractor", Box],
   ["/mesh-flattener", "Mesh flattener", FoldHorizontal],

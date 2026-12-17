@@ -1,7 +1,7 @@
 # Optional PyTorch inference
 
 Use an isolated Python 3.11 or 3.12 environment with
-`winding-field-cli[models]==2.1.1` from [the pinned source](../../components/cli/pyproject.toml).
+`winding-field-cli[models]==2.1.1` from [the pinned source](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/pyproject.toml).
 Activate it before invoking the provider so that its `python3` is first on
 `PATH`. The provider verifies the checkpoint against the installed model's
 SHA-256 pin before loading and requests offline operation. Use a trusted
@@ -33,14 +33,14 @@ turns. The native workflow consumes the following maps.
 
 ## Preprocessing and interpretation
 
-The [pinned model adapters](../../components/cli/src/winding_field/models.py)
+The [pinned model adapters](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/models.py)
 prepare windows differently. The host supplies CT in ZYX order.
 
 * SD2 requires uint8 CT. It subtracts the FP32 window mean and divides by
   the larger of the population standard deviation and `1e-6`. It repeats
   high edges to multiples of 32, then trims predictions to the input shape.
 * Qual V2 requires a 128³ uint8 window. Its
-  [normalizer](../../components/cli/src/winding_field/_vendor/qual_model.py)
+  [normalizer](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/_vendor/qual_model.py)
   subtracts the window mean and floors the standard deviation at 10.
   Presence equals one minus the background softmax probability. The next
   two channels give vertical and horizontal fibre probabilities.

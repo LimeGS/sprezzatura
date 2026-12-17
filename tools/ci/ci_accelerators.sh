@@ -2,7 +2,7 @@
 # Optional parity checks on the reserved runner. Keep all wheels out of the native package.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-locks=components/cli/docker
+locks=tools/ci/locks
 wheel_list() {
     # Preserve the platform hashes from the two imported CUDA 12.8 locks.
     awk '

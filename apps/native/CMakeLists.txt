@@ -14,6 +14,13 @@ if(WF_WORKFLOW)
   wf_flags(sprezzatura)
   wf_strict_conversions(sprezzatura)
   install(TARGETS sprezzatura RUNTIME DESTINATION bin COMPONENT cpp)
+  add_executable(sprezzatura-mesh studio_mesh.cpp)
+  add_dependencies(sprezzatura sprezzatura-mesh)
+  target_link_libraries(sprezzatura-mesh PRIVATE wf_workflow)
+  set_target_properties(sprezzatura-mesh PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+  wf_flags(sprezzatura-mesh)
+  wf_strict_conversions(sprezzatura-mesh)
+  install(TARGETS sprezzatura-mesh RUNTIME DESTINATION bin COMPONENT cpp-studio)
   # Report configured targets, including noncanonical CMake boolean values.
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cpp-components.txt"
        CONTENT "NN=$<TARGET_EXISTS:sprezzatura-nn>\nCUDA=$<TARGET_EXISTS:wf_cuda>\nCUDSS=$<TARGET_EXISTS:wf_cudss>\n")

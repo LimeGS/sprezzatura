@@ -150,8 +150,17 @@ class Image(unittest.TestCase):
             self.stage()
 
     def test_cli_keeps_existing_notebook_rule(self):
-        source = ROOT / "components/cli"
+        # Exercise the archived packaging rule against its exact historical inputs.
+        import subprocess
+
+        source = self.root / "archive"
+        source.mkdir()
         for filename in ("pyproject.toml", "MANIFEST.in"):
+            (source / filename).write_bytes(
+                subprocess.check_output(
+                    ["git", "show", self.active["cli"] + ":" + filename], cwd=ROOT
+                )
+            )
             (self.root / filename).write_bytes((source / filename).read_bytes())
         prepare_cli(self.root)
         self.assertEqual(

@@ -276,7 +276,7 @@ def replay(args):
     ):
         raise ValueError("expected one reference FP64 UV per vertex")
     expected = reference.tolist()
-    path = ROOT / "components/cli/tools/flatboi-recovery/slim-cuda-observations.json"
+    path = ROOT / "tests/fixtures/oracle/slim-cuda-observations.json"
     observation = path.read_bytes()
     crop = json.loads(observation)["final"]["native_solve"][args.case]
     recorded = next(

@@ -3,7 +3,7 @@
 These rules cover this checkout. Keep client adapters linked here.
 Before editing, read the applicable CLAUDE.md, REVIEW.md, contribution and CI rules.
 Use the [import guide](docs/imports.md) to select the component rules.
-Review [Core](components/core/REVIEW.md), [CLI](components/cli/REVIEW.md)
+Review [Core](components/core/REVIEW.md), [CLI](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/REVIEW.md)
 and [Studio](studio/CONTRIBUTING.md) before modifying their contracts.
 
 ## Protect the boundaries

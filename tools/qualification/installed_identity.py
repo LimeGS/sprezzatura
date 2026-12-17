@@ -12,7 +12,7 @@ from importlib import metadata
 from importlib.machinery import PathFinder
 from pathlib import Path
 
-PROJECTS = ("components/core", "components/cli", "python/sprezzatura")
+PROJECTS = ("components/core", "python/sprezzatura")
 
 
 def payload(root: Path, project: str) -> dict[str, Path]:

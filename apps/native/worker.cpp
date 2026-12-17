@@ -137,7 +137,7 @@ struct Command {
         name=raw[1].str();
         require(name.find(' ')==std::string::npos,"expected one command token");
         const bool prepared=name=="prepared";
-        require(raw[0].str()=="sprezzatura" || (prepared && raw[0].str()=="winding-field"),
+        require(raw[0].str()=="sprezzatura",
                 "unexpected executable");
         std::size_t at=2;
         if (name=="scroll" || prepared) name+=" "+raw[at++].str();
@@ -194,13 +194,13 @@ std::string request_stop(const Scope& scope,const Path& output) {
 
 std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignment,
                                          const std::string& binary,const std::function<bool()>& stop) {
-    const Scope scope(root);
-    const auto file=scope.inside(scope.root/assignment);
-    const auto assignment_bytes=safe_io::read_confined_bytes(scope.root,file,true,1048576);
+    const Scope queue(root);
+    const auto file=queue.inside(queue.root/assignment);
+    const auto assignment_bytes=safe_io::read_confined_bytes(queue.root,file,true,1048576);
     const auto digest=wf::sha256(assignment_bytes);
     const auto job=parse_json(assignment_bytes);
     static const Names keys{"schema","attempt_id","workspace","output_path","argv",
-                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env"};
+                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env","workspace_only"};
     for (const auto& [key,value] : job.object()) require(keys.contains(key),"unexpected assignment field");
     require(job.at("schema").str()=="sprezzatura-attempt-v1" && job.at("binary_sha256").str()==binary,
             "wrong assignment schema or executable");
@@ -211,9 +211,10 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
             "invalid attempt id");
     Command cmd(job.at("argv"));
     const auto& op=cmd.name;
-    const auto work=scope.inside(scope.root/job.at("workspace").str());
+    const auto work=queue.inside(queue.root/job.at("workspace").str());
     require(!job.at("workspace").str().empty() && fs::is_directory(work),"missing workspace");
-    (void)safe_io::open_dir_confined(scope.root,work);
+    (void)safe_io::open_dir_confined(queue.root,work);
+    const Scope scope(job.has("workspace_only") && job.at("workspace_only").boolean() ? work : queue.root);
     RunOptions o;
     o.binary_sha256=binary;
     o.output=scope.inside(work/job.at("output_path").str());
@@ -298,7 +299,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         }
     } else require(!job.has("manifest_sha256"),"unexpected workspace digest");
     auto check=[&] {
-        require(safe_io::hash_confined_file(scope.root,file,true,1048576)==digest,"assignment changed");
+        require(safe_io::hash_confined_file(queue.root,file,true,1048576)==digest,"assignment changed");
         if (config_required)
             require(safe_io::hash_confined_file(scope.root,config,true)==job.at("config_sha256").str(),
                     "configuration changed");

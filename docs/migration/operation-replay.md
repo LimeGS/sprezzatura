@@ -143,7 +143,7 @@ The full profile failed.
 | `surface-geometry-check` | Extract the two pinned Helena scripts as described below. The check verifies their digests, the gate receipt and the fold mask on the planar chart. |
 
 The runner compares installed Core and CLI Python sources with the checkout.
-It generates temporary examples using the [CLI fixtures](../../components/cli/tests).
+It generates temporary examples using the [CLI fixtures](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tests).
 A zero exit code alone cannot produce a passing result. The runner checks
 each command's products or diagnostics before it records `PASS`.
 
@@ -201,7 +201,7 @@ when the program describes it as blocked.
 ## Select the external inputs for a complete replay
 
 The default checkpoint recipe is `installed-2f89bfc9`. Select the matching
-launcher and binary from the [Flatboi pins](../../components/cli/provenance/flatboi.json).
+launcher and binary from the [Flatboi pins](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/provenance/flatboi.json).
 To measure the historical AppImage separately, set
 `SPREZZATURA_CHECKPOINT_RECIPE=historical` and supply its extracted launcher.
 Both commands use the same explicit recipe. A wrong binary fails before

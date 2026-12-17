@@ -1,71 +1,56 @@
-# BuildKit mounts the checkout read-only. Source and requirements are bound to the candidate lock.
-ARG CLI_IMAGE
-FROM ghcr.io/astral-sh/uv:0.9.17@sha256:5cb6b54d2bc3fe2eb9a8483db958a0b9eebf9edff68adedb369df8e7b98711a2 AS uv
-FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c AS base
+# Build from the same checkout as the API. The worker requires no Python or Docker client.
+FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c AS python-runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS debian
+COPY --from=python-runtime /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+FROM debian AS engine-build
+RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt apt-get update && apt-get install -y --no-install-recommends cmake g++ make libssl-dev zlib1g-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY --from=engine_src CMakeLists.txt ./
+COPY --from=engine_src engine ./engine
+COPY --from=engine_src apps/native ./apps/native
+RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CURL=OFF && \
+    cmake --build /build --target sprezzatura sprezzatura-mesh --parallel 3 && \
+    sha256sum /build/sprezzatura | cut -d' ' -f1 > /build/engine.sha256
+
+FROM debian AS worker
+RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt apt-get update && apt-get install -y --no-install-recommends libssl3 zlib1g liblapack3 libsqlite3-0 libblosc1 libzstd1 && rm -rf /var/lib/apt/lists/*
+COPY --from=engine-build /build/sprezzatura /build/sprezzatura-mesh /usr/local/bin/
+COPY --from=engine-build /src/engine/licenses /usr/share/doc/sprezzatura/licenses
+USER 10001:10001
+ENTRYPOINT ["/bin/sh","-ec"]
+CMD ["umask 077 && mkdir -p \"$STUDIO_DATA_ROOT/engine\" && exec /usr/local/bin/sprezzatura worker --root \"$STUDIO_DATA_ROOT/engine\" --queue pending"]
+
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
+FROM python-runtime AS base
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_DATA_ROOT=/data \
+ENV UV_SYSTEM_CERTS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_DATA_ROOT=/data \
     STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json PATH=/opt/studio/bin:$PATH
-COPY deploy/candidate/ ./
+COPY --from=engine-build /build/engine.sha256 /app/engine.sha256
+COPY deploy/engine-entrypoint.sh /app/
 RUN uv venv --python /usr/local/bin/python /opt/studio && mkdir /data && chown 10001:10001 /data
+RUN --mount=type=bind,target=/src python -I /src/packages/contracts/studio_contracts/profiles.py export control
+ENTRYPOINT ["/bin/sh","/app/engine-entrypoint.sh"]
 
 FROM base AS control
-COPY alembic.ini ./
+COPY alembic.ini cli-contract.snapshot.json ./
 COPY migrations ./migrations
-RUN --mount=type=bind,target=/src \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py check control && \
+RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt --mount=type=bind,target=/src \
     uv pip install --python /opt/studio/bin/python --no-cache --require-hashes --only-binary :all: -r control.txt && \
     uv pip check --python /opt/studio/bin/python && \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py install control
+    python -I /src/packages/contracts/studio_contracts/profiles.py deploy control
 RUN python -I -c "import studio_api.main, studio_scheduler.main"
 USER 10001:10001
 EXPOSE 8000
 CMD ["studio-api"]
 
-FROM base AS worker
-RUN --mount=type=bind,target=/src \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py check worker && \
-    uv pip install --python /opt/studio/bin/python --no-cache --require-hashes --only-binary :all: -r worker.txt && \
-    uv pip check --python /opt/studio/bin/python && \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py install worker
-# Static docker client for the worker (verified by checksum; no daemon in this image).
-ARG DOCKER_CLI_VERSION=27.3.1
-ARG DOCKER_CLI_SHA256=9b4f6fe406e50f9085ee474c451e2bb5adb119a03591f467922d3b4e2ddf31d3
-RUN python -c "import hashlib,io,os,tarfile,urllib.request; v=os.environ['DOCKER_CLI_VERSION']; raw=urllib.request.urlopen(f'https://download.docker.com/linux/static/stable/x86_64/docker-{v}.tgz', timeout=300).read(); assert hashlib.sha256(raw).hexdigest()==os.environ['DOCKER_CLI_SHA256'], 'docker CLI checksum mismatch'; member=tarfile.open(fileobj=io.BytesIO(raw)).extractfile('docker/docker'); open('/usr/local/bin/docker','wb').write(member.read()); os.chmod('/usr/local/bin/docker',0o755)"
-
-RUN python -I -c "import studio_worker.main" && docker --version
-USER 10001:10001
-CMD ["studio-worker"]
-
-FROM ${CLI_IMAGE} AS preview
-USER 0:0
-# Verify candidate routing without requiring a GPU on the builder.
-RUN env -u WINDING_SLIM_BACKEND /opt/winding-field/bin/python -I -c "from winding_field.flattening import slim_cuda; from winding_field.flattening.flatboi import native_slim_recipe; assert native_slim_recipe() == slim_cuda.RECIPE == 'cuda-resident-fp64-v1'"
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH=/opt/studio/bin:$PATH \
-    STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json \
-    WINDING_FIELD_CLI_BIN=/opt/winding-field/bin/winding-field \
-    WINDING_FIELD_CLI_PYTHON=/opt/winding-field/bin/python \
-    WINDING_SLIM_BACKEND=cuda
-
-WORKDIR /app
-
-COPY deploy/candidate/ ./
-RUN --network=none --mount=type=bind,target=/src \
-    /opt/winding-field/bin/python -I /src/packages/contracts/studio_contracts/preview_identity.py \
-    runtime.lock.json /opt/runtime-provenance/science.json
-
-RUN uv venv --python /opt/winding-field/bin/python /opt/studio
-RUN --mount=type=bind,target=/src \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py check preview && \
+FROM base AS preview
+RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt --mount=type=bind,target=/src \
     uv pip install --python /opt/studio/bin/python --no-cache --require-hashes --only-binary :all: -r preview.txt && \
     uv pip check --python /opt/studio/bin/python && \
-    /opt/studio/bin/python -I /src/packages/contracts/studio_contracts/profiles.py install preview
+    python -I /src/packages/contracts/studio_contracts/profiles.py deploy preview
 RUN python -I -c "import studio_preview.main"
 USER 10001:10001
-ENV STUDIO_DATA_ROOT=/data
 EXPOSE 8010
-ENTRYPOINT []
 CMD ["studio-preview"]

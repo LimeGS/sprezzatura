@@ -19,6 +19,7 @@ from .db import SessionLocal, engine, init_db
 from .errors import ApiError, error_response
 from .mcp_server import StudioMCP
 from .routers import admin, execution, experiments, library, mesh, projects, resources, storage, viewer, workers
+from .routers import engine as engine_routes
 from .services.storage_admin import storage_roots_seed
 from .settings import settings
 
@@ -134,6 +135,7 @@ for router in (
     viewer.router,
     storage.router,
     execution.router,
+    engine_routes.router,
     experiments.router,
     admin.router,
     library.router,

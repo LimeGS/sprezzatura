@@ -193,8 +193,10 @@ test.beforeEach(async ({ page }) => {
 test("catalog and resources render the frozen contract and the imported revision", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "The frozen contract, made operable" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Frozen operations · 59" })).toBeVisible();
-  await expect(page.getByText("59", { exact: true }).first()).toBeVisible();
+  const { operations } = await (await api.get("/v1/operations")).json();
+  expect(operations.length).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { name: "Frozen operations · " + operations.length })).toBeVisible();
+  await expect(page.getByText(String(operations.length), { exact: true }).first()).toBeVisible();
 
   await page
     .getByRole("link", { name: /Resources/ })
@@ -214,6 +216,7 @@ test("simple toggle hides the catalog and expert mode restores it", async ({ pag
   await expect(page.getByRole("link", { name: /Catalog/ })).toHaveCount(0);
   await expect(page.locator("aside nav a")).toHaveText([
     "WF Builder",
+    "C++ engine",
     "Runs",
     "Mesh extractor",
     "Mesh flattener",

@@ -216,7 +216,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The notebook launches separate tile workers and writes plan, field and turn products. Optional CUDA export adds separate outputs.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb`
+**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `tests/integration/sdk_notebook.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -446,7 +446,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The worker loads model weights and allocates host or device buffers. It writes maps in the private staging directory. It supplies no training or evaluation dataset.
 
-**Implementation** `providers/pytorch/sprezzatura-ai`, `components/cli/src/winding_field/models.py`
+**Implementation** `providers/pytorch/sprezzatura-ai`, `apps/native/catalogue.json`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

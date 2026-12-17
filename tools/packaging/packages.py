@@ -1,4 +1,4 @@
-"""Build local core, CLI and Studio distributions from clean tracked trees."""
+"""Build local Core and Studio distributions from clean tracked trees."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = json.loads((ROOT / "provenance/active.lock.json").read_text())["sources"]
 ACTIVE = json.loads((ROOT / "provenance/import.json").read_text())["active_trees"]
+ACTIVE["studio"] = json.loads((ROOT / "provenance/studio.json").read_text())["tree"]
 CLI_NOTEBOOK = "notebooks/scroll_winding_surface_to_spiral.ipynb"
 CLI_CUDA = "winding_field/flattening/slim_cuda.cu"
 
@@ -88,8 +89,6 @@ def build(name, dest):
                 archive.extractall(project, filter="data")
             if proc.wait():
                 raise RuntimeError("archive failed")
-        if name == "cli":
-            prepare_cli(project)
         env = dict(
             os.environ,
             SOURCE_DATE_EPOCH=git("log", "-1", "--format=%ct", "--", prefix)
@@ -110,27 +109,11 @@ def build(name, dest):
                 or package["Name"] != src["repository"].split("/")[1]
             ):
                 raise ValueError(f"package mismatch {name}")
-            if name == "cli":
-                deps = package.get_all("Requires-Dist")
-                if "winding-field==" + SOURCES["core"]["version"] not in deps or any(
-                    "github.com/LimeGS/winding-field@" in d for d in deps
-                ):
-                    raise ValueError("CLI must resolve local core")
-                with tarfile.open(sdist) as tar:
-                    check_cli_payload(
-                        z, tar, (ROOT / prefix / "src" / CLI_CUDA).read_bytes()
-                    )
-                    if not any(n.endswith("/" + CLI_NOTEBOOK) for n in tar.getnames()):
-                        raise ValueError("missing CLI notebook")
-                if (
-                    hashlib.sha256(z.read("winding_field/surface_render.py")).digest()
-                    != hashlib.sha256(
-                        (
-                            ROOT / prefix / "src/winding_field/surface_render.py"
-                        ).read_bytes()
-                    ).digest()
-                ):
-                    raise ValueError("pinned surface renderer changed")
+            if any(
+                "winding-field-cli" in dep.lower()
+                for dep in package.get_all("Requires-Dist", [])
+            ):
+                raise ValueError("retired CLI dependency in distribution")
             if name == "core" and not any(
                 n.endswith("/WindingPilot/Energy.lean") for n in z.namelist()
             ):
@@ -150,17 +133,26 @@ def build(name, dest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new build directory")
-    parser.add_argument("--component", choices=["core", "cli", "studio"])
+    parser.add_argument("--component", choices=["core", "studio"])
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     result = {
         n: build(n, out)
-        for n in ([args.component] if args.component else ["core", "cli", "studio"])
+        for n in ([args.component] if args.component else ["core", "studio"])
     }
     receipt = json.dumps(result, indent=2) + "\n"
     (out / "packages.json").write_text(receipt)
     if not args.component:
+        subprocess.run(
+            [
+                "bash",
+                str(ROOT / "tools/packaging/package-cpp.sh"),
+                "--output",
+                str(out / "native"),
+            ],
+            check=True,
+        )
         subprocess.run(
             [
                 sys.executable,

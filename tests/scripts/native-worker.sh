@@ -126,12 +126,12 @@ cat > "$work/prepared.json" <<'JSON'
 JSON
 prepared=',"config_sha256":"'"$(hash "$work/prepared.json")"'"'
 flags='"--config","prepared.json","--engine","native"'
-make_job prepared '"winding-field","prepared","build",'"$flags,"'"--native-iterations","0"' "$prepared"
+make_job prepared '"sprezzatura","prepared","build",'"$flags,"'"--native-iterations","0"' "$prepared"
 attempt 3 PAUSED
 manifest=',"manifest_sha256":"'"$(hash "$work/prepared/RUN.json")"'"'
-make_job prepared '"winding-field","prepared","resume",'"$flags" "$prepared$manifest"
+make_job prepared '"sprezzatura","prepared","resume",'"$flags" "$prepared$manifest"
 attempt 0 COMPLETE
-make_job prepared '"winding-field","prepared","verify",'"$flags" "$prepared$manifest"
+make_job prepared '"sprezzatura","prepared","verify",'"$flags" "$prepared$manifest"
 attempt 0 COMPLETE
 cmp "$work/run/field/data/field.npy" "$work/prepared/field/data/field.npy"
 
@@ -230,3 +230,17 @@ attempt 3 PAUSED
 pin=',"manifest_sha256":"'"$(hash "$work/volume/VOLUME.json")"'"'
 make_job volume '"sprezzatura","cancel"' "$pin"
 attempt 0 STOP_REQUESTED
+
+# Studio never grants permissions to read a sibling's inputs, even under
+# the same worker account. Absolute paths are confined as well.
+mkdir "$root/peer"
+cp "$work/ct.npy" "$root/peer/ct.npy"
+sed "s|ct.npy|$root/peer/ct.npy|" "$work/recipe.json" > "$work/foreign.json"
+make_job foreign '"sprezzatura","run","--config","foreign.json"' \
+    ',"workspace_only":true,"config_sha256":"'"$(hash "$work/foreign.json")"'"'
+attempt 1
+grep -F 'outside worker root' "$root/err"
+test ! -e "$work/foreign"
+make_job foreign '"winding-field","prepared","build",'"$flags" "$prepared"
+attempt 1
+grep -F 'unexpected executable' "$root/err"

@@ -23,7 +23,7 @@ per-directory CMake build files ([engine](../../engine/CMakeLists.txt),
 [native CLI](../../apps/native/CMakeLists.txt)).
 
 Keep the provenance-locked upstream trees
-([Core](../../components/core/README.md), [CLI](../../components/cli/README.md),
+([Core](../../components/core/README.md), [CLI](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md),
 and [Studio](../../studio/README.md)) and `python/sprezzatura` at their pinned
 prefixes so [snapshot hashes](../../provenance/sources.lock.json) and offline
 image staging remain unchanged. This reorganization changes file paths and

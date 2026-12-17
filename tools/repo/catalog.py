@@ -18,7 +18,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUT = {
     "core": ("components/core", "winding-field"),
-    "cli": ("components/cli", "winding-field-cli"),
     "studio": ("studio", "winding-field-studio"),
 }
 IMPORT_NAMES = {

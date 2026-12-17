@@ -136,11 +136,8 @@ def _resume_stop(output, source, config):
 
 def run_mesh(config_path, output, *, resume=False, client=None):
     """Use the installed config validator, source readers and real tiled extractor."""
-    from winding_field.surface_mesh import extract_mesh
-    from winding_field.surface_sources import FieldSource
-    from winding_field.surface_workflow import load_surface_config
-
     from studio_adapters import zarr_field
+    from studio_adapters.native_mesh import FieldSource, extract_mesh, load_surface_config
 
     config_path, output = Path(config_path).absolute(), Path(output).absolute()
     _, config_sha = _read_bound(config_path)
@@ -210,18 +207,10 @@ def main(argv=None):
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
     try:
-        from field_runtime import ResourceUnavailable
-    except ImportError as error:
-        print("mesh runtime dependency/import error: " + str(error), file=sys.stderr)
-        return 2
-    try:
         result = run_mesh(args.config, args.output, resume=args.resume)
     except ImportError as error:
         print("mesh runtime dependency/import error: " + str(error), file=sys.stderr)
         return 2
-    except ResourceUnavailable as error:
-        print("resources unavailable: " + str(error), file=sys.stderr)
-        return 75
     except (ValueError, OSError, sqlite3.Error, EOFError, BadZipFile, KeyError, TypeError) as error:
         print("mesh input/integrity error: " + str(error), file=sys.stderr)
         return 2

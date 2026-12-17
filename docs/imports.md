@@ -13,11 +13,11 @@ Keep the three imported trees intact. Apply editorial corrections here while the
 | What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/repo/sources.py) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
 | Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](guides/operations/native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |
-| How does the scientific CLI use Core? | [Public imports](migration/core-boundary.md), [CLI setup](../components/cli/README.md), [settings](../components/cli/docs/CLI-FLAGS.md), [product formats](../components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |
-| Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](../components/cli/docs/PREPARED.md), [flattening](../components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
+| How does the scientific CLI use Core? | [Public imports](migration/core-boundary.md), [CLI setup](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md), [settings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/CLI-FLAGS.md), [product formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |
+| Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md), [flattening](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
 | What can Studio dispatch? | [Run options](../studio/docs/RUNS.md), [server assets](../studio/docs/SERVER-ASSETS.md), [contract workflow](../studio/docs/RUNBOOK.md#contract-drift), [MCP](../studio/docs/MCP.md) | Match installed services to the selected image and its contract. Treat [wiki recipes](../studio/docs/wiki/Home.md) as examples. |
 
-Preserve the [Core license](../components/core/LICENSE), [CLI license](../components/cli/LICENSE) and [third-party terms](../components/cli/THIRD_PARTY.md).
+Preserve the [Core license](../components/core/LICENSE), [CLI license](../engine/licenses/cli/LICENSE) and [third-party terms](../engine/licenses/cli/THIRD_PARTY.md).
 Studio remains private. Access alone gives no redistribution permission.
 Keep CT data, labels, coordinates, AFV files, weights and new scan screenshots outside Git.
 See [data terms](../components/core/DATA.md) for the existing illustrations and review process.
@@ -30,8 +30,8 @@ For Studio, establish a trusted private channel before sending details. Rotate e
 ## Review a change
 
 1. Identify the product, changed paths, input revision and affected contracts.
-2. Check the [Core rules](../components/core/CLAUDE.md), [Core contribution guide](../components/core/CONTRIBUTING.md), [CLI rules](../components/cli/CLAUDE.md) or [Studio guide](../studio/CONTRIBUTING.md) as applicable.
-3. Apply the [Core checklist](../components/core/REVIEW.md) and [CLI checklist](../components/cli/REVIEW.md) in their own scopes.
+2. Check the [Core rules](../components/core/CLAUDE.md), [Core contribution guide](../components/core/CONTRIBUTING.md), [CLI rules](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/CLAUDE.md) or [Studio guide](../studio/CONTRIBUTING.md) as applicable.
+3. Apply the [Core checklist](../components/core/REVIEW.md) and [CLI checklist](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/REVIEW.md) in their own scopes.
 4. Run the [root checks](../README.md) for this checkout. Preserve the prescribed root checks even when an upstream exception applies.
 5. Record command, baseline, warnings, approved differences and missing evidence. Distinguish local results from release qualification.
 
@@ -52,7 +52,7 @@ The table preserves the local identifiers. A number alone cannot identify the co
 | R6 | Check flat wheel modules, source distribution, examples and installed Lean verifier. | R6 | Require equivalence coverage before adding adjustable performance settings to `EXECUTION`. |
 | R7 | Compare documented commands and expected output with installed examples. | R7 | Review mounts, packaged files and image dependencies before upstream main runs the distribution suites. |
 | R8 | Apply the test policy below. | R8 | Apply the same test policy. |
-| R9 | Explain verifier, rule and approval edits in the pull request. Remove approvals after merge. | R9 | Compare the embedded AppImage pin with provenance through [the pin test](../components/cli/tests/test_native_slim.py). |
+| R9 | Explain verifier, rule and approval edits in the pull request. Remove approvals after merge. | R9 | Compare the embedded AppImage pin with provenance through [the pin test](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tests/test_native_slim.py). |
 | — | — | R10 | Explain verifier, rule and approval edits. Name the baseline in approvals. Remove approvals after merge. |
 
 Use the component's configured Ruff checks. Format only changed files. Keep Core type checks and its aggregate 90% statement coverage floor.
@@ -82,8 +82,8 @@ Keep installer and Docker tests away from production storage. An installer mock 
 
 ## Resolve scope differences before testing
 
-- **CLI verification.** The [imported verification instructions](../components/cli/.claude/skills/verify/SKILL.md) describe an older Flatboi check.
-  The [current verifier](../components/cli/tools/verify.py) uses `WINDING_REQUIRE_CUDA=1` for strict native CUDA admission.
+- **CLI verification.** The [imported verification instructions](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/.claude/skills/verify/SKILL.md) describe an older Flatboi check.
+  The [current verifier](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/verify.py) uses `WINDING_REQUIRE_CUDA=1` for strict native CUDA admission.
   Without strict mode, an unavailable runtime can yield a warning and a diagnostic run.
   `--historical-slim` or `WINDING_REQUIRE_FLATBOI=1` selects a separate comparison. Report the two results separately.
 - **Parser coverage.** The [architecture overview](../studio/docs/ARCHITECTURE.md) describes the [historical snapshot](../studio/cli-contract.snapshot.json) with 35 roots and 55 operations.

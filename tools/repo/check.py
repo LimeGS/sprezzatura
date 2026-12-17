@@ -22,8 +22,7 @@ GROUPS = {
 }
 IMPACT = {
     "components/core/": ("catalog", "oracle"),
-    "components/cli/": ("catalog", "history", "host"),
-    "studio/": ("catalog", "history", "host"),
+    "studio/": ("catalog", "history", "native"),
     "engine/": ("native", "oracle", "schwarz"),
     "apps/native/": ("native", "oracle", "schwarz"),
     "tests/fixtures/": ("oracle",),
@@ -32,7 +31,8 @@ IMPACT = {
 # Lean certifies the bridged Core and the native solvers, so it follows those paths.
 SUITES = {
     "components/core/": ("core", "lean"),
-    "components/cli/": ("cli",),
+    "studio/": ("studio",),
+    "apps/native/worker": ("studio",),
     "engine/include/": ("lean",),
     "engine/src/solvers/": ("lean",),
     "apps/native/": ("lean",),
@@ -48,7 +48,7 @@ def plan(paths):
             continue
         match = next(
             (v for k, v in IMPACT.items() if path.startswith(k)),
-            ("catalog", "host", "native", "oracle", "schwarz"),
+            ("catalog", "history", "native", "oracle", "schwarz"),
         )
         jobs.extend(match)
     return list(dict.fromkeys(jobs))

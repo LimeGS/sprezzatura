@@ -24,14 +24,9 @@ def registered(client, headers, project_id, path, kind):
 
 
 def lasagna(client, headers, project_id, source, boxes, **extra):
-    from contextlib import closing
+    from studio_science.geometry import ct_frame
 
-    from winding_field.io import Volume
-
-    with closing(
-        Volume(source, cache=settings().data_root / "test-ct-cache", cache_bytes=0, reserve_bytes=0)
-    ) as volume:
-        identity = volume.identity
+    identity = ct_frame(str(source), {})
     groups = {}
     for name in ("grad_mag", "nx", "ny", "cos"):
         array = settings().import_root_paths[-1] / "channels" / name / "2"
@@ -274,8 +269,8 @@ def test_public_ct_uses_the_shared_catalog_not_client_geometry(client, headers, 
     from studio_api.services import coverage
 
     source = "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc0175A/volumes/20250521115057-8.640um-1.2m-116keV-masked.zarr"
-    from winding_field.ct_reader import runtime_identity
-    from winding_field.util import digest
+    from studio_contracts.digests import digest
+    from studio_science.geometry import runtime_identity
 
     array = {"zarr_format": 2, "shape": [100, 120, 140]}
     identity = {
@@ -285,7 +280,7 @@ def test_public_ct_uses_the_shared_catalog_not_client_geometry(client, headers, 
         "spacing_xyz": [8.64] * 3,
         "origin_xyz": [0.0] * 3,
         "metadata_sha256": digest([{}, array]),
-        "backend": "vc_reader-zarr-v2-checked-v1",
+        "backend": "sprezzatura-zarr-v2",
         "native_runtime": runtime_identity(),
     }
     manifest = settings().import_root_paths[-1] / "public.json"
@@ -413,13 +408,10 @@ def test_unrepresentable_physical_number_returns_unknown_not_http_500(client, he
     assert result["regions"] == []
 
 
-def test_accepted_lasagna_binding_opens_in_the_actual_cli_reader(client, headers, project_id, ct):
-    from contextlib import closing
-
+def test_accepted_lasagna_binding_opens_in_engine(client, headers, project_id, ct):
     from studio_api.db import SessionLocal
     from studio_api.services.resources import resolve_revision_path
-    from winding_field.io import Volume
-    from winding_field.lasagna_input import LasagnaInput
+    from studio_science.geometry import ct_frame
 
     source, revision = ct
     custom = lasagna(client, headers, project_id, source, [[10, 20, 30, 40, 50, 20]])
@@ -427,31 +419,38 @@ def test_accepted_lasagna_binding_opens_in_the_actual_cli_reader(client, headers
     assert result["status"] == "known"
     with SessionLocal() as session:
         manifest = resolve_revision_path(session, project_id, custom)
-    config = {
-        "lasagna_input": str(manifest),
-        "cache": str(settings().data_root / "native-reader-cache"),
-        "cache_bytes": 1 << 20,
-        "reserve_bytes": 0,
-    }
-    with closing(Volume(source, cache=config["cache"], cache_bytes=0, reserve_bytes=0)) as volume:
-        with LasagnaInput(volume, settings().data_root / "native-reader-run", config):
-            pass  # Opening the real reader checks the full CT identity and channel grids.
+    bound = json.loads(manifest.read_bytes())
+    assert bound["ct_source"] == ct_frame(str(source), {})
+    assert set(bound["groups"]) == {"cos", "grad_mag", "nx", "ny"}
+    for group in bound["groups"].values():
+        assert inspect_array(group["zarr"]) == [25, 30, 35]
+
+
+def inspect_array(path):
+    import os
+    import subprocess
+
+    result = subprocess.check_output([os.environ["STUDIO_TEST_ENGINE"], "inspect", "--source", str(path)], timeout=15)
+    return json.loads(result)["shape"]
 
 
 def test_reader_identity_required_for_lasagna(client, headers, project_id, ct):
-    from contextlib import closing
+    import hashlib
+    import os
+    from pathlib import Path
 
     from studio_science import geometry
-    from winding_field.io import Volume
 
     source, _ = ct
-    with closing(Volume(source, cache=settings().data_root / "ct-check", cache_bytes=0, reserve_bytes=0)) as volume:
-        expected = volume.identity
-    assert geometry.ct_frame(str(source), {}) == expected
+    expected = geometry.ct_frame(str(source), {})
+    assert expected["shape"] == inspect_array(source)
+    assert expected["native_runtime"] == {
+        "binary_sha256": hashlib.sha256(Path(os.environ["STUDIO_TEST_ENGINE"]).read_bytes()).hexdigest()
+    }
     for key in ("backend", "native_runtime"):
         missing = dict(expected)
         missing.pop(key)
-        stale = "stale" if key == "backend" else {**expected[key], "extension_sha256": "0" * 64}
+        stale = "stale" if key == "backend" else {**expected[key], "binary_sha256": "0" * 64}
         for changed in (missing, {**expected, key: stale}):
             manifest = settings().import_root_paths[-1] / f"invalid-{key}.json"
             manifest.write_text(json.dumps({"version": 2, "ct_source": changed}))
@@ -459,12 +458,11 @@ def test_reader_identity_required_for_lasagna(client, headers, project_id, ct):
                 geometry.lasagna_boxes(str(manifest), expected)
 
 
-def test_ct_frame_requires_python_reader_api(ct, monkeypatch):
-    import sys
+def test_ct_frame_requires_engine_digest(ct, monkeypatch):
 
     from studio_science import geometry
 
     source, _ = ct
-    monkeypatch.setitem(sys.modules, "vc_reader.reader", None)
+    monkeypatch.delenv("STUDIO_ENGINE_SHA256", raising=False)
     with pytest.raises(ValueError, match="native CT reader"):
         geometry.ct_frame(str(source), {})

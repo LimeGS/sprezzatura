@@ -204,7 +204,7 @@ python -I tests/integration/native_prepared.py
 ```
 
 Run the following example in a new workspace using an original local
-[winding-field-run-v1 recipe](../../components/cli/docs/PREPARED.md). The
+[winding-field-run-v1 recipe](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md). The
 adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 `amg` only for the bounded graph case. The default is Jacobi.
 
@@ -273,7 +273,7 @@ global convergence. It uses the published mask and geometry. Keep the
 mesh directory separate from the solver workspace. Geometry previews are
 optional. CT sampling requires the original scan in the same spatial frame.
 
-For the [native sheet route](../../components/cli/docs/FLATTENING.md), use
+For the [native sheet route](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md), use
 Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
 This example selects the UUID of GPU 0 and assumes an isotropic level-zero
 scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
@@ -463,8 +463,8 @@ CPU inputs, required receipts, independent residual comparison and rollback.
 Use a fresh destination for a warm start. Keep the original generation and
 its matching environment for any continuation of the old trajectory.
 
-The [bounded Qual kernels](../../components/cli/docs/NATIVE_QUAL.md) and
-[surface and spiral kernels](../../components/cli/docs/NATIVE_GEOMETRY.md)
+The [bounded Qual kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_QUAL.md) and
+[surface and spiral kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_GEOMETRY.md)
 each accept an explicit library path. Keep the same binaries across a
 restart. The reference implementations remain available.
 
@@ -536,7 +536,7 @@ Linux runner to exercise the separate CPU UV and CT stages.
 
 ## Whole-scroll reconstruction in Colab or Jupyter
 
-The [scroll notebook](../../components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
+The [scroll notebook](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
 uses the installed scientific SDK by default. In a fresh kernel with the matching
 Core, CLI and SDK wheels, set `CHECKOUT` to an absolute path to a clean, trusted
 monorepo checkout. Alternatively, export `SPREZZATURA_CHECKOUT` before launching

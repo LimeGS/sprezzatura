@@ -21,7 +21,7 @@ command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.
 
-The command starts one [trusted worker](../../../providers/pytorch/README.md#streamed-qual-v2-presence)
+The command starts one [trusted worker](native-networks.md)
 for each listed device. Each worker loads the pinned checkpoint once.
 The output directory must not exist.
 
@@ -48,7 +48,7 @@ distances in the same unit.
 | `border` | 16 | Samples that each window discards on every face. An even number. |
 | `batch` | 4 | Windows per request to one worker, from 1 to 64. |
 | `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
-| `engine` | `eager` | `compile` applies `torch.compile` and keeps one batch shape. |
+| `engine` | `eager` | Stream protocol setting: `eager` or `compile`. |
 | `air` | 0 | A window whose samples are all at or below this value is not predicted. |
 | `readers` | a quarter of the CPU budget, 1 to 8 | Threads that decode CT and cut windows. |
 | `tracers` | remaining CPU budget, at least one | Threads that trace blocks. |

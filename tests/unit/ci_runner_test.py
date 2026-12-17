@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.ci import ci_runner
-from tools.qualification.bare_runtime import _container_user
+from tools.qualification.bare_runtime import _container_user, _mounts
 
 
 class RunnerTests(unittest.TestCase):
@@ -123,6 +123,41 @@ class RunnerTests(unittest.TestCase):
             subprocess.check_output(["docker"], env={"PATH": path}, text=True).strip(),
             host,
         )
+
+    def test_rootless_volume_copies_only_after_success_and_always_cleans_up(self):
+        for success in (True, False):
+            output = Path("/work/output")
+            with (
+                patch("subprocess.check_output", return_value="holder\n"),
+                patch("subprocess.run") as run,
+            ):
+                try:
+                    with _mounts("fixture", "0:0", Path("/problem"), output) as options:
+                        self.assertEqual(options, ["--volumes-from=holder:rw"])
+                        if not success:
+                            raise RuntimeError("solver failed")
+                except RuntimeError:
+                    self.assertFalse(success)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(
+                    commands.pop(), ["docker", "rm", "--volumes", "holder"]
+                )
+                self.assertEqual(
+                    commands,
+                    [["docker", "cp", "holder:/output/.", output]] if success else [],
+                )
+
+    def test_host_uid_preserves_read_only_fixture_mount(self):
+        with _mounts(
+            "fixture", "123:123", Path("/problem"), Path("/output")
+        ) as options:
+            self.assertEqual(
+                options,
+                [
+                    "--mount=type=bind,src=/problem,dst=/problem.rows,readonly",
+                    "--mount=type=bind,src=/output,dst=/output",
+                ],
+            )
 
     def test_runtime_mounts_as_unprivileged_runner(self):
         with patch("subprocess.check_output", return_value='["name=rootless"]') as info:

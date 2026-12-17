@@ -343,7 +343,9 @@ jobs:
           py="$RUNNER_TEMP/science/bin/python"
           uv pip install --python "$py" --offline --no-index --no-deps \
             "$RUNNER_TEMP/products/core/"*.whl "$RUNNER_TEMP/products/cli/"*.whl "$RUNNER_TEMP/sdk/"*.whl
-          uv pip install --python "$py" pytest==8.4.2
+          # native_zarr.py compares the installed reader with the Zarr v3 test oracle.
+          uv pip install --python "$py" pytest==8.4.2 zarr==3.4.2
+          "$py" -I -c "import zarr, vc_reader"
           uv pip check --python "$py"
           echo "SCIENCE_PYTHON=$py" >> "$GITHUB_ENV"
           echo "CORE_PYTHON=$py" >> "$GITHUB_ENV"

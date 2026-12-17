@@ -144,6 +144,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
+            install = commands.index("zarr==3.4.2")
+            self.assertLess(install, commands.index("make test-ct"))
+            self.assertIn(' -I -c "import zarr, vc_reader"', commands)
             for probe in ("qualification/operation_replay", "studio/studio_loopback"):
                 self.assertIn(
                     f"studio/.venv/bin/python -I -B tools/{probe}.py", commands

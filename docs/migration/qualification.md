@@ -81,6 +81,14 @@ Qualification
 receipts include both source lock hashes. Keep historical A/B records
 separate from the active A1/B1 campaign.
 
+Install `zarr==3.4.2` in the Linux Python 3.12 science test environment
+for the independent Zarr v3 comparison. The runtime lock alone does not
+provide this test dependency. Check both imports before starting a run.
+
+```sh
+"$SCIENCE_PYTHON" -I -c "import zarr, vc_reader"
+```
+
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
 The full CPU path runs the [AMG comparison](../../tools/oracles/amg_oracle.py) and the

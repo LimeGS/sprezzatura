@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Dead-code and UniqueFd cleanup · 17 December 2026
+
+Removed unreferenced helpers (`wf::flow::detail::validate_mesh_topology` in `engine/src/workflow/mesh_detail.hpp` and `engine/src/workflow/mesh.cpp`; `_shift_events` in `benchmarks/fibre_quality/sheet.py`), defined the missing `next_run_dir` helper in `notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb`, removed unused imports in `notebooks/01_inference/01_fibres_ridge_and_qual.ipynb` and `notebooks/03_surfaces/01_mesh_and_slab_extraction.ipynb`, added `test_colab_notebooks_resolve_all_global_names` to `tests/unit/notebooks_test.py`, and consolidated `wf::flow::UniqueFd` into `engine/src/workflow/unique_fd.hpp` with direct RAII descriptor assertions in `engine/tests/safe_io.cpp` on `chore/dead-code-and-uniquefd-cleanup` from `main` (`345e637`).
+
+- Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`107/107` CTest), `tools/ci/run_clang_tidy.py` (`51/51` hardened TUs plus `mesh.cpp` and `fibre_stream.cpp` with `0` diagnostics; untouched `winding_stream.cpp` retains `4` pre-existing diagnostics), `RelWithDebInfo` ASan+UBSan (`7/7` targeted workflow CTest cases), `ruff format --check` and `ruff check` on `tests/unit/notebooks_test.py` and `benchmarks/fibre_quality/sheet.py`, `ruff check --select F401,F811,F841,F821 notebooks/`, `tests/unit/notebooks_test.py` (`6/6`), `/usr/bin/python3 -I tests/integration/ci_workflows.py` (`3/3`), `/usr/bin/python3 tests/integration/fibre_quality.py` (`20/20`), `make docs-check`, `make spec-check`, and clean-tree `make check-fast` + `make verify-pilot`.
+- Open checks: CUDA (`-DWF_CUDA=ON`), macOS `arm64`, and `make verify` release qualification.
+
 ## Surface extraction and flattening acceleration · 16 December 2026
 
 Accelerated CPU surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/MVC flattening, and cylindrical `spiral_grid` projection with zero new dependencies on `perf/surface-extraction-flattening` from `main` (`2051fe9b`), preserving exact `0-ULP` `extract_mesh == extract_slabs` output, `1e-12` LSCM relative residual (`1e-24` squared) via `TwoSum` + `std::fma` compensated refinement, `< 8192`-byte OBJ line limits, and `RLIMIT_AS <= 512 MiB` single-thread safety.

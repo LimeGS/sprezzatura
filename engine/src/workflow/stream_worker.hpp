@@ -4,6 +4,7 @@
 // model worker per device over a private duplex socket at the child's fd 0.
 #include "arrays_detail.hpp"
 #include "stream_devices.hpp"
+#include "unique_fd.hpp"
 #include <cstdlib>
 
 #include <cerrno>
@@ -75,31 +76,7 @@ public:
     }
 };
 
-// RAII guard for a POSIX file descriptor.
-class UniqueFd {
-    int fd_ = -1;
-public:
-    UniqueFd() = default;
-    explicit UniqueFd(int descriptor) noexcept : fd_(descriptor) {}
-    ~UniqueFd() { reset(); }
-    UniqueFd(const UniqueFd&) = delete;
-    UniqueFd& operator=(const UniqueFd&) = delete;
-    UniqueFd(UniqueFd&& other) noexcept : fd_(other.release()) {}
-    UniqueFd& operator=(UniqueFd&& other) noexcept {
-        if (this != &other) reset(other.release());
-        return *this;
-    }
-    int get() const noexcept { return fd_; }
-    int release() noexcept {
-        const int out = fd_;
-        fd_ = -1;
-        return out;
-    }
-    void reset(int replacement = -1) noexcept {
-        if (fd_ >= 0) ::close(fd_);
-        fd_ = replacement;
-    }
-};
+using wf::flow::UniqueFd;
 
 // The worker reports 'R' once after it has loaded and checked the weights.
 // Every blocking step polls `stop` at least every 100 ms.

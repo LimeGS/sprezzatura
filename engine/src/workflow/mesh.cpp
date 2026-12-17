@@ -1200,10 +1200,6 @@ void write_obj_impl(const Path& path, const Mesh& mesh, bool prevalidated) {
 }
 } // namespace
 
-void detail::validate_mesh_topology(const Mesh& mesh) {
-    topology(mesh);
-}
-
 void detail::write_validated_obj(const Path& path, const Mesh& mesh) {
     write_obj_impl(path, mesh, true);
 }

@@ -1,5 +1,8 @@
 #include "transactions.hpp"
 #include "session_grid.hpp"
+#include "mesh_detail.hpp"
+#include "slabs_detail.hpp"
+#include "surface_pool.hpp"
 #include <type_traits>
 #include "wf/pipeline.hpp"
 #include "wf/events.hpp"
@@ -114,6 +117,8 @@ bool paged_grid(const Recipe& r);
 // sources, which the stage loop confirms unchanged after each stage.
 struct CarriedRows { std::string recipe; Constraints rows; };
 thread_local std::optional<CarriedRows> carried_rows;
+struct CarriedMesh { std::string recipe; Path obj_path; Mesh mesh; };
+thread_local std::optional<CarriedMesh> carried_mesh;
 
 std::string prepare(const Recipe& r,const Path& dir) {
     auto full_npy = [](const Source& s) {
@@ -370,8 +375,10 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
                 for (std::size_t y=0;y<r.shape[1];++y)
                     for (std::size_t x=0;x<r.shape[2];x+=width) {
                         const auto line=reader.crop(Shape{z,y,x},Shape{z+1,y+1,std::min(x+width,r.shape[2])});
-                        for (double value:line.data)
-                            require(n<p.nodes() && state.field[n++]==value,"checkpoint mismatch");
+                        for (double value:line.data) {
+                            require(n<p.nodes() && state.field[n]==value,"checkpoint mismatch");
+                            ++n;
+                        }
                     }
             require(n==p.nodes(),"wrong field size");
         };
@@ -384,6 +391,7 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 }
 
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
+    carried_mesh.reset();
     Mesh mesh;
     std::optional<std::size_t> excised;
     const auto& s=r.surface;
@@ -396,34 +404,53 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         return s.target ? s.target.read() : load_array(target_path());
     };
     if (r.mesh) mesh=read_obj(r.mesh.path);
-    else if (s.slab_cells) {
-        const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
-        const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
-        const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
-                                     target_path(),s.min_target_cosine};
-        std::size_t cut=0;
-        mesh=extract_slabs(field,mask,r.geometry,*s.level,s.slab_cells,
-                           r.sheet_step,s.turn,guard,guard.active()?&cut:nullptr);
-        if (guard.active()) excised=cut;
-    } else {
-        const auto field=load_array(o.output/"field/data/field.npy");
-        auto mask=load_array(o.output/"field/data/observed.npy");
-        if (s.jump_guard_turns>0 || s.min_target_cosine) {
+    else {
+        if (!s.level) throw std::invalid_argument("missing surface level");
+        const double level_val=*s.level;
+        if (s.slab_cells) {
+            const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
+            const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
+            const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
+                                         target_path(),s.min_target_cosine};
             std::size_t cut=0;
-            mask=guard_surface_cells(field,mask,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
-                                     read_target(),s.min_target_cosine,&cut);
-            excised=cut;
+            mesh=extract_slabs(field,mask,r.geometry,level_val,s.slab_cells,
+                               r.sheet_step,s.turn,guard,guard.active()?&cut:nullptr);
+            if (guard.active()) excised=cut;
+        } else {
+            auto field=load_array(o.output/"field/data/field.npy");
+            auto mask=load_array(o.output/"field/data/observed.npy");
+            if (s.jump_guard_turns>0 || s.min_target_cosine) {
+                std::size_t cut=0;
+                mask=guard_surface_cells(field,mask,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
+                                         read_target(),s.min_target_cosine,&cut);
+                excised=cut;
+            }
+            if (s.turn) {
+                mesh=slabs::extract_turn_move(std::move(field),std::move(mask),r.geometry,
+                                              r.sheet_step,level_val,*s.turn);
+            } else {
+                mesh=extract_mesh(field,mask,r.geometry,level_val);
+            }
         }
-        mesh=s.turn ? extract_turn(field,mask,r.geometry,r.sheet_step,*s.level,*s.turn)
-                    : extract_mesh(field,mask,r.geometry,*s.level);
     }
-    write_obj(dir/"mesh.obj",mesh);
-    return R"({"vertices":)" + std::to_string(mesh.vertices.size())
+    detail::write_validated_obj(dir/"mesh.obj",mesh);
+    const std::string summary = R"({"vertices":)" + std::to_string(mesh.vertices.size())
         + R"(,"faces":)" + std::to_string(mesh.faces.size())
         + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string()) + "}";
+    if (!detail::surface_address_constrained()) {
+        carried_mesh = CarriedMesh{r.digest, o.output/"mesh/data/mesh.obj", std::move(mesh)};
+    }
+    return summary;
 }
 std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
-    auto mesh=read_obj(o.output/"mesh/data/mesh.obj");
+    Mesh mesh;
+    const auto mesh_obj_path = o.output/"mesh/data/mesh.obj";
+    if (carried_mesh && carried_mesh->recipe==r.digest && carried_mesh->obj_path==mesh_obj_path) {
+        mesh=std::move(carried_mesh->mesh);
+    } else {
+        mesh=read_obj(mesh_obj_path);
+    }
+    carried_mesh.reset();
     Grid grid;
     const auto& s=r.surface;
     Text report;
@@ -431,6 +458,10 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     if (s.spiral) {
         grid=spiral_grid(mesh,*s.spiral);
         if (s.cut_tolerance>0) {
+            if (!s.level || !s.turn) throw std::invalid_argument("missing turn recovery options");
+            const double level_val=*s.level;
+            const auto& turn_opts=*s.turn;
+            const auto& spiral_opts=*s.spiral;
             mesh={};
             const auto field=r.field && s.slab_cells ? r.field.path : o.output/"field/data/field.npy";
             const auto mask=r.field && s.slab_cells ? r.mask.path : o.output/"field/data/observed.npy";
@@ -442,8 +473,8 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             if (s.slab_cells) {
                 const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
                                              target_path(),s.min_target_cosine};
-                added=recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,*s.level,
-                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail,s.slab_cells,guard);
+                added=recover_turn_neighbors(grid,field,mask,r.geometry,r.sheet_step,level_val,
+                    turn_opts,spiral_opts,s.cut_tolerance,s.recover_head,s.recover_tail,s.slab_cells,guard);
             } else {
                 const auto f=load_array(field);
                 auto m=load_array(mask);
@@ -452,15 +483,16 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
                     m=guard_surface_cells(f,m,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
                                           tgt,s.min_target_cosine);
                 }
-                added=recover_turn_neighbors(grid,f,m,r.geometry,r.sheet_step,*s.level,
-                    *s.turn,*s.spiral,s.cut_tolerance,s.recover_head,s.recover_tail);
+                added=recover_turn_neighbors(grid,f,m,r.geometry,r.sheet_step,level_val,
+                    turn_opts,spiral_opts,s.cut_tolerance,s.recover_head,s.recover_tail);
             }
             report << R"(,"recovered_nodes":)" << added;
         }
     } else {
+        std::optional<detail::ValidatedChart> chart_box;
         if (s.flattening=="slim" || s.flattening=="cuda-slim") {
             if (s.seed=="lscm") seed_lscm(mesh);
-            else if (s.seed=="existing") check_chart(mesh,false);
+            else if (s.seed=="existing") (void)detail::check_chart_bounds(mesh,false);
             else {
                 auto disk=prepare_disk(mesh,s.seed);
                 mesh=std::move(disk.mesh);
@@ -475,11 +507,17 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             report << R"(,"iterations":)" << metrics.iterations << R"(,"energy":)" << metrics.final_energy
                    << R"(,"initial_energy":)" << metrics.initial_energy
                    << R"(,"converged":)" << metrics.converged;
-        } else if (s.flattening!="existing") flatten(mesh);
+            chart_box=detail::check_chart_bounds(mesh,true);
+        } else if (s.flattening!="existing") {
+            chart_box=detail::flatten_validated(mesh,true);
+        } else {
+            chart_box=detail::check_chart_bounds(mesh,true);
+        }
         double pitch=s.pitch_um>0 ? s.pitch_um : *std::min_element(r.ct_geometry.spacing.begin(),
                                                                   r.ct_geometry.spacing.end());
-        grid=s.width ? rasterize(mesh,s.width,s.height) : rasterize(mesh,pitch);
-        write_obj(dir/"uv.obj",mesh);
+        grid=s.width ? detail::rasterize_validated(mesh,*chart_box,s.width,s.height)
+                     : detail::rasterize_validated(mesh,*chart_box,pitch);
+        detail::write_validated_obj(dir/"uv.obj",mesh);
     }
     save_array(dir/"xyz.npy",grid.xyz);
     save_array(dir/"normals.npy",grid.normals);
@@ -519,7 +557,12 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     if (chunk) require(read_only && r.needs_solve() && chunk<=65536,
                        "streamed verification needs a solved grid and chunk in 1..65536");
     auto list=stages(r);
-    carried_rows.reset(); // rows never pass from one invocation to the next
+    struct ResetCarried {
+        ResetCarried() { carried_rows.reset(); carried_mesh.reset(); }
+        ResetCarried(const ResetCarried&) = delete;
+        ResetCarried& operator=(const ResetCarried&) = delete;
+        ~ResetCarried() { carried_rows.reset(); carried_mesh.reset(); }
+    } reset_carried; // rows/meshes never pass from one invocation to the next
     auto parent=file_hash(o.output/"RUN.json");
     std::string latest,summary="null",status="COMPLETE",reason="finished";
     // Validate a contiguous history before creating anything. A gap must

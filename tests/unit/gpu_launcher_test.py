@@ -107,6 +107,11 @@ esac
             "CUDA_VISIBLE_DEVICES": "",
             "PATH": f"{self.path}:{os.environ['PATH']}",
         }
+        if not (self.path / "nvcc").exists():
+            # Stop before any CUDA build, after the actual launcher selected devices.
+            self.script(
+                "nvcc", 'echo "$CUDA_VISIBLE_DEVICES" > "$OUT-visible"\nexit 17\n'
+            )
         result = subprocess.run(
             ["bash", "tools/ci/ci_gpu.sh", self.sha, multi],
             cwd=self.root,
@@ -129,9 +134,9 @@ esac
 
     def test_ci_single_allows_other_card_in_use(self):
         result, env = self.dispatch("false")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual((self.path / "out-visible").read_text().strip(), env["FIRST"])
-        self.assertEqual((self.path / "out-campaigns").read_text(), "test-cuda\n")
+        self.assertEqual((self.out / "receipts/revision").read_text().strip(), self.sha)
 
     def test_ci_dual_requires_two_free_cards(self):
         for multi, changes in (
@@ -151,14 +156,12 @@ esac
                 self.assertNotEqual(self.dispatch(multi, **changes)[0].returncode, 0)
                 self.assertFalse(self.out.exists())
         result, env = self.dispatch("true", BUSY_ONE="")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual(
             (self.path / "out-visible").read_text().strip(),
             f"{env['FIRST']},{env['SECOND']}",
         )
-        self.assertEqual(
-            (self.path / "out-campaigns").read_text(), "test-cuda\ntest-multigpu\n"
-        )
+        self.assertEqual((self.out / "receipts/revision").read_text().strip(), self.sha)
 
     def test_single_device_requires_explicit_opt_in(self):
         self.assertNotEqual(self.launch("--unknown").returncode, 0)
